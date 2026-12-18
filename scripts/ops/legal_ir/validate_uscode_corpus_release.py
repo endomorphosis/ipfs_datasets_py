@@ -663,11 +663,14 @@ def main(argv=None):
                     from ipfs_datasets_py.logic.autoformal.legal_corpus_definition_use_lake_v2 import (
                         decode_parent_replay_value_v1,
                     )
+                    from ipfs_datasets_py.logic.autoformal.legal_release_coordinator_v1 import (
+                        _retained_paired_table_count_supported,
+                    )
                     archive_raw = _read_regular_file(args.paired_cache_archive, maximum_bytes=request_limit)
                     archive_files = decode_parent_replay_value_v1(archive_raw,
                         expected_payload_sha256=args.paired_cache_archive_sha256, max_bytes=request_limit)
-                    if type(archive_files) is not dict or len(archive_files) != 3:
-                        raise CLIError("exact three retained paired-cache tables required")
+                    if not _retained_paired_table_count_supported(archive_files):
+                        raise CLIError("exact three retained paired-cache tables required per selected bundle")
                     eligibility_options["retained_paired_cache_files"] = archive_files
                 closure = validator(raw, expected_request_sha256=args.request_sha256,
                     **eligibility_options)

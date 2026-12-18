@@ -645,8 +645,24 @@ each keep a single original occurrence and write ordered source-only bundles
 of up to 64 rows. Every bundle references the same full coordinate report for
 that occurrence. The completion check requires every span once, in report
 order, and the original XML review requests remain whole. A source part
-can be examined on its own. Release across parts still needs an independently
-reviewed scope and a release consumer that checks the complete union.
+can be examined on its own.
+
+For unsigned crosswalk authoring, pass the ordered local intake arguments as
+`paired_payload_parts` to `prepare_physical_span_crosswalk_v4`. Each part
+uses its own manifest path and SHA-256, the same repository and revision,
+and the same complete coordinate-report pin. The result lists the original
+coordinate indices and exact covered units. It refuses duplicate, reversed,
+unrelated, or missing rows. The single-manifest argument remains available.
+
+For a reviewed V4 official dual-view closure, select those same manifests
+in the V3 coordinate join and pin the signed crosswalk that binds every
+selected physical row to its overlapping reviewed units. For detached replay,
+supply all three exact manifest-bound tables per part in the existing
+`--paired-cache-archive` value. The closure retains the existing limits of
+64 paired rows per part, 256 selected rows, 16 manifests, and 16 MiB for
+the join report. Source batches that exceed these limits remain available
+for review. Authenticated meaning and proof authority still come through
+their existing gates.
 
 Each completed batch contains exact XML selections, pending source review
 requests, and an optional source-only paired bundle with scoped byte and

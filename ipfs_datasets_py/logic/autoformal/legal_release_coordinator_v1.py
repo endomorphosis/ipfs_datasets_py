@@ -515,6 +515,12 @@ def _require_hf_reviewed_corpus_v4(package_row, reviewed_sources, *, reviewed_ve
           error + ": duplicate entry CID")
 
 
+def _retained_paired_table_count_supported(tables):
+    from .legal_source_span_entity_join_v1 import MAX_BUNDLES
+
+    return type(tables) is dict and 3 <= len(tables) <= 3 * MAX_BUNDLES and len(tables) % 3 == 0
+
+
 def _validate_retained_paired_join_v4(report, inputs, kwargs, *,
         expected_report_sha256, retained_paired_file_bytes):
     """Replay original V3 join bytes through fresh files, without historical custody.
@@ -553,35 +559,41 @@ def _validate_retained_paired_join_v4(report, inputs, kwargs, *,
     request_raw, source_raw, source_metadata, paired_raw, manifest_bytes, entity_raw = captured_inputs
     _need(all(type(raw) is bytes for raw in (request_raw, source_raw, paired_raw, entity_raw)),
           "immutable original coordinate request bytes required")
-    source_snapshot, manifest_snapshot = joins._coordinate_metadata_snapshot(
-        source_metadata, manifest_bytes, (request_raw, source_raw, paired_raw, entity_raw))
     request, _, _ = joins._preflight(request_raw, source_raw, paired_raw, entity_raw,
         kwargs["expected_request_sha256"], kwargs.get("legacy_join_inputs"),
         coordinate=True, wire_source=True)
+    locations = request["paired_bundles"]
+    source_snapshot, manifest_snapshot = joins._coordinate_metadata_snapshot(
+        source_metadata, manifest_bytes, (request_raw, source_raw, paired_raw, entity_raw),
+        max_manifests=len(locations))
     span_report = inventory.prepare_paired_manifest_inventory_v2(paired_raw,
         dict(manifest_snapshot), expected_request_sha256=request["paired_inventory_request_sha256"])
-    _need(len(span_report["manifests"]) == 1, "one complete retained coordinate bundle required")
-    selected = span_report["manifests"][0]
-    location = request["paired_bundles"][0]
-    manifest_path = selected["path_in_repo"]
-    _need(manifest_path == location["manifest_path_in_repo"], "retained manifest selection differs")
-    tables = selected["manifest"]["tables"]
-    _need(type(tables) is dict and set(tables) == set(inventory.TABLES),
-          "exact three retained paired table descriptors required")
+    selections = span_report["manifests"]
+    manifest_paths = {selected["path_in_repo"] for selected in selections}
+    _need([selected["path_in_repo"] for selected in selections]
+          == [location["manifest_path_in_repo"] for location in locations],
+          "retained manifest selection differs")
     maximum = payload.DEFAULT_LIMITS["max_bytes"]
     _need(type(maximum) is int and maximum == 64 * 1024**2,
           "original paired payload byte bound changed")
-    _need(type(retained_paired_file_bytes) is dict and len(retained_paired_file_bytes) == 3
+    _need(type(retained_paired_file_bytes) is dict and len(retained_paired_file_bytes) == 3 * len(selections)
           and all(type(key) is str for key in retained_paired_file_bytes),
-          "exact three repository-relative retained paired table bodies required")
-    declared = {manifest_path: (selected["bytes"], selected["sha256"])}
-    for descriptor in tables.values():
-        relative = descriptor["path_in_repo"]
-        _need(relative not in declared, "retained bundle paths must be distinct")
-        declared[relative] = (descriptor["bytes"], descriptor["sha256"])
-    _need(set(retained_paired_file_bytes) == set(declared) - {manifest_path},
+          "exact three repository-relative retained paired table bodies required per selected bundle")
+    declared, original_paths = {}, {}
+    for location, selected in zip(locations, selections, strict=True):
+        tables = selected["manifest"]["tables"]
+        _need(type(tables) is dict and set(tables) == set(inventory.TABLES),
+              "exact three retained paired table descriptors required")
+        part_paths = [selected["path_in_repo"], *(table["path_in_repo"] for table in tables.values())]
+        for relative, descriptor in zip(part_paths, (selected, *tables.values()), strict=True):
+            original_path = str(PurePosixPath(location["repository_root"]) / relative)
+            _need(relative not in declared and original_path not in original_paths,
+                  "retained bundle paths must be distinct")
+            declared[relative] = (descriptor["bytes"], descriptor["sha256"])
+            original_paths[original_path] = descriptor["bytes"]
+    _need(set(retained_paired_file_bytes) == set(declared) - manifest_paths,
           "retained paired-cache table byte population differs from manifest")
-    bodies = {manifest_path: manifest_snapshot[manifest_path]}
+    bodies = dict(manifest_snapshot)
     total = 0
     for relative, (length, digest) in declared.items():
         path = PurePosixPath(relative)
@@ -589,7 +601,7 @@ def _validate_retained_paired_join_v4(report, inputs, kwargs, *,
               and not path.is_absolute() and str(path) == relative
               and all(part not in ("", ".", "..") for part in relative.split("/"))
               and "\\" not in relative, "canonical relative retained bundle path required")
-        body = bodies.get(relative) if relative == manifest_path else retained_paired_file_bytes[relative]
+        body = bodies[relative] if relative in manifest_paths else retained_paired_file_bytes[relative]
         _need(type(length) is int and 0 < length <= maximum and type(body) is bytes
               and len(body) == length, "retained paired-cache table byte length differs")
         joins._digest(digest)
@@ -597,11 +609,8 @@ def _validate_retained_paired_join_v4(report, inputs, kwargs, *,
         _need(length <= maximum - total, "retained paired bundle aggregate byte bound exceeded")
         total += length
         bodies[relative] = body
-    retained_snapshot = {key:value for key,value in bodies.items() if key != manifest_path}
-    logical_root = location["repository_root"]
+    retained_snapshot = {key: value for key, value in bodies.items() if key not in manifest_paths}
     historic_files = historical.get("retained_file_witnesses")
-    original_paths = {str(PurePosixPath(logical_root)/relative): length
-                      for relative,(length,_) in declared.items()}
     _need(type(historic_files) is dict and set(historic_files) == set(original_paths),
           "historical coordinate witness population differs from declared paths")
     for path, size in original_paths.items():
@@ -661,13 +670,14 @@ def _validate_retained_paired_join_v4(report, inputs, kwargs, *,
                     os.fsync(stream.fileno())
             runtime_request = joins._read_json(request_raw, joins.MAX_REQUEST_BYTES,
                                                "detached coordinate join request")
-            runtime_request["paired_bundles"][0]["repository_root"] = str(root)
+            for location in runtime_request["paired_bundles"]:
+                location["repository_root"] = str(root)
             runtime_raw = joins._wire(runtime_request, joins.MAX_REQUEST_BYTES)
             runtime_kwargs = dict(initial_kwargs, expected_request_sha256=hashlib.sha256(runtime_raw).hexdigest())
             runtime_inputs = (runtime_raw, source_raw, dict(source_snapshot), paired_raw,
                               dict(manifest_snapshot), entity_raw)
-            runtime_location = runtime_request["paired_bundles"][0]
-            current_files = joins._coordinate_file_witnesses(runtime_location, selected)
+            runtime_locations = runtime_request["paired_bundles"]
+            current_files = joins._coordinate_bundle_file_witnesses(runtime_locations, selections)
             current_primary = None
             try:
                 regenerated = joins.prepare_source_span_entity_join_manifest_v3(*runtime_inputs, **runtime_kwargs)
@@ -676,8 +686,10 @@ def _validate_retained_paired_join_v4(report, inputs, kwargs, *,
                       and regenerated["request_sha256"] == runtime_kwargs["expected_request_sha256"]
                       and regenerated["retained_file_witnesses"] == current_files,
                       "fresh retained replay request or custody observation differs")
-                _need(type(regenerated["paired_bundles"]) is list and len(regenerated["paired_bundles"]) == 1
-                      and regenerated["paired_bundles"][0]["payload_intake"]["repository_root"] == str(root),
+                _need(type(regenerated["paired_bundles"]) is list
+                      and len(regenerated["paired_bundles"]) == len(locations)
+                      and all(bundle["payload_intake"]["repository_root"] == str(root)
+                              for bundle in regenerated["paired_bundles"]),
                       "fresh retained payload I/O root differs")
                 normalized = joins._read_json(joins._wire(regenerated, joins.MAX_REPORT_BYTES),
                                               joins.MAX_REPORT_BYTES, "detached retained replay result")
@@ -685,7 +697,8 @@ def _validate_retained_paired_join_v4(report, inputs, kwargs, *,
                 normalized["request_raw_utf8"] = request_raw.decode("utf-8")
                 normalized["request_sha256"] = initial_kwargs["expected_request_sha256"]
                 normalized["retained_file_witnesses"] = historic_files
-                normalized["paired_bundles"][0]["payload_intake"]["repository_root"] = logical_root
+                for location, bundle in zip(locations, normalized["paired_bundles"], strict=True):
+                    bundle["payload_intake"]["repository_root"] = location["repository_root"]
                 _need(joins._wire(normalized, joins.MAX_REPORT_BYTES) == original,
                       "retained join report differs outside historical location and custody observations")
             except BaseException as error:
@@ -693,7 +706,7 @@ def _validate_retained_paired_join_v4(report, inputs, kwargs, *,
                 raise
             finally:
                 def current_files_unchanged():
-                    _need(joins._coordinate_file_witnesses(runtime_location, selected) == current_files,
+                    _need(joins._coordinate_bundle_file_witnesses(runtime_locations, selections) == current_files,
                           "fresh retained coordinate files changed during replay")
                 joins._finish_coordinate_custody((("fresh retained files", current_files_unchanged),), current_primary)
     except BaseException as error:
@@ -792,17 +805,53 @@ def _coordinate_span_coverage(ordinal, occurrence, text_body, spans, selected_sp
     return {"source_coordinate_span_indices": expected, "exact_unspanned_whitespace": gaps}
 
 
+def _physical_crosswalk_intakes(inputs, *, partitioned):
+    from . import legal_paired_payload_intake_v1 as payload, legal_source_span_entity_join_v1 as joins
+
+    if not partitioned:
+        yield payload.prepare_paired_payload_intake_v2(**inputs[0])
+        return
+    first = inputs[0]
+    paths = set()
+    for part in inputs:
+        path = part["manifest_path_in_repo"]
+        _need(type(path) is str and path not in paths
+              and all(part[key] == first[key] for key in (
+                  "revision", "repository_id", "expected_source_coordinate_report_sha256",
+              )), "unique physical crosswalk parts must pin one repository, revision and complete report")
+        paths.add(path)
+    remaining_bytes = payload.DEFAULT_LIMITS["max_bytes"]
+    remaining_decoded_bytes = payload.DEFAULT_LIMITS["max_decoded_bytes"]
+    remaining_rows = joins.MAX_ROWS
+    for part in inputs:
+        _need(remaining_bytes > 0 and remaining_decoded_bytes > 0 and remaining_rows > 0,
+              "physical crosswalk part aggregate bound exhausted")
+        limits = payload._limits(part.get("limits"))
+        limits.update(max_bytes=min(limits["max_bytes"], remaining_bytes),
+                      max_decoded_bytes=min(limits["max_decoded_bytes"], remaining_decoded_bytes),
+                      max_rows=min(limits["max_rows"], remaining_rows))
+        opened = payload.prepare_paired_payload_intake_v2(**{**part, "limits": limits})
+        # The payload reader bounds the manifest read separately from its
+        # tables. Reserve that existing maximum instead of restatting a path.
+        remaining_bytes -= sum(table["bytes"] for table in opened["tables"].values()) + 64 * 1024
+        remaining_decoded_bytes -= opened["decoded_input_bytes"]
+        remaining_rows -= len(opened["rows"])
+        _need(remaining_bytes >= 0 and remaining_decoded_bytes >= 0 and remaining_rows >= 0,
+              "physical crosswalk part aggregate bound exceeded")
+        yield opened
+
+
 def prepare_physical_span_crosswalk_v4(unit_selection_raw, *, expected_unit_selection_sha256,
-                                        paired_payload_inputs):
+                                        paired_payload_inputs=None, paired_payload_parts=None):
     """Prepare span rows for an explicit unsigned physical occurrence roster.
 
     The independent selection digest commits to the ordered roster. The paired
-    intake replays the exact v3 manifest and complete coordinate report. The
-    resulting rows are inputs to crosswalk authoring; source interpretation,
-    signatures and release eligibility remain with the existing V4 validator.
+    intake replays exact v3 manifests against one complete coordinate report.
+    Supply the original single bundle or ordered parts of that report. These
+    rows are unsigned crosswalk inputs for the existing reviewed V4 validator.
     """
     from . import corpus_contracts as contracts
-    from . import legal_paired_payload_intake_v1 as payload, legal_source_span_entity_join_v1 as joins
+    from . import legal_source_span_entity_join_v1 as joins
 
     _need(type(unit_selection_raw) is bytes and 0 < len(unit_selection_raw) <= _MAX_ARTIFACT_BYTES
           and hashlib.sha256(unit_selection_raw).hexdigest() == expected_unit_selection_sha256,
@@ -812,12 +861,17 @@ def prepare_physical_span_crosswalk_v4(unit_selection_raw, *, expected_unit_sele
           "bounded canonical physical unit selection required")
     required = {"repository_root", "repository_id", "revision", "manifest_path_in_repo",
                 "expected_manifest_sha256", "expected_source_coordinate_report_sha256"}
-    _need(type(paired_payload_inputs) is dict and required <= paired_payload_inputs.keys()
-          and paired_payload_inputs.keys() <= required | {"limits"},
+    partitioned = paired_payload_parts is not None
+    _need(not partitioned or (paired_payload_inputs is None and type(paired_payload_parts) is list
+          and 2 <= len(paired_payload_parts) <= joins.MAX_BUNDLES),
+          "select one paired manifest or a bounded ordered list of physical source parts")
+    inputs = paired_payload_parts if partitioned else [paired_payload_inputs]
+    _need(all(type(part) is dict and required <= part.keys() <= required | {"limits"} for part in inputs),
           "exact local paired manifest and coordinate report pins required")
-    intake = payload.prepare_paired_payload_intake_v2(**paired_payload_inputs)
-    report = _load_dual_view_coordinate_report(
-        intake["source_coordinates"], paired_payload_inputs["expected_source_coordinate_report_sha256"])
+    opened = iter(_physical_crosswalk_intakes(inputs, partitioned=partitioned))
+    first = next(opened)
+    carrier = first["source_coordinates"]
+    report = _load_dual_view_coordinate_report(carrier, inputs[0]["expected_source_coordinate_report_sha256"])
     spans = report["spans"]
     document_texts = [document["source_text"] for document in report["documents"]]
     fields = {"unit_id", "input_document_ordinal", "start_char", "end_char", "start_utf8", "end_utf8", "text_sha256"}
@@ -844,24 +898,34 @@ def prepare_physical_span_crosswalk_v4(unit_selection_raw, *, expected_unit_sele
         unit_lookup[unit_id] = (ordinal, occurrence)
         occurrence_ranges.add(anchor)
 
-    span_rows, selected_spans = [], set()
-    table = intake["tables"]["paired_spans"]
-    for row in intake["rows"]:
-        index = row["source_coordinate_span_index"]
-        unit_ids = _coordinate_unit_ids(spans[index], unit_lookup)
-        _need(unit_ids, "paired-cache row does not overlap any selected physical occurrence")
-        _, physical_sha256 = joins._physical_paired_row_identity(
-            intake["repository_id"], intake["revision"], table, row["row_ordinal"])
-        span_rows.append({"physical_identity_sha256": physical_sha256, "row_sha256": row["row_sha256"],
-                          "source_coordinate_span_index": index, "unit_ids": unit_ids})
-        selected_spans.add(index)
+    from itertools import chain
+
+    span_rows, selected_spans, manifest_pins = [], set(), []
+    previous_index = -1
+    for intake in chain((first,), opened):
+        _need(intake["source_coordinates"] == carrier, "physical source parts must share one complete coordinate report")
+        manifest_pins.append(intake["manifest_sha256"])
+        table = intake["tables"]["paired_spans"]
+        for row in intake["rows"]:
+            index = row["source_coordinate_span_index"]
+            _need(not partitioned or index > previous_index,
+                  "physical source part span indices must be strictly increasing and unique")
+            previous_index = index
+            unit_ids = _coordinate_unit_ids(spans[index], unit_lookup)
+            _need(unit_ids, "paired-cache row does not overlap any selected physical occurrence")
+            _, physical_sha256 = joins._physical_paired_row_identity(
+                intake["repository_id"], intake["revision"], table, row["row_ordinal"])
+            span_rows.append({"physical_identity_sha256": physical_sha256, "row_sha256": row["row_sha256"],
+                              "source_coordinate_span_index": index, "unit_ids": unit_ids})
+            selected_spans.add(index)
     coverage = [{"unit_id": unit_id, **_coordinate_span_coverage(
         ordinal, occurrence, document_texts[ordinal], spans, selected_spans)}
         for unit_id, (ordinal, occurrence) in unit_lookup.items()]
     return {"span_rows": span_rows, "unit_coverage": coverage,
             "unit_selection_sha256": expected_unit_selection_sha256,
-            "paired_manifest_sha256": intake["manifest_sha256"],
-            "source_coordinate_report_sha256": intake["source_coordinates"]["report_sha256"],
+            **({"paired_manifest_sha256s": manifest_pins} if partitioned
+               else {"paired_manifest_sha256": manifest_pins[0]}),
+            "source_coordinate_report_sha256": carrier["report_sha256"],
             "review_authenticated": False, "release_ready": False}
 
 
@@ -1102,6 +1166,7 @@ def _validate_uscode_release_byte_closure(request_raw: bytes, *, expected_reques
         join = _load_dual_view_join(payload(join_id, "source_span_entity_join"), materials[join_id]["sha256"])
     else:
         join = ordinary(join_id, "source_span_entity_join")
+        _need(len(join["paired_bundles"]) == 1, "multiple coordinate parts require the official dual-view profile")
     _need(type(replay["join_args"]) is list and len(replay["join_args"]) == 6
           and type(replay["join_kwargs"]) is dict and set(replay["join_kwargs"]) == {"expected_request_sha256"},
           "complete explicit wire-coordinate join-v3 replay required")
@@ -1861,9 +1926,12 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
                       and descriptor.get("revision") == law_dataset["revision"],
                       "retained law descriptor repository/revision differs from the selected law dataset")
             bundles = join["paired_bundles"]
-            _need(type(bundles) is list and len(bundles) == 1, "one complete existing coordinate bundle required")
+            _need(type(bundles) is list and bundles and (dual_view or len(bundles) == 1),
+                  "complete coordinate parts require the official dual-view profile")
             carrier = bundles[0]["payload_intake"]["source_coordinates"]
             if dual_view:
+                _need(all(bundle["payload_intake"]["source_coordinates"] == carrier for bundle in bundles),
+                      "reviewed coordinate parts do not replay one complete report")
                 coordinate_report = _load_dual_view_coordinate_report(carrier, law_selection["coordinate_report_sha256"])
             else:
                 coordinate_report = contracts.load_json_bytes(carrier["report_raw_utf8"].encode("utf-8"),
@@ -3232,7 +3300,7 @@ def validate_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
     the pinned request after the original local files are unavailable. The
     historical locations and the physical request digest remain unchanged.
     When the original paired-cache repository is also unavailable, supply its
-    exact three manifest-bound table byte bodies as retained_paired_cache_files.
+    exact three manifest-bound table byte bodies per selected bundle as retained_paired_cache_files.
     The already-embedded manifest is replayed with them under fresh custody.
     This local replay cannot consume an original Native handle.
 
@@ -3269,8 +3337,8 @@ def validate_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
     if retained_paired_cache_files is not None:
         _need(replay_retained_artifacts and type(retained_paired_cache_files) is dict,
               "exact paired-cache material requires physical V4 retained replay")
-        _need(len(retained_paired_cache_files) == 3,
-              "exact three retained paired-cache tables required")
+        _need(_retained_paired_table_count_supported(retained_paired_cache_files),
+              "exact three retained paired-cache tables required per selected bundle")
         retained_paired_cache_files = dict(retained_paired_cache_files)
     _need(checked_native is None or current_review is not None,
           "checked Native requires independently selected current review")

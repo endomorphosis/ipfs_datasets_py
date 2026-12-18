@@ -63,6 +63,15 @@ and reopens the exact ordered coordinate union before recording
 completion. Governing edition, legal review, and statutory admission
 remain open.
 
+The V4 official dual-view crosswalk can now follow one signed original
+occurrence across multiple paired manifests. The join verifies the
+individual pins, common coordinate report, exact span order, and coverage
+of each reviewed unit. Detached replay uses the same manifest-bound
+tables. The signed fictional fixture passed both paths and refused an
+omitted span, reversed parts, and swapped retained tables. For USLM
+119-102, 52 oversized sections fit the existing complete-roster bounds
+and produced unsigned crosswalks covering 8,917 spans.
+
 [Term applications](guides/uscode_source_coordinates.md#comparing-definitions-at-actual-uses)
 reopened 469,575 indexed mentions. 392,477 support conditional queries
 and 77,098 remain open. 17,477 have multiple checked candidates.
