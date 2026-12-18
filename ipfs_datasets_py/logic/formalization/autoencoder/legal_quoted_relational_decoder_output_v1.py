@@ -148,3 +148,83 @@ __all__ = [
     "ONLY_IF_ID", "WHENEVER_ID", "ENTITY_OFFSET", "PREDICATE_OFFSET", "VOCABULARY_SIZE",
     "FRAME_TOKENS", "encode_quoted_relational_actions_v1", "decode_quoted_relational_actions_v1",
 ]
+
+
+COMPONENT_DECODING_SCHEMA = "legal-quoted-relational-action-component-decoding/v1"
+_COMPONENT_LENGTHS = {"cue": 3, "guard": 5, "left": 5, "right": 5}
+
+
+def _component_ids(generated_components):
+    if type(generated_components) is not dict or len(generated_components) != len(_COMPONENT_LENGTHS):
+        raise ValueError("exact cue, guard, left and right generated components required")
+    components = dict(generated_components)
+    if any(type(name) is not str for name in components) or components.keys() != _COMPONENT_LENGTHS.keys():
+        raise ValueError("exact cue, guard, left and right generated components required")
+    snapshot = {}
+    for name in _COMPONENT_LENGTHS:
+        offered = components[name]
+        if type(offered) is not list or len(offered) > _MAX_RETAINED_IDS:
+            raise ValueError("bounded ordinary generated component ID list required")
+        ids = list(offered)
+        if len(ids) > _MAX_RETAINED_IDS or any(type(token) is not int or not -(2**31) <= token < 2**31 for token in ids):
+            raise ValueError("plain bounded generated component action IDs required")
+        snapshot[name] = ids
+    return snapshot
+
+
+def _component_frame_status(ids, expected_length):
+    if any(not 0 <= token < VOCABULARY_SIZE for token in ids):
+        return "rejected", "invalid_token_id"
+    if not ids:
+        return "incomplete", "missing_bos_and_eos"
+    if ids[0] != BOS_ID:
+        return "rejected", "missing_bos"
+    terminated = ids[-1] == EOS_ID
+    payload = ids[1:-1] if terminated else ids[1:]
+    if any(token <= EOS_ID for token in payload):
+        return "rejected", "interior_control_token"
+    if not terminated:
+        return "incomplete", "missing_eos"
+    if len(ids) != expected_length:
+        return "rejected", "wrong_frame_length"
+    return "complete", None
+
+
+def decode_quoted_relational_action_components_v1(generated_components, source_raw, lexicon_raw, *,
+        expected_source_sha256, expected_lexicon_sha256):
+    """Join four independently framed components and validate the resulting whole frame."""
+    components = _component_ids(generated_components)
+    component_results = {}
+    for name, expected_length in _COMPONENT_LENGTHS.items():
+        status, reason = _component_frame_status(components[name], expected_length)
+        component_results[name] = {"status": status, "reason": reason}
+
+    blocker = None
+    for status in ("rejected", "incomplete"):
+        blocker = next((row for row in component_results.values() if row["status"] == status), None)
+        if blocker is not None:
+            break
+    if blocker is None:
+        # The validated pieces supply the outer BOS and EOS. Strip only the
+        # boundaries between the cue and each complete clause component.
+        ids = [*components["cue"][:-1], *components["guard"][1:-1],
+               *components["left"][1:-1], *components["right"][1:]]
+        result = decode_quoted_relational_actions_v1(
+            ids, source_raw, lexicon_raw, expected_source_sha256=expected_source_sha256,
+            expected_lexicon_sha256=expected_lexicon_sha256)
+    else:
+        binding, _ = _source_inputs(source_raw, lexicon_raw, expected_source_sha256, expected_lexicon_sha256)
+        result = {**binding, **blocker, "generated_ids": None, "request_utf8": None,
+                  "request_sha256": None, "typed_expression_sha256": None, "grounding": None}
+
+    try:
+        current = _component_ids(generated_components)
+    except ValueError as error:
+        raise ValueError("offered generated components changed during validation") from error
+    if current != components:
+        raise ValueError("offered generated components changed during validation")
+    return {**result, "schema": COMPONENT_DECODING_SCHEMA, "generated_components": components,
+            "component_results": component_results}
+
+
+__all__ += ["COMPONENT_DECODING_SCHEMA", "decode_quoted_relational_action_components_v1"]

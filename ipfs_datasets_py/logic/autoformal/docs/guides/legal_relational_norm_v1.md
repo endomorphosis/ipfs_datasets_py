@@ -187,6 +187,15 @@ disposition. Frame validation precedes typed lowering. Literal
 contents stay in the original UTF-8 source. The vocabulary and
 grounding give a finite action space for this construction.
 
+For a decoder that generates the written pieces separately, use
+`decode_quoted_relational_action_components_v1` with the closed keys
+`cue`, `guard`, `left`, and `right`. All four pieces must carry their
+own BOS and EOS, with expected lengths 3, 5, 5, and 5. The join retains
+the exact raw components and each boundary decision. It assembles a
+whole action frame only when all four components are structurally
+complete, then applies the same pinned source and lexicon checks.
+Incomplete or malformed pieces produce no typed request.
+
 For a model comparison, freeze raw generated frames before opening
 reference targets. The validator keeps incomplete, rejected, and
 abstained frames visible. A source-matching frame remains a candidate

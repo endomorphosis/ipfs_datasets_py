@@ -172,3 +172,140 @@ def test_mutation_of_offered_ids_cannot_publish_a_decoded_request(monkeypatch):
     monkeypatch.setattr(source, "prepare_quoted_relational_candidate_v1", mutate)
     with pytest.raises(ValueError, match="generated action IDs changed"):
         decode(offered)
+
+
+def component_frames():
+    return {
+        "cue": [1, 3, 2],
+        "guard": [1, 9, 5, 6, 2],
+        "left": [1, 7, 5, 6, 2],
+        "right": [1, 8, 6, 5, 2],
+    }
+
+
+def decode_components(components):
+    lexicon = policy()
+    return output.decode_quoted_relational_action_components_v1(
+        components, SOURCE, lexicon, **pins(SOURCE, lexicon))
+
+
+def test_complete_component_frames_reproduce_the_exact_whole_frame_request():
+    offered = component_frames()
+    reordered = dict(reversed(list(offered.items())))
+    result = decode_components(reordered)
+    whole = decode(EXPECTED)
+    assert result["schema"] == output.COMPONENT_DECODING_SCHEMA
+    assert result["generated_components"] == offered
+    assert result["component_results"] == dict.fromkeys(offered, {"status": "complete", "reason": None})
+    assert {key: result[key] for key in whole if key != "schema"} == {
+        key: value for key, value in whole.items() if key != "schema"
+    }
+    offered = decode_components(reordered)["generated_components"]
+    reordered["guard"][1] = 8
+    assert offered == component_frames()
+
+
+def test_boundary_shift_cannot_be_repaired_by_flattening_valid_total_payload(monkeypatch):
+    offered = component_frames()
+    moved = offered["guard"].pop(-2)
+    offered["left"].insert(1, moved)
+    # The positionless concatenation still yields the untouched positive frame.
+    flattened = [1, *(token for part in offered.values() for token in part[1:-1]), 2]
+    assert flattened == EXPECTED
+
+    def unexpected(*_args, **_kwargs):
+        pytest.fail("misframed component reached the whole-frame decoder")
+
+    monkeypatch.setattr(output, "decode_quoted_relational_actions_v1", unexpected)
+    result = decode_components(offered)
+    assert (result["status"], result["reason"]) == ("rejected", "wrong_frame_length")
+    assert result["generated_components"] == offered and result["generated_ids"] is None
+    assert result["component_results"]["guard"] == result["component_results"]["left"] == {
+        "status": "rejected", "reason": "wrong_frame_length",
+    }
+    assert_unpublished(result)
+
+
+@pytest.mark.parametrize(("piece", "ids", "status", "reason"), [
+    ("left", [], "incomplete", "missing_bos_and_eos"),
+    ("guard", [1, 9, 5, 6], "incomplete", "missing_eos"),
+    ("cue", [1, 3, 2, 2], "rejected", "interior_control_token"),
+    ("left", [1, 7, 1, 6, 2], "rejected", "interior_control_token"),
+    ("left", [1, 7, 0, 6, 2], "rejected", "interior_control_token"),
+    ("right", [2, 8, 6, 5, 2], "rejected", "missing_bos"),
+    ("right", [1, 71, 6, 5, 2], "rejected", "invalid_token_id"),
+])
+def test_incomplete_or_malformed_component_keeps_offered_ids_and_withholds_request(piece, ids, status, reason):
+    offered = component_frames() | {piece: ids}
+    result = decode_components(offered)
+    assert (result["status"], result["reason"]) == (status, reason)
+    assert result["component_results"][piece] == {"status": status, "reason": reason}
+    assert result["generated_components"] == offered and result["generated_ids"] is None
+    assert_unpublished(result)
+
+
+def test_rejection_takes_priority_without_losing_incomplete_component():
+    offered = component_frames() | {"cue": [], "left": [1, 7, 2, 6, 2]}
+    result = decode_components(offered)
+    assert (result["status"], result["reason"]) == ("rejected", "interior_control_token")
+    assert result["component_results"]["cue"] == {"status": "incomplete", "reason": "missing_bos_and_eos"}
+    assert result["component_results"]["left"] == {"status": "rejected", "reason": "interior_control_token"}
+    assert result["generated_components"] == offered and result["generated_ids"] is None
+    assert_unpublished(result)
+
+
+@pytest.mark.parametrize(("damage", "reason"), [
+    ("missing", "exact cue, guard, left and right"),
+    ("extra", "exact cue, guard, left and right"),
+    ("tuple", "bounded ordinary generated component ID list"),
+    ("boolean", "plain bounded generated component action IDs"),
+])
+def test_component_mapping_and_id_types_are_exact(damage, reason):
+    offered = component_frames()
+    if damage == "missing":
+        del offered["cue"]
+    elif damage == "extra":
+        offered["target_ids"] = EXPECTED
+    elif damage == "tuple":
+        offered["guard"] = tuple(offered["guard"])
+    else:
+        offered["left"][0] = True
+    with pytest.raises(ValueError, match=reason):
+        decode_components(offered)
+
+
+@pytest.mark.parametrize(("piece", "position", "token", "reason"), [
+    ("cue", 1, 4, "operator_mismatch"),
+    ("left", 1, 8, "predicate_slot_mismatch"),
+    ("right", 2, 5, "entity_argument_mismatch"),
+])
+def test_complete_wrong_actions_are_rejected_by_the_same_grounding_owner(piece, position, token, reason):
+    offered = component_frames()
+    offered[piece][position] = token
+    result = decode_components(offered)
+    assert result["generated_components"] == offered
+    assert result["component_results"][piece] == {"status": "complete", "reason": None}
+    whole = decode(result["generated_ids"])
+    assert result["status"] == whole["status"] == "rejected"
+    assert result["reason"] == whole["reason"] == reason
+    assert_unpublished(result)
+
+
+@pytest.mark.parametrize("damage", ["value", "boolean", "outer_key"])
+def test_component_mutation_cannot_publish_a_decoded_request(monkeypatch, damage):
+    offered = component_frames()
+    original = output.decode_quoted_relational_actions_v1
+
+    def mutate(*args, **kwargs):
+        result = original(*args, **kwargs)
+        if damage == "value":
+            offered["right"][2] = 5
+        elif damage == "boolean":
+            offered["guard"][0] = True
+        else:
+            offered["target_ids"] = EXPECTED
+        return result
+
+    monkeypatch.setattr(output, "decode_quoted_relational_actions_v1", mutate)
+    with pytest.raises(ValueError, match="offered generated components changed"):
+        decode_components(offered)

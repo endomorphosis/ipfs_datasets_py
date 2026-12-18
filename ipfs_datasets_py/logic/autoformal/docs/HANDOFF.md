@@ -1,5 +1,40 @@
 # Current handoff
 
+## Bind local formula checkpoints to the fitted inputs
+
+The CPU learner now captures the training and tuning rows before
+tokenizing them. Manifest identities are computed from those same
+rows. Resume restores weights and optimizer moments from the exact
+checkpoint it uses as the parent. Inference fingerprints the same
+checkpoint it loads. The saver serializes the detached checkpoint it
+validated.
+
+Five old-behavior reproductions changed caller-owned inputs after the
+relevant preparation step. They exposed relabelled manifests, a parent
+hash disconnected from loaded weights, an inference identity different
+from the restored weights, and a save that wrote a changed approval flag.
+All five passed after correction in a 67-case CPU cohort. An initial
+combined run failed when the installed Torch touched a visible CUDA
+accelerator. The final run explicitly selected the CPU environment.
+
+[Reproductions and CPU qualification](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/formula-training-manifest-k0qem1Va/CLOSED-formula-checkpoint-custody.json)
+
+## Validate complete decoder components before assembling a rule
+
+The quoted-rule action owner now validates each generated cue,
+guard, left and right frame before removing their inner delimiters.
+It retains the exact raw component IDs. A shifted token is refused
+even when flattening the payloads would recreate a valid rule.
+Complete frames still go through the existing source and lexicon checks.
+
+All 42 owning tests passed. Replay of the sixteen retained model
+offers joined six and eight accepted outputs to the exact previously
+checked Lean requests. The two previous role reversals still refused.
+Fourteen boundary shifts refused without creating a request. This
+identity replay started no new Lean or model jobs.
+
+[Production component replay](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/formula-training-manifest-k0qem1Va/CLOSED-production-factored-replay.json)
+
 ## Compare quoted-rule training coverage at fixed width
 
 Adding 40 balanced fictional compositions at hidden width 16 stopped
