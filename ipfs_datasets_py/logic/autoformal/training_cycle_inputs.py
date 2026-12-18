@@ -1922,7 +1922,7 @@ def _prepare_reviewed_decoder_training_inputs(registry, *, stage_artifact, expec
         expected_source_contexts_sha256, split_config, expected_split_config_sha256,
         tokenizer, max_source_tokens, max_target_tokens, allow_fictional_fixture=False,
         _admission_version="v2", _target_codec=REVIEWED_DECODER_TARGET_CODEC, _source_bound=False,
-        current_bound_component_inputs=None, expected_bound_component_inputs_sha256=None):
+        current_bound_component_inputs=None, expected_bound_component_inputs_sha256=None, _opening_reuse=None):
     """Prepare detached training-only source/full-target tokens, without fitting.
 
     The registry protocol is read-only: artifact_path(descriptor) and
@@ -1961,7 +1961,8 @@ def _prepare_reviewed_decoder_training_inputs(registry, *, stage_artifact, expec
                                "source-bound decoder requires full mixed training targets")
         _reviewed_sha(expected_bound_component_inputs_sha256)
     else:
-        _reviewed_decoder_need(current_bound_component_inputs is None and expected_bound_component_inputs_sha256 is None,
+        _reviewed_decoder_need(current_bound_component_inputs is None and expected_bound_component_inputs_sha256 is None
+                               and _opening_reuse is None,
                                "bound component replay requires the explicit V5 decoder")
     _reviewed_decoder_need(type(split_config) is dict,
                    "complete split_config required: staged history stores only frozen config digests")
@@ -2032,7 +2033,11 @@ def _prepare_reviewed_decoder_training_inputs(registry, *, stage_artifact, expec
     if _source_bound:
         from . import corpus_source_bindings
         modules += (corpus_source_bindings,)
-        source_openings = corpus_source_bindings._BoundSourceOpeningReuse(MAX_REVIEWED_ARTIFACT_BYTES)
+        _reviewed_decoder_need(_opening_reuse is None
+                               or type(_opening_reuse) is corpus_source_bindings._BoundSourceOpeningReuse,
+                               "closed source opening scratch required")
+        source_openings = (_opening_reuse if _opening_reuse is not None else
+                           corpus_source_bindings._BoundSourceOpeningReuse(MAX_REVIEWED_ARTIFACT_BYTES))
     def implementation():
         return {str(Path(module.__file__).resolve()): hashlib.sha256(Path(module.__file__).read_bytes()).hexdigest()
                 for module in modules}

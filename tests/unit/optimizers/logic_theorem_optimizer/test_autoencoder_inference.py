@@ -5242,6 +5242,8 @@ def test_reviewed_inference_v12_fixed_child_uses_distinct_replay_and_saved_joins
             "report": {}, "expected_report_sha256": "b" * 64, "preparation_inputs": {"raw": b"aggregate source"}}},
     }
     calls = []
+    query_parent = tmp_path / "laws.parquet"
+    corrupt_query_after_generation = False
 
     class AnalyticBackend(_CompleteReviewedSGDBackend):
         def identity(self):
@@ -5250,6 +5252,12 @@ def test_reviewed_inference_v12_fixed_child_uses_distinct_replay_and_saved_joins
         def generate_batch(self, records, *, max_output_tokens, execution_guard):
             execution_guard()
             calls.append(("generate", [row["id"] for row in records]))
+            if corrupt_query_after_generation:
+                with query_parent.open("r+b") as handle:
+                    handle.seek(-1, 2)
+                    final_byte = handle.read(1)
+                    handle.seek(-1, 2)
+                    handle.write(bytes((final_byte[0] ^ 1,)))
             assert all(set(json.loads(row["source_wire"])) == {
                 "profile", "source_text", "source_binding", "governing_context", "selection_context"} for row in records)
             return [{"id": row["id"], "unit_id": row["unit_id"], "outcome": "abstained", "candidate": None,
@@ -5389,8 +5397,27 @@ def test_reviewed_inference_v12_fixed_child_uses_distinct_replay_and_saved_joins
     assert calls == [] and not Path(request["output_directory"]).exists()
     replay["checkpoint_bound_component_transport_artifact"] = checkpoint_transport
 
+    source_checks = []
+
+    def record_source_check(name):
+        original = getattr(corpus_source_bindings, name)
+
+        def observed(*args, **kwargs):
+            source_checks.append(name)
+            return original(*args, **kwargs)
+
+        monkeypatch.setattr(corpus_source_bindings, name, observed)
+
+    full = "validate_source_bindings"
+    intermediate = "_recheck_bound_alignment_files"
+    review = "_require_current_binding_reviews"
+    readback = "_recheck_final_source_readback"
+    for name in (full, intermediate, review, readback):
+        record_source_check(name)
+
     cycle = inference._execute_reviewed_evaluation_request(fixture.write_request(), parent_client=client)
     inference._check_reviewed_evaluation_outputs(cycle, request)
+    assert source_checks == [full, intermediate, review, readback] + [readback, intermediate, review, readback] * 9
     assert client.acknowledged and len(set(client.acknowledged)) == 1
     assert [call for call in calls if call[0] == "loader"] == [("loader", fixture.spec.canonical_sha256)]
     assert [call for call in calls if call[0] == "generate"] == [("generate", [row["id"] for row in rows])]
@@ -5516,6 +5543,30 @@ def test_reviewed_inference_v12_fixed_child_uses_distinct_replay_and_saved_joins
         tampered["output_artifacts"][name].update(bytes=len(wire), sha256=worker._digest(wire))
     with pytest.raises(ValueError, match="v12 saved source input replay differs"):
         inference._check_reviewed_evaluation_outputs(tampered, request)
+
+    # Change the original query file after a warm query reaches the synchronous
+    # producer. Transport pins and the fixture's live parent selection still agree.
+    late_attempt = tmp_path / "changed-query-attempt"
+    late_attempt.mkdir()
+    request.update(attempt_directory=str(late_attempt), output_directory=str(late_attempt / "outputs"))
+    checkpoint_decodes.clear()
+    calls.clear()
+    source_checks.clear()
+    baseline = query_parent.read_bytes()
+    original_stat = query_parent.stat()
+    corrupt_query_after_generation = True
+    try:
+        with pytest.raises(ValueError, match="final source custody refused the opened history"):
+            inference._execute_reviewed_evaluation_request(fixture.write_request(), parent_client=client)
+        current_stat = query_parent.stat()
+        assert (current_stat.st_dev, current_stat.st_ino, current_stat.st_size) == (
+            original_stat.st_dev, original_stat.st_ino, original_stat.st_size)
+        assert query_parent.read_bytes() != baseline
+    finally:
+        query_parent.write_bytes(baseline)
+    assert [call for call in calls if call[0] == "generate"] == [("generate", [row["id"] for row in rows])]
+    assert source_checks.count(full) == 1
+    assert not (late_attempt / "outputs").exists()
 
 
 def test_reviewed_inference_v12_requires_independently_pinned_physical_handoff(tmp_path):

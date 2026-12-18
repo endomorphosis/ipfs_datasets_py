@@ -1202,7 +1202,8 @@ def _reviewed_validate_resume_progress(progress, row_count, batch_size, optimize
         raise TrainingJobValidationError("reviewed decoder step/cursor identity differs")
 
 
-def _prepare_reviewed_source_bound_worker_inputs(spec, registry, tokenizer, admission, bound, exposure, contexts):
+def _prepare_reviewed_source_bound_worker_inputs(spec, registry, tokenizer, admission, bound, exposure, contexts,
+        *, _opening_reuse=None):
     from ...logic.autoformal import training_cycle_inputs as inputs
     try:
         value = inputs.prepare_reviewed_mixed_source_bound_decoder_training_inputs_v5(
@@ -1216,7 +1217,8 @@ def _prepare_reviewed_source_bound_worker_inputs(spec, registry, tokenizer, admi
             source_contexts=contexts, expected_source_contexts_sha256=spec.source_contexts_artifact.sha256,
             split_config=_thaw(spec.split_config), expected_split_config_sha256=spec.expected_split_config_sha256,
             tokenizer=tokenizer, max_source_tokens=spec.max_source_tokens,
-            max_target_tokens=spec.max_target_tokens, allow_fictional_fixture=spec.allow_fictional_fixture)
+            max_target_tokens=spec.max_target_tokens, allow_fictional_fixture=spec.allow_fictional_fixture,
+            **({"_opening_reuse": _opening_reuse} if _opening_reuse is not None else {}))
     except inputs.ReviewedDecoderInputValidationError as error:
         raise TrainingJobValidationError("current source-bound reviewed decoder inputs changed or unsupported") from error
     receipt = value.get("receipt", {})
@@ -4713,7 +4715,7 @@ def make_reviewed_decoder_source_producer_v3(runtime, *, binding, rows, split_ma
         current_query_bound_component_inputs_provider=None,
         expected_query_bound_component_inputs_sha256=None,
         expected_checkpoint_admission_inputs_sha256=None,
-        expected_checkpoint_bound_component_inputs_sha256=None):
+        expected_checkpoint_bound_component_inputs_sha256=None, _query_opening_reuse=None):
     """Bind admission V3 source or explicitly reviewed heldout TRAIN context.
 
     A source-bound query has its own pinned component replay. For a V5 runtime,
@@ -4734,7 +4736,7 @@ def make_reviewed_decoder_source_producer_v3(runtime, *, binding, rows, split_ma
         expected_query_bound_component_inputs_sha256=expected_query_bound_component_inputs_sha256,
         expected_checkpoint_admission_inputs_sha256=expected_checkpoint_admission_inputs_sha256,
         expected_checkpoint_bound_component_inputs_sha256=expected_checkpoint_bound_component_inputs_sha256,
-        _admission_version="v3")
+        _admission_version="v3", _query_opening_reuse=_query_opening_reuse)
 
 
 def _make_reviewed_decoder_source_producer(runtime, *, binding, rows, split_manifest,
@@ -4749,7 +4751,7 @@ def _make_reviewed_decoder_source_producer(runtime, *, binding, rows, split_mani
         expected_query_bound_component_inputs_sha256=None,
         expected_checkpoint_admission_inputs_sha256=None,
         expected_checkpoint_bound_component_inputs_sha256=None,
-        _admission_version, _target_codec="complete-reviewed-norm-json/v2"):
+        _admission_version, _target_codec="complete-reviewed-norm-json/v2", _query_opening_reuse=None):
     """Bind a trusted admitted runtime to the reviewed source evaluator.
 
     The caller supplies an already-loaded checkpoint pair and real execution,
@@ -4820,6 +4822,9 @@ def _make_reviewed_decoder_source_producer(runtime, *, binding, rows, split_mani
     checkpoint_admission_provider = runtime.current_admission_provider if checkpoint_bound_provider is not None else None
     checkpoint_anchor = runtime._loaded_checkpoint_source_anchor
     query_bound = binding.receipt().get("bound_component_inputs_sha256") is not None
+    need(_query_opening_reuse is None or (query_bound and _admission_version == "v3"),
+         "query opening reuse requires the source-bound V3 query")
+    query_opening_options = {} if _query_opening_reuse is None else {"_opening_reuse": _query_opening_reuse}
     if query_bound:
         need(_admission_version == "v3" and callable(current_query_bound_component_inputs_provider)
              and type(expected_query_bound_component_inputs_sha256) is str
@@ -5240,7 +5245,7 @@ def _make_reviewed_decoder_source_producer(runtime, *, binding, rows, split_mani
         if replay:
             receipt = validate_binding(binding, row_copy,
                 split_manifest=manifest_copy, admission_inputs=current_admission, exposure_records=exposure_copy,
-                **replay_bound)
+                **replay_bound, **query_opening_options)
             guards["full_review_replay"] += 1
             need(receipt["status"] == "ready" and receipt["operation"] == operation,
                  "fresh ready reviewed binding for the exact producer operation required")
@@ -5458,7 +5463,8 @@ def _make_reviewed_decoder_source_producer(runtime, *, binding, rows, split_mani
                     "max_output_tokens": max_output_tokens}, checkpoint_declarations=declarations,
                 permitted_context=[], retrieved_examples=(copy_json(context_state["retrieval"]) if context_enabled
                     else {row["id"]: [] for row in row_copy}),
-                producer=producer, allow_heldout_evaluation=allow_heldout_evaluation, **heldout_context, **replay_bound)
+                producer=producer, allow_heldout_evaluation=allow_heldout_evaluation,
+                **heldout_context, **replay_bound, **query_opening_options)
         finally:
             # A provider may return a NEW revoked mapping instead of mutating
             # the older object used by the generic evaluator's finally block.
@@ -5800,10 +5806,17 @@ def _load_local_reviewed_decoder_runtime(*, registry, current_admission_provider
             or tokenizer_options["pad_token"] is not None and (type(tokenizer_options["pad_token"]) is not str
                 or not 0 < len(tokenizer_options["pad_token"]) <= 512)) :
         raise TrainingJobValidationError("closed finite AdamW and lossless fast-tokenizer options required")
+    loader_opening_options = {}
+    if source_bound and not llama_profile:
+        from ...logic.autoformal import corpus_source_bindings, training_cycle_inputs
+
+        loader_opening_options["_opening_reuse"] = corpus_source_bindings._BoundSourceOpeningReuse(
+            training_cycle_inputs.MAX_REVIEWED_ARTIFACT_BYTES)
+
     def replay_source_bound(tokenizer):
         admission, bound = current()
         prepared = _prepare_reviewed_source_bound_worker_inputs(
-            _source_bound_job, registry, tokenizer, admission, bound, exposure, contexts)
+            _source_bound_job, registry, tokenizer, admission, bound, exposure, contexts, **loader_opening_options)
         binding = prepared["receipt"]
         continuation = None
         offset = 0
