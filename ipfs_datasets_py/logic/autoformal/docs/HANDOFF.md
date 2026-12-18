@@ -1,5 +1,21 @@
 # Current handoff
 
+## Preserve the scope of unresolved day counts
+
+LIR-23 keeps the source positions of the counted duration, named day
+modifier, and attached anchor. An exception such as “Sundays excepted”
+changes the calendar rather than supplying an ordinary unless condition.
+The legacy TDFOL bridge withholds overlapping candidates and retains only
+source coordinates for its hash-only consumers. The controlled compiler
+and decompiler withhold opaque day-count rules pending explicit calendar
+semantics. Verified semicolon neighbors retain their own projection and
+proof readiness. Stored readiness cannot clear an unresolved modifier.
+
+The current software selection passed 1,899 cases, including the 19
+failures reproduced after the initial day-count protections landed.
+This tests source and candidate custody. No calendar or legal interpretation
+was selected, and no Lean or model ran.
+
 ## Preserve qualifications on counted days
 
 LIR-23 now holds a modified day count before flat projection or a

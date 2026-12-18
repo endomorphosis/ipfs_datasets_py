@@ -30,7 +30,11 @@ from ipfs_datasets_py.logic.legal_ir.canonical_contracts import (
     contains_named_calendar_date,
     has_named_calendar_date_prefix,
 )
-from ipfs_datasets_py.logic.legal_ir.canonical_source_guards import analyze_canonical_source
+from ipfs_datasets_py.logic.legal_ir.canonical_source_guards import (
+    DAY_COUNT_MODIFIER_UNREPRESENTED,
+    analyze_canonical_source,
+    day_count_modifier_spans,
+)
 from ipfs_datasets_py.utils.cid_utils import cid_for_dag_json
 
 PROFILE = "explicit-qualifier-single-rule/v1"
@@ -322,6 +326,12 @@ class ExplicitQualifierCanonicalCompiler:
         if guard["requires_clarification"]:
             diagnostic = guard["diagnostics"][0]
             return _abstain(self, request, diagnostic["code"], diagnostic["message"], (diagnostic["start"], diagnostic["end"]))
+        modifiers = day_count_modifier_spans(request.source_text)
+        if modifiers:
+            return _abstain(
+                self, request, DAY_COUNT_MODIFIER_UNREPRESENTED,
+                "An explicit day-count convention requires a separate calendar interpretation.", modifiers[0],
+            )
         try:
             rule = _parse(
                 request.source_text,

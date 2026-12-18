@@ -645,6 +645,8 @@ def _temporal_phrase_text(record: Mapping[str, Any]) -> str:
     if not value:
         return ""
     raw_text = _clean_text(str(record.get("raw_text") or record.get("normalized_text") or ""))
+    if record.get("temporal_kind") == "unsupported_day_count_modifier" and raw_text:
+        return raw_text
     if raw_text and raw_text.lower().startswith(
         (
             "on ",

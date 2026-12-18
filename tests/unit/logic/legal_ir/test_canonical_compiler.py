@@ -363,7 +363,7 @@ def test_compiler_success_has_cid_bound_ir_source_map_and_lineage() -> None:
         IMPLEMENTATION_REPRESENTATIVE_ARM_IDENTITY_CID
     )
     assert provenance["compiler_config_cid"] == (TYPED_DEONTIC_COMPILER_CONFIG_CID)
-    assert provenance["parser_semantics_revision"] == "structured_exceptions_numeric_hours_modal_forms_purpose_quoted_cues_fronted_modal_scope_and_day_counts_v8"
+    assert provenance["parser_semantics_revision"] == "structured_exceptions_and_scoped_day_counts_v9"
     assert provenance["atom_projection_revision"] == ATOM_PROJECTION_REVISION
     assert provenance["selection_lineage_is_historical"] is True
     assert provenance["fallback_used"] is False
@@ -2702,6 +2702,28 @@ def test_day_count_convention_restricts_only_the_affected_rule_in_explicit_parti
     rule, = result.canonical_ir.rules
     assert (rule.actor, rule.action, rule.object) == ("company_a", "submit", "backup_report")
     issue, = result.unsupported_semantics
+    assert source[issue.start:issue.end] == duration
+
+
+@pytest.mark.parametrize("duration", [
+    "within 10 days (Sundays excepted)",
+    "within ten days (Sundays excepted) after receipt",
+    "within 10 days after receipt, excluding Sundays and public holidays",
+])
+def test_day_count_exclusion_preserves_verified_semicolon_neighbor(duration):
+    source = f"The Agency shall submit report; the Clerk shall file notice {duration}."
+    vocabulary = _vocabulary(
+        actors=("agency", "clerk"), actions=("submit", "file"), objects=("report", "notice"),
+        qualifiers=(duration, "within_10_days"),
+    )
+    compiler = TypedDeonticCanonicalCompiler()
+    request = _request(source, vocabulary=vocabulary)
+    strict = compiler.compile(request)
+    assert strict.status is OperationStatus.ABSTAINED and strict.canonical_ir is None
+    partial = compiler.compile(_request(source, vocabulary=vocabulary, allow_explicit_partial=True))
+    assert partial.canonical_ir.rules == (CanonicalRule("O", "agency", "submit", "report"),)
+    [issue] = partial.unsupported_semantics
+    assert issue.code == "typed_deontic.unrepresented_day_count_modifier"
     assert source[issue.start:issue.end] == duration
 
 

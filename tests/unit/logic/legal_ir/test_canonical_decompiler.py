@@ -674,6 +674,28 @@ def test_opaque_except_clause_cannot_become_a_typed_exception(
     assert refused.error.details == {"facet": facet, "delimiter": "except"}
 
 
+@pytest.mark.parametrize("facet", ["temporal", "conditions"])
+@pytest.mark.parametrize("atom", [
+    "within_ten_days_sundays_excepted",
+    "within_10_days_inclusive_of_sundays",
+])
+def test_day_count_exclusion_cannot_round_trip_as_an_opaque_atom(facet, atom):
+    from ipfs_datasets_py.logic.legal_ir.canonical_explicit_qualifiers import ExplicitQualifierCanonicalCompiler
+
+    rule = CanonicalRule("O", "clerk", "file", "notice", **{facet: (atom,)})
+    connector = "if " if facet == "conditions" else ""
+    source = "Clerk must file notice " + connector + atom.replace("_", " ") + "."
+    vocabulary = CanonicalAtomVocabulary(
+        actors=("clerk",), actions=("file",), objects=("notice",), qualifiers=(atom,),
+    )
+    observed = ExplicitQualifierCanonicalCompiler().compile(
+        CompilerRequest(source, "unresolved-day-count", vocabulary)
+    )
+    assert observed.status is OperationStatus.ABSTAINED and observed.canonical_ir is None
+    rendered = SourceWithheldCanonicalDecompiler().decompile(_request(rule))
+    assert rendered.status is OperationStatus.ABSTAINED and rendered.text is None
+
+
 def test_except_substring_in_opaque_object_retains_its_role():
     from ipfs_datasets_py.logic.legal_ir.canonical_compiler import TypedDeonticCanonicalCompiler
 

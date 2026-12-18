@@ -136,7 +136,7 @@ _DAY_COUNT = re.compile(
     r"\b(?:within|(?:not|no)\s+(?:later|more|less)\s+than|for|"
     r"(?:for\s+)?(?:at\s+least|(?:a\s+)?minimum\s+of))\s+"
     rf"(?:\d+|a|(?:{SPELLED_SMALL_NUMBER})(?:\s+\(\d+\))?)\s+"
-    r"(?:(?:calendar|business)\s+)?days?\b",
+    r"(?:(?:calendar|business)\s+)?(?:days?|weeks?|months?|years?|hours?)\b",
     re.IGNORECASE,
 )
 _CALENDAR_ITEM = (
@@ -155,36 +155,67 @@ _DAY_LIST = re.compile(
 _DAY_COUNT_BREAK = re.compile(
     r"[.;!?]|\b(?:shall|must|may(?!\s+\d)|unless|provided|if|when|where)\b", re.IGNORECASE,
 )
+_DAY_COUNT_ANCHOR = re.compile(
+    r"\s+(?:after|from|before|following)\s+(?P<event>[^,;.!?()]{1,256}?)"
+    r"(?=\s+(?:if|unless|provided\s+that|subject\s+to|then)\b|[,;.!?()]|$)",
+    re.IGNORECASE,
+)
 
 
-def day_count_modifier_spans(source: object) -> tuple[tuple[int, int], ...]:
-    """Locate explicit counting conventions without deciding which days count.
+def day_count_modifier_details(source: object) -> list[dict[str, object]]:
+    """Keep exact duration, modifier and optional anchor evidence without counting days.
 
     A weekday list can follow the quantity or its trigger. Stop at the next
     duration, condition or duty, and leave ordinary object exceptions alone.
     """
     if not isinstance(source, str) or not _DAY_COUNT.search(source):
-        return ()
+        return []
     syntax = _opaque_quoted_view(source)
-    spans = []
+    details = []
     starts = list(_DAY_COUNT.finditer(syntax))
     for i, match in enumerate(starts):
-        limit = starts[i + 1].start() if i + 1 < len(starts) else len(syntax)
+        next_duration = starts[i + 1].start() if i + 1 < len(starts) else len(syntax)
+        limit = next_duration
         stop = _DAY_COUNT_BREAK.search(syntax, match.end(), limit)
         if stop:
             limit = stop.start()
         for days in _DAY_LIST.finditer(syntax, match.end(), limit):
             if not (days["prefix"] or days["suffix"]):
                 continue
-            gap = syntax[match.end():days.start()].strip(" \t\r\n,(")
+            separator = syntax[match.end():days.start()]
+            gap = separator.strip(" \t\r\n,(")
             if gap and not re.match(r"(?:after|from|before|following)\s", gap, re.IGNORECASE):
                 break
             end = days.end()
-            if "(" in syntax[match.end():days.start()] and syntax.startswith(")", end):
-                end += 1
-            spans.append((match.start(), end))
+            if separator.rstrip().endswith("("):
+                closing = re.match(r"\s*\)", syntax[end:limit])
+                if closing:
+                    end += closing.end()
+            anchor_span = []
+            if gap:
+                event = _DAY_COUNT_ANCHOR.fullmatch(syntax, match.end(), days.start() - (
+                    len(separator) - len(separator.rstrip(" \t\r\n,("))
+                ))
+                if event:
+                    anchor_span = list(event.span("event"))
+            else:
+                event = _DAY_COUNT_ANCHOR.match(syntax, end, next_duration)
+                if event:
+                    end = event.end()
+                    anchor_span = list(event.span("event"))
+            details.append({
+                "span": [match.start(), end],
+                "duration_span": list(match.span()),
+                "exclusion_span": list(days.span()),
+                "anchor_span": anchor_span,
+            })
             break
-    return tuple(spans)
+    return details
+
+
+def day_count_modifier_spans(source: object) -> tuple[tuple[int, int], ...]:
+    """Locate detailed counting conventions in the original source."""
+    return tuple(tuple(item["span"]) for item in day_count_modifier_details(source))
 
 
 # A class excluded from a regulated actor is not itself that actor. The
