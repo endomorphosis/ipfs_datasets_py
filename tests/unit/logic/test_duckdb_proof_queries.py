@@ -1004,3 +1004,66 @@ def test_aggregate_template_requires_checked_lookup_before_reuse(kind):
         if flag in compiled.result_columns:
             before = compiled.sql.split(f"END AS {flag}", 1)[0]
             assert "WHEN pe.requires_coverage_replay THEN FALSE" in before.rsplit("END AS", 1)[-1]
+
+
+def test_key_revocation_survives_reissue_and_missing_entry() -> None:
+    from ipfs_datasets_py.logic.common.duckdb_proof_queries import PremiseRow
+
+    entry = _trusted_entry(created_at=100.0)
+    same_key = _trusted_entry(
+        key=entry.key, created_at=101.0, result_id="result:reissue"
+    )
+    unrelated = _trusted_entry(
+        key=_unified_key(property_value={"property_id": "prop:unrelated"}),
+        created_at=101.0,
+    )
+    key = entry.key.digest
+    parent = content_digest("parent:revoked-dependency")
+    catalog = _catalog_with(entry, unrelated)
+    catalog.premises.extend([
+        PremiseRow(key, content_digest("retained:premise"), 0),
+        PremiseRow(parent, key, 0),
+    ])
+    # A key veto is immediate, including when the recorded clock is ahead.
+    veto = catalog.revoke(
+        entry.entry_digest, key_digest=key, reason="withdrawn", created_at=500.0
+    )
+    catalog.put_entry(same_key)
+    row, = evaluate_query(catalog, "proof_hit_miss", key_digest=key, now=102.0).rows
+    assert row["hit"] is True and row["entry_digest"] == same_key.entry_digest
+    assert row["usable"] is False and row["revocation_id"] == veto.revocation_id
+    other, = evaluate_query(
+        catalog, "proof_hit_miss", key_digest=unrelated.key.digest, now=102.0
+    ).rows
+    assert other["usable"] is True and other["is_revoked"] is False
+
+    del catalog.entries[key]
+    for kind, selector in (
+        ("proof_hit_miss", key),
+        ("applicability", key),
+        ("premises", key),
+        ("dependency_closure", parent),
+        ("revocation", key),
+    ):
+        row = evaluate_query(catalog, kind, key_digest=selector, now=102.0).rows[0]
+        assert row["entry_digest"] is None
+        assert row["is_revoked"] is True and row["revocation_id"] == veto.revocation_id
+        assert row["promotable"] is False and row["applicable"] is False
+        assert row["applicability_reason"] == "revoked"
+        if kind == "proof_hit_miss":
+            assert row["hit"] is False and row["usable"] is False
+
+
+def test_entry_only_revocation_does_not_block_a_different_entry_at_the_same_key() -> None:
+    entry = _trusted_entry(created_at=100.0)
+    replacement = _trusted_entry(
+        key=entry.key, created_at=101.0, result_id="result:replacement"
+    )
+    catalog = _catalog_with(entry)
+    catalog.revoke(entry.entry_digest, reason="withdrawn", created_at=100.0)
+    catalog.put_entry(replacement)
+    row, = evaluate_query(
+        catalog, "proof_hit_miss", key_digest=entry.key.digest, now=102.0
+    ).rows
+    assert row["entry_digest"] == replacement.entry_digest
+    assert row["usable"] is True and row["is_revoked"] is False

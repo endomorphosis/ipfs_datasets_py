@@ -158,6 +158,24 @@ def _require_qualified_theorem_verdict(status: ResultStatus, payload: FrozenMap)
             raise AuthorityMismatchError(f"{field} does not permit a theorem verdict")
 
 
+def _require_theorem_verdict_for_request(
+    status: ResultStatus, request: BackendRequest, backend_id: str
+) -> None:
+    if status not in (ResultStatus.PROVED, ResultStatus.DISPROVED):
+        return
+    payload = request.payload
+    _require_qualified_theorem_verdict(status, payload)
+    # These exact wire identities are reserved for prospective kernel plans,
+    # including detached requests that omit or assert qualification flags.
+    if (
+        "legal-corpus-v2-closed-kernel-theorem-native@1"
+        in (request.requested_backend_id, backend_id)
+        or payload.get("encoding") == "lean4-kernel-proposition-json/v1"
+        or payload.get("schema") == "legal-corpus-source-bound-physical-modal-kernel-request/v1"
+    ):
+        raise AuthorityMismatchError("prospective kernel request does not permit a theorem verdict")
+
+
 def _sequence(values: Any, field_name: str) -> Sequence[Any]:
     # Iterating a mapping before validation would silently discard the values
     # and could reproduce the digest of an unrelated list of premise IDs.
@@ -815,7 +833,7 @@ class BoundedResult:
             ResultStatus.ERROR,
         }:
             raise ProtocolValidationError("a non-successful attempt can produce only unknown/error")
-        _require_qualified_theorem_verdict(status, request.payload)
+        _require_theorem_verdict_for_request(status, request, attempt.backend_id)
         frozen_payload = payload if isinstance(payload, FrozenMap) else FrozenMap(payload)
         effective_output_digest = output_digest or attempt.output_digest
         if not effective_output_digest:
@@ -1045,7 +1063,7 @@ def _verify_result_bindings(
         )
     # Deserialization need not pass through for_attempt. Both receipt
     # families rejoin the independently supplied request here.
-    _require_qualified_theorem_verdict(result.status, request.payload)
+    _require_theorem_verdict_for_request(result.status, request, attempt.backend_id)
 
 
 @dataclass(frozen=True, slots=True)
