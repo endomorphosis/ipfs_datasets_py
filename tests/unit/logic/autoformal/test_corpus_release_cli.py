@@ -4339,6 +4339,80 @@ def test_physical_v4_corpus_row_handoff_requires_the_same_current_training_bindi
         {"verified_corpus_row_bindings": [item["verified_corpus_row"] for item in receipt["rows"]]}, packet)
 
 
+@pytest.mark.parametrize(("selection", "error"), [
+    ("current", None),
+    ("training-operation", "ready reviewed heldout evaluation consumer binding required"),
+    ("unreviewed-exposure", "ready reviewed heldout evaluation consumer binding required"),
+    ("other-clock", "physical review and heldout admission evaluation times differ"),
+    ("other-graph", "reviewed corpus selection belongs to a different reviewed graph CID or digest"),
+])
+def test_physical_v4_corpus_row_handoff_requires_the_same_current_heldout_binding(
+        source_bound_physical_context_packet, selection, error):
+    from inspect import signature
+
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_consumer_binding as consumer
+    from tests.unit.optimizers.logic_theorem_optimizer import test_legal_span_consumer_binding as fixtures
+
+    packet = source_bound_physical_context_packet
+    control = packet["control"]
+    source_options = packet["source_options"]
+    operation = "training" if selection == "training-operation" else "heldout_evaluation"
+    _, admission, _, rows, options = fixtures.reviewed_public_mixed_consumer_case(
+        operation=operation, current=control["case"])
+    admitted = dict(signature(admission.assess_reviewed_norm_admission_v3).bind(
+        *control["args"], **control["kwargs"]).arguments)
+    options.update(admission_inputs=admitted,
+                   expected_admission_inputs_sha256=consumer.reviewed_admission_inputs_sha256(admitted))
+    if selection == "unreviewed-exposure":
+        options["exposure_records"][0]["target_exposure"] = "unknown"
+        options["expected_exposure_sha256"] = fixtures.digest(options["exposure_records"])
+    binding = consumer.prepare_reviewed_source_span_consumer_binding_v3(
+        rows, **options, bound_component_inputs=source_options["bound_component_inputs"])
+    current = _physical_v4_review_observation_inputs(control)
+    if selection == "other-clock":
+        current["at_time_utc"] = _physical_v4_review_time_offset(current["at_time_utc"], 1)
+    graph_cid = cid("other physical graph") if selection == "other-graph" else control["graph"]["record_cid"]
+
+    def prepare():
+        return release.prepare_reviewed_corpus_evaluation_handoff_v1(
+            packet["raw"], expected_request_sha256=packet["request_sha256"], current_review=current,
+            expected_reviewed_corpus_graph=(control["graph_sha"], graph_cid),
+            evaluation_binding=binding, evaluation_rows=rows, split_manifest=options["split_manifest"],
+            admission_inputs=admitted, exposure_records=options["exposure_records"], **source_options)
+
+    stored = binding.receipt()
+    assert stored["operation"] == operation
+    assert stored["status"] == ("blocked" if selection == "unreviewed-exposure" else "ready")
+    if error is not None:
+        with pytest.raises(ValueError, match=error):
+            prepare()
+        return
+
+    receipt = prepare()
+    assert receipt["schema"] == "legal-reviewed-corpus-evaluation-handoff/v1"
+    assert receipt["request_sha256"] == packet["request_sha256"]
+    assert receipt["reviewed_corpus_graph"]["graph_cid"] == graph_cid
+    assert receipt["bound_component_identity"] == stored["bound_component_identity"]
+    assert receipt["admission_assessment_sha256"] == stored["admission_assessment_sha256"]
+    assert receipt["input_sha256s"] == stored["input_sha256s"]
+    assert receipt["heldout_evaluation"] == stored["heldout_evaluation"]
+    assert receipt["heldout_evaluation"]["purpose"] == consumer.REVIEWED_HELDOUT_PURPOSE
+    assert receipt["heldout_evaluation"]["inference_context_enforced"] is False
+    assert receipt["provenance_kind"] == "fictional_fixture"
+    assert receipt["training_mask"] == receipt["reviewed_evaluation_gold_mask"] == 0
+    assert receipt["evaluation_executed"] is receipt["proof_authority"] is receipt["corpus_admitted"] is False
+    assert len(rows) == len(receipt["rows"]) == 3
+    for item, record in zip(receipt["rows"], stored["rows"], strict=True):
+        assert set(item) == {"id", "source_text_sha256", "canonical_ir_sha256", "verified_corpus_row"}
+        assert item["id"] == record["id"]
+        assert item["source_text_sha256"] == record["source_text_sha256"]
+        assert item["canonical_ir_sha256"] == record["canonical_ir_sha256"]
+        assert item["verified_corpus_row"]["source_occurrence_cid"] == record["occurrence_cid"]
+    _assert_verified_corpus_rows(
+        {"verified_corpus_row_bindings": [item["verified_corpus_row"] for item in receipt["rows"]]}, packet)
+
+
 def test_source_bound_physical_closure_refuses_valid_foreign_modal_handoff(
         source_bound_physical_modal_packet, tmp_path):
     _, _, _, pins = _retained_modal_claim_cli_files(tmp_path / "elsewhere", mixed=True)

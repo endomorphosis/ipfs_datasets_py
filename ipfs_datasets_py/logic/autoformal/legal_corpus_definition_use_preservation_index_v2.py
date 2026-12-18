@@ -141,17 +141,31 @@ def prepare_definition_use_preservation_index_v2(
     reader._bound_tree(packet_arguments, reader.MAX_INPUT_BYTES, allow_bytes=True)
     _need(_tree_digest(packet_arguments) == input_digest,
           "complete original packet arguments changed across packet replay")
+    _need(type(retained) is reader.RetainedDefinitionUsePreservationPacket
+          and type(retained.observation_json) is str, "exact retained index observation required")
     observation_raw = retained.observation_json.encode("utf-8")
     _need(_sha(observation_raw) == expected_packet_observation_sha256,
           "independent exact current packet-observation pin differs")
-    observation = retained.to_dict()
+    observation = reader._parse(observation_raw)
+    _need(type(observation) is dict, "retained index observation document required")
+    files, inventory = reader._packet_document(retained.files)
+    receipt_raw = files["build-receipt.json"]
+    # Both the content-addressed record and the separate bytes it describes
+    # cross the reader boundary. Bind the consumed bytes to the same record.
+    inventory_wire = reader._wire(inventory)
+    _need(inventory_wire == reader._wire(observation["packet_inventory"])
+          and _sha(inventory_wire) == observation["packet_bundle_sha256"]
+          == packet_arguments["expected_bundle_sha256"]
+          and _sha(receipt_raw) == observation["receipt_file_sha256"]
+          == packet_arguments["expected_receipt_file_sha256"],
+          "retained packet bytes differ from pinned index observation")
     _need(all(observation[field] is False for field in reader.FALSE_FLAGS)
           and all(value is False for value in observation["authority"].values())
           and type(observation["training_mask"]) is int and observation["training_mask"] == 0
           and type(observation["evaluation_gold_mask"]) is int and observation["evaluation_gold_mask"] == 0,
           "packet readback cannot grant index proof/source/review authority")
     reader._bound_tree(packet_arguments, reader.MAX_INPUT_BYTES, allow_bytes=True)
-    manifest = reader._parse(dict(retained.files)["project/corpus-manifest.json"])
+    manifest = reader._parse(files["project/corpus-manifest.json"])
     _, store, contracts = _owners()
     source = Path(store.__file__).resolve()
     store_pin = _sha(source.read_bytes())
@@ -192,7 +206,6 @@ def prepare_definition_use_preservation_index_v2(
     }
     key = store.build_unified_proof_key(**key_material).require_all_dimensions()
     observation_reference = store.ImmutableEnvelopeReference.from_bytes(observation_raw, media_type="application/json")
-    receipt_raw = dict(retained.files)["build-receipt.json"]
     receipt_reference = store.ImmutableEnvelopeReference.from_bytes(receipt_raw, media_type="application/json")
     payload = {
         "schema": SCHEMA, "profile": PROFILE, "scope": "retrievable historical engineering observation only",

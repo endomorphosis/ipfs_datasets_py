@@ -1,5 +1,20 @@
 # Current handoff
 
+## Bind held-out corpus rows and preservation-index replay
+
+Physical V4 now has a separate receipt for a complete held-out evaluation
+component. It joins verified Parquet row identities to the exact reviewed
+source and typed-target digests, frozen split, and dependency group.
+Training and evaluation bindings keep their own operation checks.
+The existing evaluator still owns inference context and scoring.
+The fixture verifies the software handoff and leaves Title 10 review pending.
+
+The V2 preservation index now reads its claims from the pinned observation
+and checks the returned receipt and file inventory against that observation
+before indexing. A changed build receipt, project manifest, or parsed
+toolchain cannot inherit a matching observation digest. This covers
+retained engineering observations in FOL and TDFOL.
+
 ## Compare proof styles on fixed list statements
 
 The [dated list API](guides/uscode_source_coordinates.md#measuring-proof-length-for-dated-lists)
