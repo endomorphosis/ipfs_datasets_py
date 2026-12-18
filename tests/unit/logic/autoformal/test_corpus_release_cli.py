@@ -4354,6 +4354,46 @@ def _change_input_on_physical_law_close(monkeypatch, packet, change):
     return closed
 
 
+@pytest.mark.parametrize(("selection", "error"), [
+    ("review", "current review selection changed during physical replay"),
+    ("viewer", "law viewer readback selection changed during physical replay"),
+])
+def test_physical_v4_closes_current_review_and_viewer_selections(
+        source_bound_physical_context_packet, selection, error, monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+
+    packet = source_bound_physical_context_packet
+    control = packet["control"]
+    current = _physical_v4_review_observation_inputs(control)
+    options = dict(packet["source_options"],
+        expected_reviewed_corpus_graph=(control["graph_sha"], control["graph"]["record_cid"]))
+    seen = []
+    if selection == "review":
+        def change_review():
+            observations = current["observed_artifact_sha256s"]
+            artifact = next(iter(observations))
+            current["observed_artifact_sha256s"] = {**observations, artifact: "0" * 64}
+
+        seen = _change_input_on_physical_law_close(monkeypatch, packet, change_review)
+    else:
+        _, modeled = _modeled_immutable_law_viewer_v4(packet["request"])
+        viewer = _immutable_law_viewer_receipt_wire(modeled)
+        original = viewer.copy()
+
+        def verify_original(raw, digest):
+            assert (raw, digest) == (original["receipt_raw"], original["expected_receipt_sha256"])
+            seen.append(digest)
+            viewer["expected_receipt_sha256"] = "0" * 64
+            return True
+
+        options.update(law_viewer_readback=viewer, verify_original_law_viewer_readback=verify_original)
+    with pytest.raises(ValueError, match=error):
+        release.validate_uscode_release_closure_v4(
+            packet["raw"], expected_request_sha256=packet["request_sha256"],
+            current_review=current, **options)
+    assert len(seen) == 1
+
+
 @pytest.mark.parametrize("selection", ["current", "split-blocked", "other-clock", "changed-admission"])
 def test_physical_v4_corpus_row_handoff_requires_the_same_current_training_binding(
         source_bound_physical_context_packet, selection, monkeypatch):
@@ -4586,6 +4626,33 @@ def detached_physical_bound_heldout_evaluation(tmp_path_factory):
     assert all(not path.exists() for path in (*packet["original_files"], packet["original_paired_root"]))
     physical.update(replay_retained_artifacts=True, retained_paired_cache_files=packet["archived_tables"])
     return packet, arguments, physical, handoff
+
+
+def test_physical_v4_closes_retained_paired_cache_selection(detached_physical_bound_heldout_evaluation):
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+
+    packet, _, arguments, _ = detached_physical_bound_heldout_evaluation
+    tables = arguments["retained_paired_cache_files"].copy()
+    _, modeled = _modeled_immutable_law_viewer_v4(packet["request"])
+    viewer = _immutable_law_viewer_receipt_wire(modeled)
+    seen = []
+
+    def verify_original(raw, digest):
+        assert (raw, digest) == (viewer["receipt_raw"], viewer["expected_receipt_sha256"])
+        seen.append(digest)
+        path = next(iter(tables))
+        tables[path] = tables[path] + b"\n"
+        return True
+
+    with pytest.raises(ValueError, match="retained paired-cache selection changed during physical replay"):
+        release.validate_uscode_release_closure_v4(
+            packet["raw"], expected_request_sha256=packet["request_sha256"],
+            current_review=arguments["current_review"],
+            expected_reviewed_corpus_graph=arguments["expected_reviewed_corpus_graph"],
+            replay_retained_artifacts=True, retained_paired_cache_files=tables,
+            law_viewer_readback=viewer, verify_original_law_viewer_readback=verify_original,
+            **packet["source_options"])
+    assert len(seen) == 1
 
 
 @pytest.mark.parametrize("selection", ["training", "heldout", "wrong-table", "after-callback"])

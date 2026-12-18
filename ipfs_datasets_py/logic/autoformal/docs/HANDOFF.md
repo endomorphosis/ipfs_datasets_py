@@ -12236,6 +12236,11 @@ and reconstructs the declaration bindings from the executed inputs before joinin
 them to the current verified corpus rows. The resulting observation keeps its
 conditional, historical scope. Proof authority and eligibility stay pending.
 
+Direct physical V4 release checks now recheck the selected review, viewer
+receipt and archived paired tables at the closing boundary. This keeps
+the returned observation tied to the current caller selection when file
+close or a viewer verifier changes the supplied evidence during replay.
+
 The mixed-sort reconstruction diagnostics replay both retained §7214
 alternatives through the existing sorted relational validator. Each
 self-comparison matches all 111 typed paths. Both cross-comparisons keep
