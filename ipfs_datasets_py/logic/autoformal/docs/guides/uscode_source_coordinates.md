@@ -1040,6 +1040,21 @@ evidence. The v8 training replay has a separate identity.
 A cold replay binds the current statement, source, cohort, generated body,
 toolchain, request, full binding and exact CID. Altered force or duplicate words
 must cause native rejection before a comparison can be used for training.
+
+For this comparison, keep the original JSON bytes from `feedback`. The
+reader reconstructs the profile request and both negative controls from
+the selected occurrence, including the row digest and resource bounds.
+Even if two occurrences generate identical Lean text, a rejection for one
+cannot be used for the other. Each saved result must agree with its
+source binding, capability, executable, import policy, witness and
+diagnostics. A timeout or missing result cannot establish a rejection.
+
+Replay also checks the checkpoint identity, rows, selected prefix and
+totals. Keep both attempts for every incorrect parseable prediction.
+An unparseable prediction contributes to the total without a proof
+attempt. Neither outcome earns a strategy update. If replay fails, keep
+the original release and its pins for inspection.
+
 `proof-policy` updates the shared strategy weights from training slots only.
 The score is 1024 divided by 1024 plus the proof-body byte count, with the
 entire denominator in parentheses. Only the recipe can vary. Model text

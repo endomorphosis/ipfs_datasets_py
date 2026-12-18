@@ -143,11 +143,11 @@ def _bounds():
                                     max_memory_bytes=768 << 20, max_output_bytes=65536)
 
 
-def check_statement(probe, backend, *, recipe="product", expected_proposition=None):
-    """A profile probe or a negative control. Never itself a cache admission."""
+def _statement_request(probe, recipe, expected_proposition=None):
+    """Regenerate the exact profile or control request, including occurrence and limits."""
     submitted = probe.generate(STRATEGIES[recipe])
     expected = probe.statement if expected_proposition is None else expected_proposition
-    request = protocol.BackendRequest(
+    return protocol.BackendRequest(
         request_id="probe:" + probe.row_sha256, claim_id="source:" + probe.source_sha256,
         declaration_id=probe.artifact.declaration_id, claim_digest=stable_digest({"target": expected}),
         obligation_id=probe.artifact.proof_obligations[0].obligation_id,
@@ -155,7 +155,11 @@ def check_statement(probe, backend, *, recipe="product", expected_proposition=No
         logic_family="lean4", query_kind=protocol.QueryKind.THEOREM_PROOF, bounds=_bounds(),
         payload={"encoding": "lean4", "source": submitted, "expected_declaration": NAME,
                  "expected_proposition": expected}, requested_backend_id="lean")
-    return backend.run(request)
+
+
+def check_statement(probe, backend, *, recipe="product", expected_proposition=None):
+    """A profile probe or a negative control. Never itself a cache admission."""
+    return backend.run(_statement_request(probe, recipe, expected_proposition))
 
 
 def _checked(receipt, *, submitted, proposition):
@@ -287,32 +291,77 @@ def _flip(term, kind):
 
 def _check_negative(probe, receipt, recipe, bootstrap, *, result):
     """Infrastructure failures and inconclusive diagnostics are not rejections."""
+    if not isinstance(result, lean.TheoremResult) or receipt.native_identity is None:
+        return False
+    request = _statement_request(probe, recipe)
     diagnostics = receipt.diagnostics
+    identity = receipt.native_identity
+    capability = result.metadata.get("capability")
     return (not probe.source_agrees and not receipt.accepted
-            and isinstance(result, lean.TheoremResult)
             and result.status is lean.ResultStatus.ERROR
             and not result.exceeded_bounds
-            and result.witness.get("receipt_id") == receipt.receipt_id
+            and receipt.request_digest == request.digest
+            and receipt.plane is lean.CapabilityPlane.NATIVE
+            and receipt.translation is None and not receipt.expected_proposition_checked
+            and capability is not None and capability.get("native_available") is True
+            and capability.get("native", {}).get("executable") == identity.resolved_executable
+            and wire(result.witness.to_dict()) == wire(receipt._theorem_witness())
             and result.diagnostics == diagnostics and len(diagnostics) == 1
             and result.reason == diagnostics[0]
             and receipt.native_identity_checked_after_compile
-            and receipt.toolchain.to_dict() == bootstrap.toolchain.to_dict()
-            and receipt.native_identity is not None
-            and receipt.native_identity.observation_kind == "bounded_native_version_probe"
+            and wire(receipt.toolchain.to_dict()) == wire(bootstrap.toolchain.to_dict())
+            and receipt.axiom_policy_digest == bootstrap.axiom_policy_digest
+            and identity.observation_kind == "bounded_native_version_probe"
+            and identity.identity_digest == bootstrap.toolchain.metadata["native_identity_digest"]
             and receipt.expected_proposition == probe.statement and receipt.theorem_name == NAME
-            and receipt.submitted_source == probe.generate(STRATEGIES[recipe])
+            and receipt.submitted_source == request.payload["source"]
             and diagnostics[0].startswith("lean reported error diagnostics: ")
             and ("Type mismatch" in diagnostics[0] or "Tactic `rfl` failed" in diagnostics[0]))
+
+
+def _control_record(probe, outcome, recipe, bootstrap):
+    return {"receipt_file_sha256": sha(wire(outcome.to_dict())), "term": probe.term, "recipe": recipe,
+            "fidelity_mismatch": not probe.source_agrees,
+            "native_rejection": _check_negative(probe, outcome.receipt, recipe, bootstrap,
+                                                result=outcome.result),
+            "accepted": outcome.receipt.accepted, "reward": 0}
 
 
 def _save_raw(probe, backend, *, path, recipe, bootstrap):
     outcome = check_statement(probe, backend, recipe=recipe)
     path.write_bytes(wire(outcome.to_dict()))
-    return {"receipt_file_sha256": file_sha(path), "term": probe.term, "recipe": recipe,
-            "fidelity_mismatch": not probe.source_agrees,
-            "native_rejection": _check_negative(probe, outcome.receipt, recipe, bootstrap,
-                                                result=outcome.result),
-            "accepted": outcome.receipt.accepted, "reward": 0}
+    control = _control_record(probe, outcome, recipe, bootstrap)
+    require(file_sha(path) == control["receipt_file_sha256"], "changed control output")
+    return control
+
+
+def _replay_control(probe, path, control, recipe, bootstrap):
+    """Rejoin the original adapter outcome before counting an observed rejection."""
+    raw = _pinned(path, control["receipt_file_sha256"])
+
+    def plane(state):
+        # The availability Boolean is derived and checked in the complete wire below.
+        return lean.KernelCapabilityState(**{k: v for k, v in state.items() if k != "available"})
+
+    try:
+        capability = raw["capability"]
+        cap = lean.DualPlaneCapability(
+            kernel_id=capability["kernel_id"], native=plane(capability["native"]),
+            wasm=plane(capability["wasm"]),
+            browser=plane(capability["browser"]) if capability["browser"] is not None else None)
+        request = _statement_request(probe, recipe)
+        outcome = lean.LeanKernelOutcome(
+            request=request, request_digest=request.digest,
+            source_binding=lean.LeanSourceBinding.bind(request, request.payload["source"]),
+            capability=cap, receipt=lean.LeanKernelReceipt.from_dict(raw["receipt"]),
+            result=lean.TypedBackendResult.from_dict(raw["result"]))
+    except (AttributeError, KeyError, TypeError, ValueError) as exc:
+        raise ValueError("invalid saved control outcome") from exc
+    # Re-encoding also checks derived fields, repeated evidence, JSON types
+    # and the unambiguous bytes written by _save_raw.
+    expected = _control_record(probe, outcome, recipe, bootstrap)
+    require(wire(control) == wire(expected), "control does not match the saved outcome")
+    return expected["native_rejection"]
 
 
 def _forecast(directory, manifest_sha256, partitions, report_path, report_sha256, split):
@@ -335,6 +384,23 @@ def _admissible(row, prediction):
             and prediction.get("term") == row["term"] and prediction["source_bound"] is True
             and prediction["encode_exact"] is True and prediction["encode"]["target_access"] is False
             and prediction["encode"]["teacher_forcing"] is False)
+
+
+def _count_slot(counts, slot):
+    """Accumulate the same counters on recording and after replaying each slot."""
+    if slot["proofs"]:
+        counts["bound_proofs"] += len(slot["proofs"])
+        counts["distinct_proved_predictions"] += 1
+        for kind, control in slot["controls"].items():
+            counts["rejected_" + kind] += int(control["native_rejection"])
+            counts["control_attempts"] += 1
+    elif slot["rejected"]:
+        counts["failed_predictions"] += 1
+        for control in slot["rejected"].values():
+            counts["failed_prediction_attempts"] += 1
+            counts["mismatch_rejections"] += int(control["native_rejection"])
+    else:
+        counts["unparseable_predictions"] += 1
 
 
 def harvest(directory, *, manifest_sha256, partitions, report_path, report_sha256, split,
@@ -369,25 +435,17 @@ def harvest(directory, *, manifest_sha256, partitions, report_path, report_sha25
                 selected = _publish_proof(prob, backend, recipe=recipe, context=context, root=folder/"cache")
                 value = reload_reward(prob, bootstrap, recipe=recipe, root=folder/"cache", selected=selected)
                 item["proofs"][recipe] = {"selected": selected, "reward": value.to_dict()}
-                counts["bound_proofs"] += 1
-            counts["distinct_proved_predictions"] += 1
             if split == "train":
                 for kind in ("modal", "duplicate"):
                     bad = problem(row, _flip(guess["term"], kind), cohort_sha256=manifest_sha256)
                     item["controls"][kind] = _save_raw(bad, backend, path=folder/(kind+".json"),
                                                        recipe="product", bootstrap=bootstrap)
-                    counts["rejected_" + kind] += int(item["controls"][kind]["native_rejection"])
-                    counts["control_attempts"] += 1
         elif guess.get("term"):
             prob = problem(row, guess["term"], cohort_sha256=manifest_sha256)
-            counts["failed_predictions"] += 1
             for recipe in STRATEGIES:
                 item["rejected"][recipe] = _save_raw(prob, backend, path=folder/(recipe+".json"),
                                                      recipe=recipe, bootstrap=bootstrap)
-                counts["failed_prediction_attempts"] += 1
-                counts["mismatch_rejections"] += int(item["rejected"][recipe]["native_rejection"])
-        else:
-            counts["unparseable_predictions"] += 1
+        _count_slot(counts, item)
         (folder/"slot.json").write_bytes(wire(item))
         slots.append(file_sha(folder/"slot.json"))
     summary = {"schema": SCHEMA, "cohort_sha256": manifest_sha256, "split": split,
@@ -400,10 +458,13 @@ def harvest(directory, *, manifest_sha256, partitions, report_path, report_sha25
     return summary
 
 
-def _pinned(path, digest):
+def _pinned(path, digest, *, canonical=False):
     raw = path.read_bytes()
     require(sha(raw) == digest, "feedback evidence changed")
-    return json.loads(raw)
+    value = json.loads(raw)
+    if canonical:
+        require(wire(value) == raw, "ambiguous or noncanonical feedback evidence")
+    return value
 
 
 def replay(directory, *, manifest_sha256, partitions, report_path, report_sha256, evidence, evidence_sha256):
@@ -412,7 +473,7 @@ def replay(directory, *, manifest_sha256, partitions, report_path, report_sha256
     Pay a formal proof reward for a fixed ground reading. This does not
     compare alternate readings to a supposed legally authoritative reading.
     """
-    summary = _pinned(evidence/"evidence.json", evidence_sha256)
+    summary = _pinned(evidence/"evidence.json", evidence_sha256, canonical=True)
     require(summary["schema"] == SCHEMA and summary["split"] == "train" and summary["holdout_read"] is False
             and all(summary[k] is False for k in pairs._LIMITS)
             and summary["cohort_sha256"] == manifest_sha256 and summary["parent"] == report_sha256,
@@ -423,23 +484,44 @@ def replay(directory, *, manifest_sha256, partitions, report_path, report_sha256
 
 
 def _replay_slots(evidence, summary, rows, forecast, manifest_sha256):
-    predictions = _pinned(evidence/"predictions.json", summary["predictions"])
-    require(predictions["rows"] == forecast["rows"] and forecast["checkpoint_weights_sha256"] == summary["weights"]
-            and summary["available"] == len(rows), "inference mismatch")
-    bootstrap = lean.LeanKernelReceipt.from_dict(_pinned(evidence/"profile.json", summary["bootstrap"]))
+    from collections import Counter
+
+    predictions = _pinned(evidence/"predictions.json", summary["predictions"], canonical=True)
+    require(wire(predictions["rows"]) == wire(forecast["rows"])
+            and predictions.get("checkpoint_weights_sha256") == forecast["checkpoint_weights_sha256"]
+            and forecast["checkpoint_weights_sha256"] == summary["weights"]
+            and type(summary["available"]) is int and summary["available"] == len(rows) == len(predictions["rows"]),
+            "inference mismatch")
+    limit = summary["limit"]
+    require(rows and (limit is None or type(limit) is int and 0 < limit <= len(rows))
+            and type(summary["updates"]) is int and summary["updates"] == 0
+            and summary["assumption"] == "controlled syntax only",
+            "invalid proof observation scope")
+    bootstrap = lean.LeanKernelReceipt.from_dict(_pinned(evidence/"profile.json", summary["bootstrap"], canonical=True))
     initial = problem(rows[0], rows[0]["term"], cohort_sha256=manifest_sha256)
     _checked(bootstrap, submitted=initial.generate(STRATEGIES["product"]), proposition=initial.statement)
-    require(bootstrap.native_identity.executable_sha256 == summary["executable"], "wrong native identity")
+    require(bootstrap.native_identity.executable_sha256 == summary["executable"]
+            and bootstrap.request_digest == _statement_request(initial, "product").digest,
+            "wrong native identity or profile request")
     observations = []
-    batch = rows[:summary["limit"]]
+    counts = Counter()
+    batch = rows[:limit]
     for i, (row, digest) in enumerate(zip(batch, summary["slots"], strict=True)):
         folder = evidence/str(i)
-        slot = _pinned(folder/"slot.json", digest)
+        slot = _pinned(folder/"slot.json", digest, canonical=True)
         guess = predictions["rows"][i]
         require(slot["id"] == row["id"] and slot["row"] == sha(wire(row)) and slot["prediction"] == sha(wire(guess)),
                 "slot identity mismatch")
+        require(all(type(slot[k]) is dict for k in ("proofs", "controls", "rejected")), "invalid slot evidence")
         if not _admissible(row, guess):
-            require(not slot["proofs"] and not slot["controls"], "invalid observation was rewarded")
+            required = set(STRATEGIES) if guess.get("term") else set()
+            require(not slot["proofs"] and not slot["controls"] and set(slot["rejected"]) == required,
+                    "invalid evidence for unsuccessful prediction")
+            if required:
+                rejected = problem(row, guess["term"], cohort_sha256=manifest_sha256)
+                for recipe, control in slot["rejected"].items():
+                    _replay_control(rejected, folder/(recipe+".json"), control, recipe, bootstrap)
+            _count_slot(counts, slot)
             continue
         require(not slot["rejected"] and set(slot["proofs"]) == set(STRATEGIES)
                 and set(slot["controls"]) == {"modal", "duplicate"}, "incomplete comparison")
@@ -447,7 +529,7 @@ def _replay_slots(evidence, summary, rows, forecast, manifest_sha256):
         rewards = {}
         for recipe, stored in slot["proofs"].items():
             reward = reload_reward(prob, bootstrap, recipe=recipe, root=folder/"cache", selected=stored["selected"])
-            require(stored["reward"] == reward.to_dict(), "length or reward drift")
+            require(wire(stored["reward"]) == wire(reward.to_dict()), "length or reward drift")
             rewards[recipe] = reward
         require(len({r.comparison_sha256 for r in rewards.values()}) == 1
                 and len({r.submitted_source_sha256 for r in rewards.values()}) == len(rewards),
@@ -455,15 +537,12 @@ def _replay_slots(evidence, summary, rows, forecast, manifest_sha256):
         negatives = []
         for kind, control in sorted(slot["controls"].items()):
             rejected = problem(row, _flip(guess["term"], kind), cohort_sha256=manifest_sha256)
-            raw = _pinned(folder/(kind+".json"), control["receipt_file_sha256"])
-            receipt = lean.LeanKernelReceipt.from_dict(raw["receipt"])
-            result = lean.TheoremResult.from_dict(raw["result"])
-            require(control["term"] == rejected.term and control["reward"] == 0
-                    and control["recipe"] == "product" and control["native_rejection"] is True
-                    and _check_negative(rejected, receipt, "product", bootstrap, result=result),
+            require(_replay_control(rejected, folder/(kind+".json"), control, "product", bootstrap),
                     "control rejection not established")
             negatives.append(rejected.term)
+        _count_slot(counts, slot)
         observations.append((row, {k: v.score for k, v in rewards.items()}, negatives))
+    require(wire(dict(counts)) == wire(summary["counts"]), "proof observation counts differ")
     require(observations, "no exact checked training predictions")
     return observations, sha(wire(bootstrap.toolchain.to_dict()))
 
@@ -3122,7 +3201,7 @@ def replay_snapshot_feedback(proof, *, proof_sha256, model, model_sha256, coordi
     require(aligned._sha(aligned._raw(pairs.training_pairs(rows, variant="normalized")))
             == loaded["training"]["training_pairs_sha256"], "weights from another cohort")
     forecast = pairs._arm_metrics(loaded, rows)
-    summary = _pinned(evidence/"evidence.json", binding["evidence_sha256"])
+    summary = _pinned(evidence/"evidence.json", binding["evidence_sha256"], canonical=True)
     require(summary["schema"] == SCHEMA and summary["split"] == "train" and summary["holdout_read"] is False
             and all(summary[k] is False for k in pairs._LIMITS) and summary["limit"] is None
             and summary["cohort_sha256"] == binding["cohort_sha256"]

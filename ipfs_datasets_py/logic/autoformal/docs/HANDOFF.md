@@ -582,6 +582,19 @@ facet. Frozen version 1 reports retain their original selection rule.
 
 ## USLM 119-102
 
+LIR-14 and LIR-22. Replaying [ground proof feedback](guides/uscode_source_coordinates.md#whole-us-code-release-and-self-supervised-experiments)
+now regenerates the request for each negative control and checks the
+complete saved Lean result. Matching theorem text once let another
+occurrence supply the rejection needed for a policy update. The reader
+also checks the original profile, failed predictions, abstentions and
+counts before writing a policy.
+
+A local replay of the archived training example `usc05.xml:906:0` used
+the historical source processors with the updated reader. Both stored
+strategy scores and both rejection controls matched. Eight altered copies
+failed. This measures recovery of a machine-extracted hypothesis. It
+supplies no fresh native execution or independent legal review.
+
 [Restore the proof and model snapshots](guides/uscode_source_coordinates.md#restoring-the-us-code-proof-and-model-snapshots)
 to start a separate worktree. Four pinned releases contain all 355 numerical
 checkpoints, the historical policies, v8 proof feedback and the input tables.
