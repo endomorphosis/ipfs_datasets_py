@@ -5612,12 +5612,13 @@ def _load_source_bound_v12_frozen_fixture(packet_reference, *, allow_successor=F
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("physical_corpus", [
-    pytest.param(False, id="source-only"),
-    pytest.param(True, marks=pytest.mark.heavy, id="physical-corpus"),
+@pytest.mark.parametrize(("physical_corpus", "embedded_train"), [
+    pytest.param(False, False, id="source-only"),
+    pytest.param(True, False, marks=pytest.mark.heavy, id="physical-corpus"),
+    pytest.param(True, True, marks=pytest.mark.heavy, id="physical-corpus-embedded-train"),
 ])
 def test_reviewed_inference_v12_original_parent_restores_pristine_v5_and_scores_disjoint_fixture(
-        tmp_path, monkeypatch, capsys, request, physical_corpus):
+        tmp_path, monkeypatch, capsys, request, physical_corpus, embedded_train):
     from copy import deepcopy
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_training_worker as worker
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_consumer_binding as consumer
@@ -5630,7 +5631,7 @@ def test_reviewed_inference_v12_original_parent_restores_pristine_v5_and_scores_
 
         train_root = tmp_path / "signed-current-train"
         train_root.mkdir()
-        training = train_fixtures._reviewed_mixed_source_bound_cycle_fixture(train_root)
+        training = train_fixtures._reviewed_mixed_source_bound_cycle_fixture(train_root, embedded_source=embedded_train)
         stage = train_fixtures._reviewed_doc(training.registry, training.kwargs["stage_artifact"])
 
         def train_ref(path):

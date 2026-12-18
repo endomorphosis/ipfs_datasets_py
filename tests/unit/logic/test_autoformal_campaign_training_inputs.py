@@ -3223,20 +3223,29 @@ def test_corrected_component_inherits_all_linked_trust_predecessors():
     }
 
 
-def _reviewed_mixed_source_bound_cycle_fixture(tmp_path, *, stage=True):
+def _reviewed_mixed_source_bound_cycle_fixture(tmp_path, *, stage=True, embedded_source=False):
     from ipfs_datasets_py.logic.autoformal import corpus_source_bindings, legal_norm_interpretation_review_v1
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_consumer_binding as consumer
-    from tests.unit.logic.autoformal.test_corpus_source_bindings import _lir02_complete_case
 
-    source_dir = tmp_path / "signed-source"
-    source_dir.mkdir()
-    source_case = _lir02_complete_case(source_dir, corpus_source_bindings, mixed=True)
-    arguments = source_case["arguments"]
+    if embedded_source:
+        from ipfs_datasets_py.logic.autoformal import legal_reviewed_norm_admission_v3 as admission
+        from tests.unit.logic.autoformal import test_legal_reviewed_norm_admission_v3 as fixtures
+
+        current = fixtures.mixed_base.__wrapped__(admission, None)
+        arguments = fixtures._build_official_bound_mixed_case(current)
+    else:
+        from tests.unit.logic.autoformal.test_corpus_source_bindings import _lir02_complete_case
+
+        source_dir = tmp_path / "signed-source"
+        source_dir.mkdir()
+        source_case = _lir02_complete_case(source_dir, corpus_source_bindings, mixed=True)
+        current, arguments = source_case["case"], source_case["arguments"]
+
     report = corpus_source_bindings.prepare_bound_norm_component_v2(**arguments)
     report_sha = legal_norm_interpretation_review_v1.norm_review_sha256(report)
     handoff = {"report": report, "expected_report_sha256": report_sha, "preparation_inputs": arguments}
-    interpretation_id = "fixture:lir02-handoff/selected-interpretation"
-    data = _reviewed_mixed_cycle_fixture(tmp_path, stage=False, current=source_case["case"],
+    interpretation_id = current["declaration"]["interpretation_id"]
+    data = _reviewed_mixed_cycle_fixture(tmp_path, stage=False, current=current,
                                          bound_component_inputs=handoff, interpretation_id=interpretation_id)
     bound = {data.key: handoff}
     bound_sha = consumer.reviewed_admission_inputs_sha256(bound)
