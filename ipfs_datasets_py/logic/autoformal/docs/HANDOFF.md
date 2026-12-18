@@ -1,5 +1,23 @@
 # Current handoff
 
+## Keep an introduced printed label with its chapeau
+
+The U.S. Code XML reader now recognizes a plain quoted heading in a
+direct `level` with empty `content` when it immediately follows a plain
+colon-ended chapeau. The strict reader verifies this shape against the
+archive and requires both original child anchors in the same selection.
+Other levels still follow the existing scope rules.
+
+The strict batch for 42 U.S.C. §6914a preserved the exact two original
+regions and source occurrences. Both paired clips matched the earlier
+documentary source on independent readback. The same two reviews remain
+pending. The disjoint OLRC 119-102 source total is now 50,836 of 60,444
+main-section anchors and 468,446 clips. All 243 source tests passed.
+
+[Independent paired readback](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/olrc-6914a-exact-unclassified-child-W8Cvm4Vm/independent-readback-preparation-v01-qxzzzu4P/CLOSED-independent-exact-6914a-strict-paired-physical.json)
+[Owning tests](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/counted-next-compiled-prose-bBhBFHHw/uscode-literal-label-stage-9yt8cynz/CLOSED-literal-label-roster-replay-tests.json)
+[Coordinate and cache tests](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/olrc-6914a-exact-unclassified-child-W8Cvm4Vm/strict-label-dependent-junit.xml)
+
 ## Recover the remaining capacity-held U.S. Code source
 
 The scoped coordinate reader now streams the original sentence bounds

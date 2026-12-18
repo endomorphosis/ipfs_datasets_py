@@ -2038,3 +2038,133 @@ def test_grouped_olrc_reader_refuses_bad_shape_and_fences_buffered_delivery(tmp_
             with pytest.raises(UscodeReleaseCatalogError, match="catalog input changed"):
                 materialize(recheck_identity=True)
             assert parsed == [True]
+
+
+_LITERAL_LABEL_CUE = "Place the following statement on the container, prominently displayed:"
+_LITERAL_LABEL_TEXT = "“DON’T POLLUTE—CONSERVE RESOURCES; RETURN USED OIL TO COLLECTION CENTERS”."
+_LITERAL_LABEL_CHAPEAU = f'<chapeau style="-uslm-lc:I11" class="indent0">{_LITERAL_LABEL_CUE}</chapeau>'
+_LITERAL_LABEL_LEVEL = (
+    f'<level style="-uslm-lc:I81" id="fixture-label"><heading>{_LITERAL_LABEL_TEXT}</heading>'
+    '<content/>\n</level>'
+)
+
+
+def _literal_label_section(chapeau=_LITERAL_LABEL_CHAPEAU, level=_LITERAL_LABEL_LEVEL, *, section_attributes=""):
+    # The original 42 U.S.C. § 6914a has the label in the level's heading,
+    # an empty content sibling, and documentary credit/notes outside the level.
+    return (
+        f'<section identifier="{SECTION_ID}"{section_attributes}><num value="1">§ 1.</num>'
+        '<heading> Container labels</heading>\n'
+        f'{chapeau}{level}\n'
+        '<sourceCredit>Documentary credit.</sourceCredit>\n'
+        '<notes><note>Documentary note.</note></notes>\n</section>'
+    )
+
+
+def test_literal_label_level_roster_and_strict_replay_keep_both_source_regions(tmp_path):
+    from ipfs_datasets_py.processors.legal_scrapers.federal_scrapers.uscode_release_catalog import (
+        materialize_official_xml_review_sources,
+    )
+
+    body = _literal_label_section()
+    title = _document(body)
+    inputs = _write_inputs(tmp_path, [("usc01.xml", title)])
+    inventory = inventory_official_xml_archive(**inputs, include_physical_span_counts=True)
+    assert inventory["operative_roster"]["legal_admission"] is False
+    member, = inventory["member_inventory"]
+    row, = member["operative_sections"]
+    assert row["complete_body_selection"] is True
+    assert row["complete_body_selection_with_footnote_segments"] is True
+    assert row["blockers"] == []
+    assert row["physical_span_counts"]["clipped_spans"] == 2
+    assert [region["child_path"][0]["element"] for region in row["regions"]] == ["chapeau", "level"]
+    selectors = [
+        {"member": member["member"], "occurrence_id": row["occurrence_id"], "child_path": region["child_path"]}
+        for region in row["regions"]
+    ]
+    assert selectors[1]["child_path"] == [{
+        "element": "level", "identifier": None, "xml_start_byte": title.index(_LITERAL_LABEL_LEVEL.encode("utf-8")),
+    }]
+    archive = {key: inputs[key] for key in ("release_point", "xml_archive", "expected_archive_sha256")}
+    replay = materialize_official_xml_review_sources(**archive, selectors=selectors, require_operative=True)
+    document, = replay["documents"]
+    assert document["raw_bytes"] == body.encode("utf-8")
+    assert row["view_sha256"] == sha256(document["text"].encode("utf-8")).hexdigest()
+    assert "Documentary credit." in document["text"] and "Documentary note." in document["text"]
+    prefix = "§ 1. Container labels\n"
+    for selected, selector, fragment, exact in zip(
+        replay["selections"], selectors, (_LITERAL_LABEL_CHAPEAU, _LITERAL_LABEL_LEVEL),
+        (_LITERAL_LABEL_CUE, _LITERAL_LABEL_TEXT + "\n"), strict=True,
+    ):
+        _assert_review_selection(selected, selector, title, fragment.encode("utf-8"), prefix, exact)
+        prefix += exact
+
+    preparation = corpus_source_review.prepare_olrc_xml_source_review_requests(
+        **archive, selectors=selectors,
+        expected_selection_sha256=corpus_source_review.olrc_xml_selection_sha256(selectors),
+        prepare_physical_source=True,
+    )
+    assert [span["text"] for span in preparation["physical_source"]["coordinate_report"]["spans"]] == [
+        _LITERAL_LABEL_CUE, _LITERAL_LABEL_TEXT,
+    ]
+    assert preparation["custody"]["governing_edition"] is None
+    assert preparation["custody"]["applicability"] is None
+    assert all(preparation["custody"][key] is False for key in corpus_source_review.FALSE_FLAGS)
+
+
+@pytest.mark.parametrize(("part", "original", "replacement"), [
+    ("chapeau", "displayed:</chapeau>", "displayed.</chapeau>"),
+    ("chapeau", "</chapeau>", "</chapeau><content>Intervening branch.</content>"),
+    ("level", "<content/>", "<content>Unclassified branch.</content>"),
+    ("level", "<content/>", "<content/><subsection/>"),
+    ("level", "<heading>", '<heading status="">'),
+    ("level", f"<heading>{_LITERAL_LABEL_TEXT}</heading>",
+     f"<heading><quotedContent>{_LITERAL_LABEL_TEXT}</quotedContent></heading>"),
+    ("level", "<content/>", '<foreign:content xmlns:foreign="urn:fiction"/>'),
+    ("level", ' id="fixture-label"', ' id="fixture-label" role="unclassified"'),
+    ("level", "”.</heading>", "”. Additional unquoted words.</heading>"),
+], ids=["missing-colon", "intervening-branch", "nonempty-content", "extra-child", "marked-heading",
+        "xml-quotation", "foreign-child", "extra-attribute", "nonpunctuation-suffix"])
+def test_literal_label_level_refuses_unqualified_shape_in_roster_and_strict_replay(
+    tmp_path, part, original, replacement,
+):
+    from ipfs_datasets_py.processors.legal_scrapers.federal_scrapers.uscode_release_catalog import (
+        materialize_official_xml_review_sources,
+    )
+
+    chapeau, level = _LITERAL_LABEL_CHAPEAU, _LITERAL_LABEL_LEVEL
+    if part == "chapeau":
+        chapeau = chapeau.replace(original, replacement, 1)
+    else:
+        level = level.replace(original, replacement, 1)
+    title = _document(_literal_label_section(chapeau, level))
+    inputs = _write_inputs(tmp_path, [("usc01.xml", title)])
+    member, = inventory_official_xml_archive(**inputs, include_physical_span_counts=True)["member_inventory"]
+    row, = member["operative_sections"]
+    assert row["complete_body_selection"] is False
+    assert row["physical_span_counts"] is None
+    assert all(region["child_path"][0]["element"] != "level" for region in row["regions"])
+    selectors = [_review_selector(member, row, (kind, None)) for kind in ("chapeau", "level")]
+    selectors[0]["child_path"][0]["xml_start_byte"] = title.index(b"<chapeau")
+    selectors[1]["child_path"][0]["xml_start_byte"] = title.index(b"<level")
+    archive = {key: inputs[key] for key in ("release_point", "xml_archive", "expected_archive_sha256")}
+    with pytest.raises(UscodeReleaseCatalogError):
+        materialize_official_xml_review_sources(**archive, selectors=selectors, require_operative=True)
+
+
+@pytest.mark.parametrize("invalid", ["missing-chapeau", "unanchored-level", "shifted-level", "section-status"])
+def test_literal_label_level_strict_selector_requires_linkage_and_exact_anchor(tmp_path, invalid):
+    from ipfs_datasets_py.processors.legal_scrapers.federal_scrapers.uscode_release_catalog import (
+        materialize_official_xml_review_sources,
+    )
+
+    status = ' status=""' if invalid == "section-status" else ""
+    title, archive, member, occurrence = _review_fixture(tmp_path, _literal_label_section(section_attributes=status))
+    chapeau = _review_selector(member, occurrence, ("chapeau", None))
+    level = _review_selector(member, occurrence, ("level", None))
+    chapeau["child_path"][0]["xml_start_byte"] = title.index(b"<chapeau")
+    if invalid != "unanchored-level":
+        level["child_path"][0]["xml_start_byte"] = title.index(b"<level") + (invalid == "shifted-level")
+    selectors = [level] if invalid == "missing-chapeau" else [chapeau, level]
+    with pytest.raises(UscodeReleaseCatalogError):
+        materialize_official_xml_review_sources(**archive, selectors=selectors, require_operative=True)

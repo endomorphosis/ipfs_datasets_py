@@ -2305,6 +2305,7 @@ class _XmlReviewDocument:
     text: list[str] = field(default_factory=list)
     chars: int = 0
     utf8_bytes: int = 0
+    introduced_label: _XmlIntroducedLabel | None = None
 
 
 _USLM_NONOPERATIVE = frozenset(_USLM + tag for tag in ("notes", "note", "quotedContent"))
@@ -2314,6 +2315,76 @@ _USLM_SECTION_BODY = frozenset(_USLM + tag for tag in (
     "chapeau", "content", "subsection", "paragraph", "subparagraph", "clause", "subclause",
     "continuation", "proviso",
 ))
+
+
+@dataclass
+class _XmlIntroducedLabel:
+    """Recognize a plain printed label paired with its preceding chapeau."""
+
+    _STEPS = (
+        (1, _USLM + "chapeau", frozenset({"style", "class", "id"})),
+        (1, _USLM + "level", frozenset({"style", "id"})),
+        (2, _USLM + "heading", frozenset()),
+        (2, _USLM + "content", frozenset()),
+    )
+    _LITERAL = re.compile(r'“([^“”\r\n]+)”[.!?]?')
+    stage: int = 0
+    direct_child: str | None = None
+    valid: bool = True
+    chapeau_anchor: int | None = None
+    level_anchor: int | None = None
+    chapeau: str = ""
+    literal: str = ""
+
+    def open(self, depth, name, attributes, anchor):
+        if not self.valid:
+            return
+        if depth == 1:
+            self.direct_child = name
+            if name in _USLM_DOCUMENTARY_CHILDREN and self.stage in (0, len(self._STEPS)):
+                return
+        elif self.direct_child in _USLM_DOCUMENTARY_CHILDREN:
+            return
+        if self.stage == len(self._STEPS):
+            self.valid = False
+            return
+        expected_depth, expected_name, allowed = self._STEPS[self.stage]
+        if (depth, name) != (expected_depth, expected_name) or attributes.keys() - allowed:
+            self.valid = False
+            return
+        if self.stage == 0:
+            self.chapeau_anchor = anchor
+        elif self.stage == 1:
+            self.level_anchor = anchor
+        self.stage += 1
+
+    def data(self, depth, text):
+        if not self.valid or self.direct_child in _USLM_DOCUMENTARY_CHILDREN:
+            return
+        if self.direct_child == _USLM + "chapeau" and depth == 1:
+            self.chapeau += text
+            self.valid = len(self.chapeau) <= 4096
+        elif self.direct_child == _USLM + "level" and depth == 2 and self.stage == 3:
+            self.literal += text
+            self.valid = len(self.literal) <= 1024
+        elif text.strip():
+            self.valid = False
+
+    def close(self, depth):
+        if depth == 1:
+            self.direct_child = None
+
+    def matches(self):
+        if not self.valid or self.stage != len(self._STEPS):
+            return False
+        lead = self.chapeau.rstrip()
+        label = self._LITERAL.fullmatch(self.literal.strip())
+        return lead.endswith(":") and bool(lead[:-1].strip()) and label is not None and bool(label[1].strip())
+
+
+def _introduced_label_path(path):
+    return (len(path) == 1 and len(path[0]) == 3
+            and path[0][:2] == (_USLM + "level", None))
 
 
 def _xml_review_child_step(step):
@@ -2643,6 +2714,8 @@ class _XmlSectionRosterEntry:
     utf8_bytes: int = 0
     digest: Any = field(default_factory=hashlib.sha256)
     text_parts: list[str] | None = None
+    introduced_label: _XmlIntroducedLabel = field(default_factory=_XmlIntroducedLabel)
+    label_region: _XmlBodyRegion | None = None
 
 
 def _physical_span_count_profile():
@@ -2676,6 +2749,7 @@ class _XmlOperativeRoster:
         status = attributes.get("status")
         self.statuses.append(status)
         for base, doc in self.active.items():
+            doc.introduced_label.open(depth - base, name, attributes, parser.CurrentByteIndex)
             part = doc.active_region
             if part is not None:
                 if part.repeal_marker is not None:
@@ -2692,7 +2766,10 @@ class _XmlOperativeRoster:
                     part.blockers.add("nested_section_in_body_region")
             if depth != base + 1:
                 continue
-            if name in _USLM_SECTION_BODY:
+            if name == _USLM + "level" and doc.introduced_label.level_anchor == parser.CurrentByteIndex:
+                span = _XmlReviewRange.start(parser, doc.chars, doc.utf8_bytes)
+                doc.label_region = doc.active_region = _XmlBodyRegion((name, None, span.xml_start_byte), span)
+            elif name in _USLM_SECTION_BODY:
                 if self.remaining_regions < 1:
                     raise UscodeReleaseCatalogError("USLM body region population exceeds the inventory bound")
                 self.remaining_regions -= 1
@@ -2730,6 +2807,7 @@ class _XmlOperativeRoster:
         raw = text.encode("utf-8")
         substantive = bool(text.strip())
         for base, doc in self.active.items():
+            doc.introduced_label.data(depth - base - 1, text)
             doc.chars += len(text)
             doc.utf8_bytes += len(raw)
             doc.digest.update(raw)
@@ -2753,6 +2831,14 @@ class _XmlOperativeRoster:
         doc = self.active.pop(depth, None)
         if doc is not None:
             doc.span.finish(parser, doc.chars, doc.utf8_bytes)
+            if doc.label_region is not None:
+                if doc.blockers or not doc.introduced_label.matches():
+                    doc.blockers.add("unclassified_section_child")
+                else:
+                    if self.remaining_regions < 1:
+                        raise UscodeReleaseCatalogError("USLM body region population exceeds the inventory bound")
+                    self.remaining_regions -= 1
+                    doc.regions.append(doc.label_region.row())
             if not doc.regions:
                 doc.blockers.add("no_body_regions")
             row = {
@@ -2779,14 +2865,17 @@ class _XmlOperativeRoster:
                     row["physical_span_counts"] = self.span_counter("".join(doc.text_parts), ranges)
             self.rows.append(row)
         parent = self.active.get(depth - 1)
-        for active in self.active.values():
+        for base, active in self.active.items():
+            active.introduced_label.close(depth - base)
             if active.active_region is not None and active.active_region.footnotes is not None:
                 active.active_region.footnotes.close(parser, depth, active.chars, active.utf8_bytes)
         if parent is not None and parent.active_region is not None:
             part = parent.active_region
             part.span.finish(parser, parent.chars, parent.utf8_bytes)
-            if (part.repeal_marker is None or part.blockers != {"status_marked_body_region"}
-                    or not part.repeal_marker.matches()):
+            if part is not parent.label_region and (
+                part.repeal_marker is None or part.blockers != {"status_marked_body_region"}
+                or not part.repeal_marker.matches()
+            ):
                 row = part.row()
                 self.remaining_footnote_segments -= len(row.get("footnote_segments", ()))
                 if self.remaining_footnote_segments < 0:
@@ -2831,6 +2920,8 @@ class _XmlReviewSelection:
         identifier, status = attributes.get("identifier"), attributes.get("status")
         self.nodes.append((name, identifier, parser.CurrentByteIndex, status))
         for base, doc in self.active.items():
+            if doc.introduced_label is not None:
+                doc.introduced_label.open(depth - base, name, attributes, parser.CurrentByteIndex)
             nodes = self.nodes[base + 1:]
             paths = [path for path in doc.paths if len(path) == len(nodes)
                      and all(step == node[:len(step)] for step, node in zip(path, nodes, strict=True))]
@@ -2872,6 +2963,10 @@ class _XmlReviewSelection:
                 raise UscodeReleaseCatalogError("ambiguous physical XML provision")
             span = _XmlReviewRange.start(parser, 0, 0)
             doc = _XmlReviewDocument(provision, span, self.selectors[occurrence])
+            if self.require_operative and any(_introduced_label_path(path) for path in doc.paths):
+                if provision["context"] != "main" or any(node[0] == _USLM + "section" for node in self.nodes[:-1]):
+                    raise UscodeReleaseCatalogError("introduced USLM label requires a direct main-section pair")
+                doc.introduced_label = _XmlIntroducedLabel()
             self.active[depth] = doc
             self.documents[occurrence] = doc
 
@@ -2882,7 +2977,9 @@ class _XmlReviewSelection:
             self.text_remaining -= utf8_bytes * len(self.active)
             if self.text_remaining < 0:
                 raise UscodeReleaseCatalogError("selected XML documentary text exceeds byte bound")
-            for doc in self.active.values():
+            for base, doc in self.active.items():
+                if doc.introduced_label is not None:
+                    doc.introduced_label.data(len(self.nodes) - base - 1, content)
                 doc.text.append(content)
                 doc.chars += chars
                 doc.utf8_bytes += utf8_bytes
@@ -2894,10 +2991,20 @@ class _XmlReviewSelection:
         depth = len(self.nodes) - 1
         doc = self.active.pop(depth, None)
         if doc is not None:
+            label = doc.introduced_label
+            if label is not None:
+                chapeau = ((_USLM + "chapeau", None, label.chapeau_anchor),)
+                level = ((_USLM + "level", None, label.level_anchor),)
+                requested_levels = {path for path in doc.paths if _introduced_label_path(path)}
+                if (not label.matches() or requested_levels != {level}
+                        or (chapeau, None) not in doc.parts or (level, None) not in doc.parts):
+                    raise UscodeReleaseCatalogError("introduced USLM label requires the exact adjacent chapeau and label pair")
             doc.span.finish(parser, doc.chars, doc.utf8_bytes)
             if () in doc.paths:
                 doc.parts[(), None] = doc.span.coordinates()
-        for parent in self.active.values():
+        for base, parent in self.active.items():
+            if parent.introduced_label is not None:
+                parent.introduced_label.close(depth - base)
             for part in parent.open_parts.values():
                 if part.footnotes is not None:
                     part.footnotes.close(parser, depth, parent.chars, parent.utf8_bytes)
@@ -3021,9 +3128,10 @@ def _xml_review_batch(selectors, require_operative):
         raise UscodeReleaseCatalogError("explicit XML operative selector flag required")
     require_operative = require_operative or any(segment is not None for _, _, _, segment in order)
     if require_operative and any(
-        not path or path[0][0] not in _USLM_SECTION_BODY
-        or any(step[0] in _USLM_DOCUMENTARY_CHILDREN for step in path)
-        for _, _, path, _ in order
+        not (path and path[0][0] in _USLM_SECTION_BODY
+             and not any(step[0] in _USLM_DOCUMENTARY_CHILDREN for step in path))
+        and not (_introduced_label_path(path) and segment is None)
+        for _, _, path, segment in order
     ):
         raise UscodeReleaseCatalogError("operative USLM selection requires a body child outside documentary elements")
     return by_member, order, require_operative
