@@ -1,5 +1,20 @@
 # Current handoff
 
+## Retire pending proof work on exact-key invalidation
+
+The in-memory verification cache now removes the selected key and
+retires its pending producer under the same lock. A producer that
+finishes after invalidation cannot publish its old proof over a
+replacement. Waiters on the retired producer can proceed with a cache
+miss, and unrelated producers continue. The same regression now runs
+against the in-memory cache and the existing DuckDB proof-store owner.
+
+Three cases reproduced the defect. The corrected owning suite passed
+162 cases, and ten separate typed proof-authority controls passed.
+The race tests use fictional proof results.
+
+[Exact-key invalidation qualification](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/exact-proof-key-invalidation-cbB9hN0R/CLOSED-exact-key-invalidation-ordinary172.json)
+
 ## Gate reconstruction loss on exact authored IR
 
 Two frozen Lean readbacks rendered the same normalized prose as their
