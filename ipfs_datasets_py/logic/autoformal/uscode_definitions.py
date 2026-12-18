@@ -10037,6 +10037,27 @@ def _chain_binding(item,registry,diagnostics,counts):
             *item["position"],item["flags"],item["kind"],*details,";".join(enroll),s))
 
 
+def _chain_entries(local,source,registry,controls,counts,added):
+    """Replay the same source, carrier, grouping and reading selection for training."""
+    for ctx,link,part,tag in _remaining_parts(local,source,counts,after="list_relations"):
+        selected=u.modal_chain("".join(part[8:11]),kind=part[7],flags=part[6],
+                               container=ctx.row["container"],grouped=bool(tag))
+        if not selected:
+            continue
+        item=_part_reading(ctx,link,part,tag,selected)
+        counts["enrolled"]+=1
+        counts[item["status"]]+=1
+        if "gap" in item:
+            counts["gap:"+item["gap"]]+=1
+            a,b=b"",b""
+        else:
+            (a,b)=_chain_binding(item,registry,controls,counts)
+            added[item["member"],item["block"]]+=1
+            counts["kind:"+item["kind"]]+=1
+            counts["container:"+item["container"]]+=1
+        yield item,a,b
+
+
 def _chain_sweep(local,out):
     from . import legal_relational_contrast as contrast
 
@@ -10051,23 +10072,9 @@ def _chain_sweep(local,out):
         answers.extend(y)
         counts["frames"]+=1
     with (out/"inventory.jsonl").open("xb") as ledger:
-        for ctx,link,part,tag in _remaining_parts(local,source,counts,after="list_relations"):
-            selected=u.modal_chain("".join(part[8:11]),kind=part[7],flags=part[6],
-                                   container=ctx.row["container"],grouped=bool(tag))
-            if not selected:
-                continue
-            item=_part_reading(ctx,link,part,tag,selected)
-            counts["enrolled"]+=1
-            counts[item["status"]]+=1
-            if "gap" in item:
-                counts["gap:"+item["gap"]]+=1
-            else:
-                (a,b)=_chain_binding(item,registry,controls,counts)
-                data.extend(a)
-                answers.extend(b)
-                added[item["member"],item["block"]]+=1
-                counts["kind:"+item["kind"]]+=1
-                counts["container:"+item["container"]]+=1
+        for item,a,b in _chain_entries(local,source,registry,controls,counts,added):
+            data.extend(a)
+            answers.extend(b)
             ledger.write(wire(item))
     counts.update(formulas=len(records),reused=sum("cache_index" in r for r in records),
                   observed_rows=answers.count(b"\n"),mapped_blocks=len(added))

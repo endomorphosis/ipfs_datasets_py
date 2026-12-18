@@ -426,3 +426,95 @@ def test_checked_arithmetic_choice_separates_sets_and_rejects_shared_readings():
         pr._quantity_contrast(frames["2"],fields[4],["difference","distance"])
     with pytest.raises(ValueError,match="separating"):
         pr._quantity_contrast(dict(frames["2"],cases=[]),fields[4],["total"])
+
+
+def _chain_case(text):
+    from ipfs_datasets_py.logic.autoformal import legal_relational_contrast as contrast
+    p=pr.pairs
+    u=p._chain_rule(text)
+    offset=list(contrast._MODAL_FORMS)
+    choices=[q["choices"] for q in u["units"]]
+    indices=[4*(7*offset.index(a)+offset.index(b))+i
+             for a in choices[0] for b in choices[1] for i in range(4)]
+    row=dict(id="usc01.xml:1:0",source="usc01.xml:1:0",wording=text,modes=[q["mode"] for q in u["units"]],
+          split="train",windows=[indices],choices=choices,term=p.chain_term(p._chain_fields(text,u)),
+          ambiguous=any(len(ops)>1 for ops in choices),arity=2,kind="s",flags=0,container="content",grouped=False)
+    return row
+
+
+def test_alternative_chains_need_a_common_point_and_disjoint_readings():
+    from ipfs_datasets_py.logic.autoformal import legal_relational_contrast as c
+    names=list(c._MODAL_FORMS)
+    def world(active,yes):
+        return dict(active=[active]*196,case="demo",values=[a in yes and b=="required"
+            for a in names for b in names for _ in range(4)],
+            claims=[(a in yes,b=="required") for a in names for b in names])
+    def run(*records):
+        return dict(shared=dict(observations=list(records)),independent=dict(observations=[]))
+    target=("forbidden","requiredOmission")
+    other=("allowed",)
+    def observe(*records):
+        return pr._chain_witness(run(*records),0,target,other,("required",))
+    assert not observe(world(False,target))
+    assert not observe(world(True,target[:1]),world(True,target[1:]))
+    assert not observe(world(True,target+other))
+    success=observe(world(True,target))
+    assert success["observed"]==[True,True] and success["counterfactual"]==[False]
+    with pytest.raises(ValueError,match="intersecting"):
+        pr._chain_witness(run(world(True,target)),0,target,("forbidden","noPermission"),())
+    r=_chain_case("The seller shall not bill the buyer and shall send a receipt.")
+    x=pr.pairs
+    vocabulary=set()
+    for v,d in ((r["wording"],"encode"),(r["term"],"decode")):
+        for s in x._chain_language(v,d)[2]:
+            vocabulary.update(s.split())
+    frames=run(world(True,target))
+    choices,certs,n=pr._chain_controls([r],frames,vocabulary)
+    assert n["intersecting"] and n["ambiguous"]==1 and n["multi"]==1
+    assert len(choices)==2 and all(len(set([x["target"],*x["rejected"]]))==3 for x in choices)
+    for obs in certs[r["id"]]["comparisons"]:
+        assert obs["kept"]==r["choices"][obs["site"]] and not set(obs["kept"])&set(obs["rival"])
+        assert tuple(obs["neighbor"] if obs["site"] else obs["kept"])==target
+        assert set(obs["left_indices"])<=set(r["windows"][0])
+    for invalid in (dict(r,split="validation"),dict(r,choices=[["forbidden"],["required"]]),
+                    dict(r,windows=[[]])):
+        with pytest.raises(ValueError):
+            pr._chain_controls([invalid],frames,vocabulary)
+    with pytest.raises(ValueError):
+        pr._chain_controls([r],run(world(False,target)),vocabulary)
+
+
+def test_clause_proof_strategy_eligibility_binds_both_directions_and_exact_term():
+    from copy import deepcopy
+    p=pr.pairs
+    r=_chain_case("A merchant may record a tomato as fruit but shall label it as produce.")
+    forecast=dict(id=r["id"],row_sha256=p.sha(p.wire(r)),source_bound=True)
+    for i,d in enumerate(("encode","decode")):
+        source,target=(r["wording"],r["term"])[::1 if i==0 else -1]
+        forecast[d]=dict(input_sha256=p.sha(source.encode()),target_access=False,generated=True,ended=True,
+                        tokens=p._chain_pair(r,d)["target"].split(),value=target)
+        forecast[d+"_exact"]=True
+    def submit(f):
+        return p._chain_module([r],{"train":[f]},strategies=True)
+    code,paths,attempts,expected=submit(forecast)
+    def bind(src):
+        return pr._strategy_bindings([r],[forecast],src,paths,attempts,expected,
+            declare=lambda r,t:p._chain_declaration(r,t,strategies=True),
+            module="USCodeChainDecoder",goal=p._CHAIN_GOAL,bodies=p._CHAIN_BODIES)
+    _,_,bindings,_=bind(code)
+    assert set(bindings[0]["bindings"])=={"reuse","witnesses"} and len(paths)==4
+    assert all(p._CHAIN_GOAL in code and body in code for body in p._CHAIN_BODIES.values())
+    assert expected.count(b"\n")==1 and r["wording"].encode() in expected
+    with pytest.raises(ValueError):
+        bind(code.replace("common emitted","other emitted"))
+    wrong=deepcopy(forecast)
+    wrong["encode"]["tokens"][0]="atparameter"
+    with pytest.raises(ValueError):
+        submit(wrong)
+    partial=deepcopy(forecast)
+    partial["decode"].pop("value")
+    partial["decode"]["generated"]=partial["decode_exact"]=False
+    _,goals,failures,raw=submit(partial)
+    assert len(goals)==2 and not raw and not failures[0]["arms"]["train"]["expected_proofs"]
+    with pytest.raises(ValueError):
+        pr._chain_sample([dict(r,split="canary")])

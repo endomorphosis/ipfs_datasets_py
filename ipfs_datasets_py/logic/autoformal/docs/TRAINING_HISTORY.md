@@ -1,5 +1,116 @@
 # Training and experiment history
 
+## Modal chain decoder
+
+The [commands](guides/uscode_source_coordinates.md#training-the-modal-chain-decoder)
+start from 33,707 proposed readings in USLM 119-102. Screening excluded
+7,875 without a source binding, 1,196 for exposure, 2,086 exact or near
+overlaps, 721 input aliases and 1,100 redundant cluster members. An early
+attempt stopped on an unbound source lacking a split label. These
+sources now participate in similarity screening and receive no split.
+The six development titles are listed in the manifest. We trained on
+17,865 parts, preserving both normalized text and the proposed roles.
+The target includes the original text. The task measures reversible
+syntax and conformity to the proposal grammar.
+
+Validation has 1,412 parts, including 182 with at least three cues
+(long). Each step count is incremental. The guide records the parent,
+seed and schedule. Rates are directional training examples, including
+repetitions, per recorded training-stage second on one CPU thread.
+The rates exclude cohort construction, validation and Lean. Negative
+log likelihood uses teacher forcing on the local dictionary and
+control tokens. It does not measure bits per legal word.
+
+| Model | Width | Schedule | Steps | Forward | Inverse | Both | Long both | Text preserved with wrong roles | Nats per token forward / inverse | Examples/s |
+|---|---:|---|---:|---:|---:|---:|---:|---:|---|---:|
+| 01 | 8 | once | 560 | 149 | 144 | 110 | 0 | 8 | 1.09480 / 1.27599 | 938 |
+| 02 | 8 | once | 1120 | 369 | 223 | 202 | 0 | 5 | 0.79003 / 0.98736 | 933 |
+| 03 | 16 | once | 1680 | 958 | 415 | 399 | 0 | 39 | 0.39606 / 0.55163 | 973 |
+| 04 | 16 | once | 1680 | 962 | 448 | 405 | 0 | 61 | 0.35183 / 0.49834 | 943 |
+| 05 | 32 | once | 1680 | 1122 | 1166 | 1097 | 0 | 35 | 0.19507 / 0.24800 | 822 |
+| 06 | 32 | alternatives | 1920 | 1121 | 1210 | 1118 | 0 | 36 | 0.17290 / 0.21324 | 893 |
+| 07 | 64 | once | 1680 | 1289 | 1346 | 1283 | 105 | 35 | 0.05139 / 0.05873 | 697 |
+| 08 | 64 | length | 1280 | 1300 | 1365 | 1298 | 111 | 36 | 0.04137 / 0.04037 | 607 |
+| 09 | 64 | uniform | 1280 | 1293 | 1364 | 1291 | 113 | 35 | 0.04146 / 0.04366 | 632 |
+| 10 | 128 | once | 1680 | 1325 | 1379 | 1319 | 131 | 30 | 0.02032 / 0.01525 | 488 |
+| 11 | 128 | length | 1280 | 1347 | 1388 | 1341 | 140 | 35 | 0.01478 / 0.01292 | 381 |
+| 12 | 128 | uniform | 1280 | 1340 | 1383 | 1335 | 141 | 29 | 0.01591 / 0.01250 | 445 |
+| 13 | 128 | length | 1280 | 1355 | 1393 | 1350 | 147 | 30 | 0.01350 / 0.01014 | 401 |
+| 14 | 128 | uniform | 1280 | 1351 | 1385 | 1343 | 142 | 32 | 0.01513 / 0.01147 | 480 |
+
+The equal-step continuations repeat examples uniformly or balance
+the extra presentations across one, two, three and four-or-more
+cues. Training has only 143 examples with five or more cues.
+With either the copy mechanism disabled or the output head zeroed,
+each fit scored zero exact pairs on the 32-example validation probe.
+
+### Proof feedback and proof length
+
+In the final training stage, 3,555 of 3,573 readings had two eligible
+changes. The remaining 18 lacked two representable witnesses. There
+were 794 candidate changes with overlapping readings. For each
+accepted rival, the cache supplies a live interpretation separating all
+retained readings from all changed readings. This produced 14,220
+directional comparisons. We kept the matched schedule and seed and
+compared zero and 0.1 expected reward weights for 112 updates with
+learning rate 0.00075. A third arm averages the resulting weights.
+
+| Parent | Update | Forward | Inverse | Both | Long both | Nats per token forward / inverse |
+|---|---|---:|---:|---:|---:|---|
+| 07 | matched | 1283 | 1351 | 1279 | 105 | 0.04889 / 0.05757 |
+| 07 | checked | 1285 | 1351 | 1280 | 105 | 0.04887 / 0.05761 |
+| 07 | half | 1284 | 1352 | 1279 | 104 | 0.04882 / 0.05757 |
+| 10 | matched | 1325 | 1379 | 1318 | 129 | 0.01907 / 0.01483 |
+| 10 | checked | 1322 | 1379 | 1316 | 128 | 0.01915 / 0.01496 |
+| 10 | half | 1323 | 1379 | 1317 | 129 | 0.01904 / 0.01484 |
+
+The checked arm improved the training preference from 0.815 to
+0.841 and from 0.830 to 0.871. Parent 10 already ranked all training
+comparisons correctly. The checked updates gained one and lost two
+validation pairs relative to their respective controls. Neither
+improved on its original parent.
+
+The proof strategy uses a separate training sample from model 05.
+Of 64 enrolled, 23 exact pairs received two proofs of the same
+statement. The witnesses must hold under a common interpretation,
+bearer and point. An earlier control using list lookup compiled but
+all 60 reports mentioned `propext`. The replacement uses explicit
+recursion and passed 60 and 299 checks on two development batches.
+The strategy batch had 48 empty axiom reports. The reused proof
+costs 22 UTF-8 bytes against 127 for explicit witnesses. Under
+`1024 / (1024 + bytes)`, reuse rose from 0.5 to 0.72227.
+The declaration, supporting library and verification costs remain.
+The length score only compares checked bodies of that fixed goal.
+It cannot reward dropping an obligation or change a model prediction.
+
+### Locked results
+
+All 20 validations replayed before the reserved splits opened.
+Model 13 with 617,016 parameters won. The lock selects the reusable
+proof. The first three score columns count exact predictions from
+the free decoder. Cycles start with wording and term respectively.
+The other two arms use source grammar support and the weak labeler.
+
+| Split | N | Forward | Inverse | Both | Text cycle | Term cycle | Wrong roles despite same words | Nats per token forward / inverse | Ranked both | Rules both |
+|---|---:|---:|---:|---:|---:|---:|---:|---|---:|---:|
+| Validation | 1,412 | 1,355 | 1,393 | 1,350 | 1,379 | 1,350 | 30 | 0.01350 / 0.01014 | 1,412 | 1,412 |
+| Canary | 737 | 707 | 725 | 706 | 718 | 706 | 12 | 0.01487 / 0.01242 | 737 | 737 |
+| Holdout | 715 | 668 | 697 | 667 | 689 | 667 | 23 | 0.02420 / 0.01785 | 714 | 715 |
+
+Of the 23 role errors preserving the holdout words, 22 also survived
+the text cycle and two changed a modal force. The single ranked error
+on `usc26.xml:15426:0` assigned obligation to the second negative
+cue, “must not”. The alternative remained in the seven candidates.
+The free model got 213/213 single, 374/388 double, 74/86 triple, 6/16
+quadruple and 0/12 longer examples right in both directions.
+
+Lean matched 2,864 forward expressions once across all arms with
+2,866 empty axiom reports. This includes control terms. Exact forward
+matches in the learned holdout arm account for 668 of those terms.
+No new blocks receive credit. The proof says how support combines
+within an adjacent window. It cannot establish that the words denote
+the chosen predicates or that either statement governs.
+
 ## Quantitative decoder
 
 The [reproduction commands](guides/uscode_source_coordinates.md#training-on-quantitative-expressions)

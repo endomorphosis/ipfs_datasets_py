@@ -571,7 +571,14 @@
         "prepare_quantity_pairs",
         "read_quantity_pairs",
         "train_quantity_model",
-        "evaluate_quantity_models"
+        "evaluate_quantity_models",
+        "chain_term",
+        "parse_chain_term",
+        "chain_prose",
+        "prepare_chain_pairs",
+        "read_chain_pairs",
+        "train_chain_model",
+        "evaluate_chain_models"
       ],
       "owning_tests": [
         "tests/unit/logic/autoformal/test_uscode_roundtrip.py"
@@ -623,7 +630,10 @@
         "learn_attribution_strategies",
         "train_quantity_updates",
         "prove_quantity_strategies",
-        "learn_quantity_strategies"
+        "learn_quantity_strategies",
+        "train_chain_updates",
+        "prove_chain_strategies",
+        "learn_chain_strategies"
       ],
       "owning_tests": [
         "tests/unit/logic/autoformal/test_uscode_proof_feedback.py"

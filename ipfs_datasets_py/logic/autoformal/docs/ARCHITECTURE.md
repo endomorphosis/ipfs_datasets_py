@@ -2,6 +2,15 @@
 
 ## Alternative readings and proofs without review
 
+`uscode_roundtrip.prepare_chain_pairs` binds exact parts and
+prevents duplicate exposures from crossing splits. `train_chain_model`
+uses the shared paired copy trainer. `uscode_proof_feedback` checks
+disjoint readings against the bound modal cache and compares learned
+proof recipes at a fixed goal. `evaluate_chain_models` replays the
+full validation roster before selecting one checkpoint and a separate
+proof recipe. A reversible text cycle can still change an actor or a
+force. Inspect the per-arm results.
+
 `modal_chain` keeps cues, action spans, bearer sites and uncertain
 boundaries. `modal_chain_proofs` shares earlier checks on coordination
 and adds nesting and activation. `local_modal_chains` checks the source

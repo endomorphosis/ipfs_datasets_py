@@ -1906,6 +1906,86 @@ scope and applicability remains open. The partial union gains 31,834
 blocks and reaches 538,042 of 692,662 with 153,748 nonempty and 872
 blank blocks outside it.
 
+## Training the modal chain decoder
+
+Use the same fixed partitions and proof library as the adjacent
+modal comparison. Reopen the terminal parent by report and digest.
+Record the hash of each new artifact before reuse.
+
+```bash
+chains=("${relations[@]}" --modal-chains "$OUT/modal-chains"
+        --modal-chains-sha256 "$(file_pin "$OUT/modal-chains/receipt.json")")
+"${usc[@]}" chain-pairs "${chains[@]}" "${hf[@]}" --out "$OUT/chain-pairs"
+cpair=("${hf[@]}" --pairs "$OUT/chain-pairs" --pairs-sha256 "$(file_pin "$OUT/chain-pairs/manifest.json")")
+cmodel=()
+chain_parent() {
+  parent=()
+  if [[ "$1" != - ]]; then
+    local name="$OUT/chain-fit-$1/report.json"
+    parent=(--parent-report "$name" --parent-sha256 "$(file_pin "$name")")
+  fi
+}
+while read -r id width epochs schedule start; do
+  chain_parent "$start"
+  folder="$OUT/chain-fit-$id"
+  "${usc[@]}" fit-chains "${cpair[@]}" --epochs "$epochs" --hidden "$width" --seed 1729 \
+    --schedule "$schedule" "${parent[@]}" --out "$folder" || exit 1
+  cmodel+=(--entry "$folder/report.json" "$(file_pin "$folder/report.json")")
+done <<'EOF'
+01 8 1 once -
+02 8 2 once 01
+03 16 3 once -
+04 16 3 once 03
+05 32 3 once -
+06 32 3 alternatives 05
+07 64 3 once -
+08 64 2 length 07
+09 64 2 uniform 07
+10 128 3 once -
+11 128 2 length 10
+12 128 2 uniform 10
+13 128 2 length 11
+14 128 2 uniform 12
+EOF
+chain_training=("${chains[@]}" "${cpair[@]}")
+for id in 01 02; do
+  if [[ "$id" == 01 ]]; then chain_parent 07; else chain_parent 10; fi
+  folder="$OUT/chain-feedback-$id"
+  "${usc[@]}" update-chains "${chain_training[@]}" "${parent[@]}" \
+    --epochs 1 --reward-weight 0.1 --seed 1729 --out "$folder" || exit 1
+  cmodel+=(--updates "$folder/report.json" "$(file_pin "$folder/report.json")")
+done
+chain_parent 05
+cproof="$OUT/chain-strategies"
+cpolicy="$OUT/chain-policy"
+"${usc[@]}" prove-chain-strategies "${chain_training[@]}" "${parent[@]}" --out "$cproof"
+cproofpin=$(file_pin "$cproof/receipt.json")
+"${usc[@]}" learn-chain-strategies "${chain_training[@]}" "${parent[@]}" \
+  --evidence "$cproof" --evidence-sha256 "$cproofpin" --out "$cpolicy"
+"${usc[@]}" evaluate-chains "${chain_training[@]}" "${cmodel[@]}" \
+  --proof-policy "$cproof" "$cproofpin" "$cpolicy/policy.json" "$(file_pin "$cpolicy/policy.json")" \
+  --out "$OUT/chain-evaluation"
+```
+
+The [training table](../TRAINING_HISTORY.md#modal-chain-decoder)
+reports every fitted model, the checked update, a matched update
+without the reward term and their midpoint. Check `decisions.jsonl`
+for omitted examples. In `certificates.json` each retained rival has a
+witness under a declared interpretation. Ambiguity is preserved by
+requiring all readings to separate at the comparison point. The
+certificate supplies a contrast for that specific syntax.
+
+The unconstrained decoder predicts role, cue, mode and endpoint
+markers around a local dictionary of visible source strings. The
+inverse receives a term retaining those strings. A reversible prediction
+can still choose the wrong obligation. The grammar runs score up to 16
+alternatives obtained by changing one site. The rules control uses the
+same deterministic proposal as the training target. Inspect `lock.json`,
+`replayed.json`, per-split predictions and `attempts.json` to separate
+the chosen model's contribution from the union of exact expressions
+in `observed.tsv`. Replaying a proof of a conditional property does
+not decide which reading governs a provision.
+
 ## Training on quantitative expressions
 
 Use the verified quantity receipts above. The model sees one introduction

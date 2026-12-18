@@ -1,5 +1,1399 @@
 {
   "profile": "USLM-119-102-ground-v1",
+  "chain_training": {
+    "admitted": false,
+    "attempts_sha256": "a62537ff91c0728399ce477ca43ae5e8dfa9bff6c20c7f92b469c6d595935d84",
+    "axiom_reports": 2866,
+    "binary_match": true,
+    "canary_read": true,
+    "compiled": {
+      "USCodeChainDecoder.olean": "fca2cd5ecf77ef07110abccb9c65b29c1ff1ca0f13075a11920d576e7bbab08a"
+    },
+    "correct_translation_proved": false,
+    "diagnostics": [],
+    "dispatch": {
+      "expected": 2864,
+      "expected_sha256": "4ebba64993b12ac638f0fbe77bf6f6314f002cc684f4eb0725365d6595bf32a4",
+      "match": true,
+      "observed_sha256": "4ebba64993b12ac638f0fbe77bf6f6314f002cc684f4eb0725365d6595bf32a4",
+      "passed": true,
+      "process_sha256": "37bf5fb7fc0f7de4820f692c8bf9447a98890548fa8d53288ac7f1dd5f639792",
+      "rows": 2864,
+      "seconds": 0.7859398500295356,
+      "source_sha256": "382e562704cd60390b783954b7a80d7665c63f26c689468ebb3449bd641365cf"
+    },
+    "enrolled": [
+      "a47e8d977240333cb1359d384c0b7e51372d5388ac135760df2cb54ef82ee6d6",
+      "57b106240451997f507f71aae651f5727c5d43762e5f515117b1e965f35472a7",
+      "b71fcacb15113db1540b85c339f2ed5fea90a88b100e291ecda42e38ef81223e",
+      "ded9d6f7469f017cfca9f25bdaa4284d1f322596b29f12a756c7dcf267a6ed34",
+      "b00465b92703e6deacaedbaae2ae7c97f359c35098f3d8c7838c744ee0d2877a",
+      "5a2936109812aa623b90fa156c584b1a0433909ebfb2ddea49a5dcad44f01539",
+      "c424d01d869a027744a83f8546674605d0f122f9fc36f746ae369bea6f169120",
+      "192aabcdaeee3538e1519f9114745433027ccdd0594df8bffcc7bdac5d2b5a07",
+      "e21b04a839a42ce4dd95ea1ec0d1329fc7c85a93c1508c8f79f13b94213a2398",
+      "3d37ae73e45c8673c828d99b3c9fb6ed7467cf91c78a0be863e77232ef7e4993",
+      "28f0306f6fae079d8253c6f0476a1b882e61378bddafec51707fd2cd724e7bbd",
+      "3dcf2ce0dfc4aa219e9ca2842e70dc6d163c83cdab9b27a3e85378755dc2b331",
+      "2fa7d697144dc5c47735fe5051cc1dfb8a317a13a5900dbb3c45ac1046c232d8",
+      "28145fed8814e8c936a7d162ff4b61b3d18e14ff53529de237e83dbc36c5f6e2"
+    ],
+    "expected": 2866,
+    "formalized": false,
+    "greedy": true,
+    "holdout_read": true,
+    "import_passed": true,
+    "imported_objects": 234,
+    "inputs": "visible candidate cuts and modal words in one normalized USLM part",
+    "legal_gold": false,
+    "library": "6a7d3a19a8e63e9586267abb20017ed554963f986fec62f4beed2439e3081166",
+    "lock_sha256": "dc4c1fcbe3ed019823efb0a07f98c7cd52036bec300ff0d3e2bb8e6ab3ec762b",
+    "loss_breaks_ties": true,
+    "manifest": "a384602e010b9fceee38916b014f880b3cf925071a1093767250188ecb3c4e13",
+    "meaning_selected": false,
+    "module": "USCodeChainDecoder",
+    "native_seconds": 28.918916609021835,
+    "passed": true,
+    "policy": "validation both, worst challenge group, bound, cycles, summed directional NLL, smaller model",
+    "process_sha256": "3a58b3fc0c6df87993717d573bb63a2ae79927f3d35c76512a24a05459014a54",
+    "producer": "bc45b4e5c85f11fce9852b63fff7858b559425be979f95bc6c4e9795a8d4b2be",
+    "proof_body_bytes": 22,
+    "proof_policy": {
+      "cache": "3d49f87dc5d29052480410adfcd7db039fa5793d2c70c7b7f865be835053f6ee",
+      "parent": "b00465b92703e6deacaedbaae2ae7c97f359c35098f3d8c7838c744ee0d2877a",
+      "policy": "573dcfd380ad6098ba56c916c543fe1e2daa0a7928e9000e47df1004b6291d13",
+      "updates": 23
+    },
+    "proof_strategy": "reuse",
+    "provider_calls": 0,
+    "replayed_sha256": "a51e4ca3dfa546d58c9bd5c8ca6a8056975018622a3a484e5e2c199be69b9c32",
+    "review_required": false,
+    "schema": "legal-uslm-modal-chain-evaluation/v1",
+    "scope": "Check each exact forward packet once including deterministic controls. Compare the shared point assumption on each local window. No decision about co-reference or governing meaning.",
+    "search_pins": {
+      "backend_sha256": "0097b0128e21bcf386380490ae39023c9a15a44111088fb913f9fab5c366c9a3",
+      "continuation_backend_sha256": "a2237be0874c71686347cf9e3b9ab7cf2a68fd72aa30a369a9c33cd6f57f422b",
+      "copy_backend_sha256": "bb23ea196d90e3fd8fc667599cf2904793f2f27c90f7ff82ba34aacc10c8f238",
+      "grammar_search_sha256": "9a6cf1b924ad3702f69c18d05d6da8509ff7c6fcc233bfc53f262dab5a258aa9",
+      "native_batching_sha256": "6538fc6f4bf3c7e7ba94c7ef8b4fa00833ca4f728b4bf90a2684096b2f70dc5a",
+      "native_kernel_sha256": "954bcdee38c8f55f0d9d57045b9f2648aac7efcdf105b3655f410dea1249f2e1"
+    },
+    "search_policy": "modal-chain-neighbors/v1",
+    "secondary": [
+      "constrained",
+      "rules_only"
+    ],
+    "seconds": 1032.2993416319368,
+    "selected": "2fa7d697144dc5c47735fe5051cc1dfb8a317a13a5900dbb3c45ac1046c232d8",
+    "selected_arm": null,
+    "selected_checkpoint": "718e683507ac8b082450b67ece85f0aade1b662e18fc3330ed43750f33eaa70f",
+    "selection_uses_free_generation_only": false,
+    "source_archive": "55c8d19543c4a972a33e33532b592ac3984c83fdcb04de9f5a64ef1f8483d300",
+    "source_match": true,
+    "source_semantics_verified": false,
+    "source_sha256": "119ebba98467363f10b1953d9824104b3d412f855201fa3215e765cb2478be32",
+    "splits": [
+      "validation",
+      "canary",
+      "holdout"
+    ],
+    "theorems_sha256": "13cc613a1606d2f5bc6110c3642eac0e001133e6e9906b0d6c48ec568a2e440e",
+    "training_feedback": false,
+    "updates": 0,
+    "updates_enrolled": [
+      "7f034d2ac1cbc349c4ba05752148f6674efb7281c83c37de0d18d942bbf3014c",
+      "548f7089f4b96b36f78eddbd6f314966f87a31b7206da453a89eced5779e1d4e"
+    ],
+    "validation_replayed": true,
+    "weights": "67ccd35f43a98d9a4c706e5248f92c75d06421c0ff72507c56a14b624fcab14e",
+    "report_sha256": "47f832559ec796da02542a44d815bc61d0ffd41a4c717af8ad79ea9729fa1085",
+    "scores": {
+      "validation": {
+        "greedy": {
+          "01_20:both": 214,
+          "01_20:n": 215,
+          "21_40:both": 465,
+          "21_40:n": 475,
+          "41+:both": 671,
+          "41+:n": 722,
+          "actors_exact": 1355,
+          "acts_exact": 1355,
+          "ambiguous:both": 189,
+          "ambiguous:n": 204,
+          "both_exact": 1350,
+          "bound": 1355,
+          "boundaries_exact": 1361,
+          "cues_exact": 1390,
+          "decode_exact": 1393,
+          "double:both": 751,
+          "double:n": 778,
+          "encode_exact": 1355,
+          "ending_exact": 1401,
+          "forces_exact": 1386,
+          "fragment:both": 434,
+          "fragment:n": 438,
+          "leads_exact": 1355,
+          "long:both": 147,
+          "long:n": 182,
+          "mixed:both": 454,
+          "mixed:n": 493,
+          "normalized_form": 1408,
+          "one_mode:both": 1161,
+          "one_mode:n": 1208,
+          "parsed": 1401,
+          "preserved_text_wrong_roles": 30,
+          "readings": 1412,
+          "same_mode:both": 896,
+          "same_mode:n": 919,
+          "sentence:both": 916,
+          "sentence:n": 974,
+          "single:both": 452,
+          "single:n": 452,
+          "sites_exact": 1361,
+          "text_preserved": 1385,
+          "through_lean_exact": 1379,
+          "through_prose_exact": 1350
+        },
+        "arity": {
+          "2:n": 778,
+          "2:exact": 751,
+          "1:n": 452,
+          "1:exact": 452,
+          "3:n": 146,
+          "3:exact": 130,
+          "4:n": 26,
+          "4:exact": 16,
+          "5:n": 9,
+          "5:exact": 1,
+          "6:n": 1,
+          "6:exact": 0
+        },
+        "errors": {
+          "encode_only_correct": 5,
+          "decode_only_correct": 43,
+          "both_wrong": 14,
+          "both_correct": 1350,
+          "text_lost": 27,
+          "roles_even_if_prose_cycle_exact": 29,
+          "force_change": 4
+        },
+        "changed_fields": {
+          "leads+actors+acts+sites+forces+boundaries": 4,
+          "leads+actors+acts+sites+boundaries": 25,
+          "leads+actors+acts": 1
+        },
+        "forward": {
+          "invalid_prediction": 9,
+          "generated": 46,
+          "invalid_or_incomplete_output": 2
+        },
+        "constrained": {
+          "ambiguous:both": 204,
+          "ambiguous:n": 204,
+          "both_exact": 1412,
+          "bound": 1412,
+          "compiled": 1412,
+          "decode_exact": 1412,
+          "double:both": 778,
+          "double:n": 778,
+          "encode_exact": 1412,
+          "fragment:both": 438,
+          "fragment:n": 438,
+          "long:both": 182,
+          "long:n": 182,
+          "mixed:both": 493,
+          "mixed:n": 493,
+          "one_mode:both": 1208,
+          "one_mode:n": 1208,
+          "readings": 1412,
+          "same_mode:both": 919,
+          "same_mode:n": 919,
+          "sentence:both": 974,
+          "sentence:n": 974,
+          "single:both": 452,
+          "single:n": 452
+        },
+        "rules_only": {
+          "ambiguous:both": 204,
+          "ambiguous:n": 204,
+          "both_exact": 1412,
+          "bound": 1412,
+          "compiled": 1412,
+          "decode_exact": 1412,
+          "double:both": 778,
+          "double:n": 778,
+          "encode_exact": 1412,
+          "fragment:both": 438,
+          "fragment:n": 438,
+          "long:both": 182,
+          "long:n": 182,
+          "mixed:both": 493,
+          "mixed:n": 493,
+          "one_mode:both": 1208,
+          "one_mode:n": 1208,
+          "readings": 1412,
+          "same_mode:both": 919,
+          "same_mode:n": 919,
+          "sentence:both": 974,
+          "sentence:n": 974,
+          "single:both": 452,
+          "single:n": 452
+        },
+        "compiled": 1355,
+        "teacher_forced": {
+          "decode": {
+            "nats_per_token": 0.010140960074913425,
+            "tokens": 20397,
+            "unavailable_target_types_summed_by_example": 0
+          },
+          "encode": {
+            "nats_per_token": 0.01349709115499723,
+            "tokens": 28200,
+            "unavailable_target_types_summed_by_example": 0
+          }
+        },
+        "sha256": "b286fd04952eaf085419cd5c100d2a7be0e7123f889afd600711c907d27377ba",
+        "grammar_sha256": "ecfb073aa2e7e13f739e129fb4c717d90ea62309b55970d16bcd33fd405383ba",
+        "seconds": 25.653795167105272,
+        "grammar_seconds": 24.8962472389685
+      },
+      "canary": {
+        "greedy": {
+          "01_20:both": 124,
+          "01_20:n": 124,
+          "21_40:both": 223,
+          "21_40:n": 225,
+          "41+:both": 359,
+          "41+:n": 388,
+          "actors_exact": 707,
+          "acts_exact": 707,
+          "ambiguous:both": 95,
+          "ambiguous:n": 101,
+          "both_exact": 706,
+          "bound": 707,
+          "boundaries_exact": 708,
+          "cues_exact": 719,
+          "decode_exact": 725,
+          "double:both": 385,
+          "double:n": 394,
+          "encode_exact": 707,
+          "ending_exact": 731,
+          "forces_exact": 719,
+          "fragment:both": 240,
+          "fragment:n": 242,
+          "leads_exact": 707,
+          "long:both": 72,
+          "long:n": 94,
+          "mixed:both": 234,
+          "mixed:n": 256,
+          "normalized_form": 733,
+          "one_mode:both": 611,
+          "one_mode:n": 636,
+          "parsed": 731,
+          "preserved_text_wrong_roles": 12,
+          "readings": 737,
+          "same_mode:both": 472,
+          "same_mode:n": 481,
+          "sentence:both": 466,
+          "sentence:n": 495,
+          "single:both": 249,
+          "single:n": 249,
+          "sites_exact": 708,
+          "text_preserved": 719,
+          "through_lean_exact": 718,
+          "through_prose_exact": 706
+        },
+        "arity": {
+          "7:n": 2,
+          "7:exact": 0,
+          "5:n": 5,
+          "5:exact": 0,
+          "4:n": 18,
+          "4:exact": 10,
+          "1:n": 249,
+          "1:exact": 249,
+          "2:n": 394,
+          "2:exact": 385,
+          "3:n": 68,
+          "3:exact": 62,
+          "6:n": 1,
+          "6:exact": 0
+        },
+        "errors": {
+          "text_lost": 18,
+          "encode_only_correct": 1,
+          "decode_only_correct": 19,
+          "both_wrong": 11,
+          "both_correct": 706,
+          "roles_even_if_prose_cycle_exact": 12,
+          "force_change": 0
+        },
+        "changed_fields": {
+          "leads+actors+acts+sites+boundaries": 11,
+          "leads+actors+acts": 1
+        },
+        "forward": {
+          "invalid_or_incomplete_output": 3,
+          "generated": 24,
+          "invalid_prediction": 3
+        },
+        "constrained": {
+          "ambiguous:both": 101,
+          "ambiguous:n": 101,
+          "both_exact": 737,
+          "bound": 737,
+          "compiled": 737,
+          "decode_exact": 737,
+          "double:both": 394,
+          "double:n": 394,
+          "encode_exact": 737,
+          "fragment:both": 242,
+          "fragment:n": 242,
+          "long:both": 94,
+          "long:n": 94,
+          "mixed:both": 256,
+          "mixed:n": 256,
+          "one_mode:both": 636,
+          "one_mode:n": 636,
+          "readings": 737,
+          "same_mode:both": 481,
+          "same_mode:n": 481,
+          "sentence:both": 495,
+          "sentence:n": 495,
+          "single:both": 249,
+          "single:n": 249
+        },
+        "rules_only": {
+          "ambiguous:both": 101,
+          "ambiguous:n": 101,
+          "both_exact": 737,
+          "bound": 737,
+          "compiled": 737,
+          "decode_exact": 737,
+          "double:both": 394,
+          "double:n": 394,
+          "encode_exact": 737,
+          "fragment:both": 242,
+          "fragment:n": 242,
+          "long:both": 94,
+          "long:n": 94,
+          "mixed:both": 256,
+          "mixed:n": 256,
+          "one_mode:both": 636,
+          "one_mode:n": 636,
+          "readings": 737,
+          "same_mode:both": 481,
+          "same_mode:n": 481,
+          "sentence:both": 495,
+          "sentence:n": 495,
+          "single:both": 249,
+          "single:n": 249
+        },
+        "compiled": 707,
+        "teacher_forced": {
+          "decode": {
+            "nats_per_token": 0.012416257718746927,
+            "tokens": 10529,
+            "unavailable_target_types_summed_by_example": 0
+          },
+          "encode": {
+            "nats_per_token": 0.014874340013289595,
+            "tokens": 14603,
+            "unavailable_target_types_summed_by_example": 0
+          }
+        },
+        "sha256": "9366025c62d24a8a654d218e9341579e57db01ebc14a003c9a59d1f8ec014749",
+        "grammar_sha256": "8d8110131205f26e839d68a541dfcc3167569a2d90949189e7c62444eeeb731d",
+        "seconds": 13.75295187102165,
+        "grammar_seconds": 13.100825486937538
+      },
+      "holdout": {
+        "greedy": {
+          "01_20:both": 106,
+          "01_20:n": 106,
+          "21_40:both": 250,
+          "21_40:n": 256,
+          "41+:both": 311,
+          "41+:n": 353,
+          "actors_exact": 668,
+          "acts_exact": 668,
+          "ambiguous:both": 91,
+          "ambiguous:n": 101,
+          "both_exact": 667,
+          "bound": 668,
+          "boundaries_exact": 672,
+          "cues_exact": 694,
+          "decode_exact": 697,
+          "double:both": 374,
+          "double:n": 388,
+          "encode_exact": 668,
+          "ending_exact": 707,
+          "forces_exact": 692,
+          "fragment:both": 224,
+          "fragment:n": 227,
+          "leads_exact": 668,
+          "long:both": 80,
+          "long:n": 114,
+          "mixed:both": 252,
+          "mixed:n": 282,
+          "normalized_form": 710,
+          "one_mode:both": 576,
+          "one_mode:n": 614,
+          "parsed": 707,
+          "preserved_text_wrong_roles": 23,
+          "readings": 715,
+          "same_mode:both": 415,
+          "same_mode:n": 433,
+          "sentence:both": 443,
+          "sentence:n": 488,
+          "single:both": 213,
+          "single:n": 213,
+          "sites_exact": 672,
+          "text_preserved": 691,
+          "through_lean_exact": 689,
+          "through_prose_exact": 667
+        },
+        "arity": {
+          "3:n": 86,
+          "3:exact": 74,
+          "2:n": 388,
+          "2:exact": 374,
+          "1:n": 213,
+          "1:exact": 213,
+          "4:n": 16,
+          "4:exact": 6,
+          "5:n": 6,
+          "5:exact": 0,
+          "6:n": 3,
+          "6:exact": 0,
+          "7:n": 1,
+          "7:exact": 0,
+          "8:n": 2,
+          "8:exact": 0
+        },
+        "errors": {
+          "encode_only_correct": 1,
+          "decode_only_correct": 30,
+          "both_wrong": 17,
+          "both_correct": 667,
+          "roles_even_if_prose_cycle_exact": 22,
+          "force_change": 2,
+          "text_lost": 24
+        },
+        "changed_fields": {
+          "leads+actors+acts+sites+boundaries": 20,
+          "leads+actors+acts+sites+forces+boundaries": 2,
+          "leads+actors+acts": 1
+        },
+        "forward": {
+          "generated": 39,
+          "invalid_prediction": 6,
+          "invalid_or_incomplete_output": 2
+        },
+        "constrained": {
+          "ambiguous:both": 100,
+          "ambiguous:n": 101,
+          "both_exact": 714,
+          "bound": 714,
+          "compiled": 714,
+          "decode_exact": 715,
+          "double:both": 387,
+          "double:n": 388,
+          "encode_exact": 714,
+          "fragment:both": 227,
+          "fragment:n": 227,
+          "long:both": 114,
+          "long:n": 114,
+          "mixed:both": 282,
+          "mixed:n": 282,
+          "one_mode:both": 614,
+          "one_mode:n": 614,
+          "readings": 715,
+          "same_mode:both": 432,
+          "same_mode:n": 433,
+          "sentence:both": 487,
+          "sentence:n": 488,
+          "single:both": 213,
+          "single:n": 213
+        },
+        "rules_only": {
+          "ambiguous:both": 101,
+          "ambiguous:n": 101,
+          "both_exact": 715,
+          "bound": 715,
+          "compiled": 715,
+          "decode_exact": 715,
+          "double:both": 388,
+          "double:n": 388,
+          "encode_exact": 715,
+          "fragment:both": 227,
+          "fragment:n": 227,
+          "long:both": 114,
+          "long:n": 114,
+          "mixed:both": 282,
+          "mixed:n": 282,
+          "one_mode:both": 614,
+          "one_mode:n": 614,
+          "readings": 715,
+          "same_mode:both": 433,
+          "same_mode:n": 433,
+          "sentence:both": 488,
+          "sentence:n": 488,
+          "single:both": 213,
+          "single:n": 213
+        },
+        "compiled": 668,
+        "teacher_forced": {
+          "decode": {
+            "nats_per_token": 0.01785047768373533,
+            "tokens": 10899,
+            "unavailable_target_types_summed_by_example": 0
+          },
+          "encode": {
+            "nats_per_token": 0.02419955122466275,
+            "tokens": 15045,
+            "unavailable_target_types_summed_by_example": 0
+          }
+        },
+        "sha256": "13ec1414b6ce9a79ae8cfbfb3ef8e6a64daf56ea8f0cbc54538a212f98652c60",
+        "grammar_sha256": "0f507471d48c39f9298623c1ef6840b0f743dd828d18b12e8b2c015e3ff33b1c",
+        "seconds": 14.167882281937636,
+        "grammar_seconds": 13.680963440099731
+      }
+    },
+    "training_reports": {
+      "chain-fit-01": {
+        "parameters": 28056,
+        "hidden": 8,
+        "epochs_per_stage": 1,
+        "steps": 560,
+        "schedule": "once",
+        "parent": null,
+        "training_stage_seconds": 38.071576455025934,
+        "training_exposures_per_epoch": 17865,
+        "total_seconds": 95.83669815398753,
+        "seed": 1729,
+        "weights": "25137c601e865e226d9ffb07f921a1318521e875b66acb6bcfc811f05aa2b7a9",
+        "sha256": "a47e8d977240333cb1359d384c0b7e51372d5388ac135760df2cb54ef82ee6d6",
+        "checkpoint_sha256": "8224df344a8b7d774b329a41a41f36f4cd6bd8a6720a93143d599e2d72b08dc8",
+        "validation_sha256": "bb9bd9a520b14ca9f1b65e66141226d10a247e5f48bb1780777f08d62257f75c",
+        "validation_nll": [
+          1.0947991319793335,
+          1.2759863480040856
+        ],
+        "validation": {
+          "both_exact": 110,
+          "encode_exact": 149,
+          "decode_exact": 144,
+          "forces_exact": 224,
+          "preserved_text_wrong_roles": 8,
+          "long:both": 0,
+          "ambiguous:both": 0
+        },
+        "ablation_32": {
+          "zero_head": 0,
+          "no_copy": 0
+        }
+      },
+      "chain-fit-02": {
+        "parameters": 28056,
+        "hidden": 8,
+        "epochs_per_stage": 2,
+        "steps": 1120,
+        "schedule": "once",
+        "parent": "a47e8d977240333cb1359d384c0b7e51372d5388ac135760df2cb54ef82ee6d6",
+        "training_stage_seconds": 76.60752015199978,
+        "training_exposures_per_epoch": 17865,
+        "total_seconds": 124.89798576303292,
+        "seed": 1729,
+        "weights": "064c603c3be57c3908ec10a966f011e260f66daacda21b5f68a9c077e928cc61",
+        "sha256": "57b106240451997f507f71aae651f5727c5d43762e5f515117b1e965f35472a7",
+        "checkpoint_sha256": "4a36fbc2f67963d6317cfbb892c8bab64ff725e520e10468d36bfbd8802c944f",
+        "validation_sha256": "89c3a02e9402f90e18144e6e024eae9355cf61f2d2f981d4dd6c1c32847fd079",
+        "validation_nll": [
+          0.7900332335757871,
+          0.9873555605304108
+        ],
+        "validation": {
+          "both_exact": 202,
+          "encode_exact": 369,
+          "decode_exact": 223,
+          "forces_exact": 398,
+          "preserved_text_wrong_roles": 5,
+          "long:both": 0,
+          "ambiguous:both": 7
+        },
+        "ablation_32": {
+          "zero_head": 0,
+          "no_copy": 0
+        }
+      },
+      "chain-fit-03": {
+        "parameters": 56568,
+        "hidden": 16,
+        "epochs_per_stage": 3,
+        "steps": 1680,
+        "schedule": "once",
+        "parent": null,
+        "training_stage_seconds": 110.10806625103578,
+        "training_exposures_per_epoch": 17865,
+        "total_seconds": 160.9380911460612,
+        "seed": 1729,
+        "weights": "ef5000f3d9c2a86038eae598839bfeca295ffe396e9f334f95f0065fecafa3ca",
+        "sha256": "b71fcacb15113db1540b85c339f2ed5fea90a88b100e291ecda42e38ef81223e",
+        "checkpoint_sha256": "151f668f5ef5a4e939e636e582e746206c64511b5ecc4035261a805db343f769",
+        "validation_sha256": "7dbdb41cd98083fa374e5addcf388c309fdccf4126bf302ccc6ed9250604c946",
+        "validation_nll": [
+          0.3960572404451404,
+          0.5516261517542767
+        ],
+        "validation": {
+          "both_exact": 399,
+          "encode_exact": 958,
+          "decode_exact": 415,
+          "forces_exact": 1072,
+          "preserved_text_wrong_roles": 39,
+          "long:both": 0,
+          "ambiguous:both": 54
+        },
+        "ablation_32": {
+          "zero_head": 0,
+          "no_copy": 0
+        }
+      },
+      "chain-fit-04": {
+        "parameters": 56568,
+        "hidden": 16,
+        "epochs_per_stage": 3,
+        "steps": 1680,
+        "schedule": "once",
+        "parent": "b71fcacb15113db1540b85c339f2ed5fea90a88b100e291ecda42e38ef81223e",
+        "training_stage_seconds": 113.64232346811332,
+        "training_exposures_per_epoch": 17865,
+        "total_seconds": 167.48362382000778,
+        "seed": 1729,
+        "weights": "87d90a3042240f0b517af667ff25032c26b48f8b07454a510270382335df04ba",
+        "sha256": "ded9d6f7469f017cfca9f25bdaa4284d1f322596b29f12a756c7dcf267a6ed34",
+        "checkpoint_sha256": "0d3f40f8c2dd3e69d9653f333867dcc7ef59d0854844f4e634c14f6a2d707401",
+        "validation_sha256": "4896c1b2f3feb6e24ff2a04b1b94c64f43aa092e0fce8867d9a53654b1bb42ed",
+        "validation_nll": [
+          0.3518339238912924,
+          0.4983431584298415
+        ],
+        "validation": {
+          "both_exact": 405,
+          "encode_exact": 962,
+          "decode_exact": 448,
+          "forces_exact": 1106,
+          "preserved_text_wrong_roles": 61,
+          "long:both": 0,
+          "ambiguous:both": 56
+        },
+        "ablation_32": {
+          "zero_head": 0,
+          "no_copy": 0
+        }
+      },
+      "chain-fit-05": {
+        "parameters": 118200,
+        "hidden": 32,
+        "epochs_per_stage": 3,
+        "steps": 1680,
+        "schedule": "once",
+        "parent": null,
+        "training_stage_seconds": 130.43808087997604,
+        "training_exposures_per_epoch": 17865,
+        "total_seconds": 156.60866874398198,
+        "seed": 1729,
+        "weights": "bb05cd519ca33cf2d9fe788d9a07cf5347323e7b8f046f373533bd6117183896",
+        "sha256": "b00465b92703e6deacaedbaae2ae7c97f359c35098f3d8c7838c744ee0d2877a",
+        "checkpoint_sha256": "80c4295db23a9104fac645bfffcb91bffffe8a698ce0ea2879d29fd5d6817fa2",
+        "validation_sha256": "d28b05c24e44c64d818b006374a9bb453531fe7be8f7785d32c2829c752b48bc",
+        "validation_nll": [
+          0.19507200959515064,
+          0.24800189441998588
+        ],
+        "validation": {
+          "both_exact": 1097,
+          "encode_exact": 1122,
+          "decode_exact": 1166,
+          "forces_exact": 1159,
+          "preserved_text_wrong_roles": 35,
+          "long:both": 0,
+          "ambiguous:both": 136
+        },
+        "ablation_32": {
+          "zero_head": 0,
+          "no_copy": 0
+        }
+      },
+      "chain-fit-06": {
+        "parameters": 118200,
+        "hidden": 32,
+        "epochs_per_stage": 3,
+        "steps": 1920,
+        "schedule": "alternatives",
+        "parent": "b00465b92703e6deacaedbaae2ae7c97f359c35098f3d8c7838c744ee0d2877a",
+        "training_stage_seconds": 137.63733283698093,
+        "training_exposures_per_epoch": 20480,
+        "total_seconds": 163.5668714309577,
+        "seed": 1729,
+        "weights": "1194952b691fd9be9d5f109e01cfc2032b3587cc233d4c94afed35a251c41fa3",
+        "sha256": "5a2936109812aa623b90fa156c584b1a0433909ebfb2ddea49a5dcad44f01539",
+        "checkpoint_sha256": "a69e0ba05f36ee734efe3a49338247068dc3d1c8c0a01fa0c0a00c72cbc6fa6d",
+        "validation_sha256": "a3451661410e874ebdb53f172c7037a23d10dae6575d64b153ccccdd140ad9fe",
+        "validation_nll": [
+          0.17290113312449862,
+          0.21324194896371362
+        ],
+        "validation": {
+          "both_exact": 1118,
+          "encode_exact": 1121,
+          "decode_exact": 1210,
+          "forces_exact": 1152,
+          "preserved_text_wrong_roles": 36,
+          "long:both": 0,
+          "ambiguous:both": 135
+        },
+        "ablation_32": {
+          "zero_head": 0,
+          "no_copy": 0
+        }
+      },
+      "chain-fit-07": {
+        "parameters": 259896,
+        "hidden": 64,
+        "epochs_per_stage": 3,
+        "steps": 1680,
+        "schedule": "once",
+        "parent": null,
+        "training_stage_seconds": 153.76531621301547,
+        "training_exposures_per_epoch": 17865,
+        "total_seconds": 181.4817749200156,
+        "seed": 1729,
+        "weights": "76a9dfd87ba21026a37cb572a8b82de7f6ebb476bd72b64ed9703b427c502051",
+        "sha256": "c424d01d869a027744a83f8546674605d0f122f9fc36f746ae369bea6f169120",
+        "checkpoint_sha256": "d7978f8a09fabc3d596705ffe4b7f74c213d68c7a178c8dcbce2b76e1f52c98e",
+        "validation_sha256": "c5af88b83731e30ce2a16c03eca455995a255bdb443eaccba3d9e2bf7043adce",
+        "validation_nll": [
+          0.05139327838495109,
+          0.05872948281430433
+        ],
+        "validation": {
+          "both_exact": 1283,
+          "encode_exact": 1289,
+          "decode_exact": 1346,
+          "forces_exact": 1331,
+          "preserved_text_wrong_roles": 35,
+          "long:both": 105,
+          "ambiguous:both": 171
+        },
+        "ablation_32": {
+          "zero_head": 0,
+          "no_copy": 0
+        }
+      },
+      "chain-fit-08": {
+        "parameters": 259896,
+        "hidden": 64,
+        "epochs_per_stage": 2,
+        "steps": 1280,
+        "schedule": "length",
+        "parent": "c424d01d869a027744a83f8546674605d0f122f9fc36f746ae369bea6f169120",
+        "training_stage_seconds": 134.85344421199989,
+        "training_exposures_per_epoch": 20480,
+        "total_seconds": 162.21034607698675,
+        "seed": 1729,
+        "weights": "bc94485cadfeb6f21997320347aff3c04cddb951685d7af4c4164e04024b8595",
+        "sha256": "192aabcdaeee3538e1519f9114745433027ccdd0594df8bffcc7bdac5d2b5a07",
+        "checkpoint_sha256": "b5bfa277310213aab8f1891f11177cf9c7e40e0ec4b8655161c15f5ccb29a10c",
+        "validation_sha256": "53af2d40667786d1b36fce1f80b2aa9301ad9f94ba25368ac065aec5ecc4bfb8",
+        "validation_nll": [
+          0.041370919518212375,
+          0.04036581940326529
+        ],
+        "validation": {
+          "both_exact": 1298,
+          "encode_exact": 1300,
+          "decode_exact": 1365,
+          "forces_exact": 1343,
+          "preserved_text_wrong_roles": 36,
+          "long:both": 111,
+          "ambiguous:both": 174
+        },
+        "ablation_32": {
+          "zero_head": 0,
+          "no_copy": 0
+        }
+      },
+      "chain-fit-09": {
+        "parameters": 259896,
+        "hidden": 64,
+        "epochs_per_stage": 2,
+        "steps": 1280,
+        "schedule": "uniform",
+        "parent": "c424d01d869a027744a83f8546674605d0f122f9fc36f746ae369bea6f169120",
+        "training_stage_seconds": 129.54167341894936,
+        "training_exposures_per_epoch": 20480,
+        "total_seconds": 157.15367585793138,
+        "seed": 1729,
+        "weights": "3e2dec143ceb00889fc066ada8befc045727fb594624bccd301ac577979e242c",
+        "sha256": "e21b04a839a42ce4dd95ea1ec0d1329fc7c85a93c1508c8f79f13b94213a2398",
+        "checkpoint_sha256": "ddf9d632e1e2d1492d3a51de794b9d4711d145cf3446e3b772bd6a9162bff038",
+        "validation_sha256": "ac5c78d393c836c871a714a74381529d121f8cd6efc10f039a91d4b1ac7663fd",
+        "validation_nll": [
+          0.041463015923104814,
+          0.043657257607692616
+        ],
+        "validation": {
+          "both_exact": 1291,
+          "encode_exact": 1293,
+          "decode_exact": 1364,
+          "forces_exact": 1334,
+          "preserved_text_wrong_roles": 35,
+          "long:both": 113,
+          "ambiguous:both": 172
+        },
+        "ablation_32": {
+          "zero_head": 0,
+          "no_copy": 0
+        }
+      },
+      "chain-fit-10": {
+        "parameters": 617016,
+        "hidden": 128,
+        "epochs_per_stage": 3,
+        "steps": 1680,
+        "schedule": "once",
+        "parent": null,
+        "training_stage_seconds": 219.6343346700305,
+        "training_exposures_per_epoch": 17865,
+        "total_seconds": 258.3599919490516,
+        "seed": 1729,
+        "weights": "dd0b2415947d98cab5cb04b90676f9d371789c9e43aa7e226a1a9728818c4d24",
+        "sha256": "3d37ae73e45c8673c828d99b3c9fb6ed7467cf91c78a0be863e77232ef7e4993",
+        "checkpoint_sha256": "002518ef23c4824ec9bfd318ae300ea87fe0fba8b49d89f99c3f248d41077a27",
+        "validation_sha256": "d1e52aee54de69a8ac4dad41591409e2a92c0df8b7ce6514bbc7494c8fa785cf",
+        "validation_nll": [
+          0.020321900575530735,
+          0.015247794638236315
+        ],
+        "validation": {
+          "both_exact": 1319,
+          "encode_exact": 1325,
+          "decode_exact": 1379,
+          "forces_exact": 1361,
+          "preserved_text_wrong_roles": 30,
+          "long:both": 131,
+          "ambiguous:both": 185
+        },
+        "ablation_32": {
+          "zero_head": 0,
+          "no_copy": 0
+        }
+      },
+      "chain-fit-11": {
+        "parameters": 617016,
+        "hidden": 128,
+        "epochs_per_stage": 2,
+        "steps": 1280,
+        "schedule": "length",
+        "parent": "3d37ae73e45c8673c828d99b3c9fb6ed7467cf91c78a0be863e77232ef7e4993",
+        "training_stage_seconds": 215.11728698492516,
+        "training_exposures_per_epoch": 20480,
+        "total_seconds": 256.1074881919194,
+        "seed": 1729,
+        "weights": "6fd11bcb94487bacb9685625d31fc2dd52079f73e84ccb7678286fe54278e79c",
+        "sha256": "28f0306f6fae079d8253c6f0476a1b882e61378bddafec51707fd2cd724e7bbd",
+        "checkpoint_sha256": "926cf2a976e72b814912f8c976294234c01a4e449e2d62a39d3a957f6e209ff3",
+        "validation_sha256": "f7eea9fc8ad800f996e0aa36b5a4219b62a46dfacfb599a10e5538c0fdd7be8d",
+        "validation_nll": [
+          0.014777383131837036,
+          0.012917336284398435
+        ],
+        "validation": {
+          "both_exact": 1341,
+          "encode_exact": 1347,
+          "decode_exact": 1388,
+          "forces_exact": 1385,
+          "preserved_text_wrong_roles": 35,
+          "long:both": 140,
+          "ambiguous:both": 188
+        },
+        "ablation_32": {
+          "zero_head": 0,
+          "no_copy": 0
+        }
+      },
+      "chain-fit-12": {
+        "parameters": 617016,
+        "hidden": 128,
+        "epochs_per_stage": 2,
+        "steps": 1280,
+        "schedule": "uniform",
+        "parent": "3d37ae73e45c8673c828d99b3c9fb6ed7467cf91c78a0be863e77232ef7e4993",
+        "training_stage_seconds": 183.8855168839218,
+        "training_exposures_per_epoch": 20480,
+        "total_seconds": 225.9158313589869,
+        "seed": 1729,
+        "weights": "bb60453070c2afb31b1716d5adfc2bbb6ca0ba155b8e596d1ef6859980826d3d",
+        "sha256": "3dcf2ce0dfc4aa219e9ca2842e70dc6d163c83cdab9b27a3e85378755dc2b331",
+        "checkpoint_sha256": "f671993e1fe0b3ef0ab96b8ee2ded26e69a2e34d6a624135d9e320b6f0ed69c4",
+        "validation_sha256": "f51f7926ffaae5be70856430c2262d055231181b4f0496af96cae4cecb3a89a5",
+        "validation_nll": [
+          0.015907662033255325,
+          0.012503870027237038
+        ],
+        "validation": {
+          "both_exact": 1335,
+          "encode_exact": 1340,
+          "decode_exact": 1383,
+          "forces_exact": 1372,
+          "preserved_text_wrong_roles": 29,
+          "long:both": 141,
+          "ambiguous:both": 186
+        },
+        "ablation_32": {
+          "zero_head": 0,
+          "no_copy": 0
+        }
+      },
+      "chain-fit-13": {
+        "parameters": 617016,
+        "hidden": 128,
+        "epochs_per_stage": 2,
+        "steps": 1280,
+        "schedule": "length",
+        "parent": "28f0306f6fae079d8253c6f0476a1b882e61378bddafec51707fd2cd724e7bbd",
+        "training_stage_seconds": 204.37015137809794,
+        "training_exposures_per_epoch": 20480,
+        "total_seconds": 242.0765656650765,
+        "seed": 1729,
+        "weights": "67ccd35f43a98d9a4c706e5248f92c75d06421c0ff72507c56a14b624fcab14e",
+        "sha256": "2fa7d697144dc5c47735fe5051cc1dfb8a317a13a5900dbb3c45ac1046c232d8",
+        "checkpoint_sha256": "718e683507ac8b082450b67ece85f0aade1b662e18fc3330ed43750f33eaa70f",
+        "validation_sha256": "28ef3e61d615b4e44224a097c787fffc08b2f76372f200f4c6f79e21d8bb60fe",
+        "validation_nll": [
+          0.01349709115499723,
+          0.010140960074913425
+        ],
+        "validation": {
+          "both_exact": 1350,
+          "encode_exact": 1355,
+          "decode_exact": 1393,
+          "forces_exact": 1386,
+          "preserved_text_wrong_roles": 30,
+          "long:both": 147,
+          "ambiguous:both": 189
+        },
+        "ablation_32": {
+          "zero_head": 0,
+          "no_copy": 0
+        }
+      },
+      "chain-fit-14": {
+        "parameters": 617016,
+        "hidden": 128,
+        "epochs_per_stage": 2,
+        "steps": 1280,
+        "schedule": "uniform",
+        "parent": "3dcf2ce0dfc4aa219e9ca2842e70dc6d163c83cdab9b27a3e85378755dc2b331",
+        "training_stage_seconds": 170.61966247402597,
+        "training_exposures_per_epoch": 20480,
+        "total_seconds": 208.2235541350674,
+        "seed": 1729,
+        "weights": "9da1d288f103f54446c84a106c0b553b10aedafb322f84a4d4eb29f5fde96e4c",
+        "sha256": "28145fed8814e8c936a7d162ff4b61b3d18e14ff53529de237e83dbc36c5f6e2",
+        "checkpoint_sha256": "7854d03f9049712dd3a7bb079367fd72713932335821ca72fec3a2f34e68085d",
+        "validation_sha256": "73831ea634fd81aab33e4547676d6ebd67306ad1ab8272309ef11ea8e6ebaa9b",
+        "validation_nll": [
+          0.015128457007635755,
+          0.011474120652771752
+        ],
+        "validation": {
+          "both_exact": 1343,
+          "encode_exact": 1351,
+          "decode_exact": 1385,
+          "forces_exact": 1383,
+          "preserved_text_wrong_roles": 32,
+          "long:both": 142,
+          "ambiguous:both": 189
+        },
+        "ablation_32": {
+          "zero_head": 0,
+          "no_copy": 0
+        }
+      }
+    },
+    "matched_feedback": [
+      {
+        "schema": "legal-uslm-modal-chain-feedback/v1",
+        "parent": "c424d01d869a027744a83f8546674605d0f122f9fc36f746ae369bea6f169120",
+        "evidence_sha256": "6a7d3a19a8e63e9586267abb20017ed554963f986fec62f4beed2439e3081166",
+        "learning_rate": 0.00075,
+        "epochs": 1,
+        "reward_weight": 0.1,
+        "contrast_counts": {
+          "ambiguous": 462,
+          "insufficient_witnesses": 18,
+          "intersecting": 794,
+          "multi": 2205,
+          "screened": 3573,
+          "unavailable_token": 18,
+          "used": 3555
+        },
+        "comparisons": 14220,
+        "certificates_sha256": "4342c4c5c861aa29d2f7cf5b8607a0f826fdc8f5ea6dd652ba912ccea600f289",
+        "seconds": 313.9751491220668,
+        "seed": 1729,
+        "scheduled_pairs": 7146,
+        "sha256": "7f034d2ac1cbc349c4ba05752148f6674efb7281c83c37de0d18d942bbf3014c",
+        "arms": {
+          "matched": {
+            "checkpoint_sha256": "f1f470acdee7af3deb30166808066c2d63b965c079cc51202e8cfd9b0fc41464",
+            "weights": "047cf71ea3bead0c27f4cb7c2af4548b0f026c328a9422d9bc3328d69483d6c7",
+            "validation_sha256": "6ed403401ad839678514dc19bb90fb08e6de6fc3761687950a578180c48e36b4",
+            "update": {
+              "final": {
+                "choice_probability_by_control": [
+                  0.8175223151926585,
+                  0.814950467124267
+                ],
+                "comparisons": 14220,
+                "correctly_ranked": 14214,
+                "mean_margin_by_control": [
+                  2.473051297327218,
+                  2.449298916880759
+                ],
+                "mean_reward": 0.8162363896054725
+              },
+              "initial": {
+                "choice_probability_by_control": [
+                  0.8163976447910867,
+                  0.8139861116974331
+                ],
+                "comparisons": 14220,
+                "correctly_ranked": 14216,
+                "mean_margin_by_control": [
+                  2.467310893493698,
+                  2.444501907574393
+                ],
+                "mean_reward": 0.8151918821194001
+              },
+              "reward_weight": 0,
+              "schedule_sha256": "a2475f1057d9196318c10e17dbec4c51028617b5a906759ead9ec4429b4edc25",
+              "seconds": 39.75031341507565,
+              "update": "same_pairs_aligned_expected_pairwise_reward",
+              "updates": 112
+            },
+            "validation": {
+              "both_exact": 1279,
+              "encode_exact": 1283,
+              "decode_exact": 1351,
+              "long:both": 105,
+              "preserved_text_wrong_roles": 40
+            }
+          },
+          "checked": {
+            "checkpoint_sha256": "78adcebed23860f680659088941e2c12244ce320105185779306f055bb996d7c",
+            "weights": "43cf5bf2e0570c73954da90093999759526190e9029f008eae36c505d5ba80e2",
+            "validation_sha256": "d99228e811e00f7a6eb65be6dbf0871e4b23f0ea02abff4a9f11d5db37819b13",
+            "update": {
+              "final": {
+                "choice_probability_by_control": [
+                  0.8422538784779241,
+                  0.8396392811786608
+                ],
+                "comparisons": 14220,
+                "correctly_ranked": 14214,
+                "mean_margin_by_control": [
+                  3.0690887294783034,
+                  3.0408112781963266
+                ],
+                "mean_reward": 0.840946582198646
+              },
+              "initial": {
+                "choice_probability_by_control": [
+                  0.8163976447910867,
+                  0.8139861116974331
+                ],
+                "comparisons": 14220,
+                "correctly_ranked": 14216,
+                "mean_margin_by_control": [
+                  2.467310893493698,
+                  2.444501907574393
+                ],
+                "mean_reward": 0.8151918821194001
+              },
+              "reward_weight": 0.1,
+              "schedule_sha256": "a2475f1057d9196318c10e17dbec4c51028617b5a906759ead9ec4429b4edc25",
+              "seconds": 40.085164025076665,
+              "update": "same_pairs_aligned_expected_pairwise_reward",
+              "updates": 112
+            },
+            "validation": {
+              "both_exact": 1280,
+              "encode_exact": 1285,
+              "decode_exact": 1351,
+              "long:both": 105,
+              "preserved_text_wrong_roles": 41
+            }
+          },
+          "half": {
+            "checkpoint_sha256": "45c2a93513e57b4df9b573579b56c9fef04c4d5485590952f040beef92c396eb",
+            "weights": "5431a7332bee73d550844e7c45e920e8ce529ff003158af1453ae874929d83c7",
+            "validation_sha256": "171e500733a7bfb8276fbeb1d0bb3c3359dc0697b5976ea0f466384ddd17408b",
+            "update": {
+              "coefficient": 0.5,
+              "update": "matched_weight_interpolation",
+              "updates": 0
+            },
+            "validation": {
+              "both_exact": 1279,
+              "encode_exact": 1284,
+              "decode_exact": 1352,
+              "long:both": 104,
+              "preserved_text_wrong_roles": 41
+            }
+          }
+        }
+      },
+      {
+        "schema": "legal-uslm-modal-chain-feedback/v1",
+        "parent": "3d37ae73e45c8673c828d99b3c9fb6ed7467cf91c78a0be863e77232ef7e4993",
+        "evidence_sha256": "6a7d3a19a8e63e9586267abb20017ed554963f986fec62f4beed2439e3081166",
+        "learning_rate": 0.00075,
+        "epochs": 1,
+        "reward_weight": 0.1,
+        "contrast_counts": {
+          "ambiguous": 462,
+          "insufficient_witnesses": 18,
+          "intersecting": 794,
+          "multi": 2205,
+          "screened": 3573,
+          "unavailable_token": 18,
+          "used": 3555
+        },
+        "comparisons": 14220,
+        "certificates_sha256": "4342c4c5c861aa29d2f7cf5b8607a0f826fdc8f5ea6dd652ba912ccea600f289",
+        "seconds": 404.4412004419137,
+        "seed": 1729,
+        "scheduled_pairs": 7146,
+        "sha256": "548f7089f4b96b36f78eddbd6f314966f87a31b7206da453a89eced5779e1d4e",
+        "arms": {
+          "matched": {
+            "checkpoint_sha256": "81b8e5ace0bf10d8838031daee4b63a84052768a7003317b7230c2eefb4d01c5",
+            "weights": "76d89f1616533cabffa0aed8541c48b38df809fa3f3776790c8be4ad16d294ac",
+            "validation_sha256": "368a8e5eef2e65ba4275187967b8d65c7b8c7a0595e6368625d457b1e112a186",
+            "update": {
+              "final": {
+                "choice_probability_by_control": [
+                  0.8276772845562668,
+                  0.825442109840664
+                ],
+                "comparisons": 14220,
+                "correctly_ranked": 14220,
+                "mean_margin_by_control": [
+                  2.45102593463894,
+                  2.430529447017256
+                ],
+                "mean_reward": 0.8265596965194252
+              },
+              "initial": {
+                "choice_probability_by_control": [
+                  0.8304342983225059,
+                  0.8286165351270791
+                ],
+                "comparisons": 14220,
+                "correctly_ranked": 14220,
+                "mean_margin_by_control": [
+                  2.463554114989842,
+                  2.44517158282457
+                ],
+                "mean_reward": 0.8295254158738964
+              },
+              "reward_weight": 0,
+              "schedule_sha256": "a2475f1057d9196318c10e17dbec4c51028617b5a906759ead9ec4429b4edc25",
+              "seconds": 66.23140412801877,
+              "update": "same_pairs_aligned_expected_pairwise_reward",
+              "updates": 112
+            },
+            "validation": {
+              "both_exact": 1318,
+              "encode_exact": 1325,
+              "decode_exact": 1379,
+              "long:both": 129,
+              "preserved_text_wrong_roles": 42
+            }
+          },
+          "checked": {
+            "checkpoint_sha256": "111830d1ccdefcefa3ee35ac7d56ba51cdce42228439195d2270652b4c812eaa",
+            "weights": "b9f773fe8c805689d5ff7f81a1c037a9c10403d5b634178549f597ffeeeef996",
+            "validation_sha256": "1bf2dee6cc4a78b0239e5c5ae42efcd4cca57330065857a3d5a18670dfd4ea31",
+            "update": {
+              "final": {
+                "choice_probability_by_control": [
+                  0.8722379040198319,
+                  0.8698790977775799
+                ],
+                "comparisons": 14220,
+                "correctly_ranked": 14220,
+                "mean_margin_by_control": [
+                  3.3374107412291814,
+                  3.3087747467218067
+                ],
+                "mean_reward": 0.8710584984717658
+              },
+              "initial": {
+                "choice_probability_by_control": [
+                  0.8304342983225059,
+                  0.8286165351270791
+                ],
+                "comparisons": 14220,
+                "correctly_ranked": 14220,
+                "mean_margin_by_control": [
+                  2.463554114989842,
+                  2.44517158282457
+                ],
+                "mean_reward": 0.8295254158738964
+              },
+              "reward_weight": 0.1,
+              "schedule_sha256": "a2475f1057d9196318c10e17dbec4c51028617b5a906759ead9ec4429b4edc25",
+              "seconds": 68.56902475003153,
+              "update": "same_pairs_aligned_expected_pairwise_reward",
+              "updates": 112
+            },
+            "validation": {
+              "both_exact": 1316,
+              "encode_exact": 1322,
+              "decode_exact": 1379,
+              "long:both": 128,
+              "preserved_text_wrong_roles": 43
+            }
+          },
+          "half": {
+            "checkpoint_sha256": "08e303c1601f02137a9caba6e560488329ba729aebf2190edf06a180cc92c29b",
+            "weights": "4a959cc823f0b1a647127ea421f063c02f2afe539d3341a7e364f38285be52d1",
+            "validation_sha256": "818dca37fb88ccc89af6a7e2c0708bf53182ce98a1ab018ea00a18f2ed2f265e",
+            "update": {
+              "coefficient": 0.5,
+              "update": "matched_weight_interpolation",
+              "updates": 0
+            },
+            "validation": {
+              "both_exact": 1317,
+              "encode_exact": 1323,
+              "decode_exact": 1379,
+              "long:both": 129,
+              "preserved_text_wrong_roles": 43
+            }
+          }
+        }
+      }
+    ],
+    "pair_counts": {
+      "canary": 737,
+      "canary:ambiguous": 101,
+      "canary:arity:1": 249,
+      "canary:arity:2": 394,
+      "canary:arity:3": 68,
+      "canary:arity:4": 18,
+      "canary:arity:5": 5,
+      "canary:arity:6": 1,
+      "canary:arity:7": 2,
+      "canary:edges": 621,
+      "canary:formula_uses": 2920,
+      "canary:sites": 1358,
+      "excluded:exposed_title": 1196,
+      "excluded:input_alias_overlap": 721,
+      "excluded:near_or_exact_overlap": 2086,
+      "excluded:redundant_cluster": 1100,
+      "excluded:unbound": 7875,
+      "holdout": 715,
+      "holdout:ambiguous": 101,
+      "holdout:arity:1": 213,
+      "holdout:arity:2": 388,
+      "holdout:arity:3": 86,
+      "holdout:arity:4": 16,
+      "holdout:arity:5": 6,
+      "holdout:arity:6": 3,
+      "holdout:arity:7": 1,
+      "holdout:arity:8": 2,
+      "holdout:edges": 667,
+      "holdout:formula_uses": 3240,
+      "holdout:sites": 1382,
+      "max:decode": 100,
+      "max:encode": 76,
+      "original:None": 7875,
+      "original:canary": 1361,
+      "original:holdout": 1304,
+      "original:train": 20721,
+      "original:validation": 2446,
+      "screened": 33707,
+      "train": 17865,
+      "train:ambiguous": 2358,
+      "train:arity:1": 6549,
+      "train:arity:2": 9321,
+      "train:arity:3": 1558,
+      "train:arity:4": 294,
+      "train:arity:5": 93,
+      "train:arity:6": 37,
+      "train:arity:7": 10,
+      "train:arity:8": 3,
+      "train:edges": 13957,
+      "train:formula_uses": 67904,
+      "train:sites": 31822,
+      "validation": 1412,
+      "validation:ambiguous": 204,
+      "validation:arity:1": 452,
+      "validation:arity:2": 778,
+      "validation:arity:3": 146,
+      "validation:arity:4": 26,
+      "validation:arity:5": 9,
+      "validation:arity:6": 1,
+      "validation:edges": 1189,
+      "validation:formula_uses": 5672,
+      "validation:sites": 2601
+    },
+    "strategy_eligible": 23,
+    "strategy_enrolled": 64,
+    "strategy_axioms": 48,
+    "strategy_after": {
+      "reuse": 0.7222683393937092,
+      "witnesses": 0.27773166060629095
+    },
+    "proof_bytes": {
+      "reuse": 22,
+      "witnesses": 127
+    },
+    "development": {
+      "chain-readback-control-01": {
+        "sha256": "324827b69c1e75ea97ab70709d5513e650ea0538042a2a3f2ed8d8b19ee514f6",
+        "passed": false,
+        "axioms": 0,
+        "expected": 60
+      },
+      "chain-readback-control-02": {
+        "sha256": "0a964c9f5dc5c33f1f4836a904aa3bbf1bdf70cce896ed66203e34616cd5fb51",
+        "passed": true,
+        "axioms": 60,
+        "expected": 60
+      },
+      "chain-readback-control-03": {
+        "sha256": "ba5cd456d310e91382c3fb19e982361ede47ff0ff0daf51c8a629872b84b19ac",
+        "passed": true,
+        "axioms": 299,
+        "expected": 299
+      }
+    },
+    "ranked_error": {
+      "id": "usc26.xml:15426:0",
+      "site": 1,
+      "expected": "negObligationCue",
+      "predicted": "obligation",
+      "representable": 7
+    }
+  },
   "modal_chains": {
     "additional_sha256": "33ca0b3deb0e4e36eabfe9171705507fd87ba065659e63c7b7131caaea5118f0",
     "admitted": false,

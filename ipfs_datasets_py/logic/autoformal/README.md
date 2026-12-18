@@ -6,6 +6,11 @@ retains multiple matches and does not use old flags as labels.
 
 ## Self-supervised U.S. Code formalization
 
+[Modal chain round trips](docs/guides/uscode_source_coordinates.md#training-the-modal-chain-decoder)
+compare free generation, constrained ranking and rule targets.
+Inspect the retained polarity error and the cases where the words
+round-trip despite a changed role.
+
 For [adjacent verbs](docs/guides/uscode_source_coordinates.md#adjacent-modal-clauses),
 compare joint duties, alternatives, nested readings and activation
 under explicit assumptions. Lean checked 34,155 rows. A change of

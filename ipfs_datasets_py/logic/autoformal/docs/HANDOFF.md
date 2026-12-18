@@ -2,6 +2,13 @@
 
 ## USLM 119-102
 
+[Modal chain training](TRAINING_HISTORY.md#modal-chain-decoder)
+selected fit 13 from 14 after also replaying six update arms. Holdout
+both ways reached 667/715 free, 714/715 ranked and 715/715 by the
+labeling rule. Keep the ranked polarity miss and 22 free role errors
+that survived a text cycle. The proof strategy and model checkpoints
+have separate consumers.
+
 `modal-chains` checked 33,707 hypotheses and 448 model rows. The
 partial union reaches 538,042 blocks, leaving 153,748 nonempty and
 872 blank outside. Keep the 24,743 gaps, actor parameters and local

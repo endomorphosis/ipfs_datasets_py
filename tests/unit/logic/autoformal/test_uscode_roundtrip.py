@@ -886,3 +886,119 @@ def test_quantity_arity_schedule_preserves_pair_budget_and_forbids_reserved_role
     assert sum("usc02.xml:6/" in r["id"] for r in repeated)==8
     with pytest.raises(ValueError):
         p._quantity_schedule([dict(rows[0],split="holdout")],"arity")
+
+
+def _two_sites(text):
+    proposal=p._chain_rule(text)
+    fields=p._chain_fields(text,proposal)
+    return dict(id="demo",wording=text,term=p.chain_term(fields)),fields
+
+
+@pytest.mark.parametrize("text,edge,site",[
+    ("The grower may sell a tomato as a fruit and shall record it as a vegetable.","coordination","shared"),
+    ("No person shall trade, but the board may issue a notice.","resumed","stated"),
+    ("If qualified, no member may keep a book which shall expire.","relative","parameter"),
+    ("A festival shall end on a day which the mayor may select.","unsplit","parameter"),
+    ("The board may close, as the case may be, or shall meet.","coordination","shared"),
+    ("shall keep the log and may inspect it.","coordination","parameter"),
+    ("A person shall, subject to limits, pay the fee and must not defer it—","coordination","shared"),
+    ("The board shall accept a note marked “may” and may reprint it.","coordination","shared"),
+    ("The office may act on May 2, 2024, but the board must report it.","resumed","stated"),
+])
+def test_chain_stream_copies_candidates_in_both_directions_without_targets(text,edge,site,monkeypatch):
+    row,fields=_two_sites(text)
+    assert fields[4][1]==site and fields[6]==[edge,"final"]
+    assert p.parse_chain_term(row["term"])==fields
+    assert p.chain_prose(row["term"])==text
+    def fail(*a,**k):
+        raise AssertionError("resolver or target accessed")
+    monkeypatch.setattr(p.source,"modal_chain",fail)
+    monkeypatch.setattr(p.source,"_chain_cut",fail)
+    monkeypatch.setattr(p.source,"cue_mode",fail)
+    for direction,name,target in (("encode","wording","term"),("decode","term","wording")):
+        stream,table=p._chain_stream(row[name],direction)
+        record=p._chain_pair(row,direction)
+        assert stream==record["source"]
+        assert len(pointer.legacy._pairs([record]))==1
+        assert p._chain_output(record["target"].split(),direction,table)==row[target]
+        with pytest.raises(ValueError):
+            p._chain_output(record["target"].split(),direction,{})
+
+
+def test_chain_does_not_equate_exact_spelling_with_true_force():
+    row,fields=_two_sites("No member shall retain the ledger, but the clerk may do so.")
+    assert fields[5]==["negativeShall","permission"]
+    candidate=deepcopy(fields)
+    candidate[5][0]="obligation"
+    rival=p.chain_term(candidate)
+    assert rival!=row["term"] and p.chain_prose(rival)==row["wording"]
+    origin,table=p._chain_stream(row["wording"],"encode")
+    assert "negativeShall" not in origin
+    tokens=p._chain_pair(row,"encode")["target"].replace("modenegativeShall","modeobligation").split()
+    assert p._chain_output(tokens,"encode",table)==rival
+    for problem in (rival+"\n#check True",rival.replace(".obligation",".arbitrary"),
+                    rival.replace(".resumed",".coordination"),rival.replace(".stated",".shared"),
+                    rival.replace("bindAt","opaque"),rival.replace(".final",".relative"),rival[:-1]):
+        with pytest.raises(ValueError):
+            p.parse_chain_term(problem)
+
+
+def test_chain_slots_preserve_lean_literal_boundaries():
+    row,fields=_two_sites("The clerk shall file the record and may retain it.")
+    fields[3][0]=' report “β” and copy "\\examples"'
+    term=p.chain_term(fields)
+    assert p.parse_chain_term(term)==fields
+    assert p.chain_prose(term).endswith('and copy "\\examples" and may retain it.')
+    for value in [None,[],fields[:6],[*fields[:7],"\n"],[[],*fields[1:]]]:
+        with pytest.raises(ValueError):
+            p.chain_term(value)
+    with pytest.raises(ValueError):
+        p._chain_stream("A meeting is held on May 2, 2024.","encode")
+    with pytest.raises(ValueError):
+        p._chain_stream(row["wording"],"encode",inputs={})
+
+
+def test_chain_unbound_literal_kept_in_similarity_screen_but_excluded():
+    r,_=_two_sites("No member shall retain the ledger, but the clerk may do so.")
+    analysis=p._chain_rule(r["wording"])
+    item=dict(analysis,id="usc01.xml:1:0",member="usc01.xml",parent={"result":"repeated_literal"},
+              excerpt={"text":r["wording"]},windows=[{"indices":list(range(12))}],container="content",
+              kind="s",group="",flags=0,offset=0)
+    row=p._chain_entry(item,b"demo")
+    assert row["split"] is None
+    assert [reason for _,reason in p._definition_roster([row],pair=p._chain_pair)]==["unbound"]
+    item["parent"]["split"]="train"
+    with pytest.raises(ValueError):
+        p._chain_entry(item,b"demo")
+
+
+def test_length_balancing_holds_the_budget_and_keeps_rare_readings():
+    sentences=["The inspector shall keep a log.",
+               "No member shall buy a tomato and may sell it.",
+               "The judge may appoint a clerk who shall receive a salary and may resign.",
+               "Each office shall file a bill and may verify it, but the board must meet and shall vote."]
+    rows=[]
+    for i,s in enumerate(sentences):
+        r,fields=_two_sites(s)
+        rows.append(dict(r,id=str(i),arity=len(fields[2]),split="train",ambiguous=i==1))
+    assert [r["arity"] for r in rows]==[1,2,3,4]
+    original=p._chain_schedule(rows,"once")
+    extra=p._chain_schedule(rows,"length")
+    assert extra[:len(original)]==original
+    assert len(extra)==2*len(original)==len(p._chain_schedule(rows,"uniform"))
+    assert len({r["id"] for r in extra})==len(extra)
+    rows[0]["split"]="holdout"
+    with pytest.raises(ValueError,match="train only"):
+        p._chain_schedule(rows,"length")
+
+
+def test_changing_one_modal_must_not_collapse_ambiguous_sites():
+    r,fields=_two_sites("The inspector shall not interfere, but the board may appeal.")
+    stream,table,options,direct=p._chain_language(r["wording"],"encode")
+    assert p.parse_chain_term(direct)==fields
+    assert 2<len(options)<=16
+    for candidate in options:
+        proposed=p.parse_chain_term(p._chain_output(candidate.split(),"encode",table))
+        assert fields[:5]==proposed[:5] and fields[6:]==proposed[6:]
+        assert sum(a!=b for a,b in zip(fields[5],proposed[5],strict=True))<=1
+    assert p._chain_stream(r["wording"],"encode")[0]==stream

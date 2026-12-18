@@ -1142,6 +1142,8 @@ def _fit_copy(train, valid, batches, tuning, *, manifest_sha256, out, hidden, ep
                 "meaning_selected": False, "provider_calls": 0, **_LIMITS}
     if alphabet_check is not None:
         settings.update(alphabet_check=alphabet_check, slot_policy="1024 digest handles for non-control runs")
+    if schema==_CHAIN_FIT:
+        settings["slot_policy"]+=" with competing cuts from punctuation, subject shape and modal spellings"
     if schema==_QUANTITY_FIT:
         settings["slot_policy"]+=" with visible numerical words, boundaries and punctuation"
     if schema in _ATTR_CODECS:
@@ -4610,8 +4612,13 @@ def _save_modal_pairs(out,partitions,pool,counts,groups,pair):
             split=row["split"]
             require(partitions.binding_for(row["parents"][0]["parent"])["split"]==split,"different split")
             counts[split]+=1
-            counts[split+":ambiguous"]+=int(len(row["readings"])>1)
-            if "quantity" in row:
+            counts[split+":ambiguous"]+=int(row["ambiguous"] if "windows" in row else len(row["readings"])>1)
+            if "windows" in row:
+                counts[split+":sites"]+=row["arity"]
+                counts[split+":edges"]+=len(row["windows"])
+                counts[split+":formula_uses"]+=sum(map(len,row["windows"]))
+                counts[split+":arity:"+str(row["arity"])]+=1
+            elif "quantity" in row:
                 counts[split+":arity:"+str(row["arity"])]+=1
                 counts[split+":continuation"]+=int(row["continuation"])
             elif "modes" in row:
@@ -5029,13 +5036,19 @@ def _quantity_module(rows,forecasts,*,strategies=False,recipe="reuse"):
     return _packet_module(rows,forecasts,strategies,recipe,_quantity_stream,_quantity_output,quantity=True)
 
 
-def _packet_module(rows,forecasts,strategies,recipe,stream,output,*,quantity):
+def _packet_module(rows,forecasts,strategies,recipe,stream,output,*,quantity,chain=False):
+    require(not (quantity and chain),"ambiguous decoder")
     decoder="USCodeQuantityDecoder" if quantity else "USCodeAttributionDecoder"
     module=decoder+".lean"
     declare=_quantity_declaration if quantity else _attr_declaration
     paths={} if quantity else {"USCodeAttributionDecoder."+k:module for k in
            ("reflectsStatus","reflectsActor","noClassification","independentRoles")}
     code,items,attempts=[_QUANTITY_LEAN if quantity else _ATTR_LEAN],[],[]
+    if chain:
+        decoder,declare="USCodeChainDecoder",_chain_declaration
+        module=decoder+".lean"
+        paths={decoder+"."+k:module for k in ("common","incompatible")}
+        code=[_CHAIN_LEAN]
     expected=bytearray()
     require(rows and forecasts and all(len(v)==len(rows) for v in forecasts.values())
             and len({r["id"] for r in rows})==len(rows),"invalid packet predictions")
@@ -5062,6 +5075,8 @@ def _packet_module(rows,forecasts,strategies,recipe,stream,output,*,quantity):
                    if any(r["expected_proofs"] for r in res["arms"].values()))
     else:
         wanted=(6 if strategies else 5)*len(items)+4
+    if chain:
+        wanted=(1+int(strategies))*len(items)+2
     require(len(paths)==wanted,"lost decoder theorem")
     blocks=[]
     for i in range(0,len(items),32):
@@ -5077,12 +5092,15 @@ def _attr_check(inputs,exe,binaries,code,paths,expected,*,out):
     return _packet_check(inputs,exe,binaries,code,paths,expected,out=out,quantity=False)
 
 
-def _packet_check(inputs,exe,binaries,code,paths,expected,*,out,quantity):
+def _packet_check(inputs,exe,binaries,code,paths,expected,*,out,quantity,chain=False):
     from . import uscode_definitions as defs
 
     decoder="USCodeQuantityDecoder" if quantity else "USCodeAttributionDecoder"
     reader=_quantity_decoder_readback if quantity else _attr_readback
     message="checked quantity roles\n" if quantity else "checked attribution roles\n"
+    if chain:
+        require(not quantity,"ambiguous packet")
+        decoder,reader,message="USCodeChainDecoder",_chain_decoder_readback,"checked modal sites\n"
     build=defs._import_local(inputs,code,paths,executable=exe,binaries=binaries,
                              module=decoder,out=out)
     dispatch=(defs._compiled_replay(inputs,receipt=build,script_source=reader(),expected=expected,
@@ -5788,3 +5806,697 @@ def evaluate_quantity_models(directory,*,manifest_sha256,partitions,models,out,u
         "Check exact forward predictions and controls once per source. Compare application of each candidate "
         "operation to the same supplied quantities. Rules-only uses the weak target grammar. No assumption "
         "of actual amounts, units, outer effects or interpretation authority.")
+
+
+# Ordered modal clauses. A term keeps a possible bearer and boundary per cue.
+# Under .shared the most recent stated bearer survives without being copied
+# into the prose. Under .parameter its identity remains an open argument.
+_CHAIN_COHORT="legal-uslm-modal-chain-pairs/v1"
+_CHAIN_FIT="legal-uslm-modal-chain-copy/v1"
+_CHAIN_FIELDS=("leads","actors","cues","acts","sites","forces","boundaries","ending")
+_CHAIN_SITES=("stated","shared","parameter")
+_CHAIN_EDGES=("coordination","relative","resumed","unsplit","final")
+_CHAIN_VERBS={v:"cue"+"".join(v.title().split()) for v in source._MODES}
+_CHAIN_SITE=re.compile(r"bindAt "+("("+_LIST_STR+") ")*4+r"\.(\w+) \.(\w+) \.(\w+)")
+_CHAIN_TAIL=re.compile(r"\] ("+_LIST_STR+r")\Z")
+
+
+def _chain_words(fields):
+    return "".join("".join(parts) for parts in zip(*fields[:4],strict=True))+fields[7]
+
+
+def _chain_fields(text,analysis):
+    """Translate proposed anchors once. Repeated actors are references to the prior site."""
+    rows=[]
+    at=0
+    spots=analysis["positions"]
+    for j,unit in enumerate(analysis["units"]):
+        k=str(j)
+        a,b=spots["cue"+k]
+        _,end=spots["action"+k]
+        site=unit["actor_site"]
+        if site=="stated":
+            lo,hi=spots["actor"+k]
+            require(at<=lo<hi==a-1,"changed actor site")
+        else:
+            lo=a
+        rows.append([text[at:lo],text[lo:a],text[a:b],text[b:end],site,
+                     _LEAN_MODES[unit["mode"]],unit["boundary"]])
+        at=end
+    return [*map(list,zip(*rows,strict=True)),text[at:]]
+
+
+def chain_term(fields):
+    """Checked Lean syntax. The mode can still disagree semantically with the cue."""
+    from ..formalization.autoencoder.native_family_lean_emitters import string
+    require(type(fields) is list and len(fields)==8 and type(fields[-1]) is str
+            and all(type(row) is list and 1<=len(row)<=8 and all(type(s) is str for s in row)
+                    for row in fields[:7]) and len({len(row) for row in fields[:7]})==1,
+            "malformed chain fields")
+    text=_chain_words(fields)
+    require(len(text.encode())<=40000 and not re.search(r"[\x00-\x1f]",text),"unbounded chain")
+    last=None
+    bound=False
+    sites=[]
+    for lead,actor,cue,act,site,mode,edge in zip(*fields[:7],strict=True):
+        require(site in _CHAIN_SITES and mode in _LEAN_MODES.values() and edge in _CHAIN_EDGES
+                and cue in _CHAIN_VERBS and act.strip() and act.startswith((" ",", "))
+                and (not actor or actor.strip() and actor.endswith(" "))
+                and (site=="stated")==bool(actor) and (not last or lead and last!="final")
+                and (not (lead+actor) or (lead+actor).endswith(" ")),
+                "malformed chain site")
+        if last:
+            expected=("shared" if last=="coordination" and bound else
+                      "stated" if last=="resumed" else "parameter")
+            require(site==expected,"changed chain reference")
+        else:
+            require(site!="shared" and (actor or not lead),"unbound chain reference")
+        bound=site!="parameter"
+        last=edge
+        sites.append("bindAt "+" ".join(map(string,(lead,actor,cue,act)))+
+                     " ."+site+" ."+mode+" ."+edge)
+    require(last=="final","missing chain terminator")
+    return "sequenceOf ["+", ".join(sites)+"] "+string(fields[-1])
+
+
+def parse_chain_term(value):
+    """A finite grammar. Nothing outside the checked constructors reaches Lean."""
+    require(type(value) is str and len(value.encode())<=85000 and value.startswith("sequenceOf ["),
+            "expected sequence constructor")
+    pos=len("sequenceOf [")
+    sites=[]
+    while True:
+        item=_CHAIN_SITE.match(value,pos)
+        require(item and len(sites)<8,"invalid modal site")
+        sites.append([*map(json.loads,item.groups()[:4]),*item.groups()[4:]])
+        pos=item.end()
+        if not value.startswith(", ",pos):
+            break
+        pos+=2
+    tail=_CHAIN_TAIL.match(value,pos)
+    require(tail,"missing final punctuation")
+    fields=[*map(list,zip(*sites,strict=True)),json.loads(tail[1])]
+    require(chain_term(fields)==value,"noncanonical chain")
+    return fields
+
+
+def chain_prose(value):
+    return _chain_words(parse_chain_term(value))
+
+
+def _chain_lex(text):
+    """Offer competing cuts from punctuation and word shapes. No target or resolver access."""
+    from . import legal_flat_scope_dependencies_v3 as flat
+
+    require(type(text) is str and 0<len(text.encode())<=flat.MAX_SOURCE_BYTES
+            and not re.search(r"[\x00-\x1f]",text),"invalid chain spelling")
+    protected,issues=flat._protect(text)
+    require(not issues,"unresolved quotation")
+    mask=re.sub(r"\bas the case may be\b",lambda h:" "*len(h[0]),flat._mask(text,protected),flags=re.I)
+    cues=list(flat.MODAL.finditer(mask))
+    require(1<=len(cues)<=flat.MAX_NORMS and
+            all(h[0] in _CHAIN_VERBS and h[0]==text[slice(*h.span())] for h in cues),"unsupported chain cue")
+    cuts={0,len(text)}
+    verbs={}
+    for i,h in enumerate(cues):
+        a,b=h.span()
+        cuts.update((a,b))
+        verbs[a]=_CHAIN_VERBS[h[0]]
+        if i==0:
+            comma=mask.rfind(", ",0,a)
+            if comma>=0:
+                cuts.add(comma+2)
+            continue
+        start=cues[i-1].end()
+        left=mask[start:a]
+        if a>start:
+            cuts.add(a-1)
+        pivot=source._CHAIN_PIVOT.search(left)
+        if pivot:
+            cuts.add(start+pivot.start())
+        for m in re.finditer(r"(?=(?:"+source._CHAIN_SUBJECT.pattern+r"))",left,source._CHAIN_SUBJECT.flags):
+            cuts.update((start+m.start(),start+m.start("actor")))
+    end=source._CHAIN_STOP.search(text)
+    if end:
+        cuts.add(end.start())
+    edges=sorted(cuts)
+    result=[]
+    for a,b in zip(edges,edges[1:]):
+        raw=text[a:b]
+        word=raw.strip(";, ").lower()
+        if a in verbs:
+            result.append((a,raw,verbs[a]))
+            continue
+        if not raw.strip():
+            label="space"
+        elif word in ("and","or","but","which","who","that","as","whom","whose","where","when","if","unless"):
+            label="word"+word.title()
+        elif not a and source._PREFIX_CONDITION.search(mask[:cues[0].start()]):
+            label="leading"
+        elif raw.startswith(("no ","No ")):
+            label="negative"
+        elif end and a==end.start():
+            label="ending"
+        elif re.match(r"[,;]",raw):
+            label="punct"
+        else:
+            label="run"
+        result.append((a,raw,label))
+    return result
+
+
+def _chain_stream(value,direction,*,inputs=None):
+    require(direction in ("encode","decode"),"unknown chain direction")
+    fields=parse_chain_term(value) if direction=="decode" else None
+    text=_chain_words(fields) if fields else value
+    parts=_chain_lex(text)
+    if inputs is None:
+        inputs,table=_literal_map([s for _,s,t in parts if not t.startswith("cue")],reserved=(),run_handle=True)
+    else:
+        table={v:k for k,v in inputs.items()}
+    markers=defaultdict(list)
+    if fields:
+        at=0
+        for lead,actor,cue,act,site,force,edge in zip(*fields[:7],strict=True):
+            at+=len(lead)
+            markers[at].append("at"+site)
+            at+=len(actor)+len(cue)
+            markers[at].append("mode"+force)
+            at+=len(act)
+            markers[at].append("end"+edge)
+    tokens=[]
+    for a,s,t in parts:
+        tokens.extend(markers.pop(a,()))
+        tokens.append(t)
+        if not t.startswith("cue"):
+            require(s in inputs,"unavailable modal literal")
+            tokens.append(inputs[s])
+    tokens.extend(markers.pop(len(text),()))
+    require(not markers and 0<len(tokens)<192,"chain token budget")
+    return " ".join(tokens),table
+
+
+def _chain_output(tokens,direction,table):
+    """Read only emitted markers and this input's literals. Never repair predicted roles."""
+    require(direction in ("encode","decode") and 0<len(tokens)<192,"invalid chain output")
+    term=direction=="encode"
+    verbs=_decoded_tags(_CHAIN_VERBS)
+    words=[]
+    marks=[]
+    raw=list(tokens)
+    cursor=0
+    while raw:
+        t=raw.pop(0)
+        if term and t.startswith(("at","end","mode")) and t!="ending":
+            marks.append((cursor,t))
+            continue
+        if t in verbs:
+            part=verbs[t]
+        else:
+            require(raw and raw[0] in table,"missing clause literal")
+            part=table[raw.pop(0)]
+        words.append(part)
+        cursor+=len(part)
+        require(cursor<=40000,"chain too long")
+    text="".join(words)
+    if term:
+        require(3<=len(marks)<=24 and not len(marks)%3,"missing clause marks")
+        rows=[]
+        at=0
+        for i in range(0,len(marks),3):
+            (a,site),(b,force),(c,edge)=marks[i:i+3]
+            require(at<=a<b<c and site.startswith("at") and force.startswith("mode") and edge.startswith("end"),
+                    "out of order role")
+            cue=next((x for x in sorted(_CHAIN_VERBS,key=len,reverse=True) if text[a:b].endswith(x)),None)
+            require(cue,"missing modal cue")
+            rows.append([text[at:a],text[a:b-len(cue)],cue,text[b:c],site[2:],force[4:],edge[3:]])
+            at=c
+        value=chain_term([*map(list,zip(*rows,strict=True)),text[at:]])
+    else:
+        value=text
+    rebuilt,_=_chain_stream(value,"decode" if term else "encode",inputs={v:k for k,v in table.items()})
+    require(rebuilt.split()==list(tokens),"different chain tokens")
+    return value
+
+
+def _chain_pair(row,direction):
+    a,b,inv=("wording","term","decode") if direction=="encode" else ("term","wording","encode")
+    start,table=_chain_stream(row[a],direction)
+    end,_=_chain_stream(row[b],inv,inputs={v:k for k,v in table.items()})
+    require(_chain_output(end.split(),direction,table)==row[b],"irreversible chain")
+    return dict(id=row["id"]+"/"+direction,direction=direction,source=start,target=end)
+
+
+def _chain_entry(item,answer):
+    from . import legal_relational_contrast as contrast
+
+    text=item["excerpt"]["text"]
+    fields=_chain_fields(text,item)
+    term=chain_term(fields)
+    options=[q["choices"] for q in item["units"]]
+    modes=[q["mode"] for q in item["units"]]
+    windows=[w["indices"] for w in item["windows"]]
+    require(_chain_words(fields)==text and parse_chain_term(term)==fields
+            and all(q==list(contrast._CUE_READINGS[m]) for q,m in zip(options,modes,strict=True))
+            and len(windows)==len(modes)-1,"chain target changed")
+    parent=item["parent"]
+    require((parent.get("split") in _OPERATIONS)==(parent["result"]=="unique_literal")
+            and ("parent" in parent)==("split" in parent),"unbound modal partition")
+    # Retain site readings and adjacent products, never assert a global parse.
+    return dict(id=item["id"],source=item["id"],member=item["member"],parents=[item["parent"]],
+                split=item["parent"].get("split"),wording=text,normalized=text,term=term,
+                modes=modes,choices=options,windows=windows,assumptions=item["assumptions"],
+                container=item["container"],kind=item["kind"],grouped=bool(item["group"]),flags=item["flags"],
+                hypothesis_sha256=sha(wire(item)),observed_sha256=sha(answer),offset=item["offset"],
+                arity=len(modes),ambiguous=any(len(o)>1 for o in options))
+
+
+def _chain_sources(local,receipt,partitions):
+    """Recover the exact proposals, including abstentions and every proof reference."""
+    from . import uscode_definitions as defs
+
+    folder=local["modal_chains"]
+    aligned=source.open_crosswalk(local["crosswalk"],inventory_sha256=local["inventory_sha256"],
+                                  crosswalk_sha256=local["crosswalk_sha256"])
+    require(aligned["splits"]==partitions.verification_summary() and
+            receipt["crosswalk_sha256"]==local["crosswalk_sha256"],"different modal release")
+    src=defs._modal_sources(local)
+    registry={"/".join(r["key"]):r["index"] for r in src.json("modal_chains","formulas.json")}
+    controls=src.json("modal_chains","diagnostics.json")
+    frames=src.json("modal_chains","frames.json")
+    counts,added=Counter(),Counter()
+    def check(line,reply):
+        require(data.readline()==line and observed.readline()==reply,"changed modal source replay")
+    with (folder/"chains.tsv").open("rb") as data,(folder/"observed.tsv").open("rb") as observed,\
+         (folder/"inventory.jsonl").open("rb") as ledger:
+        for x,y in defs._chain_observations({k:frames[k] for k in ("shared","independent")}):
+            check(x,y)
+            counts["frames"]+=1
+        for item,a,b in defs._chain_entries(local,src,registry,controls,counts,added):
+            require(ledger.readline()==wire(item),"changed chain surface or competing reading")
+            if not a:
+                require(item["status"]=="open" and not b,"missing chain binding")
+                continue
+            check(a,b)
+            yield _chain_entry(item,b)
+        require(not (ledger.read(1) or data.read(1) or observed.read(1))
+                and all(receipt["counts"].get(k)==v for k,v in counts.items())
+                and sum(added.values())==counts["hypothesis"]==receipt["counts"]["uses"]
+                and counts["enrolled"]==counts["hypothesis"]+counts["open"],"incomplete chain training replay")
+
+
+def prepare_chain_pairs(*,out,partitions,**local):
+    """Reopen Lean observations, then exclude source clusters and shared handles across splits."""
+    from . import uscode_definitions as defs, legal_relational_contrast as contrast
+    from . import legal_flat_scope_dependencies_v3 as flat
+
+    receipt,objects,_=defs.local_modal_chains(**local)
+    del objects
+    counts,groups,pool=Counter(),defaultdict(list),[]
+    streams={}
+    def pair(item,direction):
+        key=item["id"],direction
+        if key not in streams:
+            streams[key]=_chain_pair(item,direction)
+        return streams[key]
+    for item in _chain_sources(local,receipt,partitions):
+        require((item["id"],"encode") not in streams,"duplicate chain occurrence")
+        _screen_modal_pair(item,counts,pair,"chain token budget")
+        pool.append(item)
+    files=_save_modal_pairs(out,partitions,pool,counts,groups,pair)
+    require(counts["screened"]==receipt["counts"]["hypothesis"],"lost chain rows")
+    result=dict(schema=_CHAIN_COHORT,partitions=partitions.verification_summary(),**defs._tree_pins(local),
+        files=files,counts=counts,producer=file_sha(Path(__file__)),decisions=file_sha(out/"decisions.jsonl"),
+        dependencies={k.__name__:file_sha(Path(k.__file__)) for k in (defs,source,contrast,flat)},
+        exposure_titles=sorted(_EXPOSURE),near_duplicate_threshold=_NEAR,open_parts=receipt["counts"]["open"],
+        unit="one source part per retained source cluster, including fragment punctuation",
+        target="typed sites with all readings and local four-way comparisons. Outer scope remains open.",
+        independent_review_required=False,meaning_selected=False,**_LIMITS)
+    (out/"manifest.json").write_bytes(wire(result))
+    return result
+
+
+def _chain_rule(text,*,kind="s",flags=0,container="chapeau",grouped=True):
+    proposal=source.modal_chain(text,kind=kind,flags=flags,container=container,grouped=grouped)
+    require(proposal and proposal["status"]=="hypothesis","unsupported modal chain")
+    return proposal
+
+
+def read_chain_pairs(directory,*,manifest_sha256,partitions,split,operation):
+    from . import legal_relational_contrast as contrast
+
+    rows=_read_modal_pairs(directory,manifest_sha256,partitions,split,operation,_CHAIN_COHORT)
+    registry={key:i for i,key in enumerate((kind,left,right) for left in contrast._MODAL_FORMS
+                  for right in contrast._MODAL_FORMS for kind in contrast._CHAIN_OPS)}
+    for row in rows:
+        text=row["wording"]
+        q=_chain_rule(text,**{k:row[k] for k in ("kind","flags","container","grouped")})
+        choices=[u["choices"] for u in q["units"]]
+        windows=[[registry[k,a,b] for a in x for b in y for k in contrast._CHAIN_OPS]
+                 for x,y in zip(choices,choices[1:])]
+        (parent,)=row["parents"]
+        require(row["id"]==row["source"]==f"{row['member']}:{parent['block']}:{row['offset']}" and
+                row["split"]==parent["split"]==split and row["normalized"]==text and
+                row["term"]==chain_term(_chain_fields(text,q)) and row["assumptions"]==q["assumptions"]
+                and row["modes"]==[u["mode"] for u in q["units"]] and row["arity"]==len(choices)
+                and row["choices"]==choices and row["windows"]==windows
+                and row["ambiguous"] is any(len(s)>1 for s in choices),"different modal supervision")
+    return rows
+
+
+def _chain_examples(rows):
+    return [_chain_pair(row,d) for row in rows for d in ("encode","decode")]
+
+
+def _chain_schedule(rows,schedule):
+    if schedule=="length":
+        # No truncation. Balance only the extra exposures. Do not repeat
+        # the few longest examples a hundred times each.
+        scored=[dict(r,length=min(4,r["arity"])) for r in rows]
+        labels=sorted({r["length"] for r in scored})
+        return _repeated_pairs(scored,schedule,_chain_examples,"length","length",labels,balance_extra=True)
+    return _repeated_pairs(rows,schedule,_chain_examples,"alternatives","ambiguous",(False,True),
+                           balance_extra=True)
+
+
+def _chain_strata(row):
+    return ("single" if row["arity"]==1 else "double" if row["arity"]==2 else "long",
+            "ambiguous" if row["ambiguous"] else "one_mode",
+            "mixed" if len(set(row["modes"]))>1 else "same_mode",
+            "fragment" if row["kind"]=="f" else "sentence")
+
+
+def _chain_metrics(loaded,rows,*,ablation=None,cycles=True):
+    def generate(v,d):
+        return _copy_generate(loaded,v,d,ablation=ablation,stream_for=_chain_stream,emit=_chain_output,maximum=192)
+    return _copy_metrics(loaded,rows,ablation=ablation,cycles=cycles,examples=_chain_examples(rows),
+        generate=generate,parse=parse_chain_term,prose=chain_prose,roles=_CHAIN_FIELDS,keys=_chain_strata)
+
+
+def train_chain_model(directory,*,manifest_sha256,partitions,out,hidden=8,epochs=1,seed=1729,
+                      parent_report=None,parent_sha256=None,schedule="once"):
+    """Fit both directions across all training groups, without access to the two protected splits."""
+    def read(split):
+        return read_chain_pairs(directory,manifest_sha256=manifest_sha256,partitions=partitions,
+                                split=split,operation=_OPERATIONS[split])
+    train,valid=read("train"),read("validation")
+    batches=[_chain_schedule(items,schedule) for items in _definition_batches(train)]
+    return _fit_copy(train,valid,batches,_chain_examples(valid),manifest_sha256=manifest_sha256,out=out,
+        hidden=hidden,epochs=epochs,seed=seed,parent_report=parent_report,parent_sha256=parent_sha256,
+        schedule=schedule,schema=_CHAIN_FIT,evaluate=_chain_metrics,alphabet_check=manifest_sha256)
+
+
+_CHAIN_LEAN=r'''import USCode
+import USCodeModalChains
+namespace USCodeChainDecoder
+open USCodeBody USCodeConjunctions USCodeModalChains LegalRelationalAstPreservation
+set_option autoImplicit false
+variable {E A : Type}
+
+inductive Site where
+  | stated | shared | parameter
+  deriving DecidableEq
+inductive Edge where
+  | coordination | relative | resumed | unsplit | final
+  deriving DecidableEq
+
+structure Bound where
+  lead : String
+  subject : String
+  cue : String
+  act : String
+  site : Site
+  mode : Mode
+  edge : Edge
+
+structure Packet where
+  sites : List Bound
+  ending : String
+
+def bindAt (l s c a : String) (b : Site) (m : Mode) (e : Edge) : Bound :=
+  ⟨l,s,c,a,b,m,e⟩
+
+def sequenceOf (sites : List Bound) (ending : String) : Packet := ⟨sites,ending⟩
+
+def Bound.words (b : Bound) : String := b.lead ++ b.subject ++ b.cue ++ b.act
+
+def Packet.words (p : Packet) : String :=
+  String.join (p.sites.map Bound.words) ++ p.ending
+
+def optionsAt (sites : List Bound) (n : Nat) : List Reading :=
+  Nat.rec (motive := fun _ => List Bound → List Reading)
+    (fun xs => List.casesOn xs [] (fun b _ => alternatives b.mode))
+    (fun _ prev xs => List.casesOn xs [] (fun _ rest => prev rest)) n sites
+
+def Packet.readings (p : Packet) (n : Nat) : List Reading := optionsAt p.sites n
+
+def Packet.support (p : Packet) (i : Interpretation E A) (x : E) (t n : Nat) (k : String) : Prop :=
+  ∃ a ∈ p.readings n, actionClaim i x t k a
+
+def Packet.coupled (p : Packet) (i : Interpretation E A) (x : E) (t n : Nat) : Prop :=
+  ∃ a ∈ p.readings n, ∃ b ∈ p.readings (n+1),
+    actionClaim i x t "Item0" a ∧ actionClaim i x t "Item1" b
+
+-- Both pieces of evidence must hold in one interpretation at one point.
+-- A proof for each piece in a different model does not supply this premise.
+theorem common (p : Packet) (i : Interpretation E A) (x : E) (t n : Nat) :
+    p.coupled i x t n ↔ p.support i x t n "Item0" ∧ p.support i x t (n+1) "Item1" :=
+  ⟨fun ⟨a,ha,b,hb,l,r⟩ => ⟨⟨a,ha,l⟩,⟨b,hb,r⟩⟩,
+   fun ⟨⟨a,ha,l⟩,⟨b,hb,r⟩⟩ => ⟨a,ha,b,hb,l,r⟩⟩
+
+theorem incompatible (p : Packet) (i : Interpretation E A) (x : E) (t n : Nat)
+    (h : ∀ a ∈ p.readings n, ∀ b ∈ p.readings (n+1),
+      actionClaim i x t "Item0" a → ¬ actionClaim i x t "Item1" b) :
+    ¬ p.coupled i x t n :=
+  fun ⟨a,ha,b,hb,l,r⟩ => h a ha b hb l r
+
+#print axioms common
+#print axioms incompatible
+'''
+
+_CHAIN_GOAL="""{E A : Type} (i : Interpretation E A) (x : E) (t n : Nat) :
+    emitted.coupled i x t n ↔
+      emitted.support i x t n "Item0" ∧ emitted.support i x t (n+1) "Item1"
+""".strip()
+_CHAIN_BODIES={
+    "reuse":"common emitted i x t n",
+    "witnesses":("⟨fun ⟨a,ha,b,hb,l,r⟩ => ⟨⟨a,ha,l⟩,⟨b,hb,r⟩⟩,\n"
+                 "   fun ⟨⟨a,ha,l⟩,⟨b,hb,r⟩⟩ => ⟨a,ha,b,hb,l,r⟩⟩"),
+}
+
+
+def _chain_decoder_readback():
+    from . import uscode_definitions as defs
+
+    src=defs._chain_readback()
+    names=src[src.index("def readingName"):src.index("open USCodeAlternatives")]
+    return ("import USCodeChainDecoder\nopen USCodeBody USCodeChainDecoder USCodeQualification\n"+names+r'''
+def siteWord : Site → String
+  | .stated => "stated"
+  | .shared => "shared"
+  | .parameter => "parameter"
+
+def edgeWord : Edge → String
+  | .coordination => "coordination"
+  | .relative => "relative"
+  | .resumed => "resumed"
+  | .unsplit => "unsplit"
+  | .final => "final"
+
+def observed (p : Packet) : Option (List String) := do
+  guard (!p.sites.isEmpty && p.sites.length ≤ 8)
+  let names := USCodeModalChains.forms.map Prod.fst
+  let mut who := ""
+  let mut prior := []
+  let mut prev : Option Edge := none
+  let mut given := [p.words,p.ending]
+  let mut links := []
+  for site in p.sites do
+    guard (prev != some .final && !site.act.isEmpty)
+    if let some e := prev then
+      let expected : Site := if e == .resumed then .stated else
+        if e == .coordination && !who.isEmpty then .shared else .parameter
+      guard (site.site == expected)
+    match site.site with
+    | .stated =>
+      guard (site.subject.endsWith " " && site.subject.length ≥ 2)
+      who := (site.subject.dropEnd 1).toString
+      if prev.isSome || !site.lead.isEmpty then who := cleanSubject who
+    | .shared => guard (!who.isEmpty && site.subject.isEmpty)
+    | .parameter =>
+      guard (site.subject.isEmpty)
+      who := ""
+    let (m,code) ← decodeMode who site.cue
+    guard (m == site.mode)
+    let readings := (alternatives site.mode).map readingName
+    guard (!readings.isEmpty)
+    given := given ++ [site.lead,site.subject,site.cue,site.act,
+                        siteWord site.site,code,edgeWord site.edge,String.intercalate "," readings]
+    if !prior.isEmpty then
+      let mut idx := []
+      for l in prior do
+        for r in readings do
+          for op in ["both","either","inside","guardedBy"] do
+            let i ← names.idxOf? (op ++ "/" ++ l ++ "/" ++ r)
+            idx := toString i :: idx
+      links := String.intercalate "," idx.reverse :: links
+    prev := some site.edge
+    prior := readings
+  guard (prev == some .final)
+  return given ++ [String.intercalate ";" links.reverse]
+
+def main : IO Unit := do
+  IO.FS.withFile "observed.tsv" .write fun h => do
+    for block in decoded do
+      for (key,p) in block do
+        let some cells := observed p | throw (IO.userError ("wrong modal program " ++ key))
+        h.putStrLn (String.intercalate "\t" (key :: cells))
+  IO.println "checked modal sites"
+''')
+
+
+def _chain_declaration(row,term,*,strategies=False,recipe="reuse"):
+    from . import uscode_definitions as defs
+    from . import legal_relational_contrast as contrast
+
+    fields=parse_chain_term(term)
+    q=_chain_rule(row["wording"],**{k:row[k] for k in ("kind","flags","container","grouped")})
+    require(recipe in _CHAIN_BODIES and row["term"]==term and _chain_fields(row["wording"],q)==fields
+            and [v["mode"] for v in q["units"]]==row["modes"]
+            and [v["choices"] for v in q["units"]]==row["choices"]
+            and len(row["windows"])+1==len(row["modes"]),"unbound modal term")
+    parts=[row["id"],row["wording"],fields[-1]]
+    for i,mode in enumerate(row["modes"]):
+        parts.extend(v[i] for v in fields[:5])
+        parts.extend((mode,fields[6][i],",".join(contrast._CUE_READINGS[mode])))
+    parts.append(";".join(",".join(map(str,w)) for w in row["windows"]))
+    expected=defs._tsv(*parts)
+    expression=re.sub(_LIST_STR,lambda m:_list_literal(json.loads(m[0])),term)
+    ns="Chain"+sha(wire([row["id"],term]))
+    lines=["namespace "+ns,"def emitted : Packet := "+expression]
+    names=[]
+    for name,body in _CHAIN_BODIES.items():
+        if strategies or name==recipe:
+            names.append(name if strategies else "coincident")
+            lines.extend(["theorem "+names[-1]+" "+_CHAIN_GOAL+" :=\n  "+body,"#print axioms "+names[-1]])
+    lines.append("end "+ns)
+    return "\n".join(lines)+"\n",["USCodeChainDecoder."+ns+"."+k for k in names],ns,expected
+
+
+def _chain_module(rows,forecasts,*,strategies=False,recipe="reuse"):
+    return _packet_module(rows,forecasts,strategies,recipe,_chain_stream,_chain_output,quantity=False,chain=True)
+
+
+_CHAIN_SEARCH="modal-chain-neighbors/v1"
+
+
+def _chain_rivals(fields):
+    """One site per alternative. Keep acts, edge and subject identities fixed."""
+    for i,original in enumerate(fields[2]):
+        previous=next((s for s in reversed(fields[1][:i+1]) if s),"")
+        if fields[4][i]=="parameter":
+            previous=""
+        if (i or fields[0][i]) and previous.startswith("no "):
+            previous="No "+previous[3:]
+        for cue in ("shall","may","shall not","may not","must","must not","is required to"):
+            if original==cue:
+                continue
+            mode=source.cue_mode(previous,cue)
+            if mode not in _LEAN_MODES or _LEAN_MODES[mode]==fields[5][i]:
+                continue
+            rival=[*map(list,fields[:7]),fields[-1]]
+            rival[5][i]=_LEAN_MODES[mode]
+            spoken=[*map(list,rival[:7]),rival[-1]]
+            spoken[2][i]=cue
+            yield i,mode,rival,_chain_words(spoken)
+
+
+def _chain_candidate(fields,text,direction,table):
+    forward=direction=="encode"
+    v=chain_term(fields) if forward else text
+    encoded,_=_chain_stream(v,"decode" if forward else "encode",inputs={s:k for k,s in table.items()})
+    require(_chain_output(encoded.split(),direction,table)==v,"changed rival roles")
+    return encoded
+
+
+def _chain_language(value,direction):
+    stream,table=_chain_stream(value,direction)
+    forward=direction=="encode"
+    fields=_chain_fields(value,_chain_rule(value)) if forward else parse_chain_term(value)
+    text=_chain_words(fields)
+    direct=chain_term(fields) if forward else text
+    options={_chain_candidate(fields,text,direction,table)}
+    for _,_,rival,other in _chain_rivals(fields):
+        try:
+            options.add(_chain_candidate(rival,other,direction,table))
+        except ValueError:
+            # Replacing a cue can create a protected expression. Never look
+            # into the expected output to resolve a new segment or literal.
+            continue
+        if len(options)==16:
+            break
+    return stream,table,sorted(options),direct
+
+
+def _compare_chains(loaded,rows):
+    def generate(v,d):
+        return _constrained_local(loaded,v,d,language=_chain_language,stream_for=_chain_stream,
+                                  emit=_chain_output,policy=_CHAIN_SEARCH,observable_only=True,maximum=192)
+    result=_compare_local(loaded,rows,policy=_CHAIN_SEARCH,generate=generate,keys=_chain_strata)
+    result["scope"]=("The surface grammar proposes all site boundaries. Rank up to 16 terms or wordings "
+                     "differing at one modal. The deterministic control uses the weak labeler.")
+    return result
+
+
+def evaluate_chain_models(directory,*,manifest_sha256,partitions,models,out,updates=(),proof_policy=None,**local):
+    """Replay all enrolled predictions, lock on validation and verify selected expressions and controls."""
+    from . import uscode_proof_feedback as feedback
+    import time
+    import torch
+
+    started=time.monotonic()
+    require(torch.get_num_threads()==1 and 0<len(models) and len(models)+3*len(updates)<=24,
+            "bounded CPU chain evaluation")
+    def read(split):
+        return read_chain_pairs(directory,manifest_sha256=manifest_sha256,partitions=partitions,
+                                   split=split,operation=_OPERATIONS[split])
+    train,valid=read("train"),read("validation")
+    proof,inputs,exe=verified=feedback._chain_evidence(directory,manifest_sha256,local)
+    parents,replays=_fit_roster(models,manifest_sha256,train,valid,scheme={_CHAIN_FIT},
+        stages_for=lambda group,schedule,schema:_chain_schedule(group,schedule),
+        tune_for=lambda group,schema:_chain_examples(group))
+    require(all(r["alphabet_check"]==manifest_sha256 for r in parents.values())
+            and len({digest for _,digest in updates})==len(updates),"different chain roster")
+    for path,digest in updates:
+        matched=feedback._reopen_witnesses(path,digest,frames=None,local=local,manifest_sha256=manifest_sha256,
+                                           train=train,validation=valid,parents=parents,quantities=False,chain=True)
+        replays.extend((*entry,digest) for entry in matched)
+    recipe,policy="reuse",None
+    if proof_policy is not None:
+        evidence,cache_pin,document,digest=proof_policy
+        wanted=feedback._pinned(Path(document),digest)
+        target=wanted["parent_sha256"]
+        require(target in parents,"unknown chain strategy parent")
+        location,=[p for p,v in models if v==target]
+        data=feedback._chain_strategy_data(directory,manifest_sha256,partitions,location,target,local,verified=verified)
+        rebuilt=feedback._cached_list_policy(data,Path(evidence),cache_pin,quantity=False,chain=True)
+        require(wire(rebuilt)==wire(wanted) and digest==sha(wire(rebuilt)),"chain strategy mismatch")
+        recipe=rebuilt["preferred"]
+        policy=dict(cache=cache_pin,policy=digest,parent=target,updates=rebuilt["updates"])
+    selected=_rank_definition_models([r for _,_,r,_ in replays],groups=("long","double","ambiguous","mixed","41+"))
+    lock=_freeze(replays,selected,schema="legal-uslm-modal-chain-evaluation/v1",search_policy=_CHAIN_SEARCH,
+        models=models,updates=updates,manifest_sha256=manifest_sha256,library_sha256=local["modal_chains_sha256"],
+        policy="validation both, worst challenge group, bound, cycles, summed directional NLL, smaller model",
+        extra={"proof_strategy":recipe,"proof_policy":policy,"source_archive":proof["source_archive"],
+               "proof_body_bytes":len(_CHAIN_BODIES[recipe].encode()),
+               "inputs":"visible candidate cuts and modal words in one normalized USLM part",
+               "selection_uses_free_generation_only":False,"loss_breaks_ties":True})
+    rows,forecasts,results=_evaluate_locked(read,valid,replays,selected,out=out,lock=lock,
+        evaluate=lambda model,rs,report:_chain_metrics(model,rs),compare=_compare_chains)
+    feedback._chain_links(local,rows)
+    code,paths,attempts,expected=_chain_module(rows,forecasts,recipe=recipe)
+    (out/"attempts.json").write_bytes(wire(attempts))
+    checked=_packet_check(inputs,exe,proof["binaries"],code,paths,expected,out=out,quantity=False,chain=True)
+    return _finish_evaluation(out,lock,checked,results,attempts,started,
+        "Check each exact forward packet once including deterministic controls. Compare the shared point "
+        "assumption on each local window. No decision about co-reference or governing meaning.")
