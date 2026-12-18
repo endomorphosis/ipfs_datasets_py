@@ -11739,3 +11739,13 @@ matching typed deadline. Unresolved and approximate tails refuse the
 clipped rule. Explicit partial mode can keep a neighboring independent
 rule and records the refusal. Three baseline cases lost the deadline;
 the qualified local branch passed 1,132 checks.
+
+### Keep unresolved exception clauses out of unconditional rules
+
+The controlled compiler now withholds an action when its remaining
+unquoted text starts with a punctuated or bodyless `unless` or `except`.
+The source-withheld decompiler also refuses an opaque predicate that
+would hide the same exception. Complete supported exceptions and quoted
+labels keep their existing round trip. Explicit partial mode can keep
+a separate complete rule. Four baseline cases lost an exception, and
+1,138 local software cases passed after the fix.

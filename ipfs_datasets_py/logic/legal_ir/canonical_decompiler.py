@@ -51,6 +51,7 @@ from ipfs_datasets_py.logic.legal_ir.canonical_contracts import (
 from ipfs_datasets_py.logic.legal_ir.canonical_source_guards import (
     DAY_COUNT_MODIFIER_UNREPRESENTED,
     _opaque_quoted_view,
+    punctuated_exception_head_spans,
     unresolved_duration_spans,
 )
 from ipfs_datasets_py.utils.cid_utils import cid_for_bytes, cid_for_dag_json
@@ -211,6 +212,11 @@ def _require_unambiguous_clause_boundaries(sentence: str, parts: list[tuple[str,
     actor = surfaces["actor"]
     action = surfaces["action"]
     predicate = f"{action} {surfaces.get('object', '')}".rstrip()
+    for start, end in punctuated_exception_head_spans(predicate):
+        raise _UnsupportedQualifierSurface(
+            "action" if start < len(action) else "object", predicate[start:end].casefold(),
+            message="An opaque exception marker requires a separate typed exception.",
+        )
     # The full parser may keep "without" in a duty's actor or action.
     # Permit that reading only when the whole original predicate survives.
     literal_without = False

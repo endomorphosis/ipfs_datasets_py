@@ -601,6 +601,20 @@ def _has_unrepresented_permission_complement(source: object, field_spans: object
     return match is not None and not _quoted_mask(source)[match.start("marker")]
 
 
+def _has_unrepresented_punctuated_exception(source: object, field_spans: object) -> bool:
+    """Detect a broken exception head immediately after the recorded action."""
+    from .canonical_source_guards import _local_span, punctuated_exception_head_spans
+
+    if not isinstance(source, str) or not isinstance(field_spans, Mapping):
+        return False
+    action = _local_span(field_spans.get("action"), len(source))
+    if action is None:
+        return False
+    end = action[1]
+    return any(end <= start and source[end:start].strip() in {"", ","}
+               for start, _ in punctuated_exception_head_spans(source))
+
+
 def _norm_data(norm: object) -> Mapping[str, object]:
     to_dict = getattr(norm, "to_dict", None)
     if not callable(to_dict):
@@ -1055,6 +1069,13 @@ def _project_legal_norms(
                 unsupported.append(_UnsupportedProjection(
                     code="typed_deontic.unrepresented_permission_complement",
                     message="The flat permission cannot represent the attached 'without' qualifier.",
+                    norm=norm,
+                    norm_index=norm_index,
+                ))
+            if _has_unrepresented_punctuated_exception(source_text, field_spans):
+                unsupported.append(_UnsupportedProjection(
+                    code="typed_deontic.unrepresented_punctuated_exception",
+                    message="The action ends before an exception whose scope is not represented.",
                     norm=norm,
                     norm_index=norm_index,
                 ))
