@@ -454,6 +454,9 @@ def test_governing_definition_rejects_implication_instead_of_complete_equivalenc
     ('usc_repackaged_alias', 'logical source occurrence'),
     ('usc_embedded_subsection_alias', 'logical source occurrence'),
     ('usc_embedded_subsection_overlap', 'overlapping logical source'),
+    ('usc_nested_subsection_alias', 'logical source occurrence'),
+    ('usc_nested_repeated_label_alias', 'logical source occurrence'),
+    ('usc_nested_uppercase_prefix_alias', 'logical source occurrence'),
     ('usc_alias_overlap', 'overlapping logical source'),
     ('usc_malformed_alias', 'invalid U.S. Code provision identity'),
     ('overlapping_repackage', 'overlapping logical source'),
@@ -481,6 +484,10 @@ def test_reviewed_v3_raw_repackaging_and_artifact_labels_do_not_create_legal_use
     'nonoverlapping_paragraphs', 'nonoverlapping_paragraphs_different_source_id',
     'usc_alias_disjoint', 'usc_distinct_subsection',
     'usc_embedded_subsection_disjoint', 'usc_embedded_distinct_subsection',
+    'usc_nested_subsection_disjoint', 'usc_nested_repeated_label_distinct_ancestor',
+    'usc_nested_distinct_case_sibling',
+    'usc_nested_distinct_sibling', 'usc_nested_distinct_appendix', 'usc_nested_distinct_note',
+    'usc_nested_distinct_granule', 'usc_nested_distinct_edition', 'usc_nested_distinct_kind',
 ])
 def test_reviewed_v3_distinct_legal_identities_and_nonoverlapping_uses_survive(sibling, mixed_case, mutation):
     case = mixed_case
@@ -501,6 +508,9 @@ def test_reviewed_v3_distinct_legal_identities_and_nonoverlapping_uses_survive(s
     assert report['fixture_only'] and report['training_mask'] == report['evaluation_gold_mask'] == 0
     assert report['Lean_admitted'] is report['proof_authority'] is report['corpus_admitted'] is False
     assert len({row['occurrence_cid'] for row in report['units'] if row['kind'] == 'norm'}) == 2
+    assert {row['source_version_cid'] for row in report['units'] if row['kind'] == 'norm'} == {
+        original['source_version']['record_cid'], alternate['source_version']['record_cid'],
+    }
     assert original['occurrence']['span_text'] == alternate['occurrence']['span_text']
 
 
