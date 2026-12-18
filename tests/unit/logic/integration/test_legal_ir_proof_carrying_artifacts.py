@@ -208,7 +208,7 @@ def _policy() -> LegalIRProofVerificationPolicy:
     )
 
 
-def _artifact():
+def _artifact(*, route_results=None):
     output_sha = _stable_hash(LEGAL_IR_OUTPUTS)
     return build_legal_ir_proof_carrying_artifact(
         legal_ir_outputs=LEGAL_IR_OUTPUTS,
@@ -216,7 +216,7 @@ def _artifact():
         hammer_guidance_artifacts=(_guidance(),),
         translation_records=(_translation(),),
         reconstruction_receipts=(_receipt(),),
-        route_results=(
+        route_results=route_results if route_results is not None else (
             {
                 "obligation_id": "po-disclose",
                 "proved": True,
@@ -441,6 +441,48 @@ def test_carried_proof_flags_are_literal_booleans(name: str, entry: str) -> None
             export_legal_ir_interchange(json.dumps(wire), "proof")
         else:
             validate_legal_ir_proof_carrying_artifact(wire)
+
+
+@pytest.mark.parametrize(("name", "value"), [
+    ("proved", "true"),
+    ("proved", 1),
+    ("trust_satisfied", "false"),
+    ("trust_satisfied", None),
+])
+@pytest.mark.parametrize("entry", ["typed", "wire"])
+def test_raw_route_flags_require_literal_booleans(name, value, entry):
+    route = dict(_artifact().route_results[0])
+    route[name] = value
+    artifact = _artifact(route_results=(route,))
+    result = validate_legal_ir_proof_carrying_artifact(
+        artifact if entry == "typed" else artifact.to_dict(),
+    )
+
+    assert not result.valid
+    assert any(
+        diagnostic.code == "invalid_route_result_flag"
+        and diagnostic.field_path == f"route_results.0.{name}"
+        and diagnostic.obligation_id == route["obligation_id"]
+        for diagnostic in result.diagnostics
+    )
+
+
+@pytest.mark.parametrize("proved", [True, False, None])
+def test_raw_route_flags_preserve_literal_booleans_and_legacy_omission(proved):
+    route = dict(_artifact().route_results[0])
+    if proved is None:
+        del route["proved"]
+        del route["trust_satisfied"]
+    else:
+        route["proved"] = proved
+        route["trust_satisfied"] = proved
+    if not proved:
+        route["status"] = "unknown"
+        route["stop_reason"] = "routes_exhausted"
+    artifact = _artifact(route_results=(route,))
+
+    assert validate_legal_ir_proof_carrying_artifact(artifact.to_dict()).valid
+    assert artifact.evidence_bindings[0].route_trust_satisfied is (proved is True)
 
 
 def test_consumer_rejects_incompatible_and_failed_proof_evidence() -> None:

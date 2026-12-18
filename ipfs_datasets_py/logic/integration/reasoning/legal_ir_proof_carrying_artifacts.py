@@ -1086,6 +1086,16 @@ def _validate_component_schemas(
                     },
                 )
             )
+        for flag in ("proved", "trust_satisfied"):
+            if flag in route_result and type(route_result[flag]) is not bool:
+                diagnostics.append(
+                    _diagnostic(
+                        "invalid_route_result_flag",
+                        f"Proof-route {flag} must be a Boolean when supplied.",
+                        f"route_results.{index}.{flag}",
+                        obligation_id=str(route_result.get("obligation_id") or ""),
+                    )
+                )
     return tuple(diagnostics)
 
 
@@ -1520,7 +1530,7 @@ def _build_evidence_bindings(
             if not item.obligation_ids or obligation_id in item.obligation_ids
         ]
         route_status = str(routes[-1].get("status") or "") if routes else ""
-        route_trust_satisfied = any(bool(item.get("trust_satisfied")) for item in routes)
+        route_trust_satisfied = any(item.get("trust_satisfied") is True for item in routes)
         source_traceable, source_fact_ids = _source_traceability(
             source_map,
             obligation_id=obligation_id,
@@ -1544,7 +1554,7 @@ def _build_evidence_bindings(
                 proved=(
                     any(item.proved for item in guidance_items)
                     or any(item.backend_proved for item in receipt_items)
-                    or any(str(item.get("proved")).lower() == "true" for item in routes)
+                    or any(item.get("proved") is True for item in routes)
                 ),
                 trusted=(
                     any(item.trusted for item in guidance_items)
