@@ -119,7 +119,9 @@ def _preflight(request_raw, source_request_raw, paired_request_raw, entity_info_
               "explicit wire intake v2 request and metadata profile required")
     bundles = request["paired_bundles"]
     _need(type(bundles) is list and len(bundles) <= MAX_BUNDLES, "bounded ordered bundle selection required")
-    if coordinate:
+    if wire_source:
+        _need(bool(bundles), "nonempty wire coordinate bundle selection required")
+    elif coordinate:
         _need(len(bundles) == 1, "one coordinate bundle required")
     paths = set()
     for row in bundles:
@@ -178,11 +180,13 @@ def _legacy_population(inputs, rows):
     return unique
 
 
-def _coordinate_metadata_snapshot(source_metadata_bytes, paired_manifest_bytes, raw_inputs):
+def _coordinate_metadata_snapshot(source_metadata_bytes, paired_manifest_bytes, raw_inputs, *, max_manifests=1):
     """Detach bounded original byte mappings before any delegated operation."""
+    _need(type(max_manifests) is int and 1 <= max_manifests <= MAX_BUNDLES,
+          "bounded coordinate metadata manifest limit required")
     total = sum(len(value) for value in raw_inputs)
     snapshots = []
-    for offered, maximum in ((source_metadata_bytes, 5), (paired_manifest_bytes, 1)):
+    for offered, maximum in ((source_metadata_bytes, 5), (paired_manifest_bytes, max_manifests)):
         _need(type(offered) is dict and len(offered) <= maximum,
               "bounded exact coordinate metadata mapping required")
         captured = {}
@@ -224,6 +228,20 @@ def _coordinate_file_witnesses(location, selected):
     return witnesses
 
 
+def _coordinate_bundle_file_witnesses(locations, selections):
+    """Fence the exact ordered manifest selections in one absolute-path map."""
+    _need(len(locations) == len(selections) and all(
+        location["manifest_path_in_repo"] == selected["path_in_repo"]
+        for location, selected in zip(locations, selections, strict=True)),
+        "coordinate file witness manifest population or order differs")
+    witnesses = {}
+    for location, selected in zip(locations, selections, strict=True):
+        for path, witness in _coordinate_file_witnesses(location, selected).items():
+            _need(witnesses.setdefault(path, witness) == witness,
+                  "conflicting coordinate file witnesses for one retained path")
+    return witnesses
+
+
 def _finish_coordinate_custody(checks, primary):
     failures = []
     for label, check in checks:
@@ -251,9 +269,10 @@ def _prepare_join(request_raw, source_request_raw, source_metadata_bytes,
         entity_info_raw, expected_request_sha256, legacy_join_inputs,
         coordinate=coordinate, wire_source=wire_source)
     snapshots = (_coordinate_metadata_snapshot(source_metadata_bytes, paired_manifest_bytes,
-        (request_raw, source_request_raw, paired_inventory_request_raw, entity_info_raw)) if coordinate else None)
+        (request_raw, source_request_raw, paired_inventory_request_raw, entity_info_raw),
+        max_manifests=len(request["paired_bundles"]) if wire_source else 1) if coordinate else None)
     owners = _owners()
-    source, inventory, _, _, _, _ = owners
+    source, inventory, payload, _, _, _ = owners
     source_identity = _read_json(source_request_raw, MAX_REQUEST_BYTES, "source request")
     if not coordinate:
         source_report = source.prepare_source_package_intake(source_request_raw, source_metadata_bytes,
@@ -265,7 +284,7 @@ def _prepare_join(request_raw, source_request_raw, source_metadata_bytes,
 
     source_snapshot, paired_snapshot = snapshots
     before = _coordinate_owner_pins(owners)
-    files, selected, primary = None, None, None
+    files, selections, primary = None, None, None
     offered_source_report, source_report, source_report_bytes = None, None, None
     assembled_report, assembled_bytes = None, None
 
@@ -302,7 +321,7 @@ def _prepare_join(request_raw, source_request_raw, source_metadata_bytes,
 
     def files_unchanged():
         if files is not None:
-            _need(_coordinate_file_witnesses(request["paired_bundles"][0], selected) == files,
+            _need(_coordinate_bundle_file_witnesses(request["paired_bundles"], selections) == files,
                   "coordinate bundle file witnesses changed during join")
 
     try:
@@ -312,14 +331,28 @@ def _prepare_join(request_raw, source_request_raw, source_metadata_bytes,
         span_report = inventory.prepare_paired_manifest_inventory_v2(paired_inventory_request_raw,
             dict(paired_snapshot), expected_request_sha256=request["paired_inventory_request_sha256"])
         selections = span_report["manifests"]
-        _need(len(selections) == 1 and selections[0]["path_in_repo"]
-              == request["paired_bundles"][0]["manifest_path_in_repo"],
-              "one coordinate manifest in exact requested order required")
-        selected = selections[0]
-        count = selected["manifest"]["tables"]["paired_spans"]["row_count"]
-        _need(type(count) is int and 1 <= count <= MAX_COORDINATE_ROWS,
+        locations = request["paired_bundles"]
+        _need([selected["path_in_repo"] for selected in selections]
+              == [location["manifest_path_in_repo"] for location in locations],
+              "coordinate manifests must match the exact requested order" if len(locations) > 1
+              else "one coordinate manifest in exact requested order required")
+        row_counts = [selected["manifest"]["tables"]["paired_spans"]["row_count"]
+                      for selected in selections]
+        _need(all(type(count) is int and 1 <= count <= MAX_COORDINATE_ROWS for count in row_counts),
               "bounded complete coordinate row population required")
-        files = _coordinate_file_witnesses(request["paired_bundles"][0], selected)
+        if len(selections) > 1:
+            _need(sum(row_counts) <= MAX_ROWS, "complete selected physical population exceeds bound")
+            compressed = 0
+            report_pins = set()
+            for selected in selections:
+                manifest = selected["manifest"]
+                compressed += selected["bytes"] + sum(table["bytes"] for table in manifest["tables"].values())
+                transport = manifest["coordinate_transport"]
+                report_pins.add((transport["report_sha256"], transport["report_artifact_sha256"]))
+            _need(compressed <= payload.DEFAULT_LIMITS["max_bytes"],
+                  "selected coordinate bundles exceed aggregate compressed byte bound")
+            _need(len(report_pins) == 1, "coordinate bundles must pin the same complete report bytes")
+        files = _coordinate_bundle_file_witnesses(locations, selections)
         if wire_source:
             offered_source_report = source.prepare_source_package_intake_v2(
                 source_request_raw, dict(source_snapshot),
@@ -402,15 +435,31 @@ def _assemble_join(request, joins, info, source_report, source_identity, span_re
     _need(type(declared_rows) is int and 0 <= declared_rows <= entity.MAX_ROWS, "bounded entity declared population required")
     bundles, physical_rows, occurrence_cids = [], [], set()
     counts = Counter()
+    multipart = wire_source and len(selections) > 1
+    remaining_decoded = payload.DEFAULT_LIMITS["max_decoded_bytes"] if multipart else None
+    common_carrier, previous_index = None, -1
     for selected, location in zip(selections, request["paired_bundles"]):
         path = selected["path_in_repo"]
         prepare_payload = (payload.prepare_paired_payload_intake_v2 if coordinate
                            else payload.prepare_paired_payload_intake)
         extra = ({"expected_source_coordinate_report_sha256": selected["source_coordinate_report_sha256"],
                   "limits": {"max_rows": MAX_COORDINATE_ROWS}} if coordinate else {})
+        if multipart:
+            _need(remaining_decoded > 0, "selected coordinate bundles exhaust aggregate decoded byte bound")
+            extra["limits"]["max_decoded_bytes"] = remaining_decoded
         intake = prepare_payload(repository_root=location["repository_root"],
             repository_id=span_report["repository_id"], revision=span_report["revision"],
             manifest_path_in_repo=path, expected_manifest_sha256=selected["sha256"], **extra)
+        if multipart:
+            decoded = intake["decoded_input_bytes"]
+            _need(type(decoded) is int and 0 < decoded <= remaining_decoded,
+                  "selected coordinate bundles exceed aggregate decoded byte bound")
+            remaining_decoded -= decoded
+            carrier = intake["source_coordinates"]
+            if common_carrier is None:
+                common_carrier = carrier
+            else:
+                _need(carrier == common_carrier, "coordinate bundles must carry the same complete report bytes")
         rows = intake["rows"]
         _need(len(physical_rows) + len(rows) <= MAX_ROWS, "complete selected physical population exceeds bound")
         _need(len(rows) == selected["manifest"]["tables"]["paired_spans"]["row_count"],
@@ -451,6 +500,11 @@ def _assemble_join(request, joins, info, source_report, source_identity, span_re
             if coordinate:
                 _need(row["source_coordinate_report_sha256"] == selected["source_coordinate_report_sha256"],
                       "payload coordinate report differs from independent pin")
+                if multipart:
+                    index = row["source_coordinate_span_index"]
+                    _need(type(index) is int and index > previous_index,
+                          "multipart coordinate span indices must be strictly increasing and unique")
+                    previous_index = index
                 entry.update(source_provenance_json=row["source_provenance_json"],
                     source_coordinate_report_sha256=row["source_coordinate_report_sha256"],
                     source_coordinate_span_index=row["source_coordinate_span_index"],
@@ -465,6 +519,8 @@ def _assemble_join(request, joins, info, source_report, source_identity, span_re
     physical = {}
     for ordinal, row in enumerate(physical_rows):
         identity = row["physical_identity_sha256"]
+        _need(not multipart or identity not in physical,
+              "duplicate physical row across selected coordinate bundles")
         if identity not in physical:
             physical[identity] = {"physical_identity": row["physical_identity"],
                 "physical_identity_sha256": identity, "row_sha256": row["row_sha256"],
@@ -473,6 +529,8 @@ def _assemble_join(request, joins, info, source_report, source_identity, span_re
               and physical[identity]["observation_id"] == row["observation_id"],
               "conflicting observations for one physical table row")
         physical[identity]["row_reference_ordinals"].append(ordinal)
+    coordinate_scope = ("exact_selected_paired_v3_bundles_with_complete_source_coordinates" if multipart
+                        else "exact_selected_paired_v3_bundle_with_complete_source_coordinates")
     report = {"schema": SCHEMA_V3 if wire_source else SCHEMA_V2 if coordinate else SCHEMA,
         "request": request, "request_raw_utf8": request_raw.decode("utf-8"),
         "request_sha256": expected_request_sha256,
@@ -489,7 +547,7 @@ def _assemble_join(request, joins, info, source_report, source_identity, span_re
             "candidate_occurrence_references": counts["candidate_occurrence_references"],
             "distinct_candidate_occurrence_cids": len(occurrence_cids), "entity_file_rows_verified": 0},
         "selection_complete": True,
-        "selection_scope": ("exact_selected_paired_v3_bundle_with_complete_source_coordinates" if coordinate
+        "selection_scope": (coordinate_scope if coordinate
                             else "exact_selected_paired_bundles_and_supplied_legacy_candidate_inputs"),
         "authority": dict(AUTHORITY), "producer_pins": coordinate_pins if coordinate else before,
         "producer_pins_scope": "selected_owner_file_observations_not_complete_execution_closure",
@@ -549,7 +607,8 @@ def prepare_source_span_entity_join_manifest_v3(request_raw, source_request_raw,
         expected_request_sha256, legacy_join_inputs=None):
     """Explicit wire-intake-v2/coordinate composition without semantic admission.
 
-    One complete paired-v3 bundle retains the existing coordinate/file custody.
+    Selected paired-v3 bundles share one complete coordinate report and retain
+    each manifest's physical row identities and file custody.
     HF aliases do not establish source correspondence or entity endpoints.
     """
     return _prepare_join(request_raw, source_request_raw, source_metadata_bytes,
