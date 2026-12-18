@@ -85,6 +85,8 @@ def _parser():
     closure.add_argument("--bound-component-inputs", metavar="PATH")
     closure.add_argument("--bound-component-inputs-sha256", metavar="SHA")
     closure.add_argument("--bound-component-inputs-commitment-sha256", metavar="SHA")
+    closure.add_argument("--reviewed-corpus-graph-sha256", metavar="SHA")
+    closure.add_argument("--reviewed-corpus-graph-cid", metavar="CID")
     retained = commands.add_parser(_RETAINED_TYPE_COMMAND, add_help=False)
     retained.add_argument("-h", "--help", action="store_true")
     retained.add_argument("--profile", choices=(_WHOLE_NORM_V4_PROFILE, _RETAINED_MODAL_V7_PROFILE),
@@ -369,6 +371,19 @@ def _bound_component_inputs_for_closure(args):
     return {"bound_component_inputs": inputs, "expected_bound_component_inputs_sha256": commitment}
 
 
+def _reviewed_corpus_graph_for_closure(args):
+    sha256, cid = args.reviewed_corpus_graph_sha256, args.reviewed_corpus_graph_cid
+    if sha256 is None and cid is None:
+        return None
+    if sha256 is None or cid is None:
+        raise CLIError("reviewed corpus graph CID and SHA256 must be supplied together")
+    if args.profile != _WHOLE_NORM_V4_PROFILE:
+        raise CLIError("reviewed corpus graph selection requires the physical V4 profile")
+    if args.current_review is None or args.bound_component_inputs is None:
+        raise CLIError("reviewed corpus graph selection requires current source-bound review")
+    return sha256, cid
+
+
 def _retained_type_for_closure(args, *, current_review, bound_component_inputs):
     flags = _RETAINED_REPLAY_FLAGS + ("saved", "saved-sha256")
     supplied = [getattr(args, flag.replace("-", "_")) is not None for flag in flags]
@@ -616,6 +631,9 @@ def main(argv=None):
                     f"validate-closure --profile {_WHOLE_NORM_V4_PROFILE} --request PATH --request-sha256 SHA "
                     "--bound-component-inputs PATH --bound-component-inputs-sha256 SHA "
                     "--bound-component-inputs-commitment-sha256 SHA")
+                result["reviewed_corpus_graph_usage"] = (
+                    f"{result['bound_component_inputs_usage']} --current-review PATH --current-review-sha256 SHA "
+                    "--reviewed-corpus-graph-sha256 SHA --reviewed-corpus-graph-cid CID")
                 result["declared_eligibility"] = {
                     "flag": "--include-declared-eligibility",
                     "supported_profiles": [_PHYSICAL_V3_PROFILE, _WHOLE_NORM_V4_PROFILE],
@@ -639,11 +657,14 @@ def main(argv=None):
                 if any(value is not None for value in paired_archive_args) and (
                         not all(paired_archive_args) or not args.replay_retained_artifacts):
                     raise CLIError("paired cache archive and its SHA256 require physical V4 retained replay")
+                reviewed_corpus_graph = _reviewed_corpus_graph_for_closure(args)
                 current_review = _current_review_for_closure(args)
                 from ipfs_datasets_py.logic.autoformal.legal_release_coordinator_v1 import (
                     MAX_CLOSURE_REQUEST_BYTES, validate_uscode_release_closure_v1,
                 )
                 eligibility_options = _bound_component_inputs_for_closure(args)
+                if reviewed_corpus_graph is not None:
+                    eligibility_options["expected_reviewed_corpus_graph"] = reviewed_corpus_graph
                 retained_handoff, retained_observer, retained_replay = _retained_type_for_closure(
                     args, current_review=current_review,
                     bound_component_inputs=eligibility_options.get("bound_component_inputs"))

@@ -11,6 +11,7 @@ from .ir import (
     ACTION_UPPER_BOUND_UNREPRESENTED,
     APPROVAL_NECESSITY_UNRESOLVED,
     PURPOSE_ADJUNCT_UNREPRESENTED,
+    DAY_COUNT_MODIFIER_UNREPRESENTED,
     SUBJECT_EXCEPTION_UNREPRESENTED,
     LegalNormIR,
     canonical_modality_operator,
@@ -2550,6 +2551,8 @@ def build_deontic_formula_record_from_ir(norm: LegalNormIR) -> Dict[str, Any]:
         hard_blockers.append(PURPOSE_ADJUNCT_UNREPRESENTED)
     if norm.has_unresolved_subject_exception:
         hard_blockers.append(SUBJECT_EXCEPTION_UNREPRESENTED)
+    if norm.has_unresolved_day_count_modifier:
+        hard_blockers.append(DAY_COUNT_MODIFIER_UNREPRESENTED)
     if hard_blockers:
         # Neither parser promotion nor saved readiness can attest omitted
         # antecedents, unresolved references, or unbound action/duty scope.

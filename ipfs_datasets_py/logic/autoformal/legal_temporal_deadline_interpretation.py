@@ -18,6 +18,7 @@ import re
 from . import legal_temporal_event_interpretation as until
 from ..TDFOL import tdfol_core as native
 from ..intent_ir.formalize import modal_projections
+from ..legal_ir import canonical_source_guards as source_guards
 from ..software_verification.temporal import TemporalFormula
 
 REQUEST_SCHEMA = "legal-temporal-deadline-interpretation-requests/v1"
@@ -52,7 +53,8 @@ _require, _closed, _copy, _wire, _seal, digest = (
 
 
 def _dependency_pins():
-    paths = (Path(__file__).resolve(), Path(modal_projections.__file__).resolve())
+    paths = (Path(__file__).resolve(), Path(modal_projections.__file__).resolve(),
+             Path(source_guards.__file__).resolve())
     return until.producer_pins() | {
         str(path): hashlib.sha256(path.read_bytes()).hexdigest() for path in paths}
 
@@ -100,14 +102,16 @@ visible. An absent legacy parser match is never converted to a match.
         receipt, proposal_receipt, source_text=source_text,
         document_text=document_text, rule_rows=rule_rows)
     document_text = source_text if document_text is None else document_text
+    modified = {start for start, _ in source_guards.day_count_modifier_spans(source_text)}
     requests = []
     for source_request in original["requests"]:
         surface = _deadline_surface(source_request, receipt, source_text, document_text)
+        modified_count = source_request["temporal_source"]["source_span"]["char_start"] in modified
         if source_request["status"] == "excluded":
             status = "excluded"
         elif source_request["proposal_family"] != "not_later_than_after":
             status = "unsupported_family"
-        elif surface is None or surface["source_unit"] not in {"day", "hour"}:
+        elif modified_count or surface is None or surface["source_unit"] not in {"day", "hour"}:
             status = "unsupported_surface"
         elif surface["quantity"] > MAX_DEADLINE_TICKS:
             status = "unsupported_budget"
@@ -118,13 +122,16 @@ visible. An absent legacy parser match is never converted to a match.
                                "status", "reason_codes", "producer_pins"}}
         reasons = [reason for reason in source_request["reason_codes"] if reason not in {
             "only_until_event_property_supported", "all_meaning_fields_require_caller_declaration"}]
-        reasons.append({
-            "excluded": "excluded_surface_cannot_be_declared",
-            "unsupported_family": "only_not_later_than_after_deadline_profile_supported",
-            "unsupported_surface": "positive_numeric_plain_day_or_hour_after_prefix_required",
-            "unsupported_budget": "source_quantity_exceeds_maximum_deadline_ticks",
-            "awaiting_caller_interpretation": "all_deadline_meaning_fields_require_caller_declaration",
-        }[status])
+        if modified_count and status == "unsupported_surface":
+            reasons.append(source_guards.DAY_COUNT_MODIFIER_UNREPRESENTED)
+        else:
+            reasons.append({
+                "excluded": "excluded_surface_cannot_be_declared",
+                "unsupported_family": "only_not_later_than_after_deadline_profile_supported",
+                "unsupported_surface": "positive_numeric_plain_day_or_hour_after_prefix_required",
+                "unsupported_budget": "source_quantity_exceeds_maximum_deadline_ticks",
+                "awaiting_caller_interpretation": "all_deadline_meaning_fields_require_caller_declaration",
+            }[status])
         body.update(profile=PROFILE, status=status,
                     source_request_id=source_request["request_id"],
                     source_request_sha256=source_request["request_sha256"],

@@ -1,5 +1,23 @@
 # Current handoff
 
+## Preserve qualifications on counted days
+
+LIR-23 now holds a modified day count before flat projection or a
+plain tick declaration. A filing duty with “Sundays excepted” used to
+lose the deadline or become conditional on the weekday. Projection
+v32 and parser semantics v8 preserve the fronted modal checks and
+record `unrepresented_day_count_modifier` for the affected rule.
+
+On 09798380, 41 of 47 focused cases failed before the change. The
+integrated run passed 1,620 local software cases with the JevOps
+statement lock from the pinned workspace revision. An earlier sparse
+run lacked that dependency. These checks use authored clauses and
+supply no statutory interpretation, model evaluation or Lean result.
+
+Next check a non-calendar parenthetical after a count. In “deliver a
+copy within 10 days (the Director excepted)”, the qualified action
+and the time bound both need independent coverage.
+
 ## Preserve fronted modal scope and recheck file-backed graph sources
 
 LIR-23 separates a comma-delimited leading condition or exception from
@@ -48,9 +66,7 @@ name. The integrated selection passed 1,286 local cases with projection
 v30. This evidence covers the tested name forms. It supplies no name
 resolution or statutory interpretation.
 
-Next check day-count exclusions. A deadline phrase followed by “Sundays
-excepted” can still lose the exclusion or the whole bound. Preserve the
-literal for review and withhold an unsupported calendar inference.
+The subsequent calendar check above covers explicit day-count exclusions.
 
 ## Preserve excluded actors and distinguish quoted conditions
 
@@ -11487,3 +11503,44 @@ altered probe digest refuses before dispatch. The original signed
 fictional build checked ten Lean modules and 30 axiom-free obligations.
 Its first managed call stopped on the overlapping argument before
 capture, so that build supplies only original proof evidence.
+
+### Check the authored counted implication and expose reviewed row bindings
+
+The existing native preservation owner now checks the exact 114-node
+pointwise counted conditional with Lean. The ordered Detail arguments
+remain actor, object, event, and time. Both the Member bound and
+Detail-to-Member inclusion remain explicit premises for the same frame.
+The installed build checked the single theorem with an empty axiom
+report and retained the project, input readback, and compiled modules.
+
+The physical V4 CLI accepts an independently pinned reviewed graph CID and
+SHA-256. A current signed source-only replay can return the exact ordered
+occurrence-to-row bindings for the verified corpus package without a
+retained Native attachment. The output records the selected review
+observation. The exercised replay uses signed fictional evidence.
+
+Proof-feedback V3 requires the candidate to preserve each parent success
+on the same validation case and protected metric before TRAIN exactness
+can influence selection. Archived V1 and V2 selections keep their
+original rules. The held-out report now separates per-case retained,
+lost, gained, and neither counts for each facet and includes a joint
+typed-expression and source-binding match against the frozen panel.
+
+The source-conditioned pipeline still needs independent signed statutory
+review for the real Title 10 occurrences. The mathematical proof supplies
+only the authored conditional.
+
+### Reuse byte widths for repeated source values
+
+The parent occurrence adapter keeps byte widths for up to 512 short
+values within each bounded JSON traversal. Long ASCII strings count
+common escapes without constructing escaped text. Nodes, depth, key
+limits, UTF-8 validation and the byte limit still apply to each replay.
+The exact test boundary rejects an input one byte over the limit
+before serialization.
+
+On three preserved V7 project inputs, median CPU time for the
+byte-accounting step fell from 0.558 to 0.439 seconds per 100 passes.
+The complete authored adapter build and readback measured 0.1334
+versus 0.1322 seconds per pair, with the same canonical bundles.
+The 98 owning tests passed. These measurements cover the adapter.

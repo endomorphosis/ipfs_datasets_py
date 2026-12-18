@@ -2146,7 +2146,10 @@ def compare_reviewed_source_span_retention(before, after, *, expected_before_sha
     checkpoint identities. Each panel reports shape-supported complete payload
     coverage and abstention over the full cohort. Exactness among supported
     complete payloads is null when none were returned. The full-cohort
-    exact-match denominator still includes every outcome.
+    exact-match denominator still includes every outcome. Paired transitions
+    count literal matches to the same reference for each metric. The joint
+    typed-expression and source-binding metric requires both matches on the
+    same case and says nothing about source fidelity or legal correctness.
     The normal source-producer route also replays its
     observed input commitments: only checkpoint artifacts and their derived
     profile ID may vary. Generic callbacks require the same literal profile.
@@ -3043,13 +3046,24 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
         }
 
     labels = {(1, 1): "retained", (1, 0): "lost", (0, 1): "gained", (0, 0): "still_incorrect"}
-    counts = dict.fromkeys(labels.values(), 0)
+    match_labels = {(1, 1): "matched_both", (1, 0): "matched_before_only",
+                    (0, 1): "matched_after_only", (0, 0): "matched_neither"}
+    metric_names = prior_scores["metric_numerators"]
+    joint_metric = "typed_expression_and_source_binding_exact"
+    match_counts = {metric: dict.fromkeys(match_labels.values(), 0) for metric in (*metric_names, joint_metric)}
     cases = []
     for left, right in zip(prior_scores["cases"], next_scores["cases"], strict=True):
-        status = labels[left["scores"]["full_nine_payload_exact"], right["scores"]["full_nine_payload_exact"]]
-        counts[status] += 1
+        before_matches, after_matches = left["scores"], right["scores"]
+        for metric in metric_names:
+            match_counts[metric][match_labels[before_matches[metric], after_matches[metric]]] += 1
+        before_joint = before_matches["typed_expression_exact"] and before_matches["source_binding_exact"]
+        after_joint = after_matches["typed_expression_exact"] and after_matches["source_binding_exact"]
+        match_counts[joint_metric][match_labels[before_joint, after_joint]] += 1
+        status = labels[before_matches["full_nine_payload_exact"], after_matches["full_nine_payload_exact"]]
         cases.append({"id": left["case_id"], "before_outcome": left["outcome"],
                       "after_outcome": right["outcome"], "status": status})
+    full_counts = match_counts["full_nine_payload_exact"]
+    counts = {status: full_counts[match_labels[pair]] for pair, status in labels.items()}
     baseline_exact = counts["retained"] + counts["lost"]
     result = {"schema": "reviewed-source-span-retention/v1", "before_artifact_sha256": expected_before_sha256,
         "after_artifact_sha256": expected_after_sha256, "reference_population_sha256": before.key.sample_hash,
@@ -3063,6 +3077,10 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
         "before_outcome_counts": prior_scores["outcome_counts"], "after_outcome_counts": next_scores["outcome_counts"],
         "complete_payload_coverage": {"before": complete_payload_coverage(prior_scores),
                                       "after": complete_payload_coverage(next_scores)},
+        "paired_exactness_transitions": {
+            "scope": "paired_literal_matches_to_the_same_reference",
+            "denominator": len(cases), "metric_counts": match_counts,
+        },
         "before_complete_norm_scores": prior_scores, "after_complete_norm_scores": next_scores,
         "producer_route": ("normal_rich_context_producer" if rich_retention else "normal_source_producer")
             if prior_generation is not None else "generic_callback",

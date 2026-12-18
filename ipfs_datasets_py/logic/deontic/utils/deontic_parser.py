@@ -22,6 +22,9 @@ from ipfs_datasets_py.logic.deontic.ir import (
     approval_requirement_span,
 )
 from ipfs_datasets_py.logic.legal_ir.canonical_source_guards import (
+    DAY_COUNT_MODIFIER_UNREPRESENTED,
+    day_count_modifier_spans,
+    SPELLED_SMALL_NUMBER as _SPELLED_SMALL,
     SUBJECT_EXCEPTION_UNREPRESENTED,
     _opaque_quoted_view,
     subject_exception_boundary_view,
@@ -151,19 +154,6 @@ _HIERARCHY_HEADER_RE = re.compile(
 _ENUM_LABEL_RE = re.compile(r"\(([A-Za-z0-9]+)\)")
 # Spelled durations are source text, not invented numerals. A digit duration
 # still has to be followed by its unit. Bare "within this Union" is not a duration.
-_SPELLED_SMALL = (
-    r"twenty[\s-](?:one|two|three|four|five|six|seven|eight|nine)"
-    r"|thirty[\s-](?:one|two|three|four|five|six|seven|eight|nine)"
-    r"|forty[\s-](?:one|two|three|four|five|six|seven|eight|nine)"
-    r"|fifty[\s-](?:one|two|three|four|five|six|seven|eight|nine)"
-    r"|sixty[\s-](?:one|two|three|four|five|six|seven|eight|nine)"
-    r"|seventy[\s-](?:one|two|three|four|five|six|seven|eight|nine)"
-    r"|eighty[\s-](?:one|two|three|four|five|six|seven|eight|nine)"
-    r"|ninety[\s-](?:one|two|three|four|five|six|seven|eight|nine)"
-    r"|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen"
-    r"|ten|one|two|three|four|five|six|seven|eight|nine"
-    r"|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety"
-)
 _DURATION_UNIT = r"(?:(?:business|calendar)\s+)?(?:days?|weeks?|months?|years?|hours?)"
 _SPELLED_DURATION = rf"(?:{_SPELLED_SMALL})\s+{_DURATION_UNIT}"
 _DIGIT_DURATION = rf"\d+\s+{_DURATION_UNIT}"
@@ -6653,6 +6643,8 @@ def score_scaffold_quality(element: Dict[str, Any]) -> Dict[str, Any]:
         warnings.append(PURPOSE_ADJUNCT_UNREPRESENTED)
     if norm_type in {"obligation", "permission", "prohibition"} and subject_exception_spans(element.get("text")):
         warnings.append(SUBJECT_EXCEPTION_UNREPRESENTED)
+    if norm_type in {"obligation", "permission", "prohibition"} and day_count_modifier_spans(element.get("text")):
+        warnings.append(DAY_COUNT_MODIFIER_UNREPRESENTED)
 
     if norm_type != "purpose" and len(re.findall(r"[A-Za-z][A-Za-z0-9'’\-]*", action_text)) > 18:
         warnings.append("overlong_action_span")
@@ -7080,6 +7072,27 @@ def extract_temporal_constraint_inventory(sentence: str) -> Dict[str, Any]:
                     "span": [match.start(), match.end()],
                 }
             )
+    # A qualified day count must never also appear as an unqualified
+    # duration. Preserve the complete observation, including its literal cue.
+    modifiers = day_count_modifier_spans(sentence)
+    if modifiers:
+        # An "at least" submatch in "for at least" is also part of the
+        # modified count. Keep independent date and anchor observations.
+        starts = {start for start, _ in modifiers}
+        for start, end in modifiers:
+            prefix = re.match(r"for\s+", syntax[start:end], re.IGNORECASE)
+            if prefix:
+                starts.add(start + prefix.end())
+        details = [item for item in details if item["span"][0] not in starts]
+        for start, end in modifiers:
+            raw = sentence[start:end]
+            details.append({
+                "type": "duration" if re.match(r"for\s", raw, re.IGNORECASE) else "deadline",
+                "temporal_kind": "unsupported_day_count_modifier",
+                "value": raw.lower(), "normalized_text": raw.lower(), "raw_text": raw,
+                "quantity": None, "unit": "", "calendar": "", "anchor": "",
+                "anchor_event": "", "direction": "", "span": [start, end],
+            })
     containers: List[Dict[str, Any]] = []
     for kind, clause_details in (
         ("condition", extract_condition_details(sentence)),

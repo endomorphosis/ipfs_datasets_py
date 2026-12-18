@@ -78,7 +78,7 @@ MEASURED_TYPED_DEONTIC_ADAPTER_RAW_CID: Final = (
 """CIDv1/raw of the current measured typed-deontic adapter module bytes."""
 
 
-ATOM_PROJECTION_REVISION: Final = "ordered-roles-source-bound-qualifiers-citations-counts-direction-purpose-proviso/v31"
+ATOM_PROJECTION_REVISION: Final = "ordered-roles-source-bound-qualifiers-citations-counts-direction-purpose-proviso-day-count/v32"
 """Preserve quoted cues and bind actor exclusions across abbreviations and line breaks."""
 
 
@@ -956,6 +956,8 @@ def _project_legal_norms(
         temporal_boundary_splits_action,
     )
     from .canonical_source_guards import (
+        DAY_COUNT_MODIFIER_UNREPRESENTED,
+        day_count_modifier_spans,
         SUBJECT_EXCEPTION_UNREPRESENTED,
         drops_alternative_clause,
         has_deemed_predicate,
@@ -980,6 +982,13 @@ def _project_legal_norms(
             source_text, field_spans = data.get("source_text"), data.get("field_spans")
             previous_issue_count = len(unsupported)
             retained = warnings if isinstance(warnings, (list, tuple)) else ()
+            if DAY_COUNT_MODIFIER_UNREPRESENTED in retained or day_count_modifier_spans(source_text):
+                unsupported.append(_UnsupportedProjection(
+                    code=f"typed_deontic.{DAY_COUNT_MODIFIER_UNREPRESENTED}",
+                    message="This day count needs an explicit calendar interpretation.",
+                    norm=norm,
+                    norm_index=norm_index,
+                ))
             if ACTION_UPPER_BOUND_UNREPRESENTED in retained or action_upper_bound_is_unrepresented(
                 source_text, field_spans, data.get("temporal_constraints"), data.get("action"),
             ):
@@ -1367,6 +1376,9 @@ def _project_source_legal_norms(
 ) -> tuple[tuple[_ProjectedRule, ...], tuple[_UnsupportedProjection, ...]]:
     """Bind source operator observations before returning complete projection."""
     from .canonical_source_guards import (
+        DAY_COUNT_MODIFIER_UNREPRESENTED,
+        MAX_DIAGNOSTICS,
+        day_count_modifier_spans,
         _local_span,
         _quoted_mask,
         subject_exception_spans,
@@ -1383,6 +1395,15 @@ def _project_source_legal_norms(
             norm=None, norm_index=None, source_span=(0, len(source)),
         ),)
     disjunction_ends = [end for _, end in disjunctions]
+    modifier_spans = day_count_modifier_spans(source)
+    if len(modifier_spans) > MAX_DIAGNOSTICS:
+        return (), (_UnsupportedProjection(
+            code="source.day_count_modifier_overflow",
+            message="Unresolved day counts exceed the source diagnostic bound.",
+            norm=None, norm_index=None, source_span=(0, len(source)),
+        ),)
+    modifier_ends = [end for _, end in modifier_spans]
+    modified_norms: set[int] = set()
     disjunctive_norms: set[int] = set()
     # A wrapped name can start a new parser segment after its exclusion
     # cue. Bind through the original operator, never the surname alone.
@@ -1393,6 +1414,11 @@ def _project_source_legal_norms(
     for index, norm in enumerate(norms):
         data = _norm_data(norm)
         record_span = _local_span(data.get("source_span"), len(source))
+        if modifier_spans:
+            begin, finish = record_span or (0, len(source))
+            first = bisect_right(modifier_ends, begin)
+            if first < len(modifier_spans) and modifier_spans[first][0] < finish:
+                modified_norms.add(index)
         if disjunctions:
             # A disjunction can govern the whole source clause. Only retain
             # rules whose original source is demonstrably outside that scope.
@@ -1447,6 +1473,14 @@ def _project_source_legal_norms(
         )
         for span in disjunctions
     )
+    observations.extend(
+        _UnsupportedProjection(
+            code=f"typed_deontic.{DAY_COUNT_MODIFIER_UNREPRESENTED}",
+            message="This day count needs an explicit calendar interpretation.",
+            norm=None, norm_index=None, source_span=span,
+        )
+        for span in modifier_spans
+    )
     unrepresented = unrepresented_deontic_operator_spans(source, owned_spans=owned)
     if unrepresented is None:
         observations.append(_UnsupportedProjection(
@@ -1463,7 +1497,7 @@ def _project_source_legal_norms(
             )
             for span in unrepresented
         )
-    withheld = disjunctive_norms.union(quoted_norms)
+    withheld = disjunctive_norms.union(quoted_norms, modified_norms)
     return (
         tuple(item for item in projected if item.norm_index not in withheld),
         tuple(item for item in existing if item.norm_index not in withheld) + tuple(observations),
@@ -1529,7 +1563,7 @@ def _base_provenance(
         # Deliberate residual hygiene pin of current on-disk adapter bytes
         # (distinct from the historical selection identity above).
         "measured_adapter_raw_cid": MEASURED_TYPED_DEONTIC_ADAPTER_RAW_CID,
-        "parser_semantics_revision": "structured_exceptions_numeric_hours_modal_forms_purpose_quoted_cues_and_fronted_modal_scope_v7",
+        "parser_semantics_revision": "structured_exceptions_numeric_hours_modal_forms_purpose_quoted_cues_fronted_modal_scope_and_day_counts_v8",
         "atom_projection_revision": ATOM_PROJECTION_REVISION,
         "selection_lineage_is_historical": True,
         "implementation_representative_arm_id": (IMPLEMENTATION_REPRESENTATIVE_ARM_ID),

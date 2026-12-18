@@ -2025,7 +2025,9 @@ def _mixed_sort(value, *, formula=False):
     return names[value["name"]]
 
 
-def _mixed_source_witness(expression, role_rows, *, allow_unused_declarations=False):
+def _mixed_source_witness(
+        expression, role_rows, *, allow_unused_declarations=False,
+        first_order=False):
     """Reconstruct every typed field independently of the production lowering.
 
     Identities and digest text remain exact values, not in-kernel hash claims.
@@ -2037,8 +2039,9 @@ def _mixed_source_witness(expression, role_rows, *, allow_unused_declarations=Fa
     _need(expression["interface"] == "TypedExpression@1"
           and expression["schema_version"] == "syntax-typed-expression/v1"
           and expression["metadata"] == {}, "exact unannotated mixed typed expression required")
-    _mixed_identity(expression["family"], "family", "tdfol")
-    _mixed_identity(expression["profile"], "profile", "tdfol_default")
+    family, profile = ("first_order", "many_sorted") if first_order else ("tdfol", "tdfol_default")
+    _mixed_identity(expression["family"], "family", family)
+    _mixed_identity(expression["profile"], "profile", profile)
     for key in ("expression_id", "content_digest"):
         _need(type(expression[key]) is str and 0 < len(expression[key]) <= 4096,
               "bounded exact mixed expression identity required")
@@ -2051,8 +2054,8 @@ def _mixed_source_witness(expression, role_rows, *, allow_unused_declarations=Fa
           and signature["metadata"] == {} and signature["features"] == []
           and type(signature["signature_id"]) is str and 0 < len(signature["signature_id"]) <= 4096,
           "exact closed mixed signature required")
-    _mixed_identity(signature["family"], "family", "tdfol")
-    _mixed_identity(signature["profile"], "profile", "tdfol_default")
+    _mixed_identity(signature["family"], "family", family)
+    _mixed_identity(signature["profile"], "profile", profile)
     _need(type(signature["sorts"]) is list and len(signature["sorts"]) == 4,
           "complete original four-sort signature required")
     _mixed_sort(signature["sorts"][0], formula=True)
@@ -2156,11 +2159,13 @@ def _mixed_source_witness(expression, role_rows, *, allow_unused_declarations=Fa
             name = _name(binder["name"])
             sort = _mixed_sort(binder["sort"])
             _need(len(name) <= 64 and binder["schema_version"] == "syntax-binder/v1"
-                  and name not in environment and name not in binder_names and name not in domains,
-                  "globally distinct nonshadowing original mixed binder required")
+                  and name not in environment and (first_order or name not in binder_names)
+                  and name not in domains,
+                  "nonshadowing original binder required for the selected witness")
             binder_names.add(name)
             return "(." + ("universal" if kind == "forall" else "existential") + " " + node_id + " " + _counted_string(name) + " ." + sort + " " + formula(arguments[0], {**environment, name: sort}, depth + 1) + ")"
         if kind == "extension":
+            _need(not first_order, "first-order preservation cannot contain a modal extension")
             _need(arguments == [] and binders == [], "closed original mixed modal wrapper required")
             extension = value["extension"]
             _keys(extension, {"children", "family", "features", "interface", "metadata", "node_id",
@@ -2196,6 +2201,160 @@ def _mixed_source_witness(expression, role_rows, *, allow_unused_declarations=Fa
             "expression_id": _counted_string(expression["expression_id"]),
             "signature_id": _counted_string(signature["signature_id"]),
             "content_digest": _counted_string(expression["content_digest"])}
+
+
+
+POINTWISE_RELATION_PROFILE = "typed-same-frame-counted-relation-preservation/v1"
+POINTWISE_RELATION_PROJECT_ROOT = "LegalPointwiseCountedRelation"
+POINTWISE_RELATION_INPUT_SCHEMA = "legal-pointwise-counted-relation-preservation-inputs/v1"
+_POINTWISE_DECLARATION = "authored_pointwise_detail_bound"
+_POINTWISE_PROPOSITION = """(mixedWellFormed pointwiseSorts pointwisePredicates pointwiseRoles pointwiseAst = true) ∧
+  (∀ {Object EventFrame TimeFrame : Type}
+    (i : Interpretation (MixedEntity Object EventFrame TimeFrame) Unit)
+    (atoms : String → List (String × MixedEntity Object EventFrame TimeFrame) → Nat → Prop)
+    (traceTime : Nat),
+    mixedRoleDenote i atoms pointwiseRoles pointwiseAst emptyCountedEnvironment traceTime)"""
+_POINTWISE_PROOF = """by
+  constructor
+  · decide
+  · intro Object EventFrame TimeFrame i atoms traceTime actor event time premises x0 x1 x2 x3 detail
+    exact premises.1 x0 x1 x2 x3
+      ⟨⟨⟨premises.2 x0 detail.1.1.1, premises.2 x1 detail.1.1.2⟩,
+        premises.2 x2 detail.1.2⟩, premises.2 x3 detail.2⟩
+"""
+
+
+def prepare_counted_relation_binding_ast_preservation(
+        report, request_raw: bytes, *, expected_report_sha256, expected_request_sha256, toolchain):
+    """Prepare one exact authored pointwise implication for native checking.
+
+    The existing relation owner replays the complete source-unbound report.
+    The independent sorted witness retains the ordered predicate roles and
+    the two explicit premises. Preparation never executes Lean.
+    """
+    _pin(expected_report_sha256, "complete pointwise relation report")
+    _pin(expected_request_sha256, "complete pointwise relation request")
+    _need(type(request_raw) is bytes and 0 < len(request_raw) <= MAX_RECORD_BYTES // 8
+          and _sha(request_raw) == expected_request_sha256,
+          "independent bounded pointwise request pin differs")
+    _need(_sha(_wire(report, MAX_RECORD_BYTES)) == expected_report_sha256,
+          "independent complete pointwise report pin differs")
+    _need(type(toolchain) is str and len(toolchain) <= 128 and _TOOLCHAIN.fullmatch(toolchain) is not None,
+          "exact version-pinned Lean toolchain required")
+
+    from . import legal_counted_relation_binding_v1 as relation
+
+    checked = relation.validate_counted_relation_binding_v1(
+        report, request_raw, expected_report_sha256=expected_report_sha256,
+        expected_request_sha256=expected_request_sha256,
+    )
+    owners = _owners()
+    _, emitter, contracts = owners
+    producers = dict(_pins(owners))
+    relation_producers = relation._relation_binding_pins()
+    _need(relation_producers == checked["producer_pins"],
+          "current pointwise relation producer pins differ")
+    witness = _mixed_source_witness(
+        checked["typed_expression"], checked["argument_roles"], first_order=True,
+    )
+    _need(witness["count"] == checked["counts"]["nodes"]
+          and witness["extension_count"] == 0 and checked["source_binding"] is None,
+          "exact source-unbound first-order pointwise expression required")
+
+    root = POINTWISE_RELATION_PROJECT_ROOT
+    instance = root + ".Instance" + _sha(_wire({
+        "profile": POINTWISE_RELATION_PROFILE, "report_sha256": expected_report_sha256,
+        "request_sha256": expected_request_sha256,
+        "semantics_sha256": _sha(MIXED_SEMANTICS.encode("utf-8")),
+    }, MAX_RECORD_BYTES))
+    modules = [root + ".Prelude", root + ".Semantics", instance, root]
+    imports = {modules[0]: [], modules[1]: [modules[0]], instance: [modules[1]], root: [instance]}
+    body = (
+        "def pointwiseSorts : List CountedSort := " + witness["sorts"] + "\n"
+        + "def pointwisePredicates : List MixedPredicate := " + witness["predicates"] + "\n"
+        + "def pointwiseRoles : List MixedRoleRow := " + witness["roles"] + "\n"
+        + "def pointwiseAst : MixedFormula := " + witness["source"] + "\n"
+        + "theorem " + _POINTWISE_DECLARATION + " : " + _POINTWISE_PROPOSITION
+        + " := " + _POINTWISE_PROOF
+        + "#print axioms " + _POINTWISE_DECLARATION + "\n"
+    )
+    inputs = {
+        "schema": POINTWISE_RELATION_INPUT_SCHEMA, "profile": POINTWISE_RELATION_PROFILE,
+        "relation_report": checked, "relation_report_sha256": expected_report_sha256,
+        "original_request_raw_utf8": request_raw.decode("utf-8"),
+        "original_request_sha256": expected_request_sha256,
+        "typed_expression_sha256": checked["typed_expression_sha256"],
+    }
+    files = {
+        "lakefile.toml": 'name = "legal_native_ast_preservation"\nversion = "0.1.0"\n\n[[lean_lib]]\n'
+                         'name = "legal"\nroots = ["LegalPointwiseCountedRelation"]\n',
+        "lean-toolchain": toolchain + "\n",
+        "preservation-inputs.json": _wire(inputs, 4 * MAX_RECORD_BYTES).decode() + "\n",
+        modules[0].replace(".", "/") + ".lean": _file(root, [], emitter.PRELUDE),
+        modules[1].replace(".", "/") + ".lean": _file(root, imports[modules[1]], MIXED_SEMANTICS),
+        instance.replace(".", "/") + ".lean": _file(instance, imports[instance], body),
+        root + ".lean": "import " + instance + "\n",
+    }
+    _need(len(files) == MAX_FILES and len(set(modules)) == MAX_MODULES
+          and sum(len(text.encode("utf-8")) for text in files.values()) <= MAX_PROJECT_BYTES,
+          "complete pointwise preservation project exceeds bounds")
+    manifest = contracts.seal_record({
+        "schema": SCHEMA, "profile": POINTWISE_RELATION_PROFILE, "toolchain": toolchain,
+        "target": "legal", "family": "first_order", "typed_profile": "many_sorted",
+        "relation_report_sha256": expected_report_sha256,
+        "original_request_sha256": expected_request_sha256,
+        "typed_expression_sha256": checked["typed_expression_sha256"],
+        "typed_expression_content_digest": checked["typed_expression_content_digest"],
+        "typed_ast_node_count": witness["count"],
+        "expected_modules": modules, "module_imports": imports,
+        "file_sha256": {name: _sha(text.encode("utf-8")) for name, text in sorted(files.items())},
+        "theorems": [instance + "." + _POINTWISE_DECLARATION],
+        "theorem_assumptions": [
+            "The Member bound and Detail-to-Member inclusion are premises of a local implication.",
+            "Object, EventFrame and TimeFrame are arbitrary carriers, including empty carriers.",
+            "Predicate roles and argument order are exact; object equality is Lean equality.",
+        ],
+        "support_profile": {"source_owner": "legal_counted_relation_binding_v1",
+                            "maximum": 3, "typed_ast_node_count": witness["count"],
+                            "argument_roles": checked["argument_roles"],
+                            "scope": "one_actor_one_event_one_time_conditional",
+                            "modal_transport": False},
+        "source_custody": {"scope": "authored relation binding request and report",
+                           "source_bound": False, "original_source_bundle_replayed": False},
+        "trust_boundary": [
+            "The complete original conditional and roles are replayed before project generation.",
+            "The theorem checks sorted closedness and the denotation of this exact conditional.",
+            "No statutory interpretation, actual coverage premise, or modal transport is asserted.",
+        ],
+        "producer_pins": producers, "relation_producer_pins": relation_producers,
+        "preparation_only": True, "authority": dict(AUTHORITY),
+        "training_mask": 0, "evaluation_gold_mask": 0, **FALSE_FLAGS,
+    })
+    preparation = NativeAstPreservationPreparation(
+        _wire(manifest, MAX_RECORD_BYTES).decode(), tuple(sorted(files.items())),
+    )
+    preparation_sha256(preparation)
+    _need(relation.counted_relation_binding_report_sha256(report) == expected_report_sha256
+          and relation.counted_relation_binding_report_sha256(checked) == expected_report_sha256
+          and relation._relation_binding_pins() == relation_producers
+          and _pins(owners) == producers,
+          "pointwise inputs or producer pins changed during preparation")
+    return preparation
+
+
+def validate_counted_relation_binding_ast_preservation(
+        preparation, report, request_raw: bytes, *, expected_preparation_sha256,
+        expected_report_sha256, expected_request_sha256, toolchain):
+    """Require the complete project pin and independently regenerate the conditional."""
+    _pin(expected_preparation_sha256, "complete pointwise preservation preparation")
+    _need(preparation_sha256(preparation) == expected_preparation_sha256,
+          "independent complete pointwise preservation pin differs")
+    expected = prepare_counted_relation_binding_ast_preservation(
+        report, request_raw, expected_report_sha256=expected_report_sha256,
+        expected_request_sha256=expected_request_sha256, toolchain=toolchain,
+    )
+    _need(preparation == expected, "pointwise preservation differs from complete original regeneration")
+    return expected
 
 
 def _mixed_pins(owners, relational, checked):

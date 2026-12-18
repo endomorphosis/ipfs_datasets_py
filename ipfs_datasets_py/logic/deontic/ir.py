@@ -8,6 +8,8 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence
 
 from ipfs_datasets_py.logic.legal_ir.canonical_source_guards import (
     APPROVAL_NECESSITY_UNRESOLVED,
+    DAY_COUNT_MODIFIER_UNREPRESENTED,
+    day_count_modifier_spans,
     SUBJECT_EXCEPTION_UNREPRESENTED,
     subject_exception_spans,
     _opaque_quoted_view,
@@ -3433,6 +3435,16 @@ class LegalNormIR:
         )
 
     @property
+    def has_unresolved_day_count_modifier(self) -> bool:
+        return (
+            DAY_COUNT_MODIFIER_UNREPRESENTED in self.quality.parser_warnings
+            or (
+                self.canonical_modality in {"O", "P", "F"}
+                and bool(day_count_modifier_spans(self.source_text))
+            )
+        )
+
+    @property
     def has_unresolved_subject_exception(self) -> bool:
         return (
             SUBJECT_EXCEPTION_UNREPRESENTED in self.quality.parser_warnings
@@ -3464,6 +3476,7 @@ class LegalNormIR:
             and not self.has_unresolved_approval_necessity
             and not self.has_unresolved_purpose
             and not self.has_unresolved_subject_exception
+            and not self.has_unresolved_day_count_modifier
         )
 
     @property
@@ -3477,6 +3490,8 @@ class LegalNormIR:
             result.append(PURPOSE_ADJUNCT_UNREPRESENTED)
         if self.has_unresolved_subject_exception and SUBJECT_EXCEPTION_UNREPRESENTED not in result:
             result.append(SUBJECT_EXCEPTION_UNREPRESENTED)
+        if self.has_unresolved_day_count_modifier and DAY_COUNT_MODIFIER_UNREPRESENTED not in result:
+            result.append(DAY_COUNT_MODIFIER_UNREPRESENTED)
         return result
 
     @property
@@ -3488,6 +3503,7 @@ class LegalNormIR:
             or self.has_unresolved_approval_necessity
             or self.has_unresolved_purpose
             or self.has_unresolved_subject_exception
+            or self.has_unresolved_day_count_modifier
             or parser_warnings_require_decoder_validation(self.quality.parser_warnings)
         )
 

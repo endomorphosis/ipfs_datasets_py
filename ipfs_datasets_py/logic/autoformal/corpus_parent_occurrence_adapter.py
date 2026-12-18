@@ -114,6 +114,8 @@ def _limits(value):
 
 
 _JSON_ASCII_ESCAPE = re.compile(r'["\\\x00-\x1f]')
+_JSON_SHORT_ASCII_ESCAPES = '"\\\b\f\n\r\t'
+_JSON_LONG_ASCII_ESCAPE = re.compile(r"[\x00-\x07\x0b\x0e-\x1f]")
 
 
 def _bounded_json_size(value, maximum):
@@ -121,6 +123,7 @@ def _bounded_json_size(value, maximum):
     remaining = MAX_JSON_NODES
     remaining_bytes = maximum
     key_sizes = {}
+    value_sizes = {}
 
     def consume(size):
         nonlocal remaining_bytes
@@ -139,8 +142,15 @@ def _bounded_json_size(value, maximum):
             consume(minimum)
             first_escape = _JSON_ASCII_ESCAPE.search(item)
             if first_escape is not None:
-                for match in _JSON_ASCII_ESCAPE.finditer(item, first_escape.start()):
-                    consume(1 if match.group() in '\"\\\b\f\n\r\t' else 5)
+                if length < 128:
+                    for match in _JSON_ASCII_ESCAPE.finditer(item, first_escape.start()):
+                        consume(1 if match.group() in _JSON_SHORT_ASCII_ESCAPES else 5)
+                else:
+                    # Count common escapes in C without copying the string or expanding JSON.
+                    start = first_escape.start()
+                    consume(sum(item.count(char, start) for char in _JSON_SHORT_ASCII_ESCAPES))
+                    for _ in _JSON_LONG_ASCII_ESCAPE.finditer(item, start):
+                        consume(5)
             return
         consume(2)  # quotation delimiters
         utf8_size = 0
@@ -187,7 +197,20 @@ def _bounded_json_size(value, maximum):
             for child in item:
                 visit(child, depth + 1)
         elif type(item) is str:
-            string(item)
+            if len(item) > 256:
+                string(item)
+                return
+            size = value_sizes.get(item)
+            if size is None:
+                before = remaining_bytes
+                string(item)
+                # As with keys, only immutable strings validated in this traversal are retained.
+                if len(value_sizes) < 512:
+                    value_sizes[item] = before - remaining_bytes
+            elif len(item) + 2 > remaining_bytes:
+                _fail("complete JSON string/key byte bound exceeded before encoding")
+            else:
+                consume(size)
         elif type(item) is int:
             if not -(1 << 63) < item < (1 << 63):
                 _fail("bounded ordinary JSON integer required")

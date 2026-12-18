@@ -7,8 +7,8 @@ import pytest
 from ipfs_datasets_py.logic.autoformal import uscode_proof_feedback as pr
 
 
-def row():
-    r, _ = pr.pairs.weak_pair("The Office shall file the report.")
+def row(text="The Office shall file the report."):
+    r, _ = pr.pairs.weak_pair(text)
     return dict(r, id="usc01.xml:1:0", range=[0, len(r["text"])], member="usc01.xml", block=1,
                 split="train", link=dict(parent="parent", result="unique_literal",
                 sha256=r["sha256"], split="train"), block_sha256=r["sha256"],
@@ -295,14 +295,142 @@ def test_development_selection_keeps_each_parent_validation_floor(regression):
     assert pr._select(arms) == "parent"
 
 
-@pytest.mark.parametrize(("version", "selected", "accepted"), [
-    (1, "checked", True),
-    (1, "parent", False),
-    (2, "parent", True),
-    (2, "checked", False),
+def _validation_rows():
+    rows = [row("The Agency may release the register."), row("The Clerk shall verify the statement.")]
+    return [dict(record, id=f"usc01.xml:{block}:0", block=block, split="validation",
+                 link=dict(record["link"], parent="fictional-validation-parent", split="validation"))
+            for block, record in enumerate(rows, start=2)]
+
+
+def _validation_observation(row, successes):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.autoencoder_paired_copy import tokenize
+
+    observation = {
+        "id": row["id"], "source_sha256": row["sha256"],
+        "encode_exact": "both_exact" in successes, "decode_exact": "both_exact" in successes,
+        "source_bound": "force_and_full_arguments_bound" in successes,
+    }
+    for field, target in (("through_prose", "term"), ("through_lean", "normalized")):
+        if field + "_exact" in successes:
+            observation[field] = {"status": "generated", "tokens": tokenize(row[target])}
+    return observation
+
+
+@pytest.mark.parametrize("metric", pr._VALIDATION_RETENTION_COUNTS)
+def test_case_retention_refuses_success_swaps_at_equal_aggregate_counts(metric):
+    validation = _validation_rows()
+    names = ("parent", "matched", "checked", "blend")
+    arms = {name: _checkpoint_metrics(train_exact=int(name == "checked")) for name in names}
+    for arm in arms.values():
+        arm["validation"]["counts"] = dict.fromkeys(pr._VALIDATION_RETENTION_COUNTS, 0) | {metric: 1}
+    observations = {name: [
+        _validation_observation(row, {metric} if index == int(name == "checked") else set())
+        for index, row in enumerate(validation)
+    ] for name in names}
+
+    assert pr._select(arms) == "checked"
+    assert pr._select(arms, schema="legal-uslm-checked-translation-update/v3",
+                      validation_rows=validation, validation_observations=observations) == "parent"
+
+
+@pytest.mark.parametrize("damage", ["order", "omission", "duplicate", "source", "count"])
+def test_case_retention_requires_exact_validation_roster(damage):
+    validation = _validation_rows()
+    names = ("parent", "matched", "checked", "blend")
+    arms = {name: _checkpoint_metrics() for name in names}
+    observations = {name: [_validation_observation(row, set(pr._VALIDATION_RETENTION_COUNTS))
+                           for row in validation] for name in names}
+    for arm in arms.values():
+        arm["validation"]["counts"] = dict.fromkeys(pr._VALIDATION_RETENTION_COUNTS, 2)
+    offered = observations["checked"]
+    if damage == "order":
+        offered.reverse()
+    elif damage == "omission":
+        offered.pop()
+    elif damage == "duplicate":
+        offered[1] = offered[0]
+    elif damage == "source":
+        offered[1]["source_sha256"] = "0" * 64
+    else:
+        arms["checked"]["validation"]["counts"]["both_exact"] -= 1
+    with pytest.raises(ValueError, match="validation (retention roster|retention counts)"):
+        pr._select(arms, schema="legal-uslm-checked-translation-update/v3",
+                   validation_rows=validation, validation_observations=observations)
+
+
+@pytest.mark.parametrize("preserved", [False, True])
+def test_new_matched_report_selects_with_case_retention(tmp_path, monkeypatch, preserved):
+    import sys
+    from types import SimpleNamespace
+
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_paired_copy_feedback as fb
+
+    train, validation = [row()], _validation_rows()
+    precursor = train[0]
+    comparisons = [(precursor, dict.fromkeys(pr.STRATEGIES, 0.8),
+                    [pr._flip(precursor["term"], kind) for kind in ("duplicate", "modal")])]
+    splits = []
+    trained = []
+
+    def read(_directory, *, split, **_options):
+        splits.append(split)
+        return {"train": train, "validation": validation}[split]
+
+    def train_stub(inputs, choices, *, out, reward_weight, **_options):
+        assert inputs == pr.pairs.training_pairs(train) and choices == pr._fit_choices(train, comparisons)
+        trained.append(reward_weight)
+        return {"name": out.name}
+
+    def load(descriptor, **_options):
+        name = descriptor["name"]
+        return {"name": name, "training": {"final_state_sha256": name + "-weights"}}
+
+    def metrics(model, rows, *, ablation):
+        name = model["name"]
+        split = "train" if rows is train else "validation"
+        result = _checkpoint_metrics(train_exact=int(name == "checked"))[split]
+        positive = int(name == "checked" and not preserved)
+        if split == "validation":
+            result["counts"] = dict.fromkeys(pr._VALIDATION_RETENTION_COUNTS, int(ablation is None))
+        result["rows"] = [
+            _validation_observation(record, set(pr._VALIDATION_RETENTION_COUNTS)
+                                    if ablation is None and index == positive else set())
+            for index, record in enumerate(rows)
+        ]
+        return result
+
+    parent = {"checkpoint": {"name": "parent"}, "weights": "parent-weights", "variant": "source"}
+    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(get_num_threads=lambda: 1))
+    monkeypatch.setattr(pr, "replay", lambda *_args, **_options: (comparisons, "fixture-runtime"))
+    monkeypatch.setattr(pr.pairs, "read_pairs", read)
+    monkeypatch.setattr(pr.pairs, "reopen_model", lambda *_args, **_options: (parent, None))
+    monkeypatch.setattr(pr.pairs, "_arm_metrics", metrics)
+    monkeypatch.setattr(fb.aligned, "load_paired_copy_continuation", load)
+    monkeypatch.setattr(fb, "load_update", load)
+    monkeypatch.setattr(fb, "train_updates", train_stub)
+    monkeypatch.setattr(fb, "matched_blend", lambda *_args, **_options: {"name": "blend"})
+    output = tmp_path / "matched"
+    report = pr.train_matched(None, out=output, epochs=1, partitions=object(), manifest_sha256="a" * 64,
+                              report_path=tmp_path / "parent.json", report_sha256="b" * 64,
+                              evidence_sha256="c" * 64)
+    assert report["schema"] == "legal-uslm-checked-translation-update/v3"
+    assert report["selected"] == ("checked" if preserved else "parent")
+    stored = pr._pinned(output / "checked-validation.json", report["arms"]["checked"]["validation"]["sha256"])
+    assert [item["id"] for item in stored["rows"]] == [record["id"] for record in validation]
+    assert splits == ["train", "validation"] and trained == [0.0, 0.5]
+
+
+@pytest.mark.parametrize(("version", "selected", "accepted", "preserved"), [
+    (1, "checked", True, False),
+    (1, "parent", False, False),
+    (2, "parent", True, False),
+    (2, "checked", False, False),
+    (3, "parent", True, False),
+    (3, "checked", False, False),
+    (3, "checked", True, True),
 ])
 def test_frozen_report_replays_the_pinned_development_selection_rule(
-    tmp_path, monkeypatch, version, selected, accepted,
+    tmp_path, monkeypatch, version, selected, accepted, preserved,
 ):
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_paired_copy_feedback as fb
 
@@ -314,7 +442,7 @@ def test_frozen_report_replays_the_pinned_development_selection_rule(
         "partitions": object(),
     }
     train = [row()]
-    validation = [{"id": "distinct-development-input", "split": "validation"}]
+    validation = _validation_rows()
     precursor = train[0]
     comparisons = [(precursor, dict.fromkeys(pr.STRATEGIES, 0.8),
                     [pr._flip(precursor["term"], kind) for kind in ("duplicate", "modal")])]
@@ -332,14 +460,21 @@ def test_frozen_report_replays_the_pinned_development_selection_rule(
     for name in ("parent", "matched", "checked", "blend"):
         arms[name] = arm = _checkpoint_metrics(train_exact=int(name == "checked"))
         counts = arm["validation"]["counts"]
-        counts.update(dict.fromkeys(counts, int(name != "checked")))
+        counts.update(dict.fromkeys(counts, int(name != "checked" or version == 3)))
         arm.update(descriptor={"name": name, "sha256": name}, weights=name + "-weights",
                    feedback={"updates": 4, "schedule_sha256": "same-schedule"})
         states[name] = {"final_state_sha256": arm["weights"]}
         for split, rows in (("train", train), ("validation", validation)):
             arm[split].update(checkpoint_weights_sha256=arm["weights"],
                               teacher_forced=arm[split].get("teacher_forced", {}))
-            data = metrics[name, split] = {**arm[split], "rows": [{"id": rows[0]["id"]}]}
+            observations = [{"id": rows[0]["id"]}]
+            if split == "validation" and version == 3:
+                positive = int(name == "checked" and not preserved)
+                observations = [
+                    _validation_observation(row, set(counts) if index == positive else set())
+                    for index, row in enumerate(validation)
+                ]
+            data = metrics[name, split] = {**arm[split], "rows": observations}
             path = tmp_path / f"{name}-{split}.json"
             path.write_bytes(pr.wire(data))
             arm[split]["sha256"] = pr.file_sha(path)
@@ -380,7 +515,7 @@ def test_frozen_report_replays_the_pinned_development_selection_rule(
     else:
         with pytest.raises(ValueError, match="replaced selection or parent"):
             pr._select_frozen(None, fitted=tmp_path, fitted_sha256=pin, **options)
-        assert not loads
+        assert loads == (["blend", "checked", "matched", "parent"] if version == 3 else [])
     assert splits == ["train", "validation"]
 
 
