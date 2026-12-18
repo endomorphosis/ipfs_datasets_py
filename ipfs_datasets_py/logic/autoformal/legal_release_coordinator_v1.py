@@ -407,7 +407,7 @@ def _require_hf_reviewed_graph_v4(release, descriptors, reviewed_graph, *, revie
     _need(not any(remaining.values()), error)
 
 
-def _require_published_hf_corpus_row(body, *, error):
+def _require_published_hf_corpus_row(body, *, error, expected_source_checksum=None):
     """Check the selected row's published CorpusRecord and citation fields."""
     from dataclasses import replace
     from ...processors.legal_data import uscode_identity as identity_owner
@@ -434,9 +434,13 @@ def _require_published_hf_corpus_row(body, *, error):
           and title == identity.title and section == identity.section
           and declared_identity.legal_id == identity.legal_id,
           error + " legal identity")
+    if expected_source_checksum is not None:
+        _need(record.source_checksum == expected_source_checksum,
+              error + ": published row source checksum differs from the reviewed raw source")
 
 
-def _require_hf_reviewed_corpus_v4(package_row, reviewed_sources, *, reviewed_version, provenance_kind):
+def _require_hf_reviewed_corpus_v4(package_row, reviewed_sources, *, reviewed_version, provenance_kind,
+        reviewed_source_checksums=None):
     """Return identities of the default-viewer rows matched to captured law text."""
     import pyarrow as pa
     import pyarrow.parquet as pq
@@ -508,7 +512,8 @@ def _require_hf_reviewed_corpus_v4(package_row, reviewed_sources, *, reviewed_ve
                     if reviewed_version == 4 and (
                         provenance_kind == "statutory" or "schema_version" in body
                     ):
-                        _require_published_hf_corpus_row(body, error=error)
+                        expected_checksum = None if reviewed_source_checksums is None else reviewed_source_checksums[key]
+                        _require_published_hf_corpus_row(body, error=error, expected_source_checksum=expected_checksum)
                     remaining.remove(key)
                     selected_rows[key] = {
                         "entry_cid": entry_cid,
@@ -1919,6 +1924,7 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
             unit_lookup, unit_bindings = {}, []
             unit_corpus_keys = []
             reviewed_corpus_sources = {}
+            reviewed_source_checksums = {} if reviewed_version == 4 and dual_view else None
             prepared_view, previous_row = [], None
             for unit, selected in zip(declaration["units"], unit_maps, strict=True):
                 unit_fields = {"unit_id", "source_version_cid", "source_occurrence_cid", "document_revision",
@@ -1981,6 +1987,10 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
                 literal = document["text"]
                 _need(reviewed_corpus_sources.setdefault(key, literal) == literal,
                       "conflicting captured law text for one reviewed source")
+                if reviewed_source_checksums is not None:
+                    raw_sha256 = version["raw_artifact"]["sha256"]
+                    _need(reviewed_source_checksums.setdefault(key, raw_sha256) == raw_sha256,
+                          "conflicting raw checksums for one reviewed source")
                 unit_bindings.append({**selected, "legal_id": document["legal_id"],
                     "source_witness": witness, "start_char": occurrence["start_char"],
                     "end_char": occurrence["end_char"], "start_utf8": occurrence["start_utf8"],
@@ -1989,7 +1999,8 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
             _need(document_use == set(range(len(captured["documents"]))),
                   "selected physical law row omitted from complete reviewed unit population")
             corpus_rows = _require_hf_reviewed_corpus_v4(materials[component["hf_package"]], reviewed_corpus_sources,
-                reviewed_version=reviewed_version, provenance_kind=declaration["provenance_kind"])
+                reviewed_version=reviewed_version, provenance_kind=declaration["provenance_kind"],
+                reviewed_source_checksums=reviewed_source_checksums)
             selected_spans, span_bindings = set(), []
             span_maps = crosswalk["span_rows"]
             physical_rows = join["physical_rows"]
