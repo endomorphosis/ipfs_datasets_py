@@ -1,5 +1,15 @@
 # Architecture and owner map
 
+## Shared proof and training snapshots
+
+[USLM recovery](guides/uscode_source_coordinates.md#restoring-the-us-code-proof-and-model-snapshots)
+uses `uscode_uslm` for authenticated files and `uscode_roundtrip` for the
+existing local tensor loaders. Every snapshot has a manifest pin outside
+the download. Each table points to the recorded input that supplied its
+digest. The current proof checker and cohort owner still decide whether
+the recovered state is usable. A downloaded view cannot change a split,
+grant execution or make an unreviewed interpretation authoritative.
+
 ## Alternative readings and proofs without review
 
 For term applications, use `corpus_index._exact_definition_links` for

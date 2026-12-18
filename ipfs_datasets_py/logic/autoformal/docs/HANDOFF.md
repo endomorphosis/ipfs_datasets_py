@@ -2,6 +2,12 @@
 
 ## USLM 119-102
 
+[Restore the proof and model snapshots](guides/uscode_source_coordinates.md#restoring-the-us-code-proof-and-model-snapshots)
+to start a separate worktree. Four pinned releases contain all 355 numerical
+checkpoints, the historical policies, v8 proof feedback and the input tables.
+The tested joins preserve unresolved semantics. Never replace a training
+candidate by an evaluation winner or load proof modules by directory search.
+
 [Term applications](guides/uscode_source_coordinates.md#comparing-definitions-at-actual-uses)
 reopened 469,575 indexed mentions. 392,477 support conditional queries
 and 77,098 remain open. 17,477 have multiple checked candidates.

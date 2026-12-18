@@ -687,3 +687,178 @@ def test_predication_guards_and_inactive():
     assert u.predication("All items must comply.",**kw) is None
     with pytest.raises(ValueError):
         u.predication("All items are free.\nBad.",**kw)
+
+
+def _pin(raw):
+    return dict(sha256=u.sha(raw), bytes=len(raw))
+
+
+def _recovery_bundle(root, *, kind, items, index, alias=None, extra=None, manifest_extra=None):
+    import io
+    import tarfile
+
+    root.mkdir()
+    prefix = "checkpoints" if kind == "model" else "cache"
+    (root / prefix).mkdir()
+    shard = prefix + "/fixture.tar.gz"
+    with tarfile.open(root / shard, "w:gz", format=tarfile.USTAR_FORMAT) as tar:
+        for name, data in sorted(items.items()):
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+        if alias is not None:
+            info = tarfile.TarInfo(alias)
+            info.type = tarfile.SYMTYPE
+            info.linkname = "../../out"
+            tar.addfile(info)
+    repo, schema, flags = u._RECOVERY[kind]
+    shards = {shard: _pin((root / shard).read_bytes())}
+    records = {}
+    for name, raw in items.items():
+        meta = dict(_pin(raw), shard=shard)
+        if kind == "model":
+            records[meta["sha256"]] = dict(meta, path=name, **index["metadata"][name])
+        else:
+            records[name] = meta
+    record = dict({k: False for k in flags}, schema=schema, shards=shards, source_archive_sha256="a"*64)
+    record["checkpoints" if kind == "model" else "files"] = records
+    record.update({k: v for k, v in index.items() if k != "metadata"})
+    if extra:
+        extra(record)
+    (root / "index.json").write_bytes(u.wire(record))
+    (root / "README.md").write_bytes(b"fixture\n")
+    pins = {k: _pin((root / k).read_bytes()) for k in ("index.json", "README.md")}
+    raw = u.wire(dict(schema="uslm-119-102-recovery-manifest/v1", archive_sha256="a"*64, kind=kind,
+                      current_proof_authority=False, edition_verified=False, training_authority=False,
+                      full_semantics_verified=False, source_milestone="f"*40, repository=repo,
+                      files={**pins, **shards}, **(manifest_extra or {})))
+    (root / "manifest.json").write_bytes(raw)
+    return u.sha(raw)
+
+
+def _one_build(root, *, log="'One.id' does not depend on any axioms\n", inputs=None, **options):
+    items = {"first/One.olean": b"test-only", "first/receipt.json": u.wire({"schema": "first"}),
+             "first/theorems.json": u.wire({"One.id": "One.lean"}),
+             "first/process.json": u.wire(dict(stdout=log, stderr="", workspace_cleaned=True, error=None,
+                                               returncode=0, output_truncated=False))}
+    build = dict(axiom_reports=1, objects={"first/One.olean": u.sha(items["first/One.olean"])})
+    build.update({k+"_sha256": u.sha(items["first/"+k+".json"]) for k in ("receipt", "process", "theorems")})
+    return _recovery_bundle(root, kind="proof", items=items,
+        index=dict(builds={"first": build}, closure={"compiled/One.olean": "first/One.olean"},
+                   inputs=inputs or {}), **options)
+
+
+def test_snapshot_recovery_recounts_and_preserves_previous_attempt(tmp_path):
+    base, out = tmp_path/"download", tmp_path/"restore"
+    pin = _one_build(base)
+    with pytest.raises(ValueError, match="SHA256"):
+        u.restore_snapshot(base, manifest_sha256="0"*64, out=out)
+    with pytest.raises(ValueError):
+        u.restore_snapshot(base, manifest_sha256=pin, out=base/"unsafe")
+    receipt = u.restore_snapshot(base, manifest_sha256=pin, out=out)
+    assert receipt["checks"] == dict(builds=1, axiom_observations=1, corpus_objects=1,
+                                     separate_objects=0, unbundled_inputs=[])
+    assert not receipt["training_authority"] and not receipt["formalized"] and not receipt["current_proof_authority"]
+    assert (out/"first/One.olean").read_bytes() == b"test-only"
+    with pytest.raises(ValueError, match="new destination"):
+        u.restore_snapshot(base, manifest_sha256=pin, out=out)
+    assert (out/"restored.json").read_bytes() == u.wire(receipt)
+    stage = tmp_path/"linked"
+    stage.symlink_to(base)
+    with pytest.raises(ValueError, match="symlink"):
+        u.restore_snapshot(stage, manifest_sha256=pin, out=tmp_path/"other")
+
+
+@pytest.mark.parametrize("mutation", ["tamper", "redirect", "surplus", "duplicate", "extra-log", "authority",
+                                      "path", "orphan", "oversize", "wrong-digest", "empty-closure"])
+def test_snapshot_refuses_corrupt_or_unauthorized_history(tmp_path, mutation):
+    base, out = tmp_path/"download", tmp_path/"restored"
+
+    def change(index):
+        rows = index["files"]
+        if mutation == "path":
+            rows["../out"] = rows.pop("first/One.olean")
+        if mutation == "orphan":
+            del rows["first/receipt.json"]
+        if mutation == "authority":
+            index["proof_qualification"] = True
+        if mutation == "oversize":
+            rows["first/One.olean"]["bytes"] = 1 << 33
+        if mutation == "wrong-digest":
+            rows["first/One.olean"]["sha256"] = "1"*64
+        if mutation == "empty-closure":
+            index["closure"].clear()
+
+    alias = {"surplus": "../out", "duplicate": "first/One.olean"}.get(mutation)
+    log = "'One.id' does not depend on any axioms\n"
+    pin = _one_build(base, extra=change, alias=alias, log=log*2 if mutation == "extra-log" else log)
+    shard = base/"cache/fixture.tar.gz"
+    if mutation == "tamper":
+        shard.write_bytes(b"!" + shard.read_bytes()[1:])
+    if mutation == "redirect":
+        data = tmp_path/"outside"
+        shard.rename(data)
+        shard.symlink_to(data)
+    with pytest.raises(ValueError):
+        u.restore_snapshot(base, manifest_sha256=pin, out=out)
+    assert not out.exists() and not list(tmp_path.glob(".uslm-restore-*")) and not (tmp_path/"out").exists()
+
+
+def test_projection_input_join_rechecks_both_pins_and_reassembles_once(tmp_path):
+    text = b"abcdef"
+    first = u.wire(dict(schema="first", files={"data.jsonl": u.sha(text)}))
+    entries = dict(first=dict(path="first/manifest.json", schema="first", sha256=u.sha(first)),
+                   second=dict(path="first/receipt.json", schema="first", sha256=u.sha(u.wire({"schema": "first"}))))
+    parent = _one_build(tmp_path/"download", inputs=entries)
+    u.restore_snapshot(tmp_path/"download", out=tmp_path/"proof", manifest_sha256=parent)
+
+    def inputs(role, reverse=False):
+        members, components = {}, {}
+        if role == "coordinates":
+            members["first/manifest.json"] = first
+            components["first/manifest.json"] = dict(_pin(first), parent="first", members=list(members))
+        else:
+            prefix = "pieces/"+u.sha(text)+"/"
+            members = {prefix+"000": text[:3], prefix+"001": text[3:]}
+            components["first/data.jsonl"] = dict(_pin(text), parent="first",
+                                                  members=sorted(members, reverse=reverse))
+        common = dict(proof_manifest_sha256=parent, component_set=role)
+        ix = dict(common, inputs=entries, components=components,
+                  proof_index_sha256=u.file_sha(tmp_path/"proof/index.json"))
+        source = tmp_path/(role+"-bad" if reverse else role+"-source")
+        pin = _recovery_bundle(source, kind="inputs", items=members, index=ix, manifest_extra=common)
+        u.restore_snapshot(source, manifest_sha256=pin, out=tmp_path/("bad" if reverse else role))
+        return pin
+
+    with pytest.raises(ValueError, match="chunk order"):
+        inputs("projections", True)
+    assert not (tmp_path/"bad").exists()
+    coords, proj = inputs("coordinates"), inputs("projections")
+    options = dict(proof_sha256=parent, coordinates=tmp_path/"coordinates", coordinates_sha256=coords,
+                   projections=tmp_path/"projections", projections_sha256=proj)
+    check = u.check_snapshot_inputs(tmp_path/"proof", **options)
+    assert check["inputs"] == check["components"] == 2 and not check["current_proof_authority"]
+    assert not (tmp_path/"projections/pieces").exists()
+    with pytest.raises(ValueError):
+        u.check_snapshot_inputs(tmp_path/"proof", **(options | {"coordinates_sha256": proj}))
+    target = tmp_path/"projections/first/data.jsonl"
+    assert target.read_bytes() == text
+    target.write_bytes(text[::-1])
+    with pytest.raises(ValueError, match="changed input"):
+        u.check_snapshot_inputs(tmp_path/"proof", **options)
+
+
+def test_policy_restores_as_data_without_model_authority(tmp_path):
+    from ipfs_datasets_py.logic.autoformal import uscode_roundtrip as pairs
+
+    data = u.wire(dict(schema="policy", updates=1, evidence="b"*64, holdout_read=False,
+                       formalized=False, admitted=False))
+    source = tmp_path/"download"
+    path = "one/policy.json"
+    pin = _recovery_bundle(source, kind="model", items={path: data}, index=dict(selection={}, metadata={
+        path: dict(kind="policy", family="ground", schema="policy", evidence_sha256="b"*64, updates=1)}))
+    out = tmp_path/"out"
+    receipt = u.restore_snapshot(source, out=out, manifest_sha256=pin)
+    assert receipt["checks"] == dict(kinds={"policy": 1}, historical_selections=0, tensors_loaded=False)
+    with pytest.raises(ValueError):
+        pairs.load_snapshot_checkpoint(out, manifest_sha256=pin, checkpoint_sha256=u.sha(data))

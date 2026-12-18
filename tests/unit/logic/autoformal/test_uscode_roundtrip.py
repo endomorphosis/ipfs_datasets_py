@@ -1273,3 +1273,52 @@ def test_class_replay_requires_all_validation_reports_in_lock_order(tmp_path):
     record.write_bytes(record.read_bytes()+b"\n")
     with pytest.raises(ValueError):
         load([first,second])
+
+
+@pytest.mark.parametrize("problem", ["circular", "missing", "foreign", "wrong-kind"])
+def test_snapshot_checkpoint_parent_must_be_same_family(problem):
+    base = dict(kind="paired_copy", family="class")
+    records = {"A": dict(base, parent_sha256="B"), "B": dict(base)}
+    assert list(p._snapshot_lineage(records, "A")) == list(records.values())
+    if problem == "missing":
+        records.pop("B")
+    elif problem == "circular":
+        records["B"]["parent_sha256"] = "A"
+    elif problem == "foreign":
+        records["B"]["family"] = "clause"
+    else:
+        records["B"]["kind"] = "policy"
+    with pytest.raises(ValueError):
+        list(p._snapshot_lineage(records, "A"))
+
+
+def test_snapshot_checkpoint_requires_recorded_parent_weights_and_selection(tmp_path):
+    from ipfs_datasets_py.logic.autoformal import uscode_uslm as u
+
+    records = {}
+
+    def add(name, training, **extra):
+        raw = u.wire(dict(training=training))
+        (tmp_path/name).write_bytes(raw)
+        digest = u.sha(raw)
+        records[digest] = dict(path=name, bytes=len(raw), sha256=digest, schema=training["schema"],
+            kind="paired_copy", family="class", state_sha256=training["final_state_sha256"],
+            pairs_sha256=training["training_pairs_sha256"], **extra)
+        return digest
+
+    base = dict(training_pairs_sha256="c"*64, final_state_sha256="d"*64, schema="base")
+    parent = add("one", base)
+    inherited = dict(artifact_sha256=parent, weights_sha256=base["final_state_sha256"], schema=base["schema"])
+    child = add("two", dict(base, final_state_sha256="e"*64, schema="continuation", parent=inherited),
+                parent_sha256=parent)
+    selection = dict(checkpoint=child, path="two", state="e"*64, arm=None)
+    index = dict(checkpoints=records, selection={"class": selection})
+    assert p._audit_snapshot_checkpoints(tmp_path, index)["historical_selections"] == 1
+    selection["checkpoint"] = parent
+    with pytest.raises(ValueError, match="selection"):
+        p._audit_snapshot_checkpoints(tmp_path, index)
+    selection["checkpoint"] = child
+    alternate = add("three", dict(base, final_state_sha256="f"*64))
+    records[child]["parent_sha256"] = alternate
+    with pytest.raises(ValueError, match="parent"):
+        p._audit_snapshot_checkpoints(tmp_path, index)

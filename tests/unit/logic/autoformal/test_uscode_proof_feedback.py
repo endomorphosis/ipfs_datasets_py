@@ -647,3 +647,91 @@ def test_class_inspection_keeps_each_failed_attempt_but_checks_repeated_terms_on
     assisted=dict(failed,encode=dict(failed["encode"],target_access=True))
     with pytest.raises(ValueError):
         p._class_guard_tables([row],{"greedy":[assisted]},frames)
+
+
+def test_snapshot_source_rebinds_original_occurrence(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_eval_splits
+
+    r = row()
+    r.update(node=4, section="s1", path=["s1"],
+             fingerprint=legal_ir_eval_splits.legal_ir_split_source_fingerprint(r["text"], metadata={})[0])
+    src = pr.pairs.source
+    ctx = SimpleNamespace(key="usc01.xml:1", member=r["member"], path=[dict(identifier="s1")],
+        row=dict(node=4, owner="s1", block=1, text=r["text"], sha256=r["sha256"],
+                 status_in_path=[], flags=[], links=[]))
+    part = dict(kind="lexical_sentence_boundary_candidate", disposition="unresolved_profile_assessment",
+                range=r["range"], unit=r["unit"], fingerprint=r["fingerprint"])
+    record = dict(parts=[part], boundary_errors=[], context=[], related=[])
+    names = ("inventory", "crosswalk", "routes")
+    entries = {k: dict(path=k+"/manifest.json", sha256=pr.sha(k.encode())) for k in names}
+    cohort = {k+"_sha256": entries[k]["sha256"] for k in names}
+    cohort["partitions"] = {"split": "known"}
+
+    def contexts(*roots, **pins):
+        assert roots == tuple(tmp_path/name for name in names)
+        assert all(pins[k+"_sha256"] == entries[k]["sha256"] for k in names)
+        yield ctx, r["link"], record
+
+    monkeypatch.setattr(src, "routed_contexts", contexts)
+    monkeypatch.setattr(src, "open_crosswalk", lambda *a, **kw: {"splits": cohort["partitions"]})
+    (tmp_path/"crosswalk").mkdir()
+    parent = tmp_path/"crosswalk"/"parents.jsonl"
+    parent.write_bytes(pr.wire(dict(entry_cid="parent", split="train")))
+
+    def check(*rows):
+        pr._snapshot_training_rows(tmp_path, source_entries=entries, cohort=cohort, rows=list(rows))
+
+    check(r)
+    for field in ("id", "member", "unit", "node", "block", "path", "sha256", "term", "text",
+                  "split", "range", "section", "fingerprint", "block_sha256", "has_neighbor"):
+        with pytest.raises(ValueError):
+            check({**r, field: "changed"})
+    with pytest.raises(ValueError, match="cohort"):
+        check(r, r)
+    record["related"] = [2]
+    with pytest.raises(ValueError, match="occurrence"):
+        check(r)
+    record["related"] = []
+    record["parts"].append(dict(kind="unresolved_fragment"))
+    with pytest.raises(ValueError, match="occurrence"):
+        check(dict(r, has_neighbor=True))
+    record["parts"].pop()
+    parent.write_bytes(pr.wire(dict(entry_cid="parent", split="holdout")))
+    with pytest.raises(ValueError, match="source split"):
+        check(r)
+    entries["routes"]["path"] = "../manifest.json"
+    with pytest.raises(ValueError, match="unsafe"):
+        check(r)
+
+
+def test_snapshot_feedback_binds_forecast_bytes_and_counters(tmp_path):
+    raw = pr.wire(dict(rows=[{"term": "term"}]))
+    (tmp_path/"predictions.json").write_bytes(raw)
+    summary = dict(predictions=pr.sha(raw), weights="b"*64, available=1)
+    forecast = dict(rows=[{"term": "term"}], checkpoint_weights_sha256="b"*64)
+    for data, pred in [(summary, dict(forecast, rows=[{"term": "edited"}])),
+                       (summary, dict(forecast, checkpoint_weights_sha256="a"*64)),
+                       (dict(summary, available=0), forecast)]:
+        with pytest.raises(ValueError, match="inference mismatch"):
+            pr._replay_slots(tmp_path, data, [row()], pred, "c"*64)
+
+
+def test_snapshot_policy_respects_source_bound_and_order():
+    votes = {"product": 0.99, "directions": 0.83}
+    observations = [(dict(id=str(i), split="train", sha256=pr.sha(str(i).encode())), votes, [])
+                    for i in range(67)]
+
+    def replay(rows):
+        return pr._policy_record(rows, "c"*64, "d"*64, "e"*64)
+
+    record = replay(observations)
+    assert record["observations"] == 67 and record["updates"] == 64
+    assert record["after"]["product"] > record["before"]["product"]
+    assert record["semantic_updates"] == 0 and record["holdout_read"] is False
+    assert pr.wire(record) == pr.wire(replay(observations))
+    assert pr.wire(record) != pr.wire(replay(list(reversed(observations))))
+    with pytest.raises(ValueError, match="repeated"):
+        replay([observations[0], observations[0]])
+    with pytest.raises(ValueError, match="foreign"):
+        replay([(dict(observations[0][0], split="holdout"), votes, [])])

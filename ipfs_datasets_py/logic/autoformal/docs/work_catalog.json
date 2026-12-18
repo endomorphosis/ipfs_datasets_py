@@ -507,7 +507,9 @@
         "distributed_definition",
         "list_relation",
         "modal_chain",
-        "predication"
+        "predication",
+        "restore_snapshot",
+        "check_snapshot_inputs"
       ],
       "owning_tests": [
         "tests/unit/logic/autoformal/test_uscode_uslm.py"
@@ -600,7 +602,8 @@
         "train_class_model",
         "evaluate_class_models",
         "inspect_class_prediction",
-        "audit_class_predictions"
+        "audit_class_predictions",
+        "load_snapshot_checkpoint"
       ],
       "owning_tests": [
         "tests/unit/logic/autoformal/test_uscode_roundtrip.py"
@@ -658,7 +661,8 @@
         "learn_chain_strategies",
         "train_class_updates",
         "prove_class_strategies",
-        "learn_class_strategies"
+        "learn_class_strategies",
+        "replay_snapshot_feedback"
       ],
       "owning_tests": [
         "tests/unit/logic/autoformal/test_uscode_proof_feedback.py"

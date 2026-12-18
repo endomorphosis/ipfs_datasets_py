@@ -1,5 +1,113 @@
 # Exact supplied-text coordinates for U.S. Code spans
 
+## Restoring the U.S. Code proof and model snapshots
+
+The [release record](../../../../../docs/autoformalization/evidence/legal-ir-uslm-119-102.json)
+contains the four manifest pins under `recovery_v1.releases`. The [model
+release](https://huggingface.co/Publicus/legal-ir-autoencoder/tree/7c03b8bedccff1f848d6815d7b145413d5f56943/releases/20261218-uslm-119-102-a68a8703)
+has 353 paired models, two span checkpoints and nine policy records. The
+[proof release](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/5de621b61880c18425ccc3ebe0f0dcb264f95cd6/releases/20261218-uslm-119-102-a68a8703)
+also includes the later v8 policy with its training observations. The
+[source tables](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/5d0dcb443f8e51792d6a1eb73cbb4a7ee7c0b49a/releases/20261218-uslm-119-102-coordinates-a68a8703)
+and [projections](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/b8e97fb1832340cc34cad415f2a87a9664888724/releases/20261218-uslm-119-102-projections-a68a8703)
+complete the file references from 42 original inputs. The nine large tables
+split across shards are joined in the order specified by their pinned index.
+
+Run this from the Datasets repository root on Linux with the project Python
+environment and `huggingface_hub`. Set `WORK` to a fresh private directory
+with at least 14 GiB available. Use a different directory for each agent.
+Copies from a shared read-only download are fine. Each agent must use
+canonical paths to its own output with no symlinks. The destination must
+be absent. The second phase works offline.
+
+```bash
+set -euo pipefail
+export IPFS_DATASETS_PY_MINIMAL_IMPORTS=1 IPFS_DATASETS_AUTO_INSTALL=0
+export IPFS_DATASETS_PY_AUTO_INSTALL=0
+mkdir -p "$PWD/workspace"
+export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
+export WORK="$(mktemp -d "$PWD/workspace/uslm-restore.XXXXXXXX")"
+python -B - <<'PY'
+from pathlib import Path
+from huggingface_hub import snapshot_download
+import json, os
+base = Path(os.environ["WORK"])
+pins = json.loads(Path("docs/autoformalization/evidence/legal-ir-uslm-119-102.json").read_bytes())
+for name, row in pins["recovery_v1"]["releases"].items():
+    snapshot_download(row["repository"], repo_type=row["repo_type"], revision=row["revision"],
+                      allow_patterns=[row["directory"] + "/*"], local_dir=base / (name + "-download"))
+PY
+python -B - <<'PY'
+from pathlib import Path
+import json, os, subprocess, sys
+base = Path(os.environ["WORK"])
+pins = json.loads(Path("docs/autoformalization/evidence/legal-ir-uslm-119-102.json").read_bytes())
+cmd = [sys.executable, "-B", "scripts/ops/legal_ir/run_uscode_formal_logic.py", "release"]
+join = [*cmd, "check-snapshot-inputs"]
+audit = [*cmd, "check-snapshot-feedback"]
+for name, row in pins["recovery_v1"]["releases"].items():
+    path = base / (name + "-download") / row["directory"]
+    digest = row["manifest_sha256"]
+    subprocess.run([*cmd, "restore-snapshot", "--snapshot", path,
+                    "--manifest-sha256", digest, "--out", base / name], check=True)
+    flags = ["--" + name, base / name, "--" + name + "-sha256", digest]
+    audit.extend(flags)
+    if name != "model":
+        join.extend(flags)
+subprocess.run(join, check=True)
+subprocess.run(audit, check=True)
+PY
+```
+
+The comparison must return 429 components and 42 inputs, including 63
+portable views with original hashes kept separately. In the proof release,
+140 views use path tokens or selected process fields. None of the views
+inherits a signature over changed bytes. The restore checks membership,
+byte counts and digests and recounts the recorded axiom reports. It never
+executes downloaded code. The 121,135 observations include multiple builds
+and separate evaluation runs. Keep the 239 corpus objects apart from the
+18 other modules, some of which reuse the same names.
+
+The final command uses PyTorch on CPU and reopens the train split of the
+paired copy model. On the four downloaded releases it matched 76 training
+examples in both directions, replayed 152 positive proof records and 152
+rejected controls, and regenerated the same 64 policy updates, byte for
+byte. The command checks recorded ground readings, their source coordinates
+and the historical checker identity. It gives no new native proof, permission
+to reuse a proof, or authorization to train on a restored source table.
+These training matches do not measure generalization or legal correctness.
+
+To load a single paired or span checkpoint use
+`uscode_roundtrip.load_snapshot_checkpoint(directory, manifest_sha256=pin,
+checkpoint_sha256=digest)` under the normal source and resource leases.
+The model index records the exact checkpoint identifiers, parent identities,
+training-pair hashes and earlier selections. A successful restore alone
+does not load tensors. A policy record needs the proof feedback owner.
+Do not select a model from holdout performance or import new model code
+from a download.
+
+The original corpus producer was `a68a8703`. Its proof receipts include
+producer files, absolute paths and tool identities. A changed producer may
+prevent exact reconstruction even when a readback still matches. The
+restoration check matched 418,959 rows in a native Lean 4.34.1 readback
+after comparing each restored object to the trusted original. This is a
+conditional term-application table, with unresolved definitions and
+surrounding clauses. Neither matching output nor verifying a checkpoint
+decides a legal meaning.
+
+### Sharing work across agents
+
+Use the existing staged publication path. A worker seals one finished set
+under a new release name with its manifest, source and split identities,
+all attempts and explicit qualification limits. A waiting job needs durable
+input files until verification. The host publisher retries staged items
+every six hours. It cannot discover a checkpoint from an unstaged training
+directory. Preserve prior releases, verify the resulting commit and recheck
+the downloaded bytes. Use the verified child commit in the parent gitlink
+only after publishing the child. Reconciling a moved remote head requires
+a new integration check. Other workers keep their own dirty files, branches
+and outstanding attempts.
+
 ## Open-world classification checks
 
 Run the small illustrative case directly from the repository.
@@ -645,7 +753,9 @@ source binding stays in the denominator. `feedback` checks two fixed recipes
 against a source-derived obligation and the actual predicted term. The theorem
 states that the tuple matches and any interpretation of those slots reads the
 two terms identically. It supplies no external fact about the actor or action.
-Each accepted proof is a v7 checked record in the existing legal proof cache.
+The initial run used the v7 verifier. Current checks use the active kernel
+profile. A retired receipt misses the current cache and remains historical
+evidence. The v8 training replay has a separate identity.
 A cold replay binds the current statement, source, cohort, generated body,
 toolchain, request, full binding and exact CID. Altered force or duplicate words
 must cause native rejection before a comparison can be used for training.

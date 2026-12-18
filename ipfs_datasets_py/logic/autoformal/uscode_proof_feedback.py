@@ -1,6 +1,6 @@
 """Proof feedback for source-grounded *hypotheses*, without statutory review.
 
-Reuses the shared FormalizationArtifact, kernel target generator, v7 native
+Reuses the shared FormalizationArtifact, kernel target generator, active native
 Lean checker and exact-CID LegalProofCache. Machine-extracted hypotheses stay
 machine-extracted. This path never issues a reviewed training target. The
 theorem is a typed encoding and interpretation check, not the truth of a law.
@@ -411,8 +411,13 @@ def replay(directory, *, manifest_sha256, partitions, report_path, report_sha256
             and summary["cohort_sha256"] == manifest_sha256 and summary["parent"] == report_sha256,
             "nontraining or foreign evidence")
     report, rows, forecast = _forecast(directory, manifest_sha256, partitions, report_path, report_sha256, "train")
+    require(report["weights"] == summary["weights"], "wrong forecast weights")
+    return _replay_slots(evidence, summary, rows, forecast, manifest_sha256)
+
+
+def _replay_slots(evidence, summary, rows, forecast, manifest_sha256):
     predictions = _pinned(evidence/"predictions.json", summary["predictions"])
-    require(predictions["rows"] == forecast["rows"] and report["weights"] == summary["weights"]
+    require(predictions["rows"] == forecast["rows"] and forecast["checkpoint_weights_sha256"] == summary["weights"]
             and summary["available"] == len(rows), "inference mismatch")
     bootstrap = lean.LeanKernelReceipt.from_dict(_pinned(evidence/"profile.json", summary["bootstrap"]))
     initial = problem(rows[0], rows[0]["term"], cohort_sha256=manifest_sha256)
@@ -457,10 +462,17 @@ def replay(directory, *, manifest_sha256, partitions, report_path, report_sha256
 
 def learn_policy(directory, *, out, **options):
     """Use the existing small proof policy. Do not adjust any semantic status."""
+    observations, runtime = replay(directory, **options)
+    result = _policy_record(observations, runtime, options["evidence_sha256"], options["report_sha256"])
+    out.mkdir(parents=True, exist_ok=False)
+    (out/"policy.json").write_bytes(wire(result))
+    return result
+
+
+def _policy_record(observations, runtime, evidence_sha256, report_sha256):
     from dataclasses import asdict
     from ..modal.leanstral import LeanstralProofPolicy, _update_proof_policy
 
-    observations, runtime = replay(directory, **options)
     policy = LeanstralProofPolicy(strategies=tuple(STRATEGIES))
     before = policy.probabilities()
     events = []
@@ -474,10 +486,8 @@ def learn_policy(directory, *, out, **options):
         events.append({"id": row["id"], "reward": scores, "probabilities": policy.probabilities()})
     result = {"schema": SCHEMA, "observations": len(observations), "events": events, "policy": asdict(policy),
               "before": before, "after": policy.probabilities(), "updates": len(events),
-              "evidence": options["evidence_sha256"], "parent": options["report_sha256"],
+              "evidence": evidence_sha256, "parent": report_sha256,
               "holdout_read": False, "semantic_updates": 0, **pairs._LIMITS}
-    out.mkdir(parents=True, exist_ok=False)
-    (out/"policy.json").write_bytes(wire(result))
     return result
 
 
@@ -2880,3 +2890,121 @@ def learn_class_strategies(directory,*,manifest_sha256,partitions,parent_report,
     out.mkdir(parents=True,exist_ok=False)
     (out/"policy.json").write_bytes(wire(result))
     return result
+
+
+def _snapshot_training_rows(base, *, source_entries, cohort, rows):
+    """Rebind saved train rows to derived USLM and crosswalk records for read-only replay."""
+    from ...optimizers.logic_theorem_optimizer import legal_ir_eval_splits
+
+    source = pairs.source
+    names = ("inventory", "crosswalk", "routes")
+    files = [Path(source._snapshot_name(source_entries[k]["path"])) for k in names]
+    require(all(len(name.parts) == 2 and name.name == "manifest.json" for name in files)
+            and len(set(files)) == 3, "wrong source layout")
+    roots = [base / name.parent for name in files]
+    pins = {k+"_sha256": source_entries[k]["sha256"] for k in names}
+    require(all(cohort[k] == v for k, v in pins.items()) and rows and
+            len({r["id"] for r in rows}) == len(rows), "unrelated training cohort")
+    links = source.open_crosswalk(roots[1], inventory_sha256=pins["inventory_sha256"],
+                                  crosswalk_sha256=pins["crosswalk_sha256"])
+    require(links["splits"] == cohort["partitions"], "different recorded partition")
+    parents = {row["link"]["parent"] for row in rows}
+    with (roots[1]/"parents.jsonl").open("rb") as stream:
+        for line in stream:
+            item = json.loads(line)
+            if item["entry_cid"] in parents:
+                require(item["split"] == "train", "wrong source split")
+                parents.remove(item["entry_cid"])
+    require(not parents, "missing physical parent")
+    wanted = {(r["member"], r["block"]) for r in rows}
+    remaining = {r["id"]: r for r in rows}
+    for ctx, link, record in source.routed_contexts(*roots, **pins):
+        if (ctx.member, ctx.row["block"]) not in wanted:
+            continue
+        for part in record["parts"]:
+            if part["kind"] == "raw_whitespace_gap":
+                continue
+            lo, hi = part["range"]
+            key = ctx.key + ":" + str(lo)
+            if key not in remaining:
+                continue
+            row = remaining.pop(key)
+            text = ctx.row["text"][lo:hi]
+            expected, status = pairs.weak_pair(text)
+            require(pairs._candidate_gap(ctx, record, part) is None
+                    and row["has_neighbor"] is (len(record["parts"]) != 1)
+                    and row["split"] == link["split"] == "train" and link["result"] == "unique_literal"
+                    and row["link"] == link and row["range"] == [lo, hi] and row["unit"] == part["unit"]
+                    and row["member"] == ctx.member and row["block"] == ctx.row["block"]
+                    and row["node"] == ctx.row["node"] and row["section"] == ctx.row["owner"]
+                    and row["block_sha256"] == link["sha256"] == ctx.row["sha256"] and row["text"] == text
+                    and row["path"] == [n["identifier"] for n in ctx.path]
+                    and row["fingerprint"] == part["fingerprint"]
+                    == legal_ir_eval_splits.legal_ir_split_source_fingerprint(text, metadata={})[0]
+                    and status == "complete" and all(row[k] == v for k, v in expected.items()),
+                    "changed source occurrence or ground term")
+    require(not remaining, "missing source occurrences")
+
+
+def replay_snapshot_feedback(proof, *, proof_sha256, model, model_sha256, coordinates,
+                             coordinates_sha256, projections, projections_sha256):
+    """Audit archived predictions and proof policy without the original machine or permission to train.
+
+    The source tables are the historical derived export. No original XML or
+    Parquet census, fresh native execution, current reuse or admission is claimed.
+    """
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_aligned as aligned
+
+    source = pairs.source
+    joined = source.check_snapshot_inputs(proof, proof_sha256=proof_sha256, coordinates=coordinates,
+        coordinates_sha256=coordinates_sha256, projections=projections, projections_sha256=projections_sha256)
+    base, manifest, index, files = source._snapshot_plan(proof, proof_sha256)
+    _, header, models, _ = source._snapshot_plan(model, model_sha256)
+    binding = index["training"]
+    require(header["kind"] == "model" and manifest["archive_sha256"] == header["archive_sha256"]
+            and header["source_milestone"] == manifest["source_milestone"] == binding["paired_copy_revision"]
+            and manifest["proof_feedback_revision"] == binding["proof_source_revision"]
+            and binding["split"] == "train" and binding["evaluation_used_for_training"] is False
+            and binding["verifier"] == lean.LEAN_KERNEL_VERIFICATION_PROFILE
+            and binding["model"] in models["checkpoints"], "different proof or model profile")
+    checkpoint = models["checkpoints"][binding["model"]]
+    require(checkpoint["family"] == "ground" and checkpoint["local_report_sha256"] == binding["parent_report_sha256"],
+            "different proof parent")
+    for name, pin in files.items():
+        if name.startswith(("feedback-v8-train-01/", "pairs-02/", "proof-policy-v8-01/")):
+            source._snapshot_read(base, name, pin)
+    evidence = base/"feedback-v8-train-01"
+    cohort = _pinned(base/"pairs-02/manifest.json", binding["cohort_sha256"])
+    data = cohort["files"]["train"]
+    require(cohort["schema"] == pairs.SCHEMA and data["operation"] == "training"
+            and all(cohort[k] is False for k in pairs._LIMITS), "unexpected snapshot cohort")
+    raw = source._snapshot_read(base, "pairs-02/train.jsonl", files["pairs-02/train.jsonl"])
+    rows = [json.loads(line) for line in raw.splitlines()]
+    require(sha(raw) == data["sha256"] and len(rows) == data["rows"] == binding["slots"],
+            "wrong saved training data")
+    _snapshot_training_rows(Path(coordinates), source_entries=index["inputs"], cohort=cohort, rows=rows)
+    loaded = pairs.load_snapshot_checkpoint(model, manifest_sha256=model_sha256, checkpoint_sha256=binding["model"])
+    require(aligned._sha(aligned._raw(pairs.training_pairs(rows, variant="normalized")))
+            == loaded["training"]["training_pairs_sha256"], "weights from another cohort")
+    forecast = pairs._arm_metrics(loaded, rows)
+    summary = _pinned(evidence/"evidence.json", binding["evidence_sha256"])
+    require(summary["schema"] == SCHEMA and summary["split"] == "train" and summary["holdout_read"] is False
+            and all(summary[k] is False for k in pairs._LIMITS) and summary["limit"] is None
+            and summary["cohort_sha256"] == binding["cohort_sha256"]
+            and summary["parent"] == binding["parent_report_sha256"]
+            and summary["weights"] == checkpoint["state_sha256"]
+            and summary["executable"] == index["binaries"]["lean"], "different historical feedback")
+    obs, runtime = _replay_slots(evidence, summary, rows, forecast, binding["cohort_sha256"])
+    policy = _policy_record(obs, runtime, binding["evidence_sha256"], binding["parent_report_sha256"])
+    held = source._snapshot_read(base, "proof-policy-v8-01/policy.json", files["proof-policy-v8-01/policy.json"])
+    positive = sum(len(scores) for _, scores, _ in obs)
+    negative = sum(len(controls) for _, _, controls in obs)
+    require(held == wire(policy) and sha(held) == binding["policy_sha256"] and
+            policy["updates"] == binding["policy_update_count"] and len(obs) == len(rows)
+            and len(STRATEGIES) == binding["recipes"] and positive == binding["positive"]
+            and negative == binding["rejected"], "different policy or reward census")
+    return dict(schema="uslm-archived-feedback-check/v1", inputs=joined, model_sha256=model_sha256,
+        checkpoint=binding["model"], policy_sha256=binding["policy_sha256"], training_examples=len(rows),
+        counts=forecast["counts"], teacher_forced=forecast["teacher_forced"], checked_recipes=positive,
+        rejected_controls=negative, policy_updates_reproduced=policy["updates"], native_rerun=False,
+        proof_reuse_granted=False, training_authority=False, **pairs._LIMITS)

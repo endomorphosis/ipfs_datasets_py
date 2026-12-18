@@ -3066,3 +3066,331 @@ def predication(text,*,kind,flags,container,grouped):
     return dict(status="hypothesis",positions=positions,determiner=determiner,verb=verb,negated=neg,
         readings=readings,assumptions=sorted(assumptions),shielded=[
             [q["char_start"],q["char_end"],q["kind"]] for q in spans])
+
+
+# Recovery is a transport check. The caller supplies an external manifest pin.
+# An original process or model path in a receipt is provenance, never an input here.
+_RECOVERY = {
+    "inputs": ("Publicus/autoformalization-artifacts", "uslm-projection-inputs/v1",
+               ("authority", "independent_review_required", "legal_gold", "meaning_selected", "proof_qualification")),
+    "proof": ("Publicus/autoformalization-artifacts", "uslm-lean-recovery/v1",
+              ("authority", "independent_review_required", "legal_gold", "meaning_selected", "proof_qualification")),
+    "model": ("Publicus/legal-ir-autoencoder", "uslm-learner-snapshot/v1",
+              ("execution_authority", "releasable_for_legal_use", "selection_authority", "source_semantics_verified")),
+}
+_METADATA = {"manifest.json", "index.json", "README.md", "restored.json"}
+
+
+def _snapshot_name(name):
+    require(isinstance(name, str) and len(name) <= 221
+            and re.fullmatch(r"[a-zA-Z0-9_.][a-zA-Z0-9_./-]*", name)
+            and not {"", ".", ".."}.intersection(name.split("/")), "unsafe snapshot name")
+    return name
+
+
+def _snapshot_read(directory, name, pin):
+    from ..formalization.autoencoder import ir_model_hub_publish as hub
+    from ...optimizers.logic_theorem_optimizer import uscode_archive_resume as custody
+
+    path = custody._canonical(directory / _snapshot_name(name))
+    source = dict(path=str(path), bytes=pin["bytes"], sha256=pin["sha256"])
+    hub._pin(source)
+    return hub._read_pin(source)
+
+
+def _snapshot_plan(directory, manifest_sha256):
+    """Authenticate the manifest and its exact index before resolving any member."""
+    from ..formalization.autoencoder import ir_model_hub_publish as hub
+    from ...optimizers.logic_theorem_optimizer import uscode_archive_resume as custody
+
+    base = custody._canonical(directory, directory=True)
+    size = custody._canonical(base / "manifest.json").stat().st_size
+    require(size <= hub.MAX_MANIFEST_BYTES, "oversized snapshot manifest")
+    raw = _snapshot_read(base, "manifest.json", dict(bytes=size, sha256=manifest_sha256))
+    manifest = json.loads(raw)
+    require(type(manifest) is dict and raw == wire(manifest)
+            and manifest.get("schema") == "uslm-119-102-recovery-manifest/v1"
+            and manifest.get("kind") in _RECOVERY
+            and all(manifest.get(k) is False for k in ("current_proof_authority", "edition_verified",
+                                                       "full_semantics_verified", "training_authority")),
+            "invalid snapshot or authority claim")
+    kind, pins = manifest["kind"], manifest["files"]
+    repository, schema, flags = _RECOVERY[kind]
+    require(manifest["repository"] == repository and re.fullmatch("[0-9a-f]{64}", manifest["archive_sha256"])
+            and type(pins) is dict and 3 <= len(pins) <= hub.MAX_FILES
+            and {"index.json", "README.md"} <= pins.keys(), "snapshot repository or files")
+    for name, pin in pins.items():
+        hub._pin(dict(pin, path=str(base / _snapshot_name(name))))
+        require(set(pin) == {"bytes", "sha256"} and 0 < pin["bytes"] <= (128 << 20), "snapshot size")
+    require(sum(x["bytes"] for x in pins.values()) <= hub.MAX_TOTAL_BYTES and
+            max(pins[k]["bytes"] for k in ("index.json", "README.md")) <= hub.MAX_MANIFEST_BYTES,
+            "oversized snapshot")
+    data = _snapshot_read(base, "index.json", pins["index.json"])
+    index = json.loads(data)
+    require(type(index) is dict and wire(index) == data and index.get("schema") == schema
+            and index.get("source_archive_sha256") == manifest["archive_sha256"]
+            and all(index.get(k) is False for k in flags)
+            and wire(index.get("shards")) == wire({k: v for k, v in pins.items() if k not in _METADATA})
+            and not ({"manifest.json", "restored.json"} & pins.keys()), "snapshot index mismatch")
+    for name in index["shards"]:
+        prefix = "checkpoints" if kind == "model" else "cache"
+        require(re.fullmatch(prefix + r"/[A-Za-z0-9_-]+\.tar\.gz", name), "invalid shard")
+    rows = index["checkpoints" if kind == "model" else "files"]
+    require(isinstance(rows, dict) and 0 < len(rows) <= 8192, "empty or oversized member index")
+    files = {}
+    for key, row in rows.items():
+        name = _snapshot_name(row["path"] if kind == "model" else key)
+        require(name not in files and name.split("/")[0] not in _METADATA
+                and row["shard"] in index["shards"] and type(row["bytes"]) is int
+                and 0 <= row["bytes"] <= 128 << 20 and re.fullmatch("[0-9a-f]{64}", row["sha256"])
+                and (kind != "model" or key == row["sha256"]), "invalid snapshot member")
+        files[name] = row
+    require({x["shard"] for x in files.values()} == set(index["shards"])
+            and sum(x["bytes"] for x in files.values()) <= (6 if kind == "inputs" else 3) << 30, "snapshot member coverage")
+    return base, manifest, index, files
+
+
+def _snapshot_write(path, raw):
+    import os
+
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with path.open("xb") as stream:
+        stream.write(raw)
+        stream.flush()
+        os.fsync(stream.fileno())
+
+
+def _unpack_snapshot_shard(data, files, stage):
+    """Read precisely the regular-file USTAR stream written by the v1 exporter.
+
+    Generate each expected header from the authenticated index. This also
+    excludes link, sparse, extended and duplicate headers and limits inflation
+    before any tar metadata or file bytes could determine a destination.
+    """
+    import gzip
+    import tarfile
+
+    with gzip.GzipFile(fileobj=io.BytesIO(data)) as stream:
+        for name, row in sorted(files.items()):
+            item = tarfile.TarInfo(_snapshot_name(name))
+            item.size, item.mode = row["bytes"], 0o644
+            require(stream.read(512) == item.tobuf(format=tarfile.USTAR_FORMAT), "unexpected snapshot header")
+            content = stream.read(item.size)
+            require(len(content) == item.size and sha(content) == row["sha256"], "snapshot member mismatch")
+            padding = -item.size % 512
+            require(stream.read(padding) == bytes(padding), "nonzero snapshot padding")
+            _snapshot_write(stage / name, content)
+        end = 1024 + (-(stream.tell() + 1024) % tarfile.RECORDSIZE)
+        require(stream.read(end + 1) == bytes(end), "incomplete or surplus snapshot data")
+
+
+def _audit_snapshot_builds(stage, index):
+    """Recount historic process observations, without loading Lean or evaluating source."""
+    from . import legal_corpus_lake as corpus
+
+    files = index["files"]
+
+    def original(name, digest):
+        row = files[name]
+        require(row.get("original_sha256", row["sha256"]) == digest, "unbound build input")
+
+    def read(name, digest):
+        original(name, digest)
+        return json.loads(_snapshot_read(stage, name, files[name]))
+
+    total, objects = 0, set()
+    for build, row in index["builds"].items():
+        prefix = _snapshot_name(build) + "/"
+        sources = read(prefix + "theorems.json", row["theorems_sha256"])
+        process = read(prefix + "process.json", row["process_sha256"])
+        receipts = [prefix + k for k in ("receipt.json", "report.json") if prefix + k in files]
+        require(len(receipts) == 1 and process["returncode"] == 0 and not process["error"]
+                and process["output_truncated"] is False and process["workspace_cleaned"] is True
+                and isinstance(sources, dict) and sources, "incomplete process observation")
+        original(receipts[0], row["receipt_sha256"])
+        deps, _, clean = corpus._empty_axiom_observations(
+            process["stdout"], process["stderr"], list(sources), source_overrides=sources)
+        require(clean and type(row["axiom_reports"]) is int and len(deps) == row["axiom_reports"],
+                "different archived axiom reports")
+        total += len(deps)
+        for path, digest in row["objects"].items():
+            require(path.startswith(prefix) and path.endswith(".olean") and path not in objects
+                    and files[path]["sha256"] == digest, "unbound Lean object")
+            objects.add(path)
+    closure = index["closure"]
+    require(objects == {p for p in files if p.endswith(".olean")} and closure
+            and len(closure) == len(set(closure.values())) and set(closure.values()) <= objects
+            and all(_snapshot_name(k).startswith("compiled/") and v.endswith("/" + k[9:])
+                    for k, v in closure.items()), "incomplete or aliased Lean object map")
+    for row in index["inputs"].values():
+        if row["path"] in files:
+            original(row["path"], row["sha256"])
+    return dict(builds=len(index["builds"]), axiom_observations=total, corpus_objects=len(closure),
+                separate_objects=len(objects)-len(closure),
+                unbundled_inputs=sorted(k for k, x in index["inputs"].items() if x["path"] not in files))
+
+
+def _assemble_snapshot_inputs(stage, manifest, index):
+    """Reconstruct the side tables in an isolated tree, preserving original pins separately."""
+    import os
+
+    role = index.get("component_set")
+    require(role in ("coordinates", "projections") and role == manifest.get("component_set")
+            and re.fullmatch("[0-9a-f]{64}", index["proof_manifest_sha256"])
+            and manifest["proof_manifest_sha256"] == index["proof_manifest_sha256"],
+            "unbound projection inputs")
+    files, components = index["files"], index["components"]
+    used = set()
+    for name, meta in components.items():
+        name = _snapshot_name(name)
+        pieces = meta["members"]
+        require(type(pieces) is list and 1 <= len(pieces) <= 32
+                and name.count("/") == 1 and name.split("/")[0] not in _METADATA | {"pieces"}
+                and name.split("/")[0] == index["inputs"][meta["parent"]]["path"].split("/")[0]
+                and len(set(pieces)) == len(pieces) and used.isdisjoint(pieces) and set(pieces) <= files.keys()
+                and type(meta["bytes"]) is int and meta["bytes"] == sum(files[p]["bytes"] for p in pieces),
+                "aliased or incomplete input table")
+        used.update(pieces)
+        if "transformation" in meta:
+            require(meta["transformation"] == "path-tokens" and type(meta["original_bytes"]) is int
+                    and meta["original_bytes"] > meta["bytes"] and re.fullmatch("[0-9a-f]{64}", meta["original_sha256"]),
+                    "invalid portable view")
+        if len(pieces) == 1:
+            require(pieces == [name] and files[name]["sha256"] == meta["sha256"], "wrong table digest")
+            continue
+        require(pieces == [f"pieces/{meta['sha256']}/{i:03d}" for i in range(len(pieces))],
+                "wrong chunk order")
+        target = stage / name
+        target.parent.mkdir(mode=0o700, exist_ok=True)
+        digest = hashlib.sha256()
+        with target.open("xb") as stream:
+            for key in pieces:
+                block = _snapshot_read(stage, key, files[key])
+                digest.update(block)
+                stream.write(block)
+                (stage / key).unlink()
+            stream.flush()
+            os.fsync(stream.fileno())
+        require(digest.hexdigest() == meta["sha256"], "reconstructed table digest mismatch")
+        (stage / pieces[0]).parent.rmdir()
+    require(used == set(files), "unclaimed projection members")
+    if (stage / "pieces").exists():
+        (stage / "pieces").rmdir()
+    return dict(component_set=role, tables=len(components), multipart=sum(len(v["members"]) > 1
+                for v in components.values()), proof_manifest_sha256=index["proof_manifest_sha256"])
+
+
+def check_snapshot_inputs(proof, *, proof_sha256, coordinates, coordinates_sha256, projections,
+                          projections_sha256):
+    """Recheck the recorded graph of inputs across three independently pinned restores.
+
+    This joins file evidence only. Paths appearing inside an archived receipt
+    never select the files to read or authorize current code or cached answers.
+    """
+    from ...optimizers.logic_theorem_optimizer import uscode_archive_resume as custody
+
+    base, manifest, index, proof_files = _snapshot_plan(proof, proof_sha256)
+    require(manifest["kind"] == "proof", "expected proof snapshot")
+    linked = {}
+    for role, root, pin in (("coordinates", coordinates, coordinates_sha256),
+                            ("projections", projections, projections_sha256)):
+        directory, header, table, _ = _snapshot_plan(root, pin)
+        require(header["kind"] == "inputs" and table["component_set"] == role
+                and header["component_set"] == role and table["proof_manifest_sha256"] == proof_sha256
+                and header["proof_manifest_sha256"] == proof_sha256
+                and table["proof_index_sha256"] == manifest["files"]["index.json"]["sha256"]
+                and table["inputs"] == index["inputs"] and header["archive_sha256"] == manifest["archive_sha256"]
+                and header["source_milestone"] == manifest["source_milestone"], "unrelated projection set")
+        for name, meta in table["components"].items():
+            path = custody._canonical(directory / _snapshot_name(name))
+            require(name not in linked and name not in proof_files and path.stat().st_size == meta["bytes"]
+                    and file_sha(path) == meta["sha256"], "overlapping or changed input component")
+            linked[name] = directory, meta
+
+    def original(row):
+        return row.get("original_sha256", row["sha256"])
+
+    parents, claimed = {}, set()
+    for key, entry in index["inputs"].items():
+        name = entry["path"]
+        directory, meta = linked[name] if name in linked else (base, proof_files[name])
+        require(original(meta) == entry["sha256"], "changed input manifest identity")
+        parent = json.loads(_snapshot_read(directory, name, meta))
+        require(parent["schema"] == entry["schema"], "changed input contract")
+        members = dict(parent.get("files", {}))
+        if name in linked:
+            require(linked[name][1]["parent"] == key, "misplaced input manifest")
+            claimed.add(name)
+            if "inventory_file_sha256" in parent:
+                members["inventory.jsonl"] = parent["inventory_file_sha256"]
+            if "parents_sha256" in parent:
+                members["parents.jsonl"] = parent["parents_sha256"]
+            for part in parent.get("members", []):
+                members[part["member"] + ".jsonl"] = part.get("rows_sha256", part.get("sha256"))
+        # Receipts for these four parents pin one sibling outside the files map.
+        column = {"arguments": "arguments.json", "branches": "formulas.jsonl",
+                  "templates": "formulas.jsonl", "library": "index.json"}.get(key)
+        if column:
+            digest = parent.get(column.split(".")[0] + "_sha256")
+            require(digest and members.setdefault(column, digest) == digest, "missing or conflicting table pin")
+        for local, digest in members.items():
+            path = str(Path(name).parent / _snapshot_name(local))
+            if path in linked:
+                require(linked[path][1]["parent"] == key and original(linked[path][1]) == digest,
+                        "unbound table reference")
+                claimed.add(path)
+            else:
+                require(path in proof_files and original(proof_files[path]) == digest,
+                        "unbound proof reference")
+                _snapshot_read(base, path, proof_files[path])
+        parents[key] = entry["sha256"]
+    require(claimed == set(linked), "unreferenced side table")
+    return dict(schema="uslm-projection-join/v1", proof_sha256=proof_sha256,
+                coordinates_sha256=coordinates_sha256, projections_sha256=projections_sha256,
+                inputs=len(parents), components=len(linked),
+                portable_views=sum("transformation" in r for _, r in linked.values()),
+                current_proof_authority=False, training_authority=False, **_AUTHORITY)
+
+
+def restore_snapshot(directory, *, manifest_sha256, out):
+    """Restore one pinned development release in a new private directory on Linux.
+
+    Use an owned destination parent and immutable, already downloaded files.
+    This does not execute a proof, load a tensor, elect a model or grant reuse.
+    """
+    from tempfile import TemporaryDirectory
+    from ...optimizers.logic_theorem_optimizer import uscode_archive_resume as custody
+
+    base, manifest, index, files = _snapshot_plan(directory, manifest_sha256)
+    dest = custody._canonical(out, existing=False)
+    parent = custody._canonical(dest.parent, directory=True)
+    require(not dest.exists() and not dest.is_relative_to(base), "snapshot needs a separate new destination")
+    pins = manifest["files"]
+    with TemporaryDirectory(prefix=".uslm-restore-", dir=parent) as tmp:
+        stage = Path(tmp) / "restored"
+        stage.mkdir(mode=0o700)
+        _snapshot_write(stage / "manifest.json", wire(manifest))
+        _snapshot_write(stage / "index.json", wire(index))
+        _snapshot_write(stage / "README.md", _snapshot_read(base, "README.md", pins["README.md"]))
+        for shard in sorted(index["shards"]):
+            entries = {k: v for k, v in files.items() if v["shard"] == shard}
+            _unpack_snapshot_shard(_snapshot_read(base, shard, pins[shard]), entries, stage)
+        if manifest["kind"] == "proof":
+            checks = _audit_snapshot_builds(stage, index)
+        elif manifest["kind"] == "inputs":
+            checks = _assemble_snapshot_inputs(stage, manifest, index)
+        else:
+            from . import uscode_roundtrip
+            checks = uscode_roundtrip._audit_snapshot_checkpoints(stage, index)
+        receipt = dict(schema="uslm-restored-snapshot/v1", manifest_sha256=manifest_sha256,
+                       index_sha256=pins["index.json"]["sha256"], kind=manifest["kind"],
+                       source_archive_sha256=manifest["archive_sha256"], shards=len(index["shards"]),
+                       members=len(files), member_bytes=sum(r["bytes"] for r in files.values()),
+                       derived_members=sum("transformation" in r for r in index.get("components", files).values()), checks=checks,
+                       training_authority=False, current_proof_authority=False, **_AUTHORITY)
+        _snapshot_write(stage / "restored.json", wire(receipt))
+        for folder in sorted({p.parent for p in stage.rglob("*")}, reverse=True):
+            custody._fsync_directory(folder)
+        custody._noreplace(stage, dest)
+        custody._fsync_directory(parent)
+    return receipt

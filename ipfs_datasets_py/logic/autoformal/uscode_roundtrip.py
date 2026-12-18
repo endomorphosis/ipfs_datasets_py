@@ -204,6 +204,19 @@ def _cohort(pool, memberships, counts):
             yield row
 
 
+def _candidate_gap(ctx, record, part):
+    if (part.get("disposition") != "unresolved_profile_assessment"
+            or part["kind"] != "lexical_sentence_boundary_candidate"
+            or part.get("dependencies") or record["context"] or record["related"]
+            or record["boundary_errors"]
+            or ctx.row["status_in_path"] or ctx.row["flags"] or ctx.row["links"]
+            or not ctx.row["owner"]):
+        return "route_or_context"
+    if any(p["kind"] == "unresolved_fragment" for p in record["parts"]):
+        return "unresolved_neighbor"
+    return None
+
+
 def prepare_cohort(directory, crosswalk, routes, *, inventory_sha256, crosswalk_sha256, routes_sha256,
                    partitions, out):
     """Isolate weak labels without changing earlier source or split memberships."""
@@ -227,18 +240,11 @@ def prepare_cohort(directory, crosswalk, routes, *, inventory_sha256, crosswalk_
                 lo, hi = part["range"]
                 fp = part["fingerprint"]
                 membership.setdefault(fp, set()).add(partition)
-                if (part.get("disposition") != "unresolved_profile_assessment"
-                        or part["kind"] != "lexical_sentence_boundary_candidate"
-                        or part.get("dependencies") or record["context"] or record["related"]
-                        or record["boundary_errors"]
-                        or ctx.row["status_in_path"] or ctx.row["flags"] or ctx.row["links"]
-                        or not ctx.row["owner"]):
-                    counts["skipped:route_or_context"] += 1
+                gap = _candidate_gap(ctx, record, part)
+                if gap:
+                    counts["skipped:" + gap] += 1
                     continue
                 text = ctx.row["text"][lo:hi]
-                if any(p["kind"] == "unresolved_fragment" for p in record["parts"]):
-                    counts["skipped:unresolved_neighbor"] += 1
-                    continue
                 pair, status = weak_pair(text)
                 counts["syntax:" + status] += 1
                 if not pair:
@@ -7853,3 +7859,96 @@ def audit_class_predictions(directory,*,manifest_sha256,partitions,evaluation,ev
     """Check saved classifications under their own assumptions, including unsuccessful expressions."""
     return _audit_predictions(directory,manifest_sha256,partitions,evaluation,evaluation_sha256,out,local,
                               classes=True,validations=validations)
+
+
+def _snapshot_lineage(checkpoints, digest):
+    seen = set()
+    family = checkpoints[digest]["family"]
+    while digest is not None:
+        require(digest in checkpoints and digest not in seen, "missing or circular checkpoint parent")
+        seen.add(digest)
+        row = checkpoints[digest]
+        require(row["kind"] == "paired_copy" and row["family"] == family, "foreign checkpoint parent")
+        yield row
+        digest = row.get("parent_sha256")
+
+
+def _audit_snapshot_checkpoints(stage, index):
+    """Check the embedded identities without invoking a model or using a saved host path."""
+    counts = Counter()
+    records = index["checkpoints"]
+    for digest, row in records.items():
+        obj = json.loads(source._snapshot_read(stage, row["path"], row))
+        kind = row["kind"]
+        counts[kind] += 1
+        if kind == "policy":
+            require(obj["schema"] == row["schema"] and obj["evidence"] == row["evidence_sha256"]
+                    and obj["admitted"] is obj["formalized"] is obj["holdout_read"] is False
+                    and type(obj["updates"]) is int and obj["updates"] == row["updates"] >= 0, "policy mismatch")
+        elif kind == "span_decoder":
+            require(obj["schema"] == row["schema"] == "legal-scope-span-decoder-checkpoint/v1",
+                    "foreign span checkpoint")
+        else:
+            lineage = list(_snapshot_lineage(records, digest))
+            training = obj["training"]
+            require(training["schema"] == row["schema"] and training["final_state_sha256"] == row["state_sha256"]
+                    and training["training_pairs_sha256"] == row["pairs_sha256"], "checkpoint identity")
+            if "parent" in training:
+                parent = training["parent"]
+                require(len(lineage) > 1 and parent["artifact_sha256"] == lineage[1]["sha256"]
+                        and parent["weights_sha256"] == lineage[1]["state_sha256"]
+                        and parent["schema"] == lineage[1]["schema"], "continuation parent mismatch")
+            elif "parent_sha256" in training:
+                require(len(lineage) > 1 and training["parent_sha256"] == lineage[1]["sha256"]
+                        and training["parent_weights_sha256"] == lineage[1]["state_sha256"]
+                        and training["evidence_sha256"] == row["evidence_sha256"]
+                        and training["evaluation_used_for_updates"] is False, "feedback parent mismatch")
+            else:
+                require(len(lineage) == 1, "unexpected snapshot parent")
+    for family, item in index["selection"].items():
+        row = records[item["checkpoint"]]
+        require(row["kind"] == "paired_copy" and row["family"] == family and row["path"] == item["path"]
+                and row["state_sha256"] == item["state"] and row.get("role") == item["arm"],
+                "selection mismatch")
+    return dict(kinds=dict(counts), historical_selections=len(index["selection"]), tensors_loaded=False)
+
+
+def load_snapshot_checkpoint(directory, *, manifest_sha256, checkpoint_sha256):
+    """Rebind a restored JSON checkpoint to a local path and run the shared strict loader.
+
+    Select by exact digest, never by best score or recency. A policy is a
+    distinct artifact and must be replayed with its own proof inputs.
+    """
+    from ...optimizers.logic_theorem_optimizer import (
+        autoencoder_paired_copy_aligned as aligned, autoencoder_paired_copy_feedback as feedback,
+    )
+
+    base, manifest, index, _ = source._snapshot_plan(directory, manifest_sha256)
+    require(manifest["kind"] == "model" and checkpoint_sha256 in index["checkpoints"],
+            "no such snapshot checkpoint")
+    records = index["checkpoints"]
+    row = records[checkpoint_sha256]
+    if row["kind"] == "span_decoder":
+        from ..formalization.autoencoder import legal_scope_span_decoder as decoder
+        obj = json.loads(source._snapshot_read(base, row["path"], row))
+        model, config, steps = decoder.restore_scope_span_checkpoint(obj)
+        require(obj["schema"] == row["schema"] and steps == row["steps"], "span checkpoint mismatch")
+        return dict(model=model, config=config, steps=steps)
+    lineage = list(_snapshot_lineage(records, checkpoint_sha256))
+    for item in lineage:
+        source._snapshot_read(base, item["path"], item)
+
+    def descriptor(item):
+        return dict(path=str(base/item["path"]), schema=item["schema"], sha256=item["sha256"])
+
+    if row["schema"] == feedback.SCHEMA:
+        require(len(lineage) > 1, "missing feedback parent")
+        loaded = feedback.load_update(descriptor(row), parent_descriptor=descriptor(lineage[1]),
+                                      evidence_sha256=row["evidence_sha256"])
+    else:
+        loaded = aligned._load_parent(descriptor(row))
+    training = loaded["training"]
+    require(training["final_state_sha256"] == row["state_sha256"] and
+            training["training_pairs_sha256"] == row["pairs_sha256"] and
+            loaded["config"]["hidden_size"] == row["hidden_size"], "restored state mismatch")
+    return loaded

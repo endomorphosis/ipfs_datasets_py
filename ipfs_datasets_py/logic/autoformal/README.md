@@ -6,6 +6,9 @@ retains multiple matches and does not use old flags as labels.
 
 ## Self-supervised U.S. Code formalization
 
+[Restore a pinned checkpoint or proof cache](docs/guides/uscode_source_coordinates.md#restoring-the-us-code-proof-and-model-snapshots)
+from the four verified releases. Start each worker with a separate output directory.
+
 [Check an indexed use](docs/guides/uscode_source_coordinates.md#comparing-definitions-at-actual-uses)
 to see which definitions agree, which facts make them conflict and
 when a separate meaning per scope removes the conflict. 392,477
