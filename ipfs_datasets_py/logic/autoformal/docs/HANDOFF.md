@@ -11734,6 +11734,14 @@ component, and occurrence, then records the typed input and corpus row
 hashes. Existing split and exposure checks apply. The signed fictional test
 keeps its training mask at zero. V5 retains its own staging checks.
 
+The source-bound Native corpus observer joins the live conditional build to
+the independently selected V4 graph and its verified local corpus rows.
+Each occurrence records its complete typed IR digest and checked
+declarations with their compiled file identities. The two normative uses
+in the signed fictional component remain distinct even though they share
+a corpus entry. The record keeps the checked hypotheses and pending
+proof and release decisions.
+
 The installed mixed-sort preservation test swaps two same-sort role labels
 in a separate Lean source witness. The original project closes five checks
 without axioms. Lean refuses the mutated witness at the typed-value equality.
@@ -11754,6 +11762,11 @@ Each backend must cover the frozen held-out population and checkpoint
 dimensions before parity is scored. Reported source-group counts now
 come from the enrolled panel, with separate covered, zero-known,
 and untrained projection counts.
+
+Reviewed source-span retention reports the saved producer callback and
+comparison wall times for each run over the fixed held-out cohort. Both
+saved inputs are checked for finite, consistent times before scoring.
+Model compute, legal acceptance, and monetary cost remain unmeasured.
 
 The source-conditioned pipeline still needs independent signed statutory
 review for the real Title 10 occurrences. The mathematical proof supplies

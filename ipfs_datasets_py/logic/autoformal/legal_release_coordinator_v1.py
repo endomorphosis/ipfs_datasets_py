@@ -4014,6 +4014,118 @@ def observe_reviewed_source_bound_native_component_v1(
     }
 
 
+def observe_reviewed_source_bound_native_corpus_v1(
+        handle, packet_files, realization, preservation, graph, admission, *args,
+        current_review, expected_reviewed_corpus_graph, expected_graph_sha256,
+        physical_request_raw, expected_physical_request_sha256, bound_component_inputs,
+        expected_bound_component_inputs_sha256, **native_options):
+    """Join locally verified corpus occurrences to their original checked Lean files.
+
+    The live observer authenticates the existing conditional build. The physical
+    V4 replay independently selects the same signed component and corpus rows.
+    Each row retains its own source occurrence and compiled declarations even
+    when several occurrences share one physical corpus row.
+    """
+    from . import corpus_contracts as contracts, legal_corpus_definition_use_native_v2 as native
+
+    _joined_release_guard()
+    _need(type(expected_reviewed_corpus_graph) is tuple and len(expected_reviewed_corpus_graph) == 2,
+          "independently selected checked corpus graph required")
+    graph_sha256, graph_cid = expected_reviewed_corpus_graph
+    contracts.require_sha256(graph_sha256, "checked corpus graph")
+    contracts.require_cid(graph_cid, "checked corpus graph CID", codecs=("dag-json",))
+    _need(type(graph) is dict and graph_sha256 == expected_graph_sha256 and graph_cid == graph.get("record_cid"),
+          "checked corpus graph selection differs from the original graph")
+    selection = _physical_v4_current_review_selection(current_review, source_bound=True)
+    source_options = _physical_bound_source_selection(bound_component_inputs, expected_bound_component_inputs_sha256)
+    _need(source_options is not None and type(physical_request_raw) is bytes,
+          "checked corpus occurrences require the original source-bound physical request")
+    contents, _ = native._reviewed_physical_retained_packet_v2(packet_files)
+    closure = validate_uscode_release_closure_v4(
+        physical_request_raw, expected_request_sha256=expected_physical_request_sha256,
+        current_review=selection, expected_reviewed_corpus_graph=expected_reviewed_corpus_graph,
+        **source_options)
+    original = observe_reviewed_source_bound_native_component_v1(
+        handle, tuple(contents.items()), realization, preservation, graph, admission, *args,
+        current_review=selection, expected_graph_sha256=expected_graph_sha256,
+        physical_request_raw=physical_request_raw, expected_physical_request_sha256=expected_physical_request_sha256,
+        **source_options, **native_options)
+    checked = original["checked_whole_project_observation"]
+    review = original["current_review_observation"]
+    corpus_review = closure["current_review_observation"]
+    component_fields = ("graph_sha256", "admission_sha256", "preservation_sha256",
+                        "bound_component_inputs_sha256", "bound_component_identity")
+    review_fields = ("reviews_sha256", "at_time_utc", "caller_observation_sha256",
+                     "current_assessment_sha256", "dependency_invalidation_sha256")
+    _need(checked["physical_request_sha256"] == closure["request_sha256"]
+          and all(checked[field] == closure[field] for field in component_fields)
+          and all(review[field] == corpus_review[field] for field in review_fields),
+          "checked project and corpus rows differ in component or current review")
+
+    units = original["native_opening"]["units"]
+    corpus_rows = closure["verified_corpus_row_bindings"]
+    _need(units == closure["unit_preservation_bindings"] and len(corpus_rows) == len(units),
+          "checked project and corpus rows require the same complete ordered units")
+    obligations = {row["declaration"]: row for row in checked["obligations"]}
+    artifacts = {row["path"]: row for row in checked["compiled_artifacts"]}
+    binding_path = "definition-realization-input-bindings.json"
+    bindings = contracts.load_json_bytes(contents["executed-inputs/" + binding_path],
+        expected_sha256=checked["executed_source_sha256"][binding_path])
+    definition_selection = bindings["selection"]
+    bindings_by_unit = {}
+    for theorem in bindings["theorem_bindings"]:
+        binding = theorem["binding"]
+        unit_id = binding.get("unit_id", binding.get("definition_unit_id"))
+        if binding["kind"] == "exact_definition_body_subtree":
+            name = theorem["theorem"].rpartition(".")[2]
+            _need(name in ("definition_body_source_exact", "governing_definition_body_source_exact"),
+                  "exact replayed definition body declaration required")
+            shape = (definition_selection["governing_definition"]
+                     if name == "governing_definition_body_source_exact" else definition_selection)
+            _need(binding["body_typed_sha256"] == shape["body_typed_sha256"],
+                  "checked definition body differs from the selected definition")
+            unit_id = shape["definition_unit_id"]
+        _need(unit_id in checked["ordered_unit_ids"], "checked declaration has no verified corpus unit")
+        bindings_by_unit.setdefault(unit_id, []).append(theorem["theorem"])
+
+    rows = []
+    assigned = set()
+    for unit, corpus_row in zip(units, corpus_rows, strict=True):
+        _need(all(unit[field] == corpus_row[field] for field in (
+            "unit_id", "source_version_cid", "source_occurrence_cid", "document_revision")),
+            "checked project unit differs from the verified corpus occurrence")
+        declarations = []
+        for name in (*unit["preservation_obligations"], *bindings_by_unit.get(unit["unit_id"], ())):
+            path = "compiled/" + name.rpartition(".")[0].replace(".", "/") + ".olean"
+            _need(name not in assigned and name in obligations and path in artifacts,
+                  "corpus occurrence requires its exact checked declaration and compiled file")
+            declarations.append({**obligations[name], "compiled_artifact": artifacts[path]})
+            assigned.add(name)
+        rows.append({
+            "corpus_row": corpus_row,
+            **{field: unit[field] for field in ("kind", "complete_ir_sha256", "graph_unit_record_cid",
+                                               "graph_ast_record_cid", "interpretation_record_cid")},
+            "checked_declarations": declarations,
+        })
+    _need(assigned == set(obligations), "corpus occurrences must cover every checked declaration exactly once")
+    evidence = contracts.seal_record({
+        "schema": "legal-source-bound-checked-corpus-occurrences/v1",
+        "graph_sha256": graph_sha256, "graph_cid": graph_cid,
+        "physical_request_sha256": expected_physical_request_sha256,
+        "current_review_observation_cid": review["record_cid"],
+        "checked_whole_project_observation_cid": checked["record_cid"],
+        "checked_under_explicit_hypotheses": True,
+        "formal_assumptions": checked["formal_assumptions"],
+        "source_definition_premise_required": True,
+        "fixture_only": original["fixture_only"],
+        "proof_authority": False, "admitted": False, "release_ready": False,
+        "training_mask": 0, "evaluation_gold_mask": 0,
+        "rows": rows,
+    })
+    _joined_release_guard()
+    return {**original, "checked_corpus_occurrences": evidence}
+
+
 def qualify_retained_physical_type_capture_v4(
         checked_release_report_raw, planned_request, original_files, stdout_raw, stderr_raw, *,
         expected_checked_release_report_sha256, expected_graph_sha256, expected_unit_id,

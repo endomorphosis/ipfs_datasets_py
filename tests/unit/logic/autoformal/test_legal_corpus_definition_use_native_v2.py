@@ -6514,6 +6514,7 @@ def test_reviewed_physical_definition_realization_installed_native_uses_one_orig
 def test_reviewed_source_bound_physical_installed_lean_binds_original_packet(
         bound_norm_installed_lake, source_bound_physical_native_case, tmp_path):
     from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+    from ipfs_datasets_py.utils.cid_utils import cid_for_dag_json
 
     executable, binary_pins = bound_norm_installed_lake
     operands, options = source_bound_physical_native_case
@@ -6535,8 +6536,14 @@ def test_reviewed_source_bound_physical_installed_lean_binds_original_packet(
     with pytest.raises(ValueError, match="live success handle was not issued by this process and native thread"):
         release.observe_reviewed_source_bound_native_component_v1(handle, packet, *operands,
             **receipt_options, **source_only)
-    result = release.observe_reviewed_source_bound_native_component_v1(
-        handle, packet, *operands, **receipt_options, **options)
+    graph = operands[2]
+    with pytest.raises(ValueError, match="checked corpus graph selection differs"):
+        release.observe_reviewed_source_bound_native_corpus_v1(
+            handle, packet, *operands, **receipt_options, **options,
+            expected_reviewed_corpus_graph=(options["expected_graph_sha256"], cid_for_dag_json({"different": "graph"})))
+    result = release.observe_reviewed_source_bound_native_corpus_v1(
+        handle, packet, *operands, **receipt_options, **options,
+        expected_reviewed_corpus_graph=(options["expected_graph_sha256"], graph["record_cid"]))
 
     checked = result["checked_whole_project_observation"]
     manifest = operands[0].to_dict()
@@ -6555,6 +6562,37 @@ def test_reviewed_source_bound_physical_installed_lean_binds_original_packet(
     assert result["fixture_only"] is True
     assert result["release_ready"] is result["admitted"] is result["Lean_admitted"] is False
     assert result["training_mask"] == result["evaluation_gold_mask"] == 0
+
+    corpus = result["checked_corpus_occurrences"]
+    assert corpus["graph_cid"] == graph["record_cid"]
+    assert corpus["current_review_observation_cid"] == result["current_review_observation"]["record_cid"]
+    assert corpus["checked_whole_project_observation_cid"] == checked["record_cid"]
+    assert corpus["fixture_only"] is corpus["source_definition_premise_required"] is True
+    assert corpus["proof_authority"] is corpus["admitted"] is corpus["release_ready"] is False
+    assert corpus["training_mask"] == corpus["evaluation_gold_mask"] == 0
+    assert len(corpus["rows"]) == len(manifest["units"]) == 3
+    declarations = []
+    for row, unit in zip(corpus["rows"], manifest["units"], strict=True):
+        assert all(row["corpus_row"][key] == unit[key] for key in (
+            "unit_id", "source_version_cid", "source_occurrence_cid", "document_revision"))
+        assert row["complete_ir_sha256"] == unit["complete_ir_sha256"]
+        assert row["graph_ast_record_cid"] == unit["graph_ast_record_cid"]
+        theorems = {item["declaration"] for item in row["checked_declarations"]}
+        assert set(unit["preservation_obligations"]).issubset(theorems)
+        for proof in row["checked_declarations"]:
+            declarations.append(proof["declaration"])
+            assert proof["axiom_dependencies"] == []
+            artifact = proof["compiled_artifact"]
+            assert artifact["sha256"] == expected_artifact_pins[artifact["path"]]
+    uses = [row for row in corpus["rows"] if row["kind"] == "norm"]
+    assert len(uses) == len({row["corpus_row"]["source_occurrence_cid"] for row in uses}) == 2
+    assert len({row["corpus_row"]["entry_cid"] for row in uses}) == 1
+    definition, = [row for row in corpus["rows"] if row["kind"] == "definition"]
+    assert any(row["declaration"].endswith(".definition_body_source_exact")
+               for row in definition["checked_declarations"])
+    assert len(declarations) == len(set(declarations)) == len(checked["obligations"])
+    assert set(declarations) == {row["declaration"] for row in checked["obligations"]}
+    (tmp_path / "checked-corpus-occurrences.json").write_bytes(canonical(corpus))
 
 
 def test_physical_native_workspace_and_file_caps_keep_exact_declared_compiler_argv():

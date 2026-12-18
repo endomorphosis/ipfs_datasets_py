@@ -1921,6 +1921,70 @@ def test_reviewed_retention_has_no_rate_when_baseline_has_no_exact_cases(reviewe
     }
 
 
+def test_reviewed_retention_reports_observed_wall_clock_and_unmeasured_cost(reviewed_retention_artifacts):
+    _, after, abstained = reviewed_retention_artifacts
+    report = _compare_reviewed_retention(abstained, after)
+
+    assert report["denominator"] == 3
+    assert report["before_outcome_counts"]["abstained"] == 3 and report["after_exact"] == 2
+    for side, artifact in (("before", abstained), ("after", after)):
+        payload = artifact.to_dict()["compiler_artifact"]["reviewed_source_span_producer_evaluation"]
+        observation = report["runtime_observations"][side]
+        assert observation["producer_callback_seconds"] == payload["producer_callback_seconds"]
+        assert observation["comparison_seconds"] == payload["comparison_seconds"]
+        assert observation["callback_and_comparison_seconds"] == artifact.metric_seconds
+        assert observation["accepted_semantic_count"] is None
+        assert observation["compute_and_cost"] == {
+            "status": "callback_and_comparison_wall_clock_only", "training_compute": None,
+            "model_cpu_compute": None, "model_gpu_compute": None, "inference_tokens": None,
+            "total_monetary_cost": None, "cost_per_correctly_accepted_formalization": None,
+        }
+
+
+@pytest.mark.parametrize(("side", "damage"), [
+    ("before", "missing_callback"), ("after", "boolean_callback"), ("after", "negative_comparison"),
+    ("before", "string_comparison"), ("after", "combined_time"), ("after", "accepted_count"),
+    ("before", "model_compute"), ("after", "zero_price"), ("after", "price_per_exact"),
+])
+def test_reviewed_retention_refuses_resealed_runtime_or_cost_claims(
+    reviewed_retention_artifacts, monkeypatch, side, damage,
+):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics
+
+    before, after, _ = reviewed_retention_artifacts
+    artifact = before if side == "before" else after
+    offered = artifact.to_dict()
+    payload = offered["compiler_artifact"]["reviewed_source_span_producer_evaluation"]
+    if damage == "missing_callback":
+        payload.pop("producer_callback_seconds")
+    elif damage == "boolean_callback":
+        payload["producer_callback_seconds"] = True
+    elif damage == "negative_comparison":
+        payload["comparison_seconds"] = -0.5
+    elif damage == "string_comparison":
+        payload["comparison_seconds"] = "0.5"
+    elif damage == "combined_time":
+        offered["metric_seconds"] += 1.0
+    elif damage == "accepted_count":
+        payload["accepted_semantic_count"] = 2
+    else:
+        field, value = {
+            "model_compute": ("model_cpu_compute", 1.0),
+            "zero_price": ("total_monetary_cost", 0.0),
+            "price_per_exact": ("cost_per_correctly_accepted_formalization", 2.0),
+        }[damage]
+        payload["compute_and_cost"][field] = value
+    resealed = _reseal_reviewed_retention(artifact, offered)
+    if side == "before":
+        before = resealed
+    else:
+        after = resealed
+    monkeypatch.setattr(legal_ir_semantic_metrics, "evaluate_complete_norm_payloads",
+                        lambda *_args, **_kwargs: pytest.fail("invalid observation reached the scorer"))
+    with pytest.raises(ValueError, match="retention producer (timing|compute and cost)"):
+        _compare_reviewed_retention(before, after)
+
+
 def test_reviewed_retention_joins_typed_expression_and_source_matches_on_each_frozen_case():
     _, _, _, _, rows, _, options = _producer_public_heldout_case()
     before_outputs = _producer_exact_outputs(rows)
@@ -2267,6 +2331,11 @@ def test_reviewed_retention_accepts_real_source_producer_checkpoint_change(revie
     assert report["producer_route"] == "normal_source_producer"
     assert report["denominator"] == report["counts"]["still_incorrect"] == 3
     assert report["baseline_exact"] == report["after_exact"] == 0 and report["retention_rate"] is None
+    for side, artifact in (("before", before), ("after", after)):
+        observation = report["runtime_observations"][side]
+        assert observation["callback_and_comparison_seconds"] == artifact.metric_seconds
+        assert observation["accepted_semantic_count"] is None
+        assert observation["compute_and_cost"]["cost_per_correctly_accepted_formalization"] is None
     left, right = report["before_source_generation"], report["after_source_generation"]
     assert left["input_commitment_sha256"] != right["input_commitment_sha256"]
     assert left["checkpoint_pair"]["model_checkpoint"]["sha256"] != right["checkpoint_pair"]["model_checkpoint"]["sha256"]

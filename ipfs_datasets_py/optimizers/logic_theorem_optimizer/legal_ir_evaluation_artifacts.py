@@ -2291,6 +2291,9 @@ def compare_reviewed_source_span_retention(before, after, *, expected_before_sha
     count literal matches to the same reference for each metric. The joint
     typed-expression and source-binding metric requires both matches on the
     same case and says nothing about source fidelity or legal correctness.
+    Runtime observations retain the saved producer callback and comparison
+    wall clocks. Model compute, monetary cost, and legal acceptance remain
+    unmeasured.
     The normal source-producer route also replays its
     observed input commitments: only checkpoint artifacts and their derived
     profile ID may vary. Generic callbacks require the same literal profile.
@@ -2482,6 +2485,21 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
         require(type(payload) is dict and type(payload.get("configuration")) is dict
                 and offered["metadata"].get("content_sha256") == stable_digest(payload),
                 "complete reviewed producer evaluation artifact required")
+        scope = _reviewed_producer_measurement_scope()
+        require(all(field in payload and payload[field] == value for field, value in scope.items()),
+                "retention producer compute and cost claims differ")
+        callback_seconds = payload.get("producer_callback_seconds")
+        comparison_seconds = payload.get("comparison_seconds")
+        combined_seconds = offered["metric_seconds"]
+        try:
+            valid_seconds = all(type(value) in (int, float) and math.isfinite(value) and value >= 0
+                                for value in (callback_seconds, comparison_seconds, combined_seconds))
+        except OverflowError:
+            valid_seconds = False
+        require(valid_seconds and callback_seconds + comparison_seconds == combined_seconds,
+                "retention producer timing differs from the saved callback and comparison")
+        observation = dict(producer_callback_seconds=callback_seconds, comparison_seconds=comparison_seconds,
+                           callback_and_comparison_seconds=combined_seconds, **scope)
         config = payload["configuration"]
         rich_profile = type(config.get("profile")) is str and config["profile"] in {
             "reviewed-source-span-producer-heldout-rich-TRAIN/v1",
@@ -2581,10 +2599,10 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
                         and type(item["sha256"]) is str and re.fullmatch(r"[0-9a-f]{64}", item["sha256"])
                         for item in checkpoints.values()),
                 "complete declared retention checkpoint identities required")
-        return offered, payload, config
+        return offered, payload, config, observation
 
-    previous, prior_payload, prior_config = capture(before, expected_before_sha256)
-    current, next_payload, next_config = capture(after, expected_after_sha256)
+    previous, prior_payload, prior_config, prior_observation = capture(before, expected_before_sha256)
+    current, next_payload, next_config, next_observation = capture(after, expected_after_sha256)
 
     def normal_source_observation(offered, payload, config):
         metadata = offered["metadata"]
@@ -3222,6 +3240,7 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
         "before_outcome_counts": prior_scores["outcome_counts"], "after_outcome_counts": next_scores["outcome_counts"],
         "complete_payload_coverage": {"before": complete_payload_coverage(prior_scores),
                                       "after": complete_payload_coverage(next_scores)},
+        "runtime_observations": {"before": prior_observation, "after": next_observation},
         "paired_exactness_transitions": {
             "scope": "paired_literal_matches_to_the_same_reference",
             "denominator": len(cases), "metric_counts": match_counts,
