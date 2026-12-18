@@ -2539,22 +2539,23 @@ class DuckDBProofStore:
                     key_digest=unified.digest,
                     single_flight_shared=True,
                 )
-            if self._connection is not None:
-                result = self.lookup(key, require_result_authority=require_result_authority,
-                    max_evidence_authority=max_evidence_authority, max_trust_level=max_trust_level, now=now)
-                return VerificationCacheLookup(entry=result.entry, hit=result.hit, usable=result.usable,
-                    reason=CacheLookupReason.SINGLE_FLIGHT_SHARED if result.usable else result.reason,
-                    key_digest=result.key_digest, age_seconds=result.age_seconds, single_flight_shared=True)
-            current = time.time() if now is None else float(now)
-            ceiling = self._trust_ceiling(max_trust_level, max_evidence_authority)
-            return self._evaluate_entry(
-                flight.entry,
-                unified,
-                max_trust_level=ceiling,
-                max_evidence_authority=max_evidence_authority,
-                now=current,
-                single_flight_shared=True,
+            # A completed flight can outlive its cache selection while this
+            # caller waits. Replay the current entry under the caller's policy.
+            result = self.lookup(
+                unified if self._connection is None else key,
                 require_result_authority=require_result_authority,
+                max_evidence_authority=max_evidence_authority,
+                max_trust_level=max_trust_level,
+                now=now,
+            )
+            return VerificationCacheLookup(
+                entry=result.entry,
+                hit=result.hit,
+                usable=result.usable,
+                reason=CacheLookupReason.SINGLE_FLIGHT_SHARED if result.usable else result.reason,
+                key_digest=result.key_digest,
+                age_seconds=result.age_seconds,
+                single_flight_shared=True,
             )
 
         try:
