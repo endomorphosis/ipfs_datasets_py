@@ -3326,3 +3326,614 @@ def local_group_forces(*, forces, forces_sha256, **local):
     require(file_sha(folder/"receipt.json")==forces_sha256 and _force_producers()==result["producers"]
             and file_sha(local["items"]/"receipt.json")==local["items_sha256"],"group forces changed during replay")
     return result,objects,exe
+
+
+_RESERVATION_SCHEMA = "legal-uslm-source-reservations/v1"
+_RESERVATION_FILES = frozenset((
+    "inventory.jsonl", "terms.jsonl", "terms.flr", "groups.jsonl", "blocks.tsv", "attribution.tsv",
+    "frames.json", "comparisons.json", "signatures.json", "formulas.json", "profiles.json",
+    "coverage.tsv.gz", "dispositions.jsonl", "expressions.jsonl", "summary.json",
+))
+_RESERVATION_OPEN = (*_ITEM_OPEN, "unconditional_inference", "definition_context_resolved",
+                     "model_inference", "positive_action_inferred", "opposing_law_inferred")
+
+
+def _reservation_sources(local):
+    """Bind the pre-abstention ledger and portable template copies to the original captures."""
+    import json
+    from pathlib import Path
+    from . import uscode_definitions as d, uscode_uslm as u, legal_relational_contrast as contrast
+    from .uscode_uslm import require, wire, sha, file_sha
+
+    proof, _, index, files = u._snapshot_plan(local["proof"], local["proof_sha256"])
+    proj, _, projections, _ = u._snapshot_plan(local["projections"], local["projections_sha256"])
+    require(local["proof_sha256"] == d._USLM_PROOF_SOURCE and sha(wire(index)) == d._USLM_PROOF_INDEX,
+            "different reservation corpus")
+    coords = local["coordinates"]
+    routes = index["inputs"]
+    opt, headers = {}, {}
+    for role in ("inventory", "crosswalk", "routes", "additional", "unified", "templates", "meanings",
+                 "bodies", "constructions", "predications"):
+        r = routes[role]
+        folder = Path(r["path"]).parent
+        if r["path"].endswith("/manifest.json"):
+            opt[role] = coords / folder
+            headers[role] = d._pinned_json(opt[role]/"manifest.json", r["sha256"])
+        else:
+            opt[role] = proof / folder
+            header = json.loads(u._snapshot_read(proof, r["path"], files[r["path"]]))
+            meta = files[r["path"]]
+            require(header["passed"] is True and meta.get("original_sha256", meta["sha256"]) == r["sha256"]
+                    and (meta.get("transformation") == "path-tokens" if "original_sha256" in meta
+                         else "transformation" not in meta),
+                    "unconfirmed reservation dependency")
+            headers[role] = header
+        opt[role+"_sha256"] = r["sha256"]
+        require(headers[role]["schema"] == r["schema"], "different reservation schema")
+    prior = headers["additional"]
+    require(prior["schema"] == d._MODAL_REMAINDER and all(prior[k] is False for k in d._LIMITS) and
+            all(prior[k+"_sha256"] == routes[k]["sha256"] for k in ("inventory", "unified", "bodies",
+                "crosswalk", "navigation", "lists", "meanings", "nested", "routes")) and
+            headers["bodies"]["routes_sha256"] == opt["routes_sha256"], "unrelated modal inventory")
+    old = headers["unified"]
+    require(file_sha(opt["additional"]/"blocks.tsv") == prior["files"]["blocks.tsv"] and
+            old["bodies_sha256"] == opt["bodies_sha256"] and
+            file_sha(local["rebuilt"]/"unified"/"observed.tsv") == old["dispatch"]["observed_sha256"],
+            "changed modal observations")
+    paths = {}
+
+    def portable(role, name):
+        path = str(Path(routes[role]["path"]).parent/name)
+        meta = projections["components"][path]
+        original = (headers[role]["formulas_sha256"] if role == "templates" else headers[role]["files"][name])
+        require(meta["parent"] == role and meta.get("original_sha256", meta["sha256"]) == original and
+                (meta.get("transformation") == "path-tokens" if "original_sha256" in meta
+                 else "transformation" not in meta), "unrelated portable references")
+        paths[path] = {"historical":original, "portable":meta["sha256"]}
+        raw = u._snapshot_read(proj, path, meta)
+        return raw if name.endswith(".jsonl") else json.loads(raw)
+
+    # Template path tokens change stored report digests. Preserve both identities,
+    # compare the portable ASTs and separately match the *original* selectors.
+    flat = portable("templates", "formulas.jsonl").splitlines()
+    records = {}
+    for i, op in enumerate(contrast._CONTEXT_OPS):
+        record = json.loads(flat[i])
+        key = ("definition", 0, "collective", op, "", "")
+        require(record["index"] == i and tuple(record["program"]) == key, "different direction ordering")
+        records[key] = record
+    tables = portable("meanings", "tables.json")
+    modal = portable("unified", "contrasts.json")
+    directives = portable("unified", "formulas.json")
+    selected = portable("meanings", "formulas.json")
+    original = portable("constructions", "formulas.json")
+    frames = contrast._construction_frames(modal, tables)
+    require(wire(contrast.definition_contexts(records)) == wire(tables) and
+            wire(frames) == wire(portable("constructions", "frames.json")) and
+            original["directions"] == selected and set(selected) == set(contrast._CONTEXT_OPS) and
+            original["table_sha256"] == headers["meanings"]["files"]["tables.json"] and
+            set(directives) == set(original["directives"]) == set(contrast._MODAL_FORMS),
+            "different attribution frame or formula")
+    for k, frame in contrast.modal_contrasts()["contexts"].items():
+        saved = modal["contexts"][k]
+        require(set(saved) == set(frame) and all(wire(saved[name]) == wire(v) for name,v in frame.items()
+                if name not in ("producer_sha256", "reports")), "different modal truth tables")
+    for k,v in directives.items():
+        require(original["directives"][k] == {name:v[name] for name in ("instance","request_sha256","report_sha256")}
+                and v["request_sha256"] == sha(contrast._modal_request(k))
+                and all(v[f]["exact_native_ast_roundtrip"] is True for f in ("tdfol","deontic_fol")),
+                "unbound modal projection")
+    views = {}
+    for k,v in selected.items():
+        view = _formula_selector(tuple(v["program"]), contrast._collective_template(records,k))
+        require(set(v) == set(view) and set(view["projections"]) == set(v["projections"]) and
+                all(view[name] == value for name,value in v.items() if name not in ("template_sha256","projections"))
+                and v["projections"]["description_logic"] == view["projections"]["description_logic"],
+                "different portable formula interface")
+        views[k] = view
+    raw = portable("unified", "readings.jsonl")
+    require(sha(raw) == old["files"]["readings.jsonl"], "different modal ledger")
+    return opt, headers, records, tables, frames, {**original, "portable_directions":views,
+            "parent_digests":paths}, raw
+
+
+def _reservation_join(part, key, digest, stage, old):
+    """Check the existing cue address byte for byte before considering a new reading."""
+    import json
+    from . import uscode_uslm as u, legal_relational_contrast as contrast
+    from .uscode_uslm import require, wire
+    if len(part) != 12:
+        require(stage not in ("prior", "prior_no_reading"), "orphaned prior cue")
+        return None
+    raw = next(old, b"")
+    require(raw, "missing prior cue")
+    m = json.loads(raw)
+    start = part[5]
+    left, cue, right, mode = part[8:12]
+    a, b = start + len(left), start + len(left) + len(cue)
+    readings = list(contrast._CUE_READINGS[mode])
+    require(m["id"] == key and m["node"] == part[1] and m["owner"] == part[2]
+            and m["mode"] == mode == u.cue_mode(left,cue) and m["flags"] == part[6]
+            and part[7] == "s" and m["source_sha256"] == digest and m["position"] == list(part[3:5])
+            and m["ranges"] == [[start,a],[a,b],[b,b+len(right)]] and m["readings"] == readings
+            and m["meaning_selected"] is False and wire(m) == raw
+            and stage == ("prior" if readings else "prior_no_reading"), "misbound negative cue")
+    return u.sha(raw)
+
+
+def _reservation_part(ctx, link, p, route, unit, stage, old_sha256, nominal, group):
+    """Treat a proposal inside a definition solely as a contextual alternative."""
+    from . import uscode_uslm as u, uscode_definitions as d
+    from .uscode_uslm import require, sha, wire
+
+    m, row = ctx.member, ctx.row
+    b, offset = p[0], p[5]
+    key = ctx.key+":"+str(offset)
+    s = "".join(p[8:11])
+    active = bool(row["owner"]) and not row["status_in_path"]
+    mask, queries = map(int,nominal[3:5])
+    direct = bool(mask)
+    nominal_link = nominal[6] == "candidate"
+    prior = direct or nominal_link or bool(queries)
+    scope = group[4]
+    require(nominal[:3] == group[:3] == [m,str(b),str(offset)] and
+            unit["range"] == [offset,offset+len(s)] and row["text"][slice(*unit["range"])] == s and
+            group[3] == str(int(prior)) and scope in ("context","subpart","outside","leaf") and
+            stage in ("prior_no_reading","inside_definition_block") and
+            (stage == "prior_no_reading") == (old_sha256 is not None), "shifted supplemental site")
+    audit = dict(id=key, node=p[1], owner=p[2], start=list(p[3:5]), part=unit["range"], flags=p[6],
+                 part_sha256=sha(s.encode()), block_sha256=row["sha256"], route_sha256=sha(wire(unit)),
+                 parent=stage, previous_sha256=old_sha256, split=link.get("split"), active=active,
+                 prior_direct=direct, nominal=nominal_link, queries=queries, group=scope, prior_union=prior,
+                 definition_context=stage=="inside_definition_block", added_direct=False, new_anchor=False,
+                 attributed=False, **d._LIMITS)
+    if direct or nominal_link or not active:
+        gap = "already_direct" if direct else "nominal_link" if nominal_link else "inactive_or_unowned"
+        return {**audit, "gap":gap}, None
+    proposal = u.modal_segment(s, key=key, flags=p[6], kind=p[7], container=row["container"],
+                               labels=unit.get("labels",()))
+    if proposal.get("gap") != "constitutive_or_scope":
+        return {**audit, "gap":proposal.get("gap","separate_modal_profile")}, None
+    proposal.update(member=m, block=b, node=p[1], owner=p[2], position=list(p[3:5]), part=unit["range"],
+                    part_sha256=audit["part_sha256"], block_sha256=row["sha256"], related=route["related"],
+                    routing=unit, split=link.get("split"), **d._LIMITS)
+    identity = sha(wire(proposal))
+    result = d._construction_source(proposal,s,identity)
+    audit.update(proposal_sha256=identity, gap=result.get("gap"))
+    if result["status"] == "hypothesis":
+        # The term may be usable only under a surrounding definition or list.
+        # In that case do not credit it as a new direct anchor.
+        eligible = not audit["definition_context"] and scope == "outside"
+        require(audit["definition_context"] or (result["instrument"] and
+                result["direction"] == "exclusion" and p[-1] == "open" and
+                result["positions"]["modal"] == [len(p[8]),len(p[8])+len(p[9])]),
+                "unsupported negative reading")
+        audit.update(attributed=True, added_direct=eligible, new_anchor=eligible and not prior,
+                     relation=result["relation"], direction=result["direction"],
+                     mode=result["mode"], alternatives=result["instructions"])
+    return audit, (proposal,s,identity)
+
+
+def _reservation_stream(local, opt, heads, readings, parent, out, counts, books):
+    import gzip
+    from . import uscode_uslm as u, uscode_definitions as d
+    from .uscode_uslm import require, file_sha, wire
+
+    source = u.routed_contexts(opt["inventory"],opt["crosswalk"],opt["routes"],
+            **{k:opt[k] for k in ("inventory_sha256","crosswalk_sha256","routes_sha256")})
+    bodies = u.body_blocks(opt["bodies"],heads["bodies"])
+    old = iter(readings.splitlines(keepends=True))
+    nominal = d._pinned_json(local["nominals"]/"receipt.json",local["nominals_sha256"])
+    checks = [(local[name]/"parts.tsv.gz",p["files"]["parts.tsv.gz"])
+              for name,p in (("nominals",nominal),("items",parent))]
+    checks.append((opt["additional"]/"blocks.tsv",heads["additional"]["files"]["blocks.tsv"]))
+    require(all(file_sha(p)==v for p,v in checks), "changed reservation rosters")
+    with gzip.open(checks[0][0]) as names, gzip.open(checks[1][0]) as groups, checks[2][0].open("rb") as status, \
+            (out/"dispositions.jsonl").open("xb") as ledger, d._gzip_output(out/"coverage.tsv.gz") as coverage:
+        for (ctx,link,route),(member,b,text,parts) in zip(source,bodies,strict=True):
+            meta = next(status,b"").decode().removesuffix("\n").split("\t")
+            require(len(meta)==6 and meta[:2] == [member,str(b)] and member == ctx.member and
+                    (b,text)==(ctx.row["block"],ctx.row["text"]) and ctx.row["sha256"]==link["sha256"] and
+                    ctx.key==f"{member}:{b}", "different supplemental source")
+            before = meta[2].split(",")
+            stages = iter(meta[5].split(",") if meta[5] else ())
+            book = books[member]
+            book["blocks"] += 1
+            previous = new = individual = leaf = 0
+            for p,unit in zip(parts,route["parts"] or [None],strict=True):
+                if p[7] not in ("f","s"):
+                    continue
+                stage = next(stages,None)
+                require(stage and (stage != "inside_definition_block" or
+                        {"term","guarded_term"}.intersection(before)), "wrong definition context")
+                key = ctx.key+":"+str(p[5])
+                old_sha = _reservation_join(p,key,ctx.row["sha256"],stage,old)
+                book["cues"] += old_sha is not None
+                book["parts"] += 1
+                n = next(names,b"").decode().removesuffix("\n").split("\t")
+                g = next(groups,b"").decode().removesuffix("\n").split("\t")
+                require(len(n)==len(g)==7 and n[:3]==g[:3]==[member,str(b),str(p[5])],
+                        "shifted coverage ledger")
+                has_direct = int(n[3]) != 0
+                available = has_direct or int(n[4]) != 0 or n[6]=="candidate"
+                whole = not available and g[4]=="leaf"
+                require(g[3]==str(int(available)), "inconsistent earlier coverage")
+                book["prior_direct"] += has_direct
+                book["prior_union"] += available
+                book["prior_open_leaf"] += whole
+                previous += available
+                added = 0
+                fresh = 0
+                if stage in ("prior_no_reading","inside_definition_block"):
+                    audit, proposal = _reservation_part(ctx,link,p,route,unit,stage,old_sha,n,g)
+                    ledger.write(wire(audit))
+                    book[stage] += 1
+                    if audit["attributed"]:
+                        book["attributed:"+stage] += 1
+                    else:
+                        book["skipped:"+stage+":"+audit["gap"]] += 1
+                    added, fresh = int(audit["added_direct"]), int(audit["new_anchor"])
+                    book["gained_direct"] += added
+                    book["gained_union"] += fresh
+                    book["overlap_query"] += added and not fresh
+                    book["new_in_untouched"] += fresh and n[5]=="untouched"
+                    if proposal:
+                        yield proposal
+                require(not (added and has_direct) and not (fresh and (available or whole)),
+                        "double-counted source")
+                new += fresh
+                individual += added
+                leaf += whole
+                coverage.write(d._tsv(*g[:3],int(has_direct),int(available),g[4],added,fresh,
+                                      int(has_direct or added),int(available or fresh)))
+            require(next(stages,None) is None,"excess dispositions")
+            book["distinct_blocks"] += individual > 0
+            book["previously_open_blocks"] += not (previous or leaf) and new > 0
+        require(next(old,None) is next(names,None) is next(groups,None) is next(status,None) is None,
+                "trailing source rows")
+    require(all(file_sha(p)==v for p,v in checks), "reservation inputs changed")
+    require([m["member"] for m in heads["bodies"]["members"]] == list(u.member_names()),
+            "different reservation book roster")
+    for entry in heads["bodies"]["members"]:
+        book = books[entry["member"]]
+        require(book["blocks"] == entry["counts"].get("blocks",0) and
+                book["parts"] == sum(entry["counts"].get(k,0) for k in ("f","s")),
+                "incomplete reservation member")
+        counts.update(book)
+    base = parent["counts"]
+    require(len(books) == len(u.member_names()) and
+            all(counts[k] == base[k] for k in ("blocks","parts","prior_direct","prior_union"))
+            and counts["prior_open_leaf"] == base["open:leaf"] and counts["cues"] == heads["unified"]["counts"]["cue"]
+            and all(counts[k] == heads["additional"]["counts"]["part:"+k] for k in
+                    ("prior_no_reading","inside_definition_block"))
+            and counts["prior_no_reading"] == heads["unified"]["counts"]["no_modal_reading"] and
+            counts["gained_direct"] == counts["gained_union"] + counts["overlap_query"],
+            "incomplete reservation population")
+    counts["books"] = len(books)
+    counts["empty_books"] = sum(not item["blocks"] for item in books.values())
+    counts["direct_after"] = counts["prior_direct"] + counts["gained_direct"]
+    counts["union_after"] = counts["prior_union"] + counts["gained_union"]
+    counts["without_whole_leaf_after"] = counts["parts"]-counts["union_after"]-counts["prior_open_leaf"]
+    require(counts["without_whole_leaf_after"] == base["open_without_whole_leaf"]-counts["gained_union"] >= 0,
+            "changed union denominator")
+
+
+_RESERVATION_LOGIC = r'''
+def data : String := include_str "attribution.tsv"
+
+-- A pair of candidate judgments may share an instrument and proposition.
+-- Whether the terms correspond is *itself* an assumption.
+variable {I P : Type}
+
+def Joint (i : I) (q : P) (allow forbid : Prop) : Prop :=
+  ∃ m : Origin I P, (allow → m.supports i q) ∧ (forbid → Reserved m i q)
+
+theorem exactConflict (i : I) (q : P) (allow forbid : Prop) :
+    Joint i q allow forbid ↔ ¬ (allow ∧ forbid) := by
+  constructor
+  · intro joint both
+    obtain ⟨m,on,off⟩ := joint
+    exact opposedAtOneOrigin m i q (on both.left) (off both.right)
+  · intro apart
+    exact ⟨⟨fun _ _ => allow,fun _ => False⟩,fun h => h,fun h y => apart ⟨y,h⟩⟩
+
+theorem conflictByWitness (i : I) (q : P) (allow forbid : Prop) :
+    Joint i q allow forbid ↔ ¬ (allow ∧ forbid) :=
+  ⟨fun ⟨_,on,off⟩ ⟨yes,no⟩ => off no (on yes),
+   fun apart => ⟨⟨fun _ _ => ¬ forbid, fun _ => True⟩,
+     fun yes no => apart ⟨yes,no⟩,fun no h => h no⟩⟩
+
+theorem sameScope (i : I) (q : P) (a b c d : Prop) :
+    Joint i q (a ∧ b) (c ∧ d) ↔ ¬ ((a ∧ b) ∧ (c ∧ d)) :=
+  exactConflict i q _ _
+
+theorem separateOrigins (i j : I) (q : P) (apart : i ≠ j) (a b : Prop) :
+    ∃ m : Origin I P, (a → Reserved m i q) ∧ (b → m.supports j q) := by
+  obtain ⟨m,no,yes⟩ := otherGround (q:=q) i j apart
+  exact ⟨m,fun _ => no,fun _ => yes⟩
+
+theorem separateClaims (i : I) (q r : P) (apart : q ≠ r) (a b : Prop) :
+    ∃ m : Origin I P, (a → Reserved m i q) ∧ (b → m.supports i r) :=
+  ⟨⟨fun _ x => x = r,fun _ => False⟩,fun _ => apart,fun _ => rfl⟩
+
+theorem eitherActual (i : I) (q : P) (a b : Prop) (apart : ¬ (a ∧ b)) (z : Prop) :
+    ∃ m : Origin I P, (a → m.supports i q) ∧ (b → Reserved m i q) ∧ (m.actual q ↔ z) :=
+  ⟨⟨fun _ _ => a,fun _ => z⟩,fun h => h,fun n y => apart ⟨y,n⟩,Iff.rfl⟩
+
+def feasible (a b c d : Bool) : Bool :=
+  (testStatus formula_inclusion b a false && testStatus formula_exclusion d c false) ||
+  (testStatus formula_inclusion b a true && testStatus formula_exclusion d c true)
+
+theorem sourceAgreement (i : I) (q : P) (a b c d : Bool) :
+    Joint i q (a = true ∧ b = true) (c = true ∧ d = true) ↔ feasible a b c d = true := by
+  apply Iff.trans (sameScope i q _ _ _ _)
+  cases a <;> cases b <;> cases c <;> cases d <;> decide
+
+theorem separateResult (a b c d : Bool) :
+    (testStatus formula_inclusion b a true && testStatus formula_exclusion d c false) = true := by
+  cases a <;> cases b <;> cases c <;> cases d <;> decide
+
+theorem notWholeClaim (i : I) (q : P) :
+    (∃ m : Origin I P, Reserved m i q ∧ m.actual q) ∧
+    (∃ m : Origin I P, Reserved m i q ∧ ¬ m.actual q) := neitherFollows i q
+'''
+
+
+def _reservation_term(row):
+    from . import uscode_roundtrip as r
+    from .uscode_uslm import require, sha, _clause_key
+    fields = r._attr_fields(row)
+    term = r.attribution_term(fields)
+    text = r.attribution_prose(term)
+    require(_clause_key(row["id"]) and r.parse_attribution_term(term) == fields and
+            sha(text.encode()) == row["part_sha256"] and
+            row["part"][1] == row["part"][0] + len(text), "different reservation term")
+    return dict(id=row["id"], wording=text, term=term, status=fields[6], mode=fields[3],
+                relation=fields[5], participant=fields[7]=="available", readings=row["instructions"])
+
+
+def _reservation_proofs(rows):
+    """Compile the existing decoder packets as deterministic projections. No model labels are supplied."""
+    from . import uscode_roundtrip as r
+    from .uscode_uslm import require
+    module = "USCodeReservations"
+    prefix = r._ATTR_LEAN.replace("namespace USCodeAttributionDecoder","namespace "+module)
+    paths = {module+"."+k:module+".lean" for k in re.findall(r"^theorem (\w+)",prefix+_RESERVATION_LOGIC,re.M)}
+    controls = re.findall(r"^theorem (\w+)",_RESERVATION_LOGIC,re.M)
+    code = [prefix, _RESERVATION_LOGIC, "".join("#print axioms "+k+"\n" for k in controls)]
+    items, expected = [],bytearray()
+    for row in rows:
+        declaration, labels, ns, observation = r._attr_declaration(row,row["term"],strategies=True)
+        names = [label.replace("USCodeAttributionDecoder.",module+".",1) for label in labels]
+        require(not paths.keys() & set(names) and len(set(names)) == len(names), "duplicate reservation theorem")
+        paths.update(dict.fromkeys(names,module+".lean"))
+        code.append(declaration)
+        items.append("("+r._list_literal(row["id"])+", "+ns+".emitted)")
+        expected.extend(b"P\t"+observation)
+    require(items and len(paths) == len(controls)+4+6*len(items), "missing reservation proof")
+    chunks = []
+    for i in range(0,len(items),32):
+        key = "part"+str(i)
+        code.append("def "+key+" : List (String × Packet) := [\n  "+",\n  ".join(items[i:i+32])+"]\n")
+        chunks.append(key)
+    code.append("def decoded : List (List (String × Packet)) := ["+",".join(chunks)+"]\n")
+    code.append("end "+module+"\n")
+    return "".join(code),paths,bytes(expected)
+
+
+def _reservation_reader():
+    """Refine the original reader at the unresolved shape only. Keep all source and frame checks."""
+    from . import uscode_definitions as d, uscode_roundtrip as r
+    from .uscode_uslm import require
+
+    packet = r._attr_readback()
+    check = packet[packet.index("def checkPacket"):packet.index("def main")]
+    code = d._CONSTRUCTION_READBACK
+    changes = [
+        ("import USCodeAttribution\n", "import USCodeReservations\n"),
+        ("open USCodeAttribution USCodeConjunctions\n",
+         "open USCodeAttribution USCodeConjunctions USCodeReservations\n"),
+        ("USCodeAttribution.data.toSlice", "USCodeReservations.data.toSlice"),
+        ('    | .fragment _ => some "f"', '    | .candidate _ _ _ .unresolved => some "s"\n'
+         '    | .fragment _ => some "f"'),
+        ("  let (mode,tag) ← if instrument then do\n      guard",r'''  if let .candidate left token right .unresolved := p.form then
+    guard (instrument && left.length == b && token == cue && c+right.length == s.length)
+  let (mode,tag) ← if instrument then do
+      guard'''),
+        ("def inspectAttribution", check+"def inspectAttribution"),
+        ("    let requested := targets",r'''    let requested := targets
+    let mut entries : Array (String × Packet) := #[]
+    for block in USCodeReservations.decoded do
+      for packet in block do
+        entries := entries.push packet
+    unless entries.size == requested.size do throw (IO.userError "missing attribution packet")
+    let packets := entries'''),
+        ("          h.putStrLn ans", r'''          let some (ref,pkt) := packets[prev.size]? | throw (IO.userError "lost packet")
+          unless key == ref && pkt.prose == p.form.source && p.owner != 0 do
+            throw (IO.userError "wrong attribution address or text")
+          h.putStrLn ans'''),
+    ]
+    for old,new in changes:
+        require(code.count(old)==1, "reservation reader signature changed")
+        code = code.replace(old,new)
+    return code + r'''
+    let mut k := 0
+    for chunk in USCodeReservations.decoded do
+      for (key,p) in chunk do
+        let some entry := items[k]? | throw (IO.userError "missing attribution packet")
+        let some fields := checkPacket p | throw (IO.userError "invalid reservation")
+        unless requested.contains key && entry.literal == p.condition &&
+               entry.spelling == (fields[5]?.getD "") ++ "|" ++ p.headWord do
+          throw (IO.userError "different packet roles")
+        h.putStrLn (String.intercalate "\t" ("P" :: key :: fields))
+        k := k+1
+    unless k == items.size do throw (IO.userError "incomplete packet set")
+    for a in [false,true] do
+      for b in [false,true] do
+        for c in [false,true] do
+          for d in [false,true] do
+            let together := feasible a b c d
+            let split := testStatus formula_inclusion b a true && testStatus formula_exclusion d c false
+            h.putStrLn (String.intercalate "\t" ["C", encodeBit a ++ encodeBit b ++ encodeBit c ++ encodeBit d,
+              encodeBit together, encodeBit split])
+'''
+
+
+def _reservation_controls():
+    from itertools import product
+    from .uscode_definitions import _tsv
+
+    for a,b,c,d in product((0,1), repeat=4):
+        yield _tsv("C", f"{a}{b}{c}{d}", 1-int(a and b and c and d), 1)
+
+
+def _reservation_expressions(out):
+    """Rebind every alternative with its original spelling and guard. Exercise both copy alphabets."""
+    import json
+    from collections import Counter
+    from . import uscode_roundtrip as r
+    from .uscode_uslm import require, wire, sha
+    rows, counts = [],Counter()
+    with (out/"inventory.jsonl").open("rb") as source, (out/"expressions.jsonl").open("xb") as target:
+        for raw in source:
+            item = json.loads(raw)
+            if item["status"] != "hypothesis":
+                continue
+            row = _reservation_term(item)
+            require(item["sequence"] == len(rows) and all(not item[k] for k in
+                    ("meaning_selected","admitted","source_semantics_verified","training_qualified")),
+                    "different reservation sequence")
+            receipts = {}
+            for mode, runs in (("literal",False),("runs",True)):
+                receipts[mode] = {}
+                for direction in ("encode","decode"):
+                    pair = r._attr_pair(row,direction,runs=runs)
+                    receipts[mode][direction] = sha(wire(pair))
+                    counts[mode+":"+direction] += 1
+            key = sha(wire([item["id"],row["term"]]))
+            target.write(wire({**row,"occurrence_sha256":sha(raw),"paired_sha256":receipts,
+                "source_sha256":item["part_sha256"],"assumptions":item["assumptions"],"split":item["split"],
+                "lean_namespace":"USCodeReservations.Attr"+key,"model_inference":False,
+                "attribution_selected":False,"scope_established":False}))
+            rows.append(row)
+    return rows,counts
+
+
+def _reservation_sweep(local, parent, out):
+    from collections import Counter,defaultdict
+    from . import uscode_definitions as d
+    from .uscode_uslm import require, wire, file_sha
+    opt, heads, records, tables, frames, bindings, previous = _reservation_sources(local)
+    counts,books = Counter(),defaultdict(Counter)
+    stream = _reservation_stream(local,opt,heads,previous,parent,out,counts,books)
+    files,table,expected,attributions,totals = d._construction_sweep(
+        stream, header=heads["predications"], enumerations=opt["predications"],
+        out=out, records=records, tables=tables, frames=frames, bindings=bindings)
+    rows,cycles = _reservation_expressions(out)
+    code,names,packets = _reservation_proofs(rows)
+    controls = b"".join(_reservation_controls())
+    observed = expected+packets+controls
+    counts.update(expressions=len(rows), alternatives=attributions["readings"],
+                  models=attributions["frames"], groups=attributions["groups"],
+                  same_spelling_pairs=totals["same_spelling"], compared_pairs=totals["pairs_compared"],
+                  status_open=attributions["direction:none"], controls=controls.count(b"\n"),
+                  rows=observed.count(b"\n"), copy_pairs=sum(cycles.values()))
+    require(counts["expressions"] == counts["attributed:prior_no_reading"]+
+            counts["attributed:inside_definition_block"] == attributions["hypothesis"] and
+            counts["copy_pairs"] == 4*len(rows) and counts["controls"] == 16 and
+            counts["rows"] == attributions["observed_rows"]+len(rows)+16, "missing conditional alternatives")
+    summary = dict(counts=counts, members=books, attributions=attributions, spelling=totals, codecs=cycles,
+                   coverage=["member","block","offset","prior_direct","prior_union","group_scope",
+                             "added_direct","added_union","direct_after","union_after"],
+                   conditions=["The instrument, relation, target and active context require a mapping.",
+                    "Only prior empty readings outside definitions and groups enter direct coverage.",
+                    "Union includes term queries and nominal restrictions. Whole item links are separate.",
+                    "The six-column block table is against the earlier predications baseline only.",
+                    "A common word nominates a comparison. No mapping or legal conclusion is selected."],
+                   opportunity="deterministic_projection", **d._LIMITS)
+    (out/"summary.json").write_bytes(wire(summary))
+    files.update({k:file_sha(out/k) for k in ("summary.json","coverage.tsv.gz","dispositions.jsonl","expressions.jsonl")})
+    return (files,table,observed,counts),code,names
+
+
+def _reservation_producers():
+    import inspect
+    from . import uscode_roundtrip as r
+    from .uscode_uslm import sha,wire
+    functions = (_reservation_sources, _reservation_join, _reservation_part, _reservation_stream,
+                 _reservation_term, _reservation_proofs, _reservation_reader, _reservation_controls, _force_parents,
+                 _reservation_expressions, _reservation_sweep, _reservation_producers, _reservation_check,
+                 build_reservations, local_reservations, _formula_selector, r._attr_fields, r._attr_options,
+                 r.attribution_term, r.parse_attribution_term, r.attribution_prose, r._attr_prose, r._attr_pair,
+                 r._attr_stream, r._attr_runs, r._attr_output, r._attr_declaration, r._attr_readback, r._list_literal)
+    return {**_item_producers(), __name__+".reservations":sha(wire([
+        _RESERVATION_SCHEMA, sorted(_RESERVATION_FILES), _RESERVATION_LOGIC, _RESERVATION_OPEN,
+        r._ATTR_LEAN, r._ATTR_GOAL, r._ATTR_BODIES, r._ATTR_MODES, r._ATTR_LITERALS,
+        r._ATTR_TERM.pattern, *[inspect.getsource(f) for f in functions]]))}
+
+
+def _reservation_check(receipt,generated,code,names,reader):
+    from .uscode_uslm import require,sha,wire
+    files,table,expected,counts=generated
+    read=receipt["dispatch"]
+    require(set(files)==_RESERVATION_FILES and files==receipt["files"] and sha(table)==files["attribution.tsv"]
+            and sha(code.encode())==receipt["source_sha256"] and sha(wire(names))==receipt["theorems_sha256"]
+            and wire(counts)==wire(receipt["counts"]) and counts["rows"]==read["rows"]==expected.count(b"\n")
+            and sha(expected)==read["observed_sha256"]==read["expected_sha256"]
+            and sha(reader.encode())==read["source_sha256"] and all(receipt[k] is False for k in _RESERVATION_OPEN),
+            "different reservation links or assigned meaning")
+
+
+def build_reservations(*, out, **local):
+    """Check source reservations, open definitions and competing modal readings."""
+    from . import uscode_definitions as d, uscode_uslm as u
+    producers=_reservation_producers()
+    src,parent,objects,exe,binaries=_force_parents(local,out)
+    out.mkdir(parents=True,exist_ok=False)
+    reader=_reservation_reader()
+    generated,code,names=_reservation_sweep(local,src,out)
+    files,table,expected,counts=generated
+    build=d._import_local({**objects,"attribution.tsv":table},code,names,executable=exe,binaries=binaries,
+                          module="USCodeReservations",out=out)
+    read=(d._compiled_replay(objects,receipt=build,script_source=reader,expected=expected,out=out,executable=exe)
+          if build["passed"] else {"passed":False})
+    u._stage_checked_files(out,files,keep=False)
+    u._stage_checked_files(local["items"],src["files"],keep=False)
+    u.require(_reservation_producers()==producers and u.file_sha(local["items"]/"receipt.json")==local["items_sha256"],
+              "item dependencies changed")
+    receipt={**build,**parent,**d._LIMITS,**dict.fromkeys(_RESERVATION_OPEN,False),"schema":_RESERVATION_SCHEMA,
+             "objects":len(objects),"producers":producers,"files":files,"counts":counts,"dispatch":read,
+             "import_passed":build["passed"],"passed":build["passed"] and read["passed"] and read["rows"]==counts["rows"]}
+    if receipt["passed"]:
+        _reservation_check(receipt,generated,code,names,reader)
+    (out/"receipt.json").write_bytes(u.wire(receipt))
+    return receipt
+
+
+def local_reservations(*, reservations, reservations_sha256, **local):
+    """Recover only after rederiving every link, pin and source position on this worker."""
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+    from . import uscode_definitions as d
+    from .uscode_uslm import require,file_sha
+    from ...optimizers.logic_theorem_optimizer import uscode_archive_resume as custody
+    folder=custody._canonical(reservations,directory=True)
+    for name in (*_RESERVATION_FILES,"USCodeReservations.lean","USCodeReservations.olean","Replay.lean","theorems.json",
+                 "observed.tsv","replay.json","process.json","receipt.json"):
+        custody._canonical(folder/name)
+    result=d._pinned_json(folder/"receipt.json",reservations_sha256)
+    require(result["producers"]==_reservation_producers() and set(result["files"])==_RESERVATION_FILES
+            and set(result["compiled"])=={"USCodeReservations.olean"},"different reservation producers")
+    src,parent,objects,exe,binaries=_force_parents(local)
+    checked=d._checked_capture(folder,reservations_sha256,parent=parent,schema=_RESERVATION_SCHEMA,module="USCodeReservations",
+                               binaries=binaries,inputs=objects)
+    require(checked==result and d._rebuild_process(folder/"process.json",result["process_sha256"],
+            [str(exe),"./USCodeReservations.lean","-o","USCodeReservations.olean"])==result["native_seconds"]
+            and d._rebuild_process(folder/"replay.json",result["dispatch"]["process_sha256"],
+            [str(exe),"--run","Replay.lean"],reader=True)==result["dispatch"]["seconds"],
+            "different reservation processes")
+    with TemporaryDirectory(prefix="uslm-check-reservations-") as scratch:
+        _reservation_check(result,*_reservation_sweep(local,src,Path(scratch)),_reservation_reader())
+    require(file_sha(folder/"receipt.json")==reservations_sha256 and _reservation_producers()==result["producers"]
+            and file_sha(local["items"]/"receipt.json")==local["items_sha256"],"source reservations changed during replay")
+    return result,objects,exe

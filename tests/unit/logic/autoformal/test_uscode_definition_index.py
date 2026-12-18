@@ -524,7 +524,8 @@ def test_force_reader_proves_direct_and_derived_paths_without_new_axioms():
             ci._force_check({**header,**change},bundle,code,names,reader)
 
 
-def test_group_forces_cli_requires_pinned_item_reader(tmp_path,monkeypatch):
+@pytest.mark.parametrize("command,builder", [("group-forces","build_group_forces"),("reservations","build_reservations")])
+def test_group_forces_cli_requires_pinned_item_reader(tmp_path,monkeypatch,command,builder):
     from contextlib import nullcontext
     from scripts.ops.legal_ir import run_uscode_formal_logic as cli
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_source_lease as leases
@@ -535,12 +536,137 @@ def test_group_forces_cli_requires_pinned_item_reader(tmp_path,monkeypatch):
     def fake(**kwargs):
         seen.update(kwargs)
         return {"passed":True,"counts":{}}
-    monkeypatch.setattr(ci,"build_group_forces",fake)
+    monkeypatch.setattr(ci,builder,fake)
     monkeypatch.setattr(u,"file_sha",lambda p:"sample")
-    args=["group-forces","--lake",str(tmp_path/"lake"),"--out",str(tmp_path/"out")]
+    args=[command,"--lake",str(tmp_path/"lake"),"--out",str(tmp_path/"out")]
     for k in ("proof","coordinates","projections","rebuilt","nominals","items"):
         args.extend(["--"+k,str(tmp_path/k),"--"+k+"-sha256",k])
     with pytest.raises(SystemExit):
         cli.release_main(args[:-2])
     assert not seen
     assert cli.release_main(args)==0 and seen["items"]==tmp_path/"items" and seen["items_sha256"]=="items"
+
+
+def _reservation_fixture(text="Nothing in this section shall be construed to require a report."):
+    from types import SimpleNamespace
+    start = text.index("shall")
+    first, cue, last = text[:start],"shall",text[start+5:]
+    member = "usc01.xml"
+    digest = u.sha(text.encode())
+    ctx = SimpleNamespace(member=member, key=member+":4", row=dict(
+        owner=3, status_in_path=False, text=text, sha256=digest, container="content"))
+    part = (4,5,3,70,84,0,96,"s",first,cue,last,"open")
+    old = dict(id=ctx.key+":0",node=5,owner=3,source_sha256=digest,position=[70,84],
+               flags=96,mode="open",ranges=[[0,start],[start,start+5],[start+5,len(text)]],
+               readings=[],nominations=[],meaning_selected=False)
+    addr = [member,"4","0"]
+    nominal = addr+["0","0","untouched","other_start"]
+    group = addr+["0","outside","0","0"]
+    args = [ctx,dict(split="train"),part,dict(related=[]),{"range":[0,len(text)]},
+            "prior_no_reading",u.sha(u.wire(old)),nominal,group]
+    return old,args
+
+
+@pytest.mark.parametrize("key,value", [
+    ("id","usc01.xml:5:0"), ("node",10), ("owner",4), ("mode","NShall"), ("position",[70,85]),
+    ("flags",64), ("source_sha256","0"*64), ("readings",["required"]), ("meaning_selected",True),
+    ("ranges",[[0,23],[23,28],[28,62]]),
+])
+def test_reservation_join_preserves_all_original_abstentions(key,value):
+    old,args = _reservation_fixture()
+    def check(row,stage="prior_no_reading"):
+        return ci._reservation_join(args[2],old["id"],old["source_sha256"],stage,iter([u.wire(row)]))
+    assert check(old) == args[6]
+    with pytest.raises(ValueError,match="negative cue"):
+        check({**old,key:value})
+    with pytest.raises(ValueError,match="negative cue"):
+        check(old,"prior")
+
+
+def test_reservations_are_not_assertions_about_the_underlying_act():
+    from ipfs_datasets_py.logic.autoformal import uscode_definitions as d, uscode_roundtrip as r
+    _,args = _reservation_fixture()
+    audit,proposal = ci._reservation_part(*args)
+    assert audit["added_direct"] and audit["new_anchor"] and not audit["meaning_selected"]
+    assert audit["alternatives"]==["forbidden","requiredOmission","noDuty"]
+    assert audit["direction"]=="exclusion" and not audit["definition_context"]
+    row = d._construction_source(*proposal)
+    assert row["instrument"] and not row["fact_of_action_inferred"]
+    assert "no_underlying_action_inference" in row["assumptions"]
+    term = ci._reservation_term(row)
+    assert r.attribution_prose(term["term"]) == args[0].row["text"]
+    assert not term["participant"] and term["mode"]=="NShall"
+    for name,value in (("direction","inclusion"),("part_sha256","1"*64),
+                       ("instructions",["required"]),("fact_of_action_inferred",True)):
+        with pytest.raises(ValueError):
+            ci._reservation_term({**row,name:value})
+    code,names,obs = ci._reservation_proofs([term])
+    assert len(names)==19 and obs.startswith(b"P\tusc01.xml:4:0\t")
+    assert set(names) >= {"USCodeReservations.exactConflict","USCodeReservations.conflictByWitness",
+                          "USCodeReservations.separateOrigins","USCodeReservations.eitherActual"}
+    assert "def emitted : Packet" in code and "attributeOf" in code
+    with pytest.raises(ValueError, match="duplicate reservation"):
+        ci._reservation_proofs([term,term])
+
+
+def test_reservation_union_counts_queries_once_and_definitions_only_as_context():
+    _,args = _reservation_fixture()
+    args[-2][4] = "2"
+    with pytest.raises(ValueError,match="shifted"):
+        ci._reservation_part(*args)
+    args[-1][3] = "1"
+    audit,_ = ci._reservation_part(*args)
+    assert audit["added_direct"] and not audit["new_anchor"]
+    args[-2][-1] = "candidate"
+    audit,proposal = ci._reservation_part(*args)
+    assert not audit["added_direct"] and audit["gap"]=="nominal_link" and proposal is None
+    args[-2][3] = "1"
+    audit,proposal = ci._reservation_part(*args)
+    assert audit["prior_direct"] and audit["gap"]=="already_direct" and proposal is None
+    _,args = _reservation_fixture()
+    args[2] = (*args[2][:8],args[0].row["text"])
+    args[5:7] = ["inside_definition_block",None]
+    audit,_ = ci._reservation_part(*args)
+    assert audit["attributed"] and audit["definition_context"] and not audit["added_direct"]
+    assert not audit["new_anchor"] and audit["alternatives"]==["forbidden","requiredOmission","noDuty"]
+
+
+@pytest.mark.parametrize("issue",["comparison","reverse","inactive","ambiguous","different_scope"])
+def test_reservation_retains_gaps(issue):
+    text = {"comparison":"No later than April 1, a report shall be submitted.",
+            "reverse":"Nothing in this section shall be construed to apply only if a report is filed.",
+            "ambiguous":"Nothing in this section shall be construed to mean a person may file.",
+            "different_scope":"Nothing in this section shall apply to a report."}
+    _,args = _reservation_fixture(text[issue]) if issue in text else _reservation_fixture()
+    if issue=="inactive":
+        args[0].row["status_in_path"]=True
+    audit,_ = ci._reservation_part(*args)
+    assert audit["gap"] and not any(audit[k] for k in ("attributed","added_direct","new_anchor"))
+
+
+def test_reservation_only_jointly_active_shared_key_is_infeasible():
+    controls=list(ci._reservation_controls())
+    assert len(set(controls))==16
+    assert controls[-1]==b"C\t1111\t0\t1\n"
+    assert all(line.endswith(b"\t1\t1\n") for line in controls[:-1])
+    reader = ci._reservation_reader()
+    assert "candidate _ _ _ .unresolved" in reader and "token == cue" in reader
+    assert "pkt.prose == p.form.source" in reader and "key == ref" in reader
+    assert "USCodeReservations.data.toSlice" in reader and "feasible a b c d" in reader
+    assert "USCodeAttribution.data.toSlice" not in reader
+
+
+def test_reservation_recovery_rejects_swapped_observations_or_promotions():
+    data = {k:u.sha(b"") for k in ci._RESERVATION_FILES}
+    signals = b"test\n"
+    counts = {"rows":1}
+    read = dict(rows=1,observed_sha256=u.sha(signals),expected_sha256=u.sha(signals),source_sha256=u.sha(b"r"))
+    result = {**dict.fromkeys(ci._RESERVATION_OPEN,False), "files":data,"counts":counts,
+              "dispatch":read,"source_sha256":u.sha(b"s"),"theorems_sha256":u.sha(u.wire({"n":"m"}))}
+    inputs = ((data,b"",signals,counts),"s",{"n":"m"},"r")
+    ci._reservation_check(result,*inputs)
+    for alt in (dict(dispatch={**read,"observed_sha256":"0"*64}),dict(model_inference=True),
+                dict(definition_context_resolved=True),dict(unconditional_inference=True),
+                dict(files={}),dict(counts={"rows":True})):
+        with pytest.raises(ValueError):
+            ci._reservation_check({**result,**alt},*inputs)

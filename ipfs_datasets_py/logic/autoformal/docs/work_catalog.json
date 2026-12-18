@@ -446,7 +446,9 @@
         "build_group_items",
         "local_group_items",
         "build_group_forces",
-        "local_group_forces"
+        "local_group_forces",
+        "build_reservations",
+        "local_reservations"
       ],
       "owning_tests": [
         "tests/unit/logic/autoformal/test_uscode_definition_index.py",
