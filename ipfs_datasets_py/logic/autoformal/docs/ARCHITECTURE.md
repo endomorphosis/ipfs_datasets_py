@@ -179,6 +179,17 @@ the published digests on later reads.
 
 ## Compare methods on the same evidence
 
+A query with only permitted positive matches gets a hit regardless of
+the learned ranking. To see how often training distinguished candidates,
+give `evaluate_reviewed_training_separation` the saved V2, V3 or V4 report
+and reviewed mask handoff, each with an independent checkpoint digest.
+It reports hits and Recall@1 for anchors with at least one permitted
+negative, separately for source and formal retrieval. For example, three
+hits across four anchors include two guaranteed hits if only two anchors
+had a negative. That leaves one hit in two. A direction without such
+anchors has no measured rate. This is a training diagnostic. Evaluate
+generalization separately on a held-out group.
+
 In `evaluate_complete_norm_retrieval_rankings`, source identity must agree
 for each shared query. Match all supplied input, vector, split, sample and
 exposure identities across methods. A source-only abstention still counts

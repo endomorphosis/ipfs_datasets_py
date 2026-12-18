@@ -9569,6 +9569,21 @@ and swapped receipts, nonempty axiom reports and unsuccessful JUnit cases.
 These results cover the installed local toolchain and fictional fixtures.
 The real Title 10 component still awaits independent signed reviews.
 
+### Report reviewed training recall on separating anchors
+
+The existing semantic evaluator can replay separating-anchor Recall@1
+from a saved training report and its independently pinned reviewed
+handoff. It recovers the integer hit count from the recorded float32
+mean and removes the guaranteed hits from anchors without a permitted
+negative. It reports the remaining counts and rate in both directions,
+with an unavailable rate when no anchor can separate.
+
+The full semantic metrics suite passed 392 local cases against the
+reconciled public metric and test files. The controls cover archived
+V2, V3 and V4 report shapes and malformed or inconsistent evidence.
+The diagnostic describes resubstitution on the reviewed training grid.
+The earlier GTE run has no separating-anchor result because the complete
+pinned training report and handoff are unavailable.
 ### Score reviewed dependencies alongside controlled prose
 
 The relational text scorer now compares supplied interpretation identities and
