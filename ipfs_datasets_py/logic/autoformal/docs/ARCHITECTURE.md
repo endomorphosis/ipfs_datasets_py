@@ -804,6 +804,16 @@ cannot produce a cached update. A comparison covers a single source,
 obligation, version set and toolchain. A failed comparison raises before
 the source is consumed.
 
+Both training entry points require the independently selected feedback
+partition policy. The fresh path assigns the exact sample ID before opening
+the Lean budget. HOLDOUT remains available for proof checking and
+evaluation. A live strategy update requires bounded native observations
+for every submitted proof. Fictional verifier receipts retain their
+diagnostic rewards without updating strategy weights. Every updated
+policy binds the partition policy digest. A policy with earlier observations
+and no split binding remains readable for ranking and requires a fresh
+policy to continue training.
+
 The returned policy applies one expected-reward gradient step on that
 fixed comparison. It retains at most 64 unique source hashes and a single
 toolchain identity. Weights order future attempts. Every future proof

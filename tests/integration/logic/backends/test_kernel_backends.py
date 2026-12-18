@@ -1069,8 +1069,13 @@ def test_lean_native_proposal_requires_both_submitted_proofs(tmp_path):
     reason="explicit native Lean resource authorization required",
 )
 def test_lean_native_proof_policy_learns_on_a_separate_source(tmp_path):
+    from dataclasses import replace
     from hashlib import sha256
 
+    from ipfs_datasets_py.logic.integration.reasoning.legal_ir_proof_feedback import (
+        ProofFeedbackPartition, ProofFeedbackPartitionPolicy,
+    )
+    from ipfs_datasets_py.logic.ir_core.claims import stable_digest
     from ipfs_datasets_py.logic.modal import LeanstralProofPolicy, train_leanstral_proof_policy
     from ipfs_datasets_py.logic.modal.leanstral import (
         LEANSTRAL_PROPOSAL_SCHEMA_VERSION, LegalIRLeanTask, LeanstralProposal,
@@ -1104,19 +1109,53 @@ def test_lean_native_proof_policy_learns_on_a_separate_source(tmp_path):
 
     # Two authored examples, unrelated to operative statutory text.
     train, task, supplement, proposals = fixture("1", "The board shall publish a report.")
+    holdout, heldout_task, heldout_supplement, heldout_proposals = fixture(
+        "2", "The registrar shall retain records."
+    )
+    partition = ProofFeedbackPartitionPolicy(holdout_fraction=0.5, salt="native-fixture-v1")
+    assert partition.assign(train.sample_id) is ProofFeedbackPartition.TRAIN
+    assert partition.assign(holdout.sample_id) is ProofFeedbackPartition.HOLDOUT
     policy = LeanstralProofPolicy(tuple(recipes))
+    # Lean accepts both byte sequences. A change in line endings alone
+    # must leave this training example available for a real comparison.
+    original = proposals["have-then-decide"]
+    duplicates = {
+        name: replace(original, proof=original.proof.replace("\n", ending), theorem_proofs={})
+        for name, ending in zip(recipes, ("\n", "\r\n"), strict=True)
+    }
+    unchanged, observations = train_leanstral_proof_policy(
+        policy, task, duplicates, proof_sample=train, required_theorem_ids=(),
+        lean_kernel_backend=backend, lean_kernel_bounds=bounds, partition_policy=partition,
+    )
+    assert len(observations) == 2
+    assert all(row.accepted and row.native_proofs_observed for row in observations)
+    left, right = (row.proof_reward for row in observations)
+    assert left.submitted_source_sha256 != right.submitted_source_sha256
+    assert left.comparison_sha256 == right.comparison_sha256
+    assert left.proof_utf8_bytes < right.proof_utf8_bytes
+    assert unchanged is policy and not unchanged.source_sha256s
+
     trained, training_checks = train_leanstral_proof_policy(
         policy, task, proposals, proof_sample=train, required_theorem_ids=(supplement,),
-        lean_kernel_backend=backend, lean_kernel_bounds=bounds,
+        lean_kernel_backend=backend, lean_kernel_bounds=bounds, partition_policy=partition,
     )
     assert len(training_checks) == 2 and all(row.accepted for row in training_checks)
+    assert all(row.native_proofs_observed for row in training_checks)
     assert [row.proof_reward.checked_proof_body_count for row in training_checks] == [2, 2]
     assert trained.logits != policy.logits
+    assert trained.partition_policy_sha256 == stable_digest(partition.to_dict())
 
-    holdout, task, _, heldout_proposals = fixture("2", "The registrar shall retain records.")
+    before_refusal = (tmp_path / "commands.jsonl").read_bytes()
+    with pytest.raises(ValueError, match="requires a TRAIN sample"):
+        train_leanstral_proof_policy(
+            trained, heldout_task, heldout_proposals, proof_sample=holdout,
+            required_theorem_ids=(heldout_supplement,), lean_kernel_backend=backend,
+            lean_kernel_bounds=bounds, partition_policy=partition,
+        )
+    assert (tmp_path / "commands.jsonl").read_bytes() == before_refusal
     checks = {
         strategy: validate_leanstral_proposal(
-            task, proposal, proof_sample=holdout, lean_kernel_backend=backend,
+            heldout_task, proposal, proof_sample=holdout, lean_kernel_backend=backend,
             lean_kernel_bounds=bounds,
         )
         for strategy, proposal in heldout_proposals.items()
@@ -1138,6 +1177,14 @@ def test_lean_native_proof_policy_learns_on_a_separate_source(tmp_path):
         "initial_policy": policy.probabilities(),
         "trained_policy": trained.probabilities(),
         "trained_logits": trained.logits,
+        "strategies": trained.strategies,
+        "source_sha256s": trained.source_sha256s,
+        "toolchain_hash": trained.toolchain_hash,
+        "partition_policy": partition.to_dict(),
+        "partition_policy_sha256": trained.partition_policy_sha256,
+        "training_sample_id": train.sample_id,
+        "holdout_sample_id": holdout.sample_id,
+        "equivalent_representations": [row.to_dict() for row in observations],
         "heldout_uniform_reward": expected(policy.probabilities()),
         "heldout_trained_reward": expected(trained.probabilities()),
     }, sort_keys=True, indent=2) + "\n", encoding="utf-8")
@@ -4669,6 +4716,12 @@ def _exercise_cold_cache_policy(tmp_path, backend, bounds, version, *, fictional
     assert updated.logits != policy.logits
     assert updated.probabilities()["direct"] > policy.probabilities()["direct"]
     assert updated.source_sha256s == (sha256(sample.text.encode()).hexdigest(),)
+    assert updated.partition_policy_sha256 == stable_digest(training_partition.to_dict())
+    for prior_digest in ("", "e" * 64):
+        legacy_or_different = replace(updated, partition_policy_sha256=prior_digest)
+        assert legacy_or_different.probabilities() == updated.probabilities()
+        with pytest.raises(ValueError, match="does not bind the selected partition policy"):
+            update(candidates, initial=legacy_or_different)
     assert command_path.read_bytes() == before_cache_learning
 
     # The renderer normalizes splitlines to LF. CRLF is the same checked
@@ -4698,7 +4751,8 @@ def _exercise_cold_cache_policy(tmp_path, backend, bounds, version, *, fictional
             "updated_policy": {"strategies": updated.strategies, "logits": updated.logits,
                                "probabilities": updated.probabilities(),
                                "source_sha256s": updated.source_sha256s,
-                               "toolchain_hash": updated.toolchain_hash},
+                               "toolchain_hash": updated.toolchain_hash,
+                               "partition_policy_sha256": updated.partition_policy_sha256},
             "rewards": [reward.to_dict() for reward in rewards],
             "same_context_cold_cache_replay": True,
             "crlf_rendered_proof_replay_equal": True,
