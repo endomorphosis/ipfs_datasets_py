@@ -1,5 +1,21 @@
 # Current handoff
 
+## Reuse verified V12 transport decodes within one evaluation
+
+V12 holds a bounded, detached decode of the selected query and checkpoint
+transports. Every use still obtains the original parent's live
+acknowledgement and reopens the exact transport and byte leaves against
+their pinned digests. A caller receives its own copy. Requests beyond the
+retention bound continue through the full decode.
+
+This reduces repeated transport work without changing decoder worker source
+pins or replacing signed admission and source-history replay.
+
+The 63 V12 software tests passed. In the offline authored physical fixture,
+the existing 120-second work deadline expired before a FINISH acknowledgement
+or any cycle output. The child was reaped, the disk claim was retained,
+and the private scheduler drained without a teardown error.
+
 ## Close timed-out decoder leases within their original cleanup window
 
 When decoder work reaches its deadline, the reservation context uses its
