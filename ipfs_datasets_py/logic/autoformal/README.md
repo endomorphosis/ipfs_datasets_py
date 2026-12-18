@@ -8,6 +8,8 @@ retains multiple matches and does not use old flags as labels.
 
 [Restore a pinned checkpoint or proof cache](docs/guides/uscode_source_coordinates.md#restoring-the-us-code-proof-and-model-snapshots)
 from the four verified releases. Start each worker with a separate output directory.
+[Rebuild from Lean sources](docs/guides/uscode_source_coordinates.md#recompiling-the-recovered-corpus)
+to compare the compiled data without importing a downloaded object.
 
 [Check an indexed use](docs/guides/uscode_source_coordinates.md#comparing-definitions-at-actual-uses)
 to see which definitions agree, which facts make them conflict and

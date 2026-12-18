@@ -10,6 +10,13 @@ digest. The current proof checker and cohort owner still decide whether
 the recovered state is usable. A downloaded view cannot change a split,
 grant execution or make an unreviewed interpretation authoritative.
 
+`uscode_definitions.rebuild_snapshot_corpus` is the explicit native path.
+It binds a known external source commitment, reuses the existing Lake and
+Lean process owners, and derives each import from the preceding local
+compilation. The build records separate input identities, theorem counts,
+compiled book and table comparisons, and object hashes. Restore alone
+launches no process.
+
 ## Alternative readings and proofs without review
 
 For term applications, use `corpus_index._exact_definition_links` for

@@ -12526,3 +12526,220 @@ def local_term_applications(*,applications,applications_sha256,**local):
                                              "source_conflict_asserted","whole_parse_verified")),
             "changed term applications")
     return result,objects,exe
+
+
+# Only this audited source set may reach a native process. Digest verification
+# of an arbitrary caller-supplied manifest does not grant execution authority.
+_USLM_PROOF_SOURCE = "d1da75007fffeb028daa8832ff283d3f8922eb995de8504ff0b9d70f88cf6495"
+_USLM_PROOF_INDEX = "b49574e597a4d4e46e8b4cff49603a5622c3e8d49df87d1f9bbf22c8f426def5"
+_REBUILD_SCHEMA = "uslm-119-102-source-rebuild/v1"
+# Order is the existing import chain. The three independent Lake projects
+# provide the definition library, USLM books, and relational constructors.
+_REBUILD_ORDER = (
+    "library", "arguments", "bodies", "unified/templates", "unified", "temporal", "qualified",
+    "joint", "templates", "coordinated", "scoped", "branches", "trees", "meanings", "extensions",
+    "enumerated", "constructions", "status_arguments", "statements", "reported", "introductions",
+    "quantities", "powers", "list_scopes", "split_definitions", "list_relations", "modal_chains",
+    "predications", "part_census", "class_contexts", "local_scopes", "applications")
+_REBUILD_LAKE = {"library", "bodies", "unified/templates"}
+
+
+def _snapshot_corpus_builds(index):
+    """Exclude auxiliary evaluation objects even when their module names coincide."""
+    closure = index["closure"]
+    require(len(closure) == len(set(closure.values())) > 0, "aliased compiled closure")
+    locations = {v: k for k, v in closure.items()}
+    jobs, used = {}, set()
+    for key in _REBUILD_ORDER:
+        group, _, suffix = key.partition("/")
+        entry = index["inputs"][group]
+        parent = Path(u._snapshot_name(entry["path"]))
+        require(len(parent.parts) == 2 and parent.name == "receipt.json", "wrong source build layout")
+        folder = str(parent.parent / suffix)
+        build = index["builds"][folder]
+        objects = build["objects"]
+        require(objects and not used.intersection(objects) and objects.keys() <= locations.keys()
+                and (suffix or build["receipt_sha256"] == entry["sha256"]), "foreign or repeated object")
+        module_pins = {}
+        for name, digest in objects.items():
+            name = u._snapshot_name(name)
+            target = u._snapshot_name(locations[name])
+            require(target.startswith("compiled/") and target.endswith(".olean")
+                    and name == folder + "/" + (target if key in _REBUILD_LAKE else target[9:])
+                    and index["files"][name]["sha256"] == digest, "inconsistent module name")
+            module_pins[target] = digest
+        jobs[key] = (folder, module_pins)
+        used.update(objects)
+    require(used == locations.keys(), "incomplete source build closure")
+    return jobs
+
+
+def _snapshot_corpus_input(base, index, key, job, objects_in):
+    """Resolve each source from the fixed index, without loading a saved object."""
+    folder, module_pins = job
+    row = index["builds"][folder]
+
+    def read(name, pin, *, portable=False):
+        path = folder + "/" + u._snapshot_name(name)
+        meta = index["files"][path]
+        expected = meta.get("original_sha256", meta["sha256"]) if portable else meta["sha256"]
+        require(expected == pin and not name.endswith(".olean"), "wrong or executable source input")
+        return u._snapshot_read(base, path, meta)
+
+    parent = json.loads(read("receipt.json", row["receipt_sha256"], portable=True))
+    build = parent.get("lake", parent)
+    theorems = json.loads(read("theorems.json", row["theorems_sha256"]))
+    require(parent["passed"] is True and build["passed"] is True and build["binary_match"] is True
+            and build["binaries"] == {"@lean-bin@/" + k: v for k, v in index["binaries"].items()}
+            and build["process_sha256"] == row["process_sha256"] and not build["diagnostics"]
+            and build["expected"] == build["axiom_reports"] == row["axiom_reports"] == len(theorems) > 0
+            and sha(wire(theorems)) == row["theorems_sha256"]
+            and parent.get("theorems_sha256", row["theorems_sha256"]) == row["theorems_sha256"],
+            "different historical checker inputs")
+    result = dict(parent=parent, theorems=theorems, expected=row["axiom_reports"], readbacks=0)
+    if key in _REBUILD_LAKE:
+        prefix = ".lake/build/lib/lean/"
+        require(build["sources_unchanged"] and build["modules"] == len(module_pins)
+                and build["objects"] == {prefix + k[9:]: v for k, v in module_pins.items()}
+                and set(build["sources"]) >= {"lean-toolchain", "lakefile.toml"}
+                and {"compiled/" + p[:-5] + ".olean" for p in build["sources"] if p.endswith(".lean")}
+                == module_pins.keys(), "different Lake modules")
+        project = {p: read("project/" + u._snapshot_name(p), pin).decode()
+                   for p, pin in build["sources"].items()}
+        require(project["lean-toolchain"].strip() == index["toolchain"]
+                and all(p in project for p in theorems.values()), "wrong Lake source or version")
+        if key == "bodies":
+            book = parent["reconstruction"]
+            require(book["passed"] and book["exact"] == len(u.member_names())
+                    and tuple(r["member"] for r in parent["members"]) == u.member_names()
+                    and read("Reconstruct.lean", book["script_sha256"]) == u._RECONSTRUCT.encode(),
+                    "wrong book reconstruction")
+        return dict(result, project=project)
+    module = build["module"]
+    main = module + ".lean"
+    require(module_pins == {"compiled/" + k: v for k, v in build["compiled"].items()}
+            and set(module_pins) == {"compiled/" + module + ".olean"}
+            and set(theorems.values()) == {main} and build["source_match"], "wrong import module")
+    code = read(main, build["source_sha256"]).decode()
+    names = re.findall(r'include_str\s+"([^"]+)"', code)
+    require(len(names) == len(set(names)) <= 1 and all(re.fullmatch(r"[a-z-]+\.tsv", n) for n in names)
+            and build["imported_objects"] == objects_in + len(names), "wrong import or include count")
+    includes = {n: read(n, build["files"][n]) for n in names}
+    require(("readbacks" in row) == ("dispatch" in parent), "incomplete local consumer")
+    if "dispatch" in parent:
+        dispatch = parent["dispatch"]
+        require(parent["import_passed"] and dispatch["passed"] and dispatch["match"]
+                and dispatch["observed_sha256"] == dispatch["expected_sha256"]
+                and row["readbacks"] == dispatch["expected"] == dispatch["rows"] > 0,
+                "incomplete archived readback")
+        expected = read("observed.tsv", dispatch["expected_sha256"])
+        require(expected.count(b"\n") == dispatch["rows"], "archived readback denominator")
+        result.update(script=read("Replay.lean", dispatch["source_sha256"]).decode(),
+                      table=expected, readbacks=dispatch["rows"])
+    return dict(result, code=code, includes=includes, module=module)
+
+
+def _snapshot_corpus_plan(proof, manifest_sha256):
+    require(manifest_sha256 == _USLM_PROOF_SOURCE, "unrecognized Lean source snapshot")
+    base, manifest, index, _ = u._snapshot_plan(proof, manifest_sha256)
+    require(manifest["kind"] == "proof" and manifest["files"]["index.json"]["sha256"] == _USLM_PROOF_INDEX,
+            "unrecognized Lean source index")
+    historical = u._audit_snapshot_builds(base, index)
+    jobs = _snapshot_corpus_builds(index)
+    totals = Counter()
+    for key, job in jobs.items():
+        batch = _snapshot_corpus_input(base, index, key, job, totals["modules"])
+        totals.update(modules=len(job[1]), builds=1, axiom_reports=batch["expected"],
+                      readers=int(bool(batch["readbacks"])), rows=batch["readbacks"])
+        del batch
+    require(historical["corpus_objects"] == totals["modules"]
+            and totals == dict(modules=239, builds=32, axiom_reports=84819, readers=24, rows=2020623),
+            "source closure changed")
+    return base, index, jobs, dict(totals)
+
+
+def _rebuild_one(base, index, key, job, inputs, lake, binaries, out):
+    """Use only locally regenerated objects in every import and readback."""
+    batch = _snapshot_corpus_input(base, index, key, job, len(inputs))
+    folder, old = job
+    project = key in _REBUILD_LAKE
+    paths = batch["theorems"]
+    work = out/key.replace('/', '-')
+    work.mkdir(mode=0o700, parents=True, exist_ok=False)
+    if project:
+        u._snapshot_write(work/"theorems.json", wire(paths))
+        built = _build_files(batch["project"], paths, lake_executable=lake, toolchain=index["toolchain"],
+                             out=work, body_views=key == "bodies")
+    else:
+        built = _import_local({**inputs, **batch["includes"]}, batch["code"], paths,
+                              executable=lake.with_name("lean"), binaries=binaries, module=batch["module"], out=work)
+    u._snapshot_write(work/"build.json", wire(built))
+    require(built["passed"] and built["expected"] == built["axiom_reports"] == batch["expected"]
+            and file_sha(work/"theorems.json") == index["builds"][folder]["theorems_sha256"],
+            "Lean compilation or theorem audit failed for " + key)
+    produced = _checked_module(work, built, binaries, template=project)
+    require(produced.keys() == old.keys() and not inputs.keys() & produced.keys(), "unexpected object closure")
+    result = dict(build_sha256=sha(wire(built)), original_receipt_sha256=index["builds"][folder]["receipt_sha256"],
+                  objects={k: sha(v) for k, v in produced.items()}, axiom_reports=built["axiom_reports"],
+                  rows=batch["readbacks"], downloaded_objects_loaded=False)
+    result["same_object_bytes"] = sum(old[k] == pin for k, pin in result["objects"].items())
+    if key == "bodies":
+        books = u._reconstruct_books(work, built, batch["parent"]["members"], lake)
+        u._snapshot_write(work/"reconstruction.json", wire(books))
+        require(books["passed"] and books["views"] == batch["parent"]["reconstruction"]["views"],
+                "different reconstructed book views")
+        result.update(books=books["exact"], reconstruction_sha256=sha(wire(books)))
+    if batch["readbacks"]:
+        check = _compiled_replay(inputs, receipt=built, script_source=batch["script"],
+                                 expected=batch["table"], out=work, executable=lake.with_name("lean"))
+        u._snapshot_write(work/"dispatch.json", wire(check))
+        require(check["passed"] and check["rows"] == batch["readbacks"]
+                and check["observed_sha256"] == sha(batch["table"]), "different native readback for " + key)
+        result.update(dispatch_sha256=sha(wire(check)), observed_sha256=check["observed_sha256"])
+    inputs.update(produced)
+    u._snapshot_write(work/"result.json", wire(result))
+    return result
+
+
+def rebuild_snapshot_corpus(proof, *, manifest_sha256, lake_executable, out):
+    """Recompile the frozen corpus and compare every recorded consumer.
+
+    Explicit opt-in, separate from restoration. Pinned historical Lean and
+    data are recompiled, not the current Python projections. No downloaded
+    olean can be a compiler input. A byte comparison of outputs is recorded
+    separately from checking the theorems and reading back compiled data.
+    """
+    from . import legal_pilot_lake as pilot
+    from ...optimizers.logic_theorem_optimizer import uscode_archive_resume as custody
+
+    base, index, jobs, target = _snapshot_corpus_plan(proof, manifest_sha256)
+    out = custody._canonical(out, existing=False)
+    require(base != out and base not in out.parents and not out.exists(), "new separate local output required")
+    lake = custody._canonical(lake_executable)
+    # Validate identities before either binary can be used even for version probes.
+    require(lake.name == "lake" and all(file_sha(custody._canonical(lake.with_name(name))) == pin
+            for name, pin in index["binaries"].items()), "wrong native binary")
+    lake, binaries, _ = pilot._installed_toolchain(lake, index["toolchain"])
+    require({Path(k).name: v for k, v in binaries.items()} == index["binaries"], "changed installed binaries")
+    out.mkdir(mode=0o700, parents=True, exist_ok=False)
+    header = dict(schema=_REBUILD_SCHEMA, proof_sha256=manifest_sha256, index_sha256=_USLM_PROOF_INDEX,
+            toolchain=index["toolchain"], binaries=index["binaries"], historical_target=target,
+            archive_sha256=index["source_archive_sha256"], producer_sha256=file_sha(Path(__file__)),
+            uslm_sha256=file_sha(Path(u.__file__)), downloaded_objects_loaded=False,
+            python_projections_regenerated=False, independent_review_required=False, **_LIMITS)
+    u._snapshot_write(out/"plan.json", wire({**header, "order": list(jobs)}))
+    results, inputs, counts = {}, {}, Counter()
+    for key, job in jobs.items():
+        result = _rebuild_one(base, index, key, job, inputs, lake, binaries, out)
+        results[key] = sha(wire(result))
+        counts.update(modules=len(result["objects"]), builds=1, axiom_reports=result["axiom_reports"],
+                      readers=int(bool(result["rows"])), rows=result["rows"],
+                      exact_books=result.get("books", 0), same_object_bytes=result["same_object_bytes"])
+    require(inputs.keys() == index["closure"].keys() and counts["exact_books"] == len(u.member_names())
+            and all(counts[k] == v for k, v in target.items())
+            and header["producer_sha256"] == file_sha(Path(__file__))
+            and header["uslm_sha256"] == file_sha(Path(u.__file__))
+            and all(file_sha(Path(k)) == v for k, v in binaries.items()), "incomplete or changed local rebuild")
+    receipt = dict(header, counts=dict(counts), results=results, passed=True)
+    u._snapshot_write(out/"receipt.json", wire(receipt))
+    return receipt

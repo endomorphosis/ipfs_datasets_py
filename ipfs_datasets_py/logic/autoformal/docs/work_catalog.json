@@ -408,7 +408,8 @@
         "build_local_scopes",
         "local_scope_bindings",
         "build_term_applications",
-        "local_term_applications"
+        "local_term_applications",
+        "rebuild_snapshot_corpus"
       ],
       "owning_tests": [
         "tests/unit/logic/autoformal/test_uscode_definitions.py"

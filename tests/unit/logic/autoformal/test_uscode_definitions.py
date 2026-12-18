@@ -1609,3 +1609,118 @@ def test_application_readback_uses_compiled_terms_and_rejects_a_changed_input(tm
     for part in ("inspectTerm","USCodeLocalScope.data","USCodeMeanings.data","USCodeApplications.data",
                  "evaluate (Point value","located[i]?","entry.label == word","profileKeys","readUse"):
         assert part in code
+
+
+def _tiny_corpus_source(tmp_path, monkeypatch):
+    """Only the bytes of Lean, the names, and the expected table are present."""
+    monkeypatch.setattr(d, "_REBUILD_ORDER", ("applications",))
+    folder = "term-test"
+    root = tmp_path/folder
+    root.mkdir()
+    files = {}
+
+    def add(name, raw):
+        (root/name).write_bytes(raw)
+        files[folder+"/"+name] = dict(bytes=len(raw), sha256=u.sha(raw))
+        return u.sha(raw)
+
+    code = b'import USCode\ndef table := include_str "inputs.tsv"\n'
+    th = add("theorems.json", u.wire({"test": "USCodeTest.lean"}))
+    binaries = {"lean": "c"*64, "lake": "b"*64}
+    obj = "a"*64
+    src = add("USCodeTest.lean", code)
+    number = add("inputs.tsv", b"1\n")
+    expected = add("observed.tsv", b"2\n")
+    script = add("Replay.lean", b"import USCodeTest\n")
+    record = dict(passed=True, binary_match=True, source_match=True, import_passed=True,
+                  module="USCodeTest", compiled={"USCodeTest.olean": obj}, source_sha256=src,
+                  files={"inputs.tsv": number}, imported_objects=1, expected=1, axiom_reports=1,
+                  diagnostics=[], theorems_sha256=th, process_sha256="d"*64,
+                  binaries={"@lean-bin@/"+k: v for k, v in binaries.items()},
+                  dispatch=dict(rows=1, passed=True, match=True, expected=1, source_sha256=script,
+                                observed_sha256=expected, expected_sha256=expected))
+    pin = add("receipt.json", u.wire(record))
+    artifact = folder+"/USCodeTest.olean"
+    files[artifact] = dict(bytes=88, sha256=obj)
+    index = dict(inputs={"applications": dict(path=folder+"/receipt.json", sha256=pin)},
+        files=files, binaries=binaries, closure={"compiled/USCodeTest.olean": artifact},
+        builds={folder: dict(theorems_sha256=th, process_sha256="d"*64, receipt_sha256=pin,
+            objects={artifact: obj}, readbacks=1, axiom_reports=1)})
+    return index
+
+
+def test_snapshot_corpus_refuses_other_release_before_opening(tmp_path, monkeypatch):
+    def unexpected(*a, **kw):
+        pytest.fail("must not use unaudited inputs")
+    monkeypatch.setattr(u, "_snapshot_plan", unexpected)
+    with pytest.raises(ValueError, match="unrecognized Lean source"):
+        d.rebuild_snapshot_corpus(tmp_path, manifest_sha256="f"*64,
+                                  lake_executable=tmp_path/"unknown", out=tmp_path/"output")
+    assert not (tmp_path/"output").exists()
+
+
+def test_snapshot_corpus_rejects_evaluation_substitution_or_partial_closure(tmp_path, monkeypatch):
+    index = _tiny_corpus_source(tmp_path, monkeypatch)
+    job = d._snapshot_corpus_builds(index)["applications"]
+    assert job == ("term-test", {"compiled/USCodeTest.olean": "a"*64})
+    for path, name in [("compiled/Another.olean", "term-test/USCodeTest.olean"),
+                       ("compiled/Other.olean", "term-test/Other.olean"),
+                       ("compiled/USCodeTest.olean", "unrelated-eval/USCodeTest.olean")]:
+        changed = deepcopy(index)
+        changed["closure"][path] = name
+        with pytest.raises(ValueError):
+            d._snapshot_corpus_builds(changed)
+    changed = deepcopy(index)
+    changed["builds"]["term-test"]["receipt_sha256"] = "f"*64
+    with pytest.raises(ValueError, match="foreign"):
+        d._snapshot_corpus_builds(changed)
+    changed = deepcopy(index)
+    changed["files"]["term-test/USCodeTest.olean"]["sha256"] = "f"*64
+    with pytest.raises(ValueError, match="inconsistent module"):
+        d._snapshot_corpus_builds(changed)
+
+
+@pytest.mark.parametrize("name", ["inputs.tsv", "observed.tsv", "Replay.lean", "theorems.json",
+                                  "receipt.json", "USCodeTest.lean"])
+def test_snapshot_corpus_requires_all_sources_and_no_prebuilt_objects(tmp_path, monkeypatch, name):
+    index = _tiny_corpus_source(tmp_path, monkeypatch)
+    job = d._snapshot_corpus_builds(index)["applications"]
+    def prepare(n=0):
+        return d._snapshot_corpus_input(tmp_path, index, "applications", job, n)
+    batch = prepare()
+    assert batch["includes"] == {"inputs.tsv": b"1\n"} and batch["table"] == b"2\n"
+    assert batch["readbacks"] == 1 and not list(tmp_path.rglob("*.olean"))
+    with pytest.raises(ValueError, match="include count"):
+        prepare(1)
+    path = tmp_path/"term-test"/name
+    path.write_bytes(b"x"*path.stat().st_size)
+    with pytest.raises(ValueError):
+        prepare()
+
+
+def test_snapshot_corpus_rejects_unrelated_result_before_extending_imports(tmp_path, monkeypatch):
+    index = _tiny_corpus_source(tmp_path, monkeypatch)
+    job = d._snapshot_corpus_builds(index)["applications"]
+    inputs = {}
+    calls = []
+
+    def compile_one(staged, code, paths, *, executable, binaries, module, out):
+        calls.append(module)
+        assert staged == {"inputs.tsv": b"1\n"} and code.startswith("import USCode")
+        (out/"theorems.json").write_bytes(d.wire(paths))
+        return dict(passed=True, expected=1, axiom_reports=1)
+
+    def check(*a, **kw):
+        return {"compiled/USCodeTest.olean": b"locally-compiled"}
+
+    def consume(inputs, *, expected, script_source, **kw):
+        assert not inputs and expected == b"2\n" and script_source.startswith("import USCodeTest")
+        return dict(passed=True, rows=1, observed_sha256=d.sha(b"other result"))
+
+    monkeypatch.setattr(d, "_import_local", compile_one)
+    monkeypatch.setattr(d, "_checked_module", check)
+    monkeypatch.setattr(d, "_compiled_replay", consume)
+    out = tmp_path/"results"
+    with pytest.raises(ValueError, match="different native readback"):
+        d._rebuild_one(tmp_path, index, "applications", job, inputs, tmp_path/"lake", {}, out)
+    assert not inputs and calls == ["USCodeTest"] and not (out/"applications/result.json").exists()

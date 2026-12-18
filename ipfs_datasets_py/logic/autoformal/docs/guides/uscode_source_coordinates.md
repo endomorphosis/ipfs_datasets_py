@@ -95,6 +95,45 @@ conditional term-application table, with unresolved definitions and
 surrounding clauses. Neither matching output nor verifying a checkpoint
 decides a legal meaning.
 
+### Recompiling the recovered corpus
+
+Use an installed Lean 4.34.1 with native Lake and Lean executables matching
+the two hashes in the proof index. The command checks the hashes before
+the version probes. Only the pinned 119-102 source release is eligible.
+The ordinary restore remains read-only with respect to execution.
+
+```bash
+LAKE="$HOME/.elan/toolchains/leanprover--lean4---v4.34.1/bin/lake"
+python -B scripts/ops/legal_ir/run_uscode_formal_logic.py release rebuild-snapshot-corpus \
+  --proof "$WORK/proof" \
+  --proof-sha256 d1da75007fffeb028daa8832ff283d3f8922eb995de8504ff0b9d70f88cf6495 \
+  --lake "$LAKE" --out "$WORK/native-01"
+```
+
+Use a fresh output directory on a filesystem that can accommodate the build
+and its temporary workspaces. The checker uses the existing source lease and
+native worker limits. It can take well over an hour. Use a separate checkout
+if a long reader would block writers in another worktree.
+
+The preflight reads only the project files, proof tables, process reports and
+replay sources. It checks the 239-module corpus and excludes 18 auxiliary
+evaluation modules. Three `lake build legal` projects provide the definition
+library, body data and shared relational syntax. Direct Lean invocations use
+only objects built by this run. The 32 builds must reproduce the 84,819
+recorded empty-axiom checks. The 58 book views must have the original hashes.
+The 24 compiled readers compare 2,020,623 rows byte for byte. Rows from
+different stages can describe the same text.
+
+Read `plan.json` for the expected counts. Inspect each stage's
+`process.json`, `build.json` and `result.json` and the corresponding
+`dispatch.json` or `reconstruction.json` where present. The runner only
+writes the final `receipt.json` after checking the entire sequence.
+`same_object_bytes` reports how many locally compiled objects also matched
+the archived object hashes. Preserve an incomplete attempt under its own
+name. This replay checks fixed Lean sources and folded book data. It does
+not rederive every formula with the current Python source, resolve open
+statutory meanings or authorize a model.
+
 ### Sharing work across agents
 
 Use the existing staged publication path. A worker seals one finished set

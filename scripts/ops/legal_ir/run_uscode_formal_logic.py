@@ -302,6 +302,11 @@ def release_main(argv: list[str]) -> int:
     restore.add_argument("--snapshot", type=Path, required=True)
     restore.add_argument("--manifest-sha256", required=True)
     restore.add_argument("--out", type=Path, required=True)
+    rebuild = commands.add_parser("rebuild-snapshot-corpus", help="compile the fixed USLM sources in native Lean")
+    rebuild.add_argument("--proof", type=Path, required=True)
+    rebuild.add_argument("--proof-sha256", required=True)
+    rebuild.add_argument("--lake", type=Path, required=True)
+    rebuild.add_argument("--out", type=Path, required=True)
     join = commands.add_parser("check-snapshot-inputs", help="check the three restored proof and graph sets")
     offline = commands.add_parser("check-snapshot-feedback", help="reconstruct archived train forecasts and rewards")
     for selector in (join, offline):
@@ -1064,6 +1069,15 @@ def release_main(argv: list[str]) -> int:
     with source_lease(REPO_ROOT, mode="read", timeout_seconds=300):
         from ipfs_datasets_py.logic.autoformal import uscode_uslm as uslm
 
+        if args.command == "rebuild-snapshot-corpus":
+            from ipfs_datasets_py.logic.autoformal import uscode_definitions
+            with acquire_resource_lease(ResourceLane.HAMMER_LEAN, cpu_slots=2, memory_mb=12700,
+                                        child_process_slots=2, timeout=300):
+                result = uscode_definitions.rebuild_snapshot_corpus(args.proof, manifest_sha256=args.proof_sha256,
+                            lake_executable=args.lake, out=args.out)
+                print(json.dumps({"passed": result["passed"], "counts": result["counts"],
+                                  "sha256": uslm.file_sha(args.out/"receipt.json")}, sort_keys=True))
+                return 0
         if args.command == "check-snapshot-feedback":
             with acquire_resource_lease(ResourceLane.VALIDATION, cpu_slots=1, memory_mb=3900,
                                         child_process_slots=0, timeout=300):
