@@ -1226,6 +1226,169 @@ def compare_section_wording_origins(answer, *, terms, original_selectors, releas
             "source_semantics_verified": False, "admitted": False, "formalized": False}
 
 
+def _dated_action_position(hosts, partitions, selector, left, right):
+    """Derive both pairs of half-open coordinates from the saved raw document."""
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
+
+    ingest.validate_uscode_span_selector(selector)
+    host = hosts[selector["source_span_id"]]
+    binding, document, node = host["binding"], host["document_text"], host["node"]
+    entry = selector["entry_cid"]
+    parent = partitions.binding_for(entry)
+    _require(binding["selector"] == selector and parent["entry_cid"] == entry
+             and binding["split"] == parent["split"] == "train"
+             and binding["group_id"] == parent["group_id"] and binding["source_row_id"] == parent["source_row_id"]
+             and binding["parent_input_id"] == parent["input_id"]
+             and type(node) is str and re.fullmatch(r"sha256:[0-9a-f]{64}", node)
+             and type(document) is str and hashlib.sha256(document.encode()).hexdigest() == binding["document_text_sha256"],
+             "dated_host_binding_differs")
+    start, end = binding["char_start"], binding["char_end"]
+    _require(all(type(v) is int for v in (start, end, left, right, binding["byte_start"], binding["byte_end"]))
+             and 0 <= start < end <= len(document) and 0 <= left < right <= end - start,
+             "dated_origin_interval_differs")
+    text = document[start:end]
+    base = len(document[:start].encode())
+    _require(binding["byte_start"] == base and binding["byte_end"] == base + len(text.encode())
+             and hashlib.sha256(text.encode()).hexdigest() == selector["source_text_sha256"],
+             "dated_host_coordinates_differ")
+    literal = text[left:right]
+    i = len(text[:left].encode())
+    j = i + len(literal.encode())
+    location = {
+        "schema": "uscode-quote-containment/v1", "selector": selector,
+        "relation": "whole_span" if left == 0 and right == len(text) else "proper_substring",
+        "quote_sha256": hashlib.sha256(literal.encode()).hexdigest(),
+        "relative": dict(char_start=left, char_end=right, byte_start=i, byte_end=j),
+        "document": dict(char_start=start+left, char_end=start+right, byte_start=base+i, byte_end=base+j),
+    }
+    return literal, {"section_node_cid": node, "containment": location}
+
+
+def _dated_action_return(row, view, options, hosts, partitions, trace, node):
+    """Replay the wording owner's selection rule, including withheld options."""
+    counts = row["options"]
+    _require(type(counts) is list and len(counts) == len(options), "dated_options_differ")
+    locations = {}
+    for q, item in zip(options, counts, strict=True):
+        n, state = item["alignments"], item["status"]
+        _require(type(n) is int and n >= 0 and (state in ("not_whole_span", "unique_span") if n == 1
+                 else state == ("multiple_alignments" if n else "no_match")), "dated_option_count_differs")
+        locations[q] = dict(alignments=n, status=state, selector=None, containment=None)
+    position = None
+    bound = row["containment"]
+    if bound is not None:
+        rel, selector = bound["relative"], bound["selector"]
+        literal, position = _dated_action_position(hosts, partitions, selector, rel["char_start"], rel["char_end"])
+        legal_id = hosts[selector["source_span_id"]]["binding"]["legal_id"]
+        section = position["section_node_cid"]
+        whole = position["containment"]["relation"] == "whole_span"
+        _require(trace["section_nodes"][legal_id] == [section] and (node is None or node == section)
+                 and literal in locations and locations[literal]["alignments"] == 1
+                 and locations[literal]["status"] == ("unique_span" if whole else "not_whole_span"),
+                 "dated_returned_position_differs")
+        locations[literal].update(containment=position["containment"], selector=selector if whole else None)
+    elif sum(x["alignments"] for x in counts) == 1:
+        _require(all(x["status"] != "unique_span" for x in counts), "dated_whole_position_required")
+    replay = _wording_result(view, options, locations, fragments=True)
+    if node is not None:
+        replay["section_node_cid"] = node
+    _require(_wire(replay) == _wire(row), "dated_wording_replay_differs")
+    return position
+
+
+def compare_dated_action_origins(answer, *, terms, originals, hosts, release_id, partitions):
+    """Score a sealed global and section lookup against independently retained target intervals.
+
+    Supply one original per view with selector, section_node_cid and host-relative
+    char_start/char_end. Key hosts by source_span_id for both originals and hits.
+    Each host supplies the materialized train row (binding), raw document_text and
+    its published section node (node). These are trusted receipts. This checks
+    consistency without rerunning retrieval or authenticating the supplied files.
+
+    Position loss charges the entire original fragment in Unicode code points
+    unless the selector, section and both coordinate systems agree. Even exact
+    text can have full loss. This diagnostic grants no semantic or proof credit.
+    """
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
+
+    try:
+        _require(type(answer) is dict and answer["schema"] == "legal-uscode-indexed-dated-action-wording/v1"
+                 and answer["release_id"] == release_id and type(release_id) is str
+                 and re.fullmatch(r"hf:justicedao/ipfs_uscode@[0-9a-f]{40}#manifest-sha256:[0-9a-f]{64}", release_id)
+                 and answer["index_accessed"] is True and all(answer[k] is False for k in (
+                     "model_executed", "source_withheld", "lean_checked", "training_qualified",
+                     "formalized", "semantic_acceptance", "legal_authority", "proof_authority")),
+                 "dated_origin_scope_differs")
+        entries, selection = ingest._training_population(partitions, release_id)
+        pop = answer["population"]
+        _require(all(pop[k] == v for k, v in selection.items())
+                 and pop["entry_cids_sha256"] == _digest(sorted(entries))
+                 and pop["semantic_isolation_verified"] is False and pop.get("training_qualified", False) is False
+                 and pop["graph_policy"] == "selected_section_endpoints_only", "dated_origin_population_differs")
+        scoped, rows, context = answer["section_rows"], answer["rows"], answer["section_context"]
+        _require(type(terms) in (list, tuple) and 1 <= len(terms) <= 512 and type(hosts) is dict
+                 and all(type(v) in (tuple, list) and len(v) == len(terms) for v in (originals, scoped, rows)),
+                 "dated_origin_length_differs")
+        nodes = [r["section_node_cid"] for r in scoped]
+        _require(context["schema"] == "legal-uscode-wording-section-context/v1"
+                 and context["original_position_verified"] is False and context["node_cids_sha256"] == _digest(nodes)
+                 and all(type(n) is str and re.fullmatch(r"sha256:[0-9a-f]{64}", n) for n in nodes),
+                 "dated_origin_node_order_differs")
+        choices = [dated_action_wording_options(v) for v in terms]
+        batch, = _wording_batches(dict.fromkeys(q for opts in choices for q in opts), shared_scan=True)
+        trace, = answer["traces"]
+        _require(type(answer["unique_queries"]) is type(trace["queries"]) is int
+                 and answer["unique_queries"] == trace["queries"] == len(batch)
+                 and trace["queries_sha256"] == _digest(batch), "dated_origin_queries_differ")
+        _check_shared_wording_scan(dict(fetch_trace=trace["fetch"], shared_scan=trace["shared_scan"],
+                                       document_count=trace["shared_scan"]["population_rows"]), batch, partitions)
+        results = {"global": [], "scoped": []}
+        totals, subsets, seen = {}, {}, {}
+        for view, opts, original, global_row, scoped_row, node in zip(terms, choices, originals, rows, scoped, nodes,
+                                                                     strict=True):
+            target, expected = _dated_action_position(hosts, partitions, original["selector"],
+                                                       original["char_start"], original["char_end"])
+            _require(original["section_node_cid"] == expected["section_node_cid"], "dated_origin_node_differs")
+            for route, row, scope in (("global", global_row, None), ("scoped", scoped_row, node)):
+                found = _dated_action_return(row, view, opts, hosts, partitions, trace, scope)
+                signature = _digest(row)
+                _require(seen.setdefault((scope, row["terms_sha256"]), signature) == signature,
+                         "dated_repeated_query_differs")
+                for item in row["options"]:
+                    q = item["quote"]
+                    if scope is None:
+                        _require(totals.setdefault(q, item) == item, "dated_global_option_differs")
+                    else:
+                        _require(subsets.setdefault(q, {}).setdefault(scope, item) == item
+                                 and item["alignments"] <= totals[q]["alignments"]
+                                 and (item["alignments"] != totals[q]["alignments"] or item == totals[q]),
+                                 "dated_section_option_differs")
+                if scope is None:
+                    global_hit = found
+                elif global_hit is not None:
+                    _require(found == (global_hit if global_hit["section_node_cid"] == node else None),
+                             "dated_section_position_differs")
+                same = found == expected
+                status = "same_occurrence" if same else "withheld" if found is None else "different_occurrence"
+                results[route].append(dict(status=status, lookup=row["status"], terms_sha256=row["terms_sha256"],
+                                           original_sha256=_digest(expected), returned_sha256=_digest(found) if found else None,
+                                           text_exact=target == row["text"], original_characters=len(target),
+                                           position_loss=0 if same else len(target)))
+        _require(type(trace["matches"]) is int and trace["matches"] == sum(x["alignments"] for x in totals.values())
+                 and all(sum(x["alignments"] for x in group.values()) <= totals[q]["alignments"]
+                         for q, group in subsets.items()), "dated_alignment_total_differs")
+        return dict(schema="legal-uscode-dated-action-origin-comparison/v1", release_id=release_id,
+                    answer_sha256=_digest(answer), originals_sha256=_digest(originals),
+                    rows=results["global"], section_rows=results["scoped"],
+                    counts={k: dict(Counter(r["status"] for r in v)) for k, v in results.items()},
+                    legal_authority=False, proof_authority=False, formalized=False, admitted=False,
+                    source_semantics_verified=False, training_qualified=False, semantic_acceptance=False)
+    except Refusal:
+        raise
+    except (KeyError, IndexError, TypeError, ValueError, AttributeError) as exc:
+        raise Refusal("dated_origin_evidence_invalid") from exc
+
+
 def _review_wording(output, requests, groups, local, partitions, *, trailing_guard=False, include_dcec=False,
                     shared_scan=False, section_node_cid=None):
     """Freeze only term data, check it against the comparison, then perform lookup."""

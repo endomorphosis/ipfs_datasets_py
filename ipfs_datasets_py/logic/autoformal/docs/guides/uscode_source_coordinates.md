@@ -2570,6 +2570,61 @@ as wrong even with zero character edits. Count the section as external
 information and charge the separate source read for restored headings.
 This test establishes neither model advantage nor semantic equivalence.
 
+## Score the exact position of a dated response
+
+Start with [the portable proof companion](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/08d6522ba3f5ca03803a5b77fa25570ade26bfc9/experiments/20261218-ipfs-uscode-dated-origins-v1).
+Its `index.json` has SHA-256
+`8b72a0eaba7abeb2f17acba5335dcec400fd1ee904e4156480b9e3a258c723f7`.
+Keep the downloaded files read-only. Follow `USAGE.md` in a separate
+working directory per agent. The example checks both compressed and raw
+bytes, rebuilds the frozen partition from the release metadata, and
+compares the replies with the saved observations. It runs offline.
+Follow the linked Lean cache instructions to check a proof again.
+
+For new observations, save the complete answer from
+`recover_indexed_dated_action_wording` with section context before
+supplying any target positions. Preserve the order of the original
+queries, including repeated views. Keep the physical positions of the
+intended readings separately. Use the matching published release for
+every file and observation.
+
+```python
+from scripts.ops.legal_ir import check_legal_uscode_family_bridge as pilot
+
+comparison = pilot.compare_dated_action_origins(
+    answer, terms=views, originals=targets, hosts=hosts,
+    release_id=release_id, partitions=partitions,
+)
+global_results = comparison["rows"]
+section_results = comparison["section_rows"]
+```
+
+* Each target contains the complete original `selector`, `section_node_cid`
+  and the half-open `char_start` and `char_end` of the response within
+  that source span. Obtain these independently of the returned intervals.
+* Key `hosts` by `source_span_id` for originals and hits. Supply the
+  materialized train evidence row as `binding`, the exact parent text as
+  `document_text` and its published section node as `node`. Use the
+  [physical span read](#find-an-exact-quote-and-keep-its-source) for
+  trusted inputs. This comparison checks their consistency. It cannot
+  authenticate an arbitrary caller's records.
+* `text_exact` measures the literal response alone. A withheld or
+  different occurrence incurs the entire original response length as
+  `position_loss`. The unit is one Unicode code point. Equality requires
+  the selector, section, relative interval and document interval,
+  including UTF-8 offsets. A matching fragment leaves the rest of the
+  host, including any heading, outside this score.
+
+On the 349 cached training observations, global retrieval left 886 of
+92,169 response characters unresolved. With external section context
+all locations matched. Exchanging the original locations of the three
+identical-word pairs gave six text matches and 886 misplaced characters.
+All 1,047 section-specific controls with one changed input were withheld.
+One global response substitution led to a different source. Charge the
+external context separately and retain the 928 unsupported questions
+from the initial screen. The cache makes no claim about their answers
+or the legal meaning of the retrieved passages.
+
 ## Recover a dated response
 
 Keep the day observation, the source and the prediction separate. A
