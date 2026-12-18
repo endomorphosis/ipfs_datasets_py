@@ -9409,3 +9409,51 @@ Component identities in the manifest come from the checked graph. Changes
 to the caller's pin list after graph validation cannot alter them. Rebuild
 fresh review evidence with the current producer hashes. Existing reviewed
 records keep their original provenance and eligibility limits.
+
+### Bind each compiler version banner to its own command
+
+The Lake and Lean version probes require the banner for their own tool
+and the selected Lean version. The same role check applies during
+receipt replay, including retained preservation and elaboration
+packets. A swapped banner or two banners from one tool can no longer
+satisfy a compiler-pair check.
+
+### Borrow an SDK parent for the original V7 native build
+
+The source-bound physical issuer accepts an optional live parent lease.
+Its SDK child covers both compiler version probes and the original Lake
+invocation. The child remains charged through confirmed process and
+workspace cleanup. The existing per-command limits and any enclosing
+proof deadline still apply.
+
+`read_reviewed_physical_definition_realization_sdk_custody_v2` reads the
+separate custody observation from the original issued handle with the
+same live parent and exact receipt and packet pins. The original proof
+receipt keeps its existing fields. The observation concerns SDK
+reservation and cleanup in the issuing process. Source and storage
+admission and legal approval have their own evidence.
+
+### Keep the original V7 build and managed capture under one SDK parent
+
+Call `build_source_bound_physical_modal_type_capture_native_v2` with
+`require_original_sdk_custody=True` when the original build and probe
+must use the same live parent. The check uses the original handle,
+borrowed parent, and independently selected receipt and packet hashes.
+The capture checks that custody before dispatch and again before
+accepting a successful result. A late mismatch retains the probe's
+refusal and logs. Existing retained capture packets keep their format
+and authority fields.
+
+### Confirm scheduler release before reporting managed proof checks
+
+A clean compiler exit and workspace cleanup establish the process result.
+The default native runner also requires the scheduler to acknowledge
+release and confirm that the validation reservation and its descendants
+are absent before returning success. A cancellation arriving during
+release retains the existing cancelled result.
+
+Standalone V7 retained-type replay requires the independently selected
+graph record CID in addition to its SHA-256 and reviewed unit. Both
+carried eligibility declarations must name that CID. Physical closure
+compares the offered CID and digest with the replayed graph before
+attaching the handoff. A sealed record for a different graph is refused.

@@ -1333,7 +1333,8 @@ def _managed_modal_replay_receipt_fields(state, inputs, observation_raw):
 def build_source_bound_physical_modal_type_capture_native_v2(
         handle, packet_files, realization, preservation, graph, admission, *review_args,
         modal_planned_request, expected_modal_request_sha256, expected_preparation_sha256,
-        parent_lease, output_directory, timeout_seconds=60, cancellation=None, kernel_replay=None, **review_inputs):
+        parent_lease, output_directory, timeout_seconds=60, cancellation=None, kernel_replay=None,
+        require_original_sdk_custody=False, **review_inputs):
     """Build the regenerated V7 probe under an existing same-process reservation.
 
     Reopen the original live component before and after the separate Lake run.
@@ -1345,6 +1346,10 @@ def build_source_bound_physical_modal_type_capture_native_v2(
     a projection, retained stdout/stderr, an independent kernel request pin and
     the existing request planner inputs. The report then requires a fresh body
     recheck in addition to the original type capture.
+
+    With require_original_sdk_custody, the original build and probe must
+    share the exact live SDK parent. This is a live check in the issuing
+    process. The retained capture uses the same evidence format.
     """
     from . import corpus_contracts as contracts
     from . import legal_release_coordinator_v1 as release
@@ -1361,6 +1366,8 @@ def build_source_bound_physical_modal_type_capture_native_v2(
 
     _pin(expected_modal_request_sha256, "selected physical modal request")
     _pin(expected_preparation_sha256, "selected physical modal preparation")
+    _need(type(require_original_sdk_custody) is bool,
+          "original SDK custody selection must be Boolean")
     _need(type(timeout_seconds) in (int, float) and 0 < timeout_seconds <= 60,
           "finite physical modal timeout in (0,60] required")
     check_parent()
@@ -1375,6 +1382,16 @@ def build_source_bound_physical_modal_type_capture_native_v2(
             handle, packet_files, realization, preservation, graph, admission, *review_args,
             modal_planned_request=modal_planned_request, expected_modal_request_sha256=expected_modal_request_sha256,
             **review_inputs)
+
+    def observe_original_sdk_custody():
+        from . import legal_corpus_definition_use_native_v2 as original_issuer
+
+        return _wire(original_issuer.read_reviewed_physical_definition_realization_sdk_custody_v2(
+            handle, parent_lease=parent_lease,
+            expected_receipt_sha256=review_inputs["expected_receipt_sha256"],
+            expected_packet_sha256=review_inputs["expected_packet_sha256"],
+            instance_identity_profile=review_inputs["instance_identity_profile"],
+            definition_application_profile=review_inputs["definition_application_profile"]))
 
     report = observe()
     report_raw = _wire(report)
@@ -1467,6 +1484,7 @@ def build_source_bound_physical_modal_type_capture_native_v2(
 
     check_parent()
     _need(_sha(Path(__file__).read_bytes()) == _SELF_PIN, "physical modal capture owner changed before dispatch")
+    original_custody = observe_original_sdk_custody() if require_original_sdk_custody else None
     runner = ResourceAdmittedToolRunner(
         parent_lease=parent_lease, cpu_slots=1, child_process_slots=parent_lease.child_process_slots)
     try:
@@ -1503,6 +1521,9 @@ def build_source_bound_physical_modal_type_capture_native_v2(
             expected_preparation_sha256=capture_preparation_sha256,
             expected_stdout_sha256=stdout_pin, expected_stderr_sha256=stderr_pin)
         check_parent()
+        if require_original_sdk_custody:
+            _need(observe_original_sdk_custody() == original_custody,
+                  "original SDK custody changed during the modal probe")
         _need(not process._is_cancelled(cancellation) and native._binary_recheck(binaries)
               and _sha(Path(__file__).read_bytes()) == _SELF_PIN,
               "physical modal source, cancellation or compiler custody changed before retention")

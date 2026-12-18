@@ -3203,7 +3203,7 @@ def validate_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
         replay_retained_artifacts=False, retained_paired_cache_files=None,
         whole_project_artifact_sha256s=None, law_viewer_readback=None,
         verify_original_law_viewer_readback=None, bound_component_inputs=None,
-        expected_bound_component_inputs_sha256=None):
+        expected_bound_component_inputs_sha256=None, expected_retained_modal_graph=None):
     """Replay source-only V4 bytes, optionally joining two live observations.
 
     A caller may independently select current trust digests, evaluation time
@@ -3218,6 +3218,9 @@ def validate_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
     applies any independently selected current source-binding trust veto.
     The existing complete source-bound Native observer handles original
     Native results for these components.
+
+    A retained modal handoff can supply its selected graph SHA256 and record
+    CID as a pair. Both must match the graph replayed under current review.
 
     With current review, checked_native may supply an original V5 handle and
     its exact planned whole-norm request, realization, packet and independent
@@ -3249,6 +3252,15 @@ def validate_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
         _need(checked_native is None, "source-bound physical replay requires its separate Native observer")
     source_options = _physical_bound_source_selection(
         bound_component_inputs, expected_bound_component_inputs_sha256)
+    if expected_retained_modal_graph is not None:
+        from . import corpus_contracts as contracts
+
+        _need(source_options is not None and current_review is not None
+              and type(expected_retained_modal_graph) is tuple and len(expected_retained_modal_graph) == 2,
+              "a retained modal graph selection requires current source-bound review")
+        graph_sha256, graph_cid = expected_retained_modal_graph
+        contracts.require_sha256(graph_sha256, "selected retained modal graph")
+        contracts.require_cid(graph_cid, "selected reviewed graph CID", codecs=("dag-json",))
     _need((law_viewer_readback is None) == (verify_original_law_viewer_readback is None),
           "law viewer readback requires its separate original-owner verifier")
     if law_viewer_readback is not None:
@@ -3293,6 +3305,9 @@ def validate_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
         native_selection = None if checked_native is None else _physical_v4_checked_native_selection(checked_native)
 
         def observer(context):
+            if expected_retained_modal_graph is not None:
+                _need((context["pins"]["graph"], context["graph"]["record_cid"]) == expected_retained_modal_graph,
+                      "retained modal eligibility belongs to a different reviewed graph CID or digest")
             review = _observe_physical_v4_current_review(context, selection, source_options=source_options)
             checked = whole_project = None
             if native_selection is not None:
@@ -3785,7 +3800,7 @@ def qualify_retained_physical_type_capture_v4(
 
 def prepare_retained_source_bound_modal_claim_handoff_v7(
         observer_report_raw, planned_request, original_files, stdout_raw, stderr_raw, *,
-        expected_observer_report_sha256, expected_graph_sha256, expected_unit_id,
+        expected_observer_report_sha256, expected_graph_sha256, expected_graph_cid, expected_unit_id,
         expected_request_sha256, expected_retained_receipt_sha256, expected_retained_packet_sha256,
         expected_preparation_sha256, expected_stdout_sha256, expected_stderr_sha256):
     """Replay one independently selected modal claim for durable agent handoff."""
@@ -3794,11 +3809,16 @@ def prepare_retained_source_bound_modal_claim_handoff_v7(
 
     _joined_release_guard()
     contracts.require_sha256(expected_graph_sha256, "selected graph")
+    contracts.require_cid(expected_graph_cid, "selected reviewed graph CID", codecs=("dag-json",))
     contracts.require_text(expected_unit_id, "selected unit ID")
     report = contracts.load_record_bytes(observer_report_raw, expected_sha256=expected_observer_report_sha256)
     compiled = report.get("checked_whole_project_observation")
     _need(type(compiled) is dict and compiled.get("graph_sha256") == expected_graph_sha256,
           "retained modal claim belongs to a different reviewed graph")
+    declaration, eligibility = report.get("declared_qualification"), report.get("declared_eligibility")
+    _need(all(type(record) is dict and record.get("artifact_cid") == expected_graph_cid
+              for record in (declaration, eligibility)),
+          "retained modal eligibility belongs to a different reviewed graph CID")
     projection = claims.prepare_retained_source_bound_modal_kernel_claim_v2(
         planned_request, original_files, stdout_raw, stderr_raw,
         observer_report_raw=observer_report_raw, expected_observer_report_sha256=expected_observer_report_sha256,
@@ -3815,8 +3835,8 @@ def prepare_retained_source_bound_modal_claim_handoff_v7(
         "graph_sha256": expected_graph_sha256, "unit_id": expected_unit_id,
         "kernel_claim_projection": document,
         "kernel_claim_projection_sha256": claims.projection_sha256(projection),
-        "declared_qualification": report["declared_qualification"],
-        "declared_eligibility": report["declared_eligibility"],
+        "declared_qualification": declaration,
+        "declared_eligibility": eligibility,
         "proof_usable": False, "training_mask": 0, "evaluation_gold_mask": 0,
     })
     _joined_release_guard()
