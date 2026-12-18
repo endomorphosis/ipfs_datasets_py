@@ -116,6 +116,19 @@ under the pinned source registry and policy at the downstream review time.
 Replaying the historical source snapshot keeps its original evaluation time
 and the binding's separate civil legal-as-of date.
 
+For the physical V4 training and held-out handoffs, select
+`replay_retained_artifacts=True` when the request's physical artifacts
+will be reconstructed from its verified embedded bytes. If the original
+paired-cache files are gone, supply the manifest-bound table bytes as
+`retained_paired_cache_files`, keyed by repository-relative path. The
+held-out evaluator accepts these same fields in `physical_corpus_inputs`
+and checks the selection before dispatch and after the callback.
+
+The same independently pinned request, reviewed graph, signed source
+component and current review must still validate. A byte-exact replay
+preserves the handoff receipt. The V4 replay report records fresh local
+files and retains the original custody as historical information.
+
 The bound-source replay envelope can carry an independently selected
 `current_source_binding_trust` object with `registry`, `policy`,
 `expected_registry_sha256` and `expected_policy_sha256`. The source owner

@@ -11835,6 +11835,12 @@ dispatch. Current receipts and retained coverage summaries require a
 consistent command, source file, managed thread count and runtime module.
 The installed Lean fixture retained its exact disk-reuse path.
 
+Reviewed training and held-out evaluation can replay a V4 corpus from
+archived physical files. The independent request, graph and review pins
+select the same typed corpus rows after the original Parquet files are
+removed. The evaluator replays the archive at both scoring boundaries.
+The archive selection stays outside the producer's arguments.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer

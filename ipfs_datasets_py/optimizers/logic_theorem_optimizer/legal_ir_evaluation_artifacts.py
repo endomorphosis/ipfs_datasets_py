@@ -1622,7 +1622,8 @@ def evaluate_reviewed_source_span_producer_artifact(*, binding, rows, split_mani
     exact V4 request, review selection, graph, and source input pins. The
     coordinator replays that receipt before dispatch and after the last policy
     check. The producer sees the same arguments, and the evaluation cache key
-    commits to the verified receipt.
+    commits to the verified receipt. The handoff inputs can explicitly select
+    V4 retained replay and provide the manifest-bound paired table bytes.
     Stored artifacts are historical observations. Generic cache retrieval does
     not replay current admission: any later eligibility use requires another
     canonical reviewed-consumer validation against current review inputs.
@@ -1725,9 +1726,12 @@ def evaluate_reviewed_source_span_producer_artifact(*, binding, rows, split_mani
             and bound_component_inputs is not None), "physical corpus handoff requires source-bound V3 heldout evaluation")
     physical_fields = ("request_raw", "expected_request_sha256", "current_review", "expected_reviewed_corpus_graph",
                        "expected_bound_component_inputs_sha256")
+    physical_replay_fields = ("replay_retained_artifacts", "retained_paired_cache_files")
 
     def capture_physical_inputs():
-        closed(physical_corpus_inputs, {*physical_fields, "handoff_raw", "expected_handoff_sha256"},
+        require(type(physical_corpus_inputs) is dict, "closed physical corpus handoff inputs required")
+        replay_fields = set(physical_replay_fields).intersection(physical_corpus_inputs)
+        closed(physical_corpus_inputs, {*physical_fields, *replay_fields, "handoff_raw", "expected_handoff_sha256"},
                "physical corpus handoff inputs")
         supplied = dict(physical_corpus_inputs)
         require(all(type(supplied[key]) is bytes for key in ("request_raw", "handoff_raw"))
@@ -1739,6 +1743,16 @@ def evaluate_reviewed_source_span_producer_artifact(*, binding, rows, split_mani
         require(type(graph) is tuple and len(graph) == 2 and all(type(value) is str for value in graph),
                 "physical corpus handoff requires the independently selected graph")
         supplied["current_review"] = snapshot(supplied["current_review"])
+        if replay_fields:
+            from ...logic.autoformal import legal_release_coordinator_v1 as release
+
+            try:
+                archive = release._physical_v4_retained_input_snapshot(
+                    supplied.get("replay_retained_artifacts", False), supplied.get("retained_paired_cache_files"))
+            except ValueError as error:
+                raise InvalidEvaluationArtifactError("physical corpus archive selection failed: " + str(error)) from error
+            if "retained_paired_cache_files" in supplied:
+                supplied["retained_paired_cache_files"] = archive
         return supplied
 
     selected_physical = capture_physical_inputs() if physical_corpus_inputs is not None else None
@@ -1886,7 +1900,8 @@ def evaluate_reviewed_source_span_producer_artifact(*, binding, rows, split_mani
         from ...utils.cid_utils import canonical_dag_json_bytes
 
         current_inputs = capture_physical_inputs()
-        require(all(current_inputs[key] == selected_physical[key]
+        require(current_inputs.keys() == selected_physical.keys()
+                and all(current_inputs[key] == selected_physical[key]
                     for key in selected_physical if key != "current_review")
                 and stable_digest(current_inputs["current_review"]) == stable_digest(selected_physical["current_review"]),
                 "physical corpus handoff inputs changed during producer evaluation")
@@ -1898,8 +1913,10 @@ def evaluate_reviewed_source_span_producer_artifact(*, binding, rows, split_mani
             evidence = {"sha256": digest, "receipt": offered}
             _check_saved_physical_corpus_handoff(evidence, admission, row_copy)
             require(canonical_dag_json_bytes(offered) == raw, "canonical physical corpus handoff bytes required")
+            physical_arguments = {name: inputs[name] for name in (*physical_fields, *physical_replay_fields)
+                                  if name in inputs}
             current = release.prepare_reviewed_corpus_evaluation_handoff_v1(
-                **{name: inputs[name] for name in physical_fields}, bound_component_inputs=bound_component_inputs,
+                **physical_arguments, bound_component_inputs=bound_component_inputs,
                 evaluation_binding=binding, evaluation_rows=rows, split_manifest=split_manifest,
                 admission_inputs=admission_inputs, exposure_records=exposure_records)
             require(canonical_dag_json_bytes(current) == raw, "physical corpus handoff differs from current replay")

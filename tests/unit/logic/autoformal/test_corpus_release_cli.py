@@ -3857,7 +3857,7 @@ def source_bound_physical_context_packet(tmp_path_factory):
     return _source_bound_physical_context_packet(tmp_path_factory.mktemp("physical-bound-source-history"))
 
 
-def _source_bound_physical_context_packet(root, *, modal=False):
+def _source_bound_physical_context_packet(root, *, modal=False, capture_archive=False):
     from ipfs_datasets_py.logic.autoformal import (
         corpus_source_bindings as bindings, legal_corpus_definition_use_lake_v2 as wire,
         legal_release_coordinator_v1 as release,
@@ -3879,9 +3879,14 @@ def _source_bound_physical_context_packet(root, *, modal=False):
     request, control = _physical_closure_request(material, reviewed_version=3, return_control=True,
         native_transport="direct-packet/v1", whole_norm_profiles=profiles)
     raw = wire.encode_parent_replay_value_v1(request, max_bytes=release.MAX_CLOSURE_REQUEST_BYTES_V3)
-    return dict(request=request, raw=raw, request_sha256=hashlib.sha256(raw).hexdigest(),
+    packet = dict(request=request, raw=raw, request_sha256=hashlib.sha256(raw).hexdigest(),
         control=control, source_options={key: control[key] for key in
             ("bound_component_inputs", "expected_bound_component_inputs_sha256")})
+    if capture_archive:
+        packet["archived_tables"] = _archive_physical_v4_tables(material, root)
+        packet["original_files"] = (material["law_path"], material["entity_path"])
+        packet["original_paired_root"] = Path(material["paired_location"]["repository_root"])
+    return packet
 
 
 @pytest.mark.parametrize("revoked", [False, True], ids=["current", "source-review-revoked"])
@@ -4527,6 +4532,10 @@ def test_physical_v4_corpus_row_handoff_requires_the_same_current_heldout_bindin
 
 @pytest.fixture(scope="module")
 def physical_bound_heldout_evaluation(source_bound_physical_context_packet):
+    return _prepare_physical_bound_heldout_evaluation(source_bound_physical_context_packet)
+
+
+def _prepare_physical_bound_heldout_evaluation(packet):
     from inspect import signature
 
     from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
@@ -4534,7 +4543,6 @@ def physical_bound_heldout_evaluation(source_bound_physical_context_packet):
     from tests.unit.optimizers.logic_theorem_optimizer import test_legal_ir_evaluation_artifacts as evaluation
     from tests.unit.optimizers.logic_theorem_optimizer import test_legal_span_consumer_binding as fixtures
 
-    packet = source_bound_physical_context_packet
     control = packet["control"]
     bound = packet["source_options"]
     _, admission, _, rows, options = fixtures.reviewed_public_mixed_consumer_case(
@@ -4561,6 +4569,93 @@ def physical_bound_heldout_evaluation(source_bound_physical_context_packet):
     arguments = evaluation._producer_bridge_options((binding, rows, options, None))
     arguments.update(allow_heldout_evaluation=True, bound_component_inputs=bound["bound_component_inputs"])
     return arguments, physical, handoff
+
+
+@pytest.fixture(scope="module")
+def detached_physical_bound_heldout_evaluation(tmp_path_factory):
+    import shutil
+
+    packet = _source_bound_physical_context_packet(
+        tmp_path_factory.mktemp("archived-bound-physical-consumers"), capture_archive=True)
+    arguments, physical, handoff = _prepare_physical_bound_heldout_evaluation(packet)
+    for path in packet["original_files"]:
+        path.unlink()
+    shutil.rmtree(packet["original_paired_root"])
+    assert all(not path.exists() for path in (*packet["original_files"], packet["original_paired_root"]))
+    physical.update(replay_retained_artifacts=True, retained_paired_cache_files=packet["archived_tables"])
+    return packet, arguments, physical, handoff
+
+
+@pytest.mark.parametrize("selection", ["training", "heldout", "wrong-table", "after-callback"])
+def test_reviewed_consumers_replay_physical_archive_after_workspace_cleanup(
+        detached_physical_bound_heldout_evaluation, selection):
+    from copy import deepcopy
+    from inspect import signature
+
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_evaluation_artifacts as evaluation
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_consumer_binding as consumer
+    from tests.unit.optimizers.logic_theorem_optimizer import test_legal_span_consumer_binding as fixtures
+
+    packet, options, original, handoff = detached_physical_bound_heldout_evaluation
+    physical = deepcopy(original)
+    files = physical["retained_paired_cache_files"]
+    path = next(iter(files))
+
+    def change_table():
+        body = files[path]
+        files[path] = bytes([body[0] ^ 1]) + body[1:]
+
+    if selection == "training":
+        control = packet["control"]
+        _, admission, _, rows, preparation = fixtures.reviewed_public_mixed_consumer_case(current=control["case"])
+        admitted = dict(signature(admission.assess_reviewed_norm_admission_v3).bind(
+            *control["args"], **control["kwargs"]).arguments)
+        preparation.update(admission_inputs=admitted,
+                           expected_admission_inputs_sha256=consumer.reviewed_admission_inputs_sha256(admitted))
+        bound = packet["source_options"]["bound_component_inputs"]
+        binding = consumer.prepare_reviewed_source_span_consumer_binding_v3(
+            rows, **preparation, bound_component_inputs=bound)
+        del physical["handoff_raw"], physical["expected_handoff_sha256"]
+        result = release.prepare_reviewed_corpus_training_handoff_v1(
+            **physical, bound_component_inputs=bound, training_binding=binding, training_rows=rows,
+            split_manifest=preparation["split_manifest"], admission_inputs=admitted,
+            exposure_records=preparation["exposure_records"])
+        assert result["training_mask"] == 0 and result["proof_authority"] is result["corpus_admitted"] is False
+        assert result["rows"] == handoff["rows"]
+        return
+
+    calls = []
+
+    def producer(arguments):
+        calls.append(arguments)
+        if selection == "after-callback":
+            change_table()
+        return [{"id": row["id"], "outcome": "complete", "candidate": deepcopy(row["canonical_ir"])}
+                for row in options["rows"]]
+
+    def evaluate():
+        return evaluation.evaluate_reviewed_source_span_producer_artifact(
+            **options, physical_corpus_inputs=physical, producer=producer)
+
+    if selection == "wrong-table":
+        change_table()
+        with pytest.raises(ValueError, match="retained paired-cache table byte digest differs"):
+            evaluate()
+        assert not calls
+    elif selection == "after-callback":
+        with pytest.raises(ValueError, match="physical corpus handoff inputs changed during producer evaluation"):
+            evaluate()
+        assert len(calls) == 1
+    else:
+        observed = evaluate().to_dict()
+        assert calls == [tuple({"id": row["id"], "source_text": row["source_text"],
+                                "context": {"permitted": [], "retrieved": []}} for row in options["rows"])]
+        saved = observed["compiler_artifact"]["reviewed_source_span_producer_evaluation"]
+        assert saved["configuration"]["physical_corpus_handoff"] == {
+            "sha256": original["expected_handoff_sha256"], "receipt": handoff,
+        }
+        assert observed["metrics"]["complete_norm_payload"]["metric_numerators"]["full_nine_payload_exact"] == 3
 
 
 @pytest.mark.parametrize("selection", ["current", "resealed-row", "after-callback"])
