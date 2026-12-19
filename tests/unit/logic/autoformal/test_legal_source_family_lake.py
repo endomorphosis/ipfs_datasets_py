@@ -2579,3 +2579,89 @@ def test_enumerated_modal_rebuilds_even_after_rehashing(edit):
         report["formalized"] = 0
     with pytest.raises(ValueError):
         gate.validate_enumerated_ground_comparison(report, requests, groups=[g], toolchain=TOOLCHAIN)
+
+
+@pytest.mark.parametrize("phrase, kind", [
+    ("If a request arrives", "condition"), ("Unless a court objects", "exception"), ("In the café 𝄞", "opaque"),
+])
+@pytest.mark.parametrize("force,connective", [("O", "and"), ("F", "or"), ("P", "and")])
+def test_prefaced_list_compares_same_scope_and_carries_only_a_symbol(phrase, kind, force, connective):
+    req, g = _list_inputs(3, force=force, connective=connective)
+    groups = [dict(g, preface=phrase)]
+    before = deepcopy((req, groups))
+    plain = gate.prepare_enumerated_ground_comparison(req, groups=[g], toolchain=TOOLCHAIN)
+    actual = gate.prepare_prefaced_enumerated_ground_comparison(req, groups=groups, toolchain=TOOLCHAIN)
+    assert before == (req, groups)
+    assert actual["schema"] == "legal-source-prefaced-enumerated-ground-comparison/v1"
+    assert actual["lean_source"].startswith(plain["lean_source"])
+    assert actual["enumerated_lean_sha256"] == plain["lean_sha256"]
+    assert actual["lean_sha256"] == hashlib.sha256(actual["lean_source"].encode()).hexdigest()
+    assert not any(actual[k] for k in ("admitted", "formalized", "legal_authority", "source_semantics_verified",
+                                      "modal_scope_selected", "operator_distribution_assumed", "preface_attachment_verified"))
+    item, = actual["lists"]
+    surface = item["preface_term"]
+    assert phrase not in actual["lean_source"] and kind in surface["expression"]
+    assert f'Scoped {surface["expression"]} ' in actual["lean_source"]
+    assert item["prefaced_goal"] in actual["goals"] and item["goal"] in actual["goals"]
+    assert actual["goals"] == [s[14:] for s in actual["lean_source"].splitlines() if s.startswith("#print axioms ")]
+    assert all(k in actual["lean_source"] for k in ("inside", "outside", "separateInside", "separateOutside"))
+    assert gate.read_enumerated_preface(**surface) == dict(preface=phrase, connective=connective)
+    assert gate.validate_prefaced_enumerated_ground_comparison(actual, req, groups=groups, toolchain=TOOLCHAIN)
+    with pytest.raises(ValueError):
+        gate.prepare_enumerated_ground_comparison(req, groups=groups, toolchain=TOOLCHAIN)
+
+
+@pytest.mark.parametrize("bad", [None, 0, False, "", "If", "If ", "If  x", "if a", "x differs", "If a, b",
+                                 "If x\n", "If x\t", "If a.", "Subject to", "If \ud800", "If "+"x"*1025])
+def test_prefaced_list_requires_a_bounded_lexical_entry(bad):
+    requests, g = _list_inputs()
+    with pytest.raises(ValueError):
+        gate.prepare_prefaced_enumerated_ground_comparison(requests, groups=[dict(g, preface=bad)],
+                                                          toolchain=TOOLCHAIN)
+
+
+def test_prefaced_list_keeps_multiple_declarations_separate_and_rejects_mutations():
+    a, x = _list_inputs(first=5)
+    b, y = _list_inputs(n=3, first=9, connective="or")
+    args = dict(groups=[dict(x, preface="If all agree"), dict(y, preface="In the city")], toolchain=TOOLCHAIN)
+    report = gate.prepare_prefaced_enumerated_ground_comparison(a+b, **args)
+    left, right = report["lists"]
+    assert left["prefaced_goal"] != right["prefaced_goal"]
+    assert left["preface_term"] != right["preface_term"]
+    for edit in ("core", "term", "context", "credit", "applicability", "digest", "extra", "omit"):
+        forged = deepcopy(report)
+        if edit == "core":
+            forged["lean_source"] = forged["lean_source"].replace(".condition", ".opaque")
+            forged["lean_sha256"] = hashlib.sha256(forged["lean_source"].encode()).hexdigest()
+            assert forged["lean_sha256"] != report["lean_sha256"]
+        if edit == "term":
+            forged["lists"][0]["preface_term"] = right["preface_term"]
+        if edit == "context":
+            forged["lists"].reverse()
+        if edit == "credit":
+            forged["formalized"] = True
+        if edit == "applicability":
+            forged["preface_attachment_verified"] = 0
+        if edit == "digest":
+            forged["groups_sha256"] = "b"*64
+        if edit == "extra":
+            forged["proof"] = True
+        if edit == "omit":
+            forged["goals"].pop()
+        with pytest.raises(ValueError):
+            gate.validate_prefaced_enumerated_ground_comparison(forged, a+b, **args)
+    ga, gb = args["groups"]
+    for invalid in ([], [gb, ga], [ga], [ga, y], [ga, dict(gb, reference="extra")], [ga, dict(gb, keys=ga["keys"])]):
+        with pytest.raises(ValueError):
+            gate.prepare_prefaced_enumerated_ground_comparison(a+b, groups=invalid, toolchain=TOOLCHAIN)
+    term = left["preface_term"]
+    lexical, = term["symbol_table"]
+    before = deepcopy(term)
+    for bad in (None, {}, [], (lexical,), [False], [lexical]*2, [dict(lexical, body="If all agree")],
+                [dict(lexical, symbol="X"+"0"*64)], right["preface_term"]["symbol_table"]):
+        with pytest.raises(ValueError):
+            gate.read_enumerated_preface(term["expression"], symbol_table=bad)
+    for phrase in ("", None, 1, term["expression"]+" ", term["expression"].replace(".condition", ".exception")):
+        with pytest.raises(ValueError):
+            gate.read_enumerated_preface(phrase, symbol_table=term["symbol_table"])
+    assert before == term

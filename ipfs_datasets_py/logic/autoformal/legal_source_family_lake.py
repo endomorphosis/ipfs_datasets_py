@@ -2479,3 +2479,171 @@ def validate_enumerated_ground_comparison(report, requests, *, groups, toolchain
     if type(report) is not dict or _json(report) != _json(expected):
         raise ValueError("enumerated ground comparison changed")
     return True
+
+
+_PREFACED_GROUND = """namespace LegalSourceFamily.Indexed.Enumeration
+set_option autoImplicit false
+
+inductive Use where
+  | condition
+  | exception
+  | opaque
+
+structure Preface where
+  together : Bool
+  useAs : Use
+  key : String
+
+def guarded (g p : Sentence) : Sentence := fun n => g n → p n
+
+def interpret (d : Preface) (literal : String → Sentence)
+    (other : String → Sentence → Sentence) : Sentence → Sentence :=
+  match d.useAs with
+  | .condition => guarded (literal d.key)
+  | .exception => guarded (fun n => ¬ literal d.key n)
+  | .opaque => other d.key
+
+def inside (f m : Sentence → Sentence) (p : Sentence) := m (f p)
+def outside (f m : Sentence → Sentence) (p : Sentence) := f (m p)
+
+theorem separateInside : ∃ (m : Sentence → Sentence) (g p : Sentence), Increasing m ∧
+    inside (guarded g) m p 0 ∧ ¬ outside (guarded g) m p 0 :=
+  ⟨fun x _ => x 1, fun n => n = 0, fun _ => False,
+   fun _ _ h _ yes => h 1 yes, fun bad => (show (1 : Nat) ≠ 0 by decide) bad, fun bad => bad rfl⟩
+
+theorem separateOutside : ∃ (m : Sentence → Sentence) (g p : Sentence), Increasing m ∧
+    outside (guarded g) m p 0 ∧ ¬ inside (guarded g) m p 0 :=
+  ⟨fun x _ => x 1, fun n => n = 1, fun _ => False,
+   fun _ _ h _ yes => h 1 yes, fun bad => (show (0 : Nat) ≠ 1 by decide) bad, fun bad => bad rfl⟩
+
+def Scoped (d : Preface) (head : Frame) (pool : List Frame) : Prop :=
+  Compare d.together head pool ∧
+  ∀ {E A : Type} (i : Interpretation E A) (literal : String → Sentence)
+      (other : String → Sentence → Sentence),
+    let f := interpret d literal other
+    let m := i.modal head.force [] none
+    let fold := combine d.together
+    let first := fold (pool.map (fun r => fol r i))
+    let time := fold (pool.map (fun r => temporal r i))
+    let cog := fold (pool.map (fun r => content r (share pool i)))
+    let items := fold (pool.map (fun r => deontic r i))
+    outside f m first = outside f m time ∧ outside f m first = outside f m cog ∧
+    inside f m first = inside f m time ∧ inside f m first = inside f m cog ∧
+    f items = f (fold (pool.map (fun r => temporalNorm r i))) ∧
+    f items = f (fold (pool.map (fun r => dcec r (share pool i))))
+
+theorem attach {d : Preface} {head : Frame} {pool : List Frame}
+    (h : Compare d.together head pool) : Scoped d head pool :=
+  ⟨h, fun {_ _} i literal other =>
+    let f := interpret d literal other
+    let m := i.modal head.force [] none
+    let terms : pool.map (fun r => fol r i) = pool.map (fun r => content r (share pool i)) :=
+      mapEqual h.1 (fun _ hr => atomEquality i hr)
+    let facts := h.2.2 i
+    ⟨congrArg f facts.2.1, congrArg f facts.2.2.1,
+     congrArg (inside f m) facts.1,
+     congrArg (inside f m) (congrArg (combine d.together) terms),
+     congrArg f facts.2.2.2.1, congrArg f facts.2.2.2.2⟩⟩\n"""
+
+
+# Read the longest supported introductory marker before its opaque argument.
+# In particular, an incomplete "Subject to" must never parse as just "Subject".
+_PREFACE_START = re.compile(
+    r"(Not later than|No later than|Subject to|Prior to|If|Unless|When|Whenever|Notwithstanding|In|Upon|"
+    r"Before|After|Within|During|Except|Under|With|For|To|On|At|As) (\S(?:.*\S)?)")
+
+
+def enumerated_preface_kind(phrase):
+    """Select a declared reading for a bounded introductory phrase, without interpreting its argument."""
+    if (type(phrase) is not str or not 1 <= len(phrase) <= 1024 or not phrase.isprintable()
+            or "  " in phrase or any(ch in phrase for ch in ",;—") or phrase.endswith((".", ":", "-", "!", "?"))):
+        raise ValueError("one bounded list preface required")
+    part = _PREFACE_START.fullmatch(phrase)
+    if part is None:
+        raise ValueError("unsupported or incomplete list preface")
+    return {"If": "condition", "Unless": "exception"}.get(part[1], "opaque")
+
+
+def _preface_term(phrase, connective):
+    kind = enumerated_preface_kind(phrase)
+    symbol = "P" + _sha(_json(["enumerated-preface/v1", kind, phrase]))
+    flag = "true" if connective == "and" else "false"
+    return {"expression": f'⟨{flag}, .{kind}, "{symbol}"⟩',
+            "symbol_table": [{"symbol": symbol, "surface": phrase}]}
+
+
+def read_enumerated_preface(expression, *, symbol_table):
+    """Recover the printed modifier and connector from a closed Preface term and its one-entry dictionary.
+
+    Inputs exclude the source, section, heading, frame IDs and list goal. No Lean evaluator is invoked.
+    """
+    if (type(expression) is not str or type(symbol_table) is not list or len(symbol_table) != 1
+            or type(symbol_table[0]) is not dict or set(symbol_table[0]) != {"surface", "symbol"}
+            or any(type(v) is not str for v in symbol_table[0].values())):
+        raise ValueError("one addressed preface term required")
+    phrase = symbol_table[0]["surface"]
+    for connective in ("and", "or"):
+        if _preface_term(phrase, connective) == {"expression": expression, "symbol_table": symbol_table}:
+            return {"preface": phrase, "connective": connective}
+    raise ValueError("preface term and dictionary disagree")
+
+
+def prepare_prefaced_enumerated_ground_comparison(requests, *, groups, toolchain):
+    """Extend the ordinary list proof without moving a modifier across a modal.
+
+    The caller supplies an ordered group and one lexical entry per list.
+    If and Unless are conditional hypotheses at the chosen instant. Other
+    modifiers are uninterpreted sentence operators. A date in a modifier
+    is not assigned a deadline. The witnesses separate implication inside
+    and outside a monotone modality, independently of any legal source.
+    """
+    if type(groups) not in (list, tuple) or not 0 < len(groups) <= MAX_ROWS // 6:
+        raise ValueError("prefaced groups required")
+    plain, phrases = [], []
+    for group in groups:
+        if type(group) is not dict or set(group) != {"connective", "keys", "preface"}:
+            raise ValueError("one preface per declared list required")
+        enumerated_preface_kind(group["preface"])
+        plain.append({k: group[k] for k in ("connective", "keys")})
+        phrases.append(group["preface"])
+    base = prepare_enumerated_ground_comparison(requests, groups=plain, toolchain=toolchain)
+    parts = [_PREFACED_GROUND.rstrip()]
+    goals = [_ENUMERATED_NAMESPACE + k for k in ("separateInside", "separateOutside", "attach")]
+    lists = []
+    for original, phrase in zip(base["lists"], phrases, strict=True):
+        keys = original["keys"]
+        term = _preface_term(phrase, original["connective"])
+        if read_enumerated_preface(**term) != {"preface": phrase, "connective": original["connective"]}:
+            raise ValueError("preface inversion changed")
+        name = "scoped_" + _sha(_json([keys, term["expression"]]))
+        rows = ", ".join("row_" + key for key in keys)
+        lemma = original["goal"].removeprefix(_ENUMERATED_NAMESPACE)
+        parts.append(f'theorem {name} : Scoped {term["expression"]} row_{keys[0]} [{rows}] :=\n'
+                     f"  attach {lemma}")
+        goals.append(_ENUMERATED_NAMESPACE + name)
+        lists.append({**original, "preface_term": term, "prefaced_goal": goals[-1]})
+    parts.append("end LegalSourceFamily.Indexed.Enumeration")
+    parts.extend("#print axioms " + goal for goal in goals)
+    source = base["lean_source"] + "\n" + "\n\n".join(parts) + "\n"
+    goals = base["goals"] + goals
+    if (len(source.encode()) > MAX_PROJECT_BYTES or shared._REFUSED.search(source)
+            or len(goals) != len(set(goals)) or _pins() != _IMPORTED_PINS
+            or [s[14:] for s in source.splitlines() if s.startswith("#print axioms ")] != goals):
+        raise ValueError("inconsistent prefaced ground comparison")
+    return {**base, "schema": "legal-source-prefaced-enumerated-ground-comparison/v1",
+            "enumerated_lean_sha256": base["lean_sha256"], "lean_source": source,
+            "lean_sha256": _sha(source), "groups_sha256": _sha(_json(groups)), "lists": lists, "goals": goals,
+            "preface_attachment_verified": False, "preface_commutation_assumed": False,
+            "scope": ("Three conditional placements of a supplied modifier. Each comparison uses the same "
+                      "placement on both sides. No calendar, attachment, modal commutation or legal truth follows.")}
+
+
+def validate_prefaced_enumerated_ground_comparison(report, requests, *, groups, toolchain):
+    """Regenerate the declarations, dictionaries and exact ordered goals."""
+    expected = prepare_prefaced_enumerated_ground_comparison(requests, groups=groups, toolchain=toolchain)
+    try:
+        if type(report) is dict and _json(report) == _json(expected):
+            return True
+    except (TypeError, ValueError, RecursionError) as error:
+        raise ValueError("finite prefaced ground comparison required") from error
+    raise ValueError("prefaced ground comparison changed")
