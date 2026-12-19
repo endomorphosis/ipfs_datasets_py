@@ -7423,7 +7423,7 @@ def test_reviewed_Qwen2_context_triplet_refuses_individually_valid_unmatched_arm
 
 @pytest.fixture(scope="module")
 def reviewed_llama_context_replay_adapter():
-    def llama_wire(artifact):
+    def llama_wire(artifact, *, generation_profile="builtin-llama-shared-prefix-kv/v1"):
         # Reuse the signed split and example bodies to author a Llama replay
         # fixture. Its token commitments and counts are synthetic test data.
         offered = artifact.to_dict()
@@ -7435,7 +7435,7 @@ def reviewed_llama_context_replay_adapter():
         commitment["schema"] = "reviewed-decoder-source-producer-policy/v3"
         commitment["generation_policy"] = {
             "schema": "reviewed-decoder-generation-policy/v1",
-            "generation_profile": "builtin-llama-shared-prefix-kv/v1",
+            "generation_profile": generation_profile,
             "conditioning_profile": "chatml-complete-legal-ir/v1",
             "max_generation_seconds": generation["max_generation_seconds"],
         }
@@ -8624,3 +8624,76 @@ def test_saved_checked_handoff_requires_consistent_artifact_descriptors_and_assu
     else:
         with pytest.raises(_producer_owner.InvalidEvaluationArtifactError, match="physical corpus handoff differs"):
             _producer_owner._check_saved_physical_corpus_handoff(evidence, admission, references)
+
+
+@pytest.fixture(scope="module")
+def reviewed_llama_bounded_prefill_saved_panels(
+        reviewed_Qwen2_context_comparison_panels, reviewed_Qwen2_compact_context_panel,
+        reviewed_llama_context_replay_adapter):
+    panels = reviewed_Qwen2_context_comparison_panels
+    original = (panels.source, reviewed_Qwen2_compact_context_panel[0], panels.rich)
+    adapt = reviewed_llama_context_replay_adapter
+    profile = "builtin-llama-bounded-prefill-kv/v1"
+    bounded = tuple(adapt(panel, generation_profile=profile) for panel in original)
+    legacy = tuple(adapt(panel) for panel in original)
+    return bounded, legacy, panels.splits
+
+
+def test_reviewed_llama_bounded_prefill_replays_all_three_saved_treatments(
+        reviewed_llama_bounded_prefill_saved_panels):
+    bounded, _, operands = reviewed_llama_bounded_prefill_saved_panels
+    report = _compare_context_triplet(_compare_llama_context, *bounded, operands)
+    compact = report["compact_context"]
+    assert report["schema"] == "reviewed-llama-context-comparison/v2"
+    assert report["denominator"] == compact["complete_norm_scores"]["denominator"] == 3
+    generations = (report["before_source_generation"], compact["source_generation"], report["after_source_generation"])
+    emitted = (report["generation_token_observations"]["before"],
+               compact["generation_token_observation"], report["generation_token_observations"]["after"])
+    for artifact, generation, tokens in zip(bounded, generations, emitted, strict=True):
+        policy = generation["fixed_commitment"]["generation_policy"]
+        assert policy["generation_profile"] == "builtin-llama-bounded-prefill-kv/v1"
+        assert policy["conditioning_profile"] == "chatml-complete-legal-ir/v1"
+        raw = _saved_profiled_call(artifact)["raw_generation_outputs"]
+        assert tokens["trace_row_count"] == len(raw) == 3
+        assert tokens["emitted_token_count"] == sum(len(row["generated_token_ids"]) - 1 for row in raw)
+    assert report["current_admission_replayed"] is report["proof_authority"] is False
+
+
+@pytest.mark.parametrize(("legacy_arm", "reason"), (
+    (0, "matched source preparation, tokenizer and generation budgets"),
+    (1, "compact and full context require the same frozen TRAIN inputs"),
+))
+def test_reviewed_llama_bounded_prefill_replay_refuses_one_legacy_treatment(
+        reviewed_llama_bounded_prefill_saved_panels, legacy_arm, reason, monkeypatch):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics
+
+    bounded, legacy, operands = reviewed_llama_bounded_prefill_saved_panels
+    arms = list(bounded)
+    arms[legacy_arm] = legacy[legacy_arm]
+    monkeypatch.setattr(legal_ir_semantic_metrics, "evaluate_complete_norm_payloads",
+                        lambda *_: pytest.fail("mixed Llama generation policies reached scoring"))
+    with pytest.raises(_producer_owner.InvalidEvaluationArtifactError, match=reason):
+        _compare_context_triplet(_compare_llama_context, *arms, operands)
+
+
+@pytest.mark.parametrize("family", ("llama", "qwen"))
+def test_reviewed_llama_bounded_prefill_replay_requires_its_closed_policy(
+        reviewed_llama_bounded_prefill_saved_panels, reviewed_Qwen2_context_comparison_panels, family):
+    if family == "llama":
+        bounded, _, operands = reviewed_llama_bounded_prefill_saved_panels
+        source, rich = bounded[0], bounded[-1]
+        offered = source.to_dict()
+        generation = offered["metadata"]["source_generation_observation"]["input_commitment"]["generation_policy"]
+        generation["conditioning_profile"] = "qwen2-chatml-complete-legal-ir/v1"
+        source = _recommit_profiled_retention(source, offered)
+        compare = _compare_llama_context
+    else:
+        panels = reviewed_Qwen2_context_comparison_panels
+        source, rich, operands = panels.source, panels.rich, panels.splits
+        offered = source.to_dict()
+        generation = offered["metadata"]["source_generation_observation"]["input_commitment"]["generation_policy"]
+        generation["generation_profile"] = "builtin-llama-bounded-prefill-kv/v1"
+        source = _recommit_Qwen2_retention(source, offered)
+        compare = _compare_qwen_context
+    with pytest.raises(_producer_owner.InvalidEvaluationArtifactError, match="profiled generation policy differs"):
+        compare(source, rich, **operands)
