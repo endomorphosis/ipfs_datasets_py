@@ -210,9 +210,15 @@ def _coordinate_metadata_snapshot(source_metadata_bytes, paired_manifest_bytes, 
     return snapshots
 
 
-def _coordinate_owner_pins(owners):
+def _coordinate_owner_pins(owners, *, producer_pin_profile=None):
     source, _, payload, _, _, pins = owners
-    return {**source._owners()[-1], **payload._pins(coordinate=True), **pins}
+    result = {**source._owners()[-1], **payload._pins(coordinate=True), **pins}
+    if producer_pin_profile is not None:
+        from . import corpus_parent_occurrence_adapter as producer_profiles
+
+        path = Path(producer_profiles.__file__).resolve()
+        result[str(path)] = _sha(path.read_bytes())
+    return result
 
 
 def _coordinate_file_witnesses(location, selected):
@@ -271,9 +277,34 @@ def _finish_coordinate_custody(checks, primary):
         raise error
 
 
+def _portable_wire_join(report, profile, source, producer_profiles):
+    """Project local owner observations after the underlying file replays."""
+    def scope(pins):
+        return producer_profiles._scope_producer_pins(pins, profile, owner_file=__file__)
+
+    intake = dict(report["source_metadata_intake"])
+    for field in ("producer_pins", "producer_pins_after"):
+        intake[field] = scope(intake[field])
+    for field in ("producer_origins", "producer_origins_after"):
+        origins = {}
+        for module, origin in intake[field].items():
+            path = str(Path(origin["path"]).resolve())
+            name, = scope({path: origin["source_sha256"]})
+            origins[module] = dict(origin, path=name, spec_origin=name)
+        intake[field] = origins
+    span = report["span_inventory"]
+    bundles = [dict(bundle, payload_intake=dict(bundle["payload_intake"],
+                    source_pins=scope(bundle["payload_intake"]["source_pins"])))
+               for bundle in report["paired_bundles"]]
+    return dict(report, producer_pins=scope(report["producer_pins"]), source_metadata_intake=intake,
+                source_metadata_intake_sha256=source.source_package_intake_sha256(intake),
+                span_inventory=dict(span, producer_pins=scope(span["producer_pins"])), paired_bundles=bundles)
+
+
 def _prepare_join(request_raw, source_request_raw, source_metadata_bytes,
         paired_inventory_request_raw, paired_manifest_bytes, entity_info_raw, *,
-        expected_request_sha256, legacy_join_inputs=None, coordinate=False, wire_source=False):
+        expected_request_sha256, legacy_join_inputs=None, coordinate=False, wire_source=False,
+        producer_pin_profile=None):
     request, joins, info = _preflight(request_raw, source_request_raw, paired_inventory_request_raw,
         entity_info_raw, expected_request_sha256, legacy_join_inputs,
         coordinate=coordinate, wire_source=wire_source)
@@ -292,7 +323,16 @@ def _prepare_join(request_raw, source_request_raw, source_metadata_bytes,
             request_raw, entity_info_raw, expected_request_sha256)
 
     source_snapshot, paired_snapshot = snapshots
-    before = _coordinate_owner_pins(owners)
+    producer_profiles = None
+    if producer_pin_profile is not None:
+        from . import corpus_parent_occurrence_adapter as producer_profiles
+
+        _need(wire_source and type(producer_pin_profile) is str
+              and producer_pin_profile == producer_profiles.PACKAGE_RELATIVE_PRODUCER_PINS_V1,
+              "unsupported wire coordinate join producer pin profile")
+
+    owner_options = {"producer_pin_profile": producer_pin_profile} if producer_profiles is not None else {}
+    before = _coordinate_owner_pins(owners, **owner_options)
     files, selections, primary = None, None, None
     offered_source_report, source_report, source_report_bytes = None, None, None
     assembled_report, assembled_bytes = None, None
@@ -325,7 +365,7 @@ def _prepare_join(request_raw, source_request_raw, source_metadata_bytes,
               "original coordinate legacy inputs changed during join")
 
     def sources_unchanged():
-        _need(_coordinate_owner_pins(_owners()) == before,
+        _need(_coordinate_owner_pins(_owners(), **owner_options) == before,
               "coordinate join owner sources changed during operation")
 
     def files_unchanged():
@@ -380,6 +420,8 @@ def _prepare_join(request_raw, source_request_raw, source_metadata_bytes,
         assembled_report = _assemble_join(request, joins, info, source_report, source_identity, span_report, owners,
             request_raw, entity_info_raw, expected_request_sha256, coordinate=True,
             coordinate_pins=before, file_witnesses=files, wire_source=wire_source)
+        if producer_profiles is not None:
+            assembled_report = _portable_wire_join(assembled_report, producer_pin_profile, source, producer_profiles)
         if wire_source:
             assembled_bytes = _wire(assembled_report, MAX_REPORT_BYTES)
         return assembled_report
@@ -649,26 +691,35 @@ def validate_source_span_entity_join_manifest_v2(report, *inputs, expected_repor
 
 def prepare_source_span_entity_join_manifest_v3(request_raw, source_request_raw, source_metadata_bytes,
         paired_inventory_request_raw, paired_manifest_bytes, entity_info_raw, *,
-        expected_request_sha256, legacy_join_inputs=None):
+        expected_request_sha256, legacy_join_inputs=None, producer_pin_profile=None):
     """Explicit wire-intake-v2/coordinate composition without semantic admission.
 
     Selected paired-v3 bundles share one complete coordinate report and retain
     each manifest's physical row identities and file custody.
+    Package-relative transport scopes observed producer paths in the join.
     HF aliases do not establish source correspondence or entity endpoints.
     """
     return _prepare_join(request_raw, source_request_raw, source_metadata_bytes,
         paired_inventory_request_raw, paired_manifest_bytes, entity_info_raw,
         expected_request_sha256=expected_request_sha256, legacy_join_inputs=legacy_join_inputs,
-        coordinate=True, wire_source=True)
+        coordinate=True, wire_source=True, producer_pin_profile=producer_pin_profile)
 
 
 def validate_source_span_entity_join_manifest_v3(report, *inputs, expected_report_sha256, **kwargs):
     """Regenerate the full wire-coordinate join and fence the offered report."""
+    from . import corpus_parent_occurrence_adapter as producer_profiles
+
     _digest(expected_report_sha256)
     if type(report) is bytes:
         report = _read_json(report, MAX_REPORT_BYTES, "wire coordinate join report")
     original = _wire(report, MAX_REPORT_BYTES)
     _need(_sha(original) == expected_report_sha256, "join report SHA256 differs")
+    _need(type(report) is dict, "complete wire coordinate join report required")
+    profile = producer_profiles._producer_pin_profile(report.get("producer_pins"), label="coordinate join producer")
+    _need(kwargs.get("producer_pin_profile", profile) == profile,
+          "selected coordinate join producer pin profile differs from report")
+    if profile is not None:
+        kwargs["producer_pin_profile"] = profile
     primary = None
     try:
         expected = prepare_source_span_entity_join_manifest_v3(*inputs, **kwargs)

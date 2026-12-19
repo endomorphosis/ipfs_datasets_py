@@ -14204,6 +14204,25 @@ cover close errors, delayed EOF and delayed close after EOF. The two
 installed Lean 4.34.1 checks cover proposition and dependency matching,
 and exact disk-cache reuse for the fictional proof fixture.
 
+### Replay portable physical V4 requests
+
+With the package-relative option, a V4 physical request commits to
+portable aggregate and child preservation records and a portable
+source/span/entity join. Both installations replay the same signed
+review inputs, source metadata and physical files. The join verifies its
+locally loaded intake before projecting the producer observations into
+the request. A fresh realization verifies and records its own local
+producer files after checking the full returned preservation against its
+independent pin. Retained-file replay rechecks the portable join's
+producer roster after replaying the files.
+
+The two earlier preflights stopped at the child preservation comparison
+and at the coordinate join. In the expanded fictional fixture, both
+installations accepted the same complete request at the original digest.
+The physical release observations retained their respective local owner
+paths. A separate installed Lean check built ten modules and checked
+thirty conditional declarations with empty axiom lists.
+
 ### LIR-20 · Compare predicate patterns in frozen retrieval
 
 The optional `relational-predicate-pattern/v1` comparison is part of
