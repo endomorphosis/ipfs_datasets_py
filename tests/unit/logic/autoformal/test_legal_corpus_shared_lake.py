@@ -3611,11 +3611,15 @@ def _check_source_bound_mixed_project(tmp_path, *, nested):
     assert not any(manifest["authority"].values())
     assert manifest["training_mask"] == manifest["evaluation_gold_mask"] == 0
 
-    assert shared.validate_reviewed_source_bound_norm_preservation_corpus_v4(
-        prepared, graph, admission, *args, expected_preservation_sha256=shared.reviewed_preservation_corpus_sha256(prepared),
-        bound_component_inputs=bound_inputs, expected_bound_component_inputs_sha256=bound_sha256,
-        **preservation_options,
-    ) == prepared
+    def validate(offered):
+        return shared.validate_reviewed_source_bound_norm_preservation_corpus_v4(
+            offered, graph, admission, *args,
+            expected_preservation_sha256=shared.reviewed_preservation_corpus_sha256(offered),
+            bound_component_inputs=bound_inputs, expected_bound_component_inputs_sha256=bound_sha256,
+            **preservation_options,
+        )
+
+    assert validate(prepared) == prepared
     with pytest.raises(ValueError):
         shared.prepare_reviewed_norm_preservation_corpus_v3(graph, admission, *args, **preservation_options)
     with pytest.raises(ValueError):
@@ -3668,6 +3672,33 @@ def _check_source_bound_mixed_project(tmp_path, *, nested):
         with pytest.raises(ValueError, match="complete row target differs"):
             consumer.prepare_reviewed_source_span_consumer_binding_v3(
                 rows, bound_component_inputs=bound_inputs, **options)
+    else:
+        from ipfs_datasets_py.logic.autoformal import legal_native_ast_preservation as preservation
+
+        # Keep the selected unit and source inputs intact while resealing all
+        # saved bytes. A matching outer pin and child pin cannot substitute for
+        # regenerating the exact child from those current inputs.
+        mixed = manifest["units"][-1]
+        companion, = [entry for entry in mixed["original_child_files"]
+                      if entry["original_path"] == "preservation-inputs.json"]
+        companion_path = companion["companion_path"]
+        child_manifest_path = mixed["child_manifest_path"]
+        files[companion_path] += "\n"
+        companion["sha256"] = sha(files[companion_path].encode("utf-8"))
+        child_manifest = json.loads(files[child_manifest_path])
+        child_manifest["file_sha256"][companion["original_path"]] = companion["sha256"]
+        child_manifest = contracts.seal_record({key: value for key, value in child_manifest.items()
+                                                 if key not in ("record_cid", "cid_scope")})
+        files[child_manifest_path] = canonical_dag_json_bytes(child_manifest).decode("utf-8")
+        mixed["child_manifest_sha256"] = sha(files[child_manifest_path].encode("utf-8"))
+        child = preservation.NativeAstPreservationPreparation(files[child_manifest_path], tuple(sorted(
+            (entry["original_path"], files[entry["companion_path"]]) for entry in mixed["original_child_files"])))
+        mixed["child_preparation_sha256"] = preservation.preparation_sha256(child)
+        bindings["units"] = manifest["units"]
+        files["reviewed-input-bindings.json"] = canonical_dag_json_bytes(bindings).decode("utf-8") + "\n"
+        forged = reviewed_preservation_reseal_fixture_v2(prepared, manifest, files)
+        with pytest.raises(ValueError, match="mixed preservation differs from complete original regeneration"):
+            validate(forged)
 
 
 def test_reviewed_source_bound_realization_v2_retains_conditional_both_uses(tmp_path):

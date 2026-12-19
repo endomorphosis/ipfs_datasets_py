@@ -5116,10 +5116,12 @@ def test_reviewed_inference_v12_parent_admission_accepts_exact_copy_and_rechecks
     assert callback() == expected and len(full) == 3 and len(calls) == 4
 
 
+@pytest.mark.parametrize("copy_provider_result", [True, False], ids=["detached-provider", "live-provider"])
 @pytest.mark.parametrize("damage", ["query admission", "query bound", "checkpoint admission", "checkpoint bound",
                                       "bool", "float", "signed zero", "tuple", "nonfinite", "missing role",
                                       "nested key subclass"])
-def test_reviewed_inference_v12_parent_admission_mutation_uses_original_verifier(tmp_path, monkeypatch, damage):
+def test_reviewed_inference_v12_parent_admission_mutation_uses_original_verifier(
+        tmp_path, monkeypatch, damage, copy_provider_result):
     from copy import deepcopy
 
     fixture = _source_bound_v12_request_data(tmp_path)
@@ -5130,7 +5132,7 @@ def test_reviewed_inference_v12_parent_admission_mutation_uses_original_verifier
     calls = []
 
     def provider():
-        offered = deepcopy(live)
+        offered = deepcopy(live) if copy_provider_result else live
         calls.append(offered)
         return offered
 
@@ -6176,12 +6178,13 @@ def _load_source_bound_v12_frozen_fixture(packet_reference, *, allow_successor=F
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("physical_corpus", [
-    pytest.param(False, id="source-only"),
-    pytest.param(True, marks=pytest.mark.heavy, id="physical-corpus"),
+@pytest.mark.parametrize("physical_corpus, copy_admission_roles", [
+    pytest.param(False, True, id="source-only"),
+    pytest.param(True, True, marks=pytest.mark.heavy, id="physical-corpus"),
+    pytest.param(True, False, marks=pytest.mark.heavy, id="physical-live-roles"),
 ])
 def test_reviewed_inference_v12_original_parent_restores_pristine_v5_and_scores_disjoint_fixture(
-        tmp_path, monkeypatch, capsys, request, physical_corpus):
+        tmp_path, monkeypatch, capsys, request, physical_corpus, copy_admission_roles):
     from copy import deepcopy
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_training_worker as worker
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_consumer_binding as consumer
@@ -6282,11 +6285,15 @@ def test_reviewed_inference_v12_original_parent_restores_pristine_v5_and_scores_
             return {**deepcopy(physical_inputs), "evaluation_binding": binding}
 
     def fresh_admission():
+        if not copy_admission_roles:
+            # The parent still invokes this provider and compares all four
+            # current roles on each callback. Only the digest reaches the child.
+            return data.live
         if physical_corpus:
             return inference._copy_source_bound_replay_value(data.live)
         return deepcopy(data.live)
 
-    if physical_corpus:
+    if physical_corpus and copy_admission_roles:
         snapshot = fresh_admission()
         assert inference._same_source_bound_role_value(snapshot, deepcopy(data.live))
         assert all(snapshot[role] is not data.live[role] for role in data.live)

@@ -1,5 +1,14 @@
 # Current handoff
 
+## Validate each retained V4 preservation child once per core pass
+
+Replay uses the exact manifest and seven companions from the independently pinned aggregate as the child offer. Each canonical child validator regenerates its own current project, and the rebuilt aggregate must equal the complete offer. Both V4 core passes, graph closing checks, descriptor reads and current signed review still run. Fresh project preparation keeps its existing path. A changed mixed-child input with recomputed child and aggregate pins was refused during child regeneration.
+
+In the paired model-free replay, child preparations fell from twelve to six and the mixed project stage used 0.895 seconds of CPU before and 0.447 afterward. Overall replay CPU was 50.85 and 51.16 seconds respectively.
+
+The copied-role physical arm reached the second graph's closing source replay before timing out. Its child exited successfully, the parent saved a failure receipt, and the lease released within the original cleanup window. The live-role arm finished with the same one CPU, 1536 MiB, and 120-second work limit. The parent kept all 259 acknowledgements, rechecked live approval after the child exited and wrote the V4 receipt. The fixture counted all three outcomes, including 3 incomplete outputs and 0 exact typed payloads. The original lease released normally. This is a controlled software fixture with no optimizer steps.
+
+
 ## Preserve restrictions on proof feedback batches
 
 Flattening a list previously discarded its enclosing holdout, version,
