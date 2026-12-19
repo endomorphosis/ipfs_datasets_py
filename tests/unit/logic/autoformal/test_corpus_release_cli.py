@@ -4801,7 +4801,9 @@ def test_reviewed_consumers_replay_physical_archive_after_workspace_cleanup(
         assert observed["metrics"]["complete_norm_payload"]["metric_numerators"]["full_nine_payload_exact"] == 3
 
 
-def test_normal_v12_parent_replays_exact_physical_handoff_before_reporting(tmp_path, physical_bound_heldout_evaluation):
+def test_normal_v12_parent_replays_exact_physical_handoff_before_reporting(
+        tmp_path, physical_bound_heldout_evaluation, monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as source
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_inference as inference
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_consumer_binding as consumer
 
@@ -4835,9 +4837,23 @@ def test_normal_v12_parent_replays_exact_physical_handoff_before_reporting(tmp_p
     offered = {name: physical[name] for name in ("request_raw", "expected_request_sha256", "current_review",
                                                  "expected_reviewed_corpus_graph")}
     offered["evaluation_binding"] = options["binding"]
+    openings_observed = []
+    original_get = source._BoundSourceOpeningReuse.get
+
+    def observe_opening(openings, commitment):
+        retained = original_get(openings, commitment)
+        openings_observed.append((openings, commitment, retained is not None))
+        return retained
+
+    monkeypatch.setattr(source._BoundSourceOpeningReuse, "get", observe_opening)
     assert inference._replay_parent_physical_corpus(request, offered, live) == {
         "receipt": handoff, "sha256": physical["expected_handoff_sha256"],
     }
+    assert openings_observed and openings_observed[0][2] is False
+    first_openings = openings_observed[0][0]
+    assert all(openings is first_openings and commitment == commitments["query_bound_component_inputs"]
+               for openings, commitment, _ in openings_observed)
+    assert sum(hit for _, _, hit in openings_observed) >= 4
     with pytest.raises(ValueError, match="consumer permissions differ"):
         inference._replay_parent_physical_corpus(dict(request, allow_fictional_fixture=False), offered, live)
     with pytest.raises(ValueError, match="current source-bound evaluation input differs: query_admission"):

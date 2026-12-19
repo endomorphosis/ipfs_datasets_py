@@ -3660,6 +3660,32 @@ def validate_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
     the final local custody checks. Broader release-readiness decisions stay
     with their existing owners.
     """
+    return _replay_uscode_release_closure_v4(request_raw, expected_request_sha256=expected_request_sha256,
+        include_declared_eligibility=include_declared_eligibility, current_review=current_review,
+        checked_native=checked_native, replay_retained_artifacts=replay_retained_artifacts,
+        retained_paired_cache_files=retained_paired_cache_files,
+        whole_project_artifact_sha256s=whole_project_artifact_sha256s, law_viewer_readback=law_viewer_readback,
+        verify_original_law_viewer_readback=verify_original_law_viewer_readback,
+        bound_component_inputs=bound_component_inputs,
+        expected_bound_component_inputs_sha256=expected_bound_component_inputs_sha256,
+        expected_retained_modal_graph=expected_retained_modal_graph,
+        expected_reviewed_corpus_graph=expected_reviewed_corpus_graph,
+        retained_checked_corpus_archive=retained_checked_corpus_archive)
+
+
+def _physical_source_openings():
+    from . import corpus_source_bindings, training_cycle_inputs
+
+    return corpus_source_bindings._BoundSourceOpeningReuse(training_cycle_inputs.MAX_REVIEWED_ARTIFACT_BYTES)
+
+
+def _replay_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
+        include_declared_eligibility=False, current_review=None, checked_native=None,
+        replay_retained_artifacts=False, retained_paired_cache_files=None,
+        whole_project_artifact_sha256s=None, law_viewer_readback=None,
+        verify_original_law_viewer_readback=None, bound_component_inputs=None,
+        expected_bound_component_inputs_sha256=None, expected_retained_modal_graph=None,
+        expected_reviewed_corpus_graph=None, retained_checked_corpus_archive=None, opening_reuse=None):
     from ...optimizers.logic_theorem_optimizer.resource_scheduler import _check_resource_operation_deadline
 
     _check_resource_operation_deadline()
@@ -3671,14 +3697,8 @@ def validate_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
         _need(checked_native is None, "source-bound physical replay requires its separate Native observer")
     source_options = _physical_bound_source_selection(
         bound_component_inputs, expected_bound_component_inputs_sha256)
-    opening_reuse = None
-    if source_options is not None:
-        from . import corpus_source_bindings, training_cycle_inputs
-
-        # Reuse source preparation only inside this physical operation. Each
-        # readback and current-review decision still runs under its own inputs.
-        opening_reuse = corpus_source_bindings._BoundSourceOpeningReuse(
-            training_cycle_inputs.MAX_REVIEWED_ARTIFACT_BYTES)
+    if source_options is not None and opening_reuse is None:
+        opening_reuse = _physical_source_openings()
     graph_selection = None
     for selected_graph, graph_label in (
             (expected_retained_modal_graph, "retained modal graph"),
@@ -3925,9 +3945,12 @@ def _prepare_reviewed_corpus_consumer_handoff(request_raw, *, expected_request_s
     admitted, admission_inputs_sha256 = consumer._reviewed_snapshot(admission_inputs)
     _need(type(admitted) is dict and admitted.get("at_time_utc") == selection["at_time_utc"],
           f"physical review and {clock_label} admission evaluation times differ")
+    # The consumer and physical replay each validate their inputs. They may
+    # use the same bounded source opening within this one handoff.
+    openings = _physical_source_openings()
     prepared = consumer.validate_reviewed_source_span_consumer_binding_v3(
         consumer_binding, consumer_rows, split_manifest=split_manifest, admission_inputs=admitted,
-        exposure_records=exposure_records, bound_component_inputs=bound_component_inputs)
+        exposure_records=exposure_records, bound_component_inputs=bound_component_inputs, _opening_reuse=openings)
     _need(prepared["status"] == "ready" and prepared["operation"] == operation
           and operation in prepared["permitted_uses"], f"ready reviewed {label} consumer binding required")
     _need(prepared["admission_inputs_sha256"] == admission_inputs_sha256
@@ -3935,12 +3958,12 @@ def _prepare_reviewed_corpus_consumer_handoff(request_raw, *, expected_request_s
           f"{label} admission inputs or signed source component pin differs")
 
     _check_resource_operation_deadline()
-    closure = validate_uscode_release_closure_v4(
+    closure = _replay_uscode_release_closure_v4(
         request_raw, expected_request_sha256=expected_request_sha256, current_review=selection,
         bound_component_inputs=bound_component_inputs,
         expected_bound_component_inputs_sha256=expected_bound_component_inputs_sha256,
         expected_reviewed_corpus_graph=expected_reviewed_corpus_graph,
-        replay_retained_artifacts=replay_retained_artifacts, retained_paired_cache_files=archive)
+        replay_retained_artifacts=replay_retained_artifacts, retained_paired_cache_files=archive, opening_reuse=openings)
     _check_resource_operation_deadline()
     review = closure["current_review_observation"]
     _need(prepared["admission_assessment_sha256"] == review["current_assessment_sha256"]
