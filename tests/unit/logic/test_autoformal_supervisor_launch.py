@@ -844,3 +844,28 @@ def test_repair_repository_preflight_uses_bounded_read_only_git(
 
     assert tuple(operations) == expected_operations
     assert os.environ["GIT_OPTIONAL_LOCKS"] == "1"
+
+
+@pytest.mark.parametrize("producer", ["__init__.py", "span_agreement.py"])
+def test_supervisor_and_cache_share_coverage_identity_without_extending_edits(tmp_path, producer):
+    from ipfs_datasets_py.logic.autoformal.span_cache import compiler_identity, compiler_path_hashes
+    from ipfs_datasets_py.logic.autoformal.supervisor_queue import EDIT_SCOPES
+
+    owner = f"ipfs_datasets_py/logic/autoformal/{producer}"
+    editable = {p for paths in EDIT_SCOPES.values() for p in paths}
+    assert owner not in editable
+    for p in editable | {"ipfs_datasets_py/logic/autoformal/__init__.py",
+                         "ipfs_datasets_py/logic/autoformal/span_agreement.py"}:
+        path = tmp_path / p
+        path.parent.mkdir(exist_ok=True, parents=True)
+        path.write_text("before")
+    module = launcher()
+    previous = module.code_identity(tmp_path)
+    assert compiler_identity(compiler_path_hashes(tmp_path)) == previous
+    (tmp_path / owner).write_text("after")
+    current = module.code_identity(tmp_path)
+    assert current != previous
+    assert compiler_identity(compiler_path_hashes(tmp_path)) == current
+    (tmp_path / owner).unlink()
+    with pytest.raises(FileNotFoundError):
+        module.code_identity(tmp_path)

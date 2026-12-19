@@ -28,6 +28,12 @@ _PARSER = (
     _PACKAGE + "deontic/formula_builder.py",
 )
 _COMPILER = (_PACKAGE + "legal_ir/canonical_compiler.py",)
+# These producers determine completeness for every span, including those
+# with no extracted terms. Hashing them grants no repair permission.
+_COVERAGE_PATHS = (
+    _PACKAGE + "autoformal/__init__.py",
+    _PACKAGE + "autoformal/span_agreement.py",
+)
 _DECOMPILER = (
     _PACKAGE + "legal_ir/canonical_decompiler.py",
     _PACKAGE + "modal/decompiler.py",
@@ -723,14 +729,18 @@ def span_groups_from_parquet(
     return grouped
 
 
-def compiler_path_hashes(root: str | Path) -> dict[str, str]:
-    """Hash every EDIT_SCOPES path. Missing files are omitted."""
+def compiler_path_hashes(root: str | Path, *, require_all: bool = False) -> dict[str, str]:
+    """Hash compiler, parser, decompiler and coverage sources.
 
+    Sparse inspections can omit missing paths. A launcher requires every file.
+    """
     base = Path(root)
+    paths = {item for scope in EDIT_SCOPES.values() for item in scope}
+    paths.update(_COVERAGE_PATHS)
     hashes: dict[str, str] = {}
-    for path in sorted({item for scope in EDIT_SCOPES.values() for item in scope}):
+    for path in sorted(paths):
         target = base / path
-        if target.is_file():
+        if require_all or target.is_file():
             hashes[path] = hashlib.sha256(target.read_bytes()).hexdigest()
     return hashes
 
@@ -1805,70 +1815,95 @@ class SpanCache:
         """Return sealed spans to the pending queue. Does not delete evidence."""
 
         count = 0
-        for span_id in span_ids:
-            existing = self._db.execute(
-                "SELECT sealed FROM span_cache WHERE source_span_id = ?",
-                [span_id],
-            ).fetchone()
-            if not existing or not existing[0]:
-                continue
-            self._db.execute(
+        for start in range(0, len(span_ids), MAX_BATCH):
+            batch = list(span_ids[start : start + MAX_BATCH])
+            rows = self._db.execute(
                 """
                 UPDATE span_cache
                 SET sealed = FALSE, status = 'unsealed', reason = ?
-                WHERE source_span_id = ?
+                WHERE sealed AND source_span_id IN (SELECT unnest(?))
+                RETURNING source_span_id
                 """,
-                [reason, span_id],
-            )
-            self._db.execute("DELETE FROM span_terms WHERE source_span_id = ?", [span_id])
-            count += 1
+                [reason, batch],
+            ).fetchall()
+            if rows:
+                self._db.execute(
+                    "DELETE FROM span_terms WHERE source_span_id IN (SELECT unnest(?))",
+                    [[row[0] for row in rows]],
+                )
+            count += len(rows)
         return count
 
-    def unseal_changed(self, path_hashes: Mapping[str, str]) -> dict[str, Any]:
-        """Unseal spans whose terms sit on compiler/parser/decompiler files that moved."""
-
-        previous = {
-            str(row[0]): str(row[1])
-            for row in self._db.execute("SELECT path, sha256 FROM compiler_snapshot").fetchall()
-        }
-        changed = sorted(
-            path for path, digest in path_hashes.items() if previous.get(path) != digest
+    def _coverage_misses(self, path_hashes: Mapping[str, str]) -> set[str]:
+        """Check each seal, even when another worker already updated the snapshot."""
+        coverage = {path: path_hashes[path] for path in _COVERAGE_PATHS if path in path_hashes}
+        if not coverage:
+            return set()
+        cursor = self._db.execute(
+            "SELECT source_span_id, path_hashes FROM span_cache "
+            "WHERE sealed AND path_hashes IS DISTINCT FROM ?",
+            [_json(dict(path_hashes))],
         )
-        for path, digest in path_hashes.items():
-            self._db.execute(
-                "INSERT OR REPLACE INTO compiler_snapshot (path, sha256) VALUES (?, ?)",
-                [path, digest],
-            )
-        identity = compiler_identity(path_hashes)
-        self._set_meta("code_identity", identity)
-        if not previous:
-            return {
-                "changed_paths": [],
-                "unsealed": 0,
-                "code_identity": identity,
-                "admitted": False,
-                "formalized": False,
-            }
-        unsealed_ids: list[str] = []
-        if changed:
-            rows = self._db.execute(
-                """
-                SELECT s.source_span_id, t.kind
-                FROM span_cache s
-                JOIN span_terms st ON st.source_span_id = s.source_span_id
-                JOIN sealed_terms t ON t.term_id = st.term_id
-                WHERE s.sealed = TRUE
-                """
-            ).fetchall()
+        matches: dict[str | None, bool] = {}
+        stale: set[str] = set()
+        while batch := cursor.fetchmany(MAX_BATCH):
+            for span_id, raw in batch:
+                if raw not in matches:
+                    try:
+                        saved = json.loads(raw) if raw else None
+                    except (ValueError, RecursionError):
+                        saved = None
+                    # _seal_row writes canonical JSON. A different round trip
+                    # can hide a duplicate path behind the last reported digest.
+                    matches[raw] = (
+                        isinstance(saved, dict)
+                        and all(isinstance(value, str) for value in saved.values())
+                        and _json(saved) == raw
+                        and all(saved.get(path) == digest for path, digest in coverage.items())
+                    )
+                if not matches[raw]:
+                    stale.add(str(span_id))
+        return stale
+
+    def unseal_changed(self, path_hashes: Mapping[str, str]) -> dict[str, Any]:
+        """Commit the new compiler snapshot together with the affected spans."""
+        hashes = dict(path_hashes)
+        self._db.execute("BEGIN TRANSACTION")
+        try:
+            previous = dict(self._db.execute("SELECT path, sha256 FROM compiler_snapshot").fetchall())
+            changed = sorted(path for path, digest in hashes.items() if previous.get(path) != digest)
+            identity = compiler_identity(hashes)
+            stale = self._coverage_misses(hashes)
             targets: set[str] = set()
-            for span_id, kind in rows:
-                paths = TERM_KIND_PATHS.get(str(kind) or "", ())
-                if any(path in changed for path in paths):
-                    targets.add(str(span_id))
-            unsealed_ids = sorted(targets)
-            self.unseal(unsealed_ids, reason="term_scope_changed")
+            if previous and any(path not in _COVERAGE_PATHS for path in changed):
+                rows = self._db.execute(
+                    """
+                    SELECT s.source_span_id, t.kind
+                    FROM span_cache s
+                    JOIN span_terms st ON st.source_span_id = s.source_span_id
+                    JOIN sealed_terms t ON t.term_id = st.term_id
+                    WHERE s.sealed = TRUE
+                    """
+                ).fetchall()
+                for span_id, kind in rows:
+                    paths = TERM_KIND_PATHS.get(str(kind) or "", ())
+                    if any(path in changed for path in paths):
+                        targets.add(str(span_id))
+            self.unseal(sorted(stale), reason="coverage_changed")
+            self.unseal(sorted(targets - stale), reason="term_scope_changed")
+            for path in changed:
+                self._db.execute(
+                    "INSERT OR REPLACE INTO compiler_snapshot (path, sha256) VALUES (?, ?)",
+                    [path, hashes[path]],
+                )
+            self._set_meta("code_identity", identity)
+            self._db.execute("COMMIT")
+        except BaseException:
+            self._db.execute("ROLLBACK")
+            raise
+        unsealed_ids = sorted(stale | targets)
         return {
-            "changed_paths": changed,
+            "changed_paths": changed if previous else [],
             "unsealed": len(unsealed_ids),
             "unsealed_ids": unsealed_ids,
             "code_identity": identity,
