@@ -176,7 +176,8 @@ def test_external_source_anchor_coverage_distinguishes_labels_from_bound_spans()
              "reference_span_count": 1, "matched_anchor_count": 0},
         ],
     }
-    assert "source_anchor_coverage" not in report.packet_results[0].to_dict()
+    for row, counted in zip(report.to_dict()["external_validity"]["packet_results"], coverage["packets"], strict=True):
+        assert row["source_anchor_counts"] == {key: value for key, value in counted.items() if key != "packet_id"}
 
 
 @pytest.mark.parametrize(("span", "measured"), [
@@ -383,7 +384,8 @@ def test_legacy_benchmark_result_constructor_keeps_its_original_acceptance_shape
     )
     row = legacy.to_dict()
     assert "prediction_digest" not in row
-    assert row == {key: value for key, value in current.to_dict().items() if key != "prediction_digest"}
+    assert row == {key: value for key, value in current.to_dict().items()
+                   if key not in {"prediction_digest", "source_anchor_counts"}}
     assert external_benchmark_acceptance_consistent(row)
     assert not external_benchmark_acceptance_consistent({**row, "prediction_digest": None})
 

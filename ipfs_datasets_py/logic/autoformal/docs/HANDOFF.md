@@ -13800,6 +13800,12 @@ Aligned source-to-norm preparation now verifies that a normative unit's definiti
 
 The training-cycle fixtures enroll every signed source in the frozen split while preserving fresh IDs for rows activated later. The held-out dependency fixture checks the exact split-policy refusal before staging. A narrowed manifest still protects the canonical holdout population. All three reproduced fixture failures pass in the corrected local suite.
 
+The civil-deadline and effective-date round trips now report ordered intervals for inclusive and strict deadlines. Five local controls reproduced missing interval observations, including same-cutoff clauses with different trigger dates. The 563-case local selection measured date and interval agreement separately, with null interval agreement for an unresolved candidate.
+
+External benchmark reports now commit each measured source-anchor count to its selected packet row. Promotion replays the aggregate from those rows and refuses a changed count, rate, or packet assignment. Historical result selections keep their original external-validity comparison.
+
+The official review CLI now accepts the retained typed source-return export through `assess-official-source-adjudications`. It checks the independently selected source root, UTC time, and adjudication inputs before invoking the existing authority assessor. The resulting report carries pending and rejected declarations alongside authenticated ones.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer

@@ -192,6 +192,37 @@ rationale and evidence remain blank. A later authority/profile must accept
 adjudication and decision application. Seven semantic/proof questions remain
 deferred and original contexts remain required-unavailable.
 
+### Assess signed official adjudication inputs
+
+Save the `assess-official-source-response-files --output-format
+adjudication-source-inputs` export and its `output_sha256`. For the
+next step, use the same CLI with `assess-official-source-adjudications`.
+
+- Supply the retained export as `--source-replay` with its exact
+  `--source-replay-sha256`.
+- Encode a mapping with `adjudication_registry`, `adjudication_policy` and
+  `adjudication_groups` using `encode_parent_replay_value_v1`. Supply it
+  as `--adjudication-inputs` with its exact file SHA-256. Keep one
+  group for every original request, including those without signed
+  adjudication claims.
+- Supply separately selected JSON as `--selection` with its exact
+  `--selection-sha256`. The fields are
+  `expected_typed_response_manifest_sha256`, `at_time_utc`,
+  `expected_adjudication_registry_sha256`, `expected_adjudication_policy_sha256`
+  and `expected_adjudication_group_pins`. Select the full canonical
+  typed response manifest hash, including its record CID. The hash
+  and UTC time must match the retained export. Generate a fresh
+  response assessment for a new evaluation time.
+- Use a new `--output` path for the adjudication assessment. Its
+  `assessment_sha256` covers the saved output bytes.
+
+The adjudication owner rechecks the complete source assessment and each
+signed adjudication under the selected policy. Rejected declarations
+and unauthenticated authority claims retain their assessment and return
+exit status 1. Pending groups may accompany exit status 0. The report
+records authority prerequisites for later application, with original
+contexts, deferred questions and unselected legal meaning preserved.
+
 ## Bounds and regeneration
 
 The common record/page envelope stays 1 MiB. This profile has a separate 64 MiB

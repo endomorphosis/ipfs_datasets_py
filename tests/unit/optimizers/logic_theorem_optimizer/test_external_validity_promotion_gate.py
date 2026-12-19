@@ -304,6 +304,7 @@ def test_external_validity_cli_writes_decision_and_report(tmp_path: Path) -> Non
 
 def _actual_external_benchmark_report(
     selection="complete", *, return_producer=False, reading_suffix="", omitted_prediction=False,
+    bind_first_source_anchor=False,
 ):
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_external_benchmark import (
         evaluate_external_legal_expert_benchmark,
@@ -332,25 +333,35 @@ def _actual_external_benchmark_report(
         }
         for packet in packets
     ]
+    if bind_first_source_anchor:
+        predictions[0]["citations"] = [citation.to_dict() for citation in packets[0].citations]
     if omitted_prediction:
         predictions = predictions[1:]
     producer = evaluate_external_legal_expert_benchmark(packets, predictions)
     return producer if return_producer else producer.to_dict()
 
 
-@pytest.mark.parametrize("legacy", [False, True], ids=["prediction-commitments", "historical-rows"])
-def test_external_validity_gate_accepts_consistent_produced_packet_rows(legacy) -> None:
+@pytest.mark.parametrize("wire", ["current", "prediction-only", "historical"])
+def test_external_validity_gate_accepts_consistent_produced_packet_rows(wire) -> None:
     evidence = _complete_evidence()
     report = _actual_external_benchmark_report()
     assert report["accepted"] and len(report["external_validity"]["packet_results"]) == 2
-    if legacy:
-        for row in report["external_validity"]["packet_results"]:
+    for row in report["external_validity"]["packet_results"]:
+        if wire != "current":
+            del row["source_anchor_counts"]
+        if wire == "historical":
             del row["prediction_digest"]
+    evidence["expected_external_benchmark"] = {
+        **_compiler_population_expected(), "packet_results_digest": _result_pin(report),
+    }
     evidence["evidence"]["external_benchmark_scores"] = _bind(report)
     result = external_validity_promotion_gate(evidence)
 
     assert result.accepted is True
     assert result.failures == []
+    domain = result.metrics["evidence_domains"]["external_benchmark_scores"]
+    assert domain["selected_results_reconciled"]
+    assert "source_anchor_coverage" not in domain
 
 
 @pytest.mark.parametrize(
@@ -1022,6 +1033,70 @@ def test_selected_benchmark_measurements_preserve_missing_predictions(reclassify
     assert not any(reason.endswith("measured_validity_mismatch") for reason in result.failures)
     mismatch = "external_benchmark_scores:generation_dispositions_mismatch"
     assert (mismatch in result.failures) is reclassify_missing
+
+
+@pytest.mark.parametrize("damage", (
+    None, "matched-count", "coverage-rate", "packet-identity", "nested-boolean", "missing-summary",
+))
+def test_selected_benchmark_source_anchor_coverage_matches_producer_rows(damage):
+    producer = _actual_external_benchmark_report(
+        return_producer=True, bind_first_source_anchor=True,
+    )
+    evidence = _complete_evidence()
+    selection = producer.promotion_selection()
+    evidence["expected_external_benchmark"] = selection
+    report = producer.to_dict()
+    anchors = report["source_anchor_coverage"]
+    assert anchors["required_anchor_count"] == 2
+    assert anchors["matched_anchor_count"] == 1
+    assert anchors["required_anchor_coverage"] == 0.5
+    if damage == "matched-count":
+        anchors["matched_anchor_count"] = 2
+    elif damage == "coverage-rate":
+        anchors["required_anchor_coverage"] = 1.0
+    elif damage == "packet-identity":
+        anchors["packets"][0]["packet_id"] = anchors["packets"][1]["packet_id"]
+    elif damage == "nested-boolean":
+        anchors["packets"][0]["matched_anchor_count"] = True
+    elif damage == "missing-summary":
+        del report["source_anchor_coverage"]
+    assert _result_pin(report) == selection["packet_results_digest"]
+    evidence["evidence"]["external_benchmark_scores"] = _bind(report)
+
+    result = external_validity_promotion_gate(evidence)
+
+    assert result.metrics["evidence_domains"]["external_benchmark_scores"]["selected_results_reconciled"]
+    assert result.accepted is (damage is None), result.failures
+    if damage:
+        assert result.failures == ["external_benchmark_scores:source_anchor_coverage_mismatch"]
+
+
+@pytest.mark.parametrize("damage", ("reallocate", "drop-all-counts"))
+def test_selected_benchmark_cannot_rewrite_source_coverage_and_repin_only_the_report(damage):
+    producer = _actual_external_benchmark_report(
+        return_producer=True, bind_first_source_anchor=True,
+    )
+    evidence = _complete_evidence()
+    selection = producer.promotion_selection()
+    evidence["expected_external_benchmark"] = selection
+    report = producer.to_dict()
+    rows = report["external_validity"]["packet_results"]
+    coverage = report["source_anchor_coverage"]
+    if damage == "reallocate":
+        for matched, row, counted in zip((0, 1), rows, coverage["packets"], strict=True):
+            row["source_anchor_counts"]["matched_anchor_count"] = matched
+            counted["matched_anchor_count"] = matched
+        assert coverage["required_anchor_coverage"] == 0.5
+    else:
+        for row in rows:
+            del row["source_anchor_counts"]
+        coverage["required_anchor_coverage"] = 1.0
+    assert _result_pin(report) != selection["packet_results_digest"]
+    evidence["evidence"]["external_benchmark_scores"] = _bind(report)
+
+    result = external_validity_promotion_gate(evidence)
+
+    assert result.failures == ["external_benchmark_scores:selected_results_mismatch"]
 
 
 @pytest.mark.parametrize("damage", [None, "labels", "swap", "anchor", "bool", "invalid", "foreign-pin"])
