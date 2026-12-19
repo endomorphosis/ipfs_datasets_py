@@ -844,6 +844,41 @@ def decode_indexed_with_digit_fallback(sources, *, checkpoint, checkpoint_sha256
                 source_semantics_verified=False, checkpoint_promoted=False)
 
 
+def decode_indexed_with_printed_fallback(sources, *, checkpoint, checkpoint_sha256, program_bytes,
+                                         program_sha256, printed_bytes, printed_sha256):
+    """Try a printed-boundary readout only on unresolved single-clause inputs.
+
+    The digit route, including its refusals, is retained under "prior".
+    Each retried row in "results" describes just its new attempt. Bindings
+    are provisional. The next word can be a list marker or a modifier.
+    """
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_span_printed_readout import decode_printed_program
+
+    _require(type(printed_bytes) is bytes and 0 < len(printed_bytes) <= 1024**2
+             and type(printed_sha256) is str and printed_sha256 not in (checkpoint_sha256, program_sha256)
+             and hashlib.sha256(printed_bytes).hexdigest() == printed_sha256, "printed_program_pin_differs")
+    prior = decode_indexed_with_digit_fallback(
+        sources, checkpoint=checkpoint, checkpoint_sha256=checkpoint_sha256,
+        program_bytes=program_bytes, program_sha256=program_sha256)
+    results = deepcopy(prior["results"])
+    pending = [i for i, result in enumerate(results) if not result["requests"]]
+    intervention = None
+    if pending:
+        texts = [sources[i]["source_text"] for i in pending]
+        trial = decode_printed_program(texts, checkpoint=checkpoint, checkpoint_sha256=checkpoint_sha256,
+                                       program_bytes=printed_bytes, program_sha256=printed_sha256)
+        _require(trial["program_sha256"] == printed_sha256 and trial["checkpoint_sha256"] == checkpoint_sha256
+                 and len(trial["rows"]) == len(texts) and trial["lookup_calls"] == 2 * len(texts)
+                 and trial["model_state_unchanged"] is True, "printed_intervention_batch_differs")
+        intervention = {k: trial[k] for k in ("state_sha256", "arm", "step", "lookup_calls", "same_torch_version")}
+        for index, row in zip(pending, trial["rows"], strict=True):
+            results[index] = select_indexed_literal_prediction(sources[index], (printed_sha256, [row]))
+    return dict(schema="indexed-printed-fallback/v1", checkpoint_sha256=checkpoint_sha256, prior=prior,
+                printed_sha256=printed_sha256, intervention=intervention, retried=pending, results=results,
+                target_access=False, training_executed=False, admitted=False, formalized=False, proof_authority=False,
+                source_semantics_verified=False, checkpoint_promoted=False)
+
+
 def paired_modal_wording_options(pair, *, explicit_subjects=False):
     """Invert both triples and enumerate the permitted cues and joins.
 

@@ -1,5 +1,29 @@
 # Current handoff
 
+## Reproduce a source-boundary retry
+
+The [printed boundary guide](guides/uscode_source_coordinates.md#recovering-printed-word-boundaries) gives the three artifact pins and a local example. Keep the first successful reading. In the 1,559-row TRAIN replay the final readout recovered 637 copies and left 128 unresolved. The layout rule could copy all 128. Keep its outputs separate from learned examples.
+
+The cache records conditional proofs for the 360 new projections with an alphabetic action token. Section order is extra context for repeated wording. Review subject attachment, action, exceptions and temporal scope independently. Keep unresolved passages visible and retain the untouched evaluation population.
+
+In the guide example the digit correction recovered the reading, so the printed readout stayed idle. To exercise the printed retry, substitute `[Every Cobalt steward] shall issue retained certificates.` before hashing the source. This is one of the reserved fictional fixtures.
+
+## Replay aggregate TRAIN context in reviewed Qwen2 v10 requests
+
+The v10 request accepts the closed aggregate TRAIN envelope with
+`shared_json_v4` when its named 8192- or 16384-token context budget
+matches the generation policy. The v8 envelope keeps its existing shape.
+The child replays each component under its own approval and preserves the
+full retrieved rows.
+
+The focused local tests cover two independently signed fictional TRAIN
+components, including one source-bound component. Both budgets round-trip
+the retrieved rows through the lossless codec. An aliased role, revoked
+approval, or changed bound source leaf is refused before the loader.
+The tests use a simulated parent interface and a stand-in loader and
+producer. Physical parent execution and model performance remain unmeasured
+for this aggregate request.
+
 ## Recover a missed digit without changing a bound reading
 
 The [digit replay guide](guides/uscode_source_coordinates.md#retrying-a-digit-refusal) links the parent model, 13 intervention snapshots and the corresponding proof cache. Use `decode_indexed_with_digit_fallback` for source-only replay. Keep the parent first. Replacing it outright lost 129 previously bound readings with digits. A replay of 2,916 single-cue inputs and 118 two-subject inputs verified the selection rule on the installed implementation. The older Lean results stay attached to their original executable revision.
@@ -171,6 +195,17 @@ evaluator previously accepted contradictory descriptors for the same file.
 The original three-row saved fixture still verifies. The focused controls
 refuse byte-count and digest conflicts both within and across rows.
 The original Lean qualification remains attached to its recorded build.
+
+Replay validates each canonical Lean declaration before deriving its
+compiled path. Empty namespace components and path separators in
+declaration names are refused before comparing compiled files.
+
+## Replay reviewed retrieval with consistent CPU precision
+
+Reviewed structured context ranking uses the checkpoint's CPU FP32
+precision even inside an autocast caller. The same checkpoint and query
+therefore produce identical rankings and replay digests in both contexts.
+Previously saved candidate artifacts retain their original producer pins.
 
 ## Check late refusals before learning from proof feedback
 
@@ -13003,6 +13038,8 @@ The original V12 inference parent can now replay a held-out physical handoff aft
 The saved evaluator now accepts the live source-only Qwen field-layout policy. The prompt comparison checks independently pinned artifacts with the same reviewed rows, prepared source, declared checkpoint pair, and generation limits. The tiny local BF16 fixture used the same model for both prompts. Each arm made six observed forwards and ended with all three rows incomplete at its three-token limit. The 51 local checks include separate checkpoint, policy and retention refusals.
 
 Proof-feedback qualification now checks the observed compiler IR loss within each held-out family and repeat. One measured regression blocks a write under the existing tolerance even when the mean improves. Saved-report replay applies the same check. The exact local owning file passed all 75 tests, including within-tolerance and unobserved controls.
+
+Checkpoint-backed V4 retrieval evaluation now recomputes the exact float32 weights and mixed context for lexical, raw GTE and learned rankings. Previously, changed weights could keep the scores and ordering intact while changing decoder context. The 27 exact-source tests include four weight and context substitutions and the retained legacy descriptor-only comparison.
 
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections

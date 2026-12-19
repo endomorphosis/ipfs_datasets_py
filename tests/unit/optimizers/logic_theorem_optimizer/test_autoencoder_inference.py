@@ -3692,14 +3692,17 @@ def test_reviewed_inference_generic_v3_transport_remains_single_component_reques
     assert not Path(value["output_directory"]).exists()
 
 
-def _reviewed_v8_aggregate_request_data(tmp_path):
+def _reviewed_aggregate_request_data(tmp_path, *, qwen2_budget=None):
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_structured_retrieval as structured
 
-    worker, consumer, value, write = _reviewed_mixed_rich_request_data(tmp_path)
-    value.update(schema="reviewed-source-evaluation-request/v8", runtime_profile="builtin-llama-bfloat16/v1",
-        generation_policy=dict(schema="reviewed-decoder-generation-policy/v1",
-            generation_profile="builtin-llama-dynamic-kv/v1",
-            conditioning_profile="chatml-complete-legal-ir/v1", max_generation_seconds=20.0))
+    if qwen2_budget is None:
+        worker, consumer, value, write = _reviewed_mixed_rich_request_data(tmp_path)
+        value.update(schema="reviewed-source-evaluation-request/v8", runtime_profile="builtin-llama-bfloat16/v1",
+            generation_policy=dict(schema="reviewed-decoder-generation-policy/v1",
+                generation_profile="builtin-llama-dynamic-kv/v1",
+                conditioning_profile="chatml-complete-legal-ir/v1", max_generation_seconds=20.0))
+    else:
+        worker, consumer, value, write = _reviewed_Qwen2_request_data(tmp_path, rich=True)
 
     def ref(name):
         return {"path": str(tmp_path / name), "bytes": 1, "sha256": hashlib.sha256(name.encode()).hexdigest()}
@@ -3713,6 +3716,10 @@ def _reviewed_v8_aggregate_request_data(tmp_path):
             for name, digest in (("a", "5"), ("b", "6"))])
     value["training_context"]["components"][0].update(bound_component_transport_artifact=ref("a-bound"),
         bound_component_inputs_sha256="7" * 64)
+    if qwen2_budget is not None:
+        profile = f"qwen2-full-context-{qwen2_budget}/v1"
+        value["training_context"]["context_budget_profile"] = profile
+        value["generation_policy"]["context_budget_profile"] = profile
     return worker, consumer, value, write
 
 
@@ -3721,7 +3728,7 @@ def _reviewed_v8_aggregate_request_data(tmp_path):
     "missing-bound-pin", "aliased-role", "flattened-rows", "byte-bound",
 ])
 def test_reviewed_inference_v8_aggregate_requires_exact_component_descriptors(tmp_path, damage):
-    _, _, value, write = _reviewed_v8_aggregate_request_data(tmp_path)
+    _, _, value, write = _reviewed_aggregate_request_data(tmp_path)
     context = value["training_context"]
     first, second = context["components"]
     if damage == "old-version":
@@ -3751,12 +3758,35 @@ def test_reviewed_inference_v8_aggregate_requires_exact_component_descriptors(tm
     assert not Path(value["output_directory"]).exists()
 
 
+@pytest.mark.parametrize("damage", ["missing-budget", "mismatched-budget", "unknown-budget",
+                                    "boolean-budget", "other-transport", "aliased-role"])
+def test_reviewed_inference_Qwen2_aggregate_requires_exact_budget_and_roles(tmp_path, damage):
+    _, _, value, write = _reviewed_aggregate_request_data(tmp_path, qwen2_budget=16384)
+    context = value["training_context"]
+    if damage == "missing-budget":
+        context.pop("context_budget_profile")
+    elif damage == "mismatched-budget":
+        context["context_budget_profile"] = "qwen2-full-context-8192/v1"
+    elif damage == "unknown-budget":
+        context["context_budget_profile"] = "qwen2-full-context-16384/v2"
+    elif damage == "boolean-budget":
+        context["context_budget_profile"] = True
+    elif damage == "other-transport":
+        context["transport"] = "shared_json_v3"
+    elif damage == "aliased-role":
+        first, second = context["components"]
+        second["rows_artifact"] = first["rows_artifact"]
+    with pytest.raises(ValueError):
+        inference._read_reviewed_evaluation_request(write())
+    assert not Path(value["output_directory"]).exists()
+
+
 @pytest.mark.parametrize("damage", [None, "context-inputs", "context-profile", "context-transport", "policy-admission"])
 def test_reviewed_inference_v8_binds_saved_aggregate_context_to_request(tmp_path, damage):
     worker, request, policy = _reviewed_profiled_parent_policy_data(tmp_path, "producer")
     aggregate_root = tmp_path / "aggregate"
     aggregate_root.mkdir()
-    _, _, aggregate, _ = _reviewed_v8_aggregate_request_data(aggregate_root)
+    _, _, aggregate, _ = _reviewed_aggregate_request_data(aggregate_root)
     request.update(schema=aggregate["schema"], training_context=aggregate["training_context"])
     context = request["training_context"]
     policy_sha = inference._reviewed_context_policy_admission_sha256(context)
@@ -3791,13 +3821,22 @@ def test_reviewed_inference_v8_binds_saved_aggregate_context_to_request(tmp_path
 
 
 def test_reviewed_inference_v8_child_replays_both_signed_train_components(tmp_path, monkeypatch):
+    _assert_reviewed_aggregate_child_signed_replay(tmp_path, monkeypatch)
+
+
+@pytest.mark.parametrize("budget", [8192, 16384])
+def test_reviewed_inference_Qwen2_aggregate_child_replays_both_signed_train_components(tmp_path, monkeypatch, budget):
+    _assert_reviewed_aggregate_child_signed_replay(tmp_path, monkeypatch, qwen2_budget=budget)
+
+
+def _assert_reviewed_aggregate_child_signed_replay(tmp_path, monkeypatch, *, qwen2_budget=None):
     from types import SimpleNamespace
     from ipfs_datasets_py.logic.autoformal import training_cycle_inputs as inputs
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_structured_retrieval as structured
     from tests.unit.optimizers.logic_theorem_optimizer import test_autoencoder_training_worker as fixtures
     from tests.unit.optimizers.logic_theorem_optimizer import test_legal_ir_evaluation_artifacts as evaluation
 
-    worker, consumer, request, write = _reviewed_v8_aggregate_request_data(tmp_path)
+    worker, consumer, request, write = _reviewed_aggregate_request_data(tmp_path, qwen2_budget=qwen2_budget)
     signed = fixtures.signed_official_aggregate_training.__wrapped__()
     _, options, expected = evaluation._aggregate_v4_heldout_case(source_bound_training=signed)
     aggregate = options["reviewed_training_context"]
@@ -3871,6 +3910,7 @@ def test_reviewed_inference_v8_child_replays_both_signed_train_components(tmp_pa
     context.update(components=components, admission_inputs_sha256=digest(live_training),
         context_inputs_sha256=worker._digest(inputs._reviewed_wire(commitment)),
         retrieval_rows_artifact=put_json("aggregate-selection.json", aggregate["retrieval_rows"]))
+    assert inference._read_reviewed_evaluation_request(write())[2] == request
     policy_sha = inference._reviewed_context_policy_admission_sha256(context)
     assert policy_sha == commitment["admission_inputs_sha256"] != context["admission_inputs_sha256"]
     calls = []
@@ -3881,14 +3921,15 @@ def test_reviewed_inference_v8_child_replays_both_signed_train_components(tmp_pa
         return digest(live_training)
 
     parent = SimpleNamespace(execution_guard=lambda: None, current_admission_digest=lambda wanted: wanted,
-        current_training_admission_digest=read_current_training, context_policy_guard=lambda _: None,
+        current_training_admission_digest=read_current_training,
+        context_policy_guard=lambda policy: inference._check_reviewed_context_transport_policy(context, policy),
         asset_policy_guard=lambda _: None, observation=lambda: {})
     mock_runtime = object()
 
     def load_runtime(**kwargs):
         calls.append("LOAD")
         assert "TRAIN_ADMISSION" in calls[:-1]
-        assert kwargs["runtime_profile"] == "builtin-llama-bfloat16/v1"
+        assert kwargs["runtime_profile"] == request["runtime_profile"]
         return mock_runtime, {"scope": "fixture-only loader substitute"}
 
     def make_producer(runtime, **kwargs):
@@ -3904,6 +3945,14 @@ def test_reviewed_inference_v8_child_replays_both_signed_train_components(tmp_pa
             heldout_evaluation=kwargs["binding"].receipt()["heldout_evaluation"], consumer=lambda payload: payload)
         assert [row["examples"] for row in fresh["rows"]] == [row["examples"] for row in expected["rows"]]
         assert [len(row["examples"]) for row in fresh["rows"]] == [4, 4, 2]
+        if qwen2_budget is not None:
+            _, policy = _reviewed_frontend_selected_shared_policy(qwen2_budget, kwargs["context_transport"])
+            assert kwargs["context_policy_guard"](policy) is None
+            for row in fresh["rows"]:
+                decoder_context = {"permitted": [], "retrieved": [
+                    {"id": example["id"], "content": example} for example in row["examples"]]}
+                assert inputs.unpack_reviewed_context_json_v4(
+                    inputs.pack_reviewed_context_json_v4(decoder_context)) == decoder_context
         calls.append("COMPLETE_SIGNED_CONTEXT")
         return SimpleNamespace(evaluate=lambda **_: SimpleNamespace(to_dict=lambda: {}),
                                observation=lambda: {"scope": "fixture-only producer substitute"})
@@ -3925,6 +3974,27 @@ def test_reviewed_inference_v8_child_replays_both_signed_train_components(tmp_pa
     assert calls == ["TRAIN_ADMISSION"] and not Path(request["output_directory"]).exists()
     bound["bound_component_inputs_sha256"] = pin
     calls.clear()
+    if qwen2_budget is not None:
+        key = saved["admission_inputs"]["registry"]["keys"][0]
+        assert key["revoked_at_utc"] is None
+        key["revoked_at_utc"] = "2026-01-01T00:00:00Z"
+        with pytest.raises(ValueError, match="original parent current aggregate TRAIN replay differs"):
+            inference._execute_reviewed_evaluation_request(write(), parent_client=parent)
+        assert calls == ["TRAIN_ADMISSION"] and not Path(request["output_directory"]).exists()
+        key["revoked_at_utc"] = None
+        calls.clear()
+
+        transport_path = Path(bound["bound_component_transport_artifact"]["path"])
+        bound_transport = worker._parse_json(transport_path.read_bytes())
+        leaf = next(item["artifact"] for item in bound_transport["byte_leaves"] if item["kind"] == "artifact_bytes")
+        path = Path(leaf["path"])
+        raw = path.read_bytes()
+        path.write_bytes(bytes([raw[0] ^ 1]) + raw[1:])
+        with pytest.raises(worker.TrainingJobValidationError, match="reviewed decoder artifact changed"):
+            inference._execute_reviewed_evaluation_request(write(), parent_client=parent)
+        assert calls == ["TRAIN_ADMISSION"] and not Path(request["output_directory"]).exists()
+        path.write_bytes(raw)
+        calls.clear()
     cycle = inference._execute_reviewed_evaluation_request(write(), parent_client=parent)
     assert calls == ["TRAIN_ADMISSION", "LOAD", "TRAIN_ADMISSION", "COMPLETE_SIGNED_CONTEXT"]
     assert cycle["current_training_admission_sha256"] == context["admission_inputs_sha256"]

@@ -1709,7 +1709,7 @@ def _reviewed_aggregate_training_context(context):
     return context.get("profile") == structured.AGGREGATE_CONTEXT_V4_PROFILE
 
 
-def _check_reviewed_v8_aggregate_training_context(request, context):
+def _check_reviewed_aggregate_training_context(request, context):
     """Validate the closed physical envelope before reading component bodies."""
     import re
     from . import autoencoder_training_worker as worker
@@ -1718,14 +1718,20 @@ def _check_reviewed_v8_aggregate_training_context(request, context):
     def is_digest(value):
         return type(value) is str and re.fullmatch(r"[0-9a-f]{64}", value) is not None
 
-    if (request["schema"] != "reviewed-source-evaluation-request/v8"
-            or set(context) != {"profile", "transport", "components", "admission_inputs_sha256",
-                                "context_inputs_sha256", "retrieval_rows_artifact"}
+    schema = request["schema"]
+    context_fields = {"profile", "transport", "components", "admission_inputs_sha256",
+                      "context_inputs_sha256", "retrieval_rows_artifact"}
+    if schema == "reviewed-source-evaluation-request/v10":
+        context_fields.add("context_budget_profile")
+        if context.get("context_budget_profile") != request["generation_policy"]["context_budget_profile"]:
+            raise ValueError("explicit Qwen2 lossless complete-context budget required")
+    if (schema not in ("reviewed-source-evaluation-request/v8", "reviewed-source-evaluation-request/v10")
+            or set(context) != context_fields
             or context["transport"] != "shared_json_v4"
             or type(context["components"]) is not list or not 1 <= len(context["components"]) <= 32
             or not all(is_digest(context[name]) for name in ("admission_inputs_sha256", "context_inputs_sha256"))
             or context["admission_inputs_sha256"] == request["admission_inputs_sha256"]):
-        raise ValueError("closed V8 aggregate TRAIN context request required")
+        raise ValueError("closed aggregate TRAIN context request required")
     artifacts = {"admission_transport_artifact", "rows_artifact", "exposure_artifact"}
     fields = artifacts | {"admission_id", "admission_inputs_sha256"}
     bound_fields = {"bound_component_transport_artifact", "bound_component_inputs_sha256"}
@@ -1871,7 +1877,7 @@ def _read_reviewed_evaluation_request(request_artifact):
             ("admission_transport_artifact", "source_contexts_artifact", "rows_artifact", "split_manifest_artifact", "exposure_artifact"))):
         worker.CheckpointArtifact.from_dict(item)
     if rich_context and _reviewed_aggregate_training_context(value["training_context"]):
-        _check_reviewed_v8_aggregate_training_context(value, value["training_context"])
+        _check_reviewed_aggregate_training_context(value, value["training_context"])
     elif rich_context:
         from ...logic.autoformal import training_cycle_inputs as inputs
 

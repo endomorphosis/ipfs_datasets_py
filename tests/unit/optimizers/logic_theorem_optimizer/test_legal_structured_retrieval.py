@@ -1665,6 +1665,50 @@ def test_ranked_context_cannot_restore_a_reference_excluded_governing_definition
         prepare(*args, **kwargs)
 
 
+def test_rich_v4_live_joint_ranking_and_replay_ignore_ambient_cpu_autocast(rich_fixture_owners):
+    torch = pytest.importorskip("torch")
+    owner, query_owner = rich_fixture_owners
+    joint = structured.joint
+    case = owner.fixtures.reviewed_pair_fixture_v4()
+    historical = owner.reviewed_mask_compile_v4(case)
+    config = joint._reviewed_config(torch, _admission_version="v4", seed=2718,
+                                    joint_dimension=8, learning_rate=.003, temperature=.1)
+    with torch.device("cpu"):
+        initialized = joint._state(joint._model(torch, config))
+    digest = joint.checkpoint_digest
+    checkpoint = {
+        "schema": joint.REVIEWED_V4_SCHEMA, "config": config,
+        "implementation": joint._reviewed_implementation("v4"),
+        "training_handoff": historical, "training_handoff_sha256": digest(historical),
+        "initial_model_state_sha256": digest(initialized), "model_state": initialized,
+        "progress": {"optimizer_steps": 0, "optimizer_state_retained": False},
+    }
+    checkpoint_sha256 = digest(checkpoint)
+    model = joint.ReviewedLegalJointRetriever(checkpoint, expected_checkpoint_sha256=checkpoint_sha256)
+    indexed, query, lane, expected = query_owner._reviewed_structural_query_fixture(
+        owner, case, admission_version="v4", share_first_statute_family=True)
+    args, kwargs = _rich_call_arguments((owner, indexed, query, lane, expected, model), version="v4")
+    kwargs["retrieval_inputs"]["mode"] = "joint"
+
+    build = structured.build_reviewed_rich_context_candidates_v4
+    baseline = build(*args, **kwargs)
+    assert baseline["status"] == "candidate_only" and baseline["candidate_count"] == 1
+    assert baseline["model_forward_executed"] is True
+    assert baseline["checkpoint_sha256"] == checkpoint_sha256
+    row, = baseline["rows"]
+    assert row["selected_representation_count"] == 2
+
+    with torch.autocast(device_type="cpu", dtype=torch.bfloat16):
+        observed = build(*args, **kwargs)
+        assert torch.is_autocast_enabled("cpu")
+        assert observed["retrieval_result_sha256"] == baseline["retrieval_result_sha256"]
+        assert observed == baseline
+        assert structured.validate_reviewed_rich_context_candidates_v4(
+            baseline, *args, expected_candidate_sha256=digest(baseline), **kwargs) == baseline
+        assert torch.is_autocast_enabled("cpu")
+    assert model.checkpoint == checkpoint
+
+
 def test_ranked_v4_context_refuses_stale_signed_source_pin_before_ranking(source_bound_ranked_fixture, monkeypatch):
     args, kwargs, identity = _source_bound_ranked_call(source_bound_ranked_fixture, "v4")
     kwargs["example_consumer_inputs"][identity]["expected_bound_component_inputs_sha256"] = "0" * 64

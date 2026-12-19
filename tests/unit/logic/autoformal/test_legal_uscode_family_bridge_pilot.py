@@ -3754,3 +3754,61 @@ def test_digit_batch_routes_only_eligible_refusals_in_order(monkeypatch, paired)
         with pytest.raises(pilot.Refusal):
             pilot.decode_indexed_with_digit_fallback(batch, **dict(cfg, **change))
     assert not calls
+
+
+def test_printed_fallback_only_retries_unresolved_and_keeps_descendants_separate(monkeypatch):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_printed_readout as readout
+    sources, good, earlier, calls = [], [], [], []
+    a, b = "a"*64, "b"*64
+    payload = b"private fixture"
+    pin = hashlib.sha256(payload).hexdigest()
+    for i, obj in enumerate(("copies", "4 records", "notices", "6 reports")):
+        src, pred = _literal_prediction("The agency", "shall", "retain", obj)
+        sources.append(dict(src, id=str(i)))
+        good.extend(_digit_rows(pred))
+        primary = good[i] if i == 0 else _digit_abstain(good[i])
+        digit = good[i] if i == 1 else primary
+        earlier.append(pilot.select_indexed_literal_prediction(sources[-1], (a, [primary]), fallback=(b, [digit])))
+    snapshot = deepcopy([sources, good, earlier])
+
+    def old(rows, **cfg):
+        assert rows == sources[:len(rows)] and "printed_bytes" not in cfg
+        calls.append("prior")
+        return dict(results=earlier[:len(rows)])
+
+    def printed(texts, **cfg):
+        assert cfg["program_bytes"] == payload and cfg["program_sha256"] == pin
+        assert texts == [s["source_text"] for s in sources[2:]]
+        calls.append("printed")
+        return dict(checkpoint_sha256=a, program_sha256=pin, model_state_unchanged=True,
+                    rows=[good[2], _digit_abstain(good[3])], state_sha256="c"*64,
+                    arm="relative", step=96, lookup_calls=4, same_torch_version=True)
+
+    monkeypatch.setattr(pilot, "decode_indexed_with_digit_fallback", old)
+    monkeypatch.setattr(readout, "decode_printed_program", printed)
+    cfg = dict(checkpoint={}, checkpoint_sha256=a, program_bytes=b"prior", program_sha256=b,
+               printed_bytes=payload, printed_sha256=pin)
+    x = pilot.decode_indexed_with_printed_fallback(sources, **cfg)
+    assert calls == ["prior", "printed"] and x["retried"] == [2, 3]
+    assert x["results"][:2] == earlier[:2] and x["prior"]["results"] == earlier
+    assert [p["selected_sha256"] for p in x["results"]] == [a, b, pin, None]
+    assert x["results"][3]["attempts"][0]["reason"] == "ambiguous"
+    assert [len(p["requests"]) for p in x["results"]] == [3, 3, 3, 0]
+    assert not any(x[k] for k in ("target_access", "training_executed", "proof_authority", "formalized",
+                                  "admitted", "source_semantics_verified", "checkpoint_promoted"))
+    x["results"][0]["requests"].clear()
+    assert [sources, good, earlier] == snapshot
+    calls.clear()
+    no = pilot.decode_indexed_with_printed_fallback(sources[:2], **cfg)
+    assert no["results"] == earlier[:2] and not no["retried"] and no["intervention"] is None
+    assert calls == ["prior"]
+    calls.clear()
+    for change in (dict(printed_bytes=b""), dict(printed_bytes=b"other"), dict(printed_sha256="b"*64),
+                   dict(program_sha256=pin), dict(checkpoint_sha256=pin), dict(printed_bytes=payload*100000)):
+        with pytest.raises(pilot.Refusal, match="printed_program_pin_differs"):
+            pilot.decode_indexed_with_printed_fallback(sources, **dict(cfg, **change))
+    assert not calls
+    monkeypatch.setattr(readout, "decode_printed_program",
+                        lambda *args, **kw: dict(printed(*args, **kw), rows=[good[3], good[2]]))
+    with pytest.raises(pilot.Refusal, match="frozen_source_only_prediction_required"):
+        pilot.decode_indexed_with_printed_fallback(sources, **cfg)
