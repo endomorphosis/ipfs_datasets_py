@@ -13592,3 +13592,19 @@ and substituted historical subjects. Those checks wrote no response records.
 Use the custodian's pinned selections with the current reviewer package when
 genuine replies arrive. Independent signature assessment and statutory
 admission remain separate.
+
+### Prepare a source-context claim for reviewer signature
+
+The existing intake script's
+[`prepare-official-source-review-claim` command](guides/corpus_source_review_packets.md#prepare-the-exact-claim-for-detached-signing)
+replays the selected preparation against the original source inputs and
+validates the exact typed response before preparing a claim. It uses the
+reviewer's explicit signer details, interpretation and closure choice. All
+nine obligations reference the same response artifact. Unresolved slots
+stay in order, and an explicit open declaration remains open.
+
+In fictional tests, the prepared claim signed to the existing fixture
+artifact exactly. Open and unresolved variants also passed the ordinary
+detached-signature and typed-response assessor. The issued Title 10
+packets and preparation pins remain unchanged. Actual decisions, signer
+selection, signatures and independent trust remain pending.

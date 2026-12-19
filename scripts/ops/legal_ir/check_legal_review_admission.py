@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Check local external-review submissions; emit a pending report when absent.
 
-Use record-official-source-response or assess-official-source-responses for official review.
+Use record-official-source-response, prepare-official-source-review-claim or
+assess-official-source-responses for official review.
 """
 from __future__ import annotations
 
@@ -17,6 +18,14 @@ from ipfs_datasets_py.logic.autoformal.legal_review_admission import ReviewAdmis
 
 _OFFICIAL_COMMAND = "assess-official-source-responses"
 _RECORD_OFFICIAL_COMMAND = "record-official-source-response"
+_PREPARE_CLAIM_COMMAND = "prepare-official-source-review-claim"
+_PREPARATION_INPUTS = (
+    ("preparation", "exact current source preparation"),
+    ("source-inputs", "typed original source inputs"),
+    ("selection", "operator-selected preparation and source population pins"),
+)
+# The existing XML exporter can deliver pretty-printed records.
+_REVIEW_TRANSPORT_BYTES = 128 * 1024**2
 _OFFICIAL_SOURCE_FIELDS = {"document_inputs", "occurrence_inputs", "pending_interpretations"}
 _OFFICIAL_SOURCE_PINS = {
     "expected_preparation_manifest_sha256", "expected_document_population_sha256",
@@ -26,6 +35,10 @@ _OFFICIAL_RETURN_SCHEMA = "legal-official-source-review-return/v1"
 _OFFICIAL_RETURN_FIELDS = {
     "schema", "packet_sha256", "preparation_manifest_sha256", "queue_ordinal",
     "request_sha256", "subject_sha256", "dependency_manifest_sha256", "response",
+}
+_CLAIM_PARAMETERS = {
+    "response_artifact_id", "key_id", "signer_did", "expires_at_utc", "registry_sha256", "policy_sha256",
+    "decision", "rationale", "ambiguity", "context_status",
 }
 _XML_PACKET_BASE_FIELDS = {
     "schema", "packet", "source_preparation_manifest_sha256", "review_inputs_sha256", "source_custody_sha256",
@@ -46,6 +59,62 @@ _OFFICIAL_SELECTION_FIELDS = _OFFICIAL_SOURCE_PINS | {
 }
 
 
+def _read_pinned_file(args, role, maximum):
+    from ipfs_datasets_py.logic.autoformal import corpus_contracts as contracts
+    from scripts.ops.legal_ir.validate_uscode_corpus_release import _read_regular_file
+
+    expected = getattr(args, f"{role}_sha256")
+    contracts.require_sha256(expected, f"independent {role} file SHA256")
+    raw = _read_regular_file(getattr(args, role), maximum_bytes=maximum)
+    if sha256(raw).hexdigest() != expected:
+        raise contracts.CorpusContractError(f"{role} record bytes differ from expected SHA256")
+    return raw
+
+
+def _read_official_source_selection(args):
+    from ipfs_datasets_py.logic.autoformal import (
+        corpus_contracts as contracts, corpus_parent_occurrence_adapter as base,
+    )
+
+    maximum = contracts.MAX_RECORD_BYTES
+    selection = base._load(_read_pinned_file(args, "selection", maximum), maximum)
+    contracts.require_keys(selection, _OFFICIAL_SOURCE_PINS, "official source response selection")
+    for key, pin in selection.items():
+        contracts.require_sha256(pin, key)
+    return selection.pop("expected_preparation_manifest_sha256"), selection
+
+
+def _replay_official_preparation(args, current_sha, source_pins):
+    from ipfs_datasets_py.logic.autoformal import (
+        corpus_contracts as contracts, corpus_parent_occurrence_adapter as base,
+        corpus_source_review as source, legal_corpus_definition_use_lake_v2 as wire,
+    )
+    from ipfs_datasets_py.utils.cid_utils import canonical_dag_json_bytes
+
+    preparation = base._load(
+        _read_pinned_file(args, "preparation", _REVIEW_TRANSPORT_BYTES), _REVIEW_TRANSPORT_BYTES,
+    )
+    if preparation.get("schema") == "legal-olrc-uslm-source-review-preparation/v1":
+        contracts.require_keys(preparation, {"schema", "preparation"}, "XML preparation envelope")
+        preparation = preparation["preparation"]
+    raw_inputs = _read_pinned_file(args, "source_inputs", wire.MAX_PARENT_REPLAY_BYTES)
+    inputs = wire.decode_parent_replay_value_v1(raw_inputs, expected_payload_sha256=args.source_inputs_sha256)
+    if type(inputs) is not dict:
+        raise contracts.CorpusContractError("official source inputs must be a mapping")
+    # A retained source-values file can also carry the historical preparation.
+    inputs.pop("preparation", None)
+    contracts.require_keys(inputs, _OFFICIAL_SOURCE_FIELDS, "official source replay inputs")
+    manifest = preparation["manifest"]
+    if sha256(canonical_dag_json_bytes(manifest)).hexdigest() != current_sha:
+        raise contracts.CorpusContractError("independently pinned current source preparation manifest differs")
+    profile = source._producer_pin_profile(manifest["producer_pins"])
+    replay = {**inputs, **source_pins}
+    preparation = source.validate_official_source_review_requests_v2(
+        preparation, **replay, limits=manifest["limits"], producer_pin_profile=profile,
+    )
+    return preparation, replay, profile
+
+
 def _record_official_source_response(argv):
     parser = argparse.ArgumentParser(
         prog=f"{Path(sys.argv[0]).name} {_RECORD_OFFICIAL_COMMAND}",
@@ -53,10 +122,8 @@ def _record_official_source_response(argv):
         allow_abbrev=False,
     )
     for role, description in (
+        *_PREPARATION_INPUTS,
         ("packet", "exact packet file issued to the reviewer"),
-        ("preparation", "exact current source preparation"),
-        ("source-inputs", "typed original source inputs"),
-        ("selection", "operator-selected preparation and source population pins"),
         ("return", "reviewer-supplied answers and exact guide citations"),
     ):
         parser.add_argument(f"--{role}", required=True, type=Path, help=description)
@@ -66,27 +133,15 @@ def _record_official_source_response(argv):
 
     from ipfs_datasets_py.logic.autoformal import (
         corpus_contracts as contracts, corpus_parent_occurrence_adapter as base,
-        corpus_source_review as source, corpus_source_review_packets as packets,
-        corpus_source_review_responses as responses, legal_corpus_definition_use_lake_v2 as wire,
+        corpus_source_review_packets as packets, corpus_source_review_responses as responses,
     )
     from ipfs_datasets_py.utils.cid_utils import canonical_dag_json_bytes
-    from scripts.ops.legal_ir.validate_uscode_corpus_release import _read_regular_file, _write_new_handoff
-
-    def read_pinned(role, maximum):
-        expected = getattr(args, f"{role}_sha256")
-        contracts.require_sha256(expected, f"independent {role} file SHA256")
-        raw = _read_regular_file(getattr(args, role), maximum_bytes=maximum)
-        if sha256(raw).hexdigest() != expected:
-            raise contracts.CorpusContractError(f"{role} record bytes differ from expected SHA256")
-        return raw
+    from scripts.ops.legal_ir.validate_uscode_corpus_release import _write_new_handoff
 
     try:
-        selection = base._load(read_pinned("selection", contracts.MAX_RECORD_BYTES), contracts.MAX_RECORD_BYTES)
-        contracts.require_keys(selection, _OFFICIAL_SOURCE_PINS, "official source response selection")
-        for key, pin in selection.items():
-            contracts.require_sha256(pin, key)
-        current_sha = selection.pop("expected_preparation_manifest_sha256")
-        returned = base._load(read_pinned("return", contracts.MAX_RECORD_BYTES), contracts.MAX_RECORD_BYTES)
+        current_sha, selection = _read_official_source_selection(args)
+        maximum = contracts.MAX_RECORD_BYTES
+        returned = base._load(_read_pinned_file(args, "return", maximum), maximum)
         contracts.require_keys(returned, _OFFICIAL_RETURN_FIELDS, "official source review return")
         if returned["schema"] != _OFFICIAL_RETURN_SCHEMA:
             raise contracts.CorpusContractError("official source review return schema required")
@@ -94,13 +149,7 @@ def _record_official_source_response(argv):
             raise contracts.CorpusContractError("returned packet or preparation differs from the selected delivery")
         ordinal = contracts.require_int(returned["queue_ordinal"], "returned queue ordinal", minimum=0)
 
-        # Pretty-printed XML deliveries use the existing review transport cap.
-        maximum = 128 * 1024**2
-        preparation = base._load(read_pinned("preparation", maximum), maximum)
-        if preparation.get("schema") == "legal-olrc-uslm-source-review-preparation/v1":
-            contracts.require_keys(preparation, {"schema", "preparation"}, "XML preparation envelope")
-            preparation = preparation["preparation"]
-        packet = base._load(read_pinned("packet", maximum), maximum)
+        packet = base._load(_read_pinned_file(args, "packet", _REVIEW_TRANSPORT_BYTES), _REVIEW_TRANSPORT_BYTES)
         packet_schema = packet.get("schema")
         if isinstance(packet_schema, str) and packet_schema in _XML_PACKET_LINEAGE_FIELDS:
             contracts.require_keys(packet, _XML_PACKET_BASE_FIELDS | _XML_PACKET_LINEAGE_FIELDS[packet_schema],
@@ -109,26 +158,10 @@ def _record_official_source_response(argv):
                 raise contracts.CorpusContractError("XML packet envelope differs from selected preparation")
             packet = packet["packet"]
 
-        raw_inputs = read_pinned("source_inputs", wire.MAX_PARENT_REPLAY_BYTES)
-        inputs = wire.decode_parent_replay_value_v1(raw_inputs, expected_payload_sha256=args.source_inputs_sha256)
-        if type(inputs) is not dict:
-            raise contracts.CorpusContractError("official source inputs must be a mapping")
-        # A retained source-values file can also carry the historical preparation.
-        # Replay selects the separately pinned current preparation above.
-        inputs.pop("preparation", None)
-        contracts.require_keys(inputs, _OFFICIAL_SOURCE_FIELDS, "official source replay inputs")
-        preparation_manifest = preparation["manifest"]
-        if sha256(canonical_dag_json_bytes(preparation_manifest)).hexdigest() != current_sha:
-            raise contracts.CorpusContractError("independently pinned current source preparation manifest differs")
-        source_limits = preparation_manifest["limits"]
-        profile = source._producer_pin_profile(preparation_manifest["producer_pins"])
-        replay = {**inputs, **selection}
-        preparation = source.validate_official_source_review_requests_v2(
-            preparation, **replay, limits=source_limits, producer_pin_profile=profile,
-        )
+        preparation, replay, profile = _replay_official_preparation(args, current_sha, selection)
         packet = packets.validate_source_review_packets(
             packet, **replay, expected_preparation_manifest_sha256=current_sha,
-            source_review_limits=source_limits, limits=packet["manifest"]["limits"],
+            source_review_limits=preparation["manifest"]["limits"], limits=packet["manifest"]["limits"],
             producer_pin_profile=profile,
         )
         if ordinal >= len(packet["response_guides"]):
@@ -150,6 +183,102 @@ def _record_official_source_response(argv):
         parser.exit(1, f"official source response authoring failed: {error}\n")
     print(json.dumps({"output": str(args.output.resolve()), "sha256": sha256(encoded).hexdigest(),
                       "status": response["status"]}))
+    return 0
+
+
+def _prepare_official_source_review_claim(argv):
+    parser = argparse.ArgumentParser(
+        prog=f"{Path(sys.argv[0]).name} {_PREPARE_CLAIM_COMMAND}",
+        description="Prepare one exact unsigned source-context claim for a reviewer's detached signature.",
+        allow_abbrev=False,
+    )
+    for role, description in (
+        *_PREPARATION_INPUTS,
+        ("response", "exact declared response bytes the reviewer verified"),
+        ("signing-parameters", "explicit reviewer choices and independently selected trust pins"),
+    ):
+        parser.add_argument(f"--{role}", required=True, type=Path, help=description)
+        parser.add_argument(f"--{role}-sha256", required=True, help=f"SHA-256 of the exact {role} file bytes")
+    parser.add_argument("--output", required=True, type=Path, help="new unsigned claim file")
+    args = parser.parse_args(argv)
+
+    from ipfs_datasets_py.logic.autoformal import (
+        corpus_contracts as contracts, corpus_source_review as source,
+        corpus_source_review_responses as responses, legal_graph_review as auth,
+    )
+    from ipfs_datasets_py.logic.profile_g import signing_cid
+    from ipfs_datasets_py.utils.cid_utils import canonical_dag_json_bytes
+    from scripts.ops.legal_ir.validate_uscode_corpus_release import _write_new_handoff
+
+    try:
+        current_sha, selection = _read_official_source_selection(args)
+        raw = _read_pinned_file(args, "response", responses.DEFAULT_LIMITS["max_response_bytes"])
+        record = contracts.load_record_bytes(raw, expected_sha256=args.response_sha256)
+        ordinal = contracts.require_int(record["queue_ordinal"], "response queue ordinal", minimum=0)
+        parameters = contracts.load_record_bytes(
+            _read_pinned_file(args, "signing_parameters", contracts.MAX_RECORD_BYTES),
+            expected_sha256=args.signing_parameters_sha256,
+        )
+        contracts.require_keys(parameters, _CLAIM_PARAMETERS, "source claim signing parameters")
+        for name in ("key_id", "response_artifact_id"):
+            auth._id(parameters[name], name)
+        for name in ("registry_sha256", "policy_sha256"):
+            contracts.require_sha256(parameters[name], name)
+        did = parameters["signer_did"]
+        auth.require(type(did) is str and auth._DID.fullmatch(did), "absolute signer DID required")
+        auth._interval({"issued_at_utc": record["issued_at_utc"], "expires_at_utc": parameters["expires_at_utc"]},
+                       "issued_at_utc", "expires_at_utc")
+        auth.require(parameters["decision"] in ("support", "reject", "unresolved"), "explicit interpretation decision required")
+        auth._text(parameters["rationale"], "review rationale")
+        ambiguity = parameters["ambiguity"]
+        auth.require(type(ambiguity) is list and len(ambiguity) <= 32, "bounded ambiguity declarations required")
+        for entry in ambiguity:
+            auth._text(entry, "declared ambiguity")
+        status = parameters["context_status"]
+        auth.require(status in ("open", "declared_complete"), "explicit source context status required")
+
+        preparation, _, _ = _replay_official_preparation(args, current_sha, selection)
+        if ordinal >= len(preparation["requests"]):
+            raise contracts.CorpusContractError("response queue ordinal is outside the selected preparation")
+        request, subject = preparation["requests"][ordinal], preparation["subjects"][ordinal]
+        record = responses.validate_source_review_response(
+            record, request, subject, {key: record[key] for key in responses.INPUT_FIELDS},
+            expected_request_sha256=sha256(canonical_dag_json_bytes(request)).hexdigest(),
+            expected_subject_sha256=sha256(canonical_dag_json_bytes(subject)).hexdigest(),
+            expected_preparation_manifest_sha256=current_sha,
+        )
+        unresolved = [row["slot_id"] for row in record["answers"] if row["disposition"] == "unresolved"]
+        auth.require(status == "open" or not unresolved, "unresolved source answers cannot be declared complete")
+        artifact_id = parameters["response_artifact_id"]
+        evidence_lists = [row["evidence_refs"] for row in record["answers"]]
+        evidence_lists.extend(record["process_declaration"].values())
+        auth.require(all(ref["artifact_id"] != artifact_id for refs in evidence_lists for ref in refs),
+                     "source response cannot cite itself as evidence")
+        evidence = {"artifact_id": artifact_id, "sha256": args.response_sha256}
+        claim = {
+            "schema": source.CLAIM_SCHEMA, "action": source.ACTION, "audience": source.AUDIENCE,
+            **{key: record[key] for key in ("review_id", "principal_id", "role", "issued_at_utc")},
+            **{key: parameters[key] for key in (
+                "key_id", "signer_did", "expires_at_utc", "registry_sha256", "policy_sha256",
+            )},
+            "subject": subject, "signature_alg": "EdDSA",
+            "interpretation": {
+                **{key: parameters[key] for key in ("decision", "rationale", "ambiguity")},
+                "reviewed_graph_sha256": subject["graph_sha256"], "reviewed_ast_sha256": subject["ast_sha256"],
+            },
+            "context_closure": {"status": status, "unresolved": unresolved, "obligations": [
+                {"slot_id": row["slot_id"], "disposition": responses.DISPOSITIONS[row["disposition"]],
+                 "evidence_refs": [evidence]}
+                for row in record["answers"]
+            ]},
+        }
+        encoded = auth.wire(claim)
+        cid = signing_cid(claim)
+        _write_new_handoff(args.output, encoded, maximum_bytes=auth.MAX_BYTES)
+    except (OSError, ValueError, TypeError, KeyError) as error:
+        parser.exit(1, f"official source review claim preparation failed: {error}\n")
+    print(json.dumps({"output": str(args.output.resolve()), "sha256": sha256(encoded).hexdigest(),
+                      "signing_cid": cid}))
     return 0
 
 
@@ -208,6 +337,8 @@ def _assess_official_source_responses(argv):
 def main() -> int:
     if sys.argv[1:2] == [_RECORD_OFFICIAL_COMMAND]:
         return _record_official_source_response(sys.argv[2:])
+    if sys.argv[1:2] == [_PREPARE_CLAIM_COMMAND]:
+        return _prepare_official_source_review_claim(sys.argv[2:])
     if sys.argv[1:2] == [_OFFICIAL_COMMAND]:
         return _assess_official_source_responses(sys.argv[2:])
     parser = argparse.ArgumentParser(description=__doc__)
