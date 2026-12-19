@@ -34,6 +34,13 @@ _EXCLUSIVE_SUFFIX = (
     rf"(?P<exclusive_preposition>{_EXCLUSIVE_PREPOSITION})[^\S\r\n]+[^,;.!?\r\n]+?"
     r"[^\S\r\n]+(?P<exclusive_only>only)\b(?=[^\S\r\n]*,)"
 )
+_POSTPOSED_EXCLUSIVE_ONLY = r"\bonly\b(?=[^\S\r\n]*(?:[,;.!?\r\n]|\Z))"
+_POSTPOSED_EXCLUSIVE_ONLY_PATTERN = re.compile(_POSTPOSED_EXCLUSIVE_ONLY, re.IGNORECASE)
+_POSTPOSED_EXCLUSIVE_SCOPE_CUE = re.compile(
+    rf"\b(?P<preposition>{_EXCLUSIVE_PREPOSITION})\b(?=[^\S\r\n]+)"
+    rf"|(?P<only>{_POSTPOSED_EXCLUSIVE_ONLY})|[,;.!?\r\n]",
+    re.IGNORECASE,
+)
 _NECESSITY_TAIL = r"\b(?:(?:and|but)\s+)?(?:not\s+)?only\s+then\b"
 _UNREPRESENTED_CONDITION = re.compile(
     rf"\b(?:(?P<additive>not)\s+)?(?:only\s+{_CONDITION_HEAD}\b|{_EXCLUSIVE_PREFIX})"
@@ -636,6 +643,24 @@ def _condition_cue_is_quoted(match: re.Match, quoted: bytearray) -> bool:
     return any(any(quoted[match.start(group):match.end(group)]) for group in groups)
 
 
+def _has_postposed_exclusive_scope(
+    source_text: str, start: int, end: int, quoted: bytearray,
+) -> bool:
+    """Recognize a terminal “in … only” or “during … only” within one clause."""
+    preposition_end = None
+    for cue in _POSTPOSED_EXCLUSIVE_SCOPE_CUE.finditer(source_text, start, end):
+        if quoted[cue.start()]:
+            continue
+        if cue["preposition"] is not None:
+            preposition_end = cue.end()
+        elif cue["only"] is not None:
+            if preposition_end is not None and source_text[preposition_end:cue.start()].strip():
+                return True
+        else:
+            preposition_end = None
+    return False
+
+
 def has_unrepresented_condition_direction(
     source_text: object, *, support_span: object, field_spans: object, conditions: object,
 ) -> bool:
@@ -648,14 +673,19 @@ def has_unrepresented_condition_direction(
     subject = _local_span(spans.get("subject"), length)
     prefix = _POST_MODAL_ONLY.match(source_text, modal[1]) if modal is not None else None
     matches = tuple(_UNREPRESENTED_CONDITION.finditer(source_text))
-    if not matches and prefix is None:
-        return False
     support = _local_span(support_span, length)
+    predicate = (max(modal[1], support[0]), support[1]) if modal is not None and support is not None else None
+    if predicate is not None and _POSTPOSED_EXCLUSIVE_ONLY_PATTERN.search(source_text, *predicate) is None:
+        predicate = None
+    if not matches and prefix is None and predicate is None:
+        return False
+    quoted = _quoted_mask(source_text)
+    if predicate is not None and _has_postposed_exclusive_scope(source_text, *predicate, quoted):
+        return True
     condition_spans = [
         span for item in (conditions if isinstance(conditions, (list, tuple)) else ())
         if isinstance(item, Mapping) and (span := _local_span(item.get("clause_span"), length)) is not None
     ]
-    quoted = _quoted_mask(source_text)
     scopes = [support, *condition_spans] if support is not None else condition_spans
     for match in matches:
         start, end = match.span()

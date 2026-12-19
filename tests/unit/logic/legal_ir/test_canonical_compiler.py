@@ -3600,6 +3600,48 @@ def test_fronted_exclusive_scope_cannot_become_an_unconditional_permission(scope
     assert scope in source[issue.start:issue.end]
 
 
+@pytest.mark.parametrize(("scope", "object_atom"), [
+    ("in emergencies only", "notice_in_emergencies_only"),
+    ("during an emergency only", "notice_during_an_emergency_only"),
+    ('in "the emergency period" only', 'notice_in_"the_emergency_period"_only'),
+])
+@pytest.mark.parametrize("separator", [". ", "; "])
+def test_postposed_exclusive_scope_keeps_only_the_independent_rule(scope, object_atom, separator):
+    restricted = f"The agency may file notice {scope}"
+    source = f"{restricted}{separator}The clerk must retain record."
+    vocabulary = _vocabulary(
+        actors=("agency", "clerk"), actions=("file", "retain"),
+        objects=("notice", "record", object_atom),
+    )
+    compiler = TypedDeonticCanonicalCompiler()
+    strict = compiler.compile(_request(source, vocabulary=vocabulary))
+    assert strict.status is OperationStatus.ABSTAINED
+    assert strict.canonical_ir is None
+    assert [issue.code for issue in strict.unsupported_semantics] == [
+        "typed_deontic.unrepresented_condition_direction",
+    ]
+    partial = compiler.compile(_request(source, vocabulary=vocabulary, allow_explicit_partial=True))
+    assert partial.status is OperationStatus.SUCCESS
+    assert partial.canonical_ir.rules == (CanonicalRule("O", "clerk", "retain", "record"),)
+    issue, = partial.unsupported_semantics
+    assert issue.disposition is UnsupportedDisposition.EXPLICIT_PARTIAL
+    assert source[issue.start:issue.end].startswith(restricted)
+
+
+@pytest.mark.parametrize(("suffix", "object_atom"), [
+    ("in emergencies", "notice_in_emergencies"),
+    ('titled "In emergencies only."', 'notice_titled_"in_emergencies_only."'),
+    ('in the registry titled "Emergencies only."', 'notice_in_the_registry_titled_"emergencies_only."'),
+])
+def test_postposed_exclusive_scope_preserves_plain_and_quoted_objects(suffix, object_atom):
+    source = f"The agency may file notice {suffix}."
+    result = TypedDeonticCanonicalCompiler().compile(_request(
+        source, vocabulary=_vocabulary(objects=(object_atom,)),
+    ))
+    assert result.status is OperationStatus.SUCCESS
+    assert result.canonical_ir.rules == (CanonicalRule("P", "agency", "file", object_atom),)
+
+
 @pytest.mark.parametrize("clause", [
     "On the condition that the clerk consents",
     "Absent a quorum",

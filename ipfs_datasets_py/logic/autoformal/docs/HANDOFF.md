@@ -15059,3 +15059,11 @@ The profiled inference verifier now replays every observed envelope token throug
 ### Keep generated release reports in the supplemental evidence role
 
 The existing review classifier treats direct corpus closure reports as downstream replay evidence. A generated closure alone cannot satisfy the independent process role for reviewed norms or definition uses. The local suite passed 80 cases with signed fictional controls.
+
+### Postposed exclusive scope and release admission identity
+
+Forward compilation and source-withheld rendering share a guard for restrictions such as “in emergencies only” and “during an emergency only.” The flat representation abstains when it cannot express the restriction. Explicit partial compilation retains an independent rule, and quoted titles retain their literal text. Twelve regression cases failed on the old guard. All 1,399 compiler, explicit-qualifier, renderer and reconstruction tests passed with the fix.
+
+US Code release validation and legacy Viewer metadata reissue require the bound admission report to match the package's source revision, release point, profile, schema and build. Reissue checks those identities before reading Parquet shards. Seven stale-report controls reproduced the defect, and all 78 packaging tests passed locally.
+
+The retained fictional retrieval panel reproduced 324 cutoff indicators and nine aggregates across lexical BM25, frozen GTE and aligned joint rankings. Three original payload inputs remain unavailable at their recorded paths, so that replay used saved rankings and pair diagnostics. The 3,072 MiB field-layout arm and the 512 MiB Native proof-cache check both stopped at the existing scheduler before launch. No fresh scientific or statutory qualification follows from these checks.

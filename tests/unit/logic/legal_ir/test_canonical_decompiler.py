@@ -1708,6 +1708,8 @@ def test_non_suffix_or_unrecognized_timing_remains_in_its_opaque_facet(object_at
 
 @pytest.mark.parametrize("calendar_profile", [False, True], ids=("frozen", "named-calendar"))
 @pytest.mark.parametrize(("rule", "delimiter"), [
+    (CanonicalRule("P", "agency", "file", "notice_in_emergencies_only"), "condition_direction"),
+    (CanonicalRule("P", "agency", "file", "notice_during_an_emergency_only"), "during"),
     (CanonicalRule("O", "clerk", "file", "notice_as_long_as_emergency"), "condition_direction"),
     (CanonicalRule("O", "clerk", "file", "notice_irrespective_of_emergency"), "condition_direction"),
     (CanonicalRule("O", "clerk", "only_file", "notice", conditions=("emergency",)), "condition_direction"),

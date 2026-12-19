@@ -56,6 +56,7 @@ def test_full_compound_qualifier_identity_and_modal_polarity(vocabulary, modal, 
     ("knowingly file notice within 48 hours if public interest, unless emergency",
      "knowingly_file", "notice", ("within_48_hours", "public_interest", "emergency"), "mental_state"),
     ("file notice subject to approval", "file", "notice_subject_to_approval", (), "scope_proviso"),
+    ("file notice in emergencies only", "file", "notice_in_emergencies_only", (), "condition_direction"),
     ("file notice only if approval is granted", "file", "notice_only", ("approval_granted",), "condition_direction"),
     ("only file notice if approval is granted", "only_file", "notice", ("approval_granted",), "condition_direction"),
 ])

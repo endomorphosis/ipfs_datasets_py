@@ -1768,6 +1768,14 @@ def read_retained_uscode_artifact(root: Path, relative_path: str) -> bytes:
     return body
 
 
+def _validate_admission_report_identity(report: Any, metadata: Mapping[str, Any]) -> None:
+    if not isinstance(report, dict):
+        raise UscodeHFReleaseIntegrityError("invalid release admission report")
+    for field in ("source_revision", "release_point", "release_profile", "schema_version", "build_config_cid"):
+        if field not in metadata or report.get(field) != metadata[field]:
+            raise UscodeHFReleaseIntegrityError(f"release admission {field} mismatch")
+
+
 def prepare_uscode_wire_metadata_reissue(
     parent_controls: Mapping[str, bytes],
     *,
@@ -1835,6 +1843,7 @@ def prepare_uscode_wire_metadata_reissue(
             or _release_root_cid_from_descriptors(parent.dataset_repo_id, descriptors, parent.build_config_cid)
                != manifest["release_root_cid"]):
         raise UscodeHFReleaseIntegrityError("legacy parent release controls disagree")
+    _validate_admission_report_identity(records[ADMISSION_REPORT_PATH], legacy_metadata)
 
     paths = sorted(path for path in descriptors if path.startswith("data/") and path.endswith(".parquet"))
     if not paths:
@@ -2121,7 +2130,7 @@ def validate_uscode_hf_release(
         RELEASE_METADATA_FILENAME,
     ):
         body = read_control_plane(plane_path)
-        if reuse_control_plane and plane_path != ADMISSION_REPORT_PATH:
+        if reuse_control_plane:
             decoded_control_plane[plane_path] = body
         if isinstance(body, Mapping) and "rows" in body and plane_path != LINEAGE_REPORT_PATH:
             # Compact reports may have counters but not verbose lineage rows.
@@ -2255,6 +2264,7 @@ def validate_uscode_hf_release(
             raise UscodeHFReleaseIntegrityError(
                 f"release reproducibility {key} mismatch"
             )
+    _validate_admission_report_identity(read_control_plane(ADMISSION_REPORT_PATH), metadata)
     seeds = manifest.get("determinism_seeds")
     if (
         not isinstance(seeds, dict)

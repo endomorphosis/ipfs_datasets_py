@@ -278,6 +278,37 @@ def test_validate_rejects_release_with_different_source_revision() -> None:
         validate_uscode_hf_release(replace(release, source_revision="a" * 40))
 
 
+def _build_fixture_release_with_stale_admission(monkeypatch, field, value, **options):
+    from ipfs_datasets_py.processors.legal_data import uscode_hf_release as hf
+
+    original = hf.UscodeHFReleaseBuilder._build_reports
+
+    def reports(builder, **kwargs):
+        result = original(builder, **kwargs)
+        admission, = (artifact for artifact in result if artifact.relative_path == hf.ADMISSION_REPORT_PATH)
+        body = json.loads(admission.content)
+        assert body[field] != value
+        changed = replace(admission, content=canonical_json_bytes({**body, field: value}) + b"\n",
+                          sha256="", content_cid="")
+        return tuple(changed if artifact is admission else artifact for artifact in result)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(hf.UscodeHFReleaseBuilder, "_build_reports", reports)
+        return _build_fixture_release(**options)
+
+
+@pytest.mark.parametrize("field, value", [
+    ("source_revision", "b" * 40),
+    ("release_point", "different-fictional-edition"),
+    ("release_profile", "fictional-legacy-release/v1"),
+    ("schema_version", "fictional-admission-schema/v1"),
+    ("build_config_cid", "f" * 64),
+])
+def test_validate_joins_admission_report_to_its_release(monkeypatch, field, value):
+    with pytest.raises(UscodeHFReleaseIntegrityError, match=f"release admission {field} mismatch"):
+        _build_fixture_release_with_stale_admission(monkeypatch, field, value)
+
+
 @pytest.mark.parametrize(
     "field, value", [("source_revision", "a" * 40), ("model_revision", "b" * 40)]
 )
@@ -907,6 +938,30 @@ def test_wire_metadata_reissue_refuses_parquet_bytes_that_differ_from_parent_man
     with pytest.raises(UscodeHFReleaseIntegrityError):
         prepare_uscode_wire_metadata_reissue(controls, load_parquet=load_parquet, **pins)
     assert visited
+
+
+@pytest.mark.parametrize("field, value", [
+    ("source_revision", "b" * 40),
+    ("release_point", "different-fictional-edition"),
+])
+def test_wire_metadata_reissue_refuses_stale_admission_report(monkeypatch, field, value):
+    from ipfs_datasets_py.processors.legal_data import uscode_hf_release as hf
+
+    with monkeypatch.context() as patch:
+        # Assemble the fixture as older packagers did, including exact report bytes
+        # in their descriptors. The reissue below runs its real validation.
+        patch.setattr(hf, "validate_uscode_hf_release", lambda _: None)
+        parent = _build_fixture_release_with_stale_admission(patch, field, value)
+    controls, pins = _wire_reissue_inputs(parent)
+    seen = []
+
+    def load_parquet(path):
+        seen.append(path)
+        return parent.artifact(path).content
+
+    with pytest.raises(UscodeHFReleaseIntegrityError, match=f"release admission {field} mismatch"):
+        hf.prepare_uscode_wire_metadata_reissue(controls, load_parquet=load_parquet, **pins)
+    assert seen == []
 
 def _remote_viewer_canary():
     from importlib.util import module_from_spec, spec_from_file_location
