@@ -4760,3 +4760,142 @@ def test_prefaced_list_body_and_position_both_matter_in_the_graph(tmp_path, monk
                     _list_view("and"), dict(one, symbol_table=[])):
         with pytest.raises(pilot.Refusal):
             pilot.recover_enumerated_indexed_wording([changed], prefaced=True, **args)
+
+
+def _definition_inputs(tmp_path, monkeypatch, passages):
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
+    from ipfs_datasets_py.retrieval.hf_graphrag.resolver import ArtifactDescriptor
+    from tests.unit.optimizers.logic_theorem_optimizer.test_autoencoder_uscode_inventory import _build, _release, _row
+    from tests.unit.optimizers.logic_theorem_optimizer.test_autoencoder_source_partitions import _parts, _only_split
+
+    root = tmp_path / "release"
+    fixture = _release(root, [[_row(i, text="Preamble 𝄞. " + text) for i, text in enumerate(passages, 1)]])
+    r = fixture.release
+    sh, = r.corpus_shards
+    path = root / sh.relative_path
+    path.parent.mkdir(parents=True)
+    path.write_bytes(fixture.resolve(sh.reference).read_bytes())
+    pin = ArtifactDescriptor("manifest.json", r.manifest_reference["bytes"], r.manifest_reference["sha256"])
+    monkeypatch.setattr(ingest, "published_uscode_manifest",
+                        lambda repo, rev: pin if (repo, rev) == (r.repo_id, r.revision) else None)
+    opts = dict(revision=r.revision, partitions=_parts(_build(fixture), policy=_only_split("train")),
+                release_root=root)
+    view = ingest.inspect_local_uscode_train_shard(sh.relative_path, repo_id=r.repo_id, **opts, include_span_text=True)
+    chosen = [p["spans"][-1] for p in view["results"]]
+    assert [s["source_text"] for s in chosen] == passages
+    return dict(opts, relative_path=sh.relative_path, toolchain=TOOLCHAIN), chosen
+
+
+def test_quoted_definition_physical_order_prefix_and_two_independent_parses(tmp_path, monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import uscode_definitions as defs, uscode_roundtrip as rt
+
+    past = "For this café 🏷, the term "
+    literal = "“dossier” means paper or tape."
+    opts, spans = _definition_inputs(tmp_path, monkeypatch, [past + literal, literal])
+    selectors = [s["selector"] for s in reversed(spans)]
+    report = pilot.prepare_indexed_definition_review(selectors, **opts)
+    assert report["schema"] == "legal-uscode-indexed-definition-readings/v1"
+    assert report["population"]["partitions_sha256"] == opts["partitions"].sha256
+    assert report["population"]["split"] == "train" and report["toolchain"] == TOOLCHAIN
+    assert report["index_accessed"] is True
+    for key in ("legal_authority", "semantic_acceptance", "governing_scope_selected", "admitted",
+                "proof_authority", "training_qualified", "lean_checked", "formalized", "model_executed",
+                "house_comparison_performed", "span_isolation_verified"):
+        assert report[key] is False
+    assert report["obligations"] and len(set(report["obligations"])) == len(report["obligations"])
+    lean = report["lean"]
+    assert hashlib.sha256(lean.encode()).hexdigest() == report["lean_sha256"]
+    assert lean.count("\n#print axioms ") == len(report["obligations"])
+    assert lean.count("theorem suffix_bytes ") == lean.count("theorem with_metadata ") == 4
+    assert lean.count("theorem different_connective ") == lean.count("theorem different_direction ") == 2
+    results = report["rows"]
+    assert [r["interval"] for r in results] == list(reversed(spans))
+    assert results[0]["record"]["frame"] != results[1]["record"]["frame"]
+    scopes = set()
+    for row, prefix in zip(results, ("", past), strict=True):
+        assert row["status"] == "conditional" and row["prefix"] == prefix
+        assert row["interval"]["char_start"] != row["interval"]["byte_start"]
+        assert row["suffix"] == defs._span(prefix+literal, len(prefix), len(prefix+literal))
+        assert row["suffix"]["utf8_start"] == len(prefix.encode())
+        assert row["suffix"]["text"] == literal
+        assert row["record"]["governing_scope_selected"] is False
+        assert row["record"]["status_and_surroundings_verified"] is False
+        assert [v["row"]["reading"] for v in row["readings"]] == ["coordinated", "opaque"]
+        for item, mode in zip(row["readings"], ("any", "atom"), strict=True):
+            h, view = item["row"], item["projection"]
+            assert h["scope"] == row["record"]["frame"] and h["mode"] == mode and h["split"] == "train"
+            assert not scopes.intersection(h["roles"]) and h["reading"] == view["name"]
+            assert h["wording"] == rt.definition_prose(h["term"]) == literal
+            assert (prefix + h["wording"]).encode() == row["interval"]["source_text"].encode()
+            assert rt._binding(h, h["term"]) and h["instance"] in lean
+            assert view["fol"]["native_ast"] == view["tdfol"]["native_ast"]
+            assert defs.reconstruct(view)["body"] == row["record"]["readings"][h["reading"]]
+            assert item["goals"] and set(item["goals"]) <= set(report["obligations"])
+            assert len(item["rivals"]) == (2 if mode == "any" else 0)
+            assert all(not rt._binding(h, r["term"]) for r in item["rivals"])
+        scopes.update(role for v in row["readings"] for role in v["row"]["roles"])
+    selectors[0].clear()
+    assert results[0]["interval"]["selector"]["entry_cid"].endswith("2")
+
+
+def test_quoted_definition_preserves_cue_direction_and_refusals(tmp_path, monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import uscode_roundtrip as rt
+
+    valid = ["“seal” includes red and blue.", "“letter” does not include a copy.",
+             "In this section the term “river” means an inlet."]
+    opts, spans = _definition_inputs(tmp_path, monkeypatch, valid + ["“sign” means a badge unless canceled."])
+    report = pilot.prepare_indexed_definition_review([row["selector"] for row in spans], **opts)
+    assert [r["status"] for r in report["rows"]] == ["conditional"] * 3 + ["refused"]
+    assert report["rows"][-1]["readings"] == [] and report["rows"][-1]["reason"]
+    assert "unless canceled" not in report["lean"]
+    for i, (op, prefix) in enumerate([("inclusion", "SubClassOf("), ("exclusion", "DisjointClasses("),
+                                      ("equivalence", "EquivalentClasses(")]):
+        item = report["rows"][i]
+        assert item["record"]["operator"] == op
+        for alt in item["readings"]:
+            row = alt["row"]
+            assert rt.parse_definition_term(row["term"])[0] == op
+            assert item["prefix"] + rt.definition_prose(row["term"]) == valid[i]
+            assert alt["projection"]["description_logic"]["formula"].startswith(prefix)
+    first = report["rows"][0]["readings"]
+    assert [q["row"]["mode"] for q in first] == ["all", "atom"]
+    assert first[0]["row"]["term"] != first[1]["row"]["term"]
+    assert not rt._binding(first[0]["row"], first[1]["row"]["term"])
+
+
+def test_quoted_definition_does_not_fill_open_qualifiers_or_coerce_spelling(tmp_path, monkeypatch):
+    unsupported = [
+        '“car” has the meaning in another document.', '“van” means pickup and “bus” means shuttle.',
+        '"van" means a vehicle.', '“car” shall mean a vehicle.', '“car” means a car if qualified.',
+        '“car” means a vehicle subject to requirements.', '“car” includes a van under section 8.',
+        '“motor” means MOTOR.', '“item” means cards and cards.', '“thing” means a thing: cash.',
+        '“thing” includes “cash”.', '“paper” means a copy defined herein.', 'The office shall issue a license.',
+        '“name” means two  spaces.', '“shoe” means a boot', '“vehicle” means equipment or VEHICLE.',
+    ]
+    opts, intervals = _definition_inputs(tmp_path, monkeypatch, unsupported)
+    result = pilot.prepare_indexed_definition_review([v["selector"] for v in intervals], **opts)
+    assert len(result["rows"]) == len(unsupported)
+    assert all(r["status"] == "refused" and r["reason"] and not r["readings"] for r in result["rows"])
+    assert result["lean"] is result["lean_sha256"] is None and result["obligations"] == []
+
+
+def test_quoted_definition_rejects_unbound_physical_rows(tmp_path, monkeypatch):
+    from tests.unit.optimizers.logic_theorem_optimizer.test_autoencoder_source_partitions import _parts, _only_split
+
+    opts, spans = _definition_inputs(tmp_path, monkeypatch, ["“box” means a red cube.", "“box” means a blue cube."])
+    first, second = [s["selector"] for s in spans]
+    for key in first:
+        corrupted = dict(first)
+        corrupted[key] = first[key][:-1] + ("0" if first[key][-1] != "0" else "1")
+        with pytest.raises(ValueError):
+            pilot.prepare_indexed_definition_review([second, corrupted], **opts)
+    for request in ([], [first, first.copy()], [dict(first, extra="unbound")], [first]*25, [None]):
+        with pytest.raises(ValueError):
+            pilot.prepare_indexed_definition_review(request, **opts)
+    for delta in [{"revision": "1"*40}, {"relative_path": "unknown.parquet"},
+                  {"partitions": _parts(opts["partitions"].inventory, policy=_only_split("holdout"))}]:
+        with pytest.raises(ValueError):
+            pilot.prepare_indexed_definition_review([first], **(opts | delta))
+    (opts["release_root"]/opts["relative_path"]).write_bytes(b"wrong")
+    with pytest.raises(ValueError):
+        pilot.prepare_indexed_definition_review([first], **opts)
