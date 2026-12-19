@@ -3237,6 +3237,62 @@ def test_scoped_conditional_alternative_cannot_become_an_unconditional_duty(pref
     assert "Otherwise," in source[issue.start:issue.end]
 
 
+@pytest.mark.parametrize(("proviso", "separator"), [
+    ("Provided, however, that the clerk consents", ", "),
+    ("Provided however that the clerk consents", ", "),
+    ("Provided further that the clerk consents", ", "),
+    ("Provided always that the clerk consents", ", "),
+    ("Provided, however, the clerk consents", ", "),
+    ("Provided, however, that, on request, the clerk consents", ", "),
+    ("Provided further that the clerk consents", "; "),
+])
+def test_modified_fronted_proviso_cannot_become_an_unconditional_duty(proviso, separator):
+    source = proviso + separator + "the agency must file notice."
+    compiler = TypedDeonticCanonicalCompiler()
+    for partial in (False, True):
+        result = compiler.compile(_request(source, allow_explicit_partial=partial))
+        assert result.status is OperationStatus.ABSTAINED
+        assert result.canonical_ir is None
+        issue, = result.unsupported_semantics
+        assert issue.code == "typed_deontic.unrepresented_condition_direction"
+        assert source[issue.start:issue.end].startswith(proviso)
+
+
+def test_modified_fronted_proviso_preserves_independent_rules_in_partial_output():
+    vocabulary = _vocabulary(actors=("agency", "clerk"), actions=("file", "retain"),
+                             objects=("notice", "record"))
+    source = ("The clerk may retain record. Provided, however, that the clerk consents, "
+              "the agency must file notice. The clerk must file notice.")
+    result = TypedDeonticCanonicalCompiler().compile(
+        _request(source, vocabulary=vocabulary, allow_explicit_partial=True),
+    )
+    assert result.status is OperationStatus.SUCCESS
+    assert result.canonical_ir == CanonicalRoundTripIR((
+        CanonicalRule("P", "clerk", "retain", "record"),
+        CanonicalRule("O", "clerk", "file", "notice"),
+    ))
+    issue, = result.unsupported_semantics
+    assert issue.code == "typed_deontic.unrepresented_condition_direction"
+    assert issue.disposition is UnsupportedDisposition.EXPLICIT_PARTIAL
+
+
+@pytest.mark.parametrize(("source", "object_atom", "conditions"), [
+    ("Provided that the clerk consents, the agency must file notice.",
+     "notice", ("the clerk consents",)),
+    ('The agency must file a notice titled "Provided, however, that".',
+     'a notice titled "Provided, however, that"', ()),
+])
+def test_modified_proviso_guard_keeps_plain_conditions_and_quoted_titles(source, object_atom, conditions):
+    vocabulary = _vocabulary(actors=("agency",), actions=("file",), objects=(object_atom,),
+                             qualifiers=("the clerk consents",))
+    result = TypedDeonticCanonicalCompiler().compile(_request(source, vocabulary=vocabulary))
+    assert result.status is OperationStatus.SUCCESS
+    assert result.canonical_ir == CanonicalRoundTripIR((
+        CanonicalRule("O", "agency", "file", object_atom, conditions=conditions),
+    ))
+    assert result.unsupported_semantics == ()
+
+
 def test_scoped_conditional_alternative_partial_output_keeps_other_rules():
     source = ("If approved, the agency must file notice. Otherwise, the agency must retain record. "
               "The agency may file notice.")

@@ -475,8 +475,12 @@ def _assess_revision(step, parent_report, projected, original_actors):
             or [row['request_cid'] for row in parent_report['records']] != [row['record_cid'] for row in preparation['requests']]):
         _fail('source preparation/request population migration is unsupported')
     official = preparation['manifest']['schema'] == source.OFFICIAL_MANIFEST_SCHEMA
-    producer_pins = _pins(official=True) if official else _pins()
+    original_pins = _pins(official=True) if official else _pins()
     checked = adjudication.validate_source_adjudications(offered,**replay)
+    profile = base._producer_pin_profile(checked['manifest']['producer_pins'])
+    if profile != base._producer_pin_profile(parent['producer_pins']):
+        _fail('source revision producer pin profile differs from its predecessor')
+    producer_pins = base._scope_producer_pins(original_pins, profile, owner_file=__file__)
     principals,dids,public = original_actors
     keys = {row['key_id']:row for row in registry['keys']}
     subject_schema = source.OFFICIAL_SUBJECT_SCHEMA if official else source.SUBJECT_SCHEMA
@@ -541,7 +545,7 @@ def _assess_revision(step, parent_report, projected, original_actors):
             'blocked_active_slots':(len(records)-active)*9,'deferred_questions':len(records)*7,'source_decisions_applied':0,'physical_governing_bindings_applied':0},population_complete=True)
     report = {'manifest':manifest,'pages':pages,'records':records}
     if (source._aggregate_size(report) > bounds['max_collection_bytes']
-            or (_pins(official=True) if official else _pins()) != producer_pins):
+            or (_pins(official=True) if official else _pins()) != original_pins):
         _fail('complete revision output bound exceeded or producer pins changed')
     return report
 
@@ -565,10 +569,12 @@ def assess_source_history(genesis_report, genesis_inputs, revision_steps, *, gen
         _fail('independent complete genesis snapshot root differs')
     all_actors = _original_actors([genesis_inputs,*steps])
     official = application._replay_profile(genesis_inputs['adjudication_replay_inputs'])
-    producer_pins = _pins(official=True) if official else _pins()
+    original_pins = _pins(official=True) if official else _pins()
     _check_resource_operation_deadline()
     checked_genesis = application.validate_source_applications(offered,**genesis_inputs)
     _check_resource_operation_deadline()
+    profile = base._producer_pin_profile(checked_genesis['manifest']['producer_pins'])
+    producer_pins = base._scope_producer_pins(original_pins, profile, owner_file=__file__)
     epochs = [(genesis_epoch_id,'genesis',None,checked_genesis)]
     by_id = {genesis_epoch_id:checked_genesis}
     by_ref = {_digest(checked_genesis['manifest']):genesis_epoch_id}
@@ -674,7 +680,7 @@ def assess_source_history(genesis_report, genesis_inputs, revision_steps, *, gen
         population_complete_for_supplied_history=True)
     result = {'manifest':manifest,'pages':pages,'records':records,'epoch_manifests':epoch_records,'epoch_pages':epoch_pages}
     if (source._aggregate_size(result) > bounds['max_collection_bytes']
-            or (_pins(official=True) if official else _pins()) != producer_pins):
+            or (_pins(official=True) if official else _pins()) != original_pins):
         _fail('complete history output bound exceeded or producers changed')
     return result
 
@@ -703,9 +709,13 @@ def _detach(report, bounds):
 def validate_source_history(report, genesis_report, genesis_inputs, revision_steps, **kwargs):
     checked = _detach(report,_limits(kwargs.get('limits')))
     expected = assess_source_history(genesis_report,genesis_inputs,revision_steps,**kwargs)
-    source._equal_components(checked,expected)
     official = application._replay_profile(genesis_inputs['adjudication_replay_inputs'])
-    if (_pins(official=True) if official else _pins()) != expected['manifest']['producer_pins']:
+    original_pins = _pins(official=True) if official else _pins()
+    source._equal_components(checked,expected)
+    expected_pins = expected['manifest']['producer_pins']
+    profile = base._producer_pin_profile(expected_pins)
+    if ((_pins(official=True) if official else _pins()) != original_pins
+            or base._scope_producer_pins(original_pins, profile, owner_file=__file__) != expected_pins):
         _fail('history producers changed during final comparison')
     return checked
 

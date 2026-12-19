@@ -1718,6 +1718,20 @@ receipt publication checks still apply.
 
 ## Checked proof feedback and training updates
 
+Before a cached Lean proof can supply positive training feedback,
+`ProofFeedbackTrainingTarget` selects the claim by the checked receipt
+digest. Two receipts can share a display ID. The cache verifies that the
+claim covers the obligation, its selected premises and their transitive
+source references. The feedback check then requires every source in
+that claim, including any additional context, to be human reviewed or a
+trusted fixture. If any source is human reviewed, the selected receipt
+must include a bounded native Lean version probe.
+
+The obligation must still refer to the exact training sample. A trusted
+sample cannot confer its status on a separate definition or premise.
+Sources outside the selected claim do not affect this decision. The
+partition check still excludes held-out examples from weight updates.
+
 Cold USLM proof feedback opens the selected persisted proof by its exact
 CID. It verifies the record and its generation under the cache lock.
 An unrelated damaged member cannot suppress an intact selected proof.

@@ -546,7 +546,7 @@ def test_selected_legacy_numerical_ast_policy_detects_math_or_exclusion_changes(
 def _reviewed_structural_query_fixture(owner, original, *, query=None,
         lineage_group_id="fixture:heldout-unrelated-family", admission_version="v2",
         split_metadata=None, saved_query_fingerprint_text=None, share_first_statute_family=False,
-        training_jurisdiction=None, query_jurisdiction=None, query_vector_available=True):
+        training_jurisdiction=None, query_jurisdiction=None, query_vector_available=True, query_vector=None):
     """Extend the existing toy ledger with a source-only held-out query."""
     from ipfs_datasets_py.logic.formalization.autoencoder import alignment_lane_bundle as lanes
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_eval_splits as splits
@@ -600,7 +600,9 @@ def _reviewed_structural_query_fixture(owner, original, *, query=None,
     profile = copy.deepcopy(inputs["source_lane"]["profile"])
     request = {"source_text": query["source_text"], "context": {"role": "none_required", "text": "", "bindings": {},
         "sha256": hashlib.sha256(b"").hexdigest()}}
-    vector = [1.0] + [0.0] * 383 if query_vector_available else None
+    vector = query_vector if query_vector is not None else [1.0] + [0.0] * 383
+    if not query_vector_available:
+        vector = None
     binding = {"id": query["id"], "input_sha256": lanes._digest(request),
         "encoder_text_sha256": hashlib.sha256(query["source_text"].encode()).hexdigest(),
         "status": "available" if query_vector_available else "unavailable",
@@ -1557,6 +1559,56 @@ def test_reviewed_v4_tiny_joint_updates_restore_and_rank_current_index(steps, tm
     assert denied["model_forward_executed"] is False and denied["retrieved_count"] == 0
     assert denied["rows"][0]["context"] is None
     assert model.checkpoint == original_checkpoint
+
+
+@pytest.fixture(scope="module")
+def reviewed_v4_inference_precision():
+    from tests.unit.logic.formalization.autoencoder import test_alignment_relation_mask_handoff as owner
+
+    case = owner.fixtures.reviewed_pair_fixture_v4()
+    handoff = owner.reviewed_mask_compile_v4(case)
+    config = retrieval._reviewed_config(torch, _admission_version="v4", seed=2718,
+        joint_dimension=8, learning_rate=.003, temperature=.1)
+    with torch.device("cpu"):
+        seeded_state = retrieval._state(retrieval._model(torch, config))
+    digest = retrieval.checkpoint_digest
+    checkpoint = {
+        "schema": retrieval.REVIEWED_V4_SCHEMA,
+        "config": config,
+        "implementation": retrieval._reviewed_implementation("v4"),
+        "training_handoff": handoff,
+        "training_handoff_sha256": digest(handoff),
+        "initial_model_state_sha256": digest(seeded_state),
+        "model_state": seeded_state,
+        "progress": {"optimizer_steps": 0, "optimizer_state_retained": False},
+    }
+    model = retrieval.ReviewedLegalJointRetriever(checkpoint, expected_checkpoint_sha256=digest(checkpoint))
+    query_vector = torch.nn.functional.normalize(
+        torch.tensor([float(index % 11 - 5) for index in range(384)], dtype=torch.float32, device="cpu"),
+        dim=0,
+    ).tolist()
+    indexed, query, lane, expected = _reviewed_structural_query_fixture(
+        owner, case, admission_version="v4", query_vector=query_vector)
+    return model, owner, indexed, query, lane, expected
+
+
+@pytest.mark.parametrize("mode", ("raw", "joint", "random", "lexical"))
+def test_direct_reviewed_v4_retrieval_preserves_fp32_under_cpu_autocast(reviewed_v4_inference_precision, mode):
+    args = reviewed_v4_inference_precision
+    baseline = _structural_call(*args, mode=mode, top_k=2)
+    assert baseline["retrieved_count"] == 1
+    assert baseline["model_forward_executed"] is (mode == "joint")
+    checkpoint_before = args[0].checkpoint
+    with torch.autocast(device_type="cpu", dtype=torch.bfloat16):
+        observed = _structural_call(*args, mode=mode, top_k=2)
+        assert torch.is_autocast_enabled("cpu")
+
+    row, = observed["rows"]
+    baseline_row, = baseline["rows"]
+    assert row["scores"] == baseline_row["scores"]
+    assert observed == baseline
+    assert args[0].checkpoint == checkpoint_before
+    assert checkpoint_before["progress"]["optimizer_steps"] == 0
 
 
 def _reviewed_v4_fixed_comparison(*, share_first_statute_family=False, evidence_out=None,

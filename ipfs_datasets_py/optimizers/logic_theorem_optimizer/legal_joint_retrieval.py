@@ -1161,7 +1161,7 @@ class ReviewedLegalJointRetriever:
             # Only permitted vectors enter projection/ranking. Complete index
             # admission is separately replayed, without forwarding query IR.
             formal = torch.tensor([formal_rows[index] for index in eligible], dtype=torch.float32, device="cpu")
-            with torch.no_grad():
+            with torch.no_grad(), torch.autocast(device_type="cpu", enabled=False):
                 if mode == "lexical":
                     ranked_rows = selector.rank(query["source_text"], top_k=len(eligible))
                     positions = {endpoints[index]["id"]:position for position,index in enumerate(eligible)}

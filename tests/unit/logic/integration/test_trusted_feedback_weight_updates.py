@@ -3001,3 +3001,164 @@ def test_batch_conflict_cannot_serve_as_a_caller_selected_version(samples, confl
     if conflict:
         assert report.stale_count == 1
         assert autoencoder.state.to_dict() == before
+
+
+@pytest.mark.parametrize(
+    "use",
+    ["obligation", "premise", "inherited", "claim", "unused"],
+)
+@pytest.mark.parametrize(
+    "status",
+    ["unreviewed", "machine_extracted", "quarantined", "rejected", "human_reviewed", "trusted_fixture"],
+)
+def test_checked_feedback_replays_review_of_all_selected_sources(samples, use, status):
+    """A formally checked fixture can cite another source besides the training sample."""
+    from dataclasses import replace
+    from hashlib import sha256
+
+    from ipfs_datasets_py.logic.integration.reasoning.legal_ir_proof_feedback import (
+        ProofFeedbackTrustError,
+        build_legal_ir_proof_feedback_record,
+    )
+    from ipfs_datasets_py.logic.ir_core.claims import Assumption
+    from ipfs_datasets_py.logic.ir_core.provenance import ProvenanceBinding, SourceReviewStatus, SourceSpan
+    from ipfs_datasets_py.logic.legal_ir.proof_cache import LegalProofRecord
+    from tests.unit.logic.legal_ir.test_proof_cache import _bound_fixture, _legal_artifact
+
+    train, holdout = samples
+    versions = _versions()
+    template, target = _current_feedback_fixture(train, versions)
+    artifact = _legal_artifact(train)
+    mapping = artifact.source_map
+    current = mapping.sources[0]
+    support = replace(
+        current, ref_id=current.ref_id + ":scope", source_id="scope", source_uri="fictional:scope",
+        content_sha256=sha256(b"Notices include a correction.").hexdigest(),
+        review_status=SourceReviewStatus(status), metadata={"citation": "Fictional scope"},
+    )
+    both = (current.ref_id, support.ref_id)
+    premise = Assumption("assumption:scope", "A fictional scope premise.", source_refs=(support.ref_id,))
+    mapping = replace(mapping, sources=(*mapping.sources, support))
+    if use == "inherited":
+        # The selected premise names only the sample. Its parent has a second source.
+        span = SourceSpan("span:scope", support.ref_id, 0, 7)
+        parent = ProvenanceBinding("binding:scope", "node:scope", span_ids=(span.span_id,))
+        child = ProvenanceBinding(
+            "binding:premise", "assumption:fictional-premise",
+            source_ref_ids=(current.ref_id,), parent_subject_ids=(parent.subject_id,),
+        )
+        mapping = replace(mapping, spans=(*mapping.spans, span), bindings=(*mapping.bindings, parent, child))
+    artifact, receipt, binding, context = _bound_fixture(
+        sample=train, artifact=replace(artifact, source_map=mapping), obligation_id=target.obligation_id,
+        claim_refs=both if use != "unused" else (current.ref_id,),
+        obligation_refs=both if use == "obligation" else (current.ref_id,),
+        more_premises=(premise,) if use == "premise" else (),
+        unused_premises=(premise,) if use == "unused" else (),
+    )
+    obligation, = artifact.proof_obligations
+    assert binding["claim"]["assumptions"][0]["source_refs"] == [current.ref_id]
+    assert (support.ref_id in binding["claim"]["source_refs"]) is (use != "unused")
+    assert (premise.assumption_id in obligation.assumption_ids) is (use == "premise")
+    proof = LegalProofRecord.build(
+        artifact, profile="fictional-bound", jurisdiction="fictional",
+        theorem_receipts=(receipt,), proof_bindings=(binding,),
+    )
+    assert proof.theorem_receipt_results(
+        expected_context=context, obligation_id=obligation.obligation_id,
+    ) == (receipt,)
+    target = replace(
+        target, legal_proof_record=proof, formal_obligation_sha256=obligation.digest,
+        expected_legal_proof_digest=proof.content_digest, expected_artifact_digest=artifact.digest,
+        expected_proof_receipt_digest=receipt.digest, expected_feedback_record_id="",
+    )
+
+    # Reconstruct what an older producer could save, including all current pins.
+    ref = "protocol-proof-sha256:" + receipt.digest
+    offered = replace(
+        template, record_id="", receipt_ids=(ref,), obligation_digest=target.obligation_digest,
+        kernel_reconstruction=replace(template.kernel_reconstruction, receipt_id=ref),
+    )
+    offered = replace(offered, record_id=offered.expected_record_id)
+    target = replace(target, expected_feedback_record_id=offered.record_id)
+    wire = json.loads(json.dumps(offered.to_dict()))
+    assert LegalIRProofFeedbackRecord.from_dict(wire) == offered
+    targets = {target.obligation_id: target}
+    encoder = AdaptiveModalAutoencoder()
+    before = encoder.state.to_dict()
+    report = apply_trusted_feedback_weight_updates(
+        encoder, [wire], {train.sample_id: train}, current_proof_targets=targets,
+        expected_versions=versions, ablation_evidence=_ablation(train.sample_id, holdout.sample_id),
+    )
+    auxiliary = AdaptiveModalAutoencoder().train_proof_auxiliary_heads(
+        [wire], expected_versions=versions, current_proof_targets=targets, learning_rate=0.01,
+    )
+
+    def project():
+        return build_legal_ir_proof_feedback_record(
+            obligation, training_target=target, semantic_slots={"exception": "present"},
+            evidence_ids=("proof-feedback-evidence",), versions=versions,
+            partition_policy=ProofFeedbackPartitionPolicy(holdout_fraction=0.0),
+        )
+
+    allowed = use == "unused" or status == "trusted_fixture"
+    if allowed:
+        assert project() == offered
+        assert report.applied_count == auxiliary["applied_count"] == 1
+        assert report.update_norms_by_head["proof_auxiliary_head_logits"] > 0
+    else:
+        assert (report.applied_count, auxiliary["applied_count"]) == (0, 0)
+        assert report.block_reasons == {"proof_feedback_current_target_mismatch": 1}
+        assert auxiliary["skipped_current_target_count"] == 1
+        assert encoder.state.to_dict() == before
+        message = "observed native Lean evidence" if status == "human_reviewed" else "reviewed"
+        with pytest.raises(ProofFeedbackTrustError, match=message):
+            project()
+    assert target.matches(offered) is allowed
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_checked_feedback_uses_claim_on_selected_receipt_only(samples, reverse):
+    """Two claims can have the same artifact, obligation, source and display ID."""
+    from dataclasses import replace
+
+    from ipfs_datasets_py.logic.integration.reasoning.legal_ir_proof_feedback import (
+        ProofFeedbackTrustError,
+        build_legal_ir_proof_feedback_record,
+    )
+    from ipfs_datasets_py.logic.ir_core.provenance import SourceReviewStatus
+    from ipfs_datasets_py.logic.legal_ir.proof_cache import LegalProofRecord
+    from tests.unit.logic.legal_ir.test_proof_cache import _bound_fixture, _legal_artifact
+
+    train, _ = samples
+    versions = _versions()
+    _, target = _current_feedback_fixture(train, versions)
+    initial = _legal_artifact(train)
+    first = initial.source_map.sources[0]
+    quarantine = replace(
+        first, ref_id=first.ref_id + ":quarantined", source_id="withdrawn",
+        source_uri="fictional:withdrawn", review_status=SourceReviewStatus.QUARANTINED,
+    )
+    shared = replace(initial, source_map=replace(initial.source_map, sources=(first, quarantine)))
+    args = dict(sample=train, artifact=shared, obligation_id=target.obligation_id)
+    artifact, ok, accepted, context = _bound_fixture(**args)
+    same, bad, refused, other_context = _bound_fixture(**args, claim_refs=(first.ref_id, quarantine.ref_id))
+    assert artifact.digest == same.digest and context == other_context
+    assert ok.receipt_id == bad.receipt_id and ok.digest != bad.digest
+    obligation, = artifact.proof_obligations
+    proof = LegalProofRecord.build(
+        artifact, profile="fictional-bound", jurisdiction="fictional", theorem_receipts=(ok, bad),
+        proof_bindings=(refused, accepted) if reverse else (accepted, refused),
+    )
+    assert proof.theorem_receipt_results(expected_context=context) == (ok, bad)
+
+    def select(receipt):
+        selected = replace(
+            target, legal_proof_record=proof, expected_artifact_digest=artifact.digest,
+            expected_legal_proof_digest=proof.content_digest, expected_proof_receipt_digest=receipt.digest,
+            expected_feedback_record_id="",
+        )
+        return build_legal_ir_proof_feedback_record(obligation, training_target=selected, versions=versions)
+
+    assert select(ok).receipt_ids == ("protocol-proof-sha256:" + ok.digest,)
+    with pytest.raises(ProofFeedbackTrustError, match="reviewed"):
+        select(bad)

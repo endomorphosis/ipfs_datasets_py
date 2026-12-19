@@ -30,6 +30,8 @@ _UNREPRESENTED_CONDITION = re.compile(
     rf"\b(?:(?P<additive>not)\s+)?only\s+{_CONDITION_HEAD}\b"
     r"|\b(?:even\s+if|(?:as|so)\s+long\s+as|irrespective\s+of)\b"
     r"|\b(?:on\s+condition\s+that|in\s+the\s+event\s+that)\b"
+    r"|\b(?P<modified_proviso>provided(?:\s+(?:however|further|always)\s+that\b"
+    r"|\s*,\s*however\s*,(?:\s+that\b)?))"
     # A fronted exception cannot become an ordinary condition or disappear.
     r"|\b(?P<fronted_restriction>whether\s+or\s+not|save\s+(?:if|when(?:ever)?|where)|barring(?=\s+\S))\b"
     r"|(?:\A|(?<=[.!?;]))[^\S\r\n]*otherwise(?=[^\S\r\n]*,)",
@@ -587,11 +589,17 @@ def has_unrepresented_condition_direction(
             while previous >= 0 and quoted[previous]:
                 previous = source_text.rfind(";", 0, previous)
             if not source_text[previous + 1:start].strip():
-                boundary = next((
-                    separator for separator in _CLAUSE_BOUNDARY.finditer(source_text, end, support[0])
-                    if not quoted[separator.start()]
-                ), None)
-                if (boundary is not None and boundary.group() == ","
+                modified_proviso = match["modified_proviso"] is not None
+                boundary = None
+                for separator in _CLAUSE_BOUNDARY.finditer(source_text, end, support[0]):
+                    if quoted[separator.start()]:
+                        continue
+                    boundary = separator
+                    # An explicit proviso can contain commas inside its body,
+                    # but cannot cross a semicolon to reach a later clause.
+                    if not modified_proviso or separator.group() == ";":
+                        break
+                if (boundary is not None and (boundary.group() == "," or modified_proviso)
                         and not source_text[boundary.end():support[0]].strip()):
                     return True
         if match["fronted_restriction"] is not None:

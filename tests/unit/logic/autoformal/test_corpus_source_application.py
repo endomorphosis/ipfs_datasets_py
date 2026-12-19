@@ -324,6 +324,29 @@ def validate(owner, report, data, **options):
     )
 
 
+def portable_source_application_case(tmp_path, *, official=False):
+    from ipfs_datasets_py.logic.autoformal import corpus_source_application as application
+
+    adjudicated = helper().portable_source_adjudication_case(tmp_path, official=official)
+    data = signed_case(application, adjudicated)
+    data["genesis_report"] = assess(application, data)
+    return data
+
+
+@pytest.mark.parametrize("official", [False, True], ids=["paired", "official"])
+def test_portable_application_regenerates_pinned_adjudication(owner, tmp_path, official):
+    from ipfs_datasets_py.logic.autoformal import corpus_parent_occurrence_adapter as parent
+
+    data = portable_source_application_case(tmp_path, official=official)
+    report = data["genesis_report"]
+    manifest = report["manifest"]
+    assert parent._producer_pin_profile(manifest["producer_pins"]) == parent.PACKAGE_RELATIVE_PRODUCER_PINS_V1
+    assert manifest["adjudication_manifest_ref"] == ref(data["adjudication_report"]["manifest"])
+    assert manifest["counts"]["activated_candidate_answer_snapshots"] == 1
+    assert manifest["counts"]["physical_governing_bindings_applied"] == 0
+    assert validate(owner, report, data) == report
+
+
 def refresh_signatures(data):
     data["application_policy"]["registry_sha256"] = sha(canonical(data["application_registry"]))
     for group in data["application_groups"]:
@@ -1883,12 +1906,13 @@ def test_official_signed_application_activates_only_exact_candidate_answers(
 
 @pytest.mark.parametrize("role", ["legal_review", "formal_review"])
 def test_official_application_requires_typed_content_for_each_original_review_role(
-    owner, official_v2_adjudication_for_application, role,
+    owner, role,
 ):
     adjudications = helper()
     responses = adjudications.helper()
+    signed_source = adjudications.official_typed_adjudication_data.__wrapped__()
     original = responses.signed_typed_case(
-        response_owner, official_v2_adjudication_for_application, trust_mode="external_pinned_trust"
+        response_owner, signed_source, trust_mode="external_pinned_trust"
     )
     source_reviews = original["groups"][0]["reviews"]
     index = next(index for index, review in enumerate(source_reviews) if review["role"] == role)

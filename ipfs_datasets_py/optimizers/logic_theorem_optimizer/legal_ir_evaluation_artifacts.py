@@ -2750,8 +2750,9 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
     from ipfs_datasets_py.logic.autoformal.legal_norm_content_adjudication_v1 import REVIEWED_USES
     from .legal_ir_semantic_metrics import (
         CANONICAL_TYPED_STRUCTURE_PROFILE, COMPLETE_NORM_PAYLOAD_METRICS_SCHEMA,
-        COMPLETE_NORM_TYPED_STRUCTURE_METRICS_SCHEMA, evaluate_complete_norm_payloads,
-        evaluate_complete_norm_typed_structure, evaluate_complete_norm_candidate_syntax,
+        COMPLETE_NORM_TYPED_STRUCTURE_METRICS_SCHEMA, _complete_norm_payload_shape,
+        evaluate_complete_norm_payloads, evaluate_complete_norm_typed_structure,
+        evaluate_complete_norm_candidate_syntax,
     )
     from .legal_span_consumer_binding import (REVIEWED_HELDOUT_EXPOSURE, REVIEWED_HELDOUT_PURPOSE,
         REVIEWED_SCHEMA, REVIEWED_PROFILE, REVIEWED_V3_SCHEMA, REVIEWED_V3_PROFILE,
@@ -3467,6 +3468,23 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
                     raise InvalidEvaluationArtifactError(str(error)) from error
                 require(item["outcome"] == "complete" or item["candidate"] is None,
                         scope + " requires null non-complete candidates")
+                if item["reason"] == "invalid_complete_norm_json":
+                    from ipfs_datasets_py.logic.autoformal.training_cycle_inputs import (
+                        _reviewed_json, assemble_reviewed_decoder_digest_omitted_target,
+                    )
+
+                    text = item["generated_text"]
+                    try:
+                        if digest_omitted_generation:
+                            assemble_reviewed_decoder_digest_omitted_target(
+                                text, target_codec=identity["target_codec"],
+                            )
+                            complete_norm = True
+                        else:
+                            complete_norm = _complete_norm_payload_shape(_reviewed_json(text.encode("utf-8")))
+                    except (ValueError, TypeError, RecursionError):
+                        complete_norm = False
+                    require(not complete_norm, scope + " saved invalid output is a complete canonical norm")
         normalized = {key: value for key, value in commitment.items()
                       if key not in pair and key not in checkpoint_sources and key != "assets"}
         normalized["assets"] = normalized_assets
