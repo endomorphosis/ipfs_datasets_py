@@ -172,6 +172,12 @@ def compare_ir(prediction, reference):
             "omitted_reference_qualifiers": omitted, "additional_predicted_qualifiers": added}
 
 
+def _models_by_name(rows, label):
+    models = {model["name"]: model for model in rows}
+    require(len(models) == len(rows), "duplicate models in " + label + " roster")
+    return models
+
+
 def summarize(run_directory, build_directory, old_build_directory, output):
     from ipfs_datasets_py.logic.autoformal import legal_qualified_lake as gate
     from ipfs_datasets_py.logic.autoformal import legal_pilot_lake as old_gate
@@ -194,14 +200,14 @@ def summarize(run_directory, build_directory, old_build_directory, output):
     require(all("canonical_ir" not in source for source in sources), "generation source inputs contain targets")
     sources_by_id = {source["id"]: source for source in sources}
     require(len(sources_by_id) == len(sources), "duplicate source ids")
-    originals = {model["name"]: model for model in original["runs"]}
-    selected_models = {model["name"]: model for model in selections}
-    model_summaries = {model["name"]: model for model in completed["models"]}
+    originals = _models_by_name(original["runs"], "original")
+    selected_models = _models_by_name(selections, "selection")
+    model_summaries = _models_by_name(completed["models"], "qualified")
     require(len(originals) == len(selected_models) == len(model_summaries) == 15
             and set(originals) == set(selected_models) == set(model_summaries), "all fifteen models required")
     require(sum(model["arm"] == "parent_source" for model in original["runs"]) == 3, "three parent controls required")
     old_summary = read(old_builds / "summary.json")
-    old_models = {model["name"]: model for model in old_summary["models"]}
+    old_models = _models_by_name(old_summary["models"], "old")
     require(set(old_models) == set(originals), "old/new model coverage differs")
     for path, wanted in old_summary["input_sha256"].items():
         require(sha(path) == wanted, "old build input pin differs")
@@ -297,12 +303,17 @@ def summarize(run_directory, build_directory, old_build_directory, output):
             "all_predicted_qualifiers_retained_in_selected_interpretations": True}
     require(completed["totals"] == {key: sum(model[key] for model in completed["models"]) for key in
             ("source_count", "decoded_count", "supported_count", "built_count", "excluded_count")}, "qualified summary totals differ")
-    # First authored-reference access occurs only after every build/selection check.
+    # Reconcile the prepared rows with the original source panel before reading targets.
+    challenge = read_ref(plan["corpus"])["splits"]["challenge"]
+    source_fields = ("id", "source_text", "source_sha256")
+    require(type(challenge) is list and len(challenge) == len(sources)
+            and all(type(row) is dict and all(row.get(key) == source[key] for key in source_fields)
+                    for row, source in zip(challenge, sources, strict=True)),
+            "prepared challenge differs from the ordered corpus population")
     targets = read_ref(plan["challenge_targets"])
     references = {row["id"]: row for row in targets["targets"]}
     require(len(references) == len(targets["targets"]) == len(sources) and set(references) == set(sources_by_id), "authored reference coverage differs")
-    corpus = read_ref(plan["corpus"])
-    commitments = {row["id"]: row["canonical_target_sha256"] for row in corpus["splits"]["challenge"]}
+    commitments = {row["id"]: row["canonical_target_sha256"] for row in challenge}
     for identity, reference in references.items():
         require(reference["source_sha256"] == sources_by_id[identity]["source_sha256"]
                 and digest(reference["canonical_ir"], ascii=True) == reference["canonical_target_sha256"] == commitments[identity], "authored reference source/IR commitment differs")

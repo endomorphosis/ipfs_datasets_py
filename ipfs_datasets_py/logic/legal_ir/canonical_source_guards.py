@@ -30,7 +30,9 @@ _UNREPRESENTED_CONDITION = re.compile(
     rf"\b(?:(?P<additive>not)\s+)?only\s+{_CONDITION_HEAD}\b"
     r"|\b(?:even\s+if|(?:as|so)\s+long\s+as|irrespective\s+of)\b"
     r"|\b(?:on\s+condition\s+that|in\s+the\s+event\s+that)\b"
-    r"|\b(?P<fronted_alternative>whether\s+or\s+not)\b",
+    # A fronted exception cannot become an ordinary condition or disappear.
+    r"|\b(?P<fronted_restriction>whether\s+or\s+not|save\s+(?:if|when(?:ever)?|where)|barring(?=\s+\S))\b"
+    r"|(?:\A|(?<=[.!?;]))[^\S\r\n]*otherwise(?=[^\S\r\n]*,)",
     re.IGNORECASE,
 )
 _SUBJECT_TO = re.compile(r"subject\s+to\b", re.IGNORECASE)
@@ -563,7 +565,7 @@ def has_unrepresented_condition_direction(
                 if (boundary is not None and boundary.group() == ","
                         and not source_text[boundary.end():support[0]].strip()):
                     return True
-        if match["fronted_alternative"] is not None:
+        if match["fronted_restriction"] is not None:
             # An opaque subject must not impersonate a fronted clause
             # followed by a different actor in controlled prose.
             if subject is not None and start == subject[0] and end < subject[1] and any(

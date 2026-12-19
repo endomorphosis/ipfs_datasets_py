@@ -416,6 +416,33 @@ def test_comparison_requires_the_latent_baseline_projection(saved_comparison, pa
         comparison.summarize(run)
 
 
+@pytest.mark.parametrize(("panel", "split", "row_index"), [
+    ("challenge", "challenge", 1),
+    ("challenge-zero_latent", "challenge", 0),
+    ("heldout", "heldout", 1),
+    ("dataset-transfer", "oov", 0),
+])
+@pytest.mark.parametrize("matching_id", [True, False], ids=["matches", "different-row"])
+def test_saved_latent_prediction_join_checks_declared_id(saved_comparison, panel, split, row_index, matching_id):
+    run = saved_comparison
+    sources = _read(run.parent / "prepared/corpus.json")["splits"][split]
+    prediction_path = run / "existing_latent" / f"{panel}.json"
+    report = _read(prediction_path)
+    prediction = report["generation"]["rows"][row_index]
+    # The latent producer reports its own row ID. Keep the source digest,
+    # tokens, outcome and checkpoint evidence exact in both copies.
+    prediction["id"] = sources[row_index]["id"] if matching_id else "authored-other-row"
+    report["generation"]["reports"][0]["rows"][row_index] = deepcopy(prediction)
+    _write(prediction_path, report)
+    if matching_id:
+        result = comparison.summarize(run)
+        assert result["models"]["existing_latent"]["exact"] == 1
+        assert result["models"]["existing_latent"]["abstained"] == 1
+    else:
+        with pytest.raises(ValueError, match="saved generation id differs from ordered source"):
+            comparison.summarize(run)
+
+
 def test_comparison_rejects_reported_steps_that_disagree_with_saved_checkpoints(saved_comparison):
     run = saved_comparison
     plan_path = run / "plan.json"

@@ -1,5 +1,29 @@
 # Current handoff
 
+## Verify the response before resuming a Leanstral audit
+
+[LIR-14 and LIR-22](ARCHITECTURE.md#leanstral-audits-and-submitted-proofs)
+now bind cached audit approval to the current request and response.
+A checkpoint alone cannot restore acceptance after the cache is lost,
+revoked or replaced. A stricter model or context policy and cancellation
+also apply on resume. A matching restart retains the earlier result
+without generating a second response.
+
+Of 69 focused cases, 34 failed before the cache fix and 28 more exposed
+gaps during the repair. All 69 passed in the 333-case local suite.
+The worker cases use scripted responses. They give no model quality,
+Lean or statutory credit.
+
+## Check audit evidence before proof dispatch
+
+[LIR-14 and LIR-22](ARCHITECTURE.md#leanstral-audits-and-submitted-proofs)
+now keep request hashes in force for multiple examples. Direct Hammer
+verification checks the response, recompiled target and source evidence
+before calling a backend. The 35 focused software cases include 23 prior
+false acceptances. Matching packet attestations, repeated valid examples
+and independently identified companions still pass. These tests use
+fictional backends and give no new Lean or statutory credit.
+
 ## Check punctuation before crediting a round trip
 
 The [separated-period comparison](guides/uscode_source_coordinates.md#preserving-a-space-before-a-final-period) reuses the parent and two frozen fallback checkpoints. The [cache](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/ef720c5604bac2876afbeff31a3b5fcc167977f0/experiments/20261219-ipfs-uscode-period-proofs-v1) includes the 8 refusals, 9,509 exact copies and 13 ambiguous section searches. Use the stored rank with the release and split. A copied phrase can still assign the wrong actor or flatten a qualification. Keep the 9,197 flagged copies out of semantic scoring and inspect the 312 unflagged hypotheses separately. No model or legal decision was promoted.
@@ -13374,6 +13398,35 @@ Saved decoder comparisons now require one to three distinct integer seeds before
 
 The controlled prose compiler now abstains when a leading If clause has an empty condition, including when a later condition or exception is present. Three regressions reproduced silent condition loss and all 123 owning tests passed. This qualification uses authored fictional prose.
 
+Recognizable effective-date and named-deadline syntax now reaches strict calendar validation even when spacing or field case is malformed. The compiler does not turn those clauses into undated obligations. Quoted marker text retains its ordinary meaning. Six authored regressions reproduced and 193 ordinary calendar tests passed. Calendar Native cases were outside that run. A separate two-case generic Lean 4.34.1 run checked exact propositions, quoted declaration identity and refusal of unapproved dependencies on authored propositions.
+
+The qualified decoder summary requires exactly one row per model in each saved roster before replay. The previous reader could report 16 source rows after collapsing them to 15 model predictions. Four duplicate-input controls reproduced and 18 ordinary tests passed.
+
+Saved grouped decoder comparisons now check every explicit producer row ID against the independently ordered source. Scoring, abstentions, BOS-to-EOS validation and legacy rows without an ID retain their established paths. Four contradictory IDs reproduced on the previous reader and 130 ordinary tests passed.
+
+Reviewed contrastive fitting now requires at least one reviewed incompatible pair before allocating a model. Unknown relations keep their original masks and a zero-step baseline remains available. The affected fitting and restoration selection passed 41 local tests. Separately, installed Lean 4.34.1 checked five authored calendar equivalences without axioms and refused each of three changes to a deadline or effective-date boundary at the intended theorem. Those witnesses establish the selected formal denotations for fictional inputs. [Native witness sources and anonymous readback](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/b57b76ed4413de9384ef11a96195fc9adcf4d51f/experiments/20261219-native-calendar-denotations-85b57a1007ed).
+
+The controlled compiler and decompiler preserve the boundary of a leading Otherwise clause. They refuse an unsupported alternative instead of rendering or training on an unconditional duty. Explicit partial compilation retains independent rules, and quoted or nonfronted uses remain available. Five regressions reproduced and all 973 owning tests passed. Six focused cases passed again after terminal whitespace cleanup in the two test files. Both test ASTs and source locations are unchanged.
+
+Saved legal evaluation artifacts now require the producer's exact seven-node dependency topology and serialized order. Refused loads and inserts preserve previously committed records. Ten regressions reproduced and all 28 owning tests passed. Valid graph bytes and the digest recipe are unchanged.
+
+Saved Llama V7 and V8 evaluations now replay the ordered generated IDs with the request-pinned tokenizer. A complete result needs the actual BOS, EOS, vocabulary and decoded output text. Four baseline cases reproduced credit for mismatched text or tokenizer IDs, and 56 selected local Llama and Qwen cases passed. This is saved-output replay with no new model inference.
+
+A release worker can retry an uncertain coordinator seal with
+`seal_coordinator_receipt(root, artifacts, resume_existing=True)` and the
+original artifact selection. The coordinator verifies the exact sealed
+receipt and every referenced file under the existing root lock, syncs
+the directory, and rechecks file generations before returning. Changed
+selections or bytes are refused. The default call still requires a new seal.
+
+The flat legal compiler abstains when a fronted “save if,” “save when,”
+“save where,” or “barring” clause would reverse or discard the exception.
+Partial output still retains independently supported rules.
+
+The saved decoder comparison rechecks the complete ordered set of
+challenge IDs, source texts and source digests against the independently
+pinned corpus before scoring held-out references.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer
@@ -13684,3 +13737,31 @@ visible and refused changed evidence, duplicate bindings, paths outside
 custody and mismatched subjects. The preassembled wire route now honors
 the preparation's issued lower limits. The real Title 10 requests remain
 unsigned.
+
+### Collect checked whole-norm corpus evidence in pinned Lean CI
+
+The existing physical replay matrix now selects the installed Lean whole-norm
+corpus test as `physical-checked-corpus`. The case records the build receipt
+and checked-corpus file digests in its JUnit result after its archive and
+refusal checks complete. The collector reopens both files from that case,
+checks the original graph and request, and ties each declared occurrence and
+its checked declarations to the executed manifest and compiled modules.
+The checked-corpus JSON is retained alongside the fixture packet.
+
+This shard has a 40-minute job timeout. The retained local run of the
+same test took 1,424.544 seconds, including source-bound review and archive
+checks. The offline Lake invocation in that run took 4.087 seconds. Other
+lanes keep their existing job limit and the Lean subprocess keeps its
+60-second limit. The checked corpus has fictional occurrences and
+conditional theorems. Its proof authority, release, training and
+evaluation decisions remain pending.
+
+The local qualification on Datasets `d39a5cbf` passed all 23 collector
+controls and the exact installed Lean 4.34.1 case. The whole case took
+743.249 seconds and the Lake build took 7.589 seconds. The actual JUnit
+properties bound the 94-file retained packet to three fictional
+occurrences, including two uses of one corpus entry, and 30 declarations
+with empty axiom dependency lists. The earlier sparse-checkout fixture
+failure and negative collector results remain in the local qualification
+record (`sha256:a6db5598619c363b035e781cac18b57401d0cfe394bb6cdeff804a56c0123468`).
+Hosted execution remains unqualified.

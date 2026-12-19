@@ -1765,6 +1765,70 @@ def test_native_packet_v3_publishes_and_reassembles_all_four_chunks(authored_pac
     assert {row["artifact_id"] for row in rows} <= required
 
 
+def test_local_coordinator_resumes_identical_seal_without_writing(tmp_path, monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+
+    references = [
+        release.publish_referenced_artifact(tmp_path, "packet/z", b"z", "candidate"),
+        release.publish_referenced_artifact(tmp_path, "packet/a", b"a", "replay-qualified"),
+    ]
+    first = release.seal_coordinator_receipt(tmp_path, references, resume_existing=True)
+    path = tmp_path / release.RECEIPT_NAME
+    before = release._artifact_generation(path.stat()), path.read_bytes()
+    original_fsync = os.fsync
+    synced = []
+
+    def unexpected_write(*args, **kwargs):
+        pytest.fail("resuming a completed seal tried to publish a new file")
+
+    def record_sync(descriptor):
+        synced.append(os.fstat(descriptor))
+        original_fsync(descriptor)
+
+    monkeypatch.setattr(release, "_publish_immutable_bytes", unexpected_write)
+    monkeypatch.setattr(os, "fsync", record_sync)
+    resumed = release.seal_coordinator_receipt(tmp_path, references[::-1], resume_existing=True)
+    assert resumed == first
+    assert len(synced) == 1 and os.path.samestat(synced[0], tmp_path.stat())
+    assert release.coordinator_commit_sha256(resumed) == release.coordinator_commit_sha256(first)
+    assert (release._artifact_generation(path.stat()), path.read_bytes()) == before
+    with pytest.raises(release.ReleaseCoordinatorError, match="already sealed"):
+        release.seal_coordinator_receipt(tmp_path, references)
+
+
+@pytest.mark.parametrize("change,diagnostic", [
+    ("status", "existing coordinator receipt differs"),
+    ("subset", "existing coordinator receipt differs"),
+    ("receipt", "existing coordinator receipt differs"),
+    ("artifact", "published artifact bytes differ"),
+    ("missing", "referenced artifact is not published"),
+])
+def test_local_coordinator_refuses_a_changed_resumed_seal(tmp_path, change, diagnostic):
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+
+    references = [
+        release.publish_referenced_artifact(tmp_path, "first", b"one", "candidate"),
+        release.publish_referenced_artifact(tmp_path, "second", b"two", "reviewed"),
+    ]
+    release.seal_coordinator_receipt(tmp_path, references)
+    receipt = tmp_path / release.RECEIPT_NAME
+    member = tmp_path / "first"
+    if change == "status":
+        references[0]["status"] = "reviewed"
+    elif change == "subset":
+        references.pop()
+    elif change == "receipt":
+        receipt.write_bytes(receipt.read_bytes().replace(b"candidate", b"reviewed "))
+    elif change == "artifact":
+        member.write_bytes(b"new")
+    else:
+        member.unlink()
+    before = release._artifact_generation(receipt.stat()), receipt.read_bytes()
+    with pytest.raises(release.ReleaseCoordinatorError, match=diagnostic):
+        release.seal_coordinator_receipt(tmp_path, references, resume_existing=True)
+    assert (release._artifact_generation(receipt.stat()), receipt.read_bytes()) == before
+
+
 def _local_coordinator_publication(tmp_path, operation):
     from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
 

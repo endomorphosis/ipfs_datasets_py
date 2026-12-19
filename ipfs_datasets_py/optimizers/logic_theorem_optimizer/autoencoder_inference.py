@@ -346,24 +346,23 @@ def _check_profiled_evaluation_outputs(cycle, request, evaluation, generation, c
                 or type(bos) is not int or type(eos) is not int
                 or not (0 <= bos < vocab and 0 <= eos < vocab) or bos == eos):
             raise ValueError(f"{scope} saved tokenizer vocabulary and BOS/EOS differ")
-        decoder = None
-        if profiled_qwen:
-            expected_tokens = {"vocab_size": vocab, "bos_token_id": bos, "eos_token_id": eos}
-            if scope == "v9":
-                contexts = worker._parse_json(worker._reviewed_decoder_artifact(
-                    worker.CheckpointArtifact.from_dict(request["source_contexts_artifact"]), limit=4 * 1024**2))
-                contexts_sha256 = worker._digest(inputs._reviewed_wire(contexts))
-                decoder = _replay_saved_source_inputs(
-                    last, request, rows, contexts, contexts_sha256, expected_tokens, scope=scope)
-            else:
-                decoder = _replay_saved_rich_generation_inputs(last, request, payload["producer_arguments"],
-                    generation["input_commitment"], expected_tokens)
+        expected_tokens = {"vocab_size": vocab, "bos_token_id": bos, "eos_token_id": eos}
+        if not profiled_qwen:
+            decoder = _reviewed_generation_tokenizer(request["assets"], expected_tokens, scope=scope)
+        elif scope == "v9":
+            contexts = worker._parse_json(worker._reviewed_decoder_artifact(
+                worker.CheckpointArtifact.from_dict(request["source_contexts_artifact"]), limit=4 * 1024**2))
+            contexts_sha256 = worker._digest(inputs._reviewed_wire(contexts))
+            decoder = _replay_saved_source_inputs(
+                last, request, rows, contexts, contexts_sha256, expected_tokens, scope=scope)
+        else:
+            decoder = _replay_saved_rich_generation_inputs(last, request, payload["producer_arguments"],
+                generation["input_commitment"], expected_tokens)
         time_limit_supported = profiled_qwen or request["generation_policy"]["max_generation_seconds"] is not None
         for item in raw:
             _check_reviewed_generation_terminal(item, vocab=vocab, bos=bos, eos=eos,
                 max_output_tokens=request["max_output_tokens"], scope=scope, time_limit_supported=time_limit_supported)
-            if decoder is not None:
-                _replay_reviewed_generation_text(item, decoder, scope=scope)
+            _replay_reviewed_generation_text(item, decoder, scope=scope)
             _check_reviewed_full_generation_body(item, scope=scope)
     elif last.get("producer_outputs") is not None:
         raise ValueError(f"{family} failed generation cannot contain successful producer outputs")
@@ -1056,9 +1055,14 @@ def _reviewed_generation_tokenizer(assets, expected_tokens, *, scope):
     keys = ("bos_token", "eos_token", "unk_token", "pad_token", "model_max_length",
             "clean_up_tokenization_spaces")
     profiled_qwen = scope in ("v9", "v10")
-    recipe_schemas = (("reviewed-local-decoder-recipe/v2", "reviewed-local-decoder-recipe/v3") if profiled_qwen else
-                        (worker.REVIEWED_DIGEST_OMITTED_RECIPE_SCHEMA,) if scope == "v11" else
-                        ("reviewed-local-decoder-recipe/v1",))
+    if profiled_qwen:
+        recipe_schemas = ("reviewed-local-decoder-recipe/v2", "reviewed-local-decoder-recipe/v3")
+    elif scope in ("v7", "v8"):
+        recipe_schemas = ("reviewed-local-decoder-recipe/v2",)
+    elif scope == "v11":
+        recipe_schemas = (worker.REVIEWED_DIGEST_OMITTED_RECIPE_SCHEMA,)
+    else:
+        recipe_schemas = ("reviewed-local-decoder-recipe/v1",)
     if (type(options) is not dict or set(options) != set(keys)
             or recipe.get("schema") not in recipe_schemas
             or (scope == "v11" and recipe.get("target_codec") != worker.REVIEWED_DIGEST_OMITTED_TARGET_CODEC)

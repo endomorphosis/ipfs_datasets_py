@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+from dataclasses import replace
+
+import pytest
 
 from ipfs_datasets_py.logic.modal import (
     LEANSTRAL_AUDIT_RESPONSE_SCHEMA_VERSION,
@@ -525,3 +528,160 @@ def test_request_accepts_precomputed_theorem_registry_hash() -> None:
     request = _request(theorem_registry=None, theorem_registry_hash=registry_hash)
 
     assert request.theorem_registry_hash == registry_hash
+
+
+def _replay_audit(cache, request):
+    # A miss cannot trigger a model or call a provider.
+    return LeanstralAuditRunner(LeanstralAuditConfig(enabled=False), cache=cache).run(
+        evidence=request.evidence,
+        prompt=request.prompt,
+        audit_request=request,
+        proof_obligation_ids=request.proof_obligation_ids,
+    )
+
+
+@pytest.mark.parametrize("location", ["memory", "cold", "distributed"])
+@pytest.mark.parametrize("change", ["same", "response", "after-validation"])
+def test_audit_hit_binds_recorded_validation_to_response(tmp_path, location, change):
+    request = _request()
+    response = _response(request)
+    validation = validate_leanstral_audit_response(request, response)
+    assert validation.verified
+    if change == "response":
+        response = _response(request, confidence=0.47)
+    if change == "after-validation":
+        response.counterexample["expected"] = "a different interpretation"
+    assert (response.content_hash == validation.response_hash) is (change == "same")
+    assert validate_leanstral_audit_response(request, response).accepted
+
+    storage = _MemoryArtifactStorage()
+    distributed = LeanstralArtifactCache(index_path=tmp_path / "objects.json", storage=storage)
+    cache = LeanstralAuditCache(tmp_path / "local", artifact_cache=distributed)
+    cache.put(request, response, validation)
+    if location == "cold":
+        cache = LeanstralAuditCache(tmp_path / "local")
+    if location == "distributed":
+        assert storage.writes
+        cache = LeanstralAuditCache(tmp_path / "remote", artifact_cache=distributed)
+    assert cache.get_entry(request).response == response
+    result = _replay_audit(cache, request)
+    assert result.cache_hit is (change == "same")
+    assert not result.llm_called
+    assert result.validation.verified is result.cache_hit
+    assert (result.response is not None) is result.cache_hit
+
+
+@pytest.mark.parametrize("change", [
+    {"verified_by": "fixture"}, {"verified_by": {"owner": True}},
+    {"reasons": ""}, {"reasons": {}},
+])
+def test_audit_cache_does_not_turn_invalid_rosters_into_verified_lists(tmp_path, change):
+    request = _request()
+    response = _response(request)
+    cache = LeanstralAuditCache(tmp_path)
+    valid = validate_leanstral_audit_response(request, response)
+    with pytest.raises(ValueError, match="validation"):
+        cache.put(request, response, replace(valid, **change))
+    assert cache.get_entry(request) is None
+
+
+@pytest.mark.parametrize("change", [
+    {"accepted": "false"}, {"accepted": 1}, {"verified": "false"}, {"verified": 1},
+    {"verified_by": "fixture"}, {"verified_by": [" "]}, {"verified_by": [None]},
+    {"verified_by": [True]}, {"reasons": ["wrong_obligation"]}, {"response_hash": "0" * 64},
+    {"reasons": {}}, {"response_hash": None}, {"cache_key": "padded"},
+])
+def test_audit_cache_declines_inconsistent_saved_validation(tmp_path, change):
+    request = _request()
+    response = _response(request)
+    cache = LeanstralAuditCache(tmp_path)
+    entry = cache.put(request, response, validate_leanstral_audit_response(request, response))
+    payload = entry.to_dict()
+    payload["validation"].update(change)
+    if "cache_key" in change:
+        payload["validation"]["cache_key"] = " " + request.cache_key
+    path = tmp_path / f"{request.cache_key}.json"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+
+    reopened = LeanstralAuditCache(tmp_path)
+    assert reopened.get_entry(request).response == response
+    result = _replay_audit(reopened, request)
+    assert not result.cache_hit
+    assert not result.validation.verified
+    assert not result.llm_called
+
+
+@pytest.mark.parametrize("location", ["returned", "readback"])
+def test_missing_verifier_cannot_be_inserted_through_returned_record(tmp_path, location):
+    request = _request()
+    response = _response(request)
+    valid = validate_leanstral_audit_response(request, response)
+    cache = LeanstralAuditCache(tmp_path)
+    entry = cache.put(request, response, replace(valid, verified_by=()))
+    assert cache.get_accepted(request) is None
+    if location == "readback":
+        entry = cache.get_entry(request)
+    entry.validation["verified_by"].append("inserted later")
+    assert cache.get_accepted(request) is None
+    assert LeanstralAuditCache(tmp_path).get_accepted(request) is None
+
+
+def test_supplemental_audit_metadata_cannot_replace_validation(tmp_path):
+    request = _request()
+    response = _response(request)
+    cache = LeanstralAuditCache(tmp_path)
+    valid = validate_leanstral_audit_response(request, response)
+    rejected = replace(valid, accepted=False, verified=False, verified_by=(), reasons=("rejected",))
+    cache.put(request, response, rejected, validation_metadata={"note": "first"})
+    path = tmp_path / f"{request.cache_key}.json"
+    before = path.read_bytes()
+    with pytest.raises(ValueError, match="validation"):
+        cache.put(request, response, rejected, validation_metadata=valid.to_dict())
+    assert path.read_bytes() == before
+    assert cache.get_entry(request).validation["note"] == "first"
+    assert cache.get_accepted(request) is None
+    metadata = {"deterministic_verification": {"accepted": False}}
+    cache.put(request, response, valid, validation_metadata=metadata)
+    assert cache.get_accepted_entry(request).validation["deterministic_verification"] == metadata["deterministic_verification"]
+
+
+@pytest.mark.parametrize("change", [
+    "current", "custom-schemas", "evidence", "model", "prompt", "request_id",
+    "cache_key", "theorem_registry_hash", "request_schema_hash", "response_schema_hash",
+    "evidence_hash", "prompt_hash", "model_hash", "schema_version",
+])
+def test_audit_replays_request_identity_before_credit(change, tmp_path):
+    request = _request()
+    if change == "custom-schemas":
+        request = _request(request_schema_hash="9" * 64, response_schema_hash="8" * 64)
+    elif change == "evidence":
+        request.evidence["source_span_hashes"]["f1"] = "1" * 64
+    elif change == "model":
+        request.model["model"] = "another model"
+    elif change == "prompt":
+        request.prompt["template"] = "another template"
+    elif change != "current":
+        request = replace(request, **{change: "7" * 64})
+
+    response = _response(request)
+    validation = validate_leanstral_audit_response(request, response)
+    cache = LeanstralAuditCache(tmp_path)
+    cache.put(request, response, validation)
+    result = _replay_audit(LeanstralAuditCache(tmp_path), request)
+    expected = change in {"current", "custom-schemas"}
+    assert result.cache_hit is expected
+    assert validation.accepted is expected
+    assert validation.verified is expected
+    assert not result.llm_called
+    if not expected:
+        assert "audit_request_identity_mismatch" in validation.reasons
+
+
+def test_audit_acceptance_requires_same_request_after_shared_read(tmp_path):
+    request = _request()
+    response = _response(request)
+    cache = LeanstralAuditCache(tmp_path)
+    cache.put(request, response, validate_leanstral_audit_response(request, response))
+    request.evidence["source_span_hashes"]["f1"] = "4" * 64
+    assert cache.get_accepted(request) is None
+    assert LeanstralAuditCache(tmp_path).get_accepted(request) is None

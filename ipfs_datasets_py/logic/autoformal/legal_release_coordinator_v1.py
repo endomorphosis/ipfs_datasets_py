@@ -251,13 +251,22 @@ def publish_referenced_artifact(
     }
 
 
-def seal_coordinator_receipt(root: Path, artifacts: list[dict[str, object]]) -> dict[str, object]:
-    """Write the coordinator receipt only after every referenced artifact matches."""
+def seal_coordinator_receipt(
+    root: Path, artifacts: list[dict[str, object]], *, resume_existing: bool = False,
+) -> dict[str, object]:
+    """Seal the verified artifacts, optionally recovering an identical completed seal.
+
+    Supply the original selected artifact records on retry. A completed
+    receipt is returned only if its canonical bytes and all referenced files
+    still match that selection.
+    """
 
     directory = _root(root)
+    _need(type(resume_existing) is bool, "explicit boolean receipt resume selection required")
     with _publication_root(directory, sealing=True) as root_fd:
         root_identity = os.fstat(root_fd)
-        _need(not _entry_exists(root_fd, RECEIPT_NAME), "coordinator receipt already sealed")
+        receipt_exists = _entry_exists(root_fd, RECEIPT_NAME)
+        _need(resume_existing or not receipt_exists, "coordinator receipt already sealed")
         _need(type(artifacts) is list, "bounded referenced artifact list required")
         selection = artifacts[:65]
         _need(1 <= len(selection) <= 64, "bounded referenced artifact list required")
@@ -315,9 +324,30 @@ def seal_coordinator_receipt(root: Path, artifacts: list[dict[str, object]]) -> 
             "federal_corpus_acceptance_claimed": False,
         }
         _need(_COMMIT_KEYS.isdisjoint(receipt), "coordinator receipt includes its own commit hash")
-        _publish_immutable_bytes(root_fd, RECEIPT_NAME, _canonical(receipt) + b"\n",
-                                 exists_message="coordinator receipt already sealed",
-                                 check_references=check_references)
+        payload = _canonical(receipt) + b"\n"
+        if receipt_exists:
+            try:
+                generation = _verify_published_artifact(
+                    root_fd, RECEIPT_NAME, len(payload), hashlib.sha256(payload).hexdigest()
+                )
+            except ReleaseCoordinatorError as error:
+                raise ReleaseCoordinatorError("existing coordinator receipt differs") from error
+            # A previous writer may have stopped after the link became
+            # visible and before it synced the directory.
+            try:
+                os.fsync(root_fd)
+            except OSError as error:
+                raise ReleaseCoordinatorError("could not sync existing coordinator receipt") from error
+            check_references()
+            try:
+                linked = os.stat(RECEIPT_NAME, dir_fd=root_fd, follow_symlinks=False)
+            except OSError as error:
+                raise ReleaseCoordinatorError("existing coordinator receipt differs") from error
+            _need(generation == _artifact_generation(linked), "existing coordinator receipt differs")
+        else:
+            _publish_immutable_bytes(root_fd, RECEIPT_NAME, payload,
+                                     exists_message="coordinator receipt already sealed",
+                                     check_references=check_references)
     return receipt
 
 def coordinator_commit_sha256(receipt: dict[str, object]) -> str:

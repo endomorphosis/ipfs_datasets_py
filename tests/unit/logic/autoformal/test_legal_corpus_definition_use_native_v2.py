@@ -6512,7 +6512,8 @@ def test_reviewed_physical_definition_realization_installed_native_uses_one_orig
 
 
 def test_reviewed_source_bound_physical_installed_lean_binds_original_packet(
-        bound_norm_installed_lake, source_bound_physical_native_case, tmp_path, capsys):
+        bound_norm_installed_lake, source_bound_physical_native_case, tmp_path, capsys, request,
+        record_physical_build):
     from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
     from ipfs_datasets_py.utils.cid_utils import cid_for_dag_json
 
@@ -6592,9 +6593,12 @@ def test_reviewed_source_bound_physical_installed_lean_binds_original_packet(
                for row in definition["checked_declarations"])
     assert len(declarations) == len(set(declarations)) == len(checked["obligations"])
     assert set(declarations) == {row["declaration"] for row in checked["obligations"]}
-    (tmp_path / "checked-corpus-occurrences.json").write_bytes(canonical(corpus))
+    corpus_raw = canonical(corpus)
+    (tmp_path / "checked-corpus-occurrences.json").write_bytes(corpus_raw)
     _check_retained_corpus_archive(result, packet, options, receipt_options["current_review"],
                                    graph, tmp_path, capsys, admission_operands=operands[3:])
+    record_physical_build(sha(raw))
+    request.node.user_properties.append(("physical_checked_corpus_sha256", sha(corpus_raw)))
 
 
 def _retained_archive_changed_metadata(archive, field):
@@ -7261,12 +7265,19 @@ def _check_reviewed_physical_native_plan_and_live_handle(
     return closed, whole
 
 
-@pytest.mark.parametrize("change", [
-    "none", "official", "signed", "missing", "duplicate", "swapped", "suite_error",
-    "changed-output", "missing-output", "symlink-output", "oversize-output", "nonfixture",
-    "unexpected-role",
+@pytest.mark.parametrize("shard,change", [
+    *[("3", change) for change in (
+        "none", "official", "signed", "missing", "duplicate", "swapped", "suite_error",
+        "changed-output", "missing-output", "symlink-output", "oversize-output", "nonfixture",
+        "unexpected-role",
+    )],
+    *[("8", change) for change in (
+        "none", "missing-corpus-pin", "duplicate-corpus-pin", "changed-corpus", "symlink-corpus",
+        "wrong-request", "wrong-occurrence", "wrong-artifact", "wrong-compiled-module",
+        "duplicate-declaration",
+    )],
 ])
-def test_physical_replay_export_requires_the_checked_receipt_per_case(tmp_path, change):
+def test_physical_replay_export_requires_the_checked_receipt_per_case(tmp_path, shard, change):
     """Exercise only the workflow's offline collector with fictional bytes."""
     import textwrap
     import xml.etree.ElementTree as ET
@@ -7274,13 +7285,16 @@ def test_physical_replay_export_requires_the_checked_receipt_per_case(tmp_path, 
     workflow = Path(__file__).resolve().parents[4] / ".github/workflows/legal-v2-reasoner-ci.yml"
     _, section = workflow.read_text(encoding="utf-8").split("<<'PHYSICAL_REPLAY_JUNIT'\n")
     collector = textwrap.dedent(section.split("\n        PHYSICAL_REPLAY_JUNIT\n")[0])
-    cases = ["official", "signed"]
+    directories = (
+        {"official": "original-request-bound-physical-build", "signed": "actual-source-bound-realization"}
+        if shard == "3" else {"whole": "actual-source-bound-physical-whole-norm"}
+    )
+    cases = list(directories)
     payloads = {}
     packets = {}
-    for label, directory in zip(cases, ["original-request-bound-physical-build",
-                                        "actual-source-bound-realization"], strict=True):
+    for label, directory in directories.items():
         source = "physical" if label == "official" else "source-bound"
-        theorems = [f"fixture_{i}" for i in range(30)]
+        theorems = [f"Fixture{i // 10}.theorem_{i}" if label == "whole" else f"fixture_{i}" for i in range(30)]
         modules = [f"Fixture{i}" for i in range(10)]
         sources = {module + ".lean": f"-- {label}: {module}\n".encode() for module in modules}
         sources["lean-toolchain"] = b"leanprover/lean4:v4.34.1\n"
@@ -7312,6 +7326,20 @@ def test_physical_replay_export_requires_the_checked_receipt_per_case(tmp_path, 
             "authority": {"proof": False}, "admitted": False, "Lean_admitted": False,
             "elapsed_seconds": 5.0,
         }
+        if label == "whole":
+            receipt.update(
+                schema="legal-reviewed-source-bound-physical-definition-realization-native-build/v3",
+                physical_context={"graph_sha256": "1" * 64, "physical_request_sha256": "2" * 64},
+                units=[{
+                    "kind": kind, "unit_id": f"unit-{i}", "source_occurrence_cid": f"occurrence-{i}",
+                    "source_version_cid": "source-1", "document_revision": "revision-1",
+                    "complete_ir_sha256": "3" * 64, "graph_ast_record_cid": f"ast-{i}",
+                    "graph_unit_record_cid": f"graph-unit-{i}", "interpretation_record_cid": f"reading-{i}",
+                    "preservation_obligations": theorems[10*i:10*(i+1)],
+                } for i, kind in enumerate(("definition", "norm", "norm"))],
+            )
+            manifest = canonical({"file_sha256": source_pins, "units": receipt["units"]})
+            receipt["preparation_manifest_sha256"] = sha(manifest)
         if change == "unexpected-role" and label == "signed":
             receipt["artifact_files"][next(iter(artifact_paths))] = "compiled/Unrelated.olean"
         payloads[label] = canonical(receipt)
@@ -7332,6 +7360,48 @@ def test_physical_replay_export_requires_the_checked_receipt_per_case(tmp_path, 
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(body)
         (output / "unselected-data.txt").write_bytes(b"separate fixture data")
+        if label == "whole":
+            rows = []
+            for i, unit in enumerate(receipt["units"]):
+                artifact_name = f".lake/build/lib/lean/{modules[i]}.olean"
+                rows.append({
+                    **{key: unit[key] for key in ("kind", "complete_ir_sha256", "graph_ast_record_cid",
+                                                   "graph_unit_record_cid", "interpretation_record_cid")},
+                    "corpus_row": {"entry_cid": "entry-1", **{key: unit[key] for key in (
+                        "unit_id", "source_occurrence_cid", "source_version_cid", "document_revision")}},
+                    "checked_declarations": [{
+                        "declaration": theorem, "axiom_dependencies": [],
+                        "compiled_artifact": {"path": artifact_paths[artifact_name],
+                                              "sha256": receipt["artifact_sha256"][artifact_name],
+                                              "bytes": receipt["artifact_bytes"][artifact_name]},
+                    } for theorem in unit["preservation_obligations"]],
+                })
+            corpus = {
+                "schema": "legal-source-bound-checked-corpus-occurrences/v1",
+                **receipt["physical_context"], "rows": rows, "fixture_only": True,
+                "source_definition_premise_required": True, "checked_under_explicit_hypotheses": True,
+                "admitted": False, "release_ready": False, "proof_authority": False,
+                "training_mask": 0, "evaluation_gold_mask": 0,
+            }
+            if change == "wrong-request":
+                corpus["physical_request_sha256"] = "9" * 64
+            elif change == "wrong-occurrence":
+                rows[2]["corpus_row"]["source_occurrence_cid"] = rows[1]["corpus_row"]["source_occurrence_cid"]
+            elif change == "wrong-artifact":
+                rows[0]["checked_declarations"][0]["compiled_artifact"]["sha256"] = "9" * 64
+            elif change == "wrong-compiled-module":
+                other_proof = rows[1]["checked_declarations"][0]
+                rows[0]["checked_declarations"][0]["compiled_artifact"] = other_proof["compiled_artifact"]
+            elif change == "duplicate-declaration":
+                rows[0]["checked_declarations"].append(rows[0]["checked_declarations"][0])
+            corpus_raw = canonical(corpus)
+            corpus_path = output.parent / "checked-corpus-occurrences.json"
+            if change == "symlink-corpus":
+                outside = tmp_path / "unselected-corpus.json"
+                outside.write_bytes(corpus_raw)
+                corpus_path.symlink_to(outside)
+            else:
+                corpus_path.write_bytes(corpus_raw + b" " if change == "changed-corpus" else corpus_raw)
         if label == "signed":
             compiled = output / "compiled/Fixture0.olean"
             if change == "changed-output":
@@ -7348,7 +7418,7 @@ def test_physical_replay_export_requires_the_checked_receipt_per_case(tmp_path, 
                     stream.truncate(8 * 1024**2 + 1)
 
     xml = ET.Element("testsuites")
-    suite = ET.SubElement(xml, "testsuite", tests="2", failures="0", errors="0", skipped="0")
+    suite = ET.SubElement(xml, "testsuite", tests=str(len(cases)), failures="0", errors="0", skipped="0")
     if change == "suite_error":
         suite.set("errors", "1")
     for index, label in enumerate(cases):
@@ -7360,16 +7430,26 @@ def test_physical_replay_export_requires_the_checked_receipt_per_case(tmp_path, 
             ET.SubElement(props, "property", name="physical_build_receipt_sha256", value=pin)
         if change == "duplicate" and index == 1:
             ET.SubElement(props, "property", name="physical_build_receipt_sha256", value=pin)
+        if label == "whole" and change != "missing-corpus-pin":
+            ET.SubElement(props, "property", name="physical_checked_corpus_sha256", value=sha(corpus_raw))
+            if change == "duplicate-corpus-pin":
+                ET.SubElement(props, "property", name="physical_checked_corpus_sha256", value=sha(corpus_raw))
     ET.ElementTree(xml).write(tmp_path / "physical-native-replay-junit.xml", encoding="utf-8")
     result = subprocess.run(
         [sys.executable, "-I", "-S", "-B", "-c", collector, *cases], cwd=tmp_path,
-        env={"PHYSICAL_REPLAY_SHARD": "3"}, capture_output=True, text=True, timeout=20, check=False,
+        env={"PHYSICAL_REPLAY_SHARD": shard}, capture_output=True, text=True, timeout=20, check=False,
     )
     official = tmp_path / "physical-native-replay-build-receipt.json"
     signed = tmp_path / "physical-native-direct-signed-build-receipt.json"
     packet_root = tmp_path / "physical-native-replay-packets"
     if change == "none":
         assert result.returncode == 0, result.stderr
+        if shard == "8":
+            assert official.read_bytes() == payloads["whole"]
+            assert not signed.exists()
+            assert (packet_root / "checked-corpus-occurrences.json").read_bytes() == corpus_raw
+            assert dict(reviewed_live_success_packet_v2(packet_root / "primary")) == packets["whole"]
+            return
         assert official.read_bytes() == payloads["official"]
         assert signed.read_bytes() == payloads["signed"]
         for name, label in (("primary", "official"), ("direct-signed", "signed")):
@@ -7378,7 +7458,8 @@ def test_physical_replay_export_requires_the_checked_receipt_per_case(tmp_path, 
             assert native._reviewed_physical_retained_packet_v2(captured)[0] == packets[label]
     else:
         assert result.returncode == 1, result.stderr
-        error = ("each selected installed Lean" if change == "suite_error" else
+        error = ("checked corpus" if shard == "8" else
+                 "each selected installed Lean" if change == "suite_error" else
                  "checked build receipt" if change in {"official", "signed", "missing", "duplicate", "swapped"}
                  else "selected fixture packet")
         assert error in result.stderr

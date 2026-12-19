@@ -76,15 +76,16 @@ VIEW_CONTRACT_NODE: Final = "view_contract"
 OBLIGATION_NODE: Final = "obligation"
 BASELINE_METRIC_NODE: Final = "baseline_metric"
 
-LEGAL_IR_ARTIFACT_NODE_ORDER: Final[tuple[str, ...]] = (
-    NORMALIZATION_NODE,
-    TOKENIZATION_NODE,
-    COMPILATION_NODE,
-    EMBEDDING_NODE,
-    VIEW_CONTRACT_NODE,
-    OBLIGATION_NODE,
-    BASELINE_METRIC_NODE,
-)
+_ARTIFACT_NODE_DEPENDENCIES: Final[Mapping[str, tuple[str, ...]]] = MappingProxyType({
+    NORMALIZATION_NODE: (),
+    TOKENIZATION_NODE: (NORMALIZATION_NODE,),
+    COMPILATION_NODE: (TOKENIZATION_NODE,),
+    EMBEDDING_NODE: (NORMALIZATION_NODE,),
+    VIEW_CONTRACT_NODE: (COMPILATION_NODE,),
+    OBLIGATION_NODE: (COMPILATION_NODE, VIEW_CONTRACT_NODE),
+    BASELINE_METRIC_NODE: (COMPILATION_NODE, EMBEDDING_NODE, VIEW_CONTRACT_NODE, OBLIGATION_NODE),
+})
+LEGAL_IR_ARTIFACT_NODE_ORDER: Final[tuple[str, ...]] = tuple(_ARTIFACT_NODE_DEPENDENCIES)
 LEGAL_IR_ARTIFACT_NODE_KINDS: Final = frozenset(LEGAL_IR_ARTIFACT_NODE_ORDER)
 
 LEGAL_IR_ARTIFACT_CONSUMER_ROLES: Final[tuple[str, ...]] = (
@@ -418,6 +419,8 @@ class LegalIRArtifactGraphBundle:
             raise LegalIRArtifactGraphProvenanceError(
                 "artifact graph is incomplete: " + ", ".join(missing)
             )
+        if len(raw_nodes) != len(LEGAL_IR_ARTIFACT_NODE_ORDER):
+            raise LegalIRArtifactGraphProvenanceError("artifact graph contains unexpected nodes")
         nodes: dict[str, LegalIRArtifactNode] = {}
         for kind in LEGAL_IR_ARTIFACT_NODE_ORDER:
             node = raw_nodes[kind]
@@ -434,11 +437,10 @@ class LegalIRArtifactGraphBundle:
                 raise LegalIRArtifactGraphProvenanceError(
                     f"{kind} node belongs to another complete digest"
                 )
-            for dependency in node.dependencies:
-                if dependency not in nodes:
-                    raise LegalIRArtifactGraphProvenanceError(
-                        f"{kind} node dependency {dependency!r} is missing or unordered"
-                    )
+            if node.dependencies != _ARTIFACT_NODE_DEPENDENCIES[kind]:
+                raise LegalIRArtifactGraphProvenanceError(
+                    f"{kind} node dependencies differ from the evaluation graph topology"
+                )
             nodes[kind] = node
         try:
             datetime.fromisoformat(str(self.created_at).replace("Z", "+00:00"))
@@ -525,6 +527,9 @@ class LegalIRArtifactGraphBundle:
         raw_key = payload.get("key")
         if not isinstance(raw_key, Mapping):
             raise LegalIRArtifactGraphProvenanceError("artifact graph key is missing")
+        node_order = payload.get("node_order")
+        if not isinstance(node_order, (list, tuple)) or tuple(node_order) != LEGAL_IR_ARTIFACT_NODE_ORDER:
+            raise LegalIRArtifactGraphProvenanceError("artifact graph node order differs")
         bundle = cls(
             key=LegalIREvaluationCacheKey.from_dict(raw_key),
             nodes=payload.get("nodes", {}) if isinstance(payload.get("nodes"), Mapping) else {},
@@ -894,6 +899,7 @@ def build_legal_ir_artifact_graph_bundle(
         kind=NORMALIZATION_NODE,
         key_digest=key_digest,
         payload_fn=normalization_payload,
+        dependencies=_ARTIFACT_NODE_DEPENDENCIES[NORMALIZATION_NODE],
         producer_id=f"{producer_namespace}:normalize",
     )
 
@@ -912,7 +918,7 @@ def build_legal_ir_artifact_graph_bundle(
         kind=TOKENIZATION_NODE,
         key_digest=key_digest,
         payload_fn=tokenization_payload,
-        dependencies=(NORMALIZATION_NODE,),
+        dependencies=_ARTIFACT_NODE_DEPENDENCIES[TOKENIZATION_NODE],
         producer_id=f"{producer_namespace}:tokenize",
     )
 
@@ -932,7 +938,7 @@ def build_legal_ir_artifact_graph_bundle(
         kind=COMPILATION_NODE,
         key_digest=key_digest,
         payload_fn=compilation_payload,
-        dependencies=(TOKENIZATION_NODE,),
+        dependencies=_ARTIFACT_NODE_DEPENDENCIES[COMPILATION_NODE],
         producer_id=f"{producer_namespace}:compile",
         known_seconds=plan.known_compilation_seconds,
     )
@@ -953,7 +959,7 @@ def build_legal_ir_artifact_graph_bundle(
         kind=EMBEDDING_NODE,
         key_digest=key_digest,
         payload_fn=embedding_payload,
-        dependencies=(NORMALIZATION_NODE,),
+        dependencies=_ARTIFACT_NODE_DEPENDENCIES[EMBEDDING_NODE],
         producer_id=f"{producer_namespace}:embed",
     )
 
@@ -966,7 +972,7 @@ def build_legal_ir_artifact_graph_bundle(
         kind=VIEW_CONTRACT_NODE,
         key_digest=key_digest,
         payload_fn=view_contract_payload,
-        dependencies=(COMPILATION_NODE,),
+        dependencies=_ARTIFACT_NODE_DEPENDENCIES[VIEW_CONTRACT_NODE],
         producer_id=f"{producer_namespace}:view_contract",
     )
 
@@ -977,7 +983,7 @@ def build_legal_ir_artifact_graph_bundle(
         kind=OBLIGATION_NODE,
         key_digest=key_digest,
         payload_fn=obligation_payload,
-        dependencies=(COMPILATION_NODE, VIEW_CONTRACT_NODE),
+        dependencies=_ARTIFACT_NODE_DEPENDENCIES[OBLIGATION_NODE],
         producer_id=f"{producer_namespace}:obligation",
     )
 
@@ -998,7 +1004,7 @@ def build_legal_ir_artifact_graph_bundle(
         kind=BASELINE_METRIC_NODE,
         key_digest=key_digest,
         payload_fn=baseline_payload,
-        dependencies=(COMPILATION_NODE, EMBEDDING_NODE, VIEW_CONTRACT_NODE, OBLIGATION_NODE),
+        dependencies=_ARTIFACT_NODE_DEPENDENCIES[BASELINE_METRIC_NODE],
         producer_id=f"{producer_namespace}:baseline_metric",
     )
 

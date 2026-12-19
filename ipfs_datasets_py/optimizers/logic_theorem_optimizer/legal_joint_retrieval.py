@@ -712,6 +712,8 @@ def _train_reviewed_retriever(preparation, registry, policy, reviews, *,
     handoff = compile_masks(preparation, registry, policy, reviews, **replay)
     source_rows, formal_rows, positive_rows, negative_rows = _reviewed_arrays(handoff, _admission_version=_admission_version)
     if steps:
+        _require(any(map(any, negative_rows)),
+                 "reviewed contrastive training requires at least one reviewed incompatible pair")
         _require_distinguishable_reviewed_inputs(source_rows, formal_rows, positive_rows, negative_rows)
     pins = _reviewed_implementation(_admission_version)
     import torch
