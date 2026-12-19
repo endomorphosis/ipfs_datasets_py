@@ -11807,7 +11807,7 @@
       "successor_evidence_id": "parent-shared-native-20261020-01"
     }
   ],
-  "last_updated_at_utc": "2026-12-19T04:17:55+00:00",
+  "last_updated_at_utc": "2026-12-19T05:28:04+00:00",
   "limits": [
     "Selected current owners and selected evidence references; a curated navigation catalog, not an exhaustive audit or a second task board.",
     "Recorded hashes are historical observations. Check validates explicit paths/APIs, not numerical qualification.",
@@ -42042,6 +42042,17 @@
       "required_for_catalog_check": false,
       "root": "artifact_workspace",
       "scope": "Verified 19 printed readout snapshots and a 1559-passage TRAIN retry. Preserved 794 earlier bindings and recovered 637. In the previous Lean cache 765 UTF-8 checks include 128 rule contributions. The 360 overlapping conditional projections gave 1080 named empty axiom reports. Exact ordered retrieval used section order. Unresolved legal interpretation and scope. No held-out or model promotion claim.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "evidence_ordinal": 730,
+      "id": "ipfs-uscode-embedded-cue-replay-20261219-v1",
+      "observed_bytes": 21472,
+      "observed_sha256": "1c0fd529999381020bbfe3d027ff498f5dc6c8c70e642301f09e0224eaed5e8e",
+      "path": "/home/barberb/lift_coding/workspace/uscode-native-release-ziDJfHBK/ipfs_uscode/ipfs-uscode-embedded-cue-comparison-20261219-v1.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "Replayed 1955 TRAIN occurrences. Verified 1946 exact literal copies. Strict boundaries rejected 106 last-cue errors, including 102 exact strings. The 224 unmarked hypotheses yielded 672 structural checks, 448 rejected substitutions and 224 graph-assisted position matches. The 1722 marked copies remain outside family comparison. No legal acceptance, held-out result or model promotion.",
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
     }
   ]

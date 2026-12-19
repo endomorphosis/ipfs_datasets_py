@@ -640,3 +640,124 @@ def test_printed_cascade_matches_three_independent_decodes(printed_model, digit_
     assert run["prior"] == first and run["retried"] == [0] and run["intervention"]["lookup_calls"] == 2
     assert len(first["results"][0]["attempts"]) == 2 and not first["results"][0]["requests"]
     assert run["results"][0]["attempts"][0]["rows"] == _printed_call(cp, rec, [text])["rows"]
+
+
+@pytest.fixture(scope="module")
+def embedded_model(printed_model):
+    import math
+    cp, _ = printed_model
+    dec = grounded.GroundedSpanDecoder(cp)
+    net = dec.model
+    with torch.no_grad():
+        byte_ids = torch.tensor([[b+1 for b in word] for word in (b"may", b"can")])
+        embedded = net.byte_embedding(byte_ids)
+        kind = torch.full((2, 1), math.log1p(3)/math.log1p(span.MAX_TOKEN_BYTES))
+        projected = net.token_projection(torch.cat([embedded.mean(1), embedded[:, 0], embedded[:, 2], kind], dim=1))
+        direction = (projected[1]-projected[0]).double().tolist()
+    n = len(direction)*4 + 2
+    cfg = dict(steps=64, lr=.028, betas=[.9, .999], checkpoints=[0, 16, 32, 64],
+               eps=1e-8, l2=.00002, radius=18, resume=16)
+    h = dict(schema="opaque-may-activation-and-proof-preference/v1", arm="expectation",
+             checkpoint=dec.checkpoint_sha256, selection="1"*64, ledger="2"*64, actions="3"*64,
+             owner="4"*64, proof_result="5"*64, source="a"*40, plan="6"*64, seed=735211,
+             optimizer=cfg, parameters=n, direction=direction, dtype="float64", logit_dtype="float32",
+             legal_authority=False, frozen_parameters=sum(p.numel() for p in net.parameters()), torch=str(torch.__version__))
+    state = dict(header=h, delta=[1.]+[0.]*(n-2)+[.5], step=64,
+                 optimizer=dict(step=64., exp_avg=[0.]*n, exp_avg_sq=[0.]*n))
+    return cp, dict(state=state, previous="f"*64, sha256=_program_hash(state))
+
+
+def _embedded_call(cp, record, texts, **kwargs):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_printed_readout as pr
+    raw = record if type(record) is bytes else _program_bytes(record)
+    args = dict(checkpoint=cp, checkpoint_sha256=grounded.checkpoint_digest(cp),
+                program_bytes=raw, program_sha256=hashlib.sha256(raw).hexdigest())
+    return pr.decode_embedded_program(texts, **dict(args, **kwargs))
+
+
+def test_embedded_gate_applies_at_distinct_may_positions_without_editing_text(embedded_model):
+    cp, record = embedded_model
+    text = "The café may keep such notes as may be necessary."
+    texts = [text, "The clerk shall keep notes.", "The clerk, as the case may be, may file notes."]
+    before = deepcopy((cp, record, texts))
+    saved = torch.get_rng_state().clone()
+    parent = grounded.GroundedSpanDecoder(cp).decode_formal_logic(texts)
+    active = _embedded_call(cp, record, texts)
+    rule = _embedded_call(cp, record, texts, method="local_rule")
+    assert active["rows"][1] == rule["rows"][1] == parent["rows"][1]
+    assert [len(v) for v in active["interventions"]] == [2, 0, 2]
+    for text, marks, emitted in zip(texts, active["interventions"], active["rows"], strict=True):
+        assert emitted["source_sha256"] == hashlib.sha256(text.encode()).hexdigest()
+        assert all(text[a:b] == "may" and selected is True for a, b, selected in marks)
+    assert [v[-1] for v in rule["interventions"][0]] == [False, True]
+    assert [v[-1] for v in rule["interventions"][2]] == [True, False]
+    assert active["proof_term"] == "rfl" and rule["proof_term"] is None
+    assert active["lookup_calls"] == 6 and active["program_sha256"] == _program_hash(record)
+    assert not any(active[f] for f in ("admitted", "formalized", "training_history_verified", "training_executed",
+                                      "legal_authority", "proof_authority", "checkpoint_promoted"))
+    inactive = deepcopy(record)
+    inactive["state"]["delta"] = [0.]*len(record["state"]["delta"])
+    inactive["sha256"] = _program_hash(inactive["state"])
+    identity = _embedded_call(cp, inactive, texts)
+    assert identity["rows"] == parent["rows"] and identity["proof_term"] == "Eq.refl _"
+    assert (cp, record, texts) == before and torch.equal(saved, torch.get_rng_state())
+
+
+@pytest.mark.parametrize("key", ["authority", "arm", "seed", "parameters", "scale", "proof", "moment", "step",
+                                 "delta", "state", "parent", "version", "method", "multiple", "duplicate", "direction"])
+def test_embedded_gate_declines_modified_bindings(embedded_model, key):
+    cp, example = embedded_model
+    rec = deepcopy(example)
+    state = rec["state"]
+    h = state["header"]
+    cfg = {}
+    texts = ["The agency may deliver such copies as may be necessary."]
+    if key == "authority":
+        h["legal_authority"] = 0
+    elif key == "arm":
+        h["arm"] = "invert"
+    elif key == "seed":
+        h["seed"] = True
+    elif key == "parameters":
+        h["parameters"] = float(h["parameters"])
+    elif key == "scale":
+        h["optimizer"]["radius"] = 180
+    elif key == "proof":
+        h["proof_result"] = ""
+    elif key == "moment":
+        state["optimizer"]["exp_avg_sq"][0] = -1.
+    elif key == "step":
+        state["step"] = 16.0
+    elif key == "delta":
+        state["delta"][-1] = 100.
+    elif key == "parent":
+        h["checkpoint"] = "0"*64
+    elif key == "version":
+        h["schema"] = "unknown"
+    elif key == "method":
+        cfg["method"] = "learned_or_repair"
+    elif key == "multiple":
+        texts = ["May may may."]
+    elif key == "direction":
+        h["direction"][0] += .01
+    rec["sha256"] = "0"*64 if key == "state" else _program_hash(state)
+    if key == "duplicate":
+        rec = b'{"previous":null,' + _program_bytes(rec)[1:]
+    with pytest.raises(ValueError):
+        _embedded_call(cp, rec, texts, **cfg)
+
+
+def test_embedded_gate_removes_both_hooks_on_exception(monkeypatch, embedded_model):
+    cp, rec = embedded_model
+    models = []
+
+    def fail(dec, texts):
+        models.append(dec.model)
+        assert dec.model._forward_pre_hooks and dec.model.token_projection._forward_hooks
+        raise RuntimeError("decode stopped")
+
+    monkeypatch.setattr(grounded.GroundedSpanDecoder, "decode_formal_logic", fail)
+    with pytest.raises(RuntimeError, match="decode stopped"):
+        _embedded_call(cp, rec, ["The office may store items, as the case may be."])
+    model, = models
+    assert not model._forward_pre_hooks and not model.token_projection._forward_hooks

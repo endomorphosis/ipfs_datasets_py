@@ -1,5 +1,66 @@
 # Exact supplied-text coordinates for U.S. Code spans
 
+## Reviewing an embedded may
+
+Consider the fictional sentence “The clerk shall issue such rules as may be necessary.” One reading puts “shall” on the main action and keeps “as may be necessary” inside the object. Moving the boundary to “may” can reproduce the sentence word for word while changing who acts or what the rule requires. Treat the layout as a hypothesis until it has been checked against its surrounding law.
+
+### Reproduce the optional retry locally
+
+Use the [parent checkpoint](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/e592c53f68747492d97cb1821e1c4de691b801d6/experiments/20261218-ipfs-uscode-layouts-v1/checkpoints/legal_span_grounding/28f5655153096e7fec15f31df76c8388807b099665e1d72db679b53df60877aa.json.gz) decompressed as `parent.json`. Keep the [intervention file](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/914210e8955852b61cc4d1adfdc0640066f6e54c/experiments/20261219-ipfs-uscode-opaque-credit-v1/states/expectation-735211-064.json.gz) compressed. The two hashes below refer to uncompressed bytes. Use a local CPU environment with the project and PyTorch available.
+
+```python
+import gzip
+import hashlib
+from pathlib import Path
+
+from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_span_grounding import load_checkpoint
+from scripts.ops.legal_ir.check_legal_uscode_family_bridge import decode_indexed_with_embedded_fallback
+
+parent = "28f5655153096e7fec15f31df76c8388807b099665e1d72db679b53df60877aa"
+policy = "e3b4f898960841752a07c4097ffbe89d6f7db2c1ae52a69019bd0eab358737f7"
+text = "The clerk shall issue such rules as may be necessary."
+source = dict(id="example-clerk", source_text=text,
+              source_sha256=hashlib.sha256(text.encode("utf-8")).hexdigest())
+batch = decode_indexed_with_embedded_fallback(
+    [source],
+    checkpoint=load_checkpoint("parent.json", expected_sha256=parent),
+    checkpoint_sha256=parent,
+    program_bytes=gzip.decompress(Path("expectation-735211-064.json.gz").read_bytes()),
+    program_sha256=policy,
+    allow_rule=True,
+)
+row, = batch["results"]
+print(row["selected"], row["layout"]["flags"], len(row["requests"]))
+for attempt in row["attempts"]:
+    print(attempt["method"], attempt["reason"])
+```
+
+The opt-in reader accepts 1 to 64 distinct source IDs. Each text needs one exact lower-case phrase, either “as the case may be” or “as may be necessary”, and a separate supported cue. `embedded_cue_positions` returns half-open character offsets. The decoder keeps the first complete proposal from the frozen parent, learned intervention and optional local rule. A refusal retains its reason. An unresolved row has no requests. The program changes selected “may” projections only during the two forwards for that example. It preserves the input bytes and checkpoint. The proposed proof term still needs a separate Lean run.
+
+A complete result contains three requests in deontic FOL, TDFOL and DCEC order. Before checking them, inspect the four fields and the warning flags. A flag for subject punctuation, negation, a possible guard or a clock withholds the reading from this study’s family comparison. The absence of a flag leaves the interpretation open. FOL and temporal FOL action bodies alone cannot establish the force of a norm.
+
+Use the existing `prepare_shared_ground_comparison` and `validate_shared_ground_comparison` with the full requests. They emit and validate source. Run Lean separately and check the dependencies of every named theorem. For the inverse, `recover_shared_ground_terms` takes a six-symbol frame and its lexical table. `embedded_wording_options` enumerates spellings from the terms. `recover_embedded_wording` searches the local `ipfs_uscode` training index using the frozen release, partitions and optional section identifiers. Seal the answer before passing original selectors to `compare_section_wording_origins`. A repeated passage at a different position is a different occurrence.
+
+### What the experiment measured
+
+The decoder’s 9,018 parent parameters stayed fixed. A 98-parameter program read four neighboring token projections, chose where to intervene and ranked two proof terms. Training used [fictional, compiler-checked controls](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/7273f7dd150f19f56769400475fa384af41c284a/experiments/20261219-ipfs-uscode-opaque-credit-v1). With a proof-length cost, the selected arm chose `rfl` (three bytes). The matched run without that cost chose `Eq.refl _` (nine bytes). Both succeeded on all 504 training fixtures. This does not measure proof generality.
+
+On 296 reserved occurrences within TRAIN, the frozen decoder matched 72 reference layouts. The selected intervention alone matched 286, a fixed rule 289 and a shuffled control 290. The ordered retry kept 293. These results support testing the mechanism further. They do not isolate a reinforcement-learning benefit. The official evaluation partitions stayed outside this experiment.
+
+| Local TRAIN measure | Count |
+| --- | ---: |
+| Occurrences with an archived decision, including abstentions | 1,955 |
+| Complete layouts, counting each source location once | 1,946 |
+| Distinct strings across the complete layouts | 1,907 |
+| Complete layouts withheld for warning flags | 1,722 |
+| Unmarked readings compared across three logic families | 224 |
+| Readings with a unique original position from wording alone | 220 |
+| Readings with the original position after supplying the graph section | 224 |
+
+Lean checked reconstruction from four UTF-8 pieces, their widths and a proposed modality. A loose control accepted 102 incorrect partitions that reproduced every character. Binding the widths and modality to the independent printed profile rejected all 106 errors of the last-cue control. The family comparisons produced 672 named equalities with empty axiom reports, and the compiler rejected 448 substitutions of the proposed force or object address. These are structural results. They do not decide legal scope or temporal effect.
+
+The [portable proof archive](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/0b31a7516ab688d5f8b8d6a257447b8ed225b69e/experiments/20261219-ipfs-uscode-embedded-proofs-v1) includes the generated Lean source, compiled modules, rejected controls, graph lookup, source identities and a verifier. From a trusted copy run `python3 -BIS verify.py.txt 1aa74cbac927e19a1e5fd6dc60da0be0dd659ea71ce9c85467310c5be93a6a8b`. The verifier SHA-256 is `3dcc0a998b5ce2ae7c06d9454c4d9f5fd04d27c600e3648f3b598bf77123ba7f`. It checks the saved results offline without loading PyTorch or running Lean.
+
 ## Recovering printed word boundaries
 
 A space can disappear during tokenization. For example, `file(a) records` and `file (a) records` can give the byte-level GRU the same sequence of tokens. The study found 144 such training pairs with identical original logits and different reference cuts. A small readout can use the character offsets the tokenizer already supplies.
