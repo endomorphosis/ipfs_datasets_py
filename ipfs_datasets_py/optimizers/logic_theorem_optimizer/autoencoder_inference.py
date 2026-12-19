@@ -644,6 +644,18 @@ class _ReviewedReadOnlyArtifacts:
             self._reserve_read(reference.bytes)
         return worker._reviewed_decoder_artifact(reference, limit=max_bytes)
 
+def _copy_source_bound_replay_value(value):
+    """Detach containers from an authenticated JSON tree with exact byte leaves."""
+    kind = type(value)
+    if kind is dict:
+        return {key: _copy_source_bound_replay_value(item) for key, item in value.items()}
+    if kind is list:
+        return [_copy_source_bound_replay_value(item) for item in value]
+    if kind in (str, bytes, bool, int, float) or value is None:
+        return value
+    raise ValueError("ordinary source-bound replay value required")
+
+
 @dataclass(frozen=True, slots=True)
 class _SourceBoundReplayRole:
     """Authenticate one child transport and retain only its own verified decode."""
@@ -666,7 +678,6 @@ class _SourceBoundReplayRole:
             raise ValueError("closed source-bound child replay role required")
 
     def __call__(self):
-        from copy import deepcopy
         from . import autoencoder_training_worker as worker
         from ...logic.autoformal import training_cycle_inputs as inputs
 
@@ -678,7 +689,7 @@ class _SourceBoundReplayRole:
             # A verified decode does not vouch for present file contents.
             for item in (reference, *leaves):
                 worker._reviewed_decoder_artifact(item, limit=limit, load=False)
-            return deepcopy(restored)
+            return _copy_source_bound_replay_value(restored)
 
         transport = worker._parse_json(worker._reviewed_decoder_artifact(reference, limit=limit))
         registry = _ReviewedReadOnlyArtifacts()
@@ -699,7 +710,7 @@ class _SourceBoundReplayRole:
                   for leaf in transport["byte_leaves"] if leaf["kind"] == "artifact_bytes"]
         if self._reserve(reference.bytes + sum(leaf.bytes for leaf in leaves)):
             object.__setattr__(self, "_SourceBoundReplayRole__retained", (restored, tuple(dict.fromkeys(leaves))))
-            return deepcopy(restored)
+            return _copy_source_bound_replay_value(restored)
         return restored
 
     def matches_verified(self, role, offered, expected):
