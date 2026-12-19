@@ -12989,6 +12989,8 @@ The saved evaluator now accepts the live source-only Qwen field-layout policy. T
 
 Proof-feedback qualification now checks the observed compiler IR loss within each held-out family and repeat. One measured regression blocks a write under the existing tolerance even when the mean improves. Saved-report replay applies the same check. The exact local owning file passed all 75 tests, including within-tolerance and unobserved controls.
 
+Checkpoint-backed V4 retrieval evaluation now recomputes the exact float32 weights and mixed context for lexical, raw GTE and learned rankings. Previously, changed weights could keep the scores and ordering intact while changing decoder context. The 27 exact-source tests include four weight and context substitutions and the retained legacy descriptor-only comparison.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer

@@ -2037,6 +2037,71 @@ def reviewed_v4_joint_comparison():
             retrieve(("joint",), 4), retrieve(("joint",), 5))
 
 
+@pytest.fixture(scope="module")
+def reviewed_v4_checkpoint_mixtures():
+    evidence, checkpoint = {}, {}
+    query = {"id": "query:heldout", "source_text": "A fictional officer files a report.",
+             "split_sample_id": "sample:heldout-query"}
+    retrieve, references, candidates, index, _ = _reviewed_v4_fixed_comparison(
+        share_first_statute_family=True, evidence_out=evidence, retain_formal_lane=True,
+        joint_checkpoint_out=checkpoint, query=query)
+    rankings = retrieve(("joint", "lexical", "raw"), 4)
+    return rankings, references, candidates, index, evidence, checkpoint
+
+
+@pytest.mark.parametrize("mode, change", [
+    ("raw", None), ("lexical", "weights"), ("raw", "weights"),
+    ("lexical", "context"), ("raw", "context"),
+])
+def test_reviewed_v4_baseline_mixtures_match_pinned_checkpoint(reviewed_v4_checkpoint_mixtures, mode, change):
+    import math
+
+    rankings, references, candidates, index, evidence, checkpoint = copy.deepcopy(
+        reviewed_v4_checkpoint_mixtures)
+    digest = retrieval.checkpoint_digest
+    row, = rankings[mode]["rows"]
+    if change == "weights":
+        # Flatten the genuine softmax toward uniform weights. This preserves
+        # ties, descending order, and the exact original ranks and scores.
+        count = len(row["retrieved_ids"])
+        weights = torch.tensor([(weight + 1 / count) / 2 for weight in row["weights"]],
+                               dtype=torch.float32, device="cpu")
+        assert weights.tolist() != row["weights"]
+        vectors = dict(zip((endpoint["id"] for endpoint in index["formal_endpoints"]),
+                           index["formal_vectors"], strict=True))
+        selected = torch.tensor([vectors[key] for key in row["retrieved_ids"]],
+                                dtype=torch.float32, device="cpu")
+        context = (selected * weights[:, None]).sum(dim=0).tolist()
+        assert context != row["context"]
+        row.update(weights=weights.tolist(), context=context, context_sha256=digest(context))
+    elif change == "context":
+        coordinate = next(i for i, value in enumerate(row["context"]) if value)
+        row["context"][coordinate] = math.nextafter(row["context"][coordinate], math.inf)
+        row["context_sha256"] = digest(row["context"])
+
+    def compare(**options):
+        return _score_v4_fixed_comparison(
+            rankings, references, candidates, ranking_depth=4,
+            current_index_handoff=index, expected_current_index_handoff_sha256=digest(index),
+            eligibility_evidence=evidence, expected_eligibility_evidence_sha256=digest(evidence),
+            replay_raw_cosine=True, **options)
+
+    # The same report still supports rank-level diagnostics without the
+    # independent checkpoint required to recompute numerical context.
+    report = compare()
+    assert report["lexical_ranking_replayed"] is True
+    assert report["raw_cosine_replay"]["raw_order_replayed"] is True
+    assert "joint_projection_replay" not in report
+    options = dict(joint_checkpoint=checkpoint, expected_joint_checkpoint_sha256=digest(checkpoint))
+    if change:
+        with pytest.raises(ValueError, match=f"{mode}.*weights or exact context"):
+            compare(**options)
+        return
+    report = compare(**options)
+    assert report["joint_projection_replay"]["queries_recomputed"] == 1
+    assert report["lexical_ranking_replayed"] and report["raw_cosine_replay"]["raw_order_replayed"]
+
+
 @pytest.mark.parametrize("change", [
     "all", "depth-four", "abstained", "unselected", "missing-pin", "missing-content",
     "missing-evidence", "no-joint", "foreign-checkpoint", "foreign-history", "false-change",

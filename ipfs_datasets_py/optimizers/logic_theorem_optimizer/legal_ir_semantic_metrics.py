@@ -3013,10 +3013,8 @@ def _retained_joint_retriever(checkpoint, expected_pin, ranked, index):
     return retrieval.ReviewedLegalJointRetriever(checkpoint, expected_checkpoint_sha256=expected_pin)
 
 
-def _check_joint_ranking(row, query_vector, vectors, eligible, model, temperature):
-    """Verify the full top-k and exact selected context, including CPU rounding."""
-    import torch
-
+def _check_joint_ranking(row, query_vector, vectors, eligible, model):
+    """Verify the full top-k and scores from the restored joint projection."""
     scores = _replay_cosines(query_vector, vectors, eligible, projection=model._model)
     ids = row["retrieved_ids"]
     if ids != sorted(scores, key=lambda key: (-scores[key], key))[:len(ids)]:
@@ -3024,21 +3022,29 @@ def _check_joint_ranking(row, query_vector, vectors, eligible, model, temperatur
     selected = [scores[key] for key in ids]
     if _complete_norm_payload_wire(selected) != _complete_norm_payload_wire(row["scores"]):
         raise ValueError("joint projection scores differ from the selected checkpoint")
+
+
+def _check_checkpoint_context(row, mode, vectors, temperature):
+    """Replay the producer's checkpoint-temperature mixture in CPU float32."""
+    import torch
+
+    scores = row["scores"]
     with torch.no_grad(), torch.autocast(device_type="cpu", enabled=False):
         # Reproduce both V4 temperature branches. A subnormal denominator may
         # round to zero in float32, so center before converting in that case.
         logits = None
         if temperature >= torch.finfo(torch.float32).tiny:
-            logits = torch.tensor(selected, dtype=torch.float32, device="cpu") / temperature
+            logits = torch.tensor(scores, dtype=torch.float32, device="cpu") / temperature
         if logits is None or not bool(torch.isfinite(logits).all()):
-            logits = torch.tensor([(v - selected[0]) / temperature for v in selected],
+            best_score = max(scores)
+            logits = torch.tensor([(score - best_score) / temperature for score in scores],
                                   dtype=torch.float32, device="cpu")
         weights = torch.softmax(logits, dim=0)
-        formal = torch.tensor([vectors[key] for key in ids], dtype=torch.float32, device="cpu")
+        formal = torch.tensor([vectors[key] for key in row["retrieved_ids"]], dtype=torch.float32, device="cpu")
         context = (formal * weights[:, None]).sum(dim=0)
     if (_complete_norm_payload_wire([weights.tolist(), context.tolist()])
             != _complete_norm_payload_wire([row["weights"], row["context"]])):
-        raise ValueError("joint projection weights or exact context differ from checkpoint replay")
+        raise ValueError(f"{mode} retrieval weights or exact context differ from checkpoint replay")
 
 
 def _check_random_order(row, seed, index_pin, endpoints, eligible):
@@ -3400,6 +3406,8 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
     scores for raw and random selections and the full raw top-k order.
     Those baseline checks never load learned weights. Separately supplying
     joint_checkpoint and its independent digest selects CPU model replay.
+    It also checks the exact checkpoint-temperature weights and context for
+    every retrieved joint, raw and lexical row against its selected scores.
     The caller owns model and resource admission. Only the eligible TRAIN
     matrix and the retained source vector reach the restored projection.
     This checks historical numerical consistency, without reauthorizing
@@ -3679,9 +3687,11 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
                 need(_complete_norm_payload_wire(row["scores"]) ==
                      _complete_norm_payload_wire([scores[key] for key in chosen]),
                      "raw cosine scores differ from retained source and formal vectors")
-            if replay_joint and method == "joint" and status == "retrieved":
-                _check_joint_ranking(row, query_vector, vectors, eligible, retriever, joint["config"]["temperature"])
-                joint_pairs += len(eligible)
+            if replay_joint and method in ("joint", "raw", "lexical") and status == "retrieved":
+                if method == "joint":
+                    _check_joint_ranking(row, query_vector, vectors, eligible, retriever)
+                    joint_pairs += len(eligible)
+                _check_checkpoint_context(row, method, vectors, joint["config"]["temperature"])
             if replay_random and method == "random" and status == "retrieved":
                 _check_random_order(row, random_seed, expected_current_index_handoff_sha256,
                                     indexed_endpoints, eligible)
