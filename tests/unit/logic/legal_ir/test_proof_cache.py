@@ -4646,10 +4646,11 @@ def test_put_rechecks_pending_receipts_before_selecting_a_proof(tmp_path, monkey
     shadow = []
 
     def after_record_write(selected):
-        saved(selected)
+        created = saved(selected)
         persisted.append(selected.content_cid)
         if change:
             selected.theorem_receipts[0]["assumption_ids"].append("assumption:changed-before-selection")
+        return created
 
     monkeypatch.setattr(cache, "_persist_record", after_record_write)
     monkeypatch.setattr(cache, "_shadow_write", shadow.append)
@@ -5136,8 +5137,9 @@ def test_proof_index_write_requires_available_repository_through_commit(
 
     def observe_storage(record):
         nonlocal stored
-        persist_record(record)
+        created = persist_record(record)
         stored = True
+        return created
 
     def repository(*, create=False):
         assert create is False
@@ -5553,3 +5555,357 @@ def test_memory_index_export_needs_no_local_proof_directory(tmp_path: Path) -> N
     cache.export_index_json_compat(path)
     assert _load_json(path)["record_cids"] == [record.content_cid]
     assert not (path.parent / "records").exists()
+
+
+@pytest.mark.parametrize("reopen", [False, True])
+@pytest.mark.parametrize("revision", ["selected", "superseded"])
+@pytest.mark.parametrize("change", ["identical", "missing", "truncated", "other-cid", "after-sync"])
+def test_put_rechecks_the_previous_proofs_listed_in_the_new_index(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reopen: bool, revision: str, change: str,
+) -> None:
+    import os
+
+    cache = LegalProofCache(root=tmp_path)
+    prior, artifact, receipt, _, context = _bound_record()
+    cache.put(prior)
+    current = cache.put(artifact, profile=prior.profile, jurisdiction=prior.jurisdiction)
+    if reopen:
+        cache = LegalProofCache(root=tmp_path)
+    next_record = LegalProofRecord.build(artifact, profile=prior.profile, jurisdiction="fictional-next")
+    index = tmp_path / "index.json"
+    initial = index.read_bytes()
+    records = tmp_path / "records"
+    pending = records / f"{next_record.content_cid}.json"
+    chosen, other = (current, prior) if revision == "selected" else (prior, current)
+    path = records / f"{chosen.content_cid}.json"
+    saved = path.read_bytes()
+    wrong = (records / f"{other.content_cid}.json").read_bytes()
+    mirrored = []
+
+    with monkeypatch.context() as patch:
+        patch.setattr(cache, "_shadow_write", mirrored.append)
+        if change == "missing":
+            path.unlink()
+        elif change == "truncated":
+            path.write_bytes(saved[:32])
+        elif change == "other-cid":
+            path.write_bytes(wrong)
+        elif change == "after-sync":
+            sync = os.fsync
+
+            def restore_during_commit(fd):
+                sync(fd)
+                if any(tmp_path.glob(".index.json.*.tmp")):
+                    path.write_bytes(wrong)
+
+            patch.setattr(os, "fsync", restore_during_commit)
+        else:
+            path.write_bytes(saved)
+        if change != "identical":
+            with pytest.raises(LegalProofIntegrityError, match="proof record"):
+                cache.put(next_record)
+            assert index.read_bytes() == initial
+            assert not pending.exists() and not mirrored
+            assert not list(tmp_path.glob("*.tmp"))
+            if change == "after-sync":
+                assert path.read_bytes() == wrong
+            path.write_bytes(saved)
+
+    if change != "identical":
+        for view in (cache, LegalProofCache(root=tmp_path)):
+            assert view.get_by_profile(prior.profile) == current
+            assert view.get_by_source_digest(current.source_digest) == current
+            assert not view.contains(next_record.content_cid)
+    assert cache.put(next_record) == next_record
+    cold = LegalProofCache(root=tmp_path)
+    assert cold.get_by_profile(prior.profile) == next_record
+    assert cold.get(prior.content_cid).theorem_receipt_results(expected_context=context) == (receipt,)
+
+
+@pytest.mark.parametrize("restored", ["none", "replace", "rewrite"])
+def test_failed_put_removes_only_the_record_it_published(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, restored: str,
+) -> None:
+    import os
+
+    cache = LegalProofCache(root=tmp_path)
+    prior, artifact, receipt, _, context = _bound_record()
+    current = cache.put(artifact, profile=prior.profile, jurisdiction=prior.jurisdiction)
+    path = tmp_path / "records" / f"{prior.content_cid}.json"
+    index = tmp_path / "index.json"
+    saved = index.read_bytes()
+    restored_bytes = json.dumps(prior.to_dict(), indent=2).encode()
+    replace = os.replace
+    attempts = []
+
+    def fail_index(source, target):
+        if target == index:
+            if not attempts:
+                if restored == "replace":
+                    peer = tmp_path / "restored-proof"
+                    peer.write_bytes(restored_bytes)
+                    replace(peer, path)
+                elif restored == "rewrite":
+                    path.write_bytes(restored_bytes)
+            attempts.append(target)
+            raise OSError("index unavailable")
+        return replace(source, target)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "replace", fail_index)
+        with pytest.raises((OSError, LegalProofIntegrityError), match="index unavailable|proof record"):
+            cache.put(prior)
+    assert attempts and index.read_bytes() == saved
+    assert cache.get_by_profile(current.profile) == current
+    cold = LegalProofCache(root=tmp_path)
+    assert cold.get_by_source_digest(current.source_digest) == current
+    if restored == "none":
+        assert not path.exists()
+    else:
+        assert path.read_bytes() == restored_bytes
+        assert cold.get(prior.content_cid).theorem_receipt_results(expected_context=context) == (receipt,)
+        assert prior.content_cid not in _load_json(index)["record_cids"]
+
+
+@pytest.mark.parametrize(
+    "writer,stage",
+    [
+        (writer, stage)
+        for writer in ("put", "export", "bootstrap")
+        for stage in ("sync", "export-open" if writer == "export" else "retry", "stable")
+    ],
+)
+def test_index_write_preserves_a_selection_restored_before_replace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, writer: str, stage: str,
+) -> None:
+    import os
+
+    cache = LegalProofCache(root=tmp_path)
+    bound, artifact, receipt, _, context = _bound_record()
+    cache.put(bound)
+    current = cache.put(artifact, profile=bound.profile, jurisdiction=bound.jurisdiction)
+    index = tmp_path / "index.json"
+    restored = index.read_bytes()
+    cache.put(bound)
+    if writer == "bootstrap":
+        index.unlink()
+    pending = LegalProofRecord.build(artifact, profile=bound.profile, jurisdiction="fictional-new")
+    sync, replace, snapshot = os.fsync, os.replace, cache._index_snapshot
+    attempted = []
+
+    def restore():
+        if not attempted:
+            attempted.append(stage)
+            index.write_bytes(restored)
+
+    def after_sync(fd):
+        sync(fd)
+        if stage == "sync" and any(tmp_path.glob(".index.json.*.tmp")):
+            restore()
+
+    def before_retry(source, target):
+        if stage == "retry" and not attempted and target == index:
+            restore()
+            raise OSError("transient failure")
+        replace(source, target)
+
+    def during_snapshot(**kwargs):
+        if stage == "export-open":
+            restore()
+        return snapshot(**kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "fsync", after_sync)
+        patch.setattr(os, "replace", before_retry)
+        patch.setattr(cache, "_index_snapshot", during_snapshot)
+        write = cache.export_index_json_compat if writer == "export" else lambda: cache.put(pending)
+        if stage == "stable":
+            write()
+            expected = bound if writer == "export" else pending
+        else:
+            with pytest.raises(LegalProofIntegrityError, match="proof index"):
+                write()
+            assert attempted == [stage] and index.read_bytes() == restored
+            expected = current
+    assert not list(tmp_path.glob(".index.json.*.tmp"))
+    for view in (cache, LegalProofCache(root=tmp_path)):
+        assert view.get_by_profile(bound.profile) == expected
+        assert view.get_by_source_digest(bound.source_digest) == expected
+        assert view.get(bound.content_cid).theorem_receipt_results(expected_context=context) == (receipt,)
+
+
+def test_failed_index_acknowledgement_keeps_the_already_committed_proof(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import os
+
+    cache = LegalProofCache(root=tmp_path)
+    pending, artifact, receipt, _, context = _bound_record()
+    cache.put(artifact, profile=pending.profile, jurisdiction=pending.jurisdiction)
+    index = tmp_path / "index.json"
+    replace = os.replace
+    attempts = []
+    mirrored = []
+
+    def fail_after_replacement(source, target):
+        if target == index:
+            if not attempts:
+                replace(source, target)
+            attempts.append(target)
+            raise OSError("index replacement status uncertain")
+        replace(source, target)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "replace", fail_after_replacement)
+        patch.setattr(cache, "_shadow_write", mirrored.append)
+        with pytest.raises((OSError, LegalProofIntegrityError), match="index"):
+            cache.put(pending)
+    assert not mirrored
+    assert _load_json(index)["profiles"][pending.profile] == pending.content_cid
+    for view in (cache, LegalProofCache(root=tmp_path)):
+        assert view.get_by_profile(pending.profile).theorem_receipt_results(
+            expected_context=context
+        ) == (receipt,)
+    assert attempts == [index]
+
+
+@pytest.mark.parametrize("reopen", [False, True])
+def test_put_does_not_decode_unchanged_proof_history(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reopen: bool,
+) -> None:
+    cache = LegalProofCache(root=tmp_path)
+    first, artifact, _, _, _ = _bound_record()
+    cache.put(first)
+    second = cache.put(artifact, profile=first.profile)
+    if reopen:
+        cache = LegalProofCache(root=tmp_path)
+    decoded = []
+    read = cache._load_record_file
+
+    def observe(path, generation):
+        decoded.append(path)
+        return read(path, generation)
+
+    monkeypatch.setattr(cache, "_load_record_file", observe)
+    cache.put(artifact, profile="another-profile")
+    records = tmp_path / "records"
+    assert not {records / f"{r.content_cid}.json" for r in (first, second)}.intersection(decoded)
+    decoded.clear()
+    restored = records / f"{first.content_cid}.json"
+    restored.write_bytes(json.dumps(first.to_dict(), indent=2).encode())
+    cache.put(artifact, profile="other-profile")
+    assert decoded.count(restored) == 1
+    assert records / f"{second.content_cid}.json" not in decoded
+    assert LegalProofCache(root=tmp_path).get(first.content_cid) == first
+
+
+@pytest.mark.parametrize("restore", ["before", "after", "stable"])
+@pytest.mark.parametrize("exists", [False, True])
+def test_put_does_not_claim_a_proof_restored_around_record_replacement(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, exists: bool, restore: str,
+) -> None:
+    import os
+
+    cache = LegalProofCache(root=tmp_path)
+    proof, artifact, receipt, _, context = _bound_record()
+    if exists:
+        cache.put(proof)
+    current = cache.put(artifact, profile=proof.profile, jurisdiction=proof.jurisdiction)
+    index = tmp_path / "index.json"
+    initial = index.read_bytes()
+    path = tmp_path / "records" / f"{proof.content_cid}.json"
+    restored = json.dumps(proof.to_dict(), indent=2).encode()
+    peer = tmp_path / "peer"
+    peer.write_bytes(restored)
+    sync, replace = os.fsync, os.replace
+
+    def after_sync(fd):
+        sync(fd)
+        if restore == "before" and any(path.parent.glob(f".{path.name}.*.tmp")):
+            replace(peer, path)
+
+    def on_replace(source, target):
+        replace(source, target)
+        if restore == "after" and target == path:
+            replace(peer, path)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "fsync", after_sync)
+        patch.setattr(os, "replace", on_replace)
+        if restore == "stable":
+            assert cache.put(proof) == proof
+            expected = proof
+        else:
+            with pytest.raises(LegalProofIntegrityError, match="proof record"):
+                cache.put(proof)
+            assert path.read_bytes() == restored and index.read_bytes() == initial
+            expected = current
+    assert not list(path.parent.glob("*.tmp"))
+    for view in (cache, LegalProofCache(root=tmp_path)):
+        assert view.get_by_profile(current.profile) == expected
+        assert view.get(proof.content_cid).theorem_receipt_results(expected_context=context) == (receipt,)
+
+
+@pytest.mark.parametrize("mode", ["dual", "promoted", "export-only"])
+@pytest.mark.parametrize("change", ["missing", "rewrite", "identical-replacement", "stable"])
+def test_put_keeps_the_published_proof_through_directory_sync(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str, change: str,
+) -> None:
+    import os
+
+    if os.name != "posix":
+        pytest.skip("directory descriptor sync requires POSIX")
+    cache = LegalProofCache(root=tmp_path)
+    proof, artifact, receipt, _, context = _bound_record()
+    current = cache.put(artifact, profile=proof.profile, jurisdiction=proof.jurisdiction)
+    index = tmp_path / "index.json"
+    original = index.read_bytes()
+    repository = _ShadowObservation()
+    repository.mode = mode
+    cache.bind_authority_repository(repository)
+    root = tmp_path / "records"
+    path = root / f"{proof.content_cid}.json"
+    other = (root / f"{current.content_cid}.json").read_bytes()
+    sync = os.fsync
+    observed = []
+
+    def restore_during_sync(fd):
+        sync(fd)
+        if path.exists() and os.path.samestat(os.fstat(fd), root.stat()):
+            observed.append(path.read_bytes())
+            if change == "missing":
+                path.unlink()
+            elif change == "rewrite":
+                path.write_bytes(other)
+            elif change == "identical-replacement":
+                peer = tmp_path / "restored"
+                peer.write_bytes(observed[-1])
+                os.replace(peer, path)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "fsync", restore_during_sync)
+        if change == "stable":
+            assert cache.put(proof) == proof
+            assert len(repository.writes) == 1
+            assert cache.get_by_profile(proof.profile) == proof
+        else:
+            with pytest.raises(LegalProofIntegrityError, match="proof record"):
+                cache.put(proof)
+            assert index.read_bytes() == original
+            assert not repository.writes
+            assert cache.get_by_profile(proof.profile) == current
+            if change == "missing":
+                assert not path.exists()
+            else:
+                assert path.read_bytes() == (other if change == "rewrite" else observed[0])
+    assert len(observed) == 1
+    if change != "stable":
+        path.write_bytes(observed[0])
+        assert cache.put(proof) == proof and len(repository.writes) == 1
+    assert LegalProofCache.read_exact(tmp_path, proof.content_cid).theorem_receipt_results(
+        expected_context=context
+    ) == (receipt,)
+    if mode != "dual":
+        assert index.read_bytes() == original
+    else:
+        assert LegalProofCache(root=tmp_path).get_by_profile(proof.profile) == proof

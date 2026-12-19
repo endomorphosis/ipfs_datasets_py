@@ -458,6 +458,20 @@ the generation only if the contents match and the file stayed stable.
 A mismatch requires a verified reload before the next live lookup by
 source or profile, or before writing a new selection.
 
+When saving a new proof, the disk cache also checks every revision
+listed in the next index. It reuses a previous integrity check only for
+an unchanged file generation. A restored generation must decode to the
+same content ID. The writer checks the files and the prior index again
+after syncing the temporary index, including on a retry. A concurrent
+restore stops the write if it changes a checked file before replacement.
+
+If an index write fails, reopen the cache before retrying. A write can
+reach disk before the caller receives confirmation. Rollback removes
+only a new proof whose generation still belongs to the failed write
+and whose index is known to be unchanged. After database cutover the
+writer still checks the proof file through directory sync, while the
+compatibility index stays untouched.
+
 Use `export_index_json_compat()` to refresh the live index, or supply
 a separate path such as `archive/index.json` to snapshot the current
 in-memory selection. Call `reload()` first if a different writer owns
