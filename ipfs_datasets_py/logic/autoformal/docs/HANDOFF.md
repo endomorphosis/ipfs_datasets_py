@@ -13180,6 +13180,12 @@ Auxiliary proof feedback now skips records whose only signal is an unverified re
 
 The existing retrieval comparison accepts an optional independently pinned evaluation judgment ledger. It binds held-out queries and eligible candidate roles to the frozen rankings and reports semantic relevance and legal applicability separately. Unknown and analogy labels keep outcomes indeterminate where they affect the top-k result. The scorer reports label coverage and hit-rate bounds and refuses missing judgments. The earlier fictional GTE comparison remains pending independent relevance judgments. This software qualification uses authored fixture labels.
 
+Official source review can opt into package-relative producer pins with exact SHA-256 checks. Independent worktrees reproduced byte-identical preparations and blank packets for the four original Title 10 occurrences and the two §101 supplements. The original requests and questions were retained. Review subjects bind the selected producer profile. All six occurrences await independent review and an applicable trust selection.
+
+The calendar compiler now accepts an explicitly interpreted strict calendar-day deadline after a named event and emits a strict comparison against the computed cutoff. The local Lean witness matches the independent open-bound definition and refuses a closed-bound substitution. This qualification covers the authored calendar fixture and its stated trigger.
+
+External benchmark reports now expose measured semantic-pair coverage, measured-pair validity and validity over the full enrolled cohort. The authored mixed fixture records one measured valid pair out of two packets, alongside its legacy acceptance count of two. Missing predictions, incomplete candidates and unavailable IR measurements have separate counts.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer

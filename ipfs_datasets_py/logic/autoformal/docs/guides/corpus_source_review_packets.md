@@ -40,6 +40,21 @@ their independently selected `expected_document_population_sha256`,
 independent full official preparation-manifest hash. This argument set excludes
 paired replay arguments. Both profiles support the existing lower-only limits.
 
+For a new preparation that will be shared across worktrees, pass
+`producer_pin_profile="package_relative/v1"` to the preparation and packet
+APIs. The dependency manifest keys each producer by its path within the
+installed package and verifies its exact SHA-256. Another worktree can replay
+the same preparation, packet and response assessment when those producer
+bytes match. Use the original absolute-path profile to replay an older
+package from its original producer environment.
+
+To reissue an unsigned XML packet under this profile, pass
+`--producer-pin-profile package_relative/v1` to the packet CLI with the exact
+retained preparation file hash and an independently generated current
+preparation manifest hash. The CLI compares the original and current request
+bodies before delivering blank guides. Reviewers sign the subject and
+dependency manifest of the selected preparation.
+
 The saved official XML delivery CLI decodes the review inputs, source
 custody and retained preparation as UTF-8 JSON. Duplicate object members
 in any of those files cause refusal before packet delivery, including when

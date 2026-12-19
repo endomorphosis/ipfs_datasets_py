@@ -1043,11 +1043,14 @@ def _official_xml_review_packets(argv):
     parser.add_argument("--output-directory", type=Path, required=True)
     parser.add_argument("--expected-retained-preparation-file-sha256")
     parser.add_argument("--expected-current-preparation-manifest-sha256")
+    parser.add_argument("--producer-pin-profile", choices=[corpus_source_review.PACKAGE_RELATIVE_PRODUCER_PINS_V1])
     args = parser.parse_args(argv)
     retained_file_sha = args.expected_retained_preparation_file_sha256
     current_sha = args.expected_current_preparation_manifest_sha256
     if (retained_file_sha is None) != (current_sha is None):
         parser.error("current lineage requires both the retained file and current preparation manifest pins")
+    if args.producer_pin_profile is not None and current_sha is None:
+        parser.error("a selected producer pin profile requires the current lineage pins")
     input_sha = args.expected_review_inputs_sha256
     custody_sha = args.expected_source_custody_sha256
     manifest_sha = args.expected_preparation_manifest_sha256
@@ -1083,6 +1086,7 @@ def _official_xml_review_packets(argv):
     finally:
         os.close(directory)
 
+    producer_pin_profile = corpus_source_review._producer_pin_profile(preparation["manifest"]["producer_pins"])
     if current_sha is None:
         corpus_source_review.validate_official_source_review_requests_v2(preparation, **inputs)
         lineage = {
@@ -1093,7 +1097,9 @@ def _official_xml_review_packets(argv):
     else:
         retained = corpus_source_review._detach_preparation(
             preparation, corpus_source_review._limits(inputs.get("limits")), official=True)
-        current = corpus_source_review.prepare_official_source_review_requests_v2(**inputs)
+        producer_pin_profile = args.producer_pin_profile or producer_pin_profile
+        current = corpus_source_review.prepare_official_source_review_requests_v2(
+            **inputs, producer_pin_profile=producer_pin_profile)
         if sha256(canonical_dag_json_bytes(current["manifest"])).hexdigest() != current_sha:
             raise ValueError("independently pinned current source preparation manifest differs")
         if canonical_dag_json_bytes(retained["requests"]) != canonical_dag_json_bytes(current["requests"]):
@@ -1105,7 +1111,8 @@ def _official_xml_review_packets(argv):
             "source_preparation_manifest_sha256": current_sha,
         }
     packet = corpus_source_review_packets.prepare_source_review_packets(
-        expected_preparation_manifest_sha256=lineage["source_preparation_manifest_sha256"], **inputs)
+        expected_preparation_manifest_sha256=lineage["source_preparation_manifest_sha256"],
+        producer_pin_profile=producer_pin_profile, **inputs)
     output = args.output_directory
     output.mkdir(exist_ok=False)
     _durable_json(output / "review-packets.json", {

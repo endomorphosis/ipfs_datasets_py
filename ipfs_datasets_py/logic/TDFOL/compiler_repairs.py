@@ -266,6 +266,14 @@ class CivilWorkdayCalendar:
             previous = workday
 
 
+def _calendar_day_deadline_cutoff(trigger_date: date, offset: int) -> date:
+    """Compute the civil date bound before applying its endpoint comparison."""
+    try:
+        return trigger_date + timedelta(days=offset)
+    except (OverflowError, ValueError) as error:
+        raise ValueError("civil deadline exceeds the supported date range") from error
+
+
 def evaluate_civil_deadline(deadline: TemporalDeadline, trigger_date: date, *,
                             workday_calendar: CivilWorkdayCalendar | None = None) -> date:
     """Evaluate an inclusive after/event constraint under an explicit calendar.
@@ -287,10 +295,7 @@ def evaluate_civil_deadline(deadline: TemporalDeadline, trigger_date: date, *,
             raise ValueError("exact CivilWorkdayCalendar required")
         CivilWorkdayCalendar.__post_init__(workday_calendar)
     if deadline.unit == "calendar_days":
-        try:
-            return trigger_date + timedelta(days=deadline.offset)
-        except (OverflowError, ValueError) as error:
-            raise ValueError("civil deadline exceeds the supported date range") from error
+        return _calendar_day_deadline_cutoff(trigger_date, deadline.offset)
     if type(workday_calendar) is not CivilWorkdayCalendar:
         raise ValueError("business deadline requires an explicit CivilWorkdayCalendar")
     if not workday_calendar.first_date <= trigger_date <= workday_calendar.last_date:

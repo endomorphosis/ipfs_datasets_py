@@ -1116,6 +1116,46 @@ def test_official_occurrences_complete_pending_assessment_needs_no_parent_or_nat
     assert preparation["requests"][0]["context_declaration"]["missing_requirements"]
 
 
+def test_official_portable_pins_replay_exact_bytes_under_another_package_root(owner, monkeypatch, tmp_path):
+    from pathlib import Path
+
+    arguments = official_occurrence_case()
+    profile = owner.PACKAGE_RELATIVE_PRODUCER_PINS_V1
+    legacy = owner.prepare_official_source_review_requests_v2(**arguments)
+    portable = owner.prepare_official_source_review_requests_v2(**arguments, producer_pin_profile=profile)
+    assert legacy["requests"] == portable["requests"]
+    assert legacy["subjects"] != portable["subjects"]
+    legacy_pins = legacy["manifest"]["producer_pins"]
+    package = Path(owner.__file__).resolve().parents[2]
+    alternate = tmp_path / "different-worktree" / package.name
+    relocated = {str(alternate / Path(path).relative_to(package)): value for path, value in legacy_pins.items()}
+    monkeypatch.setattr(owner, "__file__", str(alternate / Path(owner.__file__).relative_to(package)))
+    monkeypatch.setattr(owner, "_official_pins", lambda _: dict(relocated))
+    assert owner.validate_official_source_review_requests_v2(portable, **arguments) == portable
+    with pytest.raises(contracts.CorpusContractError, match="independent regeneration"):
+        owner.validate_official_source_review_requests_v2(legacy, **arguments)
+    with pytest.raises(contracts.CorpusContractError, match="pin profile differs"):
+        owner.validate_official_source_review_requests_v2(portable, **arguments, producer_pin_profile=None)
+
+    relocated[next(iter(relocated))] = "0" * 64
+    with pytest.raises(contracts.CorpusContractError, match="independent regeneration"):
+        owner.validate_official_source_review_requests_v2(portable, **arguments)
+    relocated[str(tmp_path / "outside.py")] = "0" * 64
+    with pytest.raises(contracts.CorpusContractError, match="same package root"):
+        owner.validate_official_source_review_requests_v2(portable, **arguments)
+
+
+@pytest.mark.parametrize("pins, message", [
+    ({"package_relative/v1:../alien.py": "a" * 64}, "invalid official producer path"),
+    ({"package_relative/v2:owner.py": "a" * 64}, "invalid official producer path"),
+    ({"package_relative/v1:owner.py": "unauthenticated"}, "SHA256"),
+    ({"package_relative/v1:owner.py": "a" * 64, "/other.py": "b" * 64}, "mixed official producer pin profiles"),
+])
+def test_official_producer_pin_profiles_refuse_malformed_retained_lineage(owner, pins, message):
+    with pytest.raises(contracts.CorpusContractError, match=message):
+        owner._producer_pin_profile(pins)
+
+
 def test_official_pending_drafts_attach_only_to_their_exact_occurrences(owner):
     arguments = official_scoped_occurrence_case()
     preparation, registry, policy, groups, kwargs, assessment = official_pending_assessment(owner, arguments)

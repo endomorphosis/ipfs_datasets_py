@@ -44,6 +44,9 @@ from .legal_ir_semantic_metrics import (
 
 LEGAL_IR_EXTERNAL_BENCHMARK_SCHEMA_VERSION: Final = "legal-ir-external-expert-benchmark-v1"
 LEGAL_IR_EXTERNAL_BENCHMARK_REPORT_SCHEMA_VERSION: Final = "legal-ir-external-benchmark-report-v1"
+LEGAL_IR_EXTERNAL_BENCHMARK_MEASURED_VALIDITY_SCHEMA_VERSION: Final = (
+    "legal-ir-external-benchmark-measured-validity/v1"
+)
 EXTERNAL_BENCHMARK_HARD_GUARDRAIL: Final = "external_benchmark_never_training_data"
 EXTERNAL_EVALUATION_OPERATION: Final = "external_evaluation"
 
@@ -543,6 +546,7 @@ class ExternalBenchmarkReport:
     benchmark_digest: str
     internal_canary_metrics: Mapping[str, Any] = field(default_factory=dict)
     schema_version: str = LEGAL_IR_EXTERNAL_BENCHMARK_REPORT_SCHEMA_VERSION
+    missing_prediction_packet_ids: frozenset[str] = field(default_factory=frozenset, repr=False, compare=False)
 
     @property
     def accepted(self) -> bool:
@@ -570,6 +574,7 @@ class ExternalBenchmarkReport:
         }
 
     def to_dict(self) -> dict[str, Any]:
+        packet_rows = [result.to_dict() for result in self.packet_results]
         return {
             "accepted": self.accepted,
             "benchmark_digest": self.benchmark_digest,
@@ -578,8 +583,9 @@ class ExternalBenchmarkReport:
                 "external_validity_score": round(self.external_validity_score, 12),
                 "failed_packet_ids": list(self.failed_packet_ids),
                 "packet_count": len(self.packet_results),
-                "packet_results": [result.to_dict() for result in self.packet_results],
+                "packet_results": packet_rows,
             },
+            "measured_validity": _measured_validity(packet_rows, self.missing_prediction_packet_ids),
             "hard_guardrail": EXTERNAL_BENCHMARK_HARD_GUARDRAIL,
             "internal_canary_metrics": _json_value(self.internal_canary_metrics),
             "schema_version": self.schema_version,
@@ -700,6 +706,7 @@ def evaluate_external_legal_expert_benchmark(
         packet_results=results,
         benchmark_digest="sha256:" + _stable_digest(list(selected_digests)),
         internal_canary_metrics=_json_value(dict(internal_canary_metrics or {})),
+        missing_prediction_packet_ids=frozenset(packet_ids.difference(by_packet)),
     )
     # Canary mappings can also execute caller code. Materialize them before
     # checking the selected references for the last time.
@@ -1385,9 +1392,52 @@ def external_benchmark_acceptance_consistent(row: Mapping[str, Any]) -> bool:
             and _accepted_semantics_match(_mapping(detail.get("semantic_equivalence")), expected[0]))
 
 
+def _measured_validity(
+    rows: Sequence[Mapping[str, Any]], missing_predictions: frozenset[str],
+) -> dict[str, Any]:
+    """Measure complete IR pairs and reconcile accepted packets independently of legacy credit."""
+    outcomes = dict.fromkeys((
+        "prediction_missing", "prediction_not_complete", "reference_ir_absent",
+        "candidate_ir_absent_or_invalid", "semantic_facets_unmeasured", "complete_measurement",
+    ), 0)
+    semantic_scores = []
+    accepted = 0
+    for row in rows:
+        details = _mapping(row.get("detail"))
+        semantic = _mapping(details.get("semantic_equivalence"))
+        unavailable = semantic.get("reason")
+        if row["packet_id"] in missing_predictions:
+            outcomes["prediction_missing"] += 1
+        elif "prediction_not_complete" in row["block_reasons"]:
+            outcomes["prediction_not_complete"] += 1
+        elif unavailable in ("reference_ir_absent", "candidate_ir_absent_or_invalid"):
+            outcomes[unavailable] += 1
+        elif (semantic.get("complete") is True and semantic.get("missing_metrics") == []
+              and semantic.get("evidence_sources") == ["computed_ir_pair"]):
+            outcomes["complete_measurement"] += 1
+            semantic_scores.append(row["scores"]["semantic_equivalence"])
+            accepted += int(external_benchmark_acceptance_consistent(row))
+        else:
+            outcomes["semantic_facets_unmeasured"] += 1
+
+    total, measured = len(rows), len(semantic_scores)
+    return {
+        "schema_version": LEGAL_IR_EXTERNAL_BENCHMARK_MEASURED_VALIDITY_SCHEMA_VERSION,
+        "packet_count": total,
+        "semantic_pair_outcome_counts": outcomes,
+        "measured_pair_count": measured,
+        "measured_pair_coverage": round(measured / total, 12) if total else None,
+        "measured_pair_mean_semantic_score": round(math.fsum(semantic_scores) / measured, 12) if measured else None,
+        "consistent_accepted_measured_packet_count": accepted,
+        "measured_pair_validity_score": round(accepted / measured, 12) if measured else None,
+        "fixed_cohort_validity_score": round(accepted / total, 12) if total else None,
+    }
+
+
 __all__ = [
     "EXTERNAL_BENCHMARK_HARD_GUARDRAIL",
     "EXTERNAL_EVALUATION_OPERATION",
+    "LEGAL_IR_EXTERNAL_BENCHMARK_MEASURED_VALIDITY_SCHEMA_VERSION",
     "LEGAL_IR_EXTERNAL_BENCHMARK_REPORT_SCHEMA_VERSION",
     "LEGAL_IR_EXTERNAL_BENCHMARK_SCHEMA_VERSION",
     "DecompilerExpectation",
