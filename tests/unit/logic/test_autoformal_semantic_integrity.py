@@ -122,6 +122,23 @@ def test_split_condition_continuation_is_not_an_independent_obligation():
     assert unsupported_source_grammar(after, preceding_text="The agency shall file; or\n") == []
 
 
+@pytest.mark.parametrize("allow_partial", [False, True])
+def test_compound_retry_does_not_promote_a_fronted_temporal_anchor(allow_partial):
+    independent = "The clerk shall sign the notice"
+    unresolved = "after the officer shall file the receipt, the bureau may post a copy."
+    result = autoformal.compile_span(
+        autoformal.AutoformalSession(), f"{independent}; {unresolved}", "fronted-time",
+        allow_partial=allow_partial,
+    )
+    assert not result["compilation_complete"]
+    assert result["rules"] == [CanonicalRule("O", "clerk", "sign", "the notice").to_dict()]
+    first, second = result["components"]
+    assert first["source_text"] == independent
+    assert second["source_text"] == unresolved
+    assert second["compiler_status"] == "abstain"
+    assert second["rules"] == []
+
+
 @pytest.mark.parametrize(("opening", "closing", "separator", "modal"), [
     ('"', '"', "; ", "may"),
     ("“", "”", ", and ", "shall"),

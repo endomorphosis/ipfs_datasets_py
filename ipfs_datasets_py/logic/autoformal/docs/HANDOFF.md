@@ -13900,6 +13900,10 @@ Frozen retrieval diagnostics with pinned evaluation judgments now report hit rat
 
 Feedback ablations now require comparable recorded sample counts before treating family metrics as paired, and flag observed compiler family loss from unequal supports separately from an observed regression. The saved fixture previously averaged two loss differences, including one from a smaller candidate panel. It now reports the one comparable repeat and refuses update evidence for the affected comparison. The historical v2 report calculation remains reproducible, and 12 local saved-evidence controls passed.
 
+Flat compilation now withholds a fronted before or after clause when the anchor and operative duty each carry a modal. It records the exact source interval and retains separately bound duties in a partial result. Compound retry previously produced a fictional duty for the actor “after the officer”. Ordinary deadlines, date prefixes and quoted titles remain supported within their existing scopes. All 888 compiler, parser and round-trip software checks passed.
+
+The source-fidelity checkpoint comparison keeps every case that was already ordered-exact in the baseline or incumbent. An exact gain on a different case of the same clause count can no longer hide a loss. Per-length and per-facet guards remain in effect, and saved score reports retain their original schema. Both substitutions passed on the old guard. All 193 local scorer, source-context and benchmark-contract tests passed with the paired check.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer
