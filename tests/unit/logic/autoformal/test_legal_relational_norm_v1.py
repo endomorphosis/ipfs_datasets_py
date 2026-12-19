@@ -537,6 +537,14 @@ def test_relational_modal_requires_exact_boolean_result(profile, result_sort):
     _mixed_reseal_expression(request)
     if result_sort == "boolean":
         assert 'i.modal "deontic:P"' in prepare_request(request)["lean_body"]
+    elif result_sort == "object":
+        # A non-Boolean extension is a term. The implication rejects it
+        # before the relational lowerer can check the modal result sort.
+        assert profile == "mixed"
+        with pytest.raises(ValueError, match=r"^valid exact mixed TypedExpression required$") as refused:
+            prepare_request(request)
+        assert isinstance(refused.value.__cause__, ast.AstError)
+        assert str(refused.value.__cause__) == "implies arguments must be formulas"
     else:
         with pytest.raises(ValueError, match="legacy modal result must be exact Bool"):
             prepare_request(request)

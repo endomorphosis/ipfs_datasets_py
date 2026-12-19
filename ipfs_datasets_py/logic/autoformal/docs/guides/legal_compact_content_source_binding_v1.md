@@ -77,14 +77,32 @@ identify supplied bytes, not official legal-source authority.
 
 ## Installed producer checks
 
+The [typed syntax](../../../syntax_core/ast.py) distinguishes a term from a
+formula. An implication requires formulas on both sides. If a non-Boolean
+extension is used as a guard, the mixed-expression validator now rejects
+the implication before the relational checker runs. The
+[negative test](../../../../../tests/unit/logic/autoformal/test_legal_relational_norm_v1.py)
+checks both the outer error and its cause.
+
+The six producer checks in
+`test_installed_compact_paths_bind_typed_syntax_and_reject_drift`
+read the installed raw files for the compact, token, selection and scoring
+paths. Each checks a matching copy and a copy with one changed byte.
+A syntax change can invalidate an unchanged consumer through a pinned
+dependency. Update the affected hashes from the leaves up, then rerun the
+producer checks and compare the decoded output. A matching Lean source
+hash alone cannot validate a historical checkpoint against a newer worker.
+
 For LIR-02 and LIR-20, run
 `tests/unit/logic/autoformal/test_legal_compact_producer_bindings.py`
 before reusing receipts. This checks the installed worker, the binding
 and both receipt consumers through the catalog. It also checks the
 [source inventory](legal_compact_source_context_inventory_v1.md) and
-its split policy. It performs no model inference. The current worker
-SHA256 is `080cc990ae785ec4d44e2e416dba49ad9eaeeef36117e0107105735be92ccbfb`.
-The previous worker digest was `cef9f9d9010567ca9f48f0940771dab6a960ba6e2751b744cf1c2013c25243eb`.
+its split policy. It performs no model inference. The installed source binding and context inventory both pin the worker
+at `a318c092d20cfe57bcccb1ea4ff963fc55a2886cc8e25722e412455bc8a697cf`.
+The earlier recorded worker digests were
+`080cc990ae785ec4d44e2e416dba49ad9eaeeef36117e0107105735be92ccbfb`
+and `cef9f9d9010567ca9f48f0940771dab6a960ba6e2751b744cf1c2013c25243eb`.
 A new worker needs a fresh check of its own callers. Keep a historical
 capture with its recorded implementation and preserve its disposition.
 

@@ -34,7 +34,7 @@ _OWNER_SPECS = (
      "4aed1fde35efce9cdd6579be83be6901143003e996611850f6b35f0cce3f705c"),
     ("ipfs_datasets_py.logic.autoformal.legal_compact_content_v1",
      "logic/autoformal/legal_compact_content_v1.py",
-     "5eaf609f6146708c7e974622f25c1864e7f67f4c1ed61905cbf23a0291e7cce3"),
+     "758ad3888d23d6e1e994ba10ab9c553a5c00d288bfed47b061b7afb6ea3e8460"),
 )
 AUTHORITY = dict.fromkeys((
     "source_semantics_verified", "source_bound", "legal_roles_verified",

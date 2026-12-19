@@ -31,9 +31,9 @@ MAX_STEP_REPORT_BYTES = 24 * 1024**2
 MAX_ADVANCE_BYTES = 112 * 1024**2
 _SPECS = (
     ("scope_training", "logic/formalization/autoencoder/legal_compact_content_scope_training_v1.py",
-     "24eb571c10e31d5a69fe50d9302fc9501bb1865afad0e62cafe1f7a7edd8bac4"),
+     "51d58145dd11c7af4379629349e9061051aa38c582931de2f2266eb7c13a6b88"),
     ("session", "logic/formalization/autoencoder/legal_compact_content_weighted_prepared_training_v1.py",
-     "c42103ca318c1d47b3ca8fe81024ac5efd786c153f8b71f7ea4b8db5e5c8fd9f"),
+     "0215789c78d84d5195c06d9cf48e0d9e768b304fdfb1503a668695f388d191fe"),
 )
 _SELF_PATH = Path(__file__).absolute()
 _SELF_SHA = hashlib.sha256(_SELF_PATH.read_bytes()).hexdigest()
