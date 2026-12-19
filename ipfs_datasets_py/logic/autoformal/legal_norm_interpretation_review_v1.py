@@ -65,7 +65,7 @@ def _review_input_snapshot(value, max_nodes, scalar_wire, *, detach, container_b
     digest = hashlib.sha256()
     update = digest.update
     # Reuse validated immutable frames only within this traversal.
-    short_frames = {} if scalar_wire is None else None
+    scalar_frames = {} if scalar_wire is None else None
 
     def token(tag, raw):
         nonlocal budget
@@ -111,14 +111,19 @@ def _review_input_snapshot(value, max_nodes, scalar_wire, *, detach, container_b
         elif kind is bytes:
             _need(len(item) <= min(budget, 32 * 1024**2), "bounded exact review bytes required")
             token(b"b", item)
-        elif kind is str and short_frames is not None and len(item) <= 128:
-            cached = short_frames.get(item)
+        elif scalar_frames is not None and (
+                item is None or kind is bool or (kind is str and len(item) <= 128)
+                or (kind is int and item.bit_length() <= 63)):
+            # JSON booleans compare equal to 0/1 in Python but use different
+            # frames. Float values keep their original encoding path.
+            key = (int, item) if kind is int else item
+            cached = scalar_frames.get(key)
             if cached is None:
                 raw = correspondence_owner._wire(item, budget)
                 size = len(raw)
                 frame = b"%s%d:%s" % (b"j", size, raw)
-                if len(short_frames) < 512:
-                    short_frames[item] = size, frame
+                if len(scalar_frames) < 512:
+                    scalar_frames[key] = size, frame
             else:
                 size, frame = cached
                 if size > budget:

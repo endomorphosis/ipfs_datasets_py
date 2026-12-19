@@ -2053,3 +2053,105 @@ def test_official_application_preserves_each_replayed_context_status(owner):
     assert report["manifest"]["counts"]["source_decisions_applied"] == 0
     assert all(report["manifest"][field] is False for field in owner.FALSE_FLAGS)
     assert validate(owner, report, data) == report
+
+
+@pytest.fixture(scope="module")
+def retained_official_application_adjudication(tmp_path_factory):
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_lake_v2 as wire
+
+    fixture = helper()
+    typed = fixture.official_typed_adjudication_data.__wrapped__()
+    original, source_raw, envelope = fixture.retained_official_adjudication_source.__wrapped__(typed, tmp_path_factory)
+    source_inputs = envelope["source_inputs"]
+    data = fixture.signed_case(
+        adjudication_owner, original, source_inputs["typed_response_report"], mode="external_pinned_trust"
+    )
+    authority = {key: data[key] for key in (
+        "adjudication_registry", "adjudication_policy", "adjudication_groups",
+    )}
+    selection = {
+        "expected_adjudication_registry_sha256": trust_owner.digest(data["adjudication_registry"]),
+        "expected_adjudication_policy_sha256": trust_owner.digest(data["adjudication_policy"]),
+        "expected_adjudication_group_pins": fixture.group_pins(data["adjudication_groups"]),
+        "expected_typed_response_manifest_sha256": source_inputs["expected_typed_response_manifest_sha256"],
+        "at_time_utc": source_inputs["at_time_utc"],
+    }
+    directory = tmp_path_factory.mktemp("official-application-adjudication")
+    output = directory / "adjudication-report"
+    repo = Path(__file__).resolve().parents[4]
+    command = [sys.executable, str(repo / "scripts/ops/legal_ir/check_legal_review_admission.py"),
+               "assess-official-source-adjudications", "--output", str(output)]
+    inputs = {"source-replay": source_raw, "adjudication-inputs": wire.encode_parent_replay_value_v1(authority)}
+    for role, raw in {**inputs, "selection": canonical(selection)}.items():
+        path = directory / role
+        path.write_bytes(raw)
+        command.extend((f"--{role}", str(path), f"--{role}-sha256", sha(raw)))
+    result = subprocess.run(command, cwd=repo, capture_output=True, text=True, timeout=60,
+                            env=dict(os.environ, IPFS_DATASETS_PY_MINIMAL_IMPORTS="1"))
+    assert result.returncode == 0, result.stderr
+    adjudication_raw = output.read_bytes()
+    assert json.loads(result.stdout)["assessment_sha256"] == sha(adjudication_raw)
+    data["adjudication_report"] = json.loads(adjudication_raw)
+    return data, dict(inputs, **{"adjudication-report": adjudication_raw}), selection
+
+
+@pytest.mark.parametrize(("case", "diagnostic"), [
+    ("exact", None),
+    ("pending", None),
+    ("different-adjudication-root", "independent complete adjudication root differs"),
+    ("different-application-registry", "independently selected trust differs"),
+    ("incomplete-application-groups", "complete ordered application and adjudication input groups required"),
+])
+def test_assess_official_source_applications_from_retained_adjudication(
+    owner, retained_official_application_adjudication, tmp_path, case, diagnostic,
+):
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_lake_v2 as wire
+
+    original, inputs, selected = retained_official_application_adjudication
+    data = signed_case(owner, original)
+    if case == "pending":
+        first = data["application_groups"][0]
+        first.update(reviews=[], app_artifact_id=None, evidence_artifacts={})
+    if case == "incomplete-application-groups":
+        data["application_groups"].pop()
+    application = {key: data[key] for key in (
+        "application_registry", "application_policy", "application_groups", "descriptor",
+    )}
+    selection = {**selected, **{key: value for key, value in assessment_arguments(data).items()
+                               if key != "adjudication_replay_inputs"}}
+    if case == "different-adjudication-root":
+        selection["expected_adjudication_manifest_sha256"] = "0" * 64
+    if case == "different-application-registry":
+        selection["expected_application_registry_sha256"] = "0" * 64
+
+    repo = Path(__file__).resolve().parents[4]
+    output = tmp_path / "application-report"
+    command = [sys.executable, str(repo / "scripts/ops/legal_ir/check_legal_review_admission.py"),
+               "assess-official-source-applications", "--output", str(output)]
+    for role, raw in {**inputs, "application-inputs": wire.encode_parent_replay_value_v1(application),
+                      "selection": canonical(selection)}.items():
+        path = tmp_path / role
+        path.write_bytes(raw)
+        command.extend((f"--{role}", str(path), f"--{role}-sha256", sha(raw)))
+    result = subprocess.run(command, cwd=repo, capture_output=True, text=True, timeout=60,
+                            env=dict(os.environ, IPFS_DATASETS_PY_MINIMAL_IMPORTS="1"))
+    if diagnostic is not None:
+        assert result.returncode == 1 and diagnostic in result.stderr, result.stderr
+        assert not output.exists()
+        return
+
+    assert result.returncode == 0, result.stderr
+    raw = output.read_bytes()
+    report = json.loads(raw)
+    assert report == assess(owner, data)
+    assert validate(owner, report, data) == report
+    summary = json.loads(result.stdout)
+    assert summary["assessment_sha256"] == sha(raw)
+    assert summary["adjudication_report_sha256"] == sha(inputs["adjudication-report"])
+    assert summary["counts"] == report["manifest"]["counts"]
+    assert summary["counts"]["activated_candidate_answer_snapshots"] == int(case == "exact")
+    assert summary["counts"]["activated_answer_slots"] == (9 if case == "exact" else 0)
+    assert [row["request_cid"] for row in report["records"]] == [
+        row["request_cid"] for row in data["adjudication_report"]["records"]
+    ]
+    assert_narrow_effect(owner, report)

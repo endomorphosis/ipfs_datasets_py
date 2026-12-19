@@ -3935,3 +3935,24 @@ def test_partial_projection_drops_unrepresented_scoped_predicate_and_keeps_neigh
     assert {
         source[entry.start:entry.end].rstrip(".") for entry in result.source_map
     } == {"Company A shall withdraw notice"}
+
+
+def test_perfect_predicate_partial_diagnostic_cannot_promote_or_remove_the_independent_rule():
+    reported = "The clerk may have filed the notice."
+    unaffected = "The registrar must retain record."
+    source = f"{reported} {unaffected}"
+    vocabulary = CanonicalAtomVocabulary(
+        actors=("clerk", "registrar"), actions=("have_filed", "retain"), objects=("the_notice", "record"),
+    )
+    owner = TypedDeonticCanonicalCompiler()
+    strict = owner.compile(_request(source, vocabulary=vocabulary))
+    assert strict.status is OperationStatus.ABSTAINED and strict.canonical_ir is None
+    partial = owner.compile(_request(source, vocabulary=vocabulary, allow_explicit_partial=True))
+    assert partial.status is OperationStatus.SUCCESS
+    assert partial.canonical_ir.rules == (CanonicalRule("O", "registrar", "retain", "record"),)
+    issue, = partial.unsupported_semantics
+    assert issue.code == "typed_deontic.unrepresented_perfect_modal_predicate"
+    assert source[issue.start:issue.end].rstrip(".") == reported.rstrip(".")
+    assert {source[entry.start:entry.end].rstrip(".") for entry in partial.source_map} == {
+        unaffected.rstrip("."),
+    }

@@ -284,9 +284,11 @@ def _require_unambiguous_clause_boundaries(sentence: str, parts: list[tuple[str,
                 start = end + 1
 
     from .canonical_source_guards import (
+        UNREPRESENTED_PERFECT_MODAL_PREDICATE,
         has_deemed_predicate,
         has_unrepresented_actor_participation,
         has_unrepresented_condition_direction,
+        has_unrepresented_perfect_modal_predicate,
     )
 
     modal_start = len(actor) + 1
@@ -313,6 +315,11 @@ def _require_unambiguous_clause_boundaries(sentence: str, parts: list[tuple[str,
     ):
         raise _UnsupportedQualifierSurface(
             "rule", "condition_direction", message="opaque clause changes the flat rule condition",
+        )
+    if has_unrepresented_perfect_modal_predicate(sentence, field_spans=field_spans):
+        raise _UnsupportedQualifierSurface(
+            "action", UNREPRESENTED_PERFECT_MODAL_PREDICATE,
+            message="A modal over prior completion needs a separate interpretation.",
         )
     if has_deemed_predicate(sentence, field_spans=field_spans):
         raise _UnsupportedQualifierSurface(

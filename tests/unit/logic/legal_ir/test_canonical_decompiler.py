@@ -2183,3 +2183,52 @@ def test_counted_predicate_uses_the_same_flat_boundary_in_both_directions(
         assert inverse.error.code is CanonicalErrorCode.UNSUPPORTED_SEMANTICS
         assert inverse.error.details == {"facet": "rule", "delimiter": "unrepresented_cardinality"}
         assert inverse.text is inverse.text_cid is None and inverse.component_trace == () and receipt is None
+
+
+@pytest.mark.parametrize("calendar_profile", [False, True], ids=("frozen", "named-calendar"))
+@pytest.mark.parametrize(("modality", "spoken_modal", "action", "object_atom", "conditions", "accepted"), [
+    pytest.param("P", "may", "have_filed", "the_notice", (), False, id="possible-prior-filing"),
+    pytest.param("O", "must", "have", "filed_the_notice", (), False, id="prior-inference-across-atoms"),
+    pytest.param("F", "cannot", "have", "filed_the_notice", (), False, id="impossible-prior-filing"),
+    pytest.param("O", "shall", "have_already_filed", "notice", (), False, id="already-completed"),
+    pytest.param("P", "may", "already_have_submitted", "notice", (), False, id="pre-have-adverb"),
+    pytest.param("P", "may", "have_paid", "the_fee", (), False, id="irregular-participle"),
+    pytest.param("O", "must", "have_been", "approved", (), False, id="perfect-passive"),
+    pytest.param("O", "must", "have", "a_valid_permit", (), True, id="required-possession"),
+    pytest.param("O", "must", "have", "signed_copies", (), True, id="participle-adjective-in-object"),
+    pytest.param("O", "must", "file", "notice", ("fees_have_been_paid",), True, id="completed-action-in-condition"),
+    pytest.param("O", "must", "file", 'a_guide_titled_"May_Have_Filed_The_Notice"', (), True,
+                 id="quoted-phrase-in-object"),
+])
+def test_flat_profiles_distinguish_perfect_predicates_from_ordinary_actions(
+        calendar_profile, modality, spoken_modal, action, object_atom, conditions, accepted):
+    from ipfs_datasets_py.logic.legal_ir.canonical_compiler import TypedDeonticCanonicalCompiler
+
+    rule = CanonicalRule(modality, "clerk", action, object_atom, conditions=conditions)
+    ir = CanonicalRoundTripIR((rule,))
+    request = _calendar_request(ir) if calendar_profile else _request(rule)
+    clauses = f" if {conditions[0].replace('_', ' ')}" if conditions else ""
+    text = f"Clerk {spoken_modal} {action.replace('_', ' ')} {object_atom.replace('_', ' ')}{clauses}."
+    vocabulary = CanonicalAtomVocabulary(
+        actors=("clerk",), actions=(action,), objects=(object_atom,), qualifiers=conditions,
+    )
+    forward = TypedDeonticCanonicalCompiler().compile(
+        CompilerRequest(text, "completed-action-boundary", atom_vocabulary=vocabulary)
+    )
+    inverse, receipt = SourceWithheldCanonicalDecompiler(profile=request.profile).decompile_with_receipt(request)
+
+    if accepted:
+        assert forward.status is inverse.status is OperationStatus.SUCCESS
+        assert forward.canonical_ir == ir
+        assert inverse.text == text and receipt is not None
+    else:
+        assert forward.status is OperationStatus.ABSTAINED
+        assert forward.canonical_ir is None
+        assert [issue.code for issue in forward.unsupported_semantics] == [
+            "typed_deontic.unrepresented_perfect_modal_predicate",
+        ]
+        assert inverse.status is OperationStatus.ABSTAINED
+        assert inverse.error.code is CanonicalErrorCode.UNSUPPORTED_SEMANTICS
+        assert inverse.error.details == {"facet": "action", "delimiter": "unrepresented_perfect_modal_predicate"}
+        assert inverse.text is inverse.text_cid is None
+        assert inverse.component_trace == () and receipt is None
