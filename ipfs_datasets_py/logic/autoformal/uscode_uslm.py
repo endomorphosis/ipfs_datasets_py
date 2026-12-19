@@ -2136,6 +2136,96 @@ _META_CLAUSE = re.compile(r"(?:\b(?:does|shall|may|must) (?:not )?(?:mean|includ
     r"apply|take effect)\b|^there (?:shall|may|must) be\b|^nothing in\b)",re.I)
 
 
+# Additive scope probe. The original body and modal-chain grammars, in particular
+# their unresolved results, are inputs to the history and must remain unchanged.
+_NEGATIVE_BOUND = re.compile(
+    r"^(?:more|less|fewer|greater|later|earlier|sooner|longer|higher|lower|smaller|larger|"
+    r"shorter|closer|further|farther|nearer|better|worse|newer|older|"
+    r"one|two|three|four|five|six|seven|eight|nine|ten|hundred|thousand|"
+    r"matter|case|event|circumstances?|time|so|only|such as|amount(?:s)? (?:in excess|greater|less)|"
+    r"after|before|during|until|if|than|where|when|over|under|between|in|of|at|with|except|without|"
+    r"as|a|an|the|and|or|nor|but|to|such (?:a|an|the)|that|this|these|those)\b", re.I)
+
+
+def negative_subject(text, *, kind="s", flags=0):
+    """One candidate wide negative determiner on a grammatical subject.
+
+    Offer the readings of the negative cue in a common context. Selection of a
+    reading, the denotation of the restriction, the affected party and scope
+    inside the predicate are open. In particular passive voice supplies no agent.
+    """
+    from . import legal_flat_scope_dependencies_v3 as flat, legal_statutory_routing as routing
+    from . import legal_relational_contrast as contrast
+
+    require(type(text) is str and text.strip() and not re.search(r"[\x00-\x1f]", text)
+            and kind in ("s", "f") and type(flags) is int and 0 <= flags < 1 << len(_BODY_FLAGS),
+            "invalid negative subject input")
+    det = next((d for d in ("No ", "None of ") if text.startswith(d)), None)
+    if not det:
+        return None
+
+    def gap(reason):
+        return dict(status="open", gap=reason)
+
+    if flags & (8 | 16 | 128 | 256):
+        return gap("owner_or_boundary")
+    if kind != "s" or not text.endswith(".") or text.endswith((".."," .")):
+        return gap("incomplete_sentence")
+    if len(text.encode()) > flat.MAX_SOURCE_BYTES:
+        return gap("oversize")
+    spans, issues = flat._protect(text)
+    if issues:
+        return gap("uncertain_literal")
+    mask = flat._mask(text, spans)
+    hits = list(flat.MODAL.finditer(mask))
+    if len(hits) != 1:
+        return gap("one_modal_required")
+    modal = hits[0]
+    a, b = modal.span()
+    cue = modal[0]
+    if cue not in _NEG_MODES or text[a:b] != cue:
+        return gap("unsupported_force")
+    if a <= len(det)+1 or text[a-1] != " " or text[a-2] == " " or text[b:b+1] != " ":
+        return gap("spacing")
+    head = mask[len(det):a-1]
+    if (not re.match(r"^[A-Za-z]", head) or _INNER_NEGATION.search(head)
+            or (det == "No " and _NEGATIVE_BOUND.match(head))
+            or (det == "None of " and not re.match(r"^(?:the|these|those|such|any) [A-Za-z]", head, re.I))):
+        return gap("restrictor")
+    # No A, B may ... and No A who may ... need a different outer attachment.
+    if (re.search(r"[,;:—]|\b(?:if|unless|provided|then|whenever|but|whether)\b", head, re.I)
+            or re.search(r"\b(?:who|which|that|where|when|whose|as|to|of|and|or|for|than|by|in|at|on)$",
+                         head.rstrip(), re.I)):
+        return gap("header_scope")
+    if (routing._DEFINITION.search(text) or routing._INTERPRETIVE.search(mask)
+            or routing._APPLICABILITY.search(mask) or _META_CLAUSE.search(mask)):
+        return gap("definition_or_interpretation")
+    body = mask[b+1:-1]
+    if (body in ("be","have","do","to") or not re.match(r"^[a-z]", body)
+            or re.match(r"^(?:not|never|nor|no)\b", body, re.I)
+            or _CHAIN_PRESERVE.match(body) or ";" in body):
+        return gap("predicate")
+    notes = {"applicability", "subject_restriction", "predicate_scope", "actor_identity", "normative_force"}
+    notes.update(name for i,name in enumerate(_BODY_FLAGS) if flags & (1 << i))
+    if flat.REFERENCE.search(mask):
+        notes.add("reference_scope")
+    if flat.QUALIFIER.search(mask):
+        notes.add("open_qualifier")
+    if re.search(r"\b(?:and|or|such|who|which|that|whose|whom)\b", head, re.I):
+        notes.add("internal_attachment")
+    if _INNER_NEGATION.search(body):
+        notes.add("inner_polarity")
+    if body.startswith("be "):
+        notes.add("copula_or_passive")
+    mode = _NEG_MODES[cue]
+    return dict(status="hypothesis", determiner=det.rstrip(), mode=mode,
+                readings=list(contrast._CUE_READINGS[mode]), assumptions=sorted(notes),
+                positions=dict(determiner=[0, len(det)-1], restriction=[len(det), a-1],
+                               cue=[a,b], predicate=[b+1,len(text)-1]),
+                original_mode=cue_mode(text[:a], cue), meaning_selected=False,
+                agent_identified=False, applicability_verified=False)
+
+
 def _modal_header(text, matches, masked):
     """Preserve a complete prefix. A comma can introduce another subject hypothesis."""
     end = matches[0].start()

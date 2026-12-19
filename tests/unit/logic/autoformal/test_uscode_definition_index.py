@@ -5,6 +5,26 @@ import pytest
 from ipfs_datasets_py.logic.autoformal import corpus_index as ci, uscode_uslm as u
 
 
+def test_negative_coordinates_bind_open_mode_and_unique_parent():
+    from collections import Counter
+    segment = "No member of the first committee appointed today may preside."
+    row = ("usc01.xml:7:3",3,"s",96,u.sha(segment.encode()),"f"*64)
+    part = (7,8,7,3,4,3,96,"s",segment[:segment.index("may")],"may"," preside.","open")
+    source = "É. "+segment
+    parent = dict(result="unique_literal",split="train",parent="id",char_span=[2,102],utf8_span=[2,103])
+    count = Counter()
+    r = ci._negative_part(row,part,source,parent,count)
+    assert r["position"] == [3,4] and r["offset"] == 3 and r["text"] == segment
+    assert r["analysis"]["mode"] == "NMay" and r["split"] == "train" and count["hypothesis"] == 1
+    assert ci._negative_part(row,part,source,None,count)["split"] is None
+    assert ci._negative_part(row,part,source,dict(parent,result="repeated_literal"),count)["split"] is None
+    for wrong in [part[:-1]+("P",), part[:5]+(2,)+part[6:], part[:-2]+(" dance.","open")]:
+        with pytest.raises(ValueError):
+            ci._negative_part(row,wrong,source,parent,Counter())
+    with pytest.raises(ValueError):
+        ci._negative_part(row,part,segment,None,Counter())
+
+
 def test_branch_union_counts_nearest_and_every_context_separately():
     from collections import Counter
     def row(ident, nearest, fw, rv):

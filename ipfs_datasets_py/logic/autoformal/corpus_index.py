@@ -3041,6 +3041,94 @@ def _branch_gaps(path, report):
     return result
 
 
+_NEGATIVE_PRIOR = "ff19dfdf743cefcd842b467f05c25047f989a4370500ef6d62b46a69d8d39439"
+
+
+def _negative_part(row, part, words, parent, counters):
+    from . import uscode_uslm as u, uscode_definitions as d
+    from .uscode_uslm import require, sha
+
+    key, start, kind, flags, pin, history = row
+    member, block, location = key.split(":")
+    text = "".join(part[8:11])
+    end = start + len(text)
+    require(start >= 0 and (str(part[0]), str(start)) == (block, location) and
+            part[5:8] == (start, flags, kind) and words[start:end] == text and
+            sha(text.encode()) == pin, "changed negative source position")
+    counters["remaining"] += 1
+    if not part[2] or flags & (8 | 16 | 128 | 256):
+        counters["excluded"] += 1
+        return
+    reading = u.negative_subject(text, kind=kind, flags=flags)
+    if reading is None:
+        counters["other"] += 1
+        return
+    result = dict(id=key, member=member, block=part[0], node=part[1], owner=part[2],
+                  position=list(part[3:5]), offset=start, stop=end, kind=kind, flags=flags,
+                  text_sha256=pin, block_sha256=sha(words.encode()), history_sha256=history,
+                  status=reading["status"])
+    if reading["status"] == "open":
+        counters["open"] += 1
+        counters["gap:"+reading["gap"]] += 1
+        return dict(result, gap=reading["gap"])
+    require(len(part) != 12 or part[-1] == reading["original_mode"], "different original mode")
+    split = None
+    if parent is not None and d._joint_section([parent]):
+        split = parent["split"]
+    counters["hypothesis"] += 1
+    for k,v in (("split", split), ("mode", reading["mode"]), ("old", reading["original_mode"]),
+                ("determiner", reading["determiner"])):
+        counters[k+":"+str(v)] += 1
+    return dict(result, text=text, analysis=reading, split=split, parent=parent)
+
+
+def negative_sources(directory, *, coverage, counts, crosswalk=None):
+    """One pass over the v5 remainder. Exhaust to check the denominator.
+
+    A public reload uses no training metadata. A training producer must pass
+    the pinned physical crosswalk and independently enforce split restrictions.
+    """
+    from pathlib import Path
+    from ...optimizers.logic_theorem_optimizer import uscode_archive_resume as custody
+    from . import uscode_uslm as u, uscode_definitions as d
+    from .uscode_uslm import require, sha
+
+    root, folder = (custody._canonical(Path(v).absolute(), directory=True) for v in (directory, coverage))
+    report = d._pinned_json(custody._canonical(folder/"summary.json"), _NEGATIVE_PRIOR)
+    require(not counts and report["books_sha256"] == u._PUBLIC_BOOKS_SHA256, "wrong negative history")
+    gaps = _branch_gaps(folder/"remaining.tsv", report)
+    links = None
+    if crosswalk is not None:
+        crosswalk = custody._canonical(Path(crosswalk).absolute(), directory=True)
+        for k in ("manifest.json", "parents.jsonl", *(n+".jsonl" for n in u.member_names())):
+            custody._canonical(crosswalk/k)
+        books = d._pinned_json(custody._canonical(root/"corpus/books.json"), u._PUBLIC_BOOKS_SHA256)
+        cross = u.open_crosswalk(crosswalk, inventory_sha256=books["inventory_sha256"],
+                                 crosswalk_sha256=books["crosswalk_sha256"])
+        links = u._crosswalk_stream(crosswalk, cross)
+    for name, number, words, parts in u.published_body_blocks(root):
+        counts["blocks"] += 1
+        parent = None
+        if links is not None:
+            member, parent = next(links, (None, {}))
+            require(member == name and parent["block"] == number and parent["sha256"] == sha(words.encode()),
+                    "changed negative parent")
+        if name not in gaps or number not in gaps[name]:
+            continue
+        positions = {p[5]:p for p in parts if p[7] in ("s","f")}
+        for row in gaps[name].pop(number):
+            part = positions.pop(row[1], None)
+            require(part and part[0] == number, "missing negative gap")
+            record = _negative_part(row, part, words, parent, counts)
+            if record:
+                yield record
+    require((links is None or next(links,None) is None) and not any(gaps.values()) and
+            counts["blocks"] == report["counts"]["blocks"] and
+            counts["remaining"] == report["counts"]["remaining"] ==
+            sum(counts[k] for k in ("other", "excluded", "hypothesis", "open")),
+            "incomplete negative source ledger")
+
+
 def _branch_targets(name, gaps, outline, material, counts, blocks):
     """Nominate the nearest actual opening, with one disposition per remaining part."""
     from collections import defaultdict

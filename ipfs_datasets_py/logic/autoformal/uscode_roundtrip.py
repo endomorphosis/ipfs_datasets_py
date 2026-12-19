@@ -6895,6 +6895,41 @@ def _chain_sites(fields):
     return anchors,codes
 
 
+def negative_subject_term(text):
+    """Deterministic hypothesis in the existing sequenceOf grammar. No model call."""
+    candidate = source.negative_subject(text)
+    require(candidate and candidate["status"] == "hypothesis", "unsupported negative subject")
+    start, stop = candidate["positions"]["cue"]
+    return chain_term([[""], [text[:start]], [text[start:stop]], [text[stop:-1]],
+                       ["stated"], [_LEAN_MODES[candidate["mode"]]], ["final"], "."])
+
+
+def inspect_negative_prediction(text, term):
+    """Separate a copied sentence, modal location, force and subject scope.
+
+    A positive prediction on the same wording stays a failed prediction. The
+    source-based reading is never inserted in place of an emitted value.
+    """
+    candidate = source.negative_subject(text)
+    if not candidate or candidate["status"] != "hypothesis":
+        return dict(status="unsupported_source", supported=False)
+    try:
+        fields = parse_chain_term(term)
+    except ValueError:
+        return dict(status="malformed", supported=False)
+    if _chain_words(fields) != text:
+        return dict(status="changed_text", supported=False)
+    a, b = candidate["positions"]["cue"]
+    if _chain_sites(fields)[0] != [(a,text[a:b])]:
+        return dict(status="shifted_cues", supported=False)
+    if fields[5] != [_LEAN_MODES[candidate["mode"]]]:
+        return dict(status="different_force", supported=False)
+    if fields[:4] != [[""], [text[:a]], [text[a:b]], [text[b:-1]]] or fields[-1] != ".":
+        return dict(status="different_scope", supported=False)
+    return dict(status="supported", supported=True, readings=candidate["readings"],
+                agent_identified=False, meaning_selected=False, applicability_verified=False)
+
+
 def inspect_chain_prediction(text,term):
     """Check an emitted term with source and lexical rules only. Never substitute an expected output."""
     from . import legal_relational_contrast as contrast

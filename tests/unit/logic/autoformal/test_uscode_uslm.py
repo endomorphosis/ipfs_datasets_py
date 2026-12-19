@@ -19,6 +19,55 @@ DOC = """<uscDoc xmlns="http://xml.house.gov/schemas/uslm/1.0" identifier="/us/u
 </title></main></uscDoc>""".encode()
 
 
+@pytest.mark.parametrize("text,det,mode", [
+    ("No officer designated under paragraph (3) may be replaced.", "No", "NMay"),
+    ("None of the cases on this list shall be delayed.", "None of", "NShall"),
+    ("No seller who uses the store must open an account.", "No", "NMust"),
+    ("No supporting item specified under subsection (c) is required to file.", "No", "NRequired"),
+    ("No such notice is permitted to omit the name.", "No", "NPermitted"),
+    ("No such form is allowed to request access.", "No", "NAllowed"),
+])
+def test_extended_negative_is_additive_and_keeps_force_open(text, det, mode):
+    row = u.negative_subject(text, flags=96)
+    assert row["determiner"] == det and row["mode"] == mode
+    assert row["status"] == "hypothesis" and row["original_mode"] == "open"
+    assert not row["meaning_selected"] and not row["agent_identified"] and not row["applicability_verified"]
+    spans = row["positions"]
+    assert list(spans) == ["determiner","restriction","cue","predicate"]
+    assert " ".join(text[slice(*site)] for site in spans.values())+"." == text
+    assert u.cue_mode(text[:spans["cue"][0]], text[slice(*spans["cue"])]) == "open"
+    assert {"open_dependency", "profile_blocker", "subject_restriction"} <= set(row["assumptions"])
+    if mode == "NMay":
+        assert row["readings"] == ["forbidden","noPermission"]
+        assert "copula_or_passive" in row["assumptions"]
+
+
+@pytest.mark.parametrize("text", [
+    "No more than six may depart.", "No later than noon the office shall open.",
+    "No fewer than six must attend.", "No one hundred applicants shall qualify.",
+    "No application, the office may refuse.", "No person who may enter.",
+    "No application for which the director may request a waiver shall lapse.",
+    "No such form is allowed to include a password.", "No transfer shall not lapse.", "No fee shall be construed to include a tax.",
+    "No such applicant may never testify.", "No notice may—", "No notice May 3.",
+    "No date may be.", "No such officer may sign; the director declines.",
+    "None of these may proceed.", "No rule shall apply to goods.", "No  agency may act.",
+    "No such agency may be deemed withdrawn.", "No person who is not a member shall vote.",
+])
+def test_negative_comparisons_nested_force_and_open_attachment_abstain(text):
+    assert u.negative_subject(text)["status"] == "open"
+
+
+def test_negative_inputs_keep_boundary_checks():
+    text = "No participant who registered early may file twice."
+    for flags in (8,16,128,256):
+        assert u.negative_subject(text,flags=flags)["gap"] == "owner_or_boundary"
+    assert u.negative_subject(text,kind="f")["gap"] == "incomplete_sentence"
+    assert u.negative_subject("The report says “No person shall act.”") is None
+    for x in (False, 512, -1):
+        with pytest.raises(ValueError):
+            u.negative_subject(text,flags=x)
+
+
 def parse(raw=DOC):
     return list(u.parse_member(raw, member="usc01.xml", release="119-102", inventory=Counter()))
 

@@ -8,6 +8,26 @@ from ipfs_datasets_py.logic.autoformal import legal_source_family_lake as lake
 from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_paired_copy as pointer
 
 
+def test_negative_predictions_must_preserve_scope_and_force():
+    text = "None of the documents in the office may be copied."
+    term = p.negative_subject_term(text)
+    assert p.read_paired_term("chain",p.standalone_lean("chain",term)) == term
+    assert p.chain_prose(term) == text
+    assert p.inspect_chain_prediction(text,term)["status"] == "open_force"
+    assert p.inspect_negative_prediction(text,term)["readings"] == ["forbidden","noPermission"]
+    bad = term.replace(".negativeMay",".permission")
+    assert p.chain_prose(bad) == text
+    assert p.inspect_negative_prediction(text,bad)["status"] == "different_force"
+    shifted = term.replace('"" "None of the', '"None of " "the')
+    assert p.chain_prose(shifted) == text
+    assert p.inspect_negative_prediction(text,shifted)["status"] == "different_scope"
+    assert p.inspect_negative_prediction(text,term+" -- tail")["status"] == "malformed"
+    assert p.inspect_negative_prediction(text,term.replace("copied","filed"))["status"] == "changed_text"
+    assert p.inspect_negative_prediction("No more than five may vote.",term)["status"] == "unsupported_source"
+    for d in ("encode","decode"):
+        assert p._chain_pair(dict(id="q", wording=text, term=term),d)["direction"] == d
+
+
 def _branch_case():
     leaf = [0,False,False]
     shape = [[2,True,True],[2,False,False],leaf,leaf,[2,True,True],leaf,leaf]
