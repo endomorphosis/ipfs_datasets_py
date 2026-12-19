@@ -2334,8 +2334,9 @@ theorem atomEquality {E A : Type} (i : Interpretation E A) {head r : Frame} {poo
     of_decide_eq_true ok
   let f := fun (k : String) (x : Option String) => (x.map i.constant).getD (i.function k [])
   let body := fun (a b : E) (n : Nat) => i.atom r.pred [a, b] n
-  congr (congrArg body (congrArg (f r.fnActor) h.2.2.1).symm)
-        (congrArg (f r.fnObj) h.2.2.2).symm
+  let eq := congr (congrArg body (congrArg (f r.fnActor) h.2.2.1).symm)
+                  (congrArg (f r.fnObj) h.2.2.2).symm
+  eq
 
 theorem mapEqual {xs : List Frame} {good : Frame → Bool} {f g : Frame → Sentence}
     (ok : xs.all good = true) (each : ∀ r, good r = true → f r = g r) : xs.map f = xs.map g := by
@@ -2347,7 +2348,8 @@ theorem mapEqual {xs : List Frame} {good : Frame → Bool} {f g : Frame → Sent
       cases a <;> cases b <;> cases e
       exact ⟨rfl, rfl⟩
     have accepted := both (good r) (tail.all good) ok
-    exact congr (congrArg List.cons (each r accepted.1)) (ih accepted.2)
+    have eq := congr (congrArg List.cons (each r accepted.1)) (ih accepted.2)
+    exact eq
 
 def Increasing (m : Sentence → Sentence) : Prop :=
   ∀ p q : Sentence, (∀ n, p n → q n) → ∀ n, m p n → m q n
