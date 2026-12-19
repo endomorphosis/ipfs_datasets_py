@@ -505,14 +505,12 @@ def _screen_reviewed_heldout_context(value, *, heldout_evaluation, reference_row
         except (TypeError, ValueError):
             return None
 
-    def structure_key(root, signature):
+    def structure_key(root, signature, symbols):
         # A larger or reordered signature can still carry the same typed answer.
         used_symbols = {node.symbol for node in root.walk()
                         if node.kind in (NodeKind.CONSTANT, NodeKind.APPLICATION, NodeKind.PREDICATE)}
-        declarations = sorted((symbol for symbol in signature.symbols if symbol.name in used_symbols),
-                              key=lambda symbol: symbol.name)
         vocabulary = {"family": signature.family.to_dict(), "profile": signature.profile.to_dict(),
-                      "symbols": [symbol.to_dict() for symbol in declarations]}
+                      "symbols": [symbols[name].to_dict() for name in sorted(used_symbols & symbols.keys())]}
         return bound._guard(vocabulary).sha256, semantic_identity(root)
 
     for row in reference_rows:
@@ -534,7 +532,7 @@ def _screen_reviewed_heldout_context(value, *, heldout_evaluation, reference_row
         if type(expression) is dict and "expression_id" in expression:
             decoded = decode_expression(expression)
             if decoded is not None:
-                key = structure_key(decoded.root, decoded.signature)
+                key = structure_key(decoded.root, decoded.signature, decoded.signature.symbol_map())
                 typed_structures.setdefault(key, []).append(decoded.root)
                 if not free_variables(decoded.root):
                     detached_roots.setdefault(decoded.root.kind, {}).setdefault(key[1], []).append(decoded.root)
@@ -642,7 +640,9 @@ def _screen_reviewed_heldout_context(value, *, heldout_evaluation, reference_row
         if not typed_structures:
             return
         root = expression.root
-        candidates = typed_structures.get(structure_key(root, expression.signature), ())
+        signature = expression.signature
+        symbols = signature.symbol_map()
+        candidates = typed_structures.get(structure_key(root, signature, symbols), ())
         _require(not any(alpha_equivalent(root, candidate) for candidate in candidates),
                  "alpha-equivalent query target subtree in rich producer context")
         descendants = root.walk()
@@ -655,7 +655,7 @@ def _screen_reviewed_heldout_context(value, *, heldout_evaluation, reference_row
             remaining -= len(bound._preflight(child.to_dict()))
             _require(remaining >= 0, "rich producer context JSON scan bound exceeded")
             if not free_variables(child):
-                candidates = typed_structures.get(structure_key(child, expression.signature), ())
+                candidates = typed_structures.get(structure_key(child, signature, symbols), ())
                 _require(not any(alpha_equivalent(child, candidate) for candidate in candidates),
                          "alpha-equivalent query target subtree in rich producer context")
 
