@@ -2431,9 +2431,33 @@ def compare_reviewed_llama_cache_profiles(baseline, shared_prefix, *,
     )
 
 
+def compare_reviewed_qwen_source_conditioning_profiles(
+        standard, field_layouts, *, expected_standard_sha256, expected_field_layouts_sha256):
+    """Compare saved Qwen source-only observations that vary only the public prompt layout.
+
+    Both panels require the same declared checkpoint pair, frozen review and
+    cohort, observed input preparation, generation profile, and token and time
+    limits. The observed scores and emitted tokens are paired by reviewed row.
+    This replays saved evidence without opening a checkpoint or running a model.
+    """
+    result = _compare_reviewed_source_span_artifacts(
+        standard, field_layouts, expected_before_sha256=expected_standard_sha256,
+        expected_after_sha256=expected_field_layouts_sha256, cache_source_epoch_profile=None,
+        llama_cache_profiles=False, qwen_source_conditioning_profiles=True,
+    )
+    result["schema"] = "reviewed-qwen-source-conditioning-comparison/v1"
+    result["scope"] = "paired_public_prompt_layouts_on_one_declared_frozen_heldout_component"
+    result["compared_conditioning_profiles"] = {
+        key: result[key + "_source_generation"]["fixed_commitment"]["generation_policy"]["conditioning_profile"]
+        for key in ("before", "after")
+    }
+    del result["retention_rate"]
+    return result
+
+
 def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sha256,
                                              expected_after_sha256, cache_source_epoch_profile,
-                                             llama_cache_profiles):
+                                             llama_cache_profiles, qwen_source_conditioning_profiles=False):
     from hashlib import sha256
     from ipfs_datasets_py.logic.autoformal.legal_norm_content_adjudication_v1 import REVIEWED_USES
     from .legal_ir_semantic_metrics import (
@@ -2867,9 +2891,7 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
                 generation_fields.add("target_codec")
                 conditioning_profiles = {"qwen2-chatml-digest-omitted-legal-ir/v1"}
             elif qwen2_generation:
-                conditioning_profiles = {"qwen2-chatml-complete-legal-ir/v1"}
-                if rich:
-                    conditioning_profiles.add("qwen2-chatml-field-layouts/v1")
+                conditioning_profiles = {"qwen2-chatml-complete-legal-ir/v1", "qwen2-chatml-field-layouts/v1"}
             else:
                 conditioning_profiles = {"chatml-complete-legal-ir/v1"}
             generation_profiles = ({"builtin-qwen2-dynamic-kv/v1"} if qwen2_generation else
@@ -3165,25 +3187,25 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
                                                        if checkpoint_sources else {})}
 
     cache_profile_evidence = None
-    cache_projected_commitments = None
+    projected_commitments = None
     prior_generation = normal_source_observation(previous, prior_payload, prior_config)
     next_generation = normal_source_observation(current, next_payload, next_config)
     require((prior_generation is None) == (next_generation is None), "retention producer routes differ")
     if cache_source_epoch_profile is not None:
         require(prior_generation is not None and next_generation is not None,
                 "cache retention profile requires actual normal digest source observations")
-        cache_profile_evidence, cache_projected_commitments = _reviewed_digest_cache_retention_profile(
+        cache_profile_evidence, projected_commitments = _reviewed_digest_cache_retention_profile(
             cache_source_epoch_profile, (prior_generation, next_generation))
     if llama_cache_profiles:
         require(prior_generation is not None, "Llama cache comparison requires normal producer observations")
-        cache_projected_commitments = []
+        projected_commitments = []
         for generation, profile in zip((prior_generation, next_generation),
                 ("builtin-llama-dynamic-kv/v1", "builtin-llama-shared-prefix-kv/v1"), strict=True):
             fixed = generation["fixed_commitment"]
             policy = fixed.get("generation_policy")
             require(type(policy) is dict and policy.get("generation_profile") == profile,
                     "Llama cache comparison requires ordinary and shared-prefix profiles in order")
-            cache_projected_commitments.append({
+            projected_commitments.append({
                 **fixed, "generation_policy": {key: value for key, value in policy.items()
                                                 if key != "generation_profile"},
             })
@@ -3192,6 +3214,28 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
                     next_generation.get("checkpoint_source_commitments")
                 and prior_config["checkpoint_declarations"] == next_config["checkpoint_declarations"],
                 "Llama cache comparison requires the same checkpoint pair, source and declarations")
+    if qwen_source_conditioning_profiles:
+        require(prior_generation is not None
+                and all("rich_training_context" not in config for config in (prior_config, next_config)),
+                "Qwen conditioning comparison requires observed source-only panels")
+        projected_commitments = []
+        for generation, profile in zip((prior_generation, next_generation),
+                ("qwen2-chatml-complete-legal-ir/v1", "qwen2-chatml-field-layouts/v1"), strict=True):
+            fixed = generation["fixed_commitment"]
+            policy = fixed.get("generation_policy")
+            require(fixed["schema"] == "reviewed-decoder-source-producer-policy/v4"
+                    and generation["input_receipt"] is not None
+                    and type(policy) is dict and policy.get("conditioning_profile") == profile,
+                    "Qwen conditioning comparison requires standard and field-layout observations in order")
+            projected_commitments.append({
+                **fixed, "generation_policy": {key: value for key, value in policy.items()
+                                                if key != "conditioning_profile"},
+            })
+        require(prior_generation["checkpoint_pair"] == next_generation["checkpoint_pair"]
+                and prior_generation.get("checkpoint_source_commitments") ==
+                    next_generation.get("checkpoint_source_commitments")
+                and prior_config["checkpoint_declarations"] == next_config["checkpoint_declarations"],
+                "Qwen conditioning comparison requires the same checkpoint pair, source and declarations")
     if prior_generation is not None:
         require(("checkpoint_source_commitments" in prior_generation) == ("checkpoint_source_commitments" in next_generation),
                 "retention checkpoint provenance routes differ")
@@ -3201,7 +3245,7 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
                             for role, ref in previous_pair.items())
             require(not same_pair or prior_generation["checkpoint_source_commitments"] == next_generation["checkpoint_source_commitments"],
                     "normal retention checkpoint source commitments differ for the same checkpoint pair")
-        require(stable_digest(prior_generation["fixed_commitment"] if cache_projected_commitments is None else cache_projected_commitments[0]) == stable_digest(next_generation["fixed_commitment"] if cache_projected_commitments is None else cache_projected_commitments[1])
+        require(stable_digest(prior_generation["fixed_commitment"] if projected_commitments is None else projected_commitments[0]) == stable_digest(next_generation["fixed_commitment"] if projected_commitments is None else projected_commitments[1])
                 and (prior_generation["input_receipt"] is None or next_generation["input_receipt"] is None
                      or stable_digest(prior_generation["input_receipt"]) == stable_digest(next_generation["input_receipt"])),
                 "normal retention observations differ in frozen producer inputs or tokenized source")

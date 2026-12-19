@@ -4155,6 +4155,7 @@ def reviewed_Qwen2_retention_artifacts(tmp_path_factory):
     directory = tmp_path_factory.mktemp("qwen2-retention-pair")
     fixture = models._reviewed_profiled_source_fixture(directory, model_profile="builtin-qwen2-bfloat16/v1")
     policy = models._reviewed_Qwen2_generation_policy()
+    layout_policy = {**policy, "conditioning_profile": models.worker.REVIEWED_QWEN2_FIELD_LAYOUTS_PROFILE}
     witnesses = []
 
     def declarations():
@@ -4162,12 +4163,13 @@ def reviewed_Qwen2_retention_artifacts(tmp_path_factory):
             "decoder": {"id": fixture.options["backend_identity"]["backend_id"],
                 "sha256": fixture.options["model_checkpoint"].sha256}}
 
-    def evaluate(*, preflight_error=False):
+    def evaluate(*, preflight_error=False, field_layouts=False):
+        selected_policy = layout_policy if field_layouts else policy
         options = dict(fixture.options)
         if preflight_error:
             options["max_source_tokens"] = 3
         producer = models.worker.make_reviewed_decoder_source_producer_v3(
-            fixture.runtime, **options, generation_policy=deepcopy(policy))
+            fixture.runtime, **options, generation_policy=deepcopy(selected_policy))
         forwards = []
         def native_forward(model, args, kwargs):
             assert "labels" not in kwargs
@@ -4182,7 +4184,7 @@ def reviewed_Qwen2_retention_artifacts(tmp_path_factory):
         assert observed["input_profile_id"].startswith("reviewed-decoder-qwen2-profiled-producer/v1:")
         assert observed["input_commitment"]["schema"] == "reviewed-decoder-source-producer-policy/v4"
         assert observed["input_commitment"]["runtime_profile"] == "builtin-qwen2-bfloat16/v1"
-        assert observed["input_commitment"]["generation_policy"] == policy
+        assert observed["input_commitment"]["generation_policy"] == selected_policy
         assert observed["calls"] == 1
         call = observed["last_call"]
         assert call["entry_pair_match"] is call["exit_pair_match"] is True
@@ -4200,6 +4202,7 @@ def reviewed_Qwen2_retention_artifacts(tmp_path_factory):
         return artifact
 
     before, before_error = evaluate(), evaluate(preflight_error=True)
+    before_layout = evaluate(field_layouts=True)
     with fixture.native.torch.no_grad():
         next(fixture.backend.model.parameters()).add_(0.25)
     changed = fixture.backend.snapshot_checkpoint()
@@ -4209,11 +4212,86 @@ def reviewed_Qwen2_retention_artifacts(tmp_path_factory):
         fixture.options[role] = models.worker.CheckpointArtifact.from_dict(
             models._complete_reviewed_artifact(directory / filename, raw))
     after, after_error = evaluate(), evaluate(preflight_error=True)
+    after_layout = evaluate(field_layouts=True)
     for name, artifact in (("before", before), ("after", after),
-                           ("before-error", before_error), ("after-error", after_error)):
+                           ("before-error", before_error), ("after-error", after_error),
+                           ("before-field-layouts", before_layout), ("after-field-layouts", after_layout)):
         (directory / (name + ".json")).write_text(json.dumps(artifact.to_dict(), sort_keys=True, indent=2) + "\n")
     (directory / "native-forward-witnesses.json").write_text(json.dumps(witnesses, sort_keys=True, indent=2) + "\n")
-    return {"normal": (before, after), "errors": (before_error, after_error), "generation_policy": policy}
+    return {"normal": (before, after), "errors": (before_error, after_error),
+            "field_layouts": (before_layout, after_layout), "generation_policy": policy}
+
+
+def test_reviewed_Qwen2_source_field_layouts_replay_the_live_policy(reviewed_Qwen2_retention_artifacts):
+    before, after = reviewed_Qwen2_retention_artifacts["field_layouts"]
+    report = _compare_reviewed_retention(before, after)
+    assert report["denominator"] == 3
+    assert report["producer_route"] == "normal_source_producer"
+    left, right = report["before_source_generation"], report["after_source_generation"]
+    assert left["fixed_commitment"] == right["fixed_commitment"]
+    assert left["fixed_commitment"]["generation_policy"]["conditioning_profile"] == "qwen2-chatml-field-layouts/v1"
+    assert left["fixed_commitment"]["generation_policy"]["context_budget_profile"] == "qwen2-full-context-8192/v1"
+    assert left["input_receipt"] == right["input_receipt"]
+    assert left["input_receipt"]["target_access_performed"] is False
+
+
+
+def _compare_qwen_conditioning(standard, field_layouts):
+    return _producer_owner.compare_reviewed_qwen_source_conditioning_profiles(
+        standard, field_layouts, expected_standard_sha256=_producer_digest(standard.to_dict()),
+        expected_field_layouts_sha256=_producer_digest(field_layouts.to_dict()))
+
+
+def test_reviewed_Qwen2_compares_public_prompt_layouts_on_the_same_pair(
+        reviewed_Qwen2_retention_artifacts, tmp_path):
+    standard = reviewed_Qwen2_retention_artifacts["normal"][0]
+    field_layouts = reviewed_Qwen2_retention_artifacts["field_layouts"][0]
+    report = _compare_qwen_conditioning(standard, field_layouts)
+    assert report["schema"] == "reviewed-qwen-source-conditioning-comparison/v1"
+    assert report["compared_conditioning_profiles"] == {
+        "before": "qwen2-chatml-complete-legal-ir/v1",
+        "after": "qwen2-chatml-field-layouts/v1",
+    }
+    assert report["denominator"] == report["paired_exactness_transitions"]["denominator"] == 3
+    assert report["before_decoder"] == report["after_decoder"]
+    left, right = report["before_source_generation"], report["after_source_generation"]
+    assert left["checkpoint_pair"] == right["checkpoint_pair"]
+    assert left["input_receipt"] == right["input_receipt"]
+    assert left["input_receipt"]["target_access_performed"] is False
+    assert "retention_rate" not in report
+    assert report["loaded_checkpoint_identity_verified"] is report["proof_authority"] is False
+    for arm in ("before", "after"):
+        assert report["generation_token_observations"][arm]["trace_row_count"] == 3
+        assert sum(report[arm + "_outcome_counts"].values()) == 3
+    with pytest.raises(ValueError, match="frozen producer inputs"):
+        _compare_reviewed_retention(standard, field_layouts)
+    (tmp_path / "matched-source-conditioning.json").write_text(
+        json.dumps(report, sort_keys=True, indent=2) + "\n")
+
+
+@pytest.mark.parametrize(("change", "diagnostic"), (
+    ("reversed", "standard and field-layout observations in order"),
+    ("checkpoint", "same checkpoint pair"),
+    ("deadline", "frozen producer inputs"),
+    ("missing-receipt", "standard and field-layout observations in order"),
+))
+def test_reviewed_Qwen2_conditioning_rejects_unmatched_panels(
+        reviewed_Qwen2_retention_artifacts, change, diagnostic):
+    standard = reviewed_Qwen2_retention_artifacts["normal"][0]
+    field_layouts = reviewed_Qwen2_retention_artifacts["field_layouts"][0]
+    if change == "reversed":
+        standard, field_layouts = field_layouts, standard
+    elif change == "checkpoint":
+        field_layouts = reviewed_Qwen2_retention_artifacts["field_layouts"][1]
+    elif change == "deadline":
+        offered = field_layouts.to_dict()
+        policy = offered["metadata"]["source_generation_observation"]["input_commitment"]["generation_policy"]
+        policy["max_generation_seconds"] += 1
+        field_layouts = _recommit_Qwen2_retention(field_layouts, offered)
+    else:
+        standard = reviewed_Qwen2_retention_artifacts["errors"][0]
+    with pytest.raises(ValueError, match=diagnostic):
+        _compare_qwen_conditioning(standard, field_layouts)
 
 
 def _recommit_Qwen2_retention(artifact, offered, *, prefix="reviewed-decoder-qwen2-profiled-producer/v1:"):

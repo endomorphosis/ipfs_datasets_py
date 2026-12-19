@@ -284,6 +284,16 @@ The screen rejects that exact subtree and its SHA256 with or without the
 `sha256:` prefix. A different expression may still be used if it satisfies
 the existing source, split and review requirements.
 
+For the Qwen source-only prompt ablation, pass the original independently
+pinned evaluation artifacts to `compare_reviewed_qwen_source_conditioning_profiles`.
+Select the standard complete LegalIR prompt first and the fixed public
+field layouts second. Both panels must retain the same reviewed rows,
+source preparation, tokenizer, declared model and optimizer pair, and
+generation budgets. The comparator replays both saved panels and reports
+paired structural exactness, output dispositions and emitted tokens. The
+comparison operates on saved observations. Use retention comparison
+for a change of checkpoint under the same conditioning policy.
+
 For completed source-only preparations, a saved retention comparison
 reconstructs the interpretation context and source wire from the
 reviewed rows. It checks the exact producer receipt fields, access flags,

@@ -12972,6 +12972,8 @@ The canonical compiler and reverse renderer now treat a hyphen, en dash or em da
 
 The original V12 inference parent can now replay a held-out physical handoff after its original files are removed. It accepts the existing V4 retained table selection, checks the aggregate table bytes before launching the worker, and rebuilds the independently pinned handoff after the child exits. A signed fictional three-row cohort passed the normal CLI replay with a restored checkpoint and zero optimizer steps. The generation outcomes remain a separate observation from successful replay.
 
+The saved evaluator now accepts the live source-only Qwen field-layout policy. The prompt comparison checks independently pinned artifacts with the same reviewed rows, prepared source, declared checkpoint pair, and generation limits. The tiny local BF16 fixture used the same model for both prompts. Each arm made six observed forwards and ended with all three rows incomplete at its three-token limit. The 51 local checks include separate checkpoint, policy and retention refusals.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer
