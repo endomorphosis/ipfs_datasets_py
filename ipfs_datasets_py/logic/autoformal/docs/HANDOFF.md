@@ -13222,6 +13222,12 @@ Reviewed retrieval judgment accounting now counts each protected holdout sample 
 
 External benchmark reports now show generation dispositions over the full enrolled cohort. Abstention, unsupported, incomplete, invalid and error outcomes are distinct from missing predictions, legacy omissions and conflicting labels. Rates are unavailable for an empty cohort. This is recorded output coverage. The existing validity and promotion-selection bases remain intact. All 455 local benchmark and promotion checks passed together with the qualified retrieval metric changes.
 
+Proof-feedback ablation reports now use only actually paired family observations within each repeat. Unavailable metrics have null deltas and zero paired repeats. In a fictional saved panel, an unobserved repeat previously pulled the compiler-loss improvement from 0.31 to 0.025. The current report schema records the new attribution, and original v2 receipts replay with their historic calculation and original content identity. All 408 local ablation and trainer tests passed. No new legal or model-quality claim follows from this reporting change.
+
+The grouped Lean audit reads LF and CRLF physical build lines and accepts Lake's canonical ./ prefix for an already selected relative source path. It still requires the exact expected files and declaration names, empty dependencies, unique reports and successful build summary. All 53 grouped owning and 72 shared Lake tests passed locally. These are software qualification results.
+
+Live typed normalization now preserves registered extension binders and term result sorts and keeps operands whose variables share names but have different sorts. Scope-aware comparison distinguishes captured from free variables. Commutative trees remain deterministic when the retained ordering digest ties. Existing v1 fingerprint bytes are preserved for archived identities, with the live typed comparison used for deduplication. The 649 local syntax and counted/relational tests include the retained mixed alternatives.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer

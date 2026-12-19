@@ -467,9 +467,13 @@ def stage_group_project(directory, project):
 
 def _group_reports(raw, expected):
     """Accept only complete named reports in the clean build log, counted once."""
-    pattern = re.compile(r"^info: ([A-Za-z0-9_/]+\.lean):[0-9]+:[0-9]+: '([A-Za-z0-9_.]+)' does not depend on any axioms$")
+    pattern = re.compile(
+        r"info: (?:\./)?([A-Za-z0-9_/]+\.lean):[0-9]+:[0-9]+: "
+        r"'([A-Za-z0-9_.]+)' does not depend on any axioms"
+    )
+    lines = re.split(r"\r?\n", raw.decode())
     seen = {}
-    for line in raw.decode().split("\n"):
+    for line in lines:
         match = pattern.fullmatch(line)
         if match:
             filename, name = match.groups()
@@ -480,7 +484,7 @@ def _group_reports(raw, expected):
                      "unexpected or incomplete Lean diagnostic")
     _require(seen and seen == expected, "missing, extra or shifted Lean report")
     _require(any(re.fullmatch(r"Build completed successfully \([0-9]+ jobs\)\.", line)
-                 for line in raw.decode().splitlines()), "missing successful build summary")
+                 for line in lines), "missing successful build summary")
     return len(seen)
 
 

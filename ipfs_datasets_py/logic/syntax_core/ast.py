@@ -511,13 +511,15 @@ class LogicNode:
             if self.sort is not None and self.sort.is_bool:
                 return ExprCategory.FORMULA
             return ExprCategory.TERM
+        if kind is NodeKind.EXTENSION or kind == NodeKind.EXTENSION.value:
+            if self.sort is not None and not self.sort.is_bool:
+                return ExprCategory.TERM
+            return ExprCategory.FORMULA
         if isinstance(kind, NodeKind):
             if kind in _TERM_KINDS:
                 return ExprCategory.TERM
             if kind in _FORMULA_KINDS:
                 return ExprCategory.FORMULA
-        if kind == NodeKind.EXTENSION or kind == NodeKind.EXTENSION.value:
-            return ExprCategory.FORMULA
         raise AstError(f"unknown node kind category for {kind!r}")
 
     @property

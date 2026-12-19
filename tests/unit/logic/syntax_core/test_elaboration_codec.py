@@ -14,6 +14,7 @@ import json
 
 import pytest
 
+from ipfs_datasets_py.logic.syntax_core.algebra import alpha_equivalent, semantic_identity
 from ipfs_datasets_py.logic.syntax_core.ast import (
     Binder,
     LogicNode,
@@ -489,6 +490,58 @@ def test_normalization_idempotent_and() -> None:
     second = normalize(first)
     assert first.to_dict() == second.to_dict()
     assert DEFAULT_NORMALIZER.is_normalized(first)
+
+
+
+@pytest.mark.parametrize("connective", ["and", "or"])
+def test_normalization_keeps_same_named_variables_in_distinct_sorts(connective) -> None:
+    person = _person()
+    event = atomic_sort("Event")
+    signature = many_sorted_fol_signature("sig:sort-contrast", sorts=(person, event))
+
+    def equality(id_, sort):
+        return mk_equality(
+            id_, mk_variable(f"{id_}:x", "x", sort), mk_variable(f"{id_}:y", "y", sort)
+        )
+
+    persons = equality("n:persons", person)
+    events = equality("n:events", event)
+    assignment = {
+        ("Person", "x"): "alice", ("Person", "y"): "alice",
+        ("Event", "x"): "file", ("Event", "y"): "deliver",
+    }
+
+    def truth(node):
+        if node.kind is NodeKind.AND:
+            return all(map(truth, node.arguments))
+        if node.kind is NodeKind.OR:
+            return any(map(truth, node.arguments))
+        assert node.kind is NodeKind.EQUALITY
+        left, right = node.arguments
+        return assignment[left.result_sort.name, left.symbol] == assignment[
+            right.result_sort.name, right.symbol
+        ]
+
+    root = (
+        mk_and("n:mixed", persons, events)
+        if connective == "and"
+        else mk_or("n:mixed", events, persons)
+    )
+    result = LogicElaborator(signature=signature).elaborate(root)
+    assert result.backend_ready and result.normalized_root is not None
+    assert truth(result.root) is (connective == "or")
+    assert truth(result.normalized_root) == truth(result.root)
+    assert len(result.normalized_root.arguments) == 2
+    reverse = (
+        mk_and("n:reverse", events, persons)
+        if connective == "and"
+        else mk_or("n:reverse", persons, events)
+    )
+    assert normalize(reverse).to_dict() == result.normalized_root.to_dict()
+    assert not alpha_equivalent(persons, events)
+    assert semantic_identity(persons) == semantic_identity(events) == (
+        "eb3a0f1e7566b7c619295aea6f276c1765aac88e13d52e22339c281ceac57bc4"
+    )
 
 
 def test_normalization_idempotent_or_and_iff() -> None:

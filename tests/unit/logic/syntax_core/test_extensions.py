@@ -11,6 +11,7 @@ from __future__ import annotations
 import pytest
 
 from ipfs_datasets_py.logic.syntax_core.algebra import (
+    alpha_equivalent,
     free_variables,
     semantic_identity,
     substitute,
@@ -21,8 +22,10 @@ from ipfs_datasets_py.logic.syntax_core.ast import (
     NodeKind,
     TypedExpression,
     elaborate,
+    mk_and,
     mk_constant,
     mk_extension,
+    mk_forall,
     mk_predicate,
     mk_variable,
 )
@@ -57,6 +60,7 @@ from ipfs_datasets_py.logic.syntax_core.extensions import (
 )
 from ipfs_datasets_py.logic.syntax_core.signatures import (
     atomic_sort,
+    many_sorted_fol_signature,
     propositional_signature,
 )
 
@@ -438,6 +442,97 @@ def test_binder_position_descriptor() -> None:
     assert report.ok is True
     # Binder scopes over children for free-variable collection.
     assert "a" not in node.free_variable_names()
+
+
+
+def test_normalization_preserves_registered_extension_scope() -> None:
+    person = atomic_sort("Person")
+    signature = many_sorted_fol_signature(
+        "sig:scope", sorts=(person,), predicates=(("authorized", (person,)),)
+    )
+    registry = empty_extension_registry()
+    descriptor = ExtensionSchemaDescriptor(
+        schema_id="ext:fictional-scope/v1",
+        payload_schema="first_order.authored_scope/v1",
+        family=signature.family,
+        profile=signature.profile,
+        features=("authored_scope",),
+        child_positions=(ExtensionPosition("body", "child", category="formula"),),
+        binder_positions=(ExtensionPosition("actor", "binder", sort=person),),
+    )
+    registry.register(descriptor)
+
+    def scoped(id_, binder, actor):
+        return mk_extension(
+            id_, family=signature.family, profile=signature.profile,
+            features=descriptor.features, payload_schema=descriptor.payload_schema,
+            payload={"operation": "there-exists"},
+            children=(mk_predicate(f"{id_}:authorized", "authorized", (
+                mk_variable(f"{id_}:actor", actor, person),
+            )),),
+            binders=(Binder(binder, person),),
+        )
+
+    shadowed = scoped("n:shadowed", "alice", "alice")
+    renamed = scoped("n:renamed", "carol", "carol")
+    outer = scoped("n:outer", "bob", "alice")
+    node = mk_forall("n:closed", (Binder("alice", person),),
+                     mk_and("n:body", shadowed, renamed, outer))
+    elaborator = LogicElaborator(signature=signature, extension_registry=registry)
+    result = elaborator.elaborate(node)
+    assert result.backend_ready and result.normalized_root is not None
+    assert result.root.free_variable_names() == result.normalized_root.free_variable_names() == frozenset()
+    normalized_body, = result.normalized_root.arguments
+    assert normalized_body.kind is NodeKind.AND
+    assert len(normalized_body.arguments) == 2
+    assert all(registry.validate_extension(child).ok for child in normalized_body.arguments)
+    assert alpha_equivalent(shadowed, renamed)
+    assert not alpha_equivalent(shadowed, outer)
+    assert semantic_identity(shadowed) == semantic_identity(outer)
+    assert elaborator.normalize_expression(result.normalized_root).to_dict() == result.normalized_root.to_dict()
+
+    def truth(expression, environment):
+        people = ("admitted", "unadmitted")
+        if expression.kind is NodeKind.FORALL:
+            binder, = expression.binders
+            body, = expression.arguments
+            return all(truth(body, environment | {binder.name: actor}) for actor in people)
+        if expression.kind is NodeKind.AND:
+            return all(truth(child, environment) for child in expression.arguments)
+        if expression.kind is NodeKind.EXTENSION:
+            binder, = expression.binders
+            body, = expression.extension.children
+            return any(truth(body, environment | {binder.name: actor}) for actor in people)
+        assert expression.kind is NodeKind.PREDICATE and expression.symbol == "authorized"
+        actor, = expression.arguments
+        return environment[actor.symbol] == "admitted"
+
+    assert truth(result.root, {}) is False
+    assert truth(result.normalized_root, {}) is False
+
+
+def test_normalization_retains_registered_non_boolean_result_sort() -> None:
+    person = atomic_sort("Person")
+    signature = many_sorted_fol_signature("sig:term-extension", sorts=(person,))
+    registry = empty_extension_registry()
+    descriptor = ExtensionSchemaDescriptor(
+        schema_id="ext:actor/v1",
+        payload_schema="first_order.authored_actor/v1",
+        family=signature.family,
+        profile=signature.profile,
+        features=("authored_actor",),
+        result_category="term",
+        result_sort=person,
+    )
+    registry.register(descriptor)
+    node = mk_extension(
+        "n:actor", family=signature.family, profile=signature.profile,
+        features=descriptor.features, payload_schema=descriptor.payload_schema,
+        payload={"actor": "alice"}, sort=person,
+    )
+    result = LogicElaborator(signature=signature, extension_registry=registry).elaborate(node)
+    assert result.backend_ready and result.normalized_root is not None
+    assert result.root.result_sort == result.normalized_root.result_sort == person
 
 
 def test_registry_to_dict_round_trip() -> None:

@@ -53,7 +53,12 @@ from .trusted_feedback_trainer import (
 )
 
 
-PROOF_FEEDBACK_ABLATION_REPORT_SCHEMA_VERSION: Final = "legal-ir-proof-feedback-causal-ablation-v2"
+PROOF_FEEDBACK_ABLATION_REPORT_SCHEMA_VERSION: Final = "legal-ir-proof-feedback-causal-ablation-v3"
+_LEGACY_ABLATION_REPORT_SCHEMA_VERSION: Final = "legal-ir-proof-feedback-causal-ablation-v2"
+_TYPED_ABLATION_REPORT_SCHEMA_VERSION: Final = "legal-ir-typed-feedback-research-v2"
+_TYPED_ABLATION_REPORT_SCHEMAS: Final = frozenset({
+    _TYPED_FEEDBACK_RESEARCH_SCHEMA, _TYPED_ABLATION_REPORT_SCHEMA_VERSION,
+})
 NO_FEEDBACK_ARM: Final = "none"
 HAMMER_ONLY_ARM: Final = "hammer"
 VERIFIED_LEANSTRAL_HAMMER_ARM: Final = "verified_leanstral_hammer"
@@ -181,7 +186,7 @@ class _TypedResearchAblationEvidence(TrustedFeedbackAblationEvidence):
 
 @dataclass(frozen=True)
 class ProofFeedbackAblationReport(_SerializableMapping):
-    """A measured update and its controls, with a legacy diagnostic projection."""
+    """A measured update and its controls, with versioned family diagnostics."""
 
     ablation_id: str
     holdout_id: str
@@ -214,7 +219,7 @@ class ProofFeedbackAblationReport(_SerializableMapping):
     @property
     def production_writes_allowed(self) -> bool:
         return (
-            self.report_schema_version != _TYPED_FEEDBACK_RESEARCH_SCHEMA
+            self.report_schema_version not in _TYPED_ABLATION_REPORT_SCHEMAS
             and self.to_trusted_feedback_ablation_evidence().production_writes_allowed
         )
 
@@ -227,7 +232,7 @@ class ProofFeedbackAblationReport(_SerializableMapping):
         return "passed" if self.production_writes_allowed else "blocked"
 
     def to_trusted_feedback_ablation_evidence(self) -> TrustedFeedbackAblationEvidence:
-        typed = self.report_schema_version == _TYPED_FEEDBACK_RESEARCH_SCHEMA
+        typed = self.report_schema_version in _TYPED_ABLATION_REPORT_SCHEMAS
         evidence_type = _TypedResearchAblationEvidence if typed else TrustedFeedbackAblationEvidence
         return evidence_type(
             ablation_id=self.ablation_id,
@@ -250,7 +255,7 @@ class ProofFeedbackAblationReport(_SerializableMapping):
         )
 
     def to_dict(self) -> dict[str, Any]:
-        typed = self.report_schema_version == _TYPED_FEEDBACK_RESEARCH_SCHEMA
+        typed = self.report_schema_version in _TYPED_ABLATION_REPORT_SCHEMAS
         return {
             "ablation_id": self.ablation_id,
             "arm_results": [result.to_dict() for result in self.arm_results],
@@ -499,6 +504,7 @@ def _summarize_trial(
     holdout_overlap: bool,
     candidate_arm: str = VERIFIED_LEANSTRAL_HAMMER_ARM,
     arms: Sequence[str] = PROOF_FEEDBACK_ABLATION_ARMS,
+    report_schema_version: str = PROOF_FEEDBACK_ABLATION_REPORT_SCHEMA_VERSION,
 ) -> ProofFeedbackAblationReport:
     """Use the same rounded observations for measurement and receipt replay."""
     typed = candidate_arm == VERIFIED_TYPED_FEEDBACK_ARM
@@ -549,18 +555,21 @@ def _summarize_trial(
         [result for result in all_results if result.arm == NO_FEEDBACK_ARM],
         [result for result in all_results if result.arm == candidate_arm],
     )
-    per_family_deltas = {
-        arm: _mean_per_family_deltas(
-            [
-                _per_family_deltas(
-                    by_repeat_arm[(repeat, NO_FEEDBACK_ARM)].view_family_metrics,
-                    by_repeat_arm[(repeat, arm)].view_family_metrics,
-                )
-                for repeat in range(int(cfg.repeat_count))
-            ]
-        )
-        for arm in arms if arm != NO_FEEDBACK_ARM
-    }
+    per_family_deltas = {}
+    for arm in arms:
+        if arm == NO_FEEDBACK_ARM:
+            continue
+        pairs = [
+            (by_repeat_arm[(repeat, NO_FEEDBACK_ARM)].view_family_metrics,
+             by_repeat_arm[(repeat, arm)].view_family_metrics)
+            for repeat in range(int(cfg.repeat_count))
+        ]
+        if report_schema_version == _LEGACY_ABLATION_REPORT_SCHEMA_VERSION:
+            per_family_deltas[arm] = _mean_per_family_deltas(
+                [_per_family_deltas(before, after) for before, after in pairs]
+            )
+        else:
+            per_family_deltas[arm] = _paired_per_family_deltas(pairs)
 
     reasons = _block_reasons(
         fixed_sample_set=fixed_sample_set,
@@ -585,7 +594,7 @@ def _summarize_trial(
             reasons += ("typed_feedback_updates_not_matched",)
     elif not _matched_treatments(all_results, trial):
         reasons += ("matched_feedback_updates_missing",)
-    schema = _TYPED_FEEDBACK_RESEARCH_SCHEMA if typed else PROOF_FEEDBACK_ABLATION_REPORT_SCHEMA_VERSION
+    schema = _TYPED_ABLATION_REPORT_SCHEMA_VERSION if typed else report_schema_version
     descriptor = {
         "report_schema_version": schema,
         "holdout_id": holdout_id,
@@ -673,7 +682,10 @@ def _replay_for_update(
     Retained holdout hashes establish consistency and isolation. As with the
     legacy evidence, an independent caller must choose the original report.
     """
-    if payload.get("report_schema_version") != PROOF_FEEDBACK_ABLATION_REPORT_SCHEMA_VERSION:
+    report_schema_version = payload.get("report_schema_version")
+    if report_schema_version not in (
+        PROOF_FEEDBACK_ABLATION_REPORT_SCHEMA_VERSION, _LEGACY_ABLATION_REPORT_SCHEMA_VERSION,
+    ):
         return False
     trial = payload["trial"]
     rows = payload["arm_results"]
@@ -745,6 +757,7 @@ def _replay_for_update(
     replay = _summarize_trial(
         results, cfg, cfg.holdout_id, train_ids, heldout_ids, payload["baseline_state_sha256"],
         trial, fixed_sample_set=True, holdout_overlap=False,
+        report_schema_version=report_schema_version,
     )
     return (
         replay.production_writes_allowed
@@ -1104,10 +1117,45 @@ def _block_reasons(
     return tuple(dict.fromkeys(reasons))
 
 
+def _paired_per_family_deltas(
+    pairs: Sequence[tuple[Mapping[str, Mapping[str, Any]], Mapping[str, Mapping[str, Any]]]],
+) -> dict[str, dict[str, Mapping[str, Any]]]:
+    """Measure the same family and metric in both arms of each repeat."""
+    deltas: dict[str, dict[str, Mapping[str, Any]]] = {}
+    for family in LEGAL_IR_VIEW_FAMILIES:
+        deltas[family] = {}
+        for group, names in _ATTRIBUTION_GROUPS.items():
+            measurements: dict[str, list[float]] = {name: [] for name in names}
+            for baseline, candidate in pairs:
+                before = baseline.get(family, {})
+                after = candidate.get(family, {})
+                for name, values in measurements.items():
+                    if all(
+                        isinstance(row.get("observed_metrics"), (list, tuple))
+                        and name in row["observed_metrics"]
+                        and type(row.get(name)) in (int, float) and math.isfinite(row[name])
+                        for row in (before, after)
+                    ):
+                        values.append(_metric_improvement(before, after, name))
+            means = {
+                name: round(_mean_finite(values), 12) if values else None
+                for name, values in measurements.items()
+            }
+            observed = [name for name, value in means.items() if value is not None]
+            deltas[family][group] = {
+                "metric_deltas": means,
+                "observed_metrics": sorted(observed),
+                "paired_repeat_counts": {name: len(values) for name, values in measurements.items()},
+                "score_delta": round(_mean_finite(means[name] for name in observed), 12) if observed else None,
+            }
+    return deltas
+
+
 def _per_family_deltas(
     baseline: Mapping[str, Mapping[str, Any]],
     candidate: Mapping[str, Mapping[str, Any]],
 ) -> dict[str, dict[str, Mapping[str, Any]]]:
+    """Retain the original attribution calculation for v2 report replay."""
     deltas: dict[str, dict[str, Mapping[str, Any]]] = {}
     for family in LEGAL_IR_VIEW_FAMILIES:
         base_metrics = dict(baseline.get(family, {}) or {})

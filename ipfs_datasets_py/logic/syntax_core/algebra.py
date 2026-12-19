@@ -451,6 +451,7 @@ def _alpha_canonical(
     next_index: int,
     budget: _Budget,
     depth: int,
+    typed: bool = False,
 ) -> Any:
     """Return a JSON-ready alpha-canonical structure (de Bruijn for bound vars).
 
@@ -467,7 +468,10 @@ def _alpha_canonical(
     if _is_variable(kind):
         if node.symbol in env:
             return {"k": "variable", "b": env[node.symbol]}
-        return {"k": "variable", "f": node.symbol}
+        free_variable = {"k": "variable", "f": node.symbol}
+        if typed and node.sort is not None:
+            free_variable["sort"] = node.sort.to_dict()
+        return free_variable
 
     if kind is NodeKind.CONSTANT or kind == NodeKind.CONSTANT.value:
         payload: dict[str, Any] = {"k": "constant", "s": node.symbol}
@@ -497,6 +501,7 @@ def _alpha_canonical(
                 next_index=index,
                 budget=budget,
                 depth=depth + 1,
+                typed=typed,
             ),
         }
 
@@ -508,6 +513,7 @@ def _alpha_canonical(
             next_index=next_index,
             budget=budget,
             depth=depth + 1,
+            typed=typed,
         )
         local = dict(env)
         local[binder.name] = next_index
@@ -517,6 +523,7 @@ def _alpha_canonical(
             next_index=next_index + 1,
             budget=budget,
             depth=depth + 1,
+            typed=typed,
         )
         return {
             "k": "let",
@@ -537,7 +544,20 @@ def _alpha_canonical(
             if hasattr(ext.profile, "to_dict")
             else ext.profile
         )
+        child_env = env
+        child_next_index = next_index
+        type_fields = {}
+        if typed:
+            child_env = dict(env)
+            for binder in node.binders:
+                child_env[binder.name] = child_next_index
+                child_next_index += 1
+            type_fields = {
+                "binders": [binder.sort.to_dict() for binder in node.binders],
+                "sort": None if node.sort is None else node.sort.to_dict(),
+            }
         return {
+            **type_fields,
             "k": "extension",
             "family": family,
             "profile": profile,
@@ -547,20 +567,22 @@ def _alpha_canonical(
             "children": [
                 _alpha_canonical(
                     child,
-                    env=env,
-                    next_index=next_index,
+                    env=child_env,
+                    next_index=child_next_index,
                     budget=budget,
                     depth=depth + 1,
+                    typed=typed,
                 )
                 for child in ext.children
             ],
             "arguments": [
                 _alpha_canonical(
                     arg,
-                    env=env,
-                    next_index=next_index,
+                    env=child_env,
+                    next_index=child_next_index,
                     budget=budget,
                     depth=depth + 1,
+                    typed=typed,
                 )
                 for arg in node.arguments
             ],
@@ -579,6 +601,7 @@ def _alpha_canonical(
             next_index=next_index,
             budget=budget,
             depth=depth + 1,
+            typed=typed,
         )
         for arg in node.arguments
     ]
@@ -611,7 +634,7 @@ def _alpha_equivalent(
             return False
         if left_bound:
             return env_left[left.symbol] == env_right[right.symbol]
-        return left.symbol == right.symbol
+        return left.symbol == right.symbol and left.sort == right.sort
 
     if lk is NodeKind.CONSTANT or lk == NodeKind.CONSTANT.value:
         if left.symbol != right.symbol:
@@ -700,13 +723,24 @@ def _alpha_equivalent(
             return False
         if len(left.arguments) != len(right.arguments):
             return False
+        if left.sort != right.sort or len(left.binders) != len(right.binders):
+            return False
+        local_l = dict(env_left)
+        local_r = dict(env_right)
+        index = next_index
+        for lb, rb in zip(left.binders, right.binders):
+            if lb.sort != rb.sort:
+                return False
+            local_l[lb.name] = index
+            local_r[rb.name] = index
+            index += 1
         for lc, rc in zip(le.children, rext.children):
             if not _alpha_equivalent(
                 lc,
                 rc,
-                env_left=env_left,
-                env_right=env_right,
-                next_index=next_index,
+                env_left=local_l,
+                env_right=local_r,
+                next_index=index,
                 budget=budget,
                 depth=depth + 1,
             ):
@@ -715,9 +749,9 @@ def _alpha_equivalent(
             if not _alpha_equivalent(
                 la,
                 ra,
-                env_left=env_left,
-                env_right=env_right,
-                next_index=next_index,
+                env_left=local_l,
+                env_right=local_r,
+                next_index=index,
                 budget=budget,
                 depth=depth + 1,
             ):
@@ -1078,16 +1112,26 @@ class LogicExpressionAlgebra:
         )
 
     def semantic_identity(self, node: LogicNode) -> str:
-        """SHA-256 digest of the alpha-canonical form of *node*.
+        """Return the persisted v1 digest of the alpha-canonical form.
 
-        Alpha-equivalent expressions share this digest.  Node ids, source
-        ranges, and metadata do not participate.
+        The v1 encoding omits free-variable sorts and extension binder/result
+        types. Use ``alpha_equivalent`` for live typed comparisons. Node ids,
+        source ranges, and metadata do not participate in either operation.
         """
 
         canonical = self.alpha_canonical(node)
         # Wrap as mapping for canonical_json_bytes.
         payload = {"alpha": canonical, "v": 1}
         return content_sha256(canonical_json_bytes(payload))
+
+    def _typed_alpha_key(self, node: LogicNode) -> bytes:
+        """Exact live deduplication key, separate from the persisted v1 digest."""
+
+        return canonical_json_bytes(
+            _alpha_canonical(
+                node, env={}, next_index=0, budget=self._budget(), depth=0, typed=True
+            )
+        )
 
     def alpha_equivalent(self, left: LogicNode, right: LogicNode) -> bool:
         """Return whether *left* and *right* are alpha-equivalent."""

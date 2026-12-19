@@ -202,15 +202,46 @@ def test_saved_ablation_applies_observed_compiler_family_guard(second_loss, obse
         fixed_sample_set=True, holdout_overlap=False,
     )
     assert report.heldout_improvement > cfg.minimum_improvement
-    assert report.per_family_deltas[VERIFIED_LEANSTRAL_HAMMER_ARM]["deontic"]["compiler_ir"][
-        "metric_deltas"
-    ]["ir_cross_entropy_loss"] > 0.0
+    groups = report.per_family_deltas[VERIFIED_LEANSTRAL_HAMMER_ARM]["deontic"]
+    compiler = groups["compiler_ir"]
+    margins = [0.86 - 0.55] + ([0.86 - second_loss] if observed else [])
+    expected = sum(margins) / len(margins)
+    assert compiler["metric_deltas"] == {
+        "ir_cross_entropy_loss": pytest.approx(expected),
+        "ir_cosine_similarity": None,
+    }
+    assert compiler["observed_metrics"] == ["ir_cross_entropy_loss"]
+    assert compiler["paired_repeat_counts"] == {
+        "ir_cross_entropy_loss": len(margins), "ir_cosine_similarity": 0,
+    }
+    assert compiler["score_delta"] == pytest.approx(expected)
+    assert groups["proof"]["observed_metrics"] == []
+    assert groups["proof"]["score_delta"] is None
     saved = json.loads(json.dumps(report.to_dict()))
     replay_allowed = _replay_for_update(
         saved, items, {"training": train}, learning_rate=cfg.learning_rate,
         version_fingerprint=versions.fingerprint,
     )
     assert (report.metric_guardrails_passed, saved["production_writes_allowed"], replay_allowed) == (allowed,) * 3
+    if allowed:
+        saved["per_family_deltas"][VERIFIED_LEANSTRAL_HAMMER_ARM]["deontic"]["compiler_ir"][
+            "paired_repeat_counts"
+        ]["ir_cross_entropy_loss"] += 1
+        assert not _replay_for_update(
+            saved, items, {"training": train}, learning_rate=cfg.learning_rate,
+            version_fingerprint=versions.fingerprint,
+        )
+    if not observed:
+        legacy = _summarize_trial(
+            results, cfg, cfg.holdout_id, ("training",), ("heldout",), "a" * 64, trial,
+            fixed_sample_set=True, holdout_overlap=False,
+            report_schema_version="legal-ir-proof-feedback-causal-ablation-v2",
+        ).to_dict()
+        assert proof_feedback_content_digest(legacy) == "8095d2bc357f42da7ed7bc78c9608026cef4e74f2a4333dcd2a89375e56b26c5"
+        assert _replay_for_update(
+            legacy, items, {"training": train}, learning_rate=cfg.learning_rate,
+            version_fingerprint=versions.fingerprint,
+        )
 
 
 def test_ablation_runs_all_matched_arms_and_gates_trainer_writes() -> None:
