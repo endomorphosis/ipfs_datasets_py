@@ -1211,8 +1211,8 @@ def test_reviewed_inference_refuses_parent_receipt_when_final_validation_uses_de
     parent_code = inference.run_reviewed_source_inference_cycle.__code__
     verified = []
 
-    def check_outputs(cycle, request):
-        verify_outputs(cycle, request)
+    def check_outputs(cycle, request, *, physical_corpus_handoff=None):
+        verify_outputs(cycle, request, physical_corpus_handoff=physical_corpus_handoff)
         verified.append(True)
 
     def clock():
@@ -3018,13 +3018,79 @@ def _reviewed_Qwen2_saved_output_case(tmp_path, *, rich=False, failure=None, com
         compiler_artifact={"reviewed_source_span_producer_evaluation": payload},
         metadata={"source_generation_observation": generation, "source_generation_input_commitment_sha256": commitment_sha})
 
-    def write():
+    loader = {
+        "schema": "reviewed-local-decoder-runtime-load/v2",
+        "expected_backend_identity": request["backend_identity"],
+        "loaded_backend_identity": dict(request["backend_identity"]),
+        "artifacts": [dict(request["assets"][key]) for key in (
+            "recipe_artifact", "model_config_artifact", "tokenizer_artifact", "license_artifact",
+            "model_checkpoint", "optimizer_checkpoint",
+        )],
+        "producer_pins": dict(request["source_sha256"]),
+        "admission_profile": request["admission_profile"],
+        "runtime_profile": request["runtime_profile"],
+        "max_model_bytes": request["max_model_bytes"],
+        "device": "cpu",
+        "dtype": "bfloat16",
+        "checkpoint_restored": True,
+        "matched_pair": True,
+        "load_performed": True,
+        "restore_performed": True,
+        "optimizer_steps": 0,
+        "training_performed": False,
+        "downloads_performed": False,
+        "resource_granted": False,
+        "automatic_old_source_checkpoint_migration": False,
+        "license_bytes_are_permission": False,
+        "pretrained_quality_verified": False,
+        "legal_meaning_verified": False,
+        "proof_authority": False,
+        "convergence_proved": False,
+        "corpus_admitted": False,
+    }
+
+    def write(*, loader_output=loader):
         descriptors = {name: save(output / (name + ".json"), value)
-                       for name, value in (("evaluation", evaluation), ("loader", {}), ("generation", generation))}
+                       for name, value in (("evaluation", evaluation), ("loader", loader_output), ("generation", generation))}
         return dict(input_count=len(rows), output_artifacts=descriptors,
                     inference=dict(profile=request["schema"], **{name: ref["path"] for name, ref in descriptors.items()}))
 
     return worker, request, generation, evaluation, write
+
+
+@pytest.mark.parametrize("rich", [False, True], ids=["source-v9", "rich-v10"])
+@pytest.mark.parametrize("damage", [None, "missing", "model", "optimizer", "backend", "pins", "runtime",
+                                    "migration", "authority", "boolean-steps"])
+def test_reviewed_inference_Qwen2_outputs_bind_the_saved_loader(tmp_path, rich, damage):
+    worker, request, _, _, write = _reviewed_Qwen2_saved_output_case(tmp_path, rich=rich, failure="generation")
+    original = write()
+    loader_ref = original["output_artifacts"]["loader"]
+    loader = worker._parse_json(Path(loader_ref["path"]).read_bytes())
+    if damage == "missing":
+        loader.clear()
+    elif damage in ("model", "optimizer"):
+        index = 4 if damage == "model" else 5
+        loader["artifacts"][index]["sha256"] = "0" * 64
+    elif damage == "backend":
+        loader["loaded_backend_identity"]["backend_id"] = "different-backend"
+    elif damage == "pins":
+        loader["producer_pins"].clear()
+    elif damage == "runtime":
+        loader["runtime_profile"] = "builtin-llama-bfloat16/v1"
+    elif damage == "migration":
+        loader["explicit_source_epoch_migration_performed"] = True
+    elif damage == "authority":
+        loader["proof_authority"] = True
+    elif damage == "boolean-steps":
+        loader["optimizer_steps"] = True
+    cycle = write(loader_output=loader)
+    if damage is None:
+        inference._check_reviewed_evaluation_outputs(cycle, request)
+    else:
+        assert cycle["output_artifacts"]["loader"]["sha256"] != loader_ref["sha256"]
+        with pytest.raises(ValueError, match="Qwen2 saved loader"):
+            inference._check_reviewed_evaluation_outputs(cycle, request)
+    assert _sha(Path(loader_ref["path"])) == cycle["output_artifacts"]["loader"]["sha256"]
 
 
 @pytest.mark.parametrize("changed", [None, "record-digest", "row-tokens", "selection-digest", "target-access", "missing"])

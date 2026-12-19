@@ -647,6 +647,7 @@ class LegalIRArtifactGraphStore:
         self._role_hits: Counter[str] = Counter()
         self._consumer_requests: Counter[str] = Counter()
         self._consumer_hits: Counter[str] = Counter()
+        self._computed_wall_time_seconds = 0.0
         self._saved_wall_time_seconds = 0.0
 
     def _record_request(self, role: str, consumers: Sequence[str]) -> None:
@@ -785,9 +786,7 @@ class LegalIRArtifactGraphStore:
                     with self._lock:
                         self._stats["computations"] += 1
                         self._stats["node_materializations"] += bundle.node_count
-                        self._stats["computed_wall_time_milliseconds"] += int(
-                            round(elapsed * 1000.0)
-                        )
+                        self._computed_wall_time_seconds += elapsed
             future.set_result(bundle)
             return bundle
         except BaseException as exc:
@@ -823,10 +822,7 @@ class LegalIRArtifactGraphStore:
                 "provenance_rejections": int(stats.get("provenance_rejections", 0)),
                 "memory_evictions": int(stats.get("memory_evictions", 0)),
                 "saved_wall_time_seconds": round(self._saved_wall_time_seconds, 9),
-                "computed_wall_time_seconds": round(
-                    int(stats.get("computed_wall_time_milliseconds", 0)) / 1000.0,
-                    3,
-                ),
+                "computed_wall_time_seconds": round(self._computed_wall_time_seconds, 3),
                 "role_requests": dict(sorted(self._role_requests.items())),
                 "role_hits": dict(sorted(self._role_hits.items())),
                 "consumer_requests": dict(sorted(self._consumer_requests.items())),

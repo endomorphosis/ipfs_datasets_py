@@ -81,6 +81,10 @@ assignment maps. The compact `ir_split_manifest.json` from the campaign
 sealer also supplies assignment-only evidence. For either a direct or nested
 campaign manifest, the guard enforces its `leakage_report` alongside any other
 saved restrictions. A saved refusal still blocks an agreeing pair.
+A supplied saved guard must be an object. Violations must be a sequence
+of records, and blocked operation names must be strings. A malformed
+value blocks the operation even when another view reports success.
+Earlier guards that omit these fields still retain their recorded outcome.
 
 ## External expert benchmark inputs
 

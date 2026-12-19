@@ -1578,36 +1578,63 @@ def _compiled_replay(inputs, *, receipt, script_source, expected, out, executabl
             "seconds": observed["elapsed_seconds"]}
 
 
+def _require_clean_native_observation(obs, command, message):
+    """Validate a saved successful native process before reading its proof output."""
+    require(type(obs) is dict, message)
+    pid, returncode, lifecycle = obs.get("pid"), obs.get("returncode"), obs.get("native_lifecycle")
+    require(obs.get("command") == command and obs.get("runtime") == "native"
+            and type(pid) is int and pid > 0 and type(returncode) is int and returncode == 0
+            and obs.get("termination_reason") == "completed" and obs.get("error") == ""
+            and type(obs.get("stdout")) is str and type(obs.get("stderr")) is str
+            and all(obs.get(k) is False for k in ("output_truncated", "cancelled", "resource_exhausted",
+                "unavailable", "timed_out", "workspace_limit_exceeded", "process_tree_terminated"))
+            and obs.get("workspace_cleaned") is True
+            and type(lifecycle) is dict and lifecycle.get("cleanup_confirmed") is True, message)
+
+
 def _checked_module(directory, result, binaries, *, template=False):
     """Consume only the trusted local proof chain. Do not execute a foreign .olean."""
     from . import legal_corpus_lake as corpus
 
-    require(result["passed"] is True and result["binary_match"] and result["binaries"] == binaries
+    require(result["passed"] is True and result["binary_match"] is True and result["binaries"] == binaries
             and not result["diagnostics"], "failed local module check")
     raw = (directory/"process.json").read_bytes()
     require(sha(raw) == result["process_sha256"], "changed build process")
     obs = json.loads(raw)
+    require(type(obs) is dict, "different local build process")
+    command = obs.get("command")
+    require(type(command) is list and command and type(command[0]) is str and command[0] in binaries,
+            "different local build process")
+    executable = command[0]
+    if template:
+        name = "lake"
+        arguments = ["build", "legal"]
+    else:
+        module = result["module"]
+        require(type(module) is str and re.fullmatch(r"USCode[A-Za-z0-9]+", module), "local module altered")
+        name = "lean"
+        arguments = ["./" + module + ".lean", "-o", module + ".olean"]
+    require(Path(executable).name == name, "different local build process")
+    _require_clean_native_observation(obs, [executable, *arguments], "different local build process")
     raw = (directory/"theorems.json").read_bytes()
     if not template:
         require(sha(raw) == result["theorems_sha256"], "changed local theorem table")
     paths = json.loads(raw)
     deps, errors, clean = corpus._empty_axiom_observations(obs["stdout"], obs["stderr"], list(paths),
                                                           source_overrides=paths)
-    require(clean and not errors and obs["returncode"] == 0 and not obs["error"] and not obs["output_truncated"]
-            and obs["workspace_cleaned"] and obs["native_lifecycle"]["cleanup_confirmed"]
+    require(clean and not errors and type(result["expected"]) is type(result["axiom_reports"]) is int
             and result["expected"] == result["axiom_reports"] == len(deps) == len(paths) > 0, "local axiom audit")
     if template:
         modules = {k.removesuffix(".lean") for k in result["sources"] if k.endswith(".lean")}
         prefix = ".lake/build/lib/lean/"
-        require(result["sources_unchanged"] and len(modules) == result["modules"]
+        require(result["sources_unchanged"] is True and type(result["modules"]) is int
+                and len(modules) == result["modules"]
                 and set(result["objects"]) == {prefix+m+".olean" for m in modules}, "template module mismatch")
         u._stage_checked_files(directory/"project", result["sources"], keep=False)
         return u._stage_checked_files(directory/"compiled",
             {k.removeprefix(prefix): v for k, v in result["objects"].items()})
-    name = result["module"]
-    require(re.fullmatch(r"USCode[A-Za-z0-9]+", name) and result["source_match"]
-            and set(result["compiled"]) == {name+".olean"}
-            and file_sha(directory/(name+".lean")) == result["source_sha256"], "local module altered")
+    require(result["source_match"] is True and set(result["compiled"]) == {module+".olean"}
+            and file_sha(directory/(module+".lean")) == result["source_sha256"], "local module altered")
     return u._stage_checked_files(directory, result["compiled"])
 
 
@@ -12748,12 +12775,8 @@ def rebuild_snapshot_corpus(proof, *, manifest_sha256, lake_executable, out):
 def _rebuild_process(path, pin, command, *, reader=False):
     """Recheck the local observation, including the native invocation and cleanup."""
     obs = _pinned_json(path, pin)
-    require(obs["command"] == command and obs["runtime"] == "native" and type(obs["pid"]) is int and obs["pid"] > 0
-            and type(obs["returncode"]) is int and obs["returncode"] == 0 and obs["termination_reason"] == "completed"
-            and not obs["error"] and all(obs[k] is False for k in ("output_truncated", "cancelled", "resource_exhausted",
-                "unavailable", "timed_out", "workspace_limit_exceeded", "process_tree_terminated"))
-            and obs["workspace_cleaned"] is True and obs["native_lifecycle"]["cleanup_confirmed"] is True
-            and (not reader or (not obs["stderr"] and obs["stdout"] == "".join(m+"\n" for m in u.member_names()))),
+    _require_clean_native_observation(obs, command, "changed local native observation")
+    require(not reader or (not obs["stderr"] and obs["stdout"] == "".join(m+"\n" for m in u.member_names())),
             "changed local native observation")
     _replay_fields({"elapsed_seconds": obs["elapsed_seconds"]}, "elapsed_seconds")
     return obs["elapsed_seconds"]

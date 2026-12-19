@@ -970,10 +970,15 @@ def test_reviewed_pair_masks_refuse_conflicting_labels_for_exact_endpoint_aliase
     assert not any(map(any, report["objective_permitted_negative_mask"]))
 
 
-@pytest.mark.parametrize("version", ["v2", "v3", "v4"])
-@pytest.mark.parametrize("same_unit_relation", ["incompatible", "unknown"])
+@pytest.mark.parametrize(("version", "separate_assessment"), [
+    pytest.param("v2", False, id="v2-same-assessment"),
+    pytest.param("v3", False, id="v3-same-assessment"),
+    pytest.param("v4", False, id="v4-same-assessment"),
+    pytest.param("v2", True, id="v2-separate-assessment"),
+])
+@pytest.mark.parametrize("same_unit_relation", ["incompatible", "unknown", "analogy"])
 def test_reviewed_pair_mask_cannot_contradict_current_exact_endpoint_admission(
-        request, version, same_unit_relation):
+        request, version, same_unit_relation, separate_assessment):
     case = reviewed_pair_clone_v2(request.getfixturevalue("reviewed_pair_case_" + version))
     body = case["preparation_inputs"]["body"]
     source, other_source = body["source_endpoints"][:2]
@@ -983,6 +988,39 @@ def test_reviewed_pair_mask_cannot_contradict_current_exact_endpoint_admission(
             "source_sha256", "formal_view_sha256", "context_sha256"))
     assert source["unit_id"] != other_source["unit_id"]
     assert formal[2]["unit_id"] == other_source["unit_id"]
+    if separate_assessment:
+        from ipfs_datasets_py.logic.autoformal import legal_graph_dependencies as dependencies
+        from ipfs_datasets_py.logic.autoformal import legal_graph_review as auth
+
+        inputs = case["preparation_inputs"]
+        admission = subject.relations._reviewed_owners(version)[0]
+        assert version == "v2"
+        original_id = source["admission_id"]
+        original = inputs["endpoint_admissions"][original_id]
+        replay = deepcopy(original)
+        # The same signed reviews in a different order produce a distinct
+        # independently pinned assessment without changing the admitted units.
+        replay["args"][3].reverse()
+        replay["kwargs"]["expected_reviews_sha256"] = auth.digest(replay["args"][3])
+        replay["report"] = admission.assess_reviewed_norm_admission_v2(*replay["args"], **replay["kwargs"])
+        replay["expected_report_sha256"] = subject._digest(replay["report"])
+        assert replay["report"]["semantic_use_eligible"] is True
+        assert replay["report"]["units"] == original["report"]["units"]
+        assert replay["expected_report_sha256"] != original["expected_report_sha256"]
+        replay_id = "fixture:separate-norm-assessment"
+        inputs["endpoint_admissions"][replay_id] = replay
+        case["current_endpoint_observations"][replay_id] = deepcopy(
+            case["current_endpoint_observations"][original_id])
+        for endpoint in formal[:2]:
+            endpoint["admission_id"] = replay_id
+        artifact_id = body["ledger_id"] + ":admission:" + replay_id
+        case["observed_artifacts"][artifact_id] = replay["expected_report_sha256"]
+        manifest = inputs["dependency_manifest"]
+        inputs["dependency_manifest"] = dependencies.build_dependency_manifest(
+            [*manifest["artifacts"], {"artifact_id": artifact_id, "artifact_sha256": replay["expected_report_sha256"],
+                "dependency_pins": {kind: [] for kind in dependencies.PIN_KINDS}}],
+            [*manifest["edges"], {"dependent_id": body["ledger_id"], "dependency_id": artifact_id}],
+            expected_artifact_ids=[*manifest["expected_artifact_ids"], artifact_id])
     references = deepcopy(body["pairs"][0]["evidence_refs"])
     for pair in body["pairs"][:2]:
         pair.update(relation=same_unit_relation,
@@ -1001,7 +1039,11 @@ def test_reviewed_pair_mask_cannot_contradict_current_exact_endpoint_admission(
     assert [pair["relation"] for pair in report["pair_rows"][:2]] == [same_unit_relation] * 2
     assert report["training_executed"] is report["model_executed"] is False
     if same_unit_relation == "incompatible":
-        assert "incompatible_pair_contradicts_current_endpoint_admission" in report["objective_blockers"]
+        assert "incompatible_pair_contradicts_current_endpoint_admission" in report["objective_blockers"], {
+            "blockers": report["objective_blockers"],
+            "ready": report["reviewed_objective_mask_ready"],
+            "permitted_negatives": report["objective_permitted_negative_mask"][0][:2],
+        }
         assert report["reviewed_pair_labels_authenticated"] is report["reviewed_objective_mask_ready"] is False
         assert not any(map(any, report["objective_positive_mask"]))
         assert not any(map(any, report["objective_permitted_negative_mask"]))

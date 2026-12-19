@@ -1,5 +1,86 @@
 # Current handoff
 
+## Preserve the original deadline during physical decoder replay
+
+The original parent now passes its work deadline into the physical replay after the child exits. The release coordinator and source history check that clock before starting another productive stage. Descriptor closure still runs, and the scheduler keeps its original cleanup deadline. Source, signature, admission and physical readback requirements stay in place when the replay completes.
+
+In the controlled three-row run, the child exited successfully after 259 acknowledgements, including FINISH. The parent had 1.612 seconds of work time left at replay entry. It recorded a typed timeout 0.674 seconds after the work deadline, retained the failure receipt and released the lease within the existing five-second cleanup window. The previous run spent 27.630 seconds in that replay and missed cleanup. The new run did not write a successful parent receipt. Full physical fixture qualification remains open.
+
+119 distinct local software and regression cases passed across the recorded checkouts. The later saved-loader replay check remains in place. No training or resource-profile changes were made.
+
+
+## Assess official signed source-review returns from files
+
+Run `scripts/ops/legal_ir/check_legal_review_admission.py
+assess-official-source-responses --help` for the official V2 intake.
+Submit one preparation per invocation. The typed inputs carry the
+source population, trust documents and complete ordered response
+groups. A separate JSON selection identifies the expected preparation,
+the other independent pins and the evaluation time. Supply the
+SHA-256 of each file and a new output path. The existing assessor
+replays the source and verifies each returned response. An unsigned
+group stays pending. A response that fails authentication is recorded
+and the command exits with status 1.
+
+All 254 response-owner and existing intake cases passed, including
+six new file-ingress cases with fictional signatures. Both pending
+2024 GovInfo batches replayed through the current preparation owner.
+The four original occurrences and the two §101 supplement occurrences
+keep all six request, source and question identities. The updated
+producer set creates new preparation and subject identities, so select
+those current pins for review. The prior blank generations remain
+available as history. The two current batches still await independent
+reviewer evidence, selected trust and signed returns. This intake
+performs neither adjudication nor statutory admission.
+
+## Verify the cached native build before applying a proof reward
+
+The local USLM checked-module reader now verifies both the successful
+native process and its selected Lean or Lake command before checking
+the theorem table. Each command must use a pinned binary and match the
+saved module or the Lake build target. A zero exit code must be an
+integer, and the recorded completion, resource and cleanup fields must
+agree. The reader also requires typed build verdicts and counts before
+it can reuse a compiled object.
+
+Eighteen new proof-policy regressions first reproduced acceptance of
+invalid build observations and summaries, then passed with the guard.
+All 657 proof-feedback, definition and roundtrip tests passed, including
+installed Lean 4.34.1 direct and Lake template builds read back through
+the current checker. The positive compilation cases are fictional
+fixtures. Existing source and statutory review requirements still
+apply to the actual corpus.
+
+## Two printed subjects
+
+Use `explicit_subjects=True` on the [paired source and Lean calls](guides/uscode_source_coordinates.md#two-printed-subjects) when each clause has a printed subject. A comma can disambiguate the boundary. The inverse skips an ambiguous alternative and retains the unambiguous forms. Caller-supplied section context still leaves five positions unresolved.
+
+Across 57,204 multiple-cue TRAIN spans, the profile selected 118. The frozen decoder preserved 117 pairs. One output missed a numeral and was refused. The [cache and reader](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/2a6114386470e905c6144ec7f82e7559b04a3663/experiments/20261219-ipfs-uscode-explicit-v1) preserve the original predictions, the corrected inverse and the Lean checks. Keep the 34 fictional reports separate from the 711 reports on projected clauses. The internal slices have prior exposure. No external evaluation, legal approval or change to model weights occurred.
+
+## Stream digest-only admission at physical closeout
+
+Admission commitment checks now use the norm owner's streaming digest directly. They keep the same typed wire, bounds, fresh caller reads and error translation. Consumer preparation still detaches the input it replays. Physical V4 release still retains a verified bound-source snapshot and checks both it and the caller's source inputs again at close.
+
+In a paired benchmark on the saved fictional physical request, ten canonical commitments took 1.842 seconds with the detaching path and 1.707 seconds with the streaming path. All 39 distinct focused software cases passed, including changed signed source and callback evidence.
+
+The child reached FINISH and wrote artifacts for all three fictional rows. The original parent's physical replay took 27.63 seconds with 5.73 seconds of work budget left. It overran the cleanup window and did not write a parent receipt. The scheduler later recovered the dead owner's private native lease. The isolated disk record and original teardown failure were preserved.
+
+
+## Preserve the source origin of the bound population opener
+
+The V5 bound-population comparison now creates its scoped context
+manager inside a source-defined method. The original comparison,
+capacity accounting and cleanup remain in its generator. The Lean
+provenance check still rejects an externally wrapped or replaced method.
+
+The integrated source guard passed all three focused cases. Installed
+Lean 4.34.1 then checked the source-bound fictional corpus across ten
+modules and thirty conditional declarations. The retained archive
+preserved one definition and two distinct normative occurrences and
+rejected changes to the compiled bytes, source files, declaration
+bindings and compiler outcome. These fixture checks leave statutory
+review and admission pending.
+
 ## LIR-22 ties proof guidance to the checked proposal
 
 Leanstral now rejects a changed legal obligation, projection or compiler
@@ -12568,6 +12649,18 @@ Controlled relational, civil-deadline and effective-date round trips now commit 
 Reviewed retention now reports unsupported rate against all rows in the frozen evaluation cohort, separately from abstention. The signed fixture records unsupported coverage changing from one to two of three while exactness stays at one of three. Compute, monetary cost and legally accepted outcomes remain unmeasured on this fixture.
 
 Fresh reservation feedback preserves each previously two-way exact occurrence alongside its aggregate baseline. A replacement success cannot compensate for a lost retained occurrence. Staging and protected evaluation check saved forecasts against the whole rows. Historical replay uses its pinned selection rule. The reconciled local tests cover the published USLM partition checks and the occurrence-retention controls.
+
+Qwen v9/v10 saved-output replay now checks the loader receipt against the original request's ordered assets and model/optimizer pair, backend identity, source and runtime pins, and restoration and authority flags. Even when the producer returns an observed batch error, the saved load must still match. Local regressions verify these checks on authored records. The archived pretrained source-only and rich-context comparisons remain at three incomplete outputs per arm. A lexical arm matched to that pretrained pair and population remains unmeasured in the saved evidence.
+
+Evaluation graph summaries add measured build durations before rounding the total to milliseconds. Warm graph hits reuse the saved graph and do not add a computation.
+
+Reviewed relation masks refuse an incompatible label for the same authenticated source and complete formal view even when two separately pinned assessments describe it. The mask retains its existing abstention for unknown or analogy labels. The local regression replays both assessments in V2 and retains the same-assessment controls in V2, V3, and V4.
+
+Direct and nested split views now refuse a malformed saved guard object, violation list, or blocked-operations field. A separate successful guard cannot clear that refusal. Local promotion and external benchmark tests used authored evidence.
+
+The official V2 response guide now points to the published signed-response CLI, history and binding assessment, and the signed fictional controls for exact source identity and revocation. The six Title 10 requests still await independently signed responses.
+
+Source-bound admission now refuses a civil date and UTC legal-as-of separated by more than one calendar day. It preserves both declarations and the existing deadline checks. Signed fictional tests exercise both sides of the date boundary, mixed admission and direct official source lineage.
 
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections

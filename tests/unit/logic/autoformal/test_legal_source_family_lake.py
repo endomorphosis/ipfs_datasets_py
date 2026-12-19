@@ -2369,3 +2369,85 @@ def test_paired_modal_validation_rejects_resigned_changes(corrupt):
     report["lean_sha256"] = gate._sha(report["lean_source"])
     with pytest.raises(ValueError):
         gate.validate_paired_ground_comparison(report, batch, toolchain=TOOLCHAIN)
+
+
+@pytest.mark.parametrize("actor", ["The agency", "the agency", "the clerk", "records"])
+@pytest.mark.parametrize("right", ["O", "P", "F"])
+def test_paired_explicit_subjects_lake_roles_are_spelling_sensitive(actor, right):
+    requests = _paired_modal_inputs(actor=actor, right=right, obj="The agency")
+    original = deepcopy(requests)
+    args = dict(toolchain=TOOLCHAIN, explicit_subjects=True)
+    if actor != "The agency":
+        with pytest.raises(ValueError, match="common actor"):
+            gate.prepare_paired_ground_comparison(requests, toolchain=TOOLCHAIN)
+    result = gate.prepare_paired_ground_comparison(requests, **args)
+    assert result["schema"] == "legal-source-paired-explicit-ground-comparison/v1"
+    assert not any(result[k] for k in ("actor_attachment_verified", "operator_distribution_assumed",
+        "legal_authority", "admitted", "formalized", "proof_authority", "source_semantics_verified", "backend_executed"))
+    assert result["source_coreference_verified"] is False and requests == original
+    pair, = result["pairs"]
+    assert pair["same_actor_symbol"] is (actor == "The agency")
+    assert pair["same_force"] is (right == "O")
+    assert pair["actor_proof"] == ("retainActor rfl" if actor == "The agency" else "distinguishActor (by decide)")
+    assert pair["actor_bytes"] == len(pair["actor_proof"].encode())
+    assert pair["force_bytes"] == len(pair["force_proof"].encode())
+    assert pair["keys"] == [x["frame"]["request"] for x in result["comparisons"]]
+    code = result["lean_source"]
+    assert gate._sha(code) == result["lean_sha256"] and "The agency" not in code and "the clerk" not in code
+    assert f"theorem {pair['actor_goal'].split('.')[-1]} : " in code
+    assert "dcec l (jointMap l r i)" in code and "dcec r (jointMap l r i)" in code
+    assert "def ActorWitness" in code and "def ActorReusable" in code and "theorem actorExclusive" in code
+    assert result["goals"] == [line[14:] for line in code.splitlines() if line.startswith("#print axioms ")]
+    assert len(result["goals"]) == len(set(result["goals"]))
+    assert result["goals"][-3:] == [pair["joint_goal"], pair["force_goal"], pair["actor_goal"]]
+    assert gate.validate_paired_ground_comparison(result, requests, **args)
+    for expected, inv in zip(("The agency", actor), pair["inverse"], strict=True):
+        terms = gate.recover_shared_ground_terms(**inv)
+        assert all(bridge.read_ground_lean_rule(**term).to_dict()["rules"][0]["actor"] == expected for term in terms)
+
+
+@pytest.mark.parametrize("tamper", ["key", "alias", "proof", "count", "query", "inverse", "generated", "authority"])
+def test_paired_explicit_subjects_lake_regenerates_both_actors(tamper):
+    args = dict(toolchain=TOOLCHAIN, explicit_subjects=True)
+    req = _paired_modal_inputs(actor="the clerk")
+    r = gate.prepare_paired_ground_comparison(req, **args)
+    pair, = r["pairs"]
+    if tamper == "key":
+        pair["keys"].reverse()
+    elif tamper == "alias":
+        pair["same_actor_symbol"] = 0
+    elif tamper == "proof":
+        pair["actor_proof"] = "retainActor rfl"
+    elif tamper == "count":
+        pair["actor_bytes"] = 1
+    elif tamper == "query":
+        pair["actor_goal"] = pair["force_goal"]
+    elif tamper == "inverse":
+        pair["inverse"][1]["symbols"]["actor"] = pair["inverse"][0]["symbols"]["actor"]
+    elif tamper == "generated":
+        r["lean_source"] = r["lean_source"].replace("jointMap l r i", "adapt l i")
+        r["lean_sha256"] = gate._sha(r["lean_source"])
+    else:
+        r["source_coreference_verified"] = True
+    with pytest.raises(ValueError, match="regeneration"):
+        gate.validate_paired_ground_comparison(r, req, **args)
+
+
+def test_paired_explicit_subjects_lake_no_silent_mode_change():
+    req = _paired_modal_inputs()
+    args = dict(toolchain=TOOLCHAIN)
+    old = gate.prepare_paired_ground_comparison(req, **args)
+    assert old == gate.prepare_paired_ground_comparison(req, explicit_subjects=False, **args)
+    assert "actor_goal" not in old["pairs"][0] and "ActorReusable" not in old["lean_source"]
+    two = gate.prepare_paired_ground_comparison(req, explicit_subjects=True, **args)
+    assert two["pairs"][0]["joint_goal"] != old["pairs"][0]["joint_goal"]
+    assert two["pairs"][0]["force_goal"] == old["pairs"][0]["force_goal"]
+    assert old["pairs"][0]["joint_goal"] not in two["goals"]
+    with pytest.raises(ValueError):
+        gate.validate_paired_ground_comparison(old, req, explicit_subjects=True, **args)
+    for flag in (0, 1, None, "True"):
+        with pytest.raises(ValueError, match="explicit_subjects"):
+            gate.prepare_paired_ground_comparison(req, explicit_subjects=flag, **args)
+    for bad in (req[:3], req[:5], req*2, req[::-1]):
+        with pytest.raises(ValueError):
+            gate.prepare_paired_ground_comparison(bad, **args, explicit_subjects=True)

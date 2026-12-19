@@ -1558,6 +1558,7 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
     from . import legal_entity_index_intake as entity_owner
     from . import uscode_ingest as coordinates
     from ...optimizers.logic_theorem_optimizer import uscode_dataset as law_owner
+    from ...optimizers.logic_theorem_optimizer.resource_scheduler import _check_resource_operation_deadline
     from ...processors.legal_data import uscode_hf_release as hf
     from ...processors.legal_data import uscode_identity as identity_owner
 
@@ -1855,6 +1856,7 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
         join_transport["_bound_source_options"] = _bound_source_options
 
     def core_replay(capture=None):
+        _check_resource_operation_deadline()
         if parent_context is not None:
             return core_validator(core_raw, expected_request_sha256=core_sha,
                 _captured_native_context=capture, _native_transport=_native_transport,
@@ -1916,6 +1918,7 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
 
     @contextmanager
     def held_file(spelling, expected):
+        _check_resource_operation_deadline()
         text(spelling, "retained local physical path")
         path = Path(spelling)
         _need(path.is_absolute() and path.resolve(strict=True) == path, "literal unaliased retained physical path required")
@@ -1937,6 +1940,7 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
                 os.lseek(fd, 0, os.SEEK_SET)
                 raw = bytearray()
                 while len(raw) <= len(expected):
+                    _check_resource_operation_deadline()
                     chunk = os.read(fd, min(1024 * 1024, len(expected) + 1 - len(raw)))
                     if not chunk:
                         break
@@ -2036,6 +2040,7 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
                 _need(carrier["report_sha256"] == law_selection["coordinate_report_sha256"],
                       "joined complete coordinate report differs from reviewed crosswalk")
             def capture_law():
+                _check_resource_operation_deadline()
                 if dual_view:
                     return _retained_law_rows(retained_parent, law_path, law_selection, parent_pages,
                         original_law_path=physical_inputs["law_path"] if replay_retained_artifacts else None)
@@ -2047,6 +2052,7 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
 
             captured = capture_law()
             def coordinate_replay():
+                _check_resource_operation_deadline()
                 coordinates.validate_uscode_source_coordinates(coordinate_report, captured["documents"],
                     expected_report_sha256=law_selection["coordinate_report_sha256"],
                     query=coordinate_report["query"], release_id=law_selection["release_id"],
@@ -2062,6 +2068,7 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
             reviewed_source_checksums = {} if reviewed_version == 4 and dual_view else None
             prepared_view, previous_row = [], None
             for unit, selected in zip(declaration["units"], unit_maps, strict=True):
+                _check_resource_operation_deadline()
                 unit_fields = {"unit_id", "source_version_cid", "source_occurrence_cid", "document_revision",
                                "input_document_ordinal", "law_row_ordinal"}
                 if dual_view:
@@ -2345,6 +2352,7 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
                 def close_realization_report():
                     if (_observe_realization_report is not None and observer_error is None
                             and "report" in closed_state):
+                        _check_resource_operation_deadline()
                         report = physical_report(closed_state["report"])
                         _observe_realization_report(_canonical(report), closing=True)
                         closed_state["realization_report"] = report
@@ -2352,6 +2360,7 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
                 observer_error = None
                 try:
                     # Observer results stay private until the independent closing checks pass.
+                    _check_resource_operation_deadline()
                     if _observe_realization_report is not None:
                         _observe_realization_report(_canonical(physical_report(opened)), closing=False)
                     if _observe_checked_context is not None:
@@ -2380,6 +2389,7 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
                 if observer_error is not None:
                     raise observer_error
                 closed = closed_state["report"]
+            _check_resource_operation_deadline()
             report = (closed_state["realization_report"] if _observe_realization_report is not None
                       else physical_report(closed))
             physical_owner_fence()
@@ -3647,6 +3657,9 @@ def validate_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
     the final local custody checks. Broader release-readiness decisions stay
     with their existing owners.
     """
+    from ...optimizers.logic_theorem_optimizer.resource_scheduler import _check_resource_operation_deadline
+
+    _check_resource_operation_deadline()
     _release_v4_policy()
     _need(type(include_declared_eligibility) is bool, "explicit boolean eligibility selection required")
     paired_cache_snapshot = _physical_v4_retained_input_snapshot(
@@ -3803,12 +3816,13 @@ def validate_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
                 **scope, dimensions=dimensions, theorem_requested=previous["theorem_requested"])
             report["declared_whole_project_qualification"] = record
             report["declared_whole_project_eligibility"] = qualification.derive_eligibility(record, **scope)
+    _check_resource_operation_deadline()
     if source_options is not None:
         from . import legal_norm_interpretation_review_v1 as norm
 
         _need(report.get("bound_component_inputs_sha256") == expected_bound_component_inputs_sha256
-              and norm._snapshot(source_options["bound_component_inputs"])[1]
-                  == norm._snapshot(bound_component_inputs)[1] == expected_bound_component_inputs_sha256,
+              and norm._snapshot_commitment(source_options["bound_component_inputs"])
+                  == norm._snapshot_commitment(bound_component_inputs) == expected_bound_component_inputs_sha256,
               "bound component inputs changed during physical release replay")
     if paired_cache_snapshot is not None:
         _need(_physical_v4_retained_input_snapshot(replay_retained_artifacts, retained_paired_cache_files)
@@ -3887,6 +3901,9 @@ def _prepare_reviewed_corpus_consumer_handoff(request_raw, *, expected_request_s
         admission_inputs, exposure_records, replay_retained_artifacts, retained_paired_cache_files):
     from ...optimizers.logic_theorem_optimizer import legal_span_consumer_binding as consumer
 
+    from ...optimizers.logic_theorem_optimizer.resource_scheduler import _check_resource_operation_deadline
+
+    _check_resource_operation_deadline()
     label = "training" if operation == "training" else "heldout evaluation"
     clock_label = "training" if operation == "training" else "heldout"
     _need(expected_reviewed_corpus_graph is not None, "independently selected reviewed corpus graph required")
@@ -3904,12 +3921,14 @@ def _prepare_reviewed_corpus_consumer_handoff(request_raw, *, expected_request_s
           and prepared.get("bound_component_inputs_sha256") == expected_bound_component_inputs_sha256,
           f"{label} admission inputs or signed source component pin differs")
 
+    _check_resource_operation_deadline()
     closure = validate_uscode_release_closure_v4(
         request_raw, expected_request_sha256=expected_request_sha256, current_review=selection,
         bound_component_inputs=bound_component_inputs,
         expected_bound_component_inputs_sha256=expected_bound_component_inputs_sha256,
         expected_reviewed_corpus_graph=expected_reviewed_corpus_graph,
         replay_retained_artifacts=replay_retained_artifacts, retained_paired_cache_files=archive)
+    _check_resource_operation_deadline()
     review = closure["current_review_observation"]
     _need(prepared["admission_assessment_sha256"] == review["current_assessment_sha256"]
           and prepared["bound_component_identity"] == review["bound_component_identity"],

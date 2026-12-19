@@ -859,6 +859,47 @@ def test_sealed_campaign_leakage_report_cannot_be_overridden(sealed_campaign_spl
     assert compiler_guidance_promotion_gate(payload)["promotion_block_reason"] == "split_guard_blocked"
 
 
+
+@pytest.mark.parametrize("nested", [False, True], ids=["direct", "nested"])
+@pytest.mark.parametrize("shape", ["violation-object", "violation-string", "operation-map", "clean", "operation-list"])
+def test_sealed_campaign_malformed_leakage_report_refuses_promotion(sealed_campaign_split, nested, shape) -> None:
+    compact, _ = sealed_campaign_split
+    report = {"passed": True}
+    if shape == "violation-object":
+        report["violations"] = _failed_guard()["violations"][0]
+    elif shape == "violation-string":
+        report["violations"] = ["source_span"]
+    elif shape == "operation-map":
+        report["blocked_operations"] = {REPRESENTATION_PROMOTION_OPERATION: True}
+    elif shape == "operation-list":
+        report["blocked_operations"] = [REPRESENTATION_PROMOTION_OPERATION]
+
+    compact["leakage_report"] = report
+    payload = {
+        **({"legal_ir_split_manifest": compact} if nested else compact),
+        "legal_ir_split_guard": {"passed": True},
+        "applied_count": 2,
+        "quality_gate": "pass",
+    }
+    malformed = shape in ("violation-object", "violation-string", "operation-map")
+    assert compiler_guidance_promotion_gate(payload)["promotion_allowed"] is (shape == "clean")
+    assert split_guard_from_payload(payload).passed is (not malformed)
+    assert split_guard_blocks_operation(payload, TRAINING_OPERATION) is malformed
+
+
+@pytest.mark.parametrize("nested", [False, True], ids=["direct", "nested"])
+@pytest.mark.parametrize("guard_value", [None, [{"passed": False}]], ids=["absent", "malformed"])
+def test_sealed_campaign_requires_an_object_for_a_supplied_split_guard(sealed_campaign_split, nested, guard_value):
+    compact, _ = sealed_campaign_split
+    compact["split_guard"] = guard_value
+    payload = {
+        **({"legal_ir_split_manifest": compact} if nested else compact),
+        "applied_count": 2,
+        "quality_gate": "pass",
+    }
+    assert compiler_guidance_promotion_gate(payload)["promotion_allowed"] is (guard_value is None)
+
+
 def test_official_corpus_seal_keeps_patent_groups_together(tmp_path: Path) -> None:
     corpus_dir = ROOT / "data" / "ir_learning" / "corpora"
     root = load_and_seal_corpus_splits(

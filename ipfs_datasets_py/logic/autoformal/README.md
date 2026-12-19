@@ -1,5 +1,7 @@
 # Legal autoformalization
 
+[Preserve both subjects in a two-clause passage](docs/guides/uscode_source_coordinates.md#two-printed-subjects) when a conjunction introduces a second printed actor. The opt-in profile tracks both occurrences through the existing paired Lean comparison and the local U.S. Code index. See the [proof cache](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/2a6114386470e905c6144ec7f82e7559b04a3663/experiments/20261219-ipfs-uscode-explicit-v1) for the evidence and an offline reader.
+
 [Compare two modal clauses in one passage](docs/guides/uscode_source_coordinates.md#two-clauses-with-a-shared-subject)
 to test when two readings can share an interpretation and how to keep
 their source offsets. The narrow profile reached 491 fit examples.
