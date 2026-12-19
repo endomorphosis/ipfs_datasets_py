@@ -10928,6 +10928,11 @@ _GROUP_EVIDENCE = {
 }
 
 
+_COLLECTION_SITES = "c8ff7dc719c6835678d401350b1c5d0f28e33f7a0e8c9d37a27e632aee60857a"
+_GROUP_EVIDENCE["collection"] = ("b5cce04523996ad51c1e37f3044dd8f78468cf5fff0b614d8275e8bdbae22c03",
+                                  *_GROUP_EVIDENCE["enumeration"][1:])
+
+
 def _group_evidence_files(directory, evidence, profile):
     from . import corpus_index as index
     require(profile in _GROUP_EVIDENCE, "unknown grouped run")
@@ -10935,7 +10940,10 @@ def _group_evidence_files(directory, evidence, profile):
     folder = Path(evidence).absolute() / profile
 
     def check(name, pin, bound):
-        p = folder / name
+        if profile=="collection" and name in ("observed.tsv","formulas.jsonl"):
+            p = folder.parent / "enumeration" / name
+        else:
+            p = folder / name
         require(p.resolve() == p and p.is_file() and p.stat().st_size <= bound and file_sha(p) == pin,
                 "different grouped evidence " + name)
         return p
@@ -10947,9 +10955,15 @@ def _group_evidence_files(directory, evidence, profile):
             and paired_release_files(directory, profile)[0]["sha256"] == report["checkpoint_sha256"],
             "different grouped prediction source")
     lane, table, digest = index._published_group_table(directory, profile)
-    files = dict(predictions=check("predictions.jsonl", report["predictions_sha256"], 80 << 20),
+    files = dict(predictions=check("predictions.jsonl", report["predictions_sha256"],
+                                   (96 if profile=="collection" else 80) << 20),
                  strata=check("strata.tsv", report["strata_sha256"], 2 << 20),
                  observed=check("observed.tsv", observed, 64 << 20), table=table)
+    if profile=="collection":
+        require(report["strata_sha256"]==_COLLECTION_STRATA and
+                _collection_release(Path(directory).absolute())[0]["state_sha256"]==report["weights_sha256"],
+                "different collection inference")
+        files["sites"] = check("sites.jsonl",_COLLECTION_SITES,64 << 20)
     records = {}
     if formulas:
         raw = check("formulas.jsonl", formulas, 32 << 20).read_bytes()
@@ -10962,7 +10976,34 @@ def _group_evidence_files(directory, evidence, profile):
     return lane, files, records, report, digest
 
 
-def _group_binding(profile, item, original, pred, records, layouts):
+def _bind_collection_site(item, original, pred, records, site):
+    """Check the old formula order, each source occurrence and the complete parent resumption."""
+    from . import uscode_definitions as defs
+    member, block, key, method, lead, parts = item
+    text = original["text"]
+    levels, stems, tails, join = _collection_parts(text)
+    n = _collection_edge(levels)
+    labels = [["definition",0 if k=="collective" else n,k,"equivalence","",""]
+              for k in ("collective","union","intersection")]
+    require(all(tuple(label) in records for label in labels),"unknown group reading")
+    slots = [records[tuple(label)]["index"] for label in labels]
+    require(method == "group" and key == "f"+str(n) and site["id"] == pred["id"] == original["id"]
+            and lead[2:] == [",".join(map(str,slots)),join or "","definition","equivalence",""]
+            and original["continuation"] is (levels[-1] == 0)
+            and all(part[8:] == [stem,end] for part,stem,end in zip(parts,stems,tails,strict=True)),
+            "shifted collection mapping or reading")
+    parents = site["parents"]
+    split = parents[0]["split"] if defs._joint_section(parents) else None
+    require(pred["split"] == (split or "unresolved") and (site["decision"] == "unbound") == (split is None),
+            "different collection source assignment")
+    row = dict(id=site["id"],source=site["id"],member=member,term=collection_term([levels,stems,tails,join]),
+               wording=text,normalized=text,split=split,parents=parents,arity=n,continuation=original["continuation"],
+               sha256=original["block_sha256"],readings=labels,slots=slots,connector_options=[join] if join else ["and","or"])
+    _collection_binding(row)
+    return row
+
+
+def _group_binding(profile, item, original, pred, records, layouts, *, site=None):
     """Bind a prediction to the exact printed pieces and the prior reader.
 
     A refusal is a result, never a signal to issue the rule-control term.
@@ -10979,15 +11020,21 @@ def _group_binding(profile, item, original, pred, records, layouts):
             "shifted prediction, node, owner or block")
     text = original["text"]
     require(sha(text.encode()) == pred["text_sha256"], "different printed passage")
+    collection = profile=="collection"
+    if collection:
+        require(type(site) is dict,"missing collection coordinates")
+        packet = _bind_collection_site(item,original,pred,records,site)
     f, r = pred["forward"], pred["reverse"]
     if f is None:
-        reason = "continuation" if original["continuation"] else "byte_limit"
-        require((original["continuation"] or len(text.encode()) > 131072)
+        resume = original["continuation"] and not collection
+        reason = "continuation" if resume else "byte_limit"
+        require((resume or len(text.encode()) > 131072)
                 and pred["skipped"] == reason and r is pred["checks"] is None
                 and pred["reconstructed"] is False, "unexplained missing forecast")
         return reason, None
     term = f["value"]
-    require(not original["continuation"] and not pred["skipped"] and f["input_sha256"] == pred["text_sha256"]
+    require((collection or not original["continuation"]) and not pred["skipped"]
+            and f["input_sha256"] == pred["text_sha256"]
             and (f["status"] == "generated") == (term is not None) == (r is not None)
             and (r is None or (r["input_sha256"] == sha(term.encode())
                                and (r["status"] == "generated") == (r["value"] is not None)))
@@ -10997,6 +11044,9 @@ def _group_binding(profile, item, original, pred, records, layouts):
     require(pred["checks"] == checks, "different source comparison")
     if not checks["aligned"]:
         return (f["status"] if term is None else "fields" if checks["comparable"] else "unsupported"), None
+    if collection:
+        require(packet["term"] == term,"unbound collection emission")
+        return "collection", dict(packet,term=term)
     row = dict(id=identifier, term=term, wording=text)
     if profile == "tree":
         fields = parse_tree_term(term)
@@ -11025,18 +11075,30 @@ def _bound_groups(directory, profile, lane, files, records, report, digest):
     paths = (files["table"], files["observed"])
     layouts = index._item_layouts({lane: paths})
     native = index._item_groups(lane, paths, layouts)
+    if profile=="collection":
+        native = (item for item in native if item[3]=="group")
     original = index.published_groups(directory, profile)
     n = 0
-    with files["predictions"].open("rb") as predictions, files["strata"].open("rb") as strata:
+    from contextlib import ExitStack
+    with ExitStack() as stack:
+        predictions = stack.enter_context(files["predictions"].open("rb"))
+        strata = stack.enter_context(files["strata"].open("rb"))
+        sites = stack.enter_context(files["sites"].open("rb")) if profile=="collection" else None
         for n, (item, source_row, raw, scope) in enumerate(zip(native, original, predictions, strata, strict=True), 1):
             p = json.loads(raw)
             require(scope == (p["id"] + "\t" + p["split"] + "\n").encode() and p["table_sha256"] == digest,
                     "shifted split or table")
-            outcome, row = _group_binding(profile, item, source_row, p, records, layouts)
+            site = json.loads(next(sites,b"null")) if sites is not None else None
+            outcome, row = _group_binding(profile, item, source_row, p, records, layouts, site=site)
             info = dict(id=p["id"], line=n, split=p["split"], blocks=p["blocks"], layout=item[2],
                         lead=item[3], outcome=outcome, reconstructed=p["reconstructed"],
                         prediction_sha256=sha(raw), text_sha256=p["text_sha256"])
+            if site is not None:
+                info.update(screen=site["decision"],continuation=source_row["continuation"],
+                            slots_sha256=site["slots_sha256"])
             yield info, row
+        require(sites is None or (not sites.read(1) and file_sha(files["sites"])==_COLLECTION_SITES),
+                "different site inventory")
     require(n == report["counts"]["groups"] and file_sha(files["table"]) == digest
             and file_sha(files["observed"]) == _GROUP_EVIDENCE[profile][1]
             and all(file_sha(files[k]) == report[k+"_sha256"] for k in ("predictions","strata")),
@@ -11165,7 +11227,8 @@ def _group_alternatives(folder, profile):
 
 def _group_links(files, profile, alternatives):
     """Re-establish the original per-request and per-response commitments."""
-    links, contrasts, shapes, effects = _group_alternatives(alternatives, profile)
+    original = "enumeration" if profile=="collection" else profile
+    links, contrasts, shapes, effects = _group_alternatives(alternatives, original)
     with files["table"].open("rb") as table, files["observed"].open("rb") as observations:
         stream = (b for b in observations if b[:2] in (b"T\t", b"L\t", b"B\t"))
         for line in table:
@@ -11193,8 +11256,14 @@ def _group_links(files, profile, alternatives):
                     effect = effects[link["effect"]]
                     require(all(effect[k] == link[k] for k in ("group","indices","shape")), "different inner effect")
                 result.update(effect=link["effect"], controls=len(shapes[fields[3]]["comparisons"]))
-            elif profile == "enumeration":
+            elif original == "enumeration":
                 require(fields[7] == link["mapping"], "different enumeration mapping")
+                if profile=="collection":
+                    if fields[7]!="group":
+                        continue
+                    require(not link["meaning_selected"] and not link["outer_hypothesis"]
+                            and not link["governing_scope_selected"],"changed collection semantics")
+                    result["link_sha256"] = sha(wire(link))
                 result.update(connector_options=link["connector_options"])
             yield result, shapes[fields[3]] if tree else None
         require(not links and next(stream, None) is None, "unmatched comparison")
@@ -11214,13 +11283,24 @@ def published_group_modules(directory, profile, *, evidence, alternatives, shard
     prelude = _group_prelude(profile, records)
     prelude["checkpoint_sha256"] = report["checkpoint_sha256"]
     prelude["weights_sha256"] = report["weights_sha256"]
+    recipe = "reuse"
+    if profile=="collection":
+        lock = json.loads((Path(directory)/"collection/v1/lock.json").read_bytes())
+        require(sha(wire(lock)) == _COLLECTION_FILES["lock.json"] and lock["recipe"] in _COLLECTION_BODIES
+                and lock["weights"] == report["weights_sha256"], "different collection proof recipe")
+        recipe = lock["recipe"]
+        prelude.update(recipe=recipe,policy_sha256=lock["policy_sha256"])
     yield prelude
     processed = _bound_groups(directory, profile, lane, files, records, report, digest)
     links = _group_links(files, profile, alternatives)
     rows, observations, seen = [], [], set()
     number = 1
+    def shard():
+        return dict(_group_module(profile, records, prelude, rows, number,recipe=recipe), observations=observations)
     for (info, row), (link, shape) in zip(processed, links, strict=True):
         require(link["id"] == info["id"], "different group order")
+        if profile=="collection":
+            require(link.pop("link_sha256") == info["slots_sha256"],"different collection alternatives")
         if row is not None:
             if profile == "tree":
                 if info["layout"] not in seen:
@@ -11228,6 +11308,9 @@ def published_group_modules(directory, profile, *, evidence, alternatives, shard
                     require(wire(actual) == wire({k:v for k,v in shape.items() if k != "layout"}),
                             "different connective witness")
                     seen.add(info["layout"])
+            elif profile=="collection":
+                require(row["slots"] == link["profile_indices"] and
+                        row["connector_options"] == link["connector_options"], "different group reading order")
             else:
                 require(row["slots"]["indices"] == link["profile_indices"], "different prediction slots")
                 if profile == "enumeration":
@@ -11237,10 +11320,10 @@ def published_group_modules(directory, profile, *, evidence, alternatives, shard
             rows.append(row)
         observations.append({**info, **link})
         if len(rows) == shard_size:
-            yield dict(_group_module(profile, records, prelude, rows, number), observations=observations)
+            yield shard()
             rows, observations, number = [], [], number + 1
     if rows:
-        yield dict(_group_module(profile, records, prelude, rows, number), observations=observations)
+        yield shard()
     elif observations:
         yield dict(observations=observations)
 

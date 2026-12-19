@@ -4065,18 +4065,23 @@ def _noun_compiler(local):
     """Only locally rebuilt object files can be passed as imports."""
     from . import uscode_definitions as defs
 
-    nominal=_pinned(local["nominals"]/"receipt.json",local["nominals_sha256"])
     native=defs.local_rebuilt_corpus(local["proof"],manifest_sha256=local["proof_sha256"],
              rebuilt=local["rebuilt"],rebuilt_sha256=local["rebuilt_sha256"],lake_executable=local["lake_executable"])
-    require(nominal["passed"] is True and nominal["binaries"]==native["binaries"]
-            and nominal["rebuilt_sha256"]==local["rebuilt_sha256"] and nominal["module"]=="USCodeNominals"
-            and nominal["source_archive_sha256"]==native["receipt"]["archive_sha256"],
-            "different local noun compiler")
     inputs=native["inputs"]
-    obj=defs._checked_module(local["nominals"],nominal,native["binaries"])
+    _attach_nominals(inputs,local["nominals"],local["nominals_sha256"],native["receipt"]["archive_sha256"],
+                     local["rebuilt_sha256"],native["binaries"])
+    return inputs,native["executable"],native["binaries"]
+
+
+def _attach_nominals(inputs,nominals,pin,archive_sha256,rebuilt_sha256,binaries):
+    from . import uscode_definitions as defs
+    nominal = _pinned(nominals/"receipt.json",pin)
+    require(nominal["passed"] is True and nominal["binaries"] == binaries
+            and nominal["rebuilt_sha256"] == rebuilt_sha256 and nominal["module"] == "USCodeNominals"
+            and nominal["source_archive_sha256"] == archive_sha256, "different local noun compiler")
+    obj=defs._checked_module(nominals,nominal,binaries)
     require(set(obj)=={"compiled/USCodeNominals.olean"} and not inputs.keys() & obj.keys(),"duplicate noun module")
     inputs.update(obj)
-    return inputs,native["executable"],native["binaries"]
 
 
 def _noun_strategy_data(directory,manifest_sha256,partitions,parent_report,parent_sha256,local,*,verified=None,family="noun"):
@@ -6877,6 +6882,8 @@ def train_enumerations(*,partitions,out,**local):
 
 
 _GROUP_CHECK = "legal-uslm-group-readback/v1"
+_COLLECTION_ITEMS = "8f38f057e48cedf273ae5adb96264292e83c19dd624ef83d3ed336fd19bd86f0"
+_COLLECTION_NOMINALS = "92481b77f0852e13b5fa37cd90f87297abf5ad11d6780489da80f17fa8106a36"
 
 
 def _check_group_unit(checked, imports, unit, target):
@@ -6953,7 +6960,8 @@ def _group_readback_index(unit, receipt, counts, outcomes):
 
 
 def check_published_groups(directory, profile, *, evidence, alternatives, proof, proof_sha256, rebuilt,
-                           rebuilt_sha256, lake_executable, out, shard_size=384):
+                           rebuilt_sha256, lake_executable, out, shard_size=384, items=None,
+                           items_sha256=None, nominals=None, nominals_sha256=None):
     """Compile the frozen predictions with only the locally rebuilt USLM library.
 
     Run with the existing source and native resource leases. A partial output
@@ -6976,10 +6984,32 @@ def check_published_groups(directory, profile, *, evidence, alternatives, proof,
     require(proof_sha256 == d._USLM_PROOF_SOURCE, "different source proof library")
     checked = d.local_rebuilt_corpus(proof, manifest_sha256=proof_sha256, rebuilt=rebuilt,
                                      rebuilt_sha256=rebuilt_sha256, lake_executable=lake_executable)
+    extra = {}
+    original = profile
+    if profile == "collection":
+        require(all(isinstance(p,Path) and custody._canonical(p,directory=True) not in out.parents
+                    for p in (items,nominals)) and items_sha256 == _COLLECTION_ITEMS
+                and nominals_sha256 == _COLLECTION_NOMINALS, "expected local collection proof inputs")
+        base = checked["inputs"]
+        parent = dict(proof_sha256=proof_sha256,rebuilt_sha256=rebuilt_sha256,
+                      source_archive_sha256=checked["receipt"]["archive_sha256"],nominals_sha256=nominals_sha256)
+        _attach_nominals(base,nominals,nominals_sha256,parent["source_archive_sha256"],rebuilt_sha256,
+                         checked["binaries"])
+        item = d._checked_capture(items,items_sha256,parent=parent,schema=corpus_index._ITEM_SCHEMA,
+            module="USCodeItems",binaries=checked["binaries"],inputs=base)
+        code,paths = corpus_index._item_proofs()
+        require(item["source_sha256"] == sha(code.encode()) and item["theorems_sha256"] == sha(wire(paths))
+                and item["downloaded_objects_loaded"] is False,"wrong item library")
+        original = "enumeration"
+        extra.update(items_sha256=items_sha256,nominals_sha256=nominals_sha256,sites_sha256=pairs._COLLECTION_SITES,
+                     recipe=shared["recipe"],lock_sha256=pairs._COLLECTION_FILES["lock.json"],
+                     policy_sha256=shared["policy_sha256"],recipe_checked_on_each_emission=True)
+    else:
+        require(all(x is None for x in (items,items_sha256,nominals,nominals_sha256)), "unexpected group imports")
     out.mkdir(parents=True, exist_ok=False)
     plan = dict(schema=_GROUP_CHECK, profile=profile, proof_sha256=proof_sha256,
                 rebuilt_sha256=rebuilt_sha256, shard_size=shard_size, producers=sources,
-                evidence=list(pairs._GROUP_EVIDENCE[profile]), alternatives=pairs._GROUP_ALTERNATIVES[profile],
+                evidence=list(pairs._GROUP_EVIDENCE[profile]), alternatives=pairs._GROUP_ALTERNATIVES[original], **extra,
                 checkpoint_sha256=shared["checkpoint_sha256"], weights_sha256=shared["weights_sha256"],
                 toolchain=checked["receipt"]["toolchain"],
                 binaries={Path(k).name:v for k,v in checked["binaries"].items()},

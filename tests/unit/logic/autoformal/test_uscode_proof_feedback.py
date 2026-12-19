@@ -30,6 +30,40 @@ def _anonymous_example(*, details=False):
     return (item,row,link,text,parts) if details else item
 
 
+def test_bound_collection_checks_resumption_and_distinguishes_wrong_connector_from_lost_text():
+    p = pr.pairs
+    row,raw,_,_,fields = _anonymous_example(details=True)
+    name = row["id"]
+    text = row["wording"]
+    site = dict(id=name,parents=row["parents"],decision="selected")
+    parts = [["B",f"usc01.xml:{50+i}",str(x["node"]),"2","0","0","0","0",s,t] for i,(x,s,t) in
+             enumerate(zip(raw["pieces"],fields[1],fields[2],strict=True))]
+    item = ("usc01.xml",50,"f2","group",[name,"g1","1,4,6","","definition","equivalence",""],parts)
+    records = {tuple(k):dict(index=v) for k,v in zip(row["readings"],row["slots"])}
+    shared = dict(id=name,blocks=4,owner=2,text_sha256=p.sha(text.encode()),table_sha256="t",books_sha256="b")
+    orig = dict(shared,member="usc01.xml",profile="collection",text=text,block=50,
+                nodes=[11,12,13,11],block_sha256=row["sha256"],continuation=True)
+    def pred(value):
+        return dict(shared,split="train",skipped=None,checks=p._source_group_checks("collection",text,value),
+            forward=dict(status="generated",value=value,input_sha256=shared["text_sha256"]),
+            reverse=dict(status="generated",value=text,input_sha256=p.sha(value.encode())),reconstructed=True)
+    def check(result,**kw):
+        return p._group_binding("collection",item,orig,result,records,{},site=dict(site,**kw))
+    good = pred(row["term"])
+    status,bound = check(good)
+    assert status == "collection" and bound["term"] == row["term"] and bound["continuation"]
+    other = pred(row["term"].replace(".unspecified",".disjunction"))
+    assert other["checks"]["printed"] and check(other) == ("fields",None)
+    with pytest.raises(ValueError,match="source assignment"):
+        check(dict(good,split="holdout"))
+    with pytest.raises(ValueError,match="source assignment"):
+        check(good,decision="unbound")
+    with pytest.raises(ValueError,match="quotation"):
+        check(good,parents=row["parents"][:-1]+[dict(row["parents"][-1],sha256="changed")])
+    with pytest.raises(ValueError,match="missing forecast"):
+        check(dict(good,forward=None,reverse=None,checks=None,skipped="continuation",reconstructed=False))
+
+
 def test_group_assignment_requires_the_actual_continuation_and_single_section():
     from copy import deepcopy
     from ipfs_datasets_py.logic.autoformal import uscode_roundtrip as p
