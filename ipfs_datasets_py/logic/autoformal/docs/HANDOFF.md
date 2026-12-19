@@ -27,6 +27,22 @@ with 3.98 seconds remaining.
 The limits were 120 seconds, one CPU slot and 1536 MiB. Full-length generation,
 trained-checkpoint performance and statutory review remain open.
 
+## Match V12 TRAIN custody to the checkpoint stage
+
+Live evaluation and saved-output verification both compare each selected
+physical TRAIN component with its pinned V5 stage. They check the retained
+request bytes and declared request digest against the staged request digest,
+and they match both parts of the reviewed graph identity. Repeated physical
+components are refused. Existing V12 requests without physical TRAIN custody
+retain their original replay path.
+
+Five focused regressions failed on the earlier roster-only check and pass
+with the stage join. A signed fictional TRAIN stage and independently signed
+held-out query passed canonical V5 preparation, V12 generation with an
+analytic backend, and saved-output verification. The full preparation receipt
+reported by a pristine loader still depends on live V5 preparation.
+Full-length evaluation on a trained checkpoint and independent statutory
+review remain pending.
 
 ## Verify Lean process evidence before using the output
 
