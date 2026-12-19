@@ -903,11 +903,29 @@ class LeanstralDraftGuidance:
     mutation_cases: Sequence[str] = field(default_factory=tuple)
     proof_obligation_ids: Sequence[str] = field(default_factory=tuple)
 
+    # A saved report describes the earlier check. Only the original draft
+    # can overlay compiler features, and its nested rows must still match.
+    _compiler_binding: str = field(default="", kw_only=True, repr=False, compare=False)
+
     @property
     def report_only(self) -> bool:
-        return not bool(self.trusted)
+        return self.to_dict()["report_only"]
 
     def to_dict(self) -> Dict[str, Any]:
+        record = deepcopy(self._report())
+        try:
+            bound = (
+                self.trusted is True
+                and self.accepted is True
+                and self._compiler_binding == stable_digest(record)
+            )
+        except (TypeError, ValueError, RecursionError, OverflowError):
+            bound = False
+        if not bound:
+            record.update(trusted=False, report_only=True)
+        return record
+
+    def _report(self) -> Dict[str, Any]:
         return {
             "accepted": bool(self.accepted),
             "action": self.action,
@@ -934,7 +952,7 @@ class LeanstralDraftGuidance:
             "ranked_guidance_features": [
                 dict(feature) for feature in self.ranked_guidance_features
             ],
-            "report_only": self.report_only,
+            "report_only": not bool(self.trusted),
             "sample_id": self.sample_id,
             "schema_version": self.schema_version,
             "source": self.source,
@@ -950,19 +968,15 @@ class LeanstralDraftGuidance:
     def to_compiler_guidance_overlay(self) -> Dict[str, Any]:
         """Return only fields shaped like AdaptiveModalAutoencoder guidance."""
 
+        record = self.to_dict()
+        if record["report_only"]:
+            return {}
         return {
-            "feature_groups": {
-                str(key): [str(item) for item in value]
-                for key, value in sorted(self.feature_groups.items())
-            },
-            "legal_ir_view_gap_distribution": dict(
-                sorted(self.legal_ir_view_gap_distribution.items())
-            ),
-            "legal_ir_view_metrics": dict(sorted(self.legal_ir_view_metrics.items())),
-            "ranked_guidance_features": [
-                dict(feature) for feature in self.ranked_guidance_features
-            ],
-            "synthesis_focus": list(self.synthesis_focus),
+            key: record[key]
+            for key in (
+                "feature_groups", "legal_ir_view_gap_distribution", "legal_ir_view_metrics",
+                "ranked_guidance_features", "synthesis_focus",
+            )
         }
 
 
@@ -1885,7 +1899,7 @@ def leanstral_draft_guidance(
             json.dumps(payload, ensure_ascii=True, sort_keys=True, default=str).encode("utf-8")
         ).hexdigest()[:16]
     )
-    return LeanstralDraftGuidance(
+    draft = LeanstralDraftGuidance(
         schema_version=LEANSTRAL_DRAFT_GUIDANCE_SCHEMA_VERSION,
         guidance_id=guidance_id,
         source="leanstral_shadow_proof",
@@ -1913,22 +1927,33 @@ def leanstral_draft_guidance(
         mutation_cases=tuple(mutation_cases),
         proof_obligation_ids=tuple(proof_obligation_ids),
     )
+    if accepted:
+        return replace(draft, _compiler_binding=stable_digest(draft._report()))
+    return draft
 
 
 def merge_leanstral_guidance_into_compiler_guidance(
     compiler_guidance: Mapping[str, Any],
     leanstral_guidance: Mapping[str, Any] | LeanstralDraftGuidance,
 ) -> Dict[str, Any]:
-    """Overlay trusted Leanstral draft guidance onto autoencoder guidance."""
+    """Apply a live checked draft. Keep saved mappings as diagnostics only."""
 
-    base = dict(compiler_guidance or {})
+    base = deepcopy(dict(compiler_guidance or {}))
+    live = isinstance(leanstral_guidance, LeanstralDraftGuidance)
     guidance = (
         leanstral_guidance.to_dict()
-        if isinstance(leanstral_guidance, LeanstralDraftGuidance)
-        else dict(leanstral_guidance or {})
+        if live
+        else deepcopy(dict(leanstral_guidance or {}))
     )
     if not guidance:
         return base
+    # Legacy compiler inputs can omit the sample identity. If an identity is
+    # supplied, it must select the sample and formula that earned the check.
+    if not live or any(
+        key in base and base[key] != guidance[key]
+        for key in ("sample_id", "modal_ir_hash")
+    ):
+        guidance.update(trusted=False, report_only=True)
     external = [
         dict(item) for item in base.get("external_guidance", []) if isinstance(item, Mapping)
     ]
@@ -1938,7 +1963,7 @@ def merge_leanstral_guidance_into_compiler_guidance(
     base["leanstral_guidance_hash"] = hashlib.sha256(
         json.dumps(guidance, ensure_ascii=True, sort_keys=True, default=str).encode("utf-8")
     ).hexdigest()
-    if not bool(guidance.get("trusted")):
+    if guidance["trusted"] is not True:
         return base
 
     overlay_feature_groups = guidance.get("feature_groups")

@@ -1,5 +1,29 @@
 # Current handoff
 
+## Keep saved drafts separate from live compiler guidance
+
+A saved report carrying a truthy trust field could previously change a
+different sample's compiler hints. The compiler now applies only the
+unchanged draft from a checked proposal. Diagnostics remain available,
+including the reason a proposal failed. A caller can still use the
+original checked draft with a legacy compiler input that lacks sample
+identity.
+
+The original merge and overlay failed 17 of 20 controls, including a
+reloaded report, a changed proof digest and a nested feature edit.
+All 20 pass with the current implementation. The checks include the
+existing autoencoder feature extractor and use a scripted backend.
+They do not establish a new kernel result or model improvement.
+
+## Reuse the verified opening within one V4 physical replay
+
+The release coordinator now uses one bounded source-opening scratch object across both core passes of a source-bound V4 call. It retains the independent current trust decision, original file readbacks, graph closing replay and physical descriptor fences. Unsupported and over-budget openings take the existing complete replay. The replay gives each call a fresh scratch object.
+
+The same model-free parent replay check passed before and after the change. Full source-binding regenerations fell from five to four, while both core passes ran. CPU time for the successful replay fell from 65.19 to 57.44 seconds. A forced zero-retention fallback returned the identical current receipt. The source-drift and deadline controls passed, and three cases were rerun on the newer civil-date policy.
+
+In the original-parent test, the fixture now copies its known typed admission values through the existing exact copier, which detaches the containers on every call. The existing provider, child and parent checks still ran. The child reached 259 acknowledgements and exited successfully, with zero optimizer steps. The original parent entered physical replay with 13.79 seconds left. It reached a typed timeout during the first graph's closing source replay, saved the failure receipt and released its lease inside the original cleanup window. Full physical fixture qualification remains open.
+
+
 ## Recheck the original readback before auditing a frozen evaluation
 
 The live frozen-evaluation reader checks the independently pinned
@@ -12710,6 +12734,14 @@ Direct and nested split views now refuse a malformed saved guard object, violati
 The official V2 response guide now points to the published signed-response CLI, history and binding assessment, and the signed fictional controls for exact source identity and revocation. The six Title 10 requests still await independently signed responses.
 
 Source-bound admission now refuses a civil date and UTC legal-as-of separated by more than one calendar day. It preserves both declarations and the existing deadline checks. Signed fictional tests exercise both sides of the date boundary, mixed admission and direct official source lineage.
+
+The measured canonical round trip checks each successful compiler stage's complete source map. Each field has one entry for its indexed rule and CID. Repeated rule occurrences keep separate indexed paths. This verifies the identity of the stage's coarse source spans in live results and saved receipts.
+
+Official source history retains the declared actor and registered principal, DID and key associated with each supplied source claim when checking revision independence, including rejected inconsistent claims. Earlier sealed history and current refusals remain visible.
+
+Both reviewed relational lowering profiles require exact built-in Bool for the result of each supported O/P/F extension before emitting Lean. The local controls retain the independent preservation and admission checks and record what the old lowerer returned for each refused sort.
+
+Retention now replays both complete-candidate syntax audits with the same pinned source, governing context and selection facts. It reports paired syntax coverage separately from literal exactness over the same cohort, including unsupported and incomplete cases. The V3 audit can accompany typed-structure scoring.
 
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections

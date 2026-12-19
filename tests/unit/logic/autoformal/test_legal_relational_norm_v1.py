@@ -512,6 +512,36 @@ def _mixed_prepare(request):
         expected_request_sha256=hashlib.sha256(raw).hexdigest())
 
 
+@pytest.mark.parametrize(("profile", "result_sort"), [
+    ("object", "boolean"),
+    ("object", "parametric_bool"),
+    ("mixed", "boolean"),
+    ("mixed", "object"),
+    ("mixed", "parametric_bool"),
+])
+def test_relational_modal_requires_exact_boolean_result(profile, result_sort):
+    request = approval_request(operator="P")
+    if profile == "mixed":
+        request.update(schema=bridge.MIXED_REQUEST_SCHEMA, profile=bridge.MIXED_PROFILE)
+        request["expression"]["signature"]["sorts"].extend(
+            signatures.LogicSort(name).to_dict() for name in ("EventFrame", "TimeFrame"))
+        prepare_request = _mixed_prepare
+    else:
+        prepare_request = prepare
+    modal = next(node for _, node in _mixed_typed_nodes(request["expression"]["root"])
+                 if node["kind"] == "extension")
+    if result_sort == "object":
+        modal["sort"] = OBJECT.to_dict()
+    elif result_sort == "parametric_bool":
+        modal["sort"] = signatures.LogicSort("Bool", kind="parametric", arguments=(OBJECT,)).to_dict()
+    _mixed_reseal_expression(request)
+    if result_sort == "boolean":
+        assert 'i.modal "deontic:P"' in prepare_request(request)["lean_body"]
+    else:
+        with pytest.raises(ValueError, match="legacy modal result must be exact Bool"):
+            prepare_request(request)
+
+
 def _mixed_typed_truth(node, domains, atoms, modal, environment=None, ambient=0):
     """Independent finite reading of the original syntax-kernel JSON."""
     environment = {} if environment is None else environment

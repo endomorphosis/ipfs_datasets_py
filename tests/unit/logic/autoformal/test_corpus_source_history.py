@@ -471,7 +471,7 @@ def replace_revision_body(step, record, signers, *, resign=True):
         step["expected_revision_group_pins"] = group_pins(step["revision_groups"])
 
 
-def add_rejected_original_actor(data, *, identity="all"):
+def add_rejected_original_actor(data, *, identity="all", mismatched_claim=False):
     """A supplied other-request original claim counts even without a typed response."""
     result = clone_case(data)
     ordinal = 1
@@ -528,10 +528,14 @@ def add_rejected_original_actor(data, *, identity="all"):
             for slot in subject["context_slot_ids"]
         ],
     }
+    if mismatched_claim:
+        claim["principal_id"] = "fixture:later-original-reported-principal"
     # Invalid signature deliberately keeps this submitted claim nonauthoritative.
     rejected = signer.sign(claim)
     if identity == "public_key":
         rejected["signer_did"] = key["signer_did"]
+    if mismatched_claim:
+        rejected["signer_did"] = "did:example:later-original-reported-did"
     rejected["signature"] = "A" * 86
     result["groups"][ordinal]["reviews"] = [rejected]
     rejected_response = b"Rejected engineering response; no typed declaration or law."
@@ -622,6 +626,38 @@ def test_official_revision_requires_only_its_complete_replay_profile(
     monkeypatch.setattr(genesis_owner, "validate_source_applications", refuse_replay)
     with pytest.raises(ValueError, match="closed complete fixed upstream history replay inputs"):
         assess(owner, data, [step])
+
+
+@pytest.mark.parametrize(
+    "identity, field, blocker",
+    [
+        ("principal", "principal_id", "revision_actor_is_a_supplied_historical_original_reviewer"),
+        ("did", "signer_did", "revision_actor_reuses_a_historical_original_reviewer_did"),
+    ],
+)
+def test_official_history_retains_the_registered_identity_of_a_rejected_source_claim(
+    owner, official_history_case, identity, field, blocker,
+):
+    later = add_rejected_original_actor(official_history_case, identity=identity, mismatched_claim=True)
+    claim = later["groups"][1]["reviews"][0]
+    registered = next(row for row in later["registry"]["keys"] if row["key_id"] == claim["key_id"])
+    time = later["at_time_utc"]
+    step = revision_step(owner, later, declared=time, issued=time)
+    revision_actor = step["revision_registry"]["keys"][0]
+    assert registered[field] == revision_actor[field] != claim[field]
+    assert registered["public_key_hex"] != revision_actor["public_key_hex"]
+
+    report = assess(owner, official_history_case, [step])
+    original = epoch_report(report, GENESIS_ID)
+    revised = epoch_report(report, REVISION_ID)["records"][0]
+    assert original == official_history_case["genesis_report"]
+    assert revised["authority_assessment"]["authenticated_evidence_count"] == 2
+    assert revised["application_content_status"] == "valid_declared_content"
+    assert report["manifest"]["counts"]["current_eligible_groups"] == 0
+    assert blocker in revised["application_blockers"]
+    assert revised["source_answer_snapshot_activated_under_selected_profile"] is False
+    assert all(not row["current_active_answer_variant_refs"] for row in report["records"])
+    assert_narrow_history(owner, report)
 
 
 def test_revoked_official_revision_authority_cannot_inherit_eligibility(owner, official_history_case):

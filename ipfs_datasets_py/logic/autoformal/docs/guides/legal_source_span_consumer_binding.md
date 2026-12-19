@@ -264,6 +264,14 @@ The paired counts record which observations contain a canonical formula.
 Literal agreement with the reviewed reference remains in the exactness
 report. This is a saved structural comparison with zero proof authority.
 
+When both observations use the same complete-candidate syntax profile
+(V2 or V3) and the same saved known source, context and selection facts,
+the retention comparator also replays the existing syntax audit. It
+checks both stored reports against the replay and preserves the full
+held-out population, including unsupported and noncomplete outputs.
+Paired syntax coverage records previously valid outputs that still
+validate, separately from exact matches to reviewed payloads.
+
 Source-independent held-out comparisons keep the same U.S. Code provision
 in one split across source editions, releases and governing instruments.
 Grouping uses the normalized citation without its edition qualifier.
