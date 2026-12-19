@@ -751,6 +751,149 @@ def _canonical_typed_norm_case(candidate=None, *, outcome="complete"):
                 outcome=outcome)
 
 
+def _source_contrast_fixture():
+    from hashlib import sha256
+
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics as owner
+
+    examples = []
+    for case_id, text, symbol in (
+        ("left", b"The agency must file a notice.", "P"),
+        ("right", b"The agency may file a notice.", "Q"),
+    ):
+        reference = _canonical_typed_norm_fixture(symbol)
+        examples.append({"case_id": case_id, "source_sha256": sha256(text).hexdigest(),
+                         "reference": reference, "candidate": deepcopy(reference), "outcome": "complete"})
+    pair = {"pair_id": "authored-pair"}
+    for row in examples:
+        pair[row["case_id"]] = {key: row[key] for key in ("case_id", "source_sha256")}
+    return owner, examples, [pair]
+
+
+def _source_contrast_pins(owner, examples, pairs):
+    from hashlib import sha256
+
+    return {"expected_examples_sha256": sha256(owner._complete_norm_payload_wire(examples)).hexdigest(),
+            "expected_pairs_sha256": sha256(owner._complete_norm_payload_wire(pairs)).hexdigest()}
+
+
+def _score_source_contrasts(owner, examples, pairs):
+    return owner.score_complete_norm_source_contrasts(examples, pairs, **_source_contrast_pins(owner, examples, pairs))
+
+
+def test_complete_source_contrast_scores_both_directions_and_keeps_custody_separate():
+    owner, examples, pairs = _source_contrast_fixture()
+    examples[1]["candidate"]["source_binding"]["occurrence_cid"] = "wrong-occurrence"
+    original = deepcopy(examples)
+    report = _score_source_contrasts(owner, examples, pairs)
+
+    assert report["example_count"] == 2 and report["pair_denominator"] == 1
+    assert report["counts"] == {"both_typed_candidates_available": 1, "both_follow_typed_contrast": 1,
+        "both_full_nine_payload_exact": 0, "swapped_typed_targets": 0, "repeated_typed_output": 0}
+    assert report["rates"]["both_follow_typed_contrast"] == 1.0
+    pair, = report["pairs"]
+    assert pair["left"]["typed_own_match"] is pair["right"]["typed_own_match"] is True
+    assert pair["left"]["typed_cross_match"] is pair["right"]["typed_cross_match"] is False
+    assert pair["left"]["full_nine_payload_exact"] is True
+    assert pair["right"]["full_nine_payload_exact"] is False
+    assert examples == original
+    assert all(report[field] is False for field in ("source_bytes_authenticated",
+        "producer_authenticity_verified", "reference_authenticity_verified",
+        "causal_source_dependence_established", "legal_admission_or_proof_authority",
+        "source_fidelity_proved", "semantic_equivalence_proved", "generator_invoked_by_scorer"))
+
+
+@pytest.mark.parametrize("kind", ["repeated", "swapped"])
+def test_complete_source_contrast_distinguishes_copied_and_swapped_targets(kind):
+    owner, examples, pairs = _source_contrast_fixture()
+    if kind == "repeated":
+        examples[1]["candidate"] = deepcopy(examples[0]["candidate"])
+        # A correct source binding cannot compensate for a copied formula.
+        examples[1]["candidate"]["source_binding"] = deepcopy(examples[1]["reference"]["source_binding"])
+    else:
+        examples[0]["candidate"], examples[1]["candidate"] = examples[1]["candidate"], examples[0]["candidate"]
+    report = _score_source_contrasts(owner, examples, pairs)
+
+    assert report["pair_denominator"] == 1
+    pair, = report["pairs"]
+    assert pair["both_typed_candidates_available"] is True
+    assert pair["both_follow_typed_contrast"] is pair["both_full_nine_payload_exact"] is False
+    assert pair["repeated_typed_output"] == (kind == "repeated")
+    assert pair["swapped_typed_targets"] == (kind == "swapped")
+    assert pair["right"]["typed_cross_match"] is True
+    assert pair["left"]["typed_cross_match"] == (kind == "swapped")
+
+
+@pytest.mark.parametrize("outcome", ["incomplete", "abstained", "unsupported", "invalid", "error", "invalid-wire"])
+def test_complete_source_contrast_retains_one_sided_outcomes(outcome):
+    owner, examples, pairs = _source_contrast_fixture()
+    if outcome == "invalid-wire":
+        examples[1]["candidate"]["typed_expression"]["content_digest"] = "0" * 64
+    else:
+        examples[1]["outcome"] = outcome
+    report = _score_source_contrasts(owner, examples, pairs)
+    pair, = report["pairs"]
+
+    assert report["pair_denominator"] == 1 and report["example_count"] == 2
+    assert pair["left"]["typed_own_match"] is True
+    assert pair["right"]["outcome"] == ("complete" if outcome == "invalid-wire" else outcome)
+    assert pair["right"]["typed_own_match"] is pair["right"]["typed_cross_match"] is False
+    assert report["counts"]["both_typed_candidates_available"] == 0
+    assert report["rates"]["both_follow_typed_contrast"] == 0.0
+    assert report["rates"]["both_full_nine_payload_exact"] == 0.0
+
+
+def test_complete_source_contrast_requires_a_difference_beyond_custody_and_alpha_renaming():
+    from ipfs_datasets_py.logic.syntax_core.ast import Binder, TypedExpression, mk_forall, mk_predicate, mk_variable
+    from ipfs_datasets_py.logic.syntax_core.signatures import atomic_sort, many_sorted_fol_signature
+
+    owner, examples, pairs = _source_contrast_fixture()
+    person = atomic_sort("Person")
+    for index, (row, symbol) in enumerate(zip(examples, ("actor", "agent"), strict=True)):
+        signature = many_sorted_fol_signature(f"fixture:signature-{index}", sorts=(person,),
+            predicates=(("File", (person,)),))
+        variable = mk_variable(f"fixture:variable-{index}", symbol, person)
+        body = mk_predicate(f"fixture:predicate-{index}", "File", (variable,))
+        expression = mk_forall(f"fixture:scope-{index}", (Binder(symbol, person),), body)
+        row["reference"]["typed_expression"] = TypedExpression(
+            expression_id=f"fixture:expression-{index}", root=expression, signature=signature).to_dict()
+        row["reference"]["source_binding"]["occurrence_cid"] = f"source-mutation-{index}"
+        row["candidate"] = deepcopy(row["reference"])
+
+    assert examples[0]["reference"]["typed_expression"] != examples[1]["reference"]["typed_expression"]
+    with pytest.raises(ValueError, match="distinct canonical formula"):
+        _score_source_contrasts(owner, examples, pairs)
+
+
+@pytest.mark.parametrize("damage", ["unknown-case", "reused-case", "wrong-pair-source", "duplicate-source"])
+def test_complete_source_contrast_refuses_invalid_pair_membership_after_repin(damage):
+    owner, examples, pairs = _source_contrast_fixture()
+    if damage == "unknown-case":
+        pairs[0]["left"]["case_id"] = "substitute"
+    elif damage == "reused-case":
+        pairs[0]["right"] = deepcopy(pairs[0]["left"])
+    elif damage == "wrong-pair-source":
+        pairs[0]["right"]["source_sha256"] = "b" * 64
+    else:
+        examples[1]["source_sha256"] = examples[0]["source_sha256"]
+        pairs[0]["right"]["source_sha256"] = examples[0]["source_sha256"]
+    with pytest.raises(ValueError, match="enrolled"):
+        _score_source_contrasts(owner, examples, pairs)
+
+
+@pytest.mark.parametrize("which", ["examples", "pairs"])
+def test_complete_source_contrast_refuses_changes_against_independently_pinned_inputs(which):
+    owner, examples, pairs = _source_contrast_fixture()
+    pins = _source_contrast_pins(owner, examples, pairs)
+    if which == "examples":
+        examples[1]["outcome"] = "abstained"
+    else:
+        pairs[0]["pair_id"] = "changed-after-enrollment"
+
+    with pytest.raises(ValueError, match="independent source contrast input commitment differs"):
+        owner.score_complete_norm_source_contrasts(examples, pairs, **pins)
+
+
 def test_complete_norm_typed_structure_positive_is_not_proof_or_semantics():
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics as owner
     report = owner.evaluate_complete_norm_typed_structure([_canonical_typed_norm_case()])

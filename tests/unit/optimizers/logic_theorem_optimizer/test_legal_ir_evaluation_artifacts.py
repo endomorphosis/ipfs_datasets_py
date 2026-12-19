@@ -1925,6 +1925,176 @@ def _compare_reviewed_retention(before, after, **pins):
         "expected_after_sha256": _producer_digest(after.to_dict()), **pins})
 
 
+@pytest.fixture(scope="module")
+def reviewed_source_contrast_controls():
+    """Saved fictional wire controls, with admission through the existing signed fixture."""
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_evaluation_cache import _canonical_json
+
+    _, _, _, _, rows, _, options = _producer_public_mixed_case()
+    model = {"path": "fictional-model", "sha256": "2" * 64, "bytes": 1}
+    optimizer = {"path": "fictional-optimizer", "sha256": "3" * 64, "bytes": 1}
+    options["input_profile"].update(max_context_tokens=1, max_output_tokens=3)
+    selection = {"schema": "caller-known-interpretation-selection/v1",
+                 "interpretation_id": rows[0]["canonical_ir"]["interpretation_id"], "selection_mode": "identifier_only"}
+    source_profile = "reviewed-source-selection-context/v2"
+    source_rows = [{"id": row["id"], "unit_id": row["unit_id"],
+                    "governing_context": row["canonical_ir"]["governing_context"],
+                    "source_binding": row["canonical_ir"]["source_binding"]} for row in rows]
+    context_sha = _producer_digest({"profile": source_profile, "selection_context": selection, "rows": source_rows})
+    commitments = [
+        {"id": row["id"], "unit_id": row["unit_id"], "source_text_sha256": _producer_text_digest(row["source_text"]),
+         "source_wire_sha256": _producer_digest({"profile": source_profile, "source_text": row["source_text"],
+             "governing_context": saved["governing_context"], "source_binding": saved["source_binding"],
+             "selection_context": selection}), "source_token_ids_sha256": _producer_digest([0, 2, 1])}
+        for row, saved in zip(rows, source_rows, strict=True)
+    ]
+    admission_profile = "complete-reviewed-mixed-sort-norm-admission/v3"
+    source_code = dict.fromkeys(("worker", "inputs", "consumer", "admission", "splits"), "4" * 64)
+
+    def make(right_outcome):
+        outputs = _producer_exact_outputs(rows)
+        if right_outcome != "complete":
+            outputs[1].update(outcome=right_outcome, candidate=None)
+        artifact = _producer_evaluate(options, lambda _: deepcopy(outputs))
+        offered = artifact.to_dict()
+        payload = offered["compiler_artifact"]["reviewed_source_span_producer_evaluation"]
+        config = payload["configuration"]
+        receipt = {
+            "schema": "reviewed-decoder-generation-input-receipt/v1",
+            "profile": "source-only-reviewed-decoder-generation-inputs/v1",
+            "source_profile": source_profile, "record_count": len(rows), "supplied_examples": "empty_only",
+            **dict.fromkeys(("semantic_selection_supported", "source_facts_authenticated",
+                "current_admission_replayed", "backend_execution_authorized", "target_access_performed",
+                "training_stage_access_performed", "proof_authority", "corpus_admitted"), False),
+            "source_arguments_sha256": config["producer_arguments_sha256"], "source_contexts_sha256": context_sha,
+            "selection_context_sha256": _producer_digest(selection), "row_commitments": commitments,
+            "prepared_records_sha256": "5" * 64, "max_source_tokens": config["input_profile"]["max_source_tokens"],
+            "tokenizer_contract": {"schema": "reviewed-decoder-tokenizer-contract/v2",
+                                   "vocab_size": 3, "bos_token_id": 0, "eos_token_id": 1},
+        }
+        commitment = {
+            "schema": "reviewed-decoder-source-producer-policy/v2",
+            "backend_identity": {"backend_id": config["checkpoint_declarations"]["decoder"]["id"],
+                "implementation_sha256": source_code["worker"], "checkpoint_format": "fictional",
+                "target_codec": "complete-reviewed-norm-json/v2", "source_conditioned": True, "pretrained": False},
+            "assets": [model], "model_checkpoint": model, "optimizer_checkpoint": optimizer,
+            "source_contexts_sha256": context_sha, "admission_inputs_sha256": payload["admission_before"]["admission_inputs_sha256"],
+            "max_source_tokens": receipt["max_source_tokens"], "max_output_tokens": 3,
+            "operation": config["operation"], "training_requested": False, "restore_requested": False,
+            "source_sha256": source_code, "exposure_sha256": config["input_sha256s"]["exposure"],
+            "supplied_context_supported": "empty_permitted_and_retrieved_only", "admission_profile": admission_profile,
+        }
+        traces = {
+            "complete": ([0, 2, 1], None),
+            "incomplete": ([0, 2, 2], "output_limit_without_eos"),
+            "invalid": ([0, 2, 1], "invalid_complete_norm_json"),
+        }
+        raw = []
+        for row, output in zip(rows, outputs, strict=True):
+            tokens, reason = traces[output["outcome"]]
+            text = (_canonical_json(output["candidate"]) if output["outcome"] == "complete"
+                    else "fictional invalid generation" if output["outcome"] == "invalid" else None)
+            raw.append({**output, "unit_id": row["unit_id"], "generated_token_ids": tokens,
+                        "generated_text": text, "reason": reason})
+        offered["metadata"]["source_generation_observation"] = {
+            "schema": "reviewed-decoder-source-producer-observation/v2", "calls": 1,
+            "loaded_checkpoint_identity_scope": "exact supplied pair equals already-loaded backend at entry and exit only",
+            **dict.fromkeys(("training_or_restore_performed", "resource_authority_granted",
+                             "pretrained_quality_verified", "process_sandbox"), False),
+            "admission_profile": admission_profile, "input_commitment": commitment,
+            "factory_preflight": dict.fromkeys(("reviewed_binding_ready", "already_loaded_pair_match",
+                                                 "independent_context_matches_admitted_facts"), True),
+            "last_call": {"completed": True, "exception_type": None, "entry_pair_match": True, "exit_pair_match": True,
+                "producer_outputs": outputs, "raw_generation_outputs": raw, "input_receipt": receipt,
+                "source_arguments_sha256": receipt["source_arguments_sha256"],
+                "source_records_sha256": receipt["prepared_records_sha256"]},
+        }
+        return _recommit_profiled_retention(artifact, offered, prefix="reviewed-decoder-source-producer/v2:")
+
+    return {outcome: make(outcome) for outcome in ("complete", "incomplete", "invalid")}
+
+
+def _reviewed_source_contrast_arguments(artifact):
+    from hashlib import sha256
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_semantic_metrics import _complete_norm_payload_wire
+
+    rows = _producer_payload(artifact)["reference_population"]
+    members = [{"case_id": row["id"], "source_sha256": _producer_text_digest(row["source_text"])} for row in rows]
+    pairs = [{"pair_id": "fictional-source-change", "left": members[0], "right": members[1]}]
+    return rows, pairs, {"expected_artifact_sha256": stable_digest(artifact.to_dict()),
+                         "expected_pairs_sha256": sha256(_complete_norm_payload_wire(pairs)).hexdigest()}
+
+
+@pytest.mark.parametrize("right_outcome", ["complete", "incomplete", "invalid"])
+def test_reviewed_source_contrast_joins_the_saved_rows_and_retains_unpaired_observation(
+        reviewed_source_contrast_controls, right_outcome):
+    artifact = reviewed_source_contrast_controls[right_outcome]
+    rows, pairs, pins = _reviewed_source_contrast_arguments(artifact)
+    report = _producer_owner.evaluate_reviewed_source_contrasts(artifact, pairs, **pins)
+    assert report["observation_denominator"] == 3 and report["unpaired_case_ids"] == [rows[2]["id"]]
+    assert report["observation_outcome_counts"][right_outcome] == (3 if right_outcome == "complete" else 1)
+    assert report["source_generation_input_commitment_sha256"] == artifact.metadata["source_generation_input_commitment_sha256"]
+    contrast = report["contrast"]
+    assert contrast["example_count"] == 2 and contrast["pair_denominator"] == 1
+    assert contrast["pairs"][0]["right"]["outcome"] == right_outcome
+    assert contrast["rates"]["both_follow_typed_contrast"] == (right_outcome == "complete")
+    assert contrast["rates"]["both_full_nine_payload_exact"] == (right_outcome == "complete")
+    assert report["current_admission_replayed"] is report["causal_source_dependence_established"] is False
+    assert report["proof_authority"] is report["generator_invoked_by_scorer"] is False
+
+
+@pytest.mark.parametrize(("damage", "error"), [
+    ("artifact-pin", "artifact commitment differs"),
+    ("pair-pin", "pair commitment differs"),
+    ("outside-case", "outside the saved observation"),
+    ("duplicate-case", "distinct reviewed source contrast cases"),
+    ("source-hash", "distinct enrolled source identities"),
+    ("missing-receipt", "completed source generation with its input receipt"),
+    ("invalid-receipt", "source-only input receipt differs"),
+    ("corrupt-full-score", "stored retention scores differ"),
+])
+def test_reviewed_source_contrast_refuses_unjoined_pairs_or_changed_saved_evidence(
+        reviewed_source_contrast_controls, damage, error):
+    from hashlib import sha256
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_semantic_metrics import _complete_norm_payload_wire
+
+    artifact = reviewed_source_contrast_controls["complete"]
+    _, pairs, pins = _reviewed_source_contrast_arguments(artifact)
+    if damage == "artifact-pin":
+        pins["expected_artifact_sha256"] = "0" * 64
+    elif damage == "pair-pin":
+        pins["expected_pairs_sha256"] = "0" * 64
+    elif damage in ("outside-case", "duplicate-case", "source-hash"):
+        if damage == "outside-case":
+            pairs[0]["right"]["case_id"] = "fictional:outside"
+        elif damage == "duplicate-case":
+            pairs[0]["right"] = dict(pairs[0]["left"])
+        else:
+            pairs[0]["right"]["source_sha256"] = "0" * 64
+        pins["expected_pairs_sha256"] = sha256(_complete_norm_payload_wire(pairs)).hexdigest()
+    else:
+        offered = artifact.to_dict()
+        call = offered["metadata"]["source_generation_observation"]["last_call"]
+        if damage == "missing-receipt":
+            del call["input_receipt"]
+        elif damage == "invalid-receipt":
+            call["input_receipt"]["target_access_performed"] = True
+        else:
+            offered["metrics"]["complete_norm_payload"]["denominator"] -= 1
+        artifact = _reseal_reviewed_retention(artifact, offered)
+        pins["expected_artifact_sha256"] = stable_digest(artifact.to_dict())
+    with pytest.raises(ValueError, match=error):
+        _producer_owner.evaluate_reviewed_source_contrasts(artifact, pairs, **pins)
+
+
+def test_reviewed_source_contrast_refuses_generic_callback():
+    _, _, _, _, rows, _, options = _producer_public_mixed_case()
+    artifact = _producer_evaluate(options, lambda _: _producer_exact_outputs(rows))
+    _, pairs, pins = _reviewed_source_contrast_arguments(artifact)
+    with pytest.raises(ValueError, match="completed source generation with its input receipt"):
+        _producer_owner.evaluate_reviewed_source_contrasts(artifact, pairs, **pins)
+
+
 def test_reviewed_retention_reports_retained_lost_and_gained_on_same_frozen_panel(reviewed_retention_artifacts):
     before, after, _ = reviewed_retention_artifacts
     report = _compare_reviewed_retention(before, after)

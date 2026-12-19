@@ -3848,6 +3848,158 @@ __all__ += ["CANONICAL_TYPED_STRUCTURE_PROFILE", "COMPLETE_NORM_TYPED_STRUCTURE_
             "evaluate_complete_norm_typed_structure"]
 
 
+COMPLETE_NORM_SOURCE_CONTRAST_METRICS_SCHEMA = "complete-norm-source-contrast-metrics/v1"
+
+
+def score_complete_norm_source_contrasts(examples, pairs, *,
+                                         expected_examples_sha256, expected_pairs_sha256):
+    """Score paired typed responses to independently enrolled source changes.
+
+    Examples use the complete-norm case fields plus a source_sha256 fingerprint.
+    An ordered pair declares pair_id and left/right records, each containing
+    case_id and source_sha256. Every selected case must occur in exactly one
+    pair. The two expected hashes use the existing complete-norm JSON wire.
+    The caller supplies source fingerprints and pair membership independently
+    of the measured predictions.
+
+    A structural contrast requires different alpha-canonical formula roots or
+    argument roles under the same legal and expression profiles. Typed matches
+    also require the corresponding signature declarations. Full-nine literal
+    equality is reported separately. Incomplete and invalid outputs keep their
+    original pairs in the denominator. The scorer neither authenticates actual
+    source bytes or a producer nor establishes causal or legal fidelity.
+    """
+    if (type(examples) not in (list, tuple) or type(pairs) not in (list, tuple)
+            or not 1 <= len(pairs) <= 2048 or len(examples) != 2 * len(pairs)):
+        raise ValueError("bounded disjoint source contrast population required")
+
+    rows = _complete_norm_payload_copy(list(examples))
+    groups = _complete_norm_payload_copy(list(pairs))
+    rows_wire = _complete_norm_payload_wire(rows)
+    pairs_wire = _complete_norm_payload_wire(groups)
+    if (type(expected_examples_sha256) is not str or type(expected_pairs_sha256) is not str
+            or hashlib.sha256(rows_wire).hexdigest() != expected_examples_sha256
+            or hashlib.sha256(pairs_wire).hexdigest() != expected_pairs_sha256):
+        raise ValueError("independent source contrast input commitment differs")
+
+    def text(value):
+        return type(value) is str and 0 < len(value) <= 512
+
+    selected = {}
+    sources = set()
+    fields = {"case_id", "source_sha256", "reference", "candidate", "outcome"}
+    for row in rows:
+        if (type(row) is not dict or set(row) != fields or not text(row["case_id"])
+                or row["case_id"] in selected or type(row["source_sha256"]) is not str
+                or re.fullmatch(r"[0-9a-f]{64}", row["source_sha256"]) is None
+                or row["source_sha256"] in sources):
+            raise ValueError("unique enrolled case and source fingerprint required")
+        selected[row["case_id"]] = row
+        sources.add(row["source_sha256"])
+
+    covered, pair_ids = set(), set()
+    for group in groups:
+        if (type(group) is not dict or set(group) != {"pair_id", "left", "right"}
+                or not text(group["pair_id"]) or group["pair_id"] in pair_ids):
+            raise ValueError("unique ordered source contrast pair required")
+        pair_ids.add(group["pair_id"])
+        for member in (group["left"], group["right"]):
+            if (type(member) is not dict or set(member) != {"case_id", "source_sha256"}
+                    or not text(member["case_id"]) or member["case_id"] not in selected
+                    or member["case_id"] in covered
+                    or member["source_sha256"] != selected[member["case_id"]]["source_sha256"]):
+                raise ValueError("contrast pairs must bind distinct enrolled source identities")
+            covered.add(member["case_id"])
+
+    scorer_rows = [{key: row[key] for key in row if key != "source_sha256"} for row in rows]
+    full_nine = evaluate_complete_norm_payloads(scorer_rows)
+    typed_audit = evaluate_complete_norm_typed_structure(scorer_rows)
+    literal = {case["case_id"]: bool(case["scores"]["full_nine_payload_exact"])
+               for case in full_nine["cases"]}
+    canonical = {case["case_id"] for case in typed_audit["cases"]
+                 if case["status"] == "canonical_formula"}
+
+    from ...logic.syntax_core.algebra import AlgebraError, AlgebraLimits, LogicExpressionAlgebra
+    from ...logic.syntax_core.ast import TypedExpression
+
+    algebra = LogicExpressionAlgebra(limits=AlgebraLimits(max_nodes=4096, max_depth=96))
+
+    def projection(payload):
+        wire = payload["typed_expression"]
+        expression = TypedExpression.from_dict(wire)
+        try:
+            root = algebra.semantic_identity(expression.root)
+        except AlgebraError:
+            return None
+        roles = {row["symbol"]: row["roles"] for row in payload["argument_roles"]}
+        if len(roles) != len(payload["argument_roles"]):
+            return None
+        signature = expression.signature.to_dict()
+        del signature["signature_id"], signature["metadata"]
+        signature["sorts"].sort(key=_complete_norm_payload_wire)
+        for symbol in signature["symbols"]:
+            del symbol["metadata"]
+        signature["symbols"].sort(key=_complete_norm_payload_wire)
+        profiles = _complete_norm_payload_wire([payload["profile"], wire["family"], wire["profile"]])
+        structure = _complete_norm_payload_wire([root, roles])
+        return profiles, structure, _complete_norm_payload_wire(signature)
+
+    details = []
+    for group in groups:
+        left_id, right_id = group["left"]["case_id"], group["right"]["case_id"]
+        left, right = selected[left_id], selected[right_id]
+        reference_left = projection(left["reference"])
+        reference_right = projection(right["reference"])
+        if (reference_left is None or reference_right is None
+                or reference_left[0] != reference_right[0] or reference_left[1] == reference_right[1]):
+            raise ValueError("contrast references need a distinct canonical formula or ordered roles under the same profiles")
+
+        candidate_left = projection(left["candidate"]) if left_id in canonical else None
+        candidate_right = projection(right["candidate"]) if right_id in canonical else None
+        left_own = candidate_left == reference_left
+        right_own = candidate_right == reference_right
+        left_cross = candidate_left == reference_right
+        right_cross = candidate_right == reference_left
+        both = candidate_left is not None and candidate_right is not None
+        details.append({
+            "pair_id": group["pair_id"],
+            "left": {"case_id": left_id, "outcome": left["outcome"], "typed_own_match": left_own,
+                     "typed_cross_match": left_cross, "full_nine_payload_exact": literal[left_id]},
+            "right": {"case_id": right_id, "outcome": right["outcome"], "typed_own_match": right_own,
+                      "typed_cross_match": right_cross, "full_nine_payload_exact": literal[right_id]},
+            "both_typed_candidates_available": both,
+            "both_follow_typed_contrast": left_own and right_own,
+            "both_full_nine_payload_exact": literal[left_id] and literal[right_id],
+            "swapped_typed_targets": left_cross and right_cross,
+            "repeated_typed_output": both and candidate_left[:2] == candidate_right[:2],
+        })
+    if (_complete_norm_payload_wire(rows) != rows_wire
+            or _complete_norm_payload_wire(groups) != pairs_wire
+            or _complete_norm_payload_wire(_complete_norm_payload_copy(list(examples))) != rows_wire
+            or _complete_norm_payload_wire(_complete_norm_payload_copy(list(pairs))) != pairs_wire):
+        raise ValueError("source contrast inputs changed during scoring")
+
+    metrics = ("both_typed_candidates_available", "both_follow_typed_contrast",
+               "both_full_nine_payload_exact", "swapped_typed_targets", "repeated_typed_output")
+    counts = {name: sum(pair[name] for pair in details) for name in metrics}
+    return {
+        "schema": COMPLETE_NORM_SOURCE_CONTRAST_METRICS_SCHEMA,
+        "scope": "paired_canonical_typed_structure_and_separate_exact_payload_only",
+        "example_count": len(rows), "pair_denominator": len(groups), "counts": counts,
+        "rates": {name: count / len(groups) for name, count in counts.items()},
+        "input_commitments": {"examples_sha256": expected_examples_sha256, "pairs_sha256": expected_pairs_sha256},
+        "pairs": details,
+        "source_fingerprints_are_caller_declared": True,
+        "source_bytes_authenticated": False, "producer_authenticity_verified": False,
+        "reference_authenticity_verified": False, "causal_source_dependence_established": False,
+        "legal_admission_or_proof_authority": False, "semantic_equivalence_proved": False,
+        "source_fidelity_proved": False, "generator_invoked_by_scorer": False,
+    }
+
+
+__all__ += ["COMPLETE_NORM_SOURCE_CONTRAST_METRICS_SCHEMA", "score_complete_norm_source_contrasts"]
+
+
 def evaluate_complete_norm_candidate_syntax(examples: Sequence[Mapping[str, Any]], *,
         known_candidate_inputs, candidate_syntax_profile) -> dict[str, Any]:
     """Check declared source/context/selection and full candidate syntax only.

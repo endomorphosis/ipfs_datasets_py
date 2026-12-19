@@ -13122,6 +13122,8 @@ Both matched pretrained SmolLM2 arms ran locally on three signed fictional heldo
 
 Managed Lean version and compiler calls now require an observed resource admission. The optional standalone check remains available. Local qualification covers the missing-observation regression, the Lean and proof-cache suites, and installed Lean acceptance of a matching fictional goal and rejection of an altered goal.
 
+Saved source-only held-out evaluations can now score independently pinned pairs of structurally different typed references. Incomplete and invalid outputs remain in the pair denominator, and full nine-field exactness is reported separately from canonical typed agreement. Replay of the saved SmolLM2 fictional observation retained one incomplete and invalid pair with zero typed matches and reported its third case separately as unpaired. This replay did not rerun the model or establish causal source dependence.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer
