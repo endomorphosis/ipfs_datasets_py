@@ -65,7 +65,7 @@ _SOURCE_SPECS = (
     (None, None, "optimizers/logic_theorem_optimizer/autoencoder_training_worker.py",
      "a318c092d20cfe57bcccb1ea4ff963fc55a2886cc8e25722e412455bc8a697cf"),
     (None, None, "optimizers/logic_theorem_optimizer/legal_ir_eval_splits.py",
-     "a49c1a2ceab0520a8af9a52a6394f37b7f19bf1d95e33d2fd1b43447f22d08fd"),
+     "04c83ec2c15bedd2b2b69f2f62d0a62f14549a1a995cb4bd3032c37d3f4f3069"),
 )
 _AUTHORITY = dict.fromkeys(("source_semantics_verified", "legal_roles_verified",
     "cache_revision_authenticated", "cache_records_reverified", "reviewer_authenticated",

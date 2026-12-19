@@ -143,6 +143,30 @@ and the receipt consumer checks the evaluator and generation. Recheck
 this entire chain when the syntax implementation changes, even if the
 model did not change. Retain the original sources for older receipts.
 
+### Check split intervals before using the compact cache
+
+A source ID ending in `:4:4` or `:8:4` can be a literal ID. The
+[split policy](../../../../optimizers/logic_theorem_optimizer/legal_ir_eval_splits.py)
+recognizes a range only when the end is greater than the start. This
+keeps a separate document with such an ID out of a neighboring excerpt’s
+overlap group. Two records with the same literal ID still stay together.
+
+When this policy changes, verify the context inventory first. The
+[cache intake](legal_compact_source_context_cache_intake_v1.md) pins that
+inventory, and the candidate crosswalk pins the intake. Use the preview
+above to check all three producer digests before reusing cached evidence.
+For the change in `09b1c1b83`, the checks against unmodified `a778028cd`
+failed in 12 of 45 cases. Replacing the three reviewed literals restored
+all 45, including refusals for same-size file changes. Historical evidence
+retains the original producer identities.
+
+Run the focused checks locally from the Datasets checkout.
+
+```bash
+python -B -m pytest -q tests/unit/logic/autoformal/test_legal_compact_producer_bindings.py \
+  tests/unit/optimizers/logic_theorem_optimizer/test_legal_ir_eval_splits.py
+```
+
 For LIR-02 and LIR-20, run
 `tests/unit/logic/autoformal/test_legal_compact_producer_bindings.py`
 before reusing receipts. This checks the installed worker, the binding

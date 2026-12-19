@@ -11827,7 +11827,7 @@
       "successor_evidence_id": "parent-shared-native-20261020-01"
     }
   ],
-  "last_updated_at_utc": "2026-12-19T10:59:55+00:00",
+  "last_updated_at_utc": "2026-12-19T12:20:56+00:00",
   "limits": [
     "Selected current owners and selected evidence references; a curated navigation catalog, not an exhaustive audit or a second task board.",
     "Recorded hashes are historical observations. Check validates explicit paths/APIs, not numerical qualification.",
@@ -42117,6 +42117,17 @@
       "required_for_catalog_check": false,
       "root": "artifact_workspace",
       "scope": "Checked 365 ordered TRAIN lists with 1,020 items in two scopes. Two proof variants passed. Opposing witnesses were rejected. Global retrieval recovered 363 positions and section lookup 365. Three Hub packages preserve proofs, checkpoints and retrieval traces. No held-out or legal qualification.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "evidence_ordinal": 735,
+      "id": "ipfs-uscode-prefaced-lists-conditional-v1",
+      "observed_bytes": 71379,
+      "observed_sha256": "94b3ac8a9d7149258a5130e2ec2de4dc6472a1f808dbc15a574e5a236c56b48f",
+      "path": "/home/barberb/lift_coding/workspace/uscode-native-release-ziDJfHBK/ipfs_uscode/ipfs-uscode-prefaced-lists-conditional-v1.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "Checked 364 prefaced TRAIN lists and 965 items in three modifier placements. Global retrieval recovered 356 positions and section lookup recovered 364. All 81 model trials and 324 snapshots use the recorded sources. No held-out or legal qualification.",
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
     }
   ]

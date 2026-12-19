@@ -1216,6 +1216,11 @@ def _published_export(root, *, defect=None, vectors=False, graph=False, split_ve
                              "Agency shall decide appeals. Agency shall publish the decision.")
         corpus[1]["text"] = ("Agency shall not establish a registry no" + when + ". Agency must act no" + when + ".")
         corpus[2]["text"] = ("Agency may submit a copy not" + when + ". Agency shall resubmit but not" + when + ".")
+    if defect == "prefaced_numbered_list":
+        sentence = "If a request arrives, the agency shall—\n(1) retain records; and\n(2) send copies."
+        corpus[0]["text"] = sentence
+        corpus[1]["text"] = sentence.replace("If ", "Unless ")
+        corpus[2]["text"] = "(a) Café 𝄞\n" + sentence
     if defect == "numbered_list":
         sentence = "The agency shall—\n(1) retain records; and\n(2) send copies."
         corpus[0]["text"] = sentence
