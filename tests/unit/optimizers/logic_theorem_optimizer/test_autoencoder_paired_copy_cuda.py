@@ -391,3 +391,196 @@ def test_choice_mode_is_explicit_binds_restart_and_preserves_legacy_default():
     x = {"epochs": 3, "update": c._policy_spec(c.SEQUENCE)[1], "reward_policy": c.SEQUENCE}
     assert c._contract(x, opt) != c._contract(dict(x, reward_policy=c.PAIRWISE), opt)
     assert c._contract(x, opt) != c._contract({"epochs": 3, "update": c._policy_spec(c.PAIRWISE)[1]}, opt)
+
+
+def _start_fixture():
+    rows = [
+        {"id": "a", "direction": "encode", "source": "law beta", "target": "inside beta"},
+        {"id": "b", "direction": "decode", "source": "inside beta", "target": "law beta"},
+    ]
+    settings = {
+        "hidden_size": 8,
+        "embedding_dim": 10,
+        "initial_seed": 611,
+        "copy_dropout": 0.08,
+        "alignment_objective": {"alignment_weight": 0.25, "coverage_weight": 0.1},
+    }
+    return rows, settings
+
+
+def test_training_origin_is_fresh_reproducible_and_training_only():
+    import torch
+
+    rows, settings = _start_fixture()
+    rng = torch.get_rng_state().clone()
+    before = deepcopy(rows)
+    a, h = c._training_origin(torch, rows, None, settings)
+    b, k = c._training_origin(torch, rows[::-1], None, settings)
+    assert torch.equal(torch.get_rng_state(), rng) and rows == before
+    assert h == k == c.fb._identity(a["model"]) == c.fb._identity(b["model"])
+    assert a["config"] == b["config"]
+    assert a["config"]["vocabulary"] == [*c.fb.pointer.SPECIAL, "beta", "inside", "law"]
+    assert a["config"]["alignment_objective"] == settings["alignment_objective"]
+    assert not torch.count_nonzero(a["model"].lexical)
+    assert all(p.device.type == "cpu" and p.grad is None for p in a["model"].parameters())
+    with torch.random.fork_rng(devices=[]):
+        transferred, _ = c.fb.aligned._transfer(torch, a, a["config"])
+    assert c.fb._identity(transferred) == h
+    with pytest.raises(ValueError, match="unknown"):
+        c.fb._encode(
+            rows,
+            [
+                {
+                    "id": "a",
+                    "target": rows[0]["target"],
+                    "reward": 1.0,
+                    "rejected": ["law beta", "outside beta"],
+                }
+            ],
+            a["config"]["vocabulary"],
+        )
+    assert c._training_origin(torch, rows, None, dict(settings, initial_seed=612))[1] != h
+    assert torch.equal(torch.get_rng_state(), rng)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"initial_seed": True},
+        {"initial_seed": -1},
+        {"initial_seed": 2**31},
+        {"hidden_size": 7},
+        {"hidden_size": 257},
+        {"embedding_dim": False},
+        {"embedding_dim": 129},
+        {"copy_dropout": 0.76},
+        {"copy_dropout": float("nan")},
+        {"alignment_objective": {}},
+        {"alignment_objective": {"coverage_weight": -1, "alignment_weight": 0.2}},
+        {"vocabulary": ["reserved"]},
+        {"train_on_validation": False},
+    ],
+)
+def test_invalid_initialized_parameters_refuse(change):
+    import torch
+
+    rows, settings = _start_fixture()
+    with pytest.raises(ValueError):
+        c._training_origin(torch, rows, None, settings | change)
+
+
+def test_fresh_is_exclusive_and_parent_lineage_retained(monkeypatch):
+    import torch
+
+    rows, settings = _start_fixture()
+    source = {"training": {"training_pairs_sha256": c.fb.sha(c.fb.raw(rows)), "final_state_sha256": "e" * 64}}
+    calls = []
+
+    def maintained(desc):
+        calls.append(desc)
+        return source
+
+    monkeypatch.setattr(c.fb.aligned, "load_paired_copy_continuation", maintained)
+    parent = {"sha256": "c" * 64}
+    with pytest.raises(ValueError, match="parent or fresh"):
+        c._training_origin(torch, rows, parent, settings)
+    with pytest.raises(ValueError, match="both directions"):
+        c._training_origin(torch, rows[:1], None, settings)
+    assert not calls
+    assert c._training_origin(torch, rows, parent, None) == (source, "e" * 64)
+    with pytest.raises(ValueError, match="population drift"):
+        c._training_origin(torch, rows[::-1], parent, None)
+    assert calls == [parent, parent]
+    old = c.fb._state({}, parent_weights_sha256="e" * 64, parent_sha256="c" * 64)
+    assert c._initial_settings({}, parent, None, "e" * 64) == old
+
+
+def test_fresh_restart_contract_binds_vocabulary_layout_and_seed():
+    import torch
+
+    rows, settings = _start_fixture()
+    opt = SimpleNamespace(state_dict=lambda: {"param_groups": []})
+
+    def fixed(xs, **params):
+        init = settings | params
+        a, h = c._training_origin(torch, xs, None, init)
+        config = c._initial_settings(a["config"], None, init, h)
+        assert "parent_sha256" not in config and "parent_weights_sha256" not in config
+        assert config["schema"] == c.INITIALIZED and config["authority"] is False
+        return c._contract(config, opt)
+
+    x = fixed(rows)
+    assert x == fixed(rows[::-1])
+    assert x != fixed(rows, initial_seed=17)
+    assert x != fixed(rows, hidden_size=16)
+    assert x != fixed(rows, copy_dropout=0.0)
+    assert x != fixed([dict(rows[0], source="law gamma"), rows[1]])
+
+
+def test_seeded_loader_is_inert_and_checks_every_tensor(tmp_path):
+    """Fictional inert tensor round trip only. Does not run a CUDA step."""
+    import torch
+
+    rows, settings = _start_fixture()
+    model, h = c._training_origin(torch, rows, None, settings)
+    m = model["model"]
+    with torch.no_grad():
+        m.output.bias[1].add_(0.5)
+    pair_hash = c.fb.sha(c.fb.raw(rows))
+    record = dict(
+        c._initial_settings(model["config"], None, settings, h),
+        trainer=c.producer(),
+        execution=c.CUDA_UPDATE,
+        evidence_sha256="e" * 64,
+        training_pairs_sha256=pair_hash,
+        evaluation_used_for_updates=False,
+        fixture=True,
+    )
+    ref = c._save_initialized(m, record, tmp_path)
+    call = {"training_pairs_sha256": pair_hash, "evidence_sha256": "e" * 64}
+    rng = torch.get_rng_state().clone()
+    loaded = c.load_initialized_update(ref, **call)
+    assert torch.equal(torch.get_rng_state(), rng) and not loaded["model"].training
+    assert all(torch.equal(v, loaded["model"].state_dict()[k]) for k, v in m.state_dict().items())
+    assert loaded["training"]["fixture"] is True
+    assert c.fb._identity(loaded["model"]) != h
+    with pytest.raises(FileExistsError):
+        c._save_initialized(m, record, tmp_path)
+    for key in call:
+        with pytest.raises(ValueError):
+            c.load_initialized_update(ref, **(call | {key: "4" * 64}))
+    for key, value in (("sha256", "0" * 64), ("schema", c.fb.SCHEMA), ("other", False)):
+        with pytest.raises(ValueError):
+            c.load_initialized_update(ref | {key: value}, **call)
+    original = c.fb.pointer._json(Path(ref["path"]).read_bytes())
+
+    def refuse(value):
+        payload = c.fb.raw(value)
+        tmp = tmp_path / "changed.json"
+        tmp.write_bytes(payload)
+        with pytest.raises(ValueError):
+            c.load_initialized_update(dict(ref, path=str(tmp), sha256=c.fb.sha(payload)), **call)
+
+    for change in [
+        {"initialization": dict(settings, initial_seed=2)},
+        {"initial_state_sha256": "0" * 64},
+        {"training_pairs_sha256": "2" * 64},
+        {"proof_authority": 0},
+        {"authority": True},
+        {"evaluation_used_for_updates": 0},
+        {"parent_sha256": "c" * 64},
+        {"vocabulary": ["unk"]},
+        {"model_config_sha256": "5" * 64},
+        {"final_state_sha256": h},
+        {"trainer": {}},
+    ]:
+        refuse(dict(original, training=original["training"] | change))
+    for key, value in (
+        ("output.bias", [1.0]),
+        ("embedding.weight", [True]),
+        ("lexical", [[1.0] * 8 for _ in model["config"]["vocabulary"]]),
+    ):
+        tamper = deepcopy(original)
+        tamper["weights"][key] = value
+        tamper["training"]["final_state_sha256"] = c.fb.sha(c.fb.raw(tamper["weights"]))
+        refuse(tamper)

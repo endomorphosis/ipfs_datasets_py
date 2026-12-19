@@ -1,4 +1,4 @@
-"""CUDA-only updates of checked choices on an immutable paired-copy continuation.
+"""CUDA-only updates of checked choices from transferred or seeded paired-copy weights.
 
 Use the existing state loader, decision reward, logits, aligned objective and
 checkpoint format. The caller authenticates the examples and reserves resources.
@@ -336,6 +336,181 @@ def _restore(torch, model, optimizer, generator, state):
     require(fb.raw(check) == fb.raw(state), "restart round trip mismatch")
 
 
+INITIALIZED = "paired-copy-initialized-cuda/v1"
+
+
+def _from_vocabulary(torch, vocabulary, initialization):
+    """Build the untrained state on the host, just as for a transferred model."""
+    require(
+        type(initialization) is dict
+        and set(initialization)
+        == {"initial_seed", "hidden_size", "embedding_dim", "copy_dropout", "alignment_objective"}
+        and type(initialization["initial_seed"]) is int
+        and 0 <= initialization["initial_seed"] < 2**31
+        and type(initialization["hidden_size"]) is int
+        and 8 <= initialization["hidden_size"] <= 256
+        and type(initialization["embedding_dim"]) is int
+        and 8 <= initialization["embedding_dim"] <= 128
+        and fb.aligned._number(initialization["copy_dropout"], maximum=0.75),
+        "bounded fresh paired-copy initialization required",
+    )
+    fb.aligned._vocabulary(vocabulary)
+    objective = fb.alignment.validate_settings(initialization["alignment_objective"])
+    lexical, lineage = fb.pointer.legacy._lexical(vocabulary, None)
+    config = {
+        "schema": INITIALIZED,
+        "architecture": fb.pointer.ARCHITECTURE,
+        "hidden_size": initialization["hidden_size"],
+        "embedding_dim": initialization["embedding_dim"],
+        "lexical_width": lineage["inherited_width"],
+        "vocabulary": list(vocabulary),
+        "copy_dropout": float(initialization["copy_dropout"]),
+        "copy_vocabulary_scope": "current_input_only",
+        "token_pattern": fb.pointer.legacy.TOKEN_PATTERN,
+        "max_tokens": fb.pointer.MAX_TOKENS,
+        "alignment_objective": objective,
+        "dtype": "float32",
+        "implementation": fb._producer(),
+    }
+    # Do not seed other devices or change the caller's CPU RNG state.
+    require(torch.get_default_dtype() == torch.float32, "FP32 Torch default required")
+    with torch.random.fork_rng(devices=[]), torch.device("cpu"):
+        torch.random.default_generator.manual_seed(initialization["initial_seed"])
+        model = fb.pointer._model(torch, config, lexical)
+    return {"config": config, "model": model}
+
+
+def _training_origin(torch, training_pairs, parent_descriptor, initialization):
+    if initialization is None:
+        parent = fb.aligned.load_paired_copy_continuation(parent_descriptor)
+        require(
+            fb.sha(fb.raw(training_pairs)) == parent["training"]["training_pairs_sha256"],
+            "population drift",
+        )
+        return parent, parent["training"]["final_state_sha256"]
+
+    require(parent_descriptor is None, "choose a parent or fresh weights, never both")
+    rows = fb.pointer.legacy._pairs(training_pairs)
+    require({row["direction"] for row, _, _ in rows} == {"encode", "decode"}, "both directions required")
+    # No tuning rows, alternative trajectories or source text tables enter the alphabet.
+    tokens = {token for _, source, target in rows for token in source + target}
+    vocabulary = list(fb.pointer.SPECIAL) + sorted(tokens)
+    origin = _from_vocabulary(torch, vocabulary, initialization)
+    return origin, fb._identity(origin["model"])
+
+
+def _initial_settings(cfg, parent_descriptor, initialization, initial_id):
+    if initialization is None:
+        return fb._state(cfg, parent_weights_sha256=initial_id, parent_sha256=parent_descriptor["sha256"])
+    return dict(
+        schema=INITIALIZED,
+        initialization=initialization,
+        model_config_sha256=fb.sha(fb.raw(cfg)),
+        initial_state_sha256=initial_id,
+        vocabulary=cfg["vocabulary"],
+        vocabulary_fit_scope="training_only",
+        provider_calls=0,
+        download_calls=0,
+        authority=False,
+        **fb.pointer._FALSE,
+    )
+
+
+def _save_initialized(model, report, dest):
+    body = fb.raw(
+        {"weights": fb._weights(model), "training": dict(report, final_state_sha256=fb._identity(model))}
+    )
+    require(len(body) <= fb.pointer.MAX_BYTES, "initialized update exceeds byte bound")
+    path = dest / "candidate.json"
+    with path.open("xb") as stream:
+        stream.write(body)
+    descriptor = {"schema": INITIALIZED, "path": str(path), "sha256": fb.sha(body)}
+    load_initialized_update(
+        descriptor,
+        evidence_sha256=report["evidence_sha256"],
+        training_pairs_sha256=report["training_pairs_sha256"],
+    )
+    return descriptor
+
+
+def load_initialized_update(descriptor, *, evidence_sha256, training_pairs_sha256):
+    """Read inert FP32 inference weights without a parent file or a GPU.
+
+    The caller pins the file, population and external evidence. Reading a
+    checkpoint cannot establish that an experiment ran or a proof was valid.
+    """
+    import torch
+
+    digest = fb.aligned._digest
+    require(
+        type(descriptor) is dict
+        and set(descriptor) == {"schema", "path", "sha256"}
+        and descriptor["schema"] == INITIALIZED
+        and type(descriptor["path"]) is str
+        and digest(descriptor["sha256"])
+        and digest(evidence_sha256)
+        and digest(training_pairs_sha256),
+        "expected initialized checkpoint and input identities",
+    )
+    raw = fb.pointer._read(Path(descriptor["path"]))
+    require(fb.sha(raw) == descriptor["sha256"], "initialized checkpoint hash")
+    record = fb.pointer._json(raw)
+    require(
+        type(record) is dict and set(record) == {"weights", "training"} and fb.raw(record) == raw,
+        "malformed initialized update",
+    )
+    run = record["training"]
+    require(
+        type(run) is dict
+        and run.get("schema") == INITIALIZED
+        and run.get("trainer") == producer()
+        and run.get("execution") == CUDA_UPDATE
+        and run.get("training_pairs_sha256") == training_pairs_sha256
+        and run.get("evidence_sha256") == evidence_sha256
+        and digest(run.get("initial_state_sha256"))
+        and run.get("evaluation_used_for_updates") is False
+        and run.get("vocabulary_fit_scope") == "training_only"
+        and run.get("authority") is False
+        and "parent_sha256" not in run
+        and "parent_weights_sha256" not in run
+        and "parent_config" not in run,
+        "initialized training lineage differs",
+    )
+    origin = _from_vocabulary(torch, run.get("vocabulary"), run.get("initialization"))
+    model, config = origin["model"], origin["config"]
+    require(
+        fb.sha(fb.raw(config)) == run.get("model_config_sha256")
+        and fb._identity(model) == run["initial_state_sha256"]
+        and run["initial_state_sha256"] != run.get("final_state_sha256")
+        and all(
+            k in run and fb.raw(run[k]) == fb.raw(v)
+            for k, v in _initial_settings(
+                config, None, run["initialization"], run["initial_state_sha256"]
+            ).items()
+        ),
+        "initialized model provenance differs",
+    )
+    weights = record["weights"]
+    expected = model.state_dict()
+    require(
+        type(weights) is dict
+        and set(weights) == set(expected)
+        and fb.sha(fb.raw(weights)) == run.get("final_state_sha256"),
+        "initialized weights differ",
+    )
+    state = {}
+    for name, ref in expected.items():
+        require(fb.pointer._finite(weights[name]), "invalid initialized weight")
+        t = torch.tensor(weights[name], device="cpu", dtype=ref.dtype)
+        require(t.shape == ref.shape and bool(torch.isfinite(t).all()), "invalid initialized tensor")
+        state[name] = t
+    require(torch.equal(state["lexical"], expected["lexical"]), "unexpected lexical weights")
+    model.load_state_dict(state, strict=True)
+    model.eval()
+    require(fb._identity(model) == run["final_state_sha256"], "weight reload mismatch")
+    return {**origin, "descriptor": dict(descriptor), "training": run}
+
+
 def cuda_updates(
     training_pairs,
     choices,
@@ -353,8 +528,17 @@ def cuda_updates(
     checkpoint_bytes=fb.pointer.MAX_BYTES,
     resume=None,
     reward_policy=PAIRWISE,
+    initialization=None,
 ):
-    """Continue a checked, paired-copy model using one explicitly selected GPU.
+    """Train a paired-copy model using one explicitly selected GPU.
+
+    The default uses an immutable aligned parent with the same training pairs.
+    To train a new vocabulary, set parent_descriptor=None and pass initialization
+    with initial_seed, hidden_size, embedding_dim, copy_dropout and
+    alignment_objective (alignment_weight and coverage_weight). The initial
+    seed controls fresh weights separately from the batch schedule seed.
+    Only paired training tokens enter the vocabulary. Unknown alternatives
+    are refused. Use load_initialized_update for these standalone checkpoints.
 
     The caller holds a scheduler grant, an open CudaDeviceBudget and verified
     source and choice identities. Use a dedicated process because the CUDA
@@ -363,8 +547,8 @@ def cuda_updates(
     before initialization. This function does not use a CPU training fallback.
 
     Batch permutation and packed sequence lengths remain on the host. Device
-    pressure pauses a batch within max_seconds. The shared feedback loader
-    checks the inert JSON weights against their original parent.
+    pressure pauses a batch within max_seconds. The selected loader checks the
+    inert JSON weights against their initial state and evidence.
 
     For recovery, set checkpoint_every to an epoch interval. Complete epochs
     and the final epoch are saved separately within checkpoint_bytes. Supply
@@ -432,24 +616,18 @@ def cuda_updates(
         admission["allocator_fraction_set"] is True and admission["headroom_ok"] is True,
         "CUDA allocation requires measured admission",
     )
-    parent = fb.aligned.load_paired_copy_continuation(parent_descriptor)
+    parent, initial_id = _training_origin(torch, training_pairs, parent_descriptor, initialization)
     cfg = parent["config"]
     vocab = cfg["vocabulary"]
-    initial_id = parent["training"]["final_state_sha256"]
-    require(
-        fb.sha(fb.raw(training_pairs)) == parent["training"]["training_pairs_sha256"], "population drift"
-    )
     train, selected = fb._encode(training_pairs, choices, vocab)
     plan = plan_gradient_accumulation(len(train), microbatch_size=64)
     require(0 < len(plan.ranges) <= len(selected) <= 64 * len(plan.ranges), "unbalanced comparisons")
     dest = Path(out).absolute()
     require(dest.parent.resolve(strict=True) == dest.parent, "canonical output parent required")
     dest.mkdir(exist_ok=False)
-    config = fb._state(
-        cfg,
+    config = dict(
+        _initial_settings(cfg, parent_descriptor, initialization, initial_id),
         training_pairs_sha256=fb.sha(fb.raw(training_pairs)),
-        parent_weights_sha256=initial_id,
-        parent_sha256=parent_descriptor["sha256"],
         evidence_sha256=evidence_sha256,
         choices_sha256=fb.sha(fb.raw(choices)),
         choices=len(selected),
@@ -616,7 +794,10 @@ def cuda_updates(
             fb._identity(model) != initial_id
             and fb._identity(parent["model"]) == initial_id
             and torch.equal(model.lexical.detach().cpu(), parent["model"].lexical)
-            and fb.sha(fb.pointer._read(Path(parent_descriptor["path"]))) == parent_descriptor["sha256"],
+            and (
+                initialization is not None
+                or fb.sha(fb.pointer._read(Path(parent_descriptor["path"]))) == parent_descriptor["sha256"]
+            ),
             "invalid state change",
         )
     report = dict(
@@ -645,4 +826,6 @@ def cuda_updates(
         device_reserve_bytes=budget.safety_bytes,
         allocator_fraction_set=admission["allocator_fraction_set"],
     )
+    if initialization is not None:
+        return _save_initialized(model, report, dest)
     return fb._save(model, report, dest, parent_descriptor, evidence_sha256)
