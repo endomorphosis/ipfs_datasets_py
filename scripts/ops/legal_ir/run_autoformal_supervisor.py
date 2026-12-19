@@ -88,10 +88,9 @@ def pin_accelerate(root: Path) -> dict[str, str]:
 
 
 def code_identity(root: Path = ROOT) -> str:
-    from ipfs_datasets_py.logic.autoformal.supervisor_queue import EDIT_SCOPES, canonical_bytes
-    paths = sorted({path for scope in EDIT_SCOPES.values() for path in scope})
-    hashes = {path: hashlib.sha256((root / path).read_bytes()).hexdigest() for path in paths}
-    return "sha256:" + hashlib.sha256(canonical_bytes(hashes)).hexdigest()
+    from ipfs_datasets_py.logic.autoformal.span_cache import compiler_identity, compiler_path_hashes
+
+    return compiler_identity(compiler_path_hashes(root, require_all=True))
 
 
 def require_native_transition_contract(intent_class=None, source_class=None) -> None:

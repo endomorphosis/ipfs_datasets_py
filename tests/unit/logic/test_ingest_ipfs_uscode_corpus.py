@@ -972,3 +972,34 @@ def test_ingest_worker_keeps_partial_rendering_as_a_gap(monkeypatch, decoded):
     assert row["agrees"] is False
     assert row["reason"] == row["repair"]["diagnostic"] == "incomplete_compilation"
     assert "recipient" in row["repair"]["compiler"]["fields"]
+
+
+def test_ingest_reopens_old_coverage_before_claiming_work(tmp_path, monkeypatch):
+    from ipfs_datasets_py.logic.autoformal.span_cache import SpanCache, compiler_identity
+
+    module = _ingest_module()
+    events = []
+    _isolate_drain(monkeypatch, module, events)
+    path = "ipfs_datasets_py/logic/autoformal/span_agreement.py"
+    current = {path: "new"}
+    cache = SpanCache(tmp_path / "cache.duckdb")
+    try:
+        old = {"source_span_id": "task", "text": "The agency shall file notice.", "agrees": True,
+               "decompiled": "Agency must file notice.", "rule": {"action": "file"}}
+        cache.apply_census({"rows": [old]}, path_hashes={path: "old"})
+
+        def stage(rows, *args, **kwargs):
+            assert [row["source_span_id"] for row in rows] == ["task"]
+            events.append("stage")
+            return {"census_rows": 1, "goal_rows": 1, "manifests": []}
+
+        monkeypatch.setattr(module, "_stage_exchange_batch", stage)
+        result = module.drain(
+            cache, batch=1, path_hashes=current, code_identity=compiler_identity(current),
+            upload=False, upload_dir=tmp_path / "out", compile_workers=1,
+        )
+        assert result["processed"] == 1
+        assert events == ["stage", "shutdown"]
+        assert cache.stats()["gaps"] == 1 and cache.stats()["sealed"] == 0
+    finally:
+        cache.close()

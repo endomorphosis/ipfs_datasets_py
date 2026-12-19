@@ -466,6 +466,25 @@ This is a consistency check on saved local decisions. To establish the
 provenance of a new proof, retain the original request and checker
 evidence together with the result.
 
+## Reopen cached spans when coverage rules change
+
+[The span cache](../span_cache.py) includes the span compiler and the
+coverage check in its source fingerprint. The supervisor uses the same
+calculation and requires every producer file to be present. These pins
+leave the repair queue's allowed edit paths unchanged.
+
+Before taking work with a supplied compiler snapshot, compare the producer
+pins on each seal. An earlier worker may have written a stale row after a
+newer worker established the catalog snapshot. A stale or missing pin sends
+that span back to the pending queue even if it has no indexed terms. The
+old rendering remains available for inspection. Parser changes still
+reopen the spans that use the affected terms.
+
+The cache commits the changed snapshot, unsealed rows and term links
+together. On failure it rolls them all back. No fingerprint can attest to
+an archived result that omitted those inputs. Keep the original evidence
+and compile the source again before marking it complete.
+
 ## Decide whether a span still needs repair
 
 Use [compilation_gap_reason](../span_agreement.py) when a repair makes
