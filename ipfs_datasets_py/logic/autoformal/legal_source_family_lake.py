@@ -2334,16 +2334,20 @@ theorem atomEquality {E A : Type} (i : Interpretation E A) {head r : Frame} {poo
     of_decide_eq_true ok
   let f := fun (k : String) (x : Option String) => (x.map i.constant).getD (i.function k [])
   let body := fun (a b : E) (n : Nat) => i.atom r.pred [a, b] n
-  congrArg₂ body (congrArg (f r.fnActor) h.2.2.1).symm (congrArg (f r.fnObj) h.2.2.2).symm
+  congr (congrArg body (congrArg (f r.fnActor) h.2.2.1).symm)
+        (congrArg (f r.fnObj) h.2.2.2).symm
 
 theorem mapEqual {xs : List Frame} {good : Frame → Bool} {f g : Frame → Sentence}
     (ok : xs.all good = true) (each : ∀ r, good r = true → f r = g r) : xs.map f = xs.map g := by
   induction xs with
   | nil => rfl
   | cons r tail ih =>
-    have accepted : good r = true ∧ tail.all good = true :=
-      Bool.and_eq_true_iff.mp (show (good r && tail.all good) = true from ok)
-    exact congrArg₂ List.cons (each r accepted.1) (ih accepted.2)
+    have both : ∀ a b : Bool, (a && b) = true → a = true ∧ b = true := by
+      intro a b e
+      cases a <;> cases b <;> cases e
+      exact ⟨rfl, rfl⟩
+    have accepted := both (good r) (tail.all good) ok
+    exact congr (congrArg List.cons (each r accepted.1)) (ih accepted.2)
 
 def Increasing (m : Sentence → Sentence) : Prop :=
   ∀ p q : Sentence, (∀ n, p n → q n) → ∀ n, m p n → m q n
