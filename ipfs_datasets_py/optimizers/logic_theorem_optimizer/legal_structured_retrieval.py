@@ -505,16 +505,15 @@ def _screen_reviewed_heldout_context(value, *, heldout_evaluation, reference_row
         except (TypeError, ValueError):
             return None
 
-    def structure_key(expression):
+    def structure_key(root, signature):
         # A larger or reordered signature can still carry the same typed answer.
-        used_symbols = {node.symbol for node in expression.root.walk()
+        used_symbols = {node.symbol for node in root.walk()
                         if node.kind in (NodeKind.CONSTANT, NodeKind.APPLICATION, NodeKind.PREDICATE)}
-        signature = expression.signature
         declarations = sorted((symbol for symbol in signature.symbols if symbol.name in used_symbols),
                               key=lambda symbol: symbol.name)
         vocabulary = {"family": signature.family.to_dict(), "profile": signature.profile.to_dict(),
                       "symbols": [symbol.to_dict() for symbol in declarations]}
-        return bound._guard(vocabulary).sha256, semantic_identity(expression.root)
+        return bound._guard(vocabulary).sha256, semantic_identity(root)
 
     for row in reference_rows:
         canonical_ir = row["canonical_ir"]
@@ -535,7 +534,7 @@ def _screen_reviewed_heldout_context(value, *, heldout_evaluation, reference_row
         if type(expression) is dict and "expression_id" in expression:
             decoded = decode_expression(expression)
             if decoded is not None:
-                key = structure_key(decoded)
+                key = structure_key(decoded.root, decoded.signature)
                 typed_structures.setdefault(key, []).append(decoded.root)
                 if not free_variables(decoded.root):
                     detached_roots.setdefault(decoded.root.kind, {}).setdefault(key[1], []).append(decoded.root)
@@ -636,6 +635,30 @@ def _screen_reviewed_heldout_context(value, *, heldout_evaluation, reference_row
 
     nodes = 0
 
+    def screen_expression(expression):
+        nonlocal remaining
+        _require(expression.content_digest not in typed_targets,
+                 "query target subtree in rich producer context")
+        if not typed_structures:
+            return
+        root = expression.root
+        candidates = typed_structures.get(structure_key(root, expression.signature), ())
+        _require(not any(alpha_equivalent(root, candidate) for candidate in candidates),
+                 "alpha-equivalent query target subtree in rich producer context")
+        descendants = root.walk()
+        next(descendants)
+        # A closed formula can remain intact inside a larger expression. Use
+        # its enclosing signature to compare only the vocabulary it uses.
+        for child in descendants:
+            if child.kind not in detached_roots:
+                continue
+            remaining -= len(bound._preflight(child.to_dict()))
+            _require(remaining >= 0, "rich producer context JSON scan bound exceeded")
+            if not free_variables(child):
+                candidates = typed_structures.get(structure_key(child, expression.signature), ())
+                _require(not any(alpha_equivalent(child, candidate) for candidate in candidates),
+                         "alpha-equivalent query target subtree in rich producer context")
+
     def screen(item, depth=0, *, signature_bound=False):
         nonlocal nodes, remaining
         nodes += 1
@@ -665,12 +688,7 @@ def _screen_reviewed_heldout_context(value, *, heldout_evaluation, reference_row
                 decoded = decode_expression(item)
                 if decoded is not None:
                     envelope_root = True
-                    _require(decoded.content_digest not in typed_targets,
-                             "query target subtree in rich producer context")
-                    if typed_structures:
-                        candidates = typed_structures.get(structure_key(decoded), ())
-                        _require(not any(alpha_equivalent(decoded.root, candidate) for candidate in candidates),
-                                 "alpha-equivalent query target subtree in rich producer context")
+                    screen_expression(decoded)
             kind = item.get("kind")
             if (not signature_bound and type(kind) is str and kind in detached_roots
                     and item.get("schema_version") == LOGIC_NODE_SCHEMA_VERSION):

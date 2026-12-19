@@ -7671,7 +7671,7 @@ def _reidentify_heldout_expression(payload):
     "annotated-envelope", "annotated-root", "unrelated-annotated-envelope",
     "typed-content-digest", "embedded-digest", "wrong-digest", "unrelated-digest",
     "shared-quote-annotated-expression", "shared-quote-unrelated-annotation", "reidentified-expression",
-    "detached-root", "reidentified-detached-root", "annotated-detached-root",
+    "detached-root", "reidentified-detached-root", "wrapped-reidentified-expression", "annotated-detached-root",
     "unrelated-detached-root", "shared-signature",
 ])
 def test_reviewed_rich_heldout_screens_JSON_text_before_producer(monkeypatch, encoding):
@@ -7686,6 +7686,18 @@ def test_reviewed_rich_heldout_screens_JSON_text_before_producer(monkeypatch, en
     elif encoding == "reidentified-detached-root":
         payload = _reidentify_heldout_expression(reference["typed_expression"])["root"]
         assert payload != reference["typed_expression"]["root"]
+    elif encoding == "wrapped-reidentified-expression":
+        from dataclasses import replace
+
+        from ipfs_datasets_py.logic.syntax_core import ast
+        from ipfs_datasets_py.logic.syntax_core.algebra import alpha_equivalent
+
+        original = ast.TypedExpression.from_dict(reference["typed_expression"])
+        alias = ast.TypedExpression.from_dict(_reidentify_heldout_expression(reference["typed_expression"]))
+        wrapped = replace(alias, root=ast.mk_not("heldout:wrapper", alias.root), content_digest="")
+        assert alpha_equivalent(alias.root, original.root)
+        assert not alpha_equivalent(wrapped.root, original.root)
+        payload = wrapped.to_dict()
     elif encoding == "typed-content-digest":
         payload = reference["typed_expression"]["content_digest"]
     elif encoding in ("embedded-digest", "unrelated-digest"):
@@ -8000,9 +8012,12 @@ def test_reviewed_heldout_screen_matches_alpha_aliases_and_keeps_distinct_readin
             heldout_evaluation=heldout, reference_rows=references)
 
 
+@pytest.mark.parametrize("wrapped", [False, True], ids=["root", "child"])
 def test_reviewed_heldout_screen_keeps_envelope_with_a_distinct_vocabulary(
-        reviewed_rich_JSON_screen_inputs):
-    from ipfs_datasets_py.logic.syntax_core.ast import NodeKind, TypedExpression
+        reviewed_rich_JSON_screen_inputs, wrapped):
+    from dataclasses import replace
+
+    from ipfs_datasets_py.logic.syntax_core.ast import NodeKind, TypedExpression, mk_not
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_structured_retrieval as structured
 
     heldout, references = reviewed_rich_JSON_screen_inputs
@@ -8013,8 +8028,10 @@ def test_reviewed_heldout_screen_keeps_envelope_with_a_distinct_vocabulary(
             if node.kind in (NodeKind.CONSTANT, NodeKind.APPLICATION, NodeKind.PREDICATE)}
     declaration = next(symbol for symbol in candidate["signature"]["symbols"] if symbol["name"] in used)
     declaration["metadata"]["context"] = "independent fixture material"
-    candidate = TypedExpression.from_dict(candidate).to_dict()
-    structured._screen_reviewed_heldout_context(candidate,
+    decoded = TypedExpression.from_dict(candidate)
+    if wrapped:
+        decoded = replace(decoded, root=mk_not("context:wrapper", decoded.root), content_digest="")
+    structured._screen_reviewed_heldout_context(decoded.to_dict(),
         heldout_evaluation=heldout, reference_rows=references)
 
 
