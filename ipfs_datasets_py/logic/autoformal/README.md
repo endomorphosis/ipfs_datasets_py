@@ -48,6 +48,8 @@ contains the plain Lean source tree, example pairs and reproducible
 validation. [Open a saved group or generate a new Lean file](docs/guides/uscode_source_coordinates.md#run-a-saved-group-or-create-a-new-lean-file)
 with the grouped client. The 58 normalized books have exact deterministic readback.
 The learned models cover restricted grammars.
+[Look up an occurrence](docs/guides/uscode_source_coordinates.md#audit-group-coverage-by-source-part)
+to distinguish a direct reading, a checked group and recovered wording.
 
 [Replay the restriction decoder](docs/guides/uscode_source_coordinates.md#checking-recovery-of-instrument-restrictions)
 from seven pinned archives. The shared command checks the training

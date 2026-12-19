@@ -59,6 +59,166 @@ def test_group_ranges_keep_continuation_and_reject_repeat(tmp_path):
         list(ci._published_group_ranges(p, "E", None))
 
 
+def _coverage_fixture():
+    words = ["Board:", "café", "café", "when ready."]
+    blocks = [("usc01.xml", n, t, [(n, 8+n, 8, 0, 0, 0, 0, "f", t)]) for n,t in enumerate(words, 1)]
+    hashes = [u.sha(t.encode()) for t in words]
+    group = dict(profile="collection", text="\n".join(words), block=1, member="usc01.xml",
+                 blocks=4, continuation=True, block_sha256=hashes)
+    records = [
+        (group, dict(outcome="collection", declaration={"line":7}, reconstructed=False)),
+        (dict(group, profile="enumeration"),dict(outcome="fields", declaration=None, reconstructed=True)),
+    ]
+    lines = [b"usc01.xml\t1\t0\t1\t1\tcontext\tcontext\t0\t0\t0\t\n",
+             b"usc01.xml\t2\t0\t0\t0\tleaf\tone_parent\t1\t1\t1\tF:usc01.xml:1:Item1\n",
+             b"usc01.xml\t3\t0\t0\t0\tleaf\tanonymous_only\t0\t0\t0\t\n",
+             b"usc01.xml\t4\t0\t0\t1\tcontext\tcontext\t0\t0\t0\t\n"]
+    return blocks, records, lines
+
+
+def test_coverage_preserves_membership_and_reconstruction_separately():
+    import io
+    blocks, records, lines = _coverage_fixture()
+    sink = io.BytesIO()
+    c = ci._coverage_book("usc01.xml", blocks, records, iter(lines), sink)
+    assert c["parts"] == c["enrolled"] == c["checked"] == 4
+    assert c["cycle"] == c["multiple_checked"] == 0
+    assert c["direct"] == c["open_complete"] == c["open_complete_checked"] == 1
+    assert c["prior"] == c["open"] == c["open_checked_whole_leaf"] == 2
+    rows = [dict(zip(ci._GROUP_COLUMNS, x.split("\t"), strict=True))
+            for x in sink.getvalue().decode().splitlines()[1:]]
+    assert [r["block"] for r in rows] == ["1","2","3","4"]
+    assert rows[1]["stop"] == "4" and rows[1]["text_sha256"] == rows[2]["text_sha256"]
+    assert rows[3]["groups"] == "collection:1:continuation:collection:0,enumeration:1:continuation:fields:1"
+    assert all([r[t] for t in ("groups_seen","checked","checked_cycle")] == ["2","1","0"] for r in rows)
+    r, = records[1:]
+    counts = ci._coverage_book("usc01.xml", blocks, [r], iter(lines), io.BytesIO())
+    assert counts["reverse_without_check"] == 4 and counts["checked"] == 0
+    assert counts["gap"] == 2 and counts["gap_no_candidate"] == 1
+    skipped = (r[0], dict(r[1],outcome="continuation",reconstructed=False))
+    count = ci._coverage_book("usc01.xml", blocks, [skipped], iter(lines), io.BytesIO())
+    assert count["open_skipped_only"] == count["missing:enumeration/continuation"] == 2
+    assert count["skipped_only"] == count["enrolled"] == 4
+    mixed = ci._coverage_book("usc01.xml", blocks, [skipped,records[0]], iter(lines), io.BytesIO())
+    assert mixed["checked"] == 4 and mixed["skipped_only"] == 0
+
+
+def test_coverage_does_not_merge_branches_repeated_hits_or_sentence_parts():
+    import io
+    blocks, records, lines = _coverage_fixture()
+    g, a = records[0]
+    tree = dict(g, profile="tree", continuation=False, text="a\n b\n  c\n d")
+    assert [e[2][2] for e in ci._coverage_edges(tree, a)] == ["lead","branch","item","item"]
+    second = (dict(g, profile="enumeration"),dict(a, outcome="numbered",reconstructed=True))
+    name,n,word,units = blocks[1]
+    blocks[1] = (name, n, word, [(2,10,8,0,0,0,0,"s","ca"),(2,10,8,2,2,2,0,"f","fé")])
+    lines[1:2] = [b"usc01.xml\t2\t0\t0\t0\tsubpart\tsubpart\t0\t0\t0\t\n",
+                  b"usc01.xml\t2\t2\t0\t0\tsubpart\tsubpart\t0\t0\t0\t\n"]
+    c = ci._coverage_book("usc01.xml", blocks, [records[0],second], iter(lines), io.BytesIO())
+    assert c["checked_blocks"] == c["cycle_blocks"] == 4
+    assert c["parts"] == c["multiple_checked"] == c["cycle"] == 5
+    assert c["open_checked_whole_leaf"] == 1
+
+
+@pytest.mark.parametrize("problem", ["address","missing","miscredit","digest","clipped","owner","role"])
+def test_coverage_rejects_different_ledgers_and_groups(problem):
+    import io
+    blocks, records, lines = _coverage_fixture()
+    if problem == "address":
+        lines[2] = lines[1]
+    if problem == "missing":
+        lines.pop()
+    if problem == "miscredit":
+        lines[1] = lines[1].replace(b"\t1\t1\t1\t",b"\t1\t0\t1\t")
+    if problem == "digest":
+        records[0][0]["block_sha256"][3] = "0"*64
+    if problem == "clipped":
+        blocks.pop()
+    if problem == "owner":
+        records[0][0]["member"] = "usc02.xml"
+    if problem == "role":
+        lines[0] = lines[0].replace(b"context",b"leaf")
+    with pytest.raises(ValueError):
+        ci._coverage_book("usc01.xml", blocks, records, iter(lines), io.BytesIO())
+
+
+def test_coverage_keeps_empty_books_and_checks_final_rows(tmp_path, monkeypatch):
+    blocks, records, lines = _coverage_fixture()
+    root = tmp_path/"root"
+    root.mkdir()
+    original = root/"prior.tsv"
+    original.write_bytes(b"".join(lines))
+    monkeypatch.setattr(ci, "_CONDUCT_TSV", u.file_sha(original))
+    monkeypatch.setattr(u, "member_names", lambda: ("usc01.xml", "usc50A.xml"))
+    monkeypatch.setattr(u, "published_body_blocks", lambda folder: iter(blocks))
+    monkeypatch.setattr(ci, "_coverage_records", lambda root,p,pins: (r for r in records if r[0]["profile"] == p))
+    dest = tmp_path/"inventory"
+    result = ci.published_group_coverage(root, prior=original, out=dest)
+    assert result["titles"]["usc50A.xml"] == dict(blocks=0, parts=0)
+    assert result["files"]["usc01.xml.tsv"] == u.file_sha(dest/"usc01.xml.tsv")
+    assert result["new_direct_readings"] == 0 and result["formalized"] is False
+    assert not result["lean_executed"] and (dest/"summary.json").read_bytes() == u.wire(result)
+    for path in (dest, root/"new"):
+        with pytest.raises(ValueError, match="fresh"):
+            ci.published_group_coverage(root, prior=original, out=path)
+    original.write_bytes(original.read_bytes()+lines[-1])
+    with pytest.raises(ValueError, match="changed"):
+        ci.published_group_coverage(root, prior=original, out=tmp_path/"bad")
+    monkeypatch.setattr(ci, "_CONDUCT_TSV", u.file_sha(original))
+    with pytest.raises(ValueError, match="unmatched"):
+        ci.published_group_coverage(root, prior=original, out=tmp_path/"bad")
+    assert not (tmp_path/"bad/summary.json").exists()
+
+
+@pytest.mark.parametrize("fault", [None, "operator", "slipped", "different_step", "count", "no_source", "damaged_source"])
+def test_coverage_rechecks_emitted_term_and_group_index(tmp_path, monkeypatch, fault):
+    from ipfs_datasets_py.logic.autoformal import uscode_roundtrip as rt
+    from ipfs_datasets_py.logic.formalization.autoencoder import checkpoint_hub as hub
+    profile, name = "collection", "usc01.xml"
+    directory = tmp_path/"lean/grouped"/profile
+    (directory/"books").mkdir(parents=True)
+    text = "Items—\n one; and\n two."
+    fields = rt._collection_parts(text)
+    if fault == "operator":
+        fields[-1] = "or"
+    term = rt.collection_term(fields)
+    module = "USCodeUSLMCollection0001"
+    path = directory/(module + ".lean")
+    path.write_text("namespace Local\n" + "def emitted : Packet := " + term + "\nend Local\n")
+    src = u.file_sha(path)
+    group = dict(profile=profile, member=name, id=name+":1", blocks=3, text=text, continuation=False,
+                 text_sha256=u.sha(text.encode()))
+    loc = dict(module=module, source_sha256=src, namespace="Local", line=2,
+               term_sha256=u.sha(term.encode()), id=group["id"])
+    row = dict(id=name+":2" if fault == "slipped" else group["id"], blocks=3, text_sha256=group["text_sha256"],
+               continuation=False, reconstructed=True, outcome="collection", declaration=loc)
+    raw = u.wire(row)
+    file = "books/"+name+".jsonl"
+    (directory/file).write_bytes(raw)
+    meta = dict(path=file, sha256=u.sha(raw), rows=1, bytes=len(raw))
+    counts = dict(checked=1, block_occurrences=3, attempted=2 if fault == "count" else 1, cycle_exact=1)
+    basic = dict(profile=profile,index_sha256=u.sha(raw),checkpoint_sha256="a"*64)
+    receipt = u.wire(dict(**basic,schema="legal-uslm-group-readback/v1",passed=True,
+                         outcomes={"collection":1}, counts=counts, results=[dict(module=module,source_sha256=src)]))
+    (directory/"receipt.json").write_bytes(receipt)
+    guide = u.wire(dict(**basic,schema="legal-uslm-group-index/v1",order=[name],books={name:meta},
+                       receipt_sha256=u.sha(receipt),modules={module:src}))
+    (directory/"lookup.json").write_bytes(guide)
+    monkeypatch.setitem(hub._GROUPED_INDEX, profile, u.sha(guide))
+    selected = "b" if fault == "different_step" else "a"
+    monkeypatch.setattr(rt, "paired_release_files", lambda root,p: [dict(sha256=selected*64)])
+    monkeypatch.setattr(ci, "published_groups", lambda root,p: [] if fault == "no_source" else [group])
+    if fault == "damaged_source":
+        path.write_bytes(path.read_bytes()+b"\n")
+    pins = {}
+    records = ci._coverage_records(tmp_path, profile, pins)
+    if fault is None:
+        assert list(records) == [(group,row)] and pins[profile]["lookup"] == u.sha(guide)
+    else:
+        with pytest.raises(ValueError):
+            list(records)
+
+
 def test_unresolved_competitors_scopes_and_exact_case():
     rows = [item(11), item(12, "Fruit"), item(13, node=3), item(14, node=5)]
     labels = list(ci._scope_entries(rows))

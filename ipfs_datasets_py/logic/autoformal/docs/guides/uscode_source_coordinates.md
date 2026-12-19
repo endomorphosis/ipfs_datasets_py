@@ -987,6 +987,52 @@ variant. Compare tensor digests separately from timestamped receipts.
 See [the observations](../TRAINING_HISTORY.md#placing-the-boundary-in-anonymous-groups)
 for the limits of the evidence.
 
+## Audit group coverage by source part
+
+Use the [public 58-book index and replay commands](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/96ae41d76ab550cb2440db0962285930da1cffb9/releases/uslm-119-102-files-v1/evidence/coverage/v1/README.md)
+to look up one title or regenerate every TSV. Read the columns as
+occurrence evidence. For example, `usc01.xml:61:0` identifies block 61
+and the part starting at character zero. It has a checked collection
+term and a failed enumeration prediction at the same location.
+
+From an installed checkout use the full v3 download as `root`,
+the matching `prior.tsv` and a fresh output directory outside the
+download. The same API powers the public replay.
+
+```python
+from ipfs_datasets_py.logic.autoformal.corpus_index import published_group_coverage
+
+summary = published_group_coverage(root, prior=prior_tsv, out=output_dir)
+assert len(summary["titles"]) == 58
+assert summary["counts"]["parts"] == 771908
+```
+
+The reader checks the earlier ledger row by row against the public book
+tables. It verifies the four generated indexes, source positions,
+declaration hashes, term grammars and printed fields. It keeps every
+enrolled group including explicit skips, then counts a part once
+regardless of the number of matching edges. A leaf, a branch, a parent
+continuation and text inside an item are different cases. The reverse
+flag comes from the recorded prediction. This audit does not call a
+network, a model or Lean.
+
+| V3 observation | Unique parts |
+| --- | ---: |
+| Earlier direct reading | 354,649 |
+| Earlier union including queries and restrictions | 456,915 |
+| In a checked group | 383,628 |
+| In multiple checked groups | 54,854 |
+| In a checked group with exact learned reverse wording | 379,061 |
+| Group wording recovered but no group checked | 270 |
+
+The sets overlap. Of the 314,993 parts outside the earlier union,
+222,803 have a checked enclosing group. The rest comprise 66,681
+outside the grouped inventories and 25,509 with only refusals, skips
+or mismatches. The second group includes 7,198 whose only outcome was
+a skipped continuation. None of these joins adds a direct reading.
+See `group_coverage_v1` in the [evidence catalog](../../../../../docs/autoformalization/evidence/legal-ir-uslm-119-102.json)
+for all failures, source pins and public replay observations.
+
 ## Restoring the U.S. Code proof and model snapshots
 
 The [release record](../../../../../docs/autoformalization/evidence/legal-ir-uslm-119-102.json)

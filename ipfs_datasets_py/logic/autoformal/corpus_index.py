@@ -2284,6 +2284,247 @@ def published_group(directory, profile, member, block):
     return found[0]
 
 
+# Pin the plain expansion of the 119-102 item-conduct ledger. Its direct,
+# lexical and conditional columns predate all four learned group indexes.
+# A skip belongs in the denominator but is never evidence of a model call.
+_CONDUCT_TSV = "f2230102c3ef270cea5b0de39d046f709236468d926102bdcccab63473d04380"
+_GROUP_COLUMNS = ("member", "block", "start", "stop", "node", "owner", "kind", "flags", "text_sha256",
+                  "direct", "prior", "scope", "witness", "candidates", "complete",
+                  "groups_seen", "skipped", "checked", "checked_cycle", "groups")
+
+
+def _coverage_records(root, profile, pins):
+    """Stream the pinned per-book indexes once, including refusals, in source order."""
+    from collections import Counter
+    from functools import lru_cache
+    import hashlib
+    import json
+    from ..formalization.autoencoder import checkpoint_hub as hub
+    from . import uscode_roundtrip as rt
+    from .uscode_uslm import member_names, require, sha
+
+    base = root/"lean/grouped"/profile
+    pin = hub._GROUPED_INDEX[profile]
+    guide = json.loads(hub._group_bytes(base/"lookup.json", pin))
+    receipt = json.loads(hub._group_bytes(base/"receipt.json", guide["receipt_sha256"]))
+    signature = rt.paired_release_files(root, profile)[0]["sha256"]
+    require(guide["schema"] == "legal-uslm-group-index/v1" and receipt["schema"] == "legal-uslm-group-readback/v1"
+            and receipt["passed"] is True and guide["profile"] == receipt["profile"] == profile
+            and guide["checkpoint_sha256"] == receipt["checkpoint_sha256"] == signature
+            and guide["order"] == sorted(guide["books"]) and set(guide["order"]) <= set(member_names())
+            and guide["modules"] == {t["module"]:t["source_sha256"] for t in receipt["results"]},
+            "changed group binding")
+    pins[profile] = dict(lookup=pin, receipt=guide["receipt_sha256"], checkpoint=signature,
+                         outcomes=receipt["outcomes"], counts=receipt["counts"])
+    valid = {"list":"numbered", "tree":"outline", "enumeration":"numbered", "collection":"collection"}
+    index = hashlib.sha256()
+    outcomes, totals = Counter(), Counter()
+
+    @lru_cache(maxsize=1)
+    def module_lines(name):
+        require(re.fullmatch("USCodeUSLM"+profile.capitalize()+"[0-9]{4}", name), "bad group module")
+        return hub._group_bytes(base/(name+".lean"), guide["modules"][name]).split(b"\n")
+
+    def entries():
+        for name in guide["order"]:
+            book = guide["books"][name]
+            require(book["path"] == "books/"+name+".jsonl", "different group book")
+            raw = hub._group_bytes(base/book["path"], book["sha256"])
+            require(len(raw) == book["bytes"] and raw.count(b"\n") == book["rows"], "truncated group book")
+            index.update(raw)
+            yield from map(json.loads, raw.splitlines())
+
+    for group, row in zip(published_groups(root, profile), entries(), strict=True):
+        loc = row["declaration"]
+        require(row["id"] == group["id"] and row["blocks"] == group["blocks"]
+                and row["text_sha256"] == group["text_sha256"] and type(row["reconstructed"]) is bool
+                and (loc is not None) == (row["outcome"] == valid[profile])
+                and (profile != "collection" or row["continuation"] is group["continuation"]),
+                "unbound coverage row")
+        outcomes[row["outcome"]] += 1
+        totals["attempted"] += 1
+        if loc is not None:
+            name, n = loc["module"], loc["line"]
+            lines = module_lines(name)
+            require(loc["id"] == row["id"] and loc["source_sha256"] == guide["modules"][name]
+                    and type(n) is int and 1 < n <= len(lines)
+                    and lines[n-2] == ("namespace "+loc["namespace"]).encode(), "unbound Lean line")
+            term = rt._emitted_term(profile, lines[n-1].decode())
+            require(sha(term.encode()) == loc["term_sha256"]
+                    and rt._source_group_checks(profile, group["text"], term)["aligned"],
+                    "different declaration or printed fields")
+            totals["checked"] += 1
+            totals["cycle_exact"] += row["reconstructed"]
+            totals["block_occurrences"] += group["blocks"]
+        yield group, row
+    require(index.hexdigest() == guide["index_sha256"] == receipt["index_sha256"]
+            and outcomes == receipt["outcomes"]
+            and all(totals[k] == receipt["counts"][k] for k in ("attempted","checked","cycle_exact","block_occurrences")),
+            "incomplete group replay")
+
+
+def _coverage_edges(group, row):
+    """One edge per printed block. A branch is not a leaf and a resumed parent is not an item."""
+    from .uscode_uslm import require
+
+    profile, lead = group["profile"], group["block"]
+    lines = group["text"].split("\n")
+    require(len(lines) == len(group["block_sha256"]) == group["blocks"], "shifted block count")
+    levels = [len(x)-len(x.lstrip(" ")) for x in lines]
+    for j, digest in enumerate(group["block_sha256"]):
+        if j == 0:
+            role = "lead"
+        elif group["continuation"] and j == len(lines)-1:
+            role = "continuation"
+        elif profile == "tree" and j+1 < len(lines) and levels[j+1] > levels[j]:
+            role = "branch"
+        else:
+            role = "item"
+        yield lead+j, digest, (profile, lead, role, row["outcome"], row["declaration"] is not None,
+                               row["reconstructed"])
+
+
+def _coverage_prior(raw, name, b, part):
+    """Join by occurrence even if identical words repeat, retaining conditional item hypotheses."""
+    from .uscode_uslm import require
+    row = raw.decode().removesuffix("\n").split("\t")
+    require(len(row) == 11 and row[:3] == [name, str(b), str(part[5])]
+            and row[3] in ("0","1") and row[4] in ("0","1") and row[3] <= row[4]
+            and row[5] in ("leaf", "subpart", "context", "outside"), "shifted conduct ledger")
+    count, full = map(int, row[7:9])
+    require(0 <= full <= count == (len(row[10].split(",")) if row[10] else 0)
+            and (not count or row[5] == "leaf") and row[9] == str(int(row[4] == "0" and full > 0)),
+            "different conduct completion")
+    return int(row[3]), int(row[4]), row[5], row[6], count, full
+
+
+def _coverage_book(name, blocks, records, prior, stream):
+    from collections import Counter, defaultdict
+    from .uscode_uslm import require, sha
+    from .uscode_definitions import _tsv
+
+    edges, hashes = defaultdict(list), {}
+    counts = Counter()
+    for group, row in records:
+        require(group["member"] == name, "foreign group")
+        for number, digest, edge in _coverage_edges(group, row):
+            require(hashes.setdefault(number, digest) == digest, "groups disagree on block wording")
+            edges[number].append(edge)
+    stream.write(_tsv(*_GROUP_COLUMNS))
+    for member, b, text, units in blocks:
+        counts["blocks"] += 1
+        require(member == name and b == counts["blocks"], "different coverage block")
+        refs = sorted(edges.pop(b, []))
+        if refs:
+            require(hashes.pop(b) == sha(text.encode()), "changed block while joining groups")
+        skipped = sum(edge[3] in ("continuation", "byte_limit") for edge in refs)
+        hits = [edge for edge in refs if edge[4]]
+        cycles = [edge for edge in hits if edge[5]]
+        counts["enrolled_blocks"] += bool(refs)
+        counts["checked_blocks"] += bool(hits)
+        counts["cycle_blocks"] += bool(cycles)
+        labels = ",".join(f"{p}:{i}:{role}:{result}:{int(rev)}" for p,i,role,result,_,rev in refs)
+        for part in units:
+            if part[7] not in ("s","f"):
+                continue
+            old = _coverage_prior(next(prior, b""), name, b, part)
+            direct, seen, scope, witness, candidates, full = old
+            a, piece = part[5], "".join(part[8:11])
+            require(text[a:a+len(piece)] == piece and piece.strip() and (scope != "outside") == bool(refs)
+                    and (scope != "leaf" or (len(units) == 1 and any(e[2] == "item" for e in refs))),
+                    "different part extent or item role")
+            counts["parts"] += 1
+            counts["direct"] += direct
+            counts["prior"] += seen
+            counts["enrolled"] += bool(refs)
+            counts["skipped_only"] += 0 < skipped == len(refs)
+            counts["checked"] += bool(hits)
+            counts["cycle"] += bool(cycles)
+            counts["multiple_checked"] += len(hits) > 1
+            counts["reverse_without_check"] += not hits and any(e[5] for e in refs)
+            if not seen:
+                counts["open"] += 1
+                counts["open_enrolled"] += bool(refs)
+                counts["open_skipped_only"] += 0 < skipped == len(refs)
+                counts["open_checked"] += bool(hits)
+                counts["open_cycle"] += bool(cycles)
+                counts["open_complete"] += bool(full)
+                counts["open_partial_only"] += bool(candidates and not full)
+                counts["open_complete_checked"] += bool(full and hits)
+                counts["open_partial_checked"] += bool(candidates and not full and hits)
+                counts["open_checked_whole_leaf"] += scope == "leaf" and any(e[2] == "item" for e in hits)
+                status = "checked" if hits else "no_declaration" if refs else "outside"
+                counts[f"open:{scope}:{status}:{part[7]}"] += 1
+                if not hits:
+                    counts["gap"] += 1
+                    counts["gap_no_candidate"] += not candidates
+                    failure = "+".join(f"{p}/{why}" for p,_,_,why,_,_ in refs) or "outside"
+                    counts["missing:"+failure] += 1
+                    counts[f"gap:{part[7]}:{part[6]}"] += 1
+            stream.write(_tsv(name, b, a, a+len(piece), part[1], part[2], part[7], part[6],
+                              sha(piece.encode()), *old, len(refs), skipped, len(hits), len(cycles), labels))
+    require(counts["cycle"] <= counts["checked"] <= counts["enrolled"] <= counts["parts"]
+            and counts["gap"] + counts["open_checked"] == counts["open"]
+            and counts["open"] + counts["prior"] == counts["parts"], "inconsistent group totals")
+    require(not edges and not hashes, "group extends beyond book")
+    return counts
+
+
+def published_group_coverage(directory, *, prior, out):
+    """Reconcile the four v3 group catalogs with the frozen 119-102 part ledger.
+
+    Use a verified full public download and the plain prior.tsv. Each address is
+    counted once. Checked means a source-aligned *group* that contains this part.
+    Neither this inclusion nor a candidate from conduct grants a direct reading.
+    No Lean, model or archive execution. Only a complete run writes summary.json.
+    """
+    from collections import Counter
+    from itertools import chain, groupby
+    from pathlib import Path
+    from . import uscode_uslm as u
+    from .uscode_uslm import require, file_sha
+
+    root, original, dest = (Path(p).absolute() for p in (directory,prior,out))
+    require(root.resolve() == root and original.resolve() == original and original.is_file()
+            and file_sha(original) == _CONDUCT_TSV, "changed or missing conduct ledger")
+    require(dest.resolve() == dest and not dest.exists() and root not in dest.parents, "fresh external output required")
+    names = u.member_names()
+    pins = {}
+    streams = {"books": groupby(u.published_body_blocks(root), lambda row: row[0])}
+    profiles = ("list", "tree", "enumeration", "collection")
+    for profile in profiles:
+        streams[profile] = groupby(_coverage_records(root, profile, pins), lambda pair: pair[0]["member"])
+
+    def one_book(key, name):
+        batch = next(streams[key], None)
+        if batch is not None:
+            if batch[0] == name:
+                yield from batch[1]
+            else:
+                streams[key] = _prepend_batch(batch, streams[key])
+
+    files, titles, total = {}, {}, Counter()
+    dest.mkdir(parents=True)
+    with original.open("rb") as ledger:
+        for name in names:
+            path = dest/(name+".tsv")
+            blocks = one_book("books", name)
+            groups = chain.from_iterable(one_book(k, name) for k in profiles)
+            with path.open("xb") as fp:
+                counts = _coverage_book(name, blocks, groups, ledger, fp)
+            files[path.name] = file_sha(path)
+            titles[name] = {"blocks": counts["blocks"], "parts": counts["parts"], **dict(counts)}
+            total.update(counts)
+        require(not ledger.read(1) and all(next(s, None) is None for s in streams.values())
+                and file_sha(original) == _CONDUCT_TSV, "unmatched source or conduct records")
+    summary = dict(schema="legal-uslm-group-coverage/v1", books_sha256=u._PUBLIC_BOOKS_SHA256,
+                   profiles=pins, prior_sha256=_CONDUCT_TSV, files=files, titles=titles, counts=dict(total),
+                   new_direct_readings=0, legal_meaning_verified=False, independent_review_required=False,
+                   trained=False, lean_executed=False, formalized=False, admitted=False)
+    u._snapshot_write(dest/"summary.json", u.wire(summary))
+    return summary
+
+
 def _item_cases(shape, children, join):
     """An all-AND path is necessary, an all-OR path sufficient. Test both converses.
 

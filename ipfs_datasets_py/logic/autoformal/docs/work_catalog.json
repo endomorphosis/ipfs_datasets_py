@@ -445,6 +445,7 @@
         "compare_uslm_quotations",
         "published_groups",
         "published_group",
+        "published_group_coverage",
         "build_group_items",
         "local_group_items",
         "build_group_forces",

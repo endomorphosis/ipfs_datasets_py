@@ -1575,6 +1575,11 @@ process fixture and establish no new native or statutory result.
 
 ## USLM 119-102
 
+[Count source parts before adding a new decoder](guides/uscode_source_coordinates.md#audit-group-coverage-by-source-part).
+The 58 v3 coverage tables reproduce from an anonymous download. Use
+the lead coordinate in each edge to inspect a saved group. Do not sum
+overlapping list memberships or count a skipped input as a model call.
+
 Start with the [14-profile release](guides/uscode_source_coordinates.md#train-and-decode-with-the-collection-release).
 The v3 client adds the anonymous `collection` profile, its training
 replay and the plain Lean files for 43,030 accepted structural predictions.
