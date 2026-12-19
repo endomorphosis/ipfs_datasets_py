@@ -7347,6 +7347,8 @@ def test_reviewed_inference_v12_replays_live_train_custody_without_exposing_targ
     ("unit", "ordered generation evidence"),
     ("terminal", "incomplete output contradicts"),
     ("score", "original metric observation"),
+    ("token-body", "saved text differs from the request-pinned tokenizer output"),
+    ("tokenizer-ids", "saved tokenizer IDs differ from the request-pinned tokenizer"),
 ])
 def test_reviewed_inference_llama_joins_saved_generation_measurement(tmp_path, rich, damage, diagnostic):
     worker, request, generation, evaluation, write = _reviewed_Qwen2_saved_output_case(
@@ -7359,6 +7361,15 @@ def test_reviewed_inference_llama_joins_saved_generation_measurement(tmp_path, r
         "conditioning_profile": "chatml-complete-legal-ir/v1",
         "max_generation_seconds": 20.0,
     }
+    # The Llama loader requires an explicit unknown token. The shared fixture
+    # tokenizer already has it, but the Qwen recipe deliberately leaves it unset.
+    recipe = request["assets"]["recipe_artifact"]
+    path = Path(recipe["path"])
+    options = worker._parse_json(path.read_bytes())
+    options["tokenizer"]["unk_token"] = "[UNK]"
+    recipe_bytes = worker._json_bytes(options)
+    path.write_bytes(recipe_bytes)
+    recipe.update(bytes=len(recipe_bytes), sha256=worker._digest(recipe_bytes))
     commitment = generation["input_commitment"]
     commitment.pop("runtime_profile")
     commitment.update(schema="reviewed-decoder-source-producer-policy/v3",
@@ -7379,6 +7390,21 @@ def test_reviewed_inference_llama_joins_saved_generation_measurement(tmp_path, r
         generation["last_call"]["raw_generation_outputs"][-1]["reason"] = "output_limit_without_eos"
     elif damage == "score":
         evaluation["metrics"]["complete_norm_payload"] = {}
+    elif damage == "token-body":
+        # The full output, score, BOS/EOS and original request are unchanged.
+        tokens = generation["last_call"]["raw_generation_outputs"][0]["generated_token_ids"]
+        assert tokens[1] != tokens[2]
+        tokens[1] = tokens[2]
+    elif damage == "tokenizer-ids":
+        # Make the observed token boundary internally consistent with the
+        # swapped IDs, while leaving the request-pinned tokenizer intact.
+        call = generation["last_call"]
+        contract = call["input_receipt"]["tokenizer_contract"]
+        bos, eos = contract["bos_token_id"], contract["eos_token_id"]
+        contract.update(bos_token_id=eos, eos_token_id=bos)
+        swaps = {bos: eos, eos: bos}
+        for row in call["raw_generation_outputs"]:
+            row["generated_token_ids"] = [swaps.get(token, token) for token in row["generated_token_ids"]]
     cycle = write()
     if diagnostic is None:
         inference._check_reviewed_evaluation_outputs(cycle, request)

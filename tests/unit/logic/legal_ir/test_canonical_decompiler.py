@@ -1806,3 +1806,12 @@ def test_flat_decompiler_preserves_quoted_conditional_title(calendar_profile, he
     assert result.status is OperationStatus.SUCCESS
     assert result.text == f'Agency must retain record titled "{head}".'
     assert result.text_cid is not None and receipt is not None
+
+@pytest.mark.parametrize("calendar_profile", [False, True], ids=["frozen", "named-calendar"])
+def test_scoped_conditional_alternative_cannot_be_rendered_as_an_opaque_actor(calendar_profile):
+    rule = CanonicalRule("O", "otherwise,_agency", "retain", "record")
+    request = _calendar_request(CanonicalRoundTripIR((rule,))) if calendar_profile else _request(rule)
+    result, receipt = SourceWithheldCanonicalDecompiler(profile=request.profile).decompile_with_receipt(request)
+    assert result.status is OperationStatus.ABSTAINED
+    assert result.error.details == {"facet": "rule", "delimiter": "condition_direction"}
+    assert result.text is None and receipt is None

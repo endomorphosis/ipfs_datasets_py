@@ -30,7 +30,8 @@ _UNREPRESENTED_CONDITION = re.compile(
     rf"\b(?:(?P<additive>not)\s+)?only\s+{_CONDITION_HEAD}\b"
     r"|\b(?:even\s+if|(?:as|so)\s+long\s+as|irrespective\s+of)\b"
     r"|\b(?:on\s+condition\s+that|in\s+the\s+event\s+that)\b"
-    r"|\b(?P<fronted_alternative>whether\s+or\s+not)\b",
+    r"|\b(?P<fronted_alternative>whether\s+or\s+not)\b"
+    r"|(?:\A|(?<=[.!?;]))[^\S\r\n]*otherwise(?=[^\S\r\n]*,)",
     re.IGNORECASE,
 )
 _SUBJECT_TO = re.compile(r"subject\s+to\b", re.IGNORECASE)

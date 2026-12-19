@@ -3223,3 +3223,46 @@ def test_so_long_as_recompilation_requires_the_condition_to_survive(source, fide
         assert [issue.code for issue in result.roundtrip.l1_result.unsupported_semantics] == [
             "typed_deontic.unrepresented_condition_direction",
         ]
+
+@pytest.mark.parametrize("prefix", ["", "If approved, the agency must file notice. "])
+def test_scoped_conditional_alternative_cannot_become_an_unconditional_duty(prefix):
+    source = prefix + "Otherwise, the agency must retain record."
+    vocabulary = _vocabulary(actors=("agency",), actions=("file", "retain"),
+                             objects=("notice", "record"), qualifiers=("approved",))
+    result = TypedDeonticCanonicalCompiler().compile(_request(source, vocabulary=vocabulary))
+    assert result.status is OperationStatus.ABSTAINED
+    assert result.canonical_ir is None
+    issue, = result.unsupported_semantics
+    assert issue.code == "typed_deontic.unrepresented_condition_direction"
+    assert "Otherwise," in source[issue.start:issue.end]
+
+
+def test_scoped_conditional_alternative_partial_output_keeps_other_rules():
+    source = ("If approved, the agency must file notice. Otherwise, the agency must retain record. "
+              "The agency may file notice.")
+    vocabulary = _vocabulary(actors=("agency",), actions=("file", "retain"),
+                             objects=("notice", "record"), qualifiers=("approved",))
+    result = TypedDeonticCanonicalCompiler().compile(_request(source, vocabulary=vocabulary,
+                                                              allow_explicit_partial=True))
+    assert result.status is OperationStatus.SUCCESS
+    assert result.canonical_ir == CanonicalRoundTripIR((
+        CanonicalRule("O", "agency", "file", "notice", conditions=("approved",)),
+        CanonicalRule("P", "agency", "file", "notice"),
+    ))
+    issue, = result.unsupported_semantics
+    assert issue.code == "typed_deontic.unrepresented_condition_direction"
+    assert issue.disposition is UnsupportedDisposition.EXPLICIT_PARTIAL
+
+
+def test_scoped_conditional_alternative_keeps_quoted_and_nonfronted_wording():
+    object_atom = 'notice_titled_"otherwise,_retain_record"'
+    source = ('The agency must file notice titled "Otherwise, retain record". '
+              'The agency must retain record if otherwise authorized.')
+    vocabulary = _vocabulary(actors=("agency",), actions=("file", "retain"),
+                             objects=(object_atom, "record"), qualifiers=("otherwise_authorized",))
+    result = TypedDeonticCanonicalCompiler().compile(_request(source, vocabulary=vocabulary))
+    assert result.status is OperationStatus.SUCCESS and result.unsupported_semantics == ()
+    assert result.canonical_ir == CanonicalRoundTripIR((
+        CanonicalRule("O", "agency", "file", object_atom),
+        CanonicalRule("O", "agency", "retain", "record", conditions=("otherwise_authorized",)),
+    ))

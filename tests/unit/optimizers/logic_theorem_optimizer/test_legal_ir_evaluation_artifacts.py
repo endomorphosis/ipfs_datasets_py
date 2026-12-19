@@ -304,6 +304,47 @@ def test_graph_round_trips_through_typed_evaluation_artifact_and_detects_tamperi
         LegalIRArtifactGraphBundle.from_evaluation_artifact(bad_artifact)
 
 
+@pytest.mark.parametrize(("damage", "message"), [
+    ("missing-compilation-edge", "dependencies differ"),
+    ("wrong-embedding-edge", "dependencies differ"),
+    ("missing-metric-edge", "dependencies differ"),
+    ("unknown-node", "unexpected nodes"),
+    ("node-order", "node order differs"),
+])
+@pytest.mark.parametrize("entrypoint", ["graph-loader", "cache-put"])
+def test_evaluation_artifact_requires_its_complete_graph_topology(tmp_path, damage, message, entrypoint):
+    artifact = legal_ir_evaluation_artifact_from_compilation(
+        _key(), sample=_sample(), compilation_result=_compiled(),
+    )
+    saved = artifact.to_dict()
+    graph = saved["compiler_artifact"][LEGAL_IR_ARTIFACT_GRAPH_KEY]
+    if damage == "missing-compilation-edge":
+        graph["nodes"][COMPILATION_NODE]["dependencies"] = []
+    elif damage == "wrong-embedding-edge":
+        graph["nodes"][EMBEDDING_NODE]["dependencies"] = ["tokenization"]
+    elif damage == "missing-metric-edge":
+        graph["nodes"][BASELINE_METRIC_NODE]["dependencies"].remove("obligation")
+    elif damage == "unknown-node":
+        graph["nodes"]["unexpected_evaluation_node"] = dict(graph["nodes"][COMPILATION_NODE])
+    else:
+        graph["node_order"] = list(reversed(graph["node_order"]))
+    changed = type(artifact).from_dict(saved)
+
+    if entrypoint == "graph-loader":
+        with pytest.raises(LegalIRArtifactGraphProvenanceError, match=message):
+            LegalIRArtifactGraphBundle.from_evaluation_artifact(changed)
+        return
+
+    cache = LegalIREvaluationCache(tmp_path)
+    cache.put(artifact)
+    path = cache.entry_path(artifact.key)
+    original_raw = path.read_bytes()
+    with pytest.raises(LegalIRArtifactGraphProvenanceError, match=message):
+        cache.put(changed)
+    assert path.read_bytes() == original_raw
+    assert LegalIREvaluationCache(tmp_path).get(artifact.key) == artifact
+
+
 @pytest.mark.parametrize("entrypoint", ["graph-loader", "cache-put", "cache-reopen"])
 def test_compiler_artifact_must_match_embedded_graph(tmp_path, entrypoint) -> None:
     artifact = legal_ir_evaluation_artifact_from_compilation(

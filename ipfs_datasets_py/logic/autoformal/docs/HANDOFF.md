@@ -13385,6 +13385,14 @@ The qualified decoder summary requires exactly one row per model in each saved r
 
 Saved grouped decoder comparisons now check every explicit producer row ID against the independently ordered source. Scoring, abstentions, BOS-to-EOS validation and legacy rows without an ID retain their established paths. Four contradictory IDs reproduced on the previous reader and 130 ordinary tests passed.
 
+Reviewed contrastive fitting now requires at least one reviewed incompatible pair before allocating a model. Unknown relations keep their original masks and a zero-step baseline remains available. The affected fitting and restoration selection passed 41 local tests. Separately, installed Lean 4.34.1 checked five authored calendar equivalences without axioms and refused each of three changes to a deadline or effective-date boundary at the intended theorem. Those witnesses establish the selected formal denotations for fictional inputs. [Native witness sources and anonymous readback](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/b57b76ed4413de9384ef11a96195fc9adcf4d51f/experiments/20261219-native-calendar-denotations-85b57a1007ed).
+
+The controlled compiler and decompiler preserve the boundary of a leading Otherwise clause. They refuse an unsupported alternative instead of rendering or training on an unconditional duty. Explicit partial compilation retains independent rules, and quoted or nonfronted uses remain available. Five regressions reproduced and all 973 owning tests passed. Six focused cases passed again after terminal whitespace cleanup in the two test files. Both test ASTs and source locations are unchanged.
+
+Saved legal evaluation artifacts now require the producer's exact seven-node dependency topology and serialized order. Refused loads and inserts preserve previously committed records. Ten regressions reproduced and all 28 owning tests passed. Valid graph bytes and the digest recipe are unchanged.
+
+Saved Llama V7 and V8 evaluations now replay the ordered generated IDs with the request-pinned tokenizer. A complete result needs the actual BOS, EOS, vocabulary and decoded output text. Four baseline cases reproduced credit for mismatched text or tokenizer IDs, and 56 selected local Llama and Qwen cases passed. This is saved-output replay with no new model inference.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer

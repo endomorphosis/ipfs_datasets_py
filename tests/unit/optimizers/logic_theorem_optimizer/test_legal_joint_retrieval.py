@@ -255,6 +255,31 @@ def test_reviewed_training_uses_rectangular_multiple_positives_without_unknown_n
     assert report["resource_admission_scope"] == "caller_owned_not_validated_here"
 
 
+def test_reviewed_contrastive_fit_requires_separation_but_keeps_zero_step_baseline(
+        reviewed_fixture_owner, monkeypatch):
+    case = reviewed_fixture_owner.fixtures.reviewed_pair_fixture_v2()
+    incompatible, = [row for row in case["preparation_inputs"]["body"]["pairs"]
+                     if row["relation"] == "incompatible"]
+    incompatible.update(relation="unknown", evidence_refs=[])
+    reviewed_fixture_owner.refresh_reviewed_pair_ledger_v2(case)
+    args, inputs = _reviewed_case_arguments(reviewed_fixture_owner, case)
+
+    def unexpected_model_allocation(*args, **kwargs):
+        pytest.fail("a ledger without separation reached model initialization")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(retrieval, "_model", unexpected_model_allocation)
+        with pytest.raises(ValueError, match="requires at least one reviewed incompatible pair"):
+            retrieval.train_reviewed_retriever(*args, **inputs, steps=1, joint_dimension=8)
+
+    baseline = retrieval.train_reviewed_retriever(*args, **inputs, steps=0, joint_dimension=8)
+    assert baseline["report"]["no_separation_signal"] is True
+    assert baseline["report"]["training_executed"] is False
+    assert baseline["report"]["changed_parameter_names"] == []
+    assert baseline["checkpoint"]["progress"]["optimizer_steps"] == 0
+    assert not any(map(any, baseline["checkpoint"]["training_handoff"]["objective_permitted_negative_mask"]))
+
+
 def test_reviewed_real_parameter_updates_and_restore_are_numerical_not_semantic_claims(reviewed_trained):
     report = reviewed_trained["report"]
     assert len(report["losses"]) == report["optimizer_steps"] == 20
