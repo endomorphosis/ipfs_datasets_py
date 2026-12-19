@@ -1,5 +1,27 @@
 # Current handoff
 
+## Check for lost meaning before closing a discrepancy
+
+The compiler can render “The agency shall file notice and the clerk shall
+send record to the mayor” as one duty. The second duty and the recipient
+remain unresolved. Keep that rendering for inspection and check
+[component coverage](ARCHITECTURE.md#distinguish-a-partial-rendering-from-a-complete-compilation)
+before counting agreement. Also check the saved rule and the ordered rule
+list against the current compilation before sending any rule to a probe.
+
+The [router](../../../../tests/unit/logic/test_autoencoder_router.py) and
+[ledger](../../../../tests/unit/logic/test_supervisor_todo.py) cases
+reproduced 28 false positives. All 34 new checks passed. On the earlier
+local Constitution sample, 30 of 53 apparent agreements had reported
+losses. The other 23 of 149 operative spans still counted as agreements
+under this check. No legal approval follows from either count.
+
+The wider comparison retained 57 failing cases, including the parked
+task count in the supervisor. The refreshed local selection passed 329
+checks including the quoted-title cases. Check the remaining paths that
+can reuse a partial compilation when processing open tasks and cached
+spans.
+
 ## Recheck a clause after its source changes
 
 After replacing a document, compile its clauses before reading back a

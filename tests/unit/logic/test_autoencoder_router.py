@@ -662,3 +662,74 @@ def test_compiler_agreement_refuses_ambiguous_or_replaced_source_captures(method
     report = getattr(router, method)([{"id": "notice", "text": text}], {"captures": rows})
     assert report["admitted"] is False
     assert report["agrees"] is (change in {"matches", "legacy"})
+
+
+@pytest.mark.parametrize("text,missing", [
+    ("The agency shall file notice and the clerk shall send record to the mayor.", "deontic_operator"),
+    ("The agency shall file notice and the clerk shall retain record.", "deontic_operator"),
+    ("The officer shall send notice to the clerk.", "recipient"),
+    ("The agency shall keep records in accordance with section 8.", "cross_references"),
+    ("The mayor shall grant access on receipt of the notice.", "procedure"),
+])
+def test_explicit_partial_preserves_text_but_never_reports_complete_coverage(text, missing):
+    from ipfs_datasets_py.logic.autoformal import AutoformalSession, compile_span
+
+    result = compile_span(AutoformalSession(), text, "incomplete", allow_partial=True)
+    assert result["compiler_status"] == "compiled" and result["decompiled"]
+    assert result["admitted"] is False and result["roundtrip"] is False
+    assert result["compilation_complete"] is False
+    assert missing in result["fields"]
+    assert not result["components"][0]["compilation_complete"]
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("The agency shall file notice and the clerk shall send record to the mayor.", False),
+    ("The agency shall file notice, and shall send the form to the mayor.", False),
+    ("The agency shall file notice, and shall retain any record except as provided in section 2.", False),
+    ("The mayor shall grant access on receipt of the notice.", False),
+    ("The agency shall file notice, and shall maintain reports relating to each project.", True),
+    ("The agency shall file notice.", True),
+])
+def test_census_keeps_partial_compiler_diagnostics_out_of_agreement(text, expected):
+    from ipfs_datasets_py.logic.autoformal.autoencoder_router import agreement_census
+
+    report = agreement_census([{"id": "notice", "text": text}], {})
+    [row] = report["rows"]
+    assert row["decompiled"]
+    assert row["agrees"] is report["agrees"] is expected
+    assert report["operative"] == 1 and report["agreed"] == int(expected)
+    assert report["admitted"] is report["formalized"] is False
+    if expected:
+        assert not report["todos"]
+    else:
+        assert row["reason"] == "incomplete_compilation"
+        assert len(report["todos"]) == 1
+
+
+@pytest.mark.parametrize("method", ["agreement_census", "agrees_with_compiler"])
+@pytest.mark.parametrize("change", ["exact", "empty", "swapped", "truncated", "edited", "other_first"])
+def test_router_replays_the_ordered_saved_rule_population(method, change):
+    from ipfs_datasets_py.logic.autoformal import autoencoder_router as router
+
+    first = {"actor": "agency", "action": "publish", "object": "notice", "modality": "O",
+             "conditions": [], "exceptions": [], "temporal": []}
+    second = dict(first, actor="officer", action="retain", object="records")
+    sample = {"id": "notice", "status": "compiled",
+              "text": "The agency shall publish notice. The officer shall retain records.",
+              "rule": first, "rules": [first, second]}
+    if change == "empty":
+        sample["rules"] = []
+    if change == "swapped":
+        sample["rules"] = [second, first]
+    if change == "truncated":
+        sample["rules"] = [first]
+    if change == "edited":
+        sample["rules"] = [first, dict(second, modality="F")]
+    if change == "other_first":
+        sample["rule"] = second
+    result = getattr(router, method)([sample], {})
+    assert result["admitted"] is False
+    assert result["agrees"] is (change == "exact")
+    if change != "exact":
+        row = result["rows"][0] if method == "agreement_census" else result
+        assert row["reason"] == "compiled_rule_mismatch"

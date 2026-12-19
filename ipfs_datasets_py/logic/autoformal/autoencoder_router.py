@@ -10,10 +10,11 @@ from __future__ import annotations
 
 import ast
 from collections import Counter
+from copy import deepcopy
 import json
 from pathlib import Path
 import re
-from typing import Any, Callable, Sequence
+from typing import Any, Callable, Mapping, Sequence
 
 
 _FORBIDDEN = ("subprocess", "os.system", "eval(", "exec(", "__import__", "open(")
@@ -233,6 +234,26 @@ def source_surface_diagnostics(source: str, rendered: str, *, actors: Sequence[s
             "actor_scope_issues": contaminated}
 
 
+def _saved_rules_match(sample: Any, outcome: dict[str, Any]) -> bool:
+    """Check optional ledger claims against this compilation, including order."""
+    if not isinstance(sample, Mapping) or ("rule" not in sample and "rules" not in sample):
+        return True
+    from .supervisor_queue import canonical_bytes
+
+    try:
+        rule = sample.get("rule")
+        # Older ledgers use an empty mapping when no rule was available.
+        if rule is not None and rule != {}:
+            if not isinstance(rule, dict) or canonical_bytes(rule) != canonical_bytes(outcome.get("rule")):
+                return False
+        rules = sample.get("rules")
+        return "rules" not in sample or (
+            isinstance(rules, list) and canonical_bytes(rules) == canonical_bytes(outcome.get("rules"))
+        )
+    except (TypeError, ValueError, RecursionError):
+        return False
+
+
 def agreement_census(samples: Sequence[Any], inference: dict[str, Any]) -> dict[str, Any]:
     """Score every span. One abstain does not hide the rest of the document."""
 
@@ -325,6 +346,9 @@ def agreement_census(samples: Sequence[Any], inference: dict[str, Any]) -> dict[
         ):
             agrees = False
             reason = "incomplete_compilation"
+        if agrees and not _saved_rules_match(sample, outcome):
+            agrees = False
+            reason = "compiled_rule_mismatch"
         if _capture_matches(bound, text, require_text=False):
             capture = _capture_for_first_clause(text, bound or {})
         else:
@@ -350,6 +374,7 @@ def agreement_census(samples: Sequence[Any], inference: dict[str, Any]) -> dict[
             "dropped": missing,
             "source_integrity": integrity,
             "decompiled": decompiled,
+            **({"rule": deepcopy(outcome["rule"])} if agrees and extra.get("rule") else {}),
             "capture": capture,
             "canonical_citation": str(extra.get("canonical_citation") or ""),
             "entry_cid": str(extra.get("entry_cid") or ""),
@@ -560,6 +585,8 @@ def agrees_with_compiler(samples: Sequence[Any], inference: dict[str, Any]) -> d
             return {"agrees": False, "reason": "incomplete_compilation", "admitted": False}
         if dropped_clauses(text, decompiled):
             return {"agrees": False, "reason": "dropped_clause", "admitted": False}
+        if not _saved_rules_match(sample, outcome):
+            return {"agrees": False, "reason": "compiled_rule_mismatch", "admitted": False}
         capture = captures.get(sample_id, {})
         if capture is None or not _capture_matches(capture, text, require_text=False):
             return {"agrees": False, "reason": "capture_source_mismatch", "admitted": False}

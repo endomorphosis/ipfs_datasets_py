@@ -888,8 +888,9 @@ def _compile_span(
     A semicolon before and, but, or nor is compiled as a separate clause.
     ``rules`` preserves every emitted rule, including decompiler failures;
     ``components`` records their source clauses and individual outcomes.
-    ``compilation_complete`` concerns all components emitting rendered rules,
-    not semantic equivalence or admission. Legacy status and roundtrip fields
+    ``compilation_complete`` requires all components to emit rendered rules
+    without a reported projection loss. Semantic equivalence and admission
+    are separate questions. Legacy status and roundtrip fields
     keep their existing any-component meaning.
     """
 
@@ -1030,7 +1031,8 @@ def _compile_span(
             "rules": component_rules,
             "roundtrip_report": roundtrip_report,
             "compilation_complete": bool(rows) and all(
-                row.get("status") == "compiled" and isinstance(row.get("rule"), dict) and bool(row.get("decompiled"))
+                row.get("status") == "compiled" and isinstance(row.get("rule"), dict)
+                and bool(row.get("decompiled")) and not row.get("fields")
                 for row in rows
             ),
             "admitted": False,
@@ -1190,13 +1192,20 @@ def _vocabulary(raw: dict[str, list[str]] | None):
 def _diagnostic_fields(result: Any) -> list[str]:
     """Field codes from compiler diagnostics. The summary sentence does not name them."""
 
+    # A rendered predicate can still contain a second duty which the
+    # compiler could not project. Keep the strict retry policy unchanged.
+    losses = ()
+    if getattr(result, "canonical_ir", None) is not None:
+        losses = tuple(item.code for item in getattr(result, "unsupported_semantics", ()) or ())
+    codes = (str(getattr(item, "code", "") or "") for item in getattr(result, "diagnostics", ()) or ())
     found: list[str] = []
-    for diagnostic in getattr(result, "diagnostics", ()) or ():
-        code = str(getattr(diagnostic, "code", "") or "")
+    for code in (*codes, *losses):
         if code.startswith("typed_deontic.unrepresented_"):
             name = code.removeprefix("typed_deontic.unrepresented_")
         elif code == "typed_deontic.unsupported_norm_type":
             name = "unsupported_norm_type"
+        elif code in losses:
+            name = code.removeprefix("source.unrepresented_")
         else:
             continue
         if name and name not in found:
@@ -1273,6 +1282,7 @@ def _compile_text(
     ir = result.canonical_ir
     if ir is None or not ir.rules:
         return [{"status": "abstain", "reason": "empty_output", "rule": None, "decompiled": ""}]
+    fields = _diagnostic_fields(result)
     rows = []
     for rule in ir.rules:
         rendered = ""
@@ -1287,7 +1297,7 @@ def _compile_text(
             "status": "compiled" if rendered else "failed",
             "reason": reason,
             "rule": rule.to_dict(),
-            "fields": _diagnostic_fields(result),
+            "fields": list(fields),
             "decompiled": rendered,
         })
     return rows
