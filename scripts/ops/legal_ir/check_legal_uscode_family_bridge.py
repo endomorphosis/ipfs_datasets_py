@@ -548,6 +548,55 @@ def indexed_guard_request_for_prediction(source, prediction, checkpoint_sha256):
     return _bind_prediction(source, prediction, checkpoint_sha256, positions=positions)
 
 
+def interposed_guard_positions(text):
+    """Locate a single opaque 'if' or 'unless' clause between the modal and action.
+
+    Return half-open Unicode offsets into the original, unmodified text. A
+    constructed trailing spelling checks the existing restrictions on the
+    five literals. It supplies no evidence about the scope of the guard or
+    the legal equivalence of the two word orders.
+    """
+    _require(type(text) is str and 0 < len(text) <= 16384 and text.endswith(".") and not text.endswith("..")
+             and text == text.strip() and text.isprintable(), "bounded_interposed_sentence_required")
+    _require(text.count(",") == 2 and text.count(", ") == 2 and not re.search(r"\s[,.]|  ", text),
+             "single_delimited_interruption_required")
+    cues = list(_CUE_PATTERN.finditer(text))
+    _require(len(cues) == 1 and cues[0][0] in CUES, "one_interposed_cue_required")
+    start, end = cues[0].span()
+    _validate_literal_cue(text, start, end, CUES[cues[0][0]])
+    _validate_indexed_context(text, start, end)
+    markers = list(_GUARD_MARKER.finditer(text))
+    _require(text.index(",") == end and len(markers) == 1 and markers[0][0] in ("if", "unless")
+             and markers[0].start() == end + 2 and text[markers[0].end():markers[0].end()+1] == " ",
+             "expected_if_or_unless_between_cue_and_action")
+    marker, = markers
+    left, right = marker.span()
+    stop = text.rindex(",")
+    action_start = stop + 2
+    split = text.find(" ", action_start)
+    action = text[action_start:split]
+    _require(right + 1 < stop and action_start < split < len(text) - 2 and re.fullmatch("[a-z]{2,32}", action)
+             and action not in ("not", "never", "no", "neither", "nor", "without", "and", "or", "but", "only", "then"),
+             "interposed_action_or_argument_unclear")
+    fields = {"actor": [0, start - 1], "modality": [start, end], "action": [action_start, split],
+              "object": [split + 1, len(text) - 1], "marker": [left, right], "guard": [right + 1, stop]}
+    actor, cue, action, obj, word, payload = (text[slice(*bounds)] for bounds in fields.values())
+    _require(f"{actor} {cue}, {word} {payload}, {action} {obj}." == text, "interposed_layout_not_reversible")
+    comparison = f"{actor} {cue} {action} {obj} {word} {payload}."
+    trailing = trailing_guard_positions(comparison)
+    field = "conditions" if word == "if" else "exceptions"
+    _require(field == trailing["field"] and all(
+        text[slice(*bounds)] == comparison[slice(*trailing[k])] for k, bounds in fields.items()),
+        "interposed_copy_differs")
+    return {**fields, "field": field}
+
+
+def indexed_interposed_guard_request_for_prediction(source, prediction, checkpoint_sha256):
+    """Require the decoder itself to have copied the guard and all four other pointers."""
+    fields = interposed_guard_positions(source["source_text"])
+    return _bind_prediction(source, prediction, checkpoint_sha256, positions=fields)
+
+
 def indexed_request_for_prediction(source, prediction, checkpoint_sha256, *, allow_separated_period=False):
     """Restrict the existing binding to a contiguous literal copy with a final period.
 
@@ -1286,14 +1335,17 @@ def ground_wording_options(terms, *, allow_separated_period=False):
     return [spelling for text in adjacent for spelling in (text, text[:-1] + " .")]
 
 
-def guard_wording_options(terms, *, include_dcec=False):
+def guard_wording_options(terms, *, include_dcec=False, include_interposed=False):
     """Enumerate lower-case cues with and without a comma before the guard.
 
     Read the payload, sign and action from all the requested views. The
     optional DCEC term must invert independently to the same rule. Neither
-    cue synonym nor delimiter is present in the terms.
+    cue synonym nor delimiter is present in the terms. With
+    include_interposed, check the stricter two-comma form as well. No
+    source position is inferred from the order of the alternatives.
     """
-    return _wording_options(terms, trailing_guard=True, include_dcec=include_dcec)
+    return _wording_options(terms, trailing_guard=True, include_dcec=include_dcec,
+                            include_interposed=include_interposed)
 
 
 def embedded_wording_options(terms):
@@ -1307,7 +1359,9 @@ def recover_embedded_wording(triples, *, release_root, partitions, revision, sec
                             shared_scan=True, section_node_cids=section_node_cids)
 
 
-def _wording_options(terms, *, trailing_guard, include_dcec=False, embedded=False):
+def _wording_options(terms, *, trailing_guard, include_dcec=False, embedded=False, include_interposed=False):
+    _require(type(include_interposed) is bool and (not include_interposed or (trailing_guard and not embedded)),
+             "interposed_option_requires_guard_terms")
     families = _review_families(trailing_guard, include_dcec)
     read = bridge.read_literal_guard_lean_rule if trailing_guard else bridge.read_ground_lean_rule
     _require(type(terms) in (list, tuple) and len(terms) == len(families),
@@ -1332,6 +1386,13 @@ def _wording_options(terms, *, trailing_guard, include_dcec=False, embedded=Fals
             if trailing_guard:
                 field, marker = ("conditions", "if") if first["conditions"] else ("exceptions", "unless")
                 payload, = first[field]
+                if include_interposed:
+                    option = f"{actor} {cue}, {marker} {payload}, {action} {obj}."
+                    pos = interposed_guard_positions(option)
+                    values = [option[slice(*pos[k])] for k in ("actor", "modality", "action", "object", "guard")]
+                    _require(values == [actor, cue, action, obj, payload] and pos["field"] == field,
+                             "interposed_wording_positions_differ")
+                    options.append(option)
                 for separator in (" ", ", "):
                     option = main + separator + marker + " " + payload + "."
                     pos = trailing_guard_positions(option)
@@ -1666,10 +1727,11 @@ def recover_indexed_wording(triples, *, release_root, partitions, revision, shar
 
 
 def recover_guarded_wording(pairs, *, release_root, partitions, revision, include_dcec=False, shared_scan=False,
-                            section_node_cids=None):
-    """Search all guarded wordings. Optional section context follows recover_indexed_wording."""
+                            section_node_cids=None, include_interposed=False):
+    """Search all selected guarded wordings together, including any competing placements."""
     return _recover_wording(pairs, release_root, partitions, revision, trailing_guard=True, include_dcec=include_dcec,
-                            shared_scan=shared_scan, section_node_cids=section_node_cids)
+                            shared_scan=shared_scan, section_node_cids=section_node_cids,
+                            include_interposed=include_interposed)
 
 
 def _deadline_dictionary(response_terms, trigger_literal):
@@ -1833,10 +1895,14 @@ def recover_indexed_printed_day_wording(declarations, *, release_root, partition
 def _recover_wording(views, release_root, partitions, revision, *, trailing_guard, include_dcec=False,
                      shared_scan=False, section_node_cids=None, deadline=False, printed_day=False, action_words=None,
                      dated_action=False, order_window=None, paired=False, explicit_subjects=False, embedded=False,
-                     allow_separated_period=False):
+                     allow_separated_period=False, include_interposed=False):
     from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
 
     ordered = order_window is not None
+    _require(type(include_interposed) is bool and (not include_interposed or (
+        trailing_guard and action_words is None and not any((ordered, deadline, printed_day, paired, explicit_subjects,
+                                                             dated_action, embedded, allow_separated_period)))),
+        "interposed_option_requires_guard_terms")
     _require(type(allow_separated_period) is bool, "period_option_boolean_required")
     _require(not allow_separated_period or (action_words is None and not any(
         (ordered, trailing_guard, include_dcec, deadline, printed_day, paired, explicit_subjects, dated_action, embedded))),
@@ -1892,6 +1958,8 @@ def _recover_wording(views, release_root, partitions, revision, *, trailing_guar
         options = {"explicit_subjects": explicit_subjects}
     if allow_separated_period:
         options = {"allow_separated_period": True}
+    if include_interposed:
+        options["include_interposed"] = True
     choices = [enumerate_options(terms, **options) for terms in views]
     queries = dict.fromkeys(text for options in choices for text in options)
     # Validate every spelling and the complete request before the first file read.
@@ -1992,6 +2060,11 @@ def _recover_wording(views, release_root, partitions, revision, *, trailing_guar
         schema = "legal-uscode-indexed-deadline-wording/v1"
         scope = ("One alignment across all positive integer clock divisors, ordinary days or hours, "
                  "and lower-case lexical choices. No time or legal semantics verified.")
+    elif include_interposed:
+        schema = ("legal-uscode-indexed-interposed-guard-triple-wording/v1" if include_dcec
+                  else "legal-uscode-indexed-interposed-guard-wording/v1")
+        scope = ("One alignment across all cue spellings and both guard positions in the training split. "
+                 "No legal equivalence or attachment verified.")
     elif trailing_guard:
         schema = ("legal-uscode-indexed-guard-triple-wording/v1" if include_dcec
                   else "legal-uscode-indexed-guard-wording/v1")
