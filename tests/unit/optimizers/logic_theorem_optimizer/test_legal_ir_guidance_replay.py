@@ -500,6 +500,46 @@ def test_source_or_unbounded_feature_keys_are_rejected(feature_id) -> None:
         )
 
 
+@pytest.mark.parametrize("reformat", [False, True], ids=["exact-copy", "same-signed-json"])
+def test_duplicate_promotion_reports_cannot_satisfy_current_inventory(tmp_path, reformat):
+    policy = _policy(expected_report_count=2, expected_candidate_count=2)
+    payload = _candidate_payload(policy)
+    first = tmp_path / "first.compiler-guidance-distillation.json"
+    second = tmp_path / "second.compiler-guidance-distillation.json"
+    _write_report(first, payload)
+    alternate = json.dumps(payload, indent=2).encode() if reformat else first.read_bytes()
+    second.write_bytes(alternate)
+    previous = (first.read_bytes(), second.read_bytes())
+    inventory = load_historical_compiler_guidance_reports([first, second])
+    observed = []
+
+    def revalidator(report, context):
+        observed.append(report.content_digest)
+        return _receipt_mapping(report, context)
+
+    result = LegalIRGuidanceReplay(policy=policy, revalidator=revalidator).run(inventory)
+    assert len({item.content_digest for item in inventory.reports}) == (2 if reformat else 1)
+    assert result.audited_report_count == result.replay_candidate_count == 2
+    assert result.accepted_count == 0 and not result.feature_updates
+    assert result.inventory_errors == ("duplicate_historical_promotion_candidate",)
+    assert result.rejected_candidate_count == 2 and not observed
+    assert all("inventory_mismatch" in item.rejection_reasons for item in result.outcomes)
+    assert previous == (first.read_bytes(), second.read_bytes())
+
+
+def test_distinct_promotion_reports_still_emit_independent_updates(tmp_path):
+    policy = _policy(expected_report_count=2, expected_candidate_count=2)
+    first = tmp_path / "first.compiler-guidance-distillation.json"
+    second = tmp_path / "second.compiler-guidance-distillation.json"
+    _write_report(first, _candidate_payload(policy))
+    _write_report(second, _candidate_payload(policy, top_feature_groups={"logic_view_contract": 5}))
+
+    result = LegalIRGuidanceReplay(policy=policy, revalidator=_receipt_mapping).run([first, second])
+    assert result.audited_report_count == result.replay_candidate_count == result.accepted_count == 2
+    assert not result.inventory_errors
+    assert len({item.update_id for item in result.feature_updates}) == 2
+
+
 def test_inventory_count_mismatch_blocks_otherwise_valid_candidate(tmp_path) -> None:
     policy, inventory = _inventory(tmp_path)
     policy = replace(policy, expected_report_count=142, expected_candidate_count=17)

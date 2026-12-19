@@ -1225,11 +1225,25 @@ def replay_historical_compiler_guidance(
         if report.promotion_candidate:
             candidates.append((report, preflight))
 
+    # Preserve physical report counts and byte digests for the audit. Only
+    # distinct signed candidate payloads can establish the replay population;
+    # whitespace, JSON member ordering and copied files do not add evidence.
+    candidate_payload_digests = [
+        guidance_replay_digest(report.payload)
+        for report, preflight in candidates
+        if not preflight
+    ]
+    duplicate_candidates = len(candidate_payload_digests) != len(set(candidate_payload_digests))
+    if duplicate_candidates:
+        inventory_errors.append("duplicate_historical_promotion_candidate")
+
     outcomes: list[GuidanceReplayOutcome] = []
     for report, preflight in candidates:
         reasons = list(preflight)
         receipt: CurrentGuidanceRevalidation | None = None
-        if revalidator is None:
+        if duplicate_candidates:
+            reasons.append(GuidanceReplayRejection.INVENTORY_MISMATCH.value)
+        elif revalidator is None:
             reasons.extend(
                 (
                     GuidanceReplayRejection.REVALIDATION_UNAVAILABLE.value,

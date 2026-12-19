@@ -1831,6 +1831,42 @@ def test_parametric_counted_resealed_report_still_requires_original_v3_replay(da
         _prepare_parametric_counted((report, raw))
 
 
+@pytest.mark.parametrize("mutation", ["other_threshold", "late_validator_return", "late_caller_report"])
+def test_parametric_counted_preservation_fences_complete_cardinality_replay(monkeypatch, mutation):
+    from ipfs_datasets_py.logic.autoformal import legal_counted_frame_threshold_v2 as counted
+
+    captured = _parametric_counted_capture(3)
+    report, _ = captured
+    other, _ = _parametric_counted_capture(4)
+    original_replay = counted.validate_counted_threshold_v3
+    original_hash = owner.preparation_sha256
+    observations = []
+
+    def replay(*args, **kwargs):
+        validated = original_replay(*args, **kwargs)
+        assert validated["maximum"] == 3
+        if mutation == "other_threshold":
+            # A separately genuine cardinality report cannot replace the one
+            # selected by this request, even with the original request echoed.
+            validated = {**other, "request": validated["request"]}
+        observations.append(validated)
+        return validated
+
+    def hash_then_change(preparation):
+        digest = original_hash(preparation)
+        if mutation == "late_validator_return":
+            observations[0]["maximum"] = 4
+        elif mutation == "late_caller_report":
+            report["maximum"] = 4
+        return digest
+
+    monkeypatch.setattr(counted, "validate_counted_threshold_v3", replay)
+    monkeypatch.setattr(owner, "preparation_sha256", hash_then_change)
+    with pytest.raises(ValueError, match="counted threshold (?:replay differs|reports changed)"):
+        _prepare_parametric_counted(captured)
+    assert len(observations) == 1
+
+
 @pytest.mark.parametrize("damage", ["collision_distinctness", "collision_maximum", "source_denotation"])
 def test_parametric_counted_resealed_project_cannot_change_independent_meaning(damage):
     captured = _parametric_counted_capture(4)

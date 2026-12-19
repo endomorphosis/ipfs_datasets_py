@@ -13593,6 +13593,14 @@ Reported time cues in actions, conditions and exceptions stay attached to their 
 
 Physical release validates each nonempty graph viewer instrument label against the independently reviewed governing instrument. Two controls formerly accepted unrelated labels on a node or edge despite the exact reviewed payload. Eight V4 and thirteen older-profile cases passed locally. Blank labels remain valid.
 
+A Lean request keeps the selected executable, version, native observers and incomplete-proof disposition throughout its callbacks. Seven controls reproduced an unexpected configuration change without refusal. All 1,631 ordinary kernel and proof-cache tests passed locally. All nine selected native CI cases passed with installed Lean 4.34.1 across two runs. The first run retains four failed cases during resource-admission interruptions, each passed on the separate retry.
+
+Counted-threshold preparation binds the original report, validator replay and detached source through final project hashing. Three controls reproduced substituted or late-changed cardinality. All 350 owning software cases and ten focused cases on the newer upstream passed. The generated Lean files stayed byte-identical for four matching inputs.
+
+Historical guidance replay preserves every physical report in the audit. Duplicate signed candidate payloads stop the replay inventory before revalidation. Exact copies and reformatted JSON each reproduced duplicate updates. All 39 local replay and producer cases passed.
+
+Grouped split sealing and replay share the same nonempty source range check. Two false leakage refusals came from literal document IDs ending in empty or reversed range-like numbers. Exact document-ID grouping remains in force. All 440 local split and external benchmark tests passed.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer

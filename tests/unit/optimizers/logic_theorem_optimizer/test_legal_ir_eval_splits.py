@@ -425,6 +425,40 @@ def test_source_interval_guard_reports_cross_partition_pairs_in_stable_order():
     ]
 
 
+@pytest.mark.parametrize("suffix", ["4:4", "8:4"], ids=["empty-looking", "reversed-looking"])
+def test_sealed_campaign_keeps_literal_document_ids_out_of_overlap_checks(tmp_path, suffix):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_eval_splits import (
+        DEDUPLICATED_CAMPAIGN_SPLIT_PROFILE,
+    )
+
+    document_id = f"fictional:paper:{suffix}"
+    samples = [
+        {"sample_id": "training-excerpt", "text": "Harbor navigation requires notice.",
+         "source_document_id": "fictional:paper", "span_start": 2, "span_end": 12},
+        {"sample_id": "external-document", "text": "Independent court registers for succession.",
+         "source_document_id": document_id, "source_label": "external"},
+        {"sample_id": "same-document", "text": "Budget ledgers and waste collections.",
+         "source_document_id": document_id},
+    ]
+    config = LegalIREvalSplitConfig(
+        train_ratio=1, validation_ratio=0, canary_ratio=0, holdout_ratio=0,
+        statute_family_ratio=0, jurisdiction_ratio=0, temporal_ratio=0,
+    )
+    sealed = seal_ir_campaign_splits(samples, tmp_path, config=config,
+                                     split_profile=DEDUPLICATED_CAMPAIGN_SPLIT_PROFILE)
+    saved = sealed["payload"]["legal_ir_split_manifest"]
+    manifest = LegalIRSplitManifest.from_mapping(saved)
+    assert manifest.assignments == {
+        "training-excerpt": TRAIN_SPLIT,
+        "external-document": EXTERNAL_TEST_SPLIT,
+        "same-document": EXTERNAL_TEST_SPLIT,
+    }
+    assert {item.source_span_key for item in manifest.examples} == {
+        "fictional:paper:2:12", document_id,
+    }
+    assert validate_legal_ir_eval_splits(manifest).passed
+
+
 @pytest.mark.parametrize("train_ranges", [("0:10", "0:10"), ("0:15", "0:20")])
 def test_split_guard_reports_every_sample_at_a_shared_overlap(train_ranges):
     witnesses = (

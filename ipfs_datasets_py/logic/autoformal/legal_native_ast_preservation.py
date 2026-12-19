@@ -3185,8 +3185,10 @@ def prepare_counted_threshold_ast_preservation(report, request_raw: bytes, *,
     _pin(expected_request_sha256, "complete counted threshold request")
     capacity_profile = report.get("capacity_profile") if type(report) is dict else None
     capacities = _parametric_counted_capacity(capacity_profile)
+    max_json_depth = 96 if capacity_profile is None else 256
+
     def wire(value, maximum):
-        return _wire(value, maximum, max_json_depth=(96 if capacity_profile is None else 256))
+        return _wire(value, maximum, max_json_depth=max_json_depth)
     report_raw = wire(report, MAX_RECORD_BYTES)
     _need(_sha(report_raw) == expected_report_sha256, "independent counted threshold report pin differs")
     _need(type(request_raw) is bytes and 0 < len(request_raw) <= MAX_RECORD_BYTES // 8
@@ -3197,8 +3199,13 @@ def prepare_counted_threshold_ast_preservation(report, request_raw: bytes, *,
           "exact version-pinned Lean toolchain required")
     _need(_sha(Path(__file__).read_bytes()) == _SELF_PIN, "native AST preservation owner changed since import")
     from . import legal_counted_frame_threshold_v2 as counted
-    checked = counted.validate_counted_threshold_v3(report, request_raw,
+    replayed = counted.validate_counted_threshold_v3(report, request_raw,
         expected_report_sha256=expected_report_sha256, expected_request_sha256=expected_request_sha256)
+    _need(wire(replayed, MAX_RECORD_BYTES) == report_raw,
+          "counted threshold replay differs from the complete pinned report")
+    # Build from the original pinned bytes and check the validator's
+    # mutable return again before releasing the complete preparation.
+    checked = _parse(report_raw, MAX_RECORD_BYTES, max_json_depth=max_json_depth)
     _need(checked["request"] == request and checked["profile"] == counted.PARAMETRIC_PROFILE
           and checked.get("source_binding") is None and checked.get("native_TDFOL_route_used", False) is False,
           "exact authored parametric counted replay required")
@@ -3306,11 +3313,12 @@ def prepare_counted_threshold_ast_preservation(report, request_raw: bytes, *,
         "producer_pins": producers, "counted_producer_pins": checked["producer_pins"],
         "preparation_only": True, "authority": dict(AUTHORITY), "training_mask": 0, "evaluation_gold_mask": 0,
         **FALSE_FLAGS})
-    _need(wire(report, MAX_RECORD_BYTES) == report_raw, "caller counted threshold report changed during preservation preparation")
-    _need(_parametric_counted_pins(owners, counted, checked) == producers,
-          "counted threshold preservation owners changed during preparation")
     preparation = NativeAstPreservationPreparation(wire(manifest, MAX_RECORD_BYTES).decode(), tuple(sorted(files.items())))
     preparation_sha256(preparation)
+    _need(_parametric_counted_pins(owners, counted, checked) == producers,
+          "counted threshold preservation owners changed during preparation")
+    _need(all(wire(value, MAX_RECORD_BYTES) == report_raw for value in (report, replayed, checked)),
+          "counted threshold reports changed during preservation preparation")
     return preparation
 
 
