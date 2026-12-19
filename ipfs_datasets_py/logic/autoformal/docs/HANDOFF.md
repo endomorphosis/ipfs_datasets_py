@@ -15328,3 +15328,22 @@ The compact physical receipt has SHA-256 `45c172d3a34bb17ef76431d92e729efcab04d9
 The existing integration test passed on published `16774539569be9ba7a197683bd84d96af2305bf9` with Lean 4.34.1 and verifier v11. Its fictional formal obligation exercised version discovery, live declaration-bound compilation, normal receipt issuance, disk round-trip and cold exact-context reuse. The version command and both compiles completed. The elaborated reports list no axiom dependencies for the selected declaration. Reuse and the refusal controls issued zero native commands. Changed source, obligation, assumptions, declaration, proposition, toolchain, backend profile, interpretation and dependency were refused.
 
 The Source lease and all three native processes closed. The current cache evidence has SHA-256 `fa4019903d1a15d9545665a9a674b15c1f1667b6f86a4c9a01b1a0adec71effb`; the exact evidence package is staged through the existing Publicus publisher.
+
+### Preserve the proof record selected for migration
+
+The LegalIR migration adapter now takes one detached JSON copy before
+checking the record. Previously, reusing a nested artifact or theorem
+receipt could change a pending projection under its original key. A TTL
+callback could also change the legacy entry digest after validation. The store
+refused the altered proof, leaving the original import unusable.
+
+The migration tests reproduced ten failures. The final 252 local checks
+covered migration, cache, store and fixture loader behavior. They overlap
+151 of the 1,004 checks on the earlier base. One managed SQL case was
+deselected. A separate offline replay used a fictional Lean 4.34.1 record
+with and without its optional addresses. Before the repair, eight of
+twelve edits changed the queued entry and six changed its digest. After
+the repair, all twelve preserved the exact entry and digest through the
+in-memory store. The replay started no compiler or database service.
+The previous verification profile remains advisory. This change grants
+no statutory approval or new proof authority.
