@@ -1518,11 +1518,24 @@ def _official_physical_selector(unit, source, document, expected, selector, revi
     return coordinates
 
 
+def _physical_crosswalk_references(declaration, unit_ids, artifact_id, digest, profile, *, require_only=False):
+    """Bind the signed references to an already selected physical crosswalk."""
+    references = declaration["cross_references"]
+    if not require_only:
+        references = [ref for ref in references if ref["dependency_artifact_id"] == artifact_id]
+    _need([ref["from_unit_id"] for ref in references] == unit_ids
+          and all(ref["dependency_artifact_id"] == artifact_id
+                  and ref["dependency_sha256"] == digest and ref["version"] == profile for ref in references),
+          ("only the complete ordered physical evidence dependencies are supported" if require_only
+           else "each complete reviewed unit must bind the exact versioned crosswalk dependency once"))
+    return references
+
+
 def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_request_sha256: str,
         reviewed_version: int, _observe_checked_context=None, _native_transport="chunk-index/v1",
         original_parent_handle=None, replay_retained_artifacts=False, _retained_paired_cache_files=None,
         _observe_law_viewer=None, _bound_source_options=None, _include_verified_corpus_row_bindings=False,
-        _observe_realization_report=None, _opening_reuse=None) -> dict:
+        _observe_realization_report=None, _opening_reuse=None, _include_physical_custody_cross_references=False) -> dict:
     """Replay a reviewed, exact physical law/span/entity-to-IR component.
 
     Crosswalk bytes are versioned cross-reference dependencies of every reviewed
@@ -1571,6 +1584,10 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
           "explicit supported physical native transport required")
     direct = _native_transport == "direct-packet/v1"
     _need(not direct or reviewed_version in (3, 4), "direct packet requires its explicit V3 domain")
+    _need(not _include_physical_custody_cross_references
+          or (reviewed_version == 4 and direct and _bound_source_options is not None
+              and _observe_checked_context is not None and _include_verified_corpus_row_bindings),
+          "physical custody export requires current source-bound V4 reviewed corpus replay")
     if reviewed_version in (3, 4):
         _release_v3_policy()
         if direct:
@@ -1891,11 +1908,8 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
     declaration = kwargs["preparation_inputs"]["declaration"]
     unit_ids = [unit["unit_id"] for unit in declaration["units"]]
     crosswalk_id = component["reviewed_crosswalk"]
-    references = [ref for ref in declaration["cross_references"] if ref["dependency_artifact_id"] == crosswalk_id]
-    _need([ref["from_unit_id"] for ref in references] == unit_ids
-          and all(ref["dependency_sha256"] == pins["reviewed_crosswalk"]
-              and ref["version"] == crosswalk_profile for ref in references),
-          "each complete reviewed unit must bind the exact versioned crosswalk dependency once")
+    references = _physical_crosswalk_references(
+        declaration, unit_ids, crosswalk_id, pins["reviewed_crosswalk"], crosswalk_profile)
     _need(kwargs["evidence_artifacts"].get(crosswalk_id) == crosswalk_raw
           and kwargs["observed_artifact_sha256s"].get(crosswalk_id) == pins["reviewed_crosswalk"],
           "reviewed crosswalk body/current dependency observation absent or changed")
@@ -2295,6 +2309,24 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
                         **{field: unit[field] for field in (
                             "unit_id", "source_version_cid", "source_occurrence_cid", "document_revision")},
                     } for unit, key in zip(unit_bindings, unit_corpus_keys, strict=True)]
+                if _include_physical_custody_cross_references:
+                    descriptor = materials[crosswalk_id]
+                    _need([unit["unit_id"] for unit in unit_bindings] == unit_ids,
+                          "physical custody rows differ from signed crosswalk order")
+                    report["physical_custody_cross_references"] = {
+                        "scope": "physical-source-cache-crosswalk-evidence-only/v1",
+                        "physical_input_replay": ("embedded-reviewed-artifacts" if replay_retained_artifacts
+                                                  else "live-physical-artifacts"),
+                        "original_physical_custody_reestablished": False,
+                        "crosswalk_artifact": {field: descriptor[field]
+                                               for field in ("artifact_id", "family", "bytes", "sha256")},
+                        "crosswalk_profile": crosswalk_profile,
+                        "rows": [
+                            {"unit_id": unit["unit_id"], "source_occurrence_cid": unit["source_occurrence_cid"],
+                             "cross_reference": ref}
+                            for unit, ref in zip(unit_bindings, references, strict=True)
+                        ],
+                    }
                 if dual_view and replay_retained_artifacts:
                     report.update(physical_input_replay="embedded-reviewed-artifacts",
                                   original_physical_custody_reestablished=False)
@@ -3690,7 +3722,8 @@ def _replay_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
         whole_project_artifact_sha256s=None, law_viewer_readback=None,
         verify_original_law_viewer_readback=None, bound_component_inputs=None,
         expected_bound_component_inputs_sha256=None, expected_retained_modal_graph=None,
-        expected_reviewed_corpus_graph=None, retained_checked_corpus_archive=None, opening_reuse=None):
+        expected_reviewed_corpus_graph=None, retained_checked_corpus_archive=None, opening_reuse=None,
+        include_physical_custody_cross_references=False):
     from ...optimizers.logic_theorem_optimizer.resource_scheduler import _check_resource_operation_deadline
 
     _check_resource_operation_deadline()
@@ -3791,12 +3824,14 @@ def _replay_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
                 _dual_view_join_id=dual_view_join_id,
             ))
 
+    custody_options = ({"_include_physical_custody_cross_references": True}
+                       if include_physical_custody_cross_references else {})
     report = _validate_uscode_release_physical_closure(request_raw,
         expected_request_sha256=expected_request_sha256, reviewed_version=4,
         _native_transport="direct-packet/v1", _observe_checked_context=observer,
         replay_retained_artifacts=replay_retained_artifacts,
         _retained_paired_cache_files=paired_cache_snapshot, _observe_law_viewer=viewer_observer,
-        _include_verified_corpus_row_bindings=graph_selection is not None,
+        _include_verified_corpus_row_bindings=graph_selection is not None, **custody_options,
         **({"_bound_source_options": source_options, "_opening_reuse": opening_reuse}
            if source_options is not None else {}))
     whole_project = None
@@ -3881,7 +3916,8 @@ def prepare_reviewed_corpus_training_handoff_v1(request_raw, *, expected_request
         current_review, bound_component_inputs, expected_bound_component_inputs_sha256,
         expected_reviewed_corpus_graph, training_binding, training_rows, split_manifest,
         admission_inputs, exposure_records, replay_retained_artifacts=False, retained_paired_cache_files=None,
-        retained_checked_corpus_archive_raw=None, expected_retained_checked_corpus_archive_sha256=None):
+        retained_checked_corpus_archive_raw=None, expected_retained_checked_corpus_archive_sha256=None,
+        include_physical_custody_cross_references=False):
     """Bind current local corpus row evidence to existing reviewed V3 training rows.
 
     Replay both owners. A ready consumer must already permit training for the
@@ -3890,9 +3926,12 @@ def prepare_reviewed_corpus_training_handoff_v1(request_raw, *, expected_request
     reconstruct the same corpus rows from an explicitly selected archive.
     A separately pinned checked-occurrence archive adds conditional Lean
     evidence to the exact selected rows without changing their training scope.
+    The custody opt-in records the exact signed crosswalk reference for each
+    reviewed physical unit, including any unit outside the selected TRAIN rows.
     """
     from . import corpus_contracts as contracts
 
+    _need(type(include_physical_custody_cross_references) is bool, "explicit boolean physical custody selection required")
     _need((retained_checked_corpus_archive_raw is None)
           == (expected_retained_checked_corpus_archive_sha256 is None),
           "paired archive bytes and independent SHA256 required")
@@ -3914,7 +3953,8 @@ def prepare_reviewed_corpus_training_handoff_v1(request_raw, *, expected_request
         admission_inputs=admission_inputs, exposure_records=exposure_records,
         replay_retained_artifacts=replay_retained_artifacts,
         retained_paired_cache_files=retained_paired_cache_files, retained_checked_corpus_archive=checked_archive,
-        checked_archive_sha256=expected_retained_checked_corpus_archive_sha256)
+        checked_archive_sha256=expected_retained_checked_corpus_archive_sha256,
+        include_physical_custody_cross_references=include_physical_custody_cross_references)
     return contracts.seal_record({
         "schema": "legal-reviewed-corpus-training-handoff/v1", **fields,
         "training_mask": prepared["training_mask"],
@@ -3954,7 +3994,8 @@ def _prepare_reviewed_corpus_consumer_handoff(request_raw, *, expected_request_s
         current_review, bound_component_inputs, expected_bound_component_inputs_sha256,
         expected_reviewed_corpus_graph, operation, consumer_binding, consumer_rows, split_manifest,
         admission_inputs, exposure_records, replay_retained_artifacts, retained_paired_cache_files,
-        retained_checked_corpus_archive=None, checked_archive_sha256=None):
+        retained_checked_corpus_archive=None, checked_archive_sha256=None,
+        include_physical_custody_cross_references=False):
     from ...optimizers.logic_theorem_optimizer import legal_span_consumer_binding as consumer
 
     from ...optimizers.logic_theorem_optimizer.resource_scheduler import _check_resource_operation_deadline
@@ -3981,15 +4022,17 @@ def _prepare_reviewed_corpus_consumer_handoff(request_raw, *, expected_request_s
           f"{label} admission inputs or signed source component pin differs")
 
     _check_resource_operation_deadline()
-    checked_options = ({} if retained_checked_corpus_archive is None
-                       else {"retained_checked_corpus_archive": retained_checked_corpus_archive})
+    replay_options = ({} if retained_checked_corpus_archive is None
+                      else {"retained_checked_corpus_archive": retained_checked_corpus_archive})
+    if include_physical_custody_cross_references:
+        replay_options["include_physical_custody_cross_references"] = True
     closure = _replay_uscode_release_closure_v4(
         request_raw, expected_request_sha256=expected_request_sha256, current_review=selection,
         bound_component_inputs=bound_component_inputs,
         expected_bound_component_inputs_sha256=expected_bound_component_inputs_sha256,
         expected_reviewed_corpus_graph=expected_reviewed_corpus_graph,
         replay_retained_artifacts=replay_retained_artifacts, retained_paired_cache_files=archive,
-        opening_reuse=openings, **checked_options)
+        opening_reuse=openings, **replay_options)
     _check_resource_operation_deadline()
     review = closure["current_review_observation"]
     _need(prepared["admission_assessment_sha256"] == review["current_assessment_sha256"]
@@ -4031,6 +4074,19 @@ def _prepare_reviewed_corpus_consumer_handoff(request_raw, *, expected_request_s
         "provenance_kind": prepared["provenance_kind"],
         "rows": rows,
     }
+    if include_physical_custody_cross_references:
+        custody = closure["physical_custody_cross_references"]
+        descriptor = custody["crosswalk_artifact"]
+        _need(selection["observed_artifact_sha256s"].get(descriptor["artifact_id"]) == descriptor["sha256"],
+              "physical custody crosswalk differs from the current dependency observation")
+        fields["physical_custody_cross_references"] = {
+            **custody,
+            "request_sha256": closure["request_sha256"],
+            "reviewed_corpus_graph": closure["reviewed_corpus_graph"],
+            "admission_sha256": closure["admission_sha256"],
+            "admission_assessment_sha256": prepared["admission_assessment_sha256"],
+            "bound_component_inputs_sha256": expected_bound_component_inputs_sha256,
+        }
     if retained_checked_corpus_archive is not None:
         from ...utils.cid_utils import canonical_dag_json_bytes
 
@@ -4728,18 +4784,13 @@ def validate_reviewed_physical_realization_context_v2(request_raw: bytes, *,
         replay = wire.decode_parent_replay_value_v1(replay_row["payload"],
             expected_payload_sha256=replay_row["sha256"], max_bytes=MAX_CLOSURE_REQUEST_BYTES_V3)
         declaration = replay["admission_kwargs"]["preparation_inputs"]["declaration"]
-        references = declaration["cross_references"]
         unit_ids = [unit["unit_id"] for unit in declaration["units"]]
         crosswalk_id = component["reviewed_crosswalk"]
-        # Do not infer an evidence role from a version label or caller-supplied ID.
-        # The complete physical replay above ties this exact body to the selected
-        # law/span/entity population. No other declared dependency is classified.
-        _need(len(references) == len(unit_ids)
-            and [ref["from_unit_id"] for ref in references] == unit_ids
-            and all(ref["dependency_artifact_id"] == crosswalk_id
-                and ref["dependency_sha256"] == pins["reviewed_crosswalk"]
-                and ref["version"] == physical["physical_crosswalk"]["profile"] for ref in references),
-            "only the complete ordered physical evidence dependencies are supported")
+        # Realization still requires every declared dependency to be custody.
+        # The complete replay tied this exact crosswalk to the law/span/entity files.
+        references = _physical_crosswalk_references(
+            declaration, unit_ids, crosswalk_id, pins["reviewed_crosswalk"],
+            physical["physical_crosswalk"]["profile"], require_only=True)
         admission = _reviewed_json_artifact_v3(rows[component["admission"]]["payload"])
         source_custody = {}
         schema = "legal-reviewed-physical-realization-context/v2"
