@@ -1,5 +1,20 @@
 # Current handoff
 
+## Retain sample identity when importing saved guidance
+
+The direct autoencoder and the daemon reader used to extract a trusted
+child from a rejected parent. The update could also target a different
+sample stored under the requested lookup key. Both paths preserve
+restrictions through flattening. The daemon keeps refused observations
+for diagnostics. A duplicate JSON member invalidates that file without
+suppressing other files.
+
+Local tests use temporary files, a local queue and isolated Python heads.
+They check a valid update alongside refusal, holdout, conflicting sample,
+modal formula and repeated occurrence cases. The comparison includes
+the original unmodified daemon entry point with the new tests before
+the implementation change. No live daemon or solver was launched.
+
 ## Validate each retained V4 preservation child once per core pass
 
 Replay uses the exact manifest and seven companions from the independently pinned aggregate as the child offer. Each canonical child validator regenerates its own current project, and the rebuilt aggregate must equal the complete offer. Both V4 core passes, graph closing checks, descriptor reads and current signed review still run. Fresh project preparation keeps its existing path. A changed mixed-child input with recomputed child and aggregate pins was refused during child regeneration.

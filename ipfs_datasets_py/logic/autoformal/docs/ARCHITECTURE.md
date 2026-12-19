@@ -789,6 +789,20 @@ input digest and keeps them when shuffling labels. An old comparison
 that discarded enclosing fields cannot authorize a replay with those
 fields. Lists without enclosing fields keep their original digest.
 
+For direct guidance, the autoencoder checks the selected sample ID
+and any declared modal IR hash before changing view logits. An explicit
+global fallback still works when the sample is absent. It cannot resolve
+contradictory selectors or a different sample under the requested key.
+A holdout or refusal remains ineligible even when a caller disables
+the affirmative trust requirement.
+
+The JSON and JSONL loader rejects an artifact with duplicate object
+members. Each candidate and its Hammer report can restrict the enclosed
+observations. A repeated observation with a refusal stays report-only
+in either order. Give independent observations within the same run
+distinct occurrence IDs. The existing fallback key uses the sample
+when no more specific occurrence ID is available.
+
 ### Replaying a four-arm comparison
 
 Pass the complete `legal-ir-proof-feedback-causal-ablation-v2` report
