@@ -4468,6 +4468,23 @@ def test_physical_v4_closes_current_review_and_viewer_selections(
     assert len(seen) == 1
 
 
+@pytest.mark.parametrize(("raw", "pin", "diagnostic"), (
+    (b"archive", None, "paired archive bytes and independent SHA256 required"),
+    (None, "0" * 64, "paired archive bytes and independent SHA256 required"),
+    (b"archive", "0" * 64, "SHA256 mismatch"),
+))
+def test_training_handoff_requires_independent_checked_archive_pin(raw, pin, diagnostic):
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+
+    with pytest.raises(ValueError, match=diagnostic):
+        release.prepare_reviewed_corpus_training_handoff_v1(
+            b"", expected_request_sha256=None, current_review=None, bound_component_inputs=None,
+            expected_bound_component_inputs_sha256=None, expected_reviewed_corpus_graph=None,
+            training_binding=None, training_rows=None, split_manifest=None, admission_inputs=None,
+            exposure_records=None, retained_checked_corpus_archive_raw=raw,
+            expected_retained_checked_corpus_archive_sha256=pin)
+
+
 @pytest.mark.parametrize("selection", ["current", "split-blocked", "other-clock", "changed-admission"])
 def test_physical_v4_corpus_row_handoff_requires_the_same_current_training_binding(
         source_bound_physical_context_packet, selection, monkeypatch):

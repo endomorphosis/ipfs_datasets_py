@@ -129,6 +129,25 @@ component and current review must still validate. A byte-exact replay
 preserves the handoff receipt. The V4 replay report records fresh local
 files and retains the original custody as historical information.
 
+### Attach a checked Lean occurrence to a training row
+
+Pass the original typed V4 archive bytes as
+`retained_checked_corpus_archive_raw` and the independently selected digest
+as `expected_retained_checked_corpus_archive_sha256` to
+`prepare_reviewed_corpus_training_handoff_v1`. Use the same archive selected
+for the reviewed physical graph and request. The existing V4 reader checks
+the exact archive against current review and verified corpus rows, including
+agreement on declaration bindings between the executed companion and manifest.
+Each selected TRAIN row then receives its own checked declarations and
+compiled artifact identities. Rows that share a dataset entry still require
+their own exact source occurrences.
+
+The handoff retains both the consumer's checkpoint digest and the checked
+manifest's typed IR digest. Each digest uses its owner's original serialization.
+The returned evidence records the explicit assumptions and source-definition
+premise. The existing reviewed consumer determines training eligibility and
+masks. The saved handoff is provenance for a separate training integration.
+
 The bound-source replay envelope can carry an independently selected
 `current_source_binding_trust` object with `registry`, `policy`,
 `expected_registry_sha256` and `expected_policy_sha256`. The source owner

@@ -6593,7 +6593,8 @@ def test_reviewed_source_bound_physical_installed_lean_binds_original_packet(
     assert len(declarations) == len(set(declarations)) == len(checked["obligations"])
     assert set(declarations) == {row["declaration"] for row in checked["obligations"]}
     (tmp_path / "checked-corpus-occurrences.json").write_bytes(canonical(corpus))
-    _check_retained_corpus_archive(result, packet, options, receipt_options["current_review"], graph, tmp_path, capsys)
+    _check_retained_corpus_archive(result, packet, options, receipt_options["current_review"],
+                                   graph, tmp_path, capsys, admission_operands=operands[3:])
 
 
 def _retained_archive_changed_metadata(archive, field):
@@ -6610,7 +6611,7 @@ def _retained_archive_changed_metadata(archive, field):
         project["toolchain"] = "leanprover/lean4:v4.99.0"
     elif field == "order":
         project["obligations"].reverse()
-    elif field in {"preparation", "receipt-exit", "result-exit", "result-timeout", "other-command"}:
+    elif field in {"companion", "preparation", "receipt-exit", "result-exit", "result-timeout", "other-command"}:
         packet = dict(archive["packet_files"])
         receipt = json.loads(packet["build-receipt.json"])
         del receipt["record_cid"], receipt["cid_scope"]
@@ -6620,6 +6621,37 @@ def _retained_archive_changed_metadata(archive, field):
             assert receipt["preparation_full_canonical_sha256"] != different
             receipt["preparation_full_canonical_sha256"] = different
             project["realization_sha256"] = review["realization_sha256"] = different
+        elif field == "companion":
+            from ipfs_datasets_py.logic.autoformal import legal_corpus_shared_lake as lake
+
+            name = "definition-realization-input-bindings.json"
+            companion = json.loads(packet["executed-inputs/" + name])
+            manifest = json.loads(packet["project/corpus-manifest.json"])
+            assert companion["theorem_bindings"] == manifest["theorem_bindings"] == receipt["theorem_bindings"]
+            # Preserve the declaration, unit assignment and corpus row.
+            # Change only the companion's claimed expansion target.
+            theorem = next(row["binding"] for row in companion["theorem_bindings"]
+                           if row["binding"]["kind"] == "whole_norm_definition_expansion")
+            assert theorem["expanded_typed_expression_sha256"] != "0" * 64
+            theorem["expanded_typed_expression_sha256"] = "0" * 64
+            companion_raw = canonical(companion) + b"\n"
+            packet["project/" + name] = packet["executed-inputs/" + name] = companion_raw
+            for pins in (manifest["file_sha256"], receipt["file_sha256"], receipt["executed_project_sha256"],
+                         project["executed_source_sha256"]):
+                pins[name] = sha(companion_raw)
+            for refs in (execution["invocation"]["input_file_refs"], execution["output_file_refs"]):
+                refs[name] = {"bytes": len(companion_raw), "sha256": sha(companion_raw)}
+            del manifest["record_cid"], manifest["cid_scope"]
+            manifest = contracts.seal_record(manifest)
+            manifest_raw = canonical(manifest)
+            packet["project/corpus-manifest.json"] = manifest_raw
+            sources = tuple((path.removeprefix("executed-inputs/"), raw.decode("utf-8"))
+                            for path, raw in sorted(packet.items()) if path.startswith("executed-inputs/"))
+            realization = lake.reviewed_preservation_corpus_sha256(
+                lake.ReviewedPreservationCorpusPreparation(manifest_raw.decode("utf-8"), sources))
+            receipt.update(preparation_cid=manifest["record_cid"], preparation_manifest_sha256=sha(manifest_raw),
+                           preparation_full_canonical_sha256=realization)
+            project["realization_sha256"] = review["realization_sha256"] = realization
         elif field == "receipt-exit":
             receipt["returncode"] = 1
         elif field == "result-exit":
@@ -6650,7 +6682,8 @@ def _retained_archive_changed_metadata(archive, field):
             "occurrences_raw": record_raw, "expected_occurrences_sha256": sha(record_raw)}
 
 
-def _check_retained_corpus_archive(result, packet, options, selection, graph, tmp_path, capsys):
+def _check_retained_corpus_archive(result, packet, options, selection, graph, tmp_path, capsys, *,
+                                   admission_operands):
     from ipfs_datasets_py.logic.autoformal import corpus_contracts as contracts
     from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_lake_v2 as wire
     from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
@@ -6666,11 +6699,12 @@ def _check_retained_corpus_archive(result, packet, options, selection, graph, tm
         "checked_project_raw": canonical(checked),
         "packet_files": [list(pair) for pair in packet],
     }
+    archive_raw = wire.encode_parent_replay_value_v1(archive)
     evidence_files = (
         ("request", options["physical_request_raw"]),
         ("current-review", canonical(selection)),
         ("bound-component-inputs", wire.encode_parent_replay_value_v1(options["bound_component_inputs"])),
-        ("checked-occurrences-archive", wire.encode_parent_replay_value_v1(archive)),
+        ("checked-occurrences-archive", archive_raw),
     )
     args = ["validate-closure", "--profile", cli._WHOLE_NORM_V4_PROFILE,
             "--reviewed-corpus-graph-sha256", options["expected_graph_sha256"],
@@ -6714,6 +6748,7 @@ def _check_retained_corpus_archive(result, packet, options, selection, graph, tm
         ("toolchain", "retained checked corpus manifest differs from the compiler observation"),
         ("order", "retained checked corpus ordered obligations differ"),
         ("preparation", "retained checked corpus preparation commitment differs"),
+        ("companion", "retained checked corpus companion differs from its original manifest binding"),
         *((field, "retained checked corpus compiler outcome or invocation differs")
           for field in ("receipt-exit", "result-exit", "result-timeout", "other-command")),
     ):
@@ -6730,6 +6765,91 @@ def _check_retained_corpus_archive(result, packet, options, selection, graph, tm
     assert archived["native_execution_performed"] is archived["proof_authority"] is False
     assert replay["admitted"] is replay["proof_verified"] is False
     (tmp_path / "checked-corpus-archive-replay.json").write_bytes(canonical(replay))
+    _check_retained_corpus_archive_training(
+        corpus, archived, archive_raw, options, selection, graph, admission_operands)
+
+
+def _check_retained_corpus_archive_training(corpus, archived, archive_raw, options, selection, graph,
+                                            admission_operands):
+    from inspect import Parameter, signature
+
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+    from ipfs_datasets_py.logic.autoformal import legal_reviewed_norm_admission_v3 as admission
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_consumer_binding as consumer
+    from tests.unit.optimizers.logic_theorem_optimizer import test_legal_span_consumer_binding as fixtures
+
+    # The Native fixture prepends its admitted report to the same preparation,
+    # registry, policy and reviews supplied to the physical release fixture.
+    report, *review_args = admission_operands
+    assess_signature = signature(admission.assess_reviewed_norm_admission_v3)
+    admitted = dict(assess_signature.bind(*review_args, **{
+        name: options[name] for name, param in assess_signature.parameters.items()
+        if param.kind == Parameter.KEYWORD_ONLY
+    }).arguments)
+    rows = [{"id": "reviewed:" + unit["unit_id"], "unit_id": unit["unit_id"],
+             "source_text": unit["source_text"], "canonical_ir": unit["canonical_ir"]}
+            for unit in report["units"]]
+    split = fixtures.manifest_for(rows, "train")
+    exposure = [{"id": row["id"], "source_text_sha256": fixtures.source_digest(row["source_text"]),
+                 "canonical_ir_sha256": fixtures.digest(row["canonical_ir"]),
+                 "target_exposure": "declared_supervised_training",
+                 "provenance_ref": "fixture:complete-reviewed-mixed-consumer"} for row in rows]
+    bound = options["bound_component_inputs"]
+    binding = consumer.prepare_reviewed_source_span_consumer_binding_v3(
+        rows, expected_rows_sha256=fixtures.digest(rows), split_manifest=split,
+        expected_split_manifest_sha256=fixtures.digest(split), admission_inputs=admitted,
+        expected_admission_inputs_sha256=consumer.reviewed_admission_inputs_sha256(admitted),
+        exposure_records=exposure, expected_exposure_sha256=fixtures.digest(exposure),
+        operation="training", allow_fictional_fixture=True, bound_component_inputs=bound)
+    ready = binding.receipt()
+    assert ready["status"] == "ready" and ready["operation"] == "training"
+    assert ready["provenance_kind"] == "fictional_fixture" and ready["training_mask"] == 0
+
+    def handoff(archive_pin):
+        return release.prepare_reviewed_corpus_training_handoff_v1(
+            options["physical_request_raw"], expected_request_sha256=options["expected_physical_request_sha256"],
+            current_review=selection, bound_component_inputs=bound,
+            expected_bound_component_inputs_sha256=options["expected_bound_component_inputs_sha256"],
+            expected_reviewed_corpus_graph=(options["expected_graph_sha256"], graph["record_cid"]),
+            training_binding=binding, training_rows=rows, split_manifest=split,
+            admission_inputs=admitted, exposure_records=exposure,
+            retained_checked_corpus_archive_raw=archive_raw,
+            expected_retained_checked_corpus_archive_sha256=archive_pin)
+
+    archive_pin = sha(archive_raw)
+    with pytest.raises(ValueError, match="SHA256 mismatch"):
+        handoff("0" * 64)
+    attached = handoff(archive_pin)
+    assert attached["schema"] == "legal-reviewed-corpus-training-handoff/v1"
+    assert attached["training_mask"] == 0
+    assert attached["training_executed"] is attached["proof_authority"] is attached["corpus_admitted"] is False
+    assert attached["retained_checked_corpus_occurrences"] == {
+        "scope": "retained-conditional-observation",
+        "archive_sha256": archive_pin,
+        "occurrences_cid": corpus["record_cid"],
+        "retained_packet_sha256": archived["retained_packet_sha256"],
+        "retained_receipt_sha256": archived["retained_receipt_sha256"],
+        "current_review_observation_cid": archived["current_review_observation_cid"],
+        "checked_under_explicit_hypotheses": True,
+        "formal_assumptions": corpus["formal_assumptions"],
+        "source_definition_premise_required": True,
+        "fixture_only": True,
+        "native_execution_performed": False,
+        "proof_authority": False,
+    }
+    assert len(attached["rows"]) == len(rows) == 3
+    checked_rows = [row["checked_occurrence"] for row in attached["rows"]]
+    assert checked_rows == corpus["rows"]
+    assert [row["kind"] for row in checked_rows].count("definition") == 1
+    norms = [row["corpus_row"] for row in checked_rows if row["kind"] == "norm"]
+    assert len(norms) == len({row["source_occurrence_cid"] for row in norms}) == 2
+    assert len({row["entry_cid"] for row in norms}) == 1
+    for offered, bound_row, checked_row in zip(rows, attached["rows"], checked_rows, strict=True):
+        assert bound_row["id"] == offered["id"]
+        assert bound_row["verified_corpus_row"] == checked_row["corpus_row"]
+        assert checked_row["corpus_row"]["unit_id"] == offered["unit_id"]
+        assert checked_row["complete_ir_sha256"] == sha(canonical(offered["canonical_ir"]))
+        assert bound_row["canonical_ir_sha256"] == fixtures.digest(offered["canonical_ir"])
 
 
 def test_physical_native_workspace_and_file_caps_keep_exact_declared_compiler_argv():

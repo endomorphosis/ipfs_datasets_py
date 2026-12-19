@@ -1,5 +1,30 @@
 # Current handoff
 
+## Attach checked declarations to exact reviewed TRAIN rows
+
+The [physical V4 TRAIN handoff](guides/legal_source_span_consumer_binding.md#attach-a-checked-lean-occurrence-to-a-training-row)
+now accepts independently pinned checked-occurrence archive bytes. After
+replaying current review and source binding, it checks each selected
+row's source digest and complete typed IR against its own archive unit.
+The retained archive reader also requires the executed companion and
+manifest to agree on theorem assignments.
+
+The installed Lean 4.34.1 fixture on the frozen `cf885303` integration
+built 10 modules and checked 30 declarations under explicit hypotheses.
+The same-run TRAIN handoff joined one definition and two distinct
+normative occurrences that share a dataset entry. The fixture kept
+zero production training mask and proof authority. The final
+`c9d89806` integration keeps the shared source opening and passed six
+focused controls. Its detached reader reopened the frozen artifact
+and refused the separate contradictory-companion control.
+
+A separate V5 staging run reached a ready physical TRAIN handoff and
+then refused its signed crosswalk dependency. The release owner
+verifies that reference as physical custody. V5 still seeks an
+eligible TRAIN IR row for it. Any downstream attachment must
+preserve the signed reference and authenticate its custody role
+before applying the ordinary TRAIN checks to the other references.
+
 ## Check late refusals before learning from proof feedback
 
 An explicit refusal after the 64th observation could be missed when
