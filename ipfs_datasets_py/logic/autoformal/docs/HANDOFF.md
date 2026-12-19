@@ -1,5 +1,13 @@
 # Current handoff
 
+## Review the role of “may” before crediting text reconstruction
+
+[The embedded cue guide](guides/uscode_source_coordinates.md#reviewing-an-embedded-may) gives the frozen inputs, example and [Lean archive](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/0b31a7516ab688d5f8b8d6a257447b8ed225b69e/experiments/20261219-ipfs-uscode-embedded-proofs-v1). Use the existing optional retry only on this narrow profile. Keep the last-cue baseline and the deterministic rule alongside the learned policy. The rule matched more reserved TRAIN layouts than the policy. None of these comparisons justifies promotion.
+
+The maintained API replayed 1,955 grouped training occurrences. Nine remain unresolved. Of the 1,946 exact copies, 1,722 carried warning signs and stayed out of the logic comparison. All 224 other hypotheses passed the structural checks and returned to their physical positions when supplied the lexical dictionary and graph section. Field widths exposed 102 errors invisible to a text-only score. The first control run stopped on the predicted cue “shall stay”. The final test treated it as raw bytes and kept it outside the vocabulary. Counts include the replacement run once.
+
+For follow-up, review subject negation, scope and timing against the surrounding subsection before adding any semantic labels. Keep graph context separate from the answer selector, and score paraphrase, copying, proof cost and legal review independently. The comparison used the training partition only. No legal edition, legal equivalence or model release is approved here.
+
 ## Keep both signed definition uses when expanding one reviewed duty
 
 The source-bound definition realization owner has an opt-in nested
@@ -32,6 +40,17 @@ governing edge and the full application digest remain in the evidence.
 Software checks exercise both signed orders and refuse substituted or
 missing use records and unissued handles. The installed Lean cases
 exercise the actual observation after an admitted build.
+
+The physical preparation path now accepts the same explicit multi-use
+selection. It reopens the V4 law, paired-span and entity inputs and
+independently replays the signed source history. One law row can cover
+four separate reviewed occurrences. The two duty uses keep their own
+signed graph records and typed paths, and the definition-to-definition
+edge has its own physical binding. The shared project builder preserves
+all four units and emits the 38 conditional obligations.
+The physical profile is available through preparation and independent
+preparation replay. The physical Native, ordinary release and corpus
+consumers still admit only their existing profile selections.
 
 ## Reproduce a source-boundary retry
 
@@ -4134,6 +4153,20 @@ Legal corpus digest checks reuse the result of canonical CID parsing for the ind
 One unprofiled case-41 comparison passed on `b118426f` and `5ad97bc0`. Test-loop CPU time was 141.08 and 135.38 seconds. Wall time was 143.07 and 136.90 seconds. The ordered release suite requires its own qualification. [Timing evidence](/tmp/LegalIR-case41-cid-comparison-tcKrX9QG/actual-final-cid-case41-timing-closed.json)
 
 ## Reconcile durable proof-cache selectors on reload
+
+A separate DQK-067 fix keeps payloads from interrupted writes out of
+compatibility exports. Reading such a payload by content ID used to
+add it to the exported inventory after promotion or export-only cutover.
+Eight of 17 initial checks failed. In two cases reopening the snapshot
+made an unambiguous source lookup report multiple proofs. Exact reads
+now leave those records unlisted. A successful `put` selects only the
+requested record, and a verified reload follows the stored index.
+
+All 43 focused checks passed, including 15 new cases. The original
+fixture bytes remain an exact prefix. With the loader digest updated,
+the broader selection passed 1,789 software checks including those 43.
+These tests used scripted theorem receipts. The selection excluded nine
+installed Lean cases and one managed SQL case.
 
 Under DQK-067, reading a historical proof by content ID and then
 exporting a separate snapshot could make that proof replace a pending
@@ -13119,6 +13152,18 @@ The saved Qwen comparison pairs source-only inference and reviewed TRAIN-context
 The source-withheld round trip now refuses unquoted on condition that and in the event that clauses when the flat IR cannot carry the relation. Quoted titles remain literal. Explicit partial compilation keeps an independent supported rule and records the omitted clause. Eighteen baseline cases reproduced the defect, and all 24 focused cases passed locally. The deontic regression now checks that a conflicting retained obligation cannot promote a recovered prohibition, while a consistent retained prohibition keeps its existing readiness.
 
 Both matched pretrained SmolLM2 arms ran locally on three signed fictional heldouts using the same zero-step checkpoint and generation policy. Source-only inference produced two incomplete outputs and one invalid output. Reviewed TRAIN-context inference produced three incomplete outputs. The complete closeouts and the exact checkpoint recovery kit are recorded in Training History.
+
+Managed Lean version and compiler calls now require an observed resource admission. The optional standalone check remains available. Local qualification covers the missing-observation regression, the Lean and proof-cache suites, and installed Lean acceptance of a matching fictional goal and rejection of an altered goal.
+
+Saved source-only held-out evaluations can now score independently pinned pairs of structurally different typed references. Incomplete and invalid outputs remain in the pair denominator, and full nine-field exactness is reported separately from canonical typed agreement. Replay of the saved SmolLM2 fictional observation retained one incomplete and invalid pair with zero typed matches and reported its third case separately as unpaired. This replay did not rerun the model or establish causal source dependence.
+
+The exact verification cache and in-memory DuckDB proof store now refuse an already expired insertion before replacing a live entry. The reply reports expiration and leaves the successful-write count unchanged. The existing durable DuckDB path continues to refuse and roll back the expired write. Local checks cover positive and negative TTL boundaries, retrieval and single-flight behavior, and reopening live SQL records.
+
+The opt-in source-withheld relational prose profile assigns deterministic aliases to bound variables. The inverse keeps quantifier structure and types, and the evaluator reports binder-invariant typed agreement separately from spelling-sensitive and byte measurements. Predicate names, types and argument roles remain visible. Local qualification covers the existing spelling-sensitive profile and controls for altered scope, ordering, alias collisions and hidden binder spelling.
+
+Auxiliary proof feedback now skips records whose only signal is an unverified reconstruction. A separate checked counterexample or contract failure can still supply its own targets. The reconstruction head receives no label from the unverified attempt in either training or evaluation. The original proof-feedback records and their content addresses remain readable.
+
+The existing retrieval comparison accepts an optional independently pinned evaluation judgment ledger. It binds held-out queries and eligible candidate roles to the frozen rankings and reports semantic relevance and legal applicability separately. Unknown and analogy labels keep outcomes indeterminate where they affect the top-k result. The scorer reports label coverage and hit-rate bounds and refuses missing judgments. The earlier fictional GTE comparison remains pending independent relevance judgments. This software qualification uses authored fixture labels.
 
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections

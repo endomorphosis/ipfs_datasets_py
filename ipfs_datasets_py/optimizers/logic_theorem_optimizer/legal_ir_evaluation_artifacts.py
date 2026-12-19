@@ -2416,6 +2416,105 @@ def compare_reviewed_source_span_retention(before, after, *, expected_before_sha
     )
 
 
+def evaluate_reviewed_source_contrasts(artifact, pairs, *, expected_artifact_sha256, expected_pairs_sha256):
+    """Score independently selected pairs from one saved source-only observation.
+
+    The artifact pin uses stable_digest(artifact.to_dict()). The pair pin uses
+    the complete-norm JSON wire. Each left/right member binds a case ID to the
+    SHA256 of its exact saved UTF-8 source text. The full observed population
+    remains visible alongside the selected pair denominator. This replays
+    historical observation evidence without dispatching any producer.
+    """
+    from hashlib import sha256
+
+    from .legal_ir_semantic_metrics import (
+        _complete_norm_payload_copy, _complete_norm_payload_wire,
+        score_complete_norm_source_contrasts,
+    )
+
+    if type(pairs) not in (list, tuple) or not 1 <= len(pairs) <= 2048:
+        raise InvalidEvaluationArtifactError("bounded reviewed source contrast pairs required")
+    pair_snapshot = _complete_norm_payload_copy(list(pairs))
+    if (type(expected_pairs_sha256) is not str
+            or sha256(_complete_norm_payload_wire(pair_snapshot)).hexdigest() != expected_pairs_sha256):
+        raise InvalidEvaluationArtifactError("independent reviewed source contrast pair commitment differs")
+    selected_ids = set()
+    for pair in pair_snapshot:
+        if type(pair) is not dict:
+            raise InvalidEvaluationArtifactError("ordered reviewed source contrast pairs required")
+        for side in ("left", "right"):
+            member = pair.get(side)
+            case_id = member.get("case_id") if type(member) is dict else None
+            if type(case_id) is not str or not 0 < len(case_id) <= 512 or case_id in selected_ids:
+                raise InvalidEvaluationArtifactError("distinct reviewed source contrast cases required")
+            selected_ids.add(case_id)
+
+    if type(artifact) is not LegalIREvaluationArtifact:
+        raise InvalidEvaluationArtifactError("reviewed source contrasts require an evaluation artifact")
+    offered = artifact.to_dict()
+    if (type(expected_artifact_sha256) is not str
+            or stable_digest(offered) != expected_artifact_sha256):
+        raise InvalidEvaluationArtifactError("independent reviewed source contrast artifact commitment differs")
+    observation = offered["metadata"].get("source_generation_observation")
+    call = observation.get("last_call") if type(observation) is dict else None
+    if (type(call) is not dict or call.get("completed") is not True
+            or type(call.get("input_receipt")) is not dict):
+        raise InvalidEvaluationArtifactError("reviewed source contrasts require completed source generation with its input receipt")
+
+    # Reuse the canonical saved-observation checks, including replay of raw
+    # outputs, input receipt, admission rows and full-panel scores. The same
+    # pinned snapshot also supplies the examples below.
+    snapshot = LegalIREvaluationArtifact.from_dict(offered)
+    replay = compare_reviewed_source_span_retention(
+        snapshot, snapshot, expected_before_sha256=expected_artifact_sha256,
+        expected_after_sha256=expected_artifact_sha256,
+    )
+    if replay["producer_route"] != "normal_source_producer":
+        raise InvalidEvaluationArtifactError("reviewed source contrasts require a normal source-only producer")
+
+    payload = offered["compiler_artifact"]["reviewed_source_span_producer_evaluation"]
+    examples, unpaired = [], []
+    for row, output in zip(payload["reference_population"], payload["producer_outputs"], strict=True):
+        if row["id"] not in selected_ids:
+            unpaired.append(row["id"])
+            continue
+        examples.append({
+            "case_id": row["id"],
+            "source_sha256": sha256(row["source_text"].encode("utf-8")).hexdigest(),
+            "reference": row["canonical_ir"],
+            "candidate": output["candidate"],
+            "outcome": output["outcome"],
+        })
+    if len(examples) != len(selected_ids):
+        raise InvalidEvaluationArtifactError("reviewed source contrast case is outside the saved observation")
+    contrast = score_complete_norm_source_contrasts(
+        examples, pair_snapshot, expected_examples_sha256=sha256(_complete_norm_payload_wire(examples)).hexdigest(),
+        expected_pairs_sha256=expected_pairs_sha256,
+    )
+    return {
+        "schema": "reviewed-source-contrast-evaluation/v1",
+        "scope": "saved_source_only_observation_and_declared_typed_contrasts",
+        "artifact_sha256": expected_artifact_sha256,
+        "reference_population_sha256": replay["reference_population_sha256"],
+        "split_manifest_sha256": replay["split_manifest_sha256"],
+        "dependency_group_sha256": replay["dependency_group_sha256"],
+        "source_generation_input_commitment_sha256": replay["before_source_generation"]["input_commitment_sha256"],
+        "observation_denominator": replay["denominator"],
+        "observation_outcome_counts": replay["before_outcome_counts"],
+        "unpaired_case_ids": unpaired,
+        "contrast": contrast,
+        "current_admission_replayed": False,
+        "loaded_checkpoint_identity_verified": False,
+        "generator_invoked_by_scorer": False,
+        "causal_source_dependence_established": False,
+        "heldout_generalization_established": False,
+        "proof_authority": False,
+    }
+
+
+__all__ += ["evaluate_reviewed_source_contrasts"]
+
+
 def compare_reviewed_llama_cache_profiles(baseline, shared_prefix, *,
                                           expected_baseline_sha256, expected_shared_prefix_sha256):
     """Compare observed tokens from two pinned, otherwise identical Llama runs.

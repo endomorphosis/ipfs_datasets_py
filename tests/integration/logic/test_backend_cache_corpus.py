@@ -325,6 +325,69 @@ def test_result_authority_mismatch_is_unusable() -> None:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize(
+    ("status", "age"),
+    [(ResultStatus.PROVED, 3.0), (ResultStatus.TIMEOUT, 2.0)],
+)
+@pytest.mark.parametrize("retain_current", [False, True], ids=["empty", "replacement"])
+def test_exact_cache_put_refuses_expired_result(status, age, retain_current) -> None:
+    cache = ExactVerificationCache(positive_ttl_seconds=2.0, negative_ttl_seconds=1.0)
+    key = _key()
+    observed_at = 100.0
+    current = (
+        cache.put_result(key, _theorem(result_id="result:current"), now=observed_at)
+        if retain_current else None
+    )
+    stale = VerificationCacheEntry.from_typed_result(
+        key, _theorem(status=status, result_id="result:stale"), created_at=observed_at - age,
+    )
+
+    rejected = cache.put(stale, now=observed_at)
+
+    assert rejected.reason is CacheLookupReason.EXPIRED
+    assert not rejected.usable and not rejected.hit and rejected.entry is None
+    assert rejected.age_seconds == age
+    assert cache.stats()["writes"] == cache.stats()["size"] == int(retain_current)
+    lookup = cache.lookup(key, now=observed_at)
+    if current is None:
+        assert lookup.reason is CacheLookupReason.MISS
+    else:
+        assert lookup.usable and lookup.entry == current.entry
+
+
+@pytest.mark.parametrize(
+    ("positive_ttl", "negative_ttl", "status", "age", "reason"),
+    [
+        (2.0, 1.0, ResultStatus.PROVED, 2.0, CacheLookupReason.HIT),
+        (2.0, 1.0, ResultStatus.TIMEOUT, 1.0, CacheLookupReason.NEGATIVE_HIT),
+        (0.0, 0.0, ResultStatus.PROVED, 100.0, CacheLookupReason.HIT),
+        (2.0, 0.0, ResultStatus.TIMEOUT, 100.0, CacheLookupReason.NEGATIVE_HIT),
+    ],
+)
+def test_exact_cache_put_keeps_entry_at_ttl_boundary_or_with_no_ttl(
+    positive_ttl, negative_ttl, status, age, reason,
+) -> None:
+    cache = ExactVerificationCache(
+        max_entries=1, positive_ttl_seconds=positive_ttl, negative_ttl_seconds=negative_ttl,
+    )
+    key = _key()
+    previous_key = _key(property_value={"property_id": "prop.previous"})
+    cache.put_result(previous_key, _theorem(), now=100.0)
+    entry = VerificationCacheEntry.from_typed_result(key, _theorem(status=status), created_at=100.0 - age)
+
+    stored = cache.put(entry, now=100.0)
+
+    assert stored.usable and stored.reason is CacheLookupReason.STORED
+    assert cache.stats()["size"] == 1
+    assert cache.lookup(key, now=100.0).reason is reason
+    assert cache.lookup(previous_key, now=100.0).reason is CacheLookupReason.MISS
+
+
+def test_exact_cache_refuses_capacity_that_rounds_to_zero() -> None:
+    with pytest.raises(VerificationCacheError, match="max_entries"):
+        ExactVerificationCache(max_entries=0.5)
+
+
 def test_negative_ttl_expires_before_positive_ttl() -> None:
     cache = ExactVerificationCache(
         positive_ttl_seconds=1000.0,
@@ -475,6 +538,20 @@ def test_get_or_compute_returns_existing_hit_without_producer() -> None:
     assert lookup.usable
     assert lookup.hit
     assert calls["n"] == 0
+
+
+def test_exact_cache_get_or_compute_refuses_expired_producer_entry() -> None:
+    cache = ExactVerificationCache(positive_ttl_seconds=2.0, negative_ttl_seconds=1.0)
+    key = _key()
+    stale = VerificationCacheEntry.from_typed_result(key, _theorem(), created_at=100.0)
+
+    result = cache.get_or_compute(key, lambda: stale, now=103.0)
+
+    assert result.reason is CacheLookupReason.EXPIRED
+    assert not result.usable and result.entry is None
+    assert result.age_seconds == 3.0
+    assert cache.stats()["writes"] == cache.stats()["in_flight"] == 0
+    assert cache.get_or_compute(key, _theorem, now=103.0).usable
 
 
 @pytest.mark.parametrize("cache_type", [ExactVerificationCache, DuckDBProofStore])

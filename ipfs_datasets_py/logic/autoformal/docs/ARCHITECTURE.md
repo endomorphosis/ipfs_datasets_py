@@ -411,6 +411,12 @@ the current profile and source selections, even after that read. An
 explicit `reload()` still imports the disk selection. Use a separate
 cache instance if you need to compare that selection with the live one.
 
+A writer can save a proof payload and stop before updating the index.
+A lookup by exact content ID can still return the proof. That lookup
+leaves the payload out of exported inventories until a verified index
+includes it or a successful `put` selects it. If a writer already
+committed the selection elsewhere, use `reload()` to read that index.
+
 When the index policy is unavailable, restore access to the repository
 before retrying a selection or write. The cache checks the policy again
 before installing an automatic refresh and after syncing the temporary
@@ -1578,6 +1584,17 @@ from structural containment. Its three evidence CIDs must match the two
 ASTs and admission in order. Physical replay can attest the correspondence
 of local artifacts while proof and legal interpretation remain pending.
 
+For signed V4 source history, the physical preparation observer also
+accepts `nested-multi-use-whole-norm-definition-expansion/v1`. It replays
+every crosswalk dependency against its independently selected request
+and history digests under the open physical evidence descriptors.
+The context carries its own multi-use profile and matches the exact
+graph, declaration, admission and preservation project before generation.
+The new preparation selects both original source definitions and chains
+the signed uses in order. A verified preparation records unexecuted Lean
+source and conditional obligations. Native physical execution, retained
+release replay and admission have separate profile gates.
+
 ## Retained type observations and storage
 
 The physical type reader checks the original theorem file and generated
@@ -1624,6 +1641,14 @@ A mismatch discards both updates and their receipt IDs. These checks
 cover changes during input processing. Callers must still synchronize
 concurrent mutations. Proof feedback carries no independent authority
 to approve an interpretation or admit a statute.
+
+The auxiliary heads skip records whose only signal is an unverified
+reconstruction attempt. The Hammer receipt can record a timeout and a
+definitive kernel refusal under the same status. An independently verified
+counterexample or contract failure can still supervise its own labels.
+An unverified attempt leaves the reconstruction head without a target for
+that record during both training and evaluation. Historical receipts and
+their identifiers retain their original form.
 
 ## Validation binding across worker restarts
 
@@ -1772,10 +1797,13 @@ cap. A quick exit can leave both samples absent. Neither a sample nor the
 cap proves the true peak. Checking an output without the original request
 can establish only internal consistency.
 
-These checks apply at the runner boundary. A managed runner that observes
-native processes must return that observation. Injected runners that omit
-optional observations retain their previous scope. A saved v3 proof receipt
-alone cannot reconstruct the original pipe or process observations.
+These checks apply at the runner boundary. Managed Lean version and compiler
+calls must return resource-admission evidence. A caller that explicitly
+requires resource admission when checking a result must also supply that
+evidence. The default standalone output check permits omitted admission
+telemetry. A managed runner that observes native processes must return that
+observation. A saved v3 proof receipt alone cannot reconstruct the original
+pipe or process observations.
 
 When rebuilding a `LeanKernelOutcome`, keep the capability record for
 the same kernel as the receipt. Accepted proofs require an available

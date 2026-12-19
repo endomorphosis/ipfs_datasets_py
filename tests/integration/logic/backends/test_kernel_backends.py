@@ -648,6 +648,32 @@ def test_lean_output_reconciles_supplied_process_observation(case):
     assert (report is not None) is accepted
 
 
+@pytest.mark.parametrize("observed", [False, True], ids=["missing", "matching"])
+def test_lean_output_requires_an_admission_observation_when_selected(observed):
+    from dataclasses import replace
+    from ipfs_datasets_py.logic.backends import process
+    from ipfs_datasets_py.logic.backends.resource_admission import ResourceAdmittedToolRunner
+
+    output = _lean_output(_axiom_message("'wanted' does not depend on any axioms"))
+    legacy_accepted, legacy_report, _ = evaluate_lean_kernel_output(output, declaration="wanted")
+    assert legacy_accepted is True and legacy_report is not None
+
+    limits = ToolRunLimits(timeout_seconds=2, cpu_seconds=1.5, resident_memory_bytes=80)
+    if observed:
+        requested = ToolRunRequest(output.command, runtime=ToolRuntime.NATIVE, limits=limits)
+        telemetry = process._tool_resource_observation(limits, dispatched=True, returncode=0)
+        output = ResourceAdmittedToolRunner._observe_resource_admission(
+            replace(output, resource_observation=telemetry), requested, False, 100.0,
+        )
+
+    accepted, report, diagnostics = evaluate_lean_kernel_output(
+        output, declaration="wanted", expected_limits=limits, require_resource_admission=True,
+    )
+    assert accepted is observed
+    assert (report is not None) is observed
+    assert bool(diagnostics) is (not observed)
+
+
 def test_lean_approved_policy_is_explicit_and_sorry_cannot_be_approved():
     stdout = _axiom_message("'wanted' depends on axioms: [Classical.choice]")
     assert evaluate_lean_kernel_output(_lean_output(stdout), declaration="wanted")[0] is False
@@ -1700,7 +1726,7 @@ def test_lean_v3_version_output_charge_preserves_complete_source_input_capacity(
 # Before the managed execution profile controls: 73448fd4cae69a109b1fb2f52be65a171d44db989b630228010d0667bd23b6ad
 # Before the closing reuse-context checks: 2d539650fd31cddfec43faea912fb19b34c9422f5c3ce23aa332c38acda16db0
 # Before the v9 archival and v12 coverage controls: 7dfbe6b488399e99e74e7551ab1433aee37e6ae4226f0328e9b7adb409ea39d7
-_NATIVE_PROOF_CACHE_FIXTURE_SHA256 = "538a15bef1392d0cc6c9d30bd9decccc0d56e6e46c760183e451ccee7d6ffb65"
+_NATIVE_PROOF_CACHE_FIXTURE_SHA256 = "831a1c020a0d1ec3c172a238700bac126d9d6f4a6774e7fb12616d02fbc997a6"
 
 
 def _load_native_proof_cache_fixture_owner():
@@ -3786,8 +3812,14 @@ def _run_modeled_lean_commands(tmp_path, monkeypatch, observe, *, injected=False
 @pytest.mark.parametrize("missing", [None, "version", "compile"])
 def test_lean_managed_native_requires_returned_lifecycle(tmp_path, monkeypatch, missing):
     from dataclasses import replace
+    from ipfs_datasets_py.logic.backends import process
+    from ipfs_datasets_py.logic.backends.resource_admission import ResourceAdmittedToolRunner
 
     def observe(stage, request, result):
+        telemetry = process._tool_resource_observation(request.limits, dispatched=True, returncode=0)
+        result = ResourceAdmittedToolRunner._observe_resource_admission(
+            replace(result, resource_observation=telemetry), request, False, 100.0,
+        )
         return replace(result, native_lifecycle=None) if stage == missing else result
 
     _, stages, outcome = _run_modeled_lean_commands(tmp_path, monkeypatch, observe)
@@ -3819,7 +3851,7 @@ def test_lean_managed_native_requires_returned_lifecycle(tmp_path, monkeypatch, 
     "over-cap", "inverted-peak", "partial-sample", "boolean-sample",
     "foreign-request", "extra-limit", "changed-output", "extended-wall", "wrong-cpu",
     "larger-file-limit", "unknown-ambient", "no-deadline", "no-admission",
-    "injected-no-admission", "foreign-pair",
+    "missing-observation", "injected-no-admission", "injected-missing-observation", "foreign-pair",
 ])
 def test_lean_managed_success_checks_resource_observation(tmp_path, monkeypatch, command, case):
     """Keep the command, output, exit code and cleanup healthy in both stages."""
@@ -3829,6 +3861,8 @@ def test_lean_managed_success_checks_resource_observation(tmp_path, monkeypatch,
 
     def observe(stage, request, result):
         active = case if command == stage else "clean"
+        if active in ("missing-observation", "injected-missing-observation"):
+            return replace(result, resource_observation=None)
         limits = request.limits
         cap = limits.resident_memory_bytes
         assert cap and limits.cpu_seconds == limits.timeout_seconds
@@ -3886,7 +3920,7 @@ def test_lean_managed_success_checks_resource_observation(tmp_path, monkeypatch,
         return replace(result, resource_observation=changed)
 
     backend, stages, outcome = _run_modeled_lean_commands(
-        tmp_path, monkeypatch, observe, injected=case == "injected-no-admission",
+        tmp_path, monkeypatch, observe, injected=case.startswith("injected-"),
     )
     accepted = case in ("clean", "ambient", "inherited-file-limit", "sample-at-cap")
     assert outcome.receipt.accepted is outcome.receipt.expected_proposition_checked is accepted
@@ -4510,6 +4544,8 @@ def test_lean_dispatch_checks_the_prepared_request_against_the_selected_proof(fi
 @pytest.mark.parametrize("phase", ["unchanged", "availability", "dispatch", "compiler", "closing"])
 def test_lean_managed_request_keeps_one_slot_selection(slot, phase):
     """Model the compiler, including callbacks before and after its dispatch."""
+    from dataclasses import replace
+    from ipfs_datasets_py.logic.backends import process
     from ipfs_datasets_py.logic.backends.resource_admission import ResourceAdmittedToolRunner
 
     modeled, calls = _process_runner(_axiom_message("'wanted' does not depend on any axioms"))
@@ -4523,6 +4559,10 @@ def test_lean_managed_request_keeps_one_slot_selection(slot, phase):
         def run(self, request, **kwargs):
             state["prepared"] = False
             answer = modeled.run(request, **kwargs)
+            telemetry = process._tool_resource_observation(request.limits, dispatched=True, returncode=0)
+            answer = ResourceAdmittedToolRunner._observe_resource_admission(
+                replace(answer, resource_observation=telemetry), request, False, 100.0,
+            )
             change("compiler")
             state["returned"] = True
             return answer

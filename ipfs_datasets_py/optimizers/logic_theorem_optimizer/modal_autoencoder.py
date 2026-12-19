@@ -5898,6 +5898,8 @@ class AdaptiveModalAutoencoder:
         *,
         learning_rate: float,
     ) -> tuple[bool, int]:
+        if not target_labels:
+            return False, 0
         contexts = self.state.proof_auxiliary_head_logits.setdefault(head, {})
         vocabulary = {label for logits in contexts.values() for label in logits}
         targets: List[str] = []
@@ -30152,11 +30154,13 @@ def _proof_auxiliary_targets(record: Any) -> Dict[str, tuple[str, ...]]:
         )
     ) or ("none",)
     if bool(getattr(kernel, "verified", False)):
-        reconstruction = "success"
+        reconstruction = ("success",)
     elif bool(getattr(kernel, "attempted", False)):
-        reconstruction = "failure"
+        # The historical receipt can conflate a rejected term and an
+        # interrupted check. Other evidence cannot resolve that ambiguity.
+        reconstruction = ()
     else:
-        reconstruction = "not_attempted"
+        reconstruction = ("not_attempted",)
 
     contract_labels: tuple[str, ...]
     if contract is None:
@@ -30182,7 +30186,7 @@ def _proof_auxiliary_targets(record: Any) -> Dict[str, tuple[str, ...]]:
         "premise_family": premise_labels,
         "proof_route_availability": route_labels,
         "trusted_outcome": (_proof_auxiliary_label(trusted_outcome),),
-        "reconstruction_success": (reconstruction,),
+        "reconstruction_success": reconstruction,
         "minimal_failing_contract": contract_labels,
     }
 
@@ -30219,6 +30223,7 @@ def _validated_proof_feedback_records(
 ) -> tuple[List[Any], Dict[str, int]]:
     from ipfs_datasets_py.logic.integration.reasoning.legal_ir_proof_feedback import (
         LegalIRProofFeedbackRecord,
+        ProofFeedbackLabel,
         ProofFeedbackPartition,
     )
 
@@ -30246,7 +30251,8 @@ def _validated_proof_feedback_records(
         except (AttributeError, KeyError, TypeError, ValueError):
             counters["skipped_invalid_count"] += 1
             continue
-        if not record.eligible_for_training:
+        if (not record.eligible_for_training
+                or record.training_label is ProofFeedbackLabel.RECONSTRUCTION_FAILURE):
             counters["skipped_untrusted_count"] += 1
             continue
         if require_train_partition and record.partition != ProofFeedbackPartition.TRAIN:
@@ -30309,6 +30315,8 @@ def _proof_auxiliary_metrics(
         targets = _proof_auxiliary_targets(record)
         family_heads = observations.setdefault(family, {})
         for head, target_labels in targets.items():
+            if not target_labels:
+                continue
             probabilities = _proof_head_probabilities(
                 autoencoder,
                 head,

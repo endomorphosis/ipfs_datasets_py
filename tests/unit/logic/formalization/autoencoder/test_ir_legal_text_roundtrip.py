@@ -523,6 +523,138 @@ def test_relational_score_separates_typed_structure_normalized_prose_and_origina
     assert result["training_mask"] == result["evaluation_gold_mask"] == 0
 
 
+def _alpha_relational_reference(*, predicate="Serve"):
+    from ipfs_datasets_py.logic.syntax_core.ast import TypedExpression
+
+    reference, roles = _relational_score_reference()
+    wire = reference.to_dict()
+    del wire["content_digest"]
+    names = {"officer": "Private_Source_Wording_Canary", "person": "named_addressee"}
+
+    def replace_names(node):
+        if node["kind"] == "variable":
+            node["symbol"] = names[node["symbol"]]
+        elif node["kind"] == "predicate":
+            node["symbol"] = predicate
+        for binder in node["binders"]:
+            binder["name"] = names[binder["name"]]
+        for child in node["arguments"]:
+            replace_names(child)
+        if "extension" in node:
+            for child in node["extension"]["children"]:
+                replace_names(child)
+
+    replace_names(wire["root"])
+    wire["signature"]["symbols"][0]["name"] = predicate
+    roles[0]["symbol"] = predicate
+    return TypedExpression.from_dict(wire), roles
+
+
+def test_alpha_relational_score_withholds_bound_spellings_and_preserves_old_metrics():
+    from ipfs_datasets_py.logic.autoformal.legal_relational_reconstruction_v1 import (
+        prepare_relational_prose_reconstruction_v1,
+    )
+    from ipfs_datasets_py.logic.legal_ir.extended_decompiler import (
+        ALPHA_RELATIONAL_PROSE_PROFILE, decompile_relational,
+    )
+    from ipfs_datasets_py.logic.syntax_core.algebra import alpha_equivalent
+
+    ordinary, roles = _relational_score_reference()
+    marked, marked_roles = _alpha_relational_reference()
+    assert alpha_equivalent(ordinary.root, marked.root)
+    legacy = decompile_relational(marked, argument_roles=marked_roles, profile=RELATIONAL_PROSE_PROFILE)
+    assert legacy.count("Private_Source_Wording_Canary") == 2
+    expected = _RELATIONAL_SCORE_TEXT.replace("officer", "bound_1").replace("person", "bound_2")
+    assert decompile_relational(ordinary, argument_roles=roles, profile=ALPHA_RELATIONAL_PROSE_PROFILE) == expected
+    assert decompile_relational(marked, argument_roles=marked_roles, profile=ALPHA_RELATIONAL_PROSE_PROFILE) == expected
+
+    cycle = prepare_relational_prose_reconstruction_v1(
+        marked, argument_roles=marked_roles, profile=ALPHA_RELATIONAL_PROSE_PROFILE)
+    assert cycle["normalized_prose"] == expected
+    assert cycle["measurements"]["canonical_prose_fixed_point"] is True
+    assert cycle["measurements"]["alpha_typed_structure_equal"] is True
+    assert cycle["measurements"]["typed_structure_equal"] is False
+    assert cycle["reconstructed_argument_roles"] == roles
+    assert not any(cycle["authority"].values())
+
+    report = scorer.score_relational_legal_text_roundtrip(
+        marked, expected, reference_argument_roles=marked_roles, profile=ALPHA_RELATIONAL_PROSE_PROFILE,
+        original_text=legacy)
+    measurements = report["measurements"]
+    assert report["normalized_reference_prose"] == report["normalized_candidate_prose"] == expected
+    assert report["binder_spelling_policy"] == "deterministic_names_for_bound_variables"
+    assert measurements["complete_alpha_typed_structure_exact"] is measurements["canonical_prose_exact"] is True
+    assert measurements["complete_typed_structure_exact"] is measurements["exact_typed_expression_equal"] is False
+    assert measurements["original_utf8_exact"] is measurements["semantic_equivalence_verified"] is False
+    legacy_report = scorer.score_relational_legal_text_roundtrip(
+        marked, legacy, reference_argument_roles=marked_roles, profile=RELATIONAL_PROSE_PROFILE)
+    assert "complete_alpha_typed_structure_exact" not in legacy_report["measurements"]
+    assert "binder_spelling_policy" not in legacy_report
+    assert legacy_report["measurements"]["complete_typed_structure_exact"] is True
+
+
+def test_alpha_relational_score_keeps_exact_unprojected_inputs_pinned():
+    from ipfs_datasets_py.logic.legal_ir.extended_decompiler import (
+        ALPHA_RELATIONAL_PROSE_PROFILE, decompile_relational,
+    )
+
+    ordinary, roles = _relational_score_reference()
+    marked, marked_roles = _alpha_relational_reference()
+    text = decompile_relational(ordinary, argument_roles=roles, profile=ALPHA_RELATIONAL_PROSE_PROFILE)
+    result = scorer.score_relational_legal_text_roundtrip(
+        ordinary, text, reference_argument_roles=roles, profile=ALPHA_RELATIONAL_PROSE_PROFILE)
+    with pytest.raises(scorer.LegalTextRoundTripError, match="independent roundtrip input commitment differs"):
+        scorer.score_relational_legal_text_roundtrip(marked, text,
+            reference_argument_roles=marked_roles, profile=ALPHA_RELATIONAL_PROSE_PROFILE,
+            expected_input_sha256=result["input_commitments"]["input_sha256"])
+
+
+@pytest.mark.parametrize(("change", "supported"), [
+    ("quantifier", True),
+    ("bound-use", True),
+    ("role", True),
+    ("free-name", False),
+    ("noncanonical-spelling", False),
+])
+def test_alpha_relational_score_preserves_scope_and_refuses_noncanonical_names(change, supported):
+    from ipfs_datasets_py.logic.legal_ir.extended_decompiler import (
+        ALPHA_RELATIONAL_PROSE_PROFILE, decompile_relational,
+    )
+
+    reference, roles = _relational_score_reference()
+    text = decompile_relational(reference, argument_roles=roles, profile=ALPHA_RELATIONAL_PROSE_PROFILE)
+    mutations = {
+        "quantifier": text.replace("for every bound_1 of type Object,", "there exists bound_1 of type Object such that"),
+        "bound-use": text.replace("addressee: bound_2 of type", "addressee: bound_1 of type"),
+        "role": text.replace("addressee", "witness"),
+        "free-name": text.replace("addressee: bound_2 of type", "addressee: unbound of type"),
+        "noncanonical-spelling": text.replace("bound_2", "Hidden_Source_Marker"),
+    }
+    report = scorer.score_relational_legal_text_roundtrip(
+        reference, mutations[change], reference_argument_roles=roles, profile=ALPHA_RELATIONAL_PROSE_PROFILE)
+    assert report["input_count"] == 1 and report["supported_count"] == int(supported)
+    assert report["abstention_count"] == int(not supported)
+    assert report["measurements"]["complete_alpha_typed_structure_exact"] is False
+    assert report["measurements"]["canonical_prose_exact"] is False
+
+
+def test_alpha_relational_codec_skips_meaningful_predicate_name_collisions():
+    from ipfs_datasets_py.logic.legal_ir.extended_compiler import compile_relational
+    from ipfs_datasets_py.logic.legal_ir.extended_decompiler import (
+        ALPHA_RELATIONAL_PROSE_PROFILE, decompile_relational,
+    )
+    from ipfs_datasets_py.logic.syntax_core.algebra import alpha_equivalent
+
+    reference, roles = _alpha_relational_reference(predicate="bound_1")
+    text = decompile_relational(reference, argument_roles=roles, profile=ALPHA_RELATIONAL_PROSE_PROFILE)
+    assert "Predicate bound_1:" in text
+    assert "for every bound_2 " in text and "there exists bound_3 " in text
+    assert "bound_1 holds for server: bound_2 of type Object; addressee: bound_3" in text
+    inverse, inverse_roles = compile_relational(text, profile=ALPHA_RELATIONAL_PROSE_PROFILE)
+    assert alpha_equivalent(reference.root, inverse.root)
+    assert inverse_roles == roles
+
+
 def test_relational_score_original_byte_measurement_is_optional_and_same_row_joint():
     without_source = _score_relational(_RELATIONAL_SCORE_TEXT)
     assert without_source["measurements"]["original_utf8_exact"] is None

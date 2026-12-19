@@ -937,6 +937,55 @@ def test_clear_preserves_replacement_flight(cache_type, producer_fails, monkeypa
     assert store.stats()["writes"] == 1
 
 
+@pytest.mark.parametrize(
+    ("status", "ceiling", "age"),
+    [
+        (ResultStatus.PROVED, EvidenceAuthority.INDEPENDENTLY_CHECKABLE, 3.0),
+        (ResultStatus.UNKNOWN, EvidenceAuthority.NONE, 2.0),
+    ],
+)
+@pytest.mark.parametrize("retain_current", [False, True], ids=["empty", "replacement"])
+def test_memory_store_refuses_expired_write(status, ceiling, age, retain_current) -> None:
+    store = DuckDBProofStore(positive_ttl_seconds=2.0, negative_ttl_seconds=1.0)
+    key = _unified_key()
+    now = 100.0
+    current = store.put_result(key, _theorem(), now=now) if retain_current else None
+    stale = UnifiedProofEntry.from_typed_result(
+        key, _theorem(status=status, translation_ceiling=ceiling), created_at=now - age,
+    )
+
+    response = store.put(stale, now=now)
+
+    assert response.reason is CacheLookupReason.EXPIRED
+    assert not response.usable and not response.hit and response.entry is None
+    assert response.age_seconds == age and response.key_digest == key.digest
+    assert store.stats()["writes"] == store.stats()["size"] == int(retain_current)
+    assert store.access_statistics_for(key).writes == int(retain_current)
+    selection = store.lookup(key, now=now)
+    if current is None:
+        assert selection.reason is CacheLookupReason.MISS
+    else:
+        assert selection.usable and selection.entry == current.entry
+
+
+def test_memory_store_does_not_publish_expired_flight() -> None:
+    store = DuckDBProofStore(positive_ttl_seconds=2.0, negative_ttl_seconds=1.0)
+    key = _unified_key()
+    stale = UnifiedProofEntry.from_typed_result(key, _theorem(), created_at=100.0)
+
+    response = store.get_or_compute(key, lambda: stale, now=103.0)
+
+    assert response.reason is CacheLookupReason.EXPIRED
+    assert not response.usable and response.entry is None and response.age_seconds == 3.0
+    assert store.stats()["writes"] == store.stats()["in_flight"] == 0
+    assert store.get_or_compute(key, _theorem, now=103.0).usable
+
+
+def test_store_refuses_capacity_that_rounds_to_zero() -> None:
+    with pytest.raises(DuckDBProofStoreError, match="max_entries"):
+        DuckDBProofStore(max_entries=0.5)
+
+
 def test_negative_ttl_expires_unknown_faster_than_proof() -> None:
     store = DuckDBProofStore(
         positive_ttl_seconds=1000,

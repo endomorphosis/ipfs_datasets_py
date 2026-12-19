@@ -550,13 +550,15 @@ __all__ = ["RelationalReconstructionError", "prepare_relational_reconstruction_c
 PROSE_RECONSTRUCTION_SCHEMA = "legal-relational-prose-reconstruction/v1"
 
 
-def _prose_typed_projection(expression, *, capacity_profile=None):
+def _prose_typed_projection(expression, *, capacity_profile=None, alpha_binders=False):
     """All typed content except transport IDs and declaration-set ordering.
 
     Binder names, binder nesting, child order, sorted domains, extension payloads
     and schema/namespace versions remain exact. Arbitrary node/expression and
     signature IDs are deliberately not smuggled through human-readable prose.
-    Exact full serialized equality is reported separately from this projection.
+    The opt-in alpha projection indexes bound declarations and uses by their
+    lexical positions while retaining every other typed field. Exact full
+    serialized equality is reported separately from either projection.
     """
     options = {} if capacity_profile is None else {"capacity_profile": capacity_profile}
     result = _copy(expression.to_dict(), MAX_REQUEST_BYTES, **options)
@@ -564,17 +566,25 @@ def _prose_typed_projection(expression, *, capacity_profile=None):
     del result["content_digest"]
     result["signature"] = _signature(expression, **options)
 
-    def visit(node):
+    def visit(node, bound):
         del node["node_id"]
+        if alpha_binders and node["binders"]:
+            bound = dict(bound)
+            for binder in node["binders"]:
+                index = len(bound)
+                bound[binder["name"]] = index
+                binder["name"] = index
+        if alpha_binders and node["kind"] == "variable":
+            node["symbol"] = bound[node["symbol"]]
         for child in node["arguments"]:
-            visit(child)
+            visit(child, bound)
         if "extension" in node:
             extension = node["extension"]
             del extension["node_id"]
             for child in extension["children"]:
-                visit(child)
+                visit(child, bound)
 
-    visit(result["root"])
+    visit(result["root"], {})
     return result
 
 
@@ -586,7 +596,9 @@ def compare_relational_prose_structure_v1(reference, candidate, *,
     typed syntax comparison, not an independent interpretation/denotation proof.
     Declaration order is canonicalized; ordered argument roles are never sorted.
     """
-    from ..legal_ir.extended_decompiler import decompile_relational, _prose_capacity_options
+    from ..legal_ir.extended_decompiler import (
+        ALPHA_RELATIONAL_PROSE_PROFILE, decompile_relational, _prose_capacity_options,
+    )
 
     capacity_options = _prose_capacity_options(profile, capacity_profile)
 
@@ -596,13 +608,20 @@ def compare_relational_prose_structure_v1(reference, candidate, *,
         argument_roles=candidate_argument_roles, profile=profile, **capacity_options)
     reference_roles = _roles({"argument_roles": reference_argument_roles}, **capacity_options)
     candidate_roles = _roles({"argument_roles": candidate_argument_roles}, **capacity_options)
-    return {
+    result = {
         "exact_typed_expression_equal": reference.to_dict() == candidate.to_dict(),
         "typed_structure_equal": (_prose_typed_projection(reference, **capacity_options) == _prose_typed_projection(candidate, **capacity_options)
                                  and reference_roles == candidate_roles),
         "canonical_prose_equal": reference_prose == candidate_prose,
         "argument_roles_equal": reference_roles == candidate_roles,
     }
+    if profile == ALPHA_RELATIONAL_PROSE_PROFILE:
+        result["alpha_typed_structure_equal"] = (
+            reference_roles == candidate_roles
+            and _prose_typed_projection(reference, alpha_binders=True) ==
+                _prose_typed_projection(candidate, alpha_binders=True)
+        )
+    return result
 
 
 def prepare_relational_prose_reconstruction_v1(expression, *, argument_roles, profile, capacity_profile=None):
@@ -614,7 +633,7 @@ def prepare_relational_prose_reconstruction_v1(expression, *, argument_roles, pr
     equivalence, proof validity, or performance on an evaluated population.
     """
     from ..legal_ir.extended_decompiler import (
-        PARAMETRIC_COUNTED_PROSE_PROFILE, POSITIVE_QUANTITY_PROSE_PROFILE,
+        ALPHA_RELATIONAL_PROSE_PROFILE, PARAMETRIC_COUNTED_PROSE_PROFILE, POSITIVE_QUANTITY_PROSE_PROFILE,
         _prose_capacity_options, decompile_relational,
     )
     from ..legal_ir.extended_compiler import compile_relational
@@ -626,8 +645,12 @@ def prepare_relational_prose_reconstruction_v1(expression, *, argument_roles, pr
     candidate, candidate_roles = reconstructed
     comparison = compare_relational_prose_structure_v1(expression, candidate,
         reference_argument_roles=argument_roles, candidate_argument_roles=candidate_roles, profile=profile, **capacity_options)
-    _need(comparison["typed_structure_equal"], "complete emitted typed structure differs")
-    count_limitations = {
+    structure_key = ("alpha_typed_structure_equal" if profile == ALPHA_RELATIONAL_PROSE_PROFILE
+                     else "typed_structure_equal")
+    _need(comparison[structure_key], "complete emitted typed structure differs")
+    profile_limitations = {
+        ALPHA_RELATIONAL_PROSE_PROFILE:
+            "Binder spelling is replaced. Declared predicates, types and argument roles remain visible.",
         PARAMETRIC_COUNTED_PROSE_PROFILE:
             "The parametric count macro recognizes only the complete authored at-most expansion within its existing producer capacities; other counting semantics are not inferred.",
         POSITIVE_QUANTITY_PROSE_PROFILE:
@@ -654,13 +677,16 @@ def prepare_relational_prose_reconstruction_v1(expression, *, argument_roles, pr
         "limitations": [
             "Canonical prose is controlled authored language, not arbitrary statutory prose.",
             "Exact typed serialization, normalized typed structure and original source bytes are separate measurements.",
-            count_limitations.get(profile,
+            profile_limitations.get(profile,
                 "The fixed-three count macro reuses its existing exact canonical expansion; other counting semantics are not inferred."),
             "Unknown extensions, metadata, ranges, unused predicates and unsupported binder forms refuse the whole input.",
         ],
     }
     if capacity_options:
         result["capacity_profile"] = capacity_profile
+    if profile == ALPHA_RELATIONAL_PROSE_PROFILE:
+        result["measurements"]["alpha_typed_structure_equal"] = comparison["alpha_typed_structure_equal"]
+        result["binder_spelling_policy"] = "deterministic_names_for_bound_variables"
     return result
 
 

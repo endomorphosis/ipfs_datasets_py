@@ -1622,8 +1622,7 @@ def _lean_resource_completion_matches(process: ToolRunResult, limits: ToolRunLim
     """Reconcile live observations before caching a version or accepting a proof."""
     observed = process.resource_observation
     if observed is None:
-        # Legacy and injected executors can return no telemetry.
-        return True
+        return not require_admission
     if (type(observed) is not ToolResourceObservation or observed.dispatched is not True
             or observed.cause_known is not True or observed.observed_trigger != "completed"
             or observed.trigger_stage != "process_exit" or observed.signal_number is not None):

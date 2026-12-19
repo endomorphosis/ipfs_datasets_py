@@ -1737,8 +1737,8 @@ class DuckDBProofStore:
         negative_ttl_seconds: float = DEFAULT_NEGATIVE_TTL_SECONDS,
         connection: Any | None = None,
     ) -> None:
-        if max_entries <= 0:
-            raise DuckDBProofStoreError("max_entries must be positive")
+        if max_entries < 1:
+            raise DuckDBProofStoreError("max_entries must be at least one")
         if positive_ttl_seconds < 0 or negative_ttl_seconds < 0:
             raise DuckDBProofStoreError("TTL values must be non-negative")
         if negative_ttl_seconds > positive_ttl_seconds and positive_ttl_seconds > 0:
@@ -2607,6 +2607,21 @@ class DuckDBProofStore:
                 self._sql_put(unified_entry, now=current)
                 self._entries.clear()
                 self._verification_index.clear()
+            elif unified_entry.is_expired(
+                positive_ttl_seconds=self.positive_ttl_seconds,
+                negative_ttl_seconds=self.negative_ttl_seconds,
+                now=current,
+            ):
+                self._trim_locked(now=current)
+                self._stats["expirations"] += 1
+                return VerificationCacheLookup(
+                    entry=None,
+                    hit=False,
+                    usable=False,
+                    reason=CacheLookupReason.EXPIRED,
+                    key_digest=unified_entry.key.digest,
+                    age_seconds=unified_entry.age_seconds(now=current),
+                )
             self._entries[unified_entry.key.digest] = unified_entry
             self._entries.move_to_end(unified_entry.key.digest)
             vdigest = unified_entry.key.to_verification_cache_key().digest
@@ -2775,6 +2790,8 @@ class DuckDBProofStore:
                         key_digest=unified.digest,
                     )
                 stored = self.put(entry, now=now)
+                if stored.entry is None:
+                    return stored
                 flight.entry = entry
             evaluated = self._evaluate_entry(
                 entry, unified, max_trust_level=ceiling,

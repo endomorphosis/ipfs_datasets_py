@@ -1,5 +1,7 @@
 # Legal autoformalization
 
+[Review a second “may” inside a copied phrase](docs/guides/uscode_source_coordinates.md#reviewing-an-embedded-may) with the existing decoder, compare the proposed readings in Lean and look up the original span in `ipfs_uscode`. In a local test, 102 incorrect readings copied the text exactly. Check the field boundaries and the proposed modality before crediting a reconstruction.
+
 [Retry a missing printed word boundary](docs/guides/uscode_source_coordinates.md#recovering-printed-word-boundaries) using a frozen local decoder. The guide links the model, the compiled Lean evidence and the limits of the source comparison.
 
 [Retry a refused passage that contains digits](docs/guides/uscode_source_coordinates.md#retrying-a-digit-refusal) with a frozen, reversible change to ten byte embeddings. The optional second pass recovered 153 single-cue readings and one pair of printed subjects on the U.S. Code training split. Each accepted first pass stays unchanged.

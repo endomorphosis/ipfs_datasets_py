@@ -844,9 +844,11 @@ def score_relational_legal_text_roundtrip(reference_expression, candidate_text, 
     during scoring refuse the report rather than mix observation epochs.
     An independently retained expected_input_sha256 pins this exact scoring
     observation before either direction runs.
+    The alpha profile reports binder-invariant typed equality in addition to the
+    existing spelling-sensitive typed and serialized equality measurements.
     """
     from ipfs_datasets_py.logic.legal_ir.extended_decompiler import (
-        decompile_relational, _prose_capacity_options, _prose_capacity_json)
+        ALPHA_RELATIONAL_PROSE_PROFILE, decompile_relational, _prose_capacity_options, _prose_capacity_json)
     from ipfs_datasets_py.logic.legal_ir.extended_compiler import compile_relational
     from ipfs_datasets_py.logic.autoformal.legal_relational_reconstruction_v1 import (
         compare_relational_governing_fields_v1,
@@ -951,6 +953,10 @@ def score_relational_legal_text_roundtrip(reference_expression, candidate_text, 
         result["governing_fields_comparison"] = governing_comparison
     if capacity_options:
         result["capacity_profile"] = capacity_profile
+    if profile == ALPHA_RELATIONAL_PROSE_PROFILE:
+        result["measurements"]["complete_alpha_typed_structure_exact"] = comparison.get(
+            "alpha_typed_structure_equal", False)
+        result["binder_spelling_policy"] = "deterministic_names_for_bound_variables"
     input_fence()
     return result
 

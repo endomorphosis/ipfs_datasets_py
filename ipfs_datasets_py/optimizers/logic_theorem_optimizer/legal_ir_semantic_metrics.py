@@ -3372,13 +3372,110 @@ def evaluate_reviewed_checkpoint_separation(training_report, checkpoint, *,
 __all__ += ["evaluate_reviewed_training_separation", "evaluate_reviewed_checkpoint_separation"]
 
 
+_RETRIEVAL_JUDGMENT_SCHEMA = "complete-norm-retrieval-judgments/v1"
+_SEMANTIC_JUDGMENT_LANES = {
+    "corresponding": "compatible", "equivalent": "compatible",
+    "incompatible": "incompatible", "unknown": "unknown", "analogy": "analogy",
+}
+_APPLICABILITY_JUDGMENT_LANES = {label: label for label in ("applicable", "inapplicable", "unknown")}
+
+
+def _reviewed_retrieval_judgment_population(
+        ledger, commitments, query_bindings, eligible_by_query, formal_hashes, indexed_endpoints):
+    """Join each declared evaluation judgment to its eligible, frozen endpoint."""
+    if (set(ledger) != {"schema", "purpose", "input_commitments", "queries"}
+            or ledger["schema"] != _RETRIEVAL_JUDGMENT_SCHEMA or ledger["purpose"] != "evaluation"
+            or ledger["input_commitments"] != commitments or type(ledger["queries"]) is not list
+            or len(ledger["queries"]) != len(query_bindings)):
+        raise ValueError("closed evaluation-only judgment ledger must bind the comparison inputs")
+
+    role = {
+        cid: _complete_norm_payload_wire({key: value for key, value in endpoint.items() if key != "id"})
+        for cid, endpoint in indexed_endpoints.items()
+    }
+    populations = {}
+    evidence_pin = re.compile(r"[0-9a-f]{64}").fullmatch
+    for (qid, binding), query in zip(query_bindings.items(), ledger["queries"], strict=True):
+        if (type(query) is not dict or set(query) != {"id", "query_binding", "candidates"}
+                or query["id"] != qid or query["query_binding"] != binding
+                or type(query["candidates"]) is not list):
+            raise ValueError("judgment query differs from its frozen protected source role")
+
+        # Collapse exact complete payloads only within identical frozen TRAIN
+        # roles, when an independently pinned index supplies those roles.
+        representatives = {}
+        view_to_representative = {
+            cid: representatives.setdefault((formal_hashes[cid], role.get(cid)), cid)
+            for cid in sorted(eligible_by_query[qid])
+        }
+        expected = set(representatives.values())
+        judgments = {}
+        if len(query["candidates"]) != len(expected):
+            raise ValueError("each eligible distinct candidate requires an explicit judgment")
+        for row in query["candidates"]:
+            if (type(row) is not dict
+                    or set(row) != {"id", "formal_view_sha256", "semantic_relation", "semantic_evidence_sha256",
+                                    "legal_applicability", "applicability_evidence_sha256"}
+                    or type(row["id"]) is not str or row["id"] not in expected or row["id"] in judgments
+                    or row["formal_view_sha256"] != formal_hashes[row["id"]]
+                    or type(row["semantic_relation"]) is not str
+                    or row["semantic_relation"] not in _SEMANTIC_JUDGMENT_LANES
+                    or type(row["legal_applicability"]) is not str
+                    or row["legal_applicability"] not in _APPLICABILITY_JUDGMENT_LANES
+                    or not all(type(row[key]) is str and evidence_pin(row[key])
+                               for key in ("semantic_evidence_sha256", "applicability_evidence_sha256"))):
+                raise ValueError("closed unique candidate judgment and evidence pins required")
+            judgments[row["id"]] = row
+        populations[qid] = (view_to_representative, judgments)
+    return populations
+
+
+def _reviewed_retrieval_cutoffs(populations, methods, cutoffs, field, lanes, positive):
+    eligible_counts = dict.fromkeys(lanes.values(), 0)
+    for _, judgments in populations.values():
+        for row in judgments.values():
+            eligible_counts[lanes[row[field]]] += 1
+    uncertainty = set(lanes.values()) - {positive, "incompatible", "inapplicable"}
+    by_method = {}
+    for name, method in methods.items():
+        by_cutoff = {}
+        for k in cutoffs:
+            counts = dict.fromkeys(eligible_counts, 0)
+            confirmed_hits = indeterminate = 0
+            for case in method["cases"]:
+                aliases, judgments = populations[case["id"]]
+                # Honor the producer's original top-k budget. A duplicate
+                # inside that prefix does not pull in an additional candidate.
+                chosen = {aliases[cid] for cid in case["ranked_candidate_ids"][:k]}
+                observed = [lanes[judgments[cid][field]] for cid in chosen]
+                for label in observed:
+                    counts[label] += 1
+                if positive in observed:
+                    confirmed_hits += 1
+                elif uncertainty.intersection(observed):
+                    indeterminate += 1
+            total = len(populations)
+            by_cutoff[str(k)] = {
+                "query_count": total,
+                "distinct_ranked_label_counts": counts,
+                "confirmed_hit_queries": confirmed_hits,
+                "confirmed_no_hit_queries": total - confirmed_hits - indeterminate,
+                "indeterminate_hit_queries": indeterminate,
+                "hit_rate": confirmed_hits / total if indeterminate == 0 else None,
+                "hit_rate_bounds": [confirmed_hits / total, (confirmed_hits + indeterminate) / total],
+            }
+        by_method[name] = by_cutoff
+    return {"eligible_distinct_label_counts": eligible_counts, "methods": by_method}
+
+
 def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidate_rows, *,
         expected_rankings_sha256, expected_reference_rows_sha256, expected_candidate_rows_sha256,
         ranking_depth, cutoffs=(1, 3), current_index_handoff=None,
         expected_current_index_handoff_sha256=None, eligibility_evidence=None,
         expected_eligibility_evidence_sha256=None,
         random_order_checkpoint=None, expected_random_order_checkpoint_sha256=None,
-        replay_raw_cosine=False, joint_checkpoint=None, expected_joint_checkpoint_sha256=None):
+        replay_raw_cosine=False, joint_checkpoint=None, expected_joint_checkpoint_sha256=None,
+        judgment_ledger=None, expected_judgment_ledger_sha256=None):
     """Posthoc exact payload diagnostics over frozen reviewed-retriever DATA.
 
     Input commitments use this owner's existing complete-payload JSON wire.
@@ -3416,6 +3513,18 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
     abstention needs no vector or split fields.
     Absent exact counterparts have no conditional-match denominator. Unknown
     semantic relevance remains unscored, even when payload fields match.
+
+    The optional independently pinned complete-norm-retrieval-judgments/v1
+    ledger adds evaluation-only rank outcomes. Its input_commitments are the
+    ranking, reference, candidate and supplied index/eligibility digests.
+    Each ordered query binds its source digest, protected split, sample ID,
+    and source exposure group. Each eligible distinct candidate has an
+    explicit semantic relation and separate applicability label with their
+    respective evidence digests. The lexicographically first eligible ID
+    represents byte-equivalent full payloads with the same indexed role.
+    The caller selects and authenticates the review evidence. This API checks
+    its ledger binding and does not authenticate signatures, make legal
+    judgments, or turn the labels into training masks.
     """
     def need(condition, message):
         if not condition: raise ValueError(message)
@@ -3459,7 +3568,14 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
          "joint replay requires the selected checkpoint, independent digest, joint results and eligibility evidence")
     if replay_joint and joint_checkpoint is not random_order_checkpoint:
         original.append(joint_checkpoint)
+    has_judgments = judgment_ledger is not None
+    need(has_judgments == (expected_judgment_ledger_sha256 is not None)
+         and (not has_judgments or (type(judgment_ledger) is dict and pin(expected_judgment_ledger_sha256))),
+         "evaluation judgment ledger and independent digest must be supplied together")
     frozen = _complete_norm_payload_copy(original)
+    judgments = _complete_norm_payload_copy(judgment_ledger) if has_judgments else None
+    if has_judgments:
+        need(sha(judgments) == expected_judgment_ledger_sha256, "independent evaluation judgment ledger digest differs")
     ranked, references, candidates, cutoffs, index, evidence = frozen[:6]
     need(all(type(k) is int and 1<=k<=ranking_depth for k in cutoffs)
          and cutoffs==sorted(set(cutoffs)), 'explicit increasing integer cutoffs required')
@@ -3729,14 +3845,35 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
              "random ranking implementation changed during replay")
     if replay_joint:
         retriever._integrity()
-    need(_complete_norm_payload_wire(_complete_norm_payload_copy(original))==_complete_norm_payload_wire(frozen),
-         'retrieval comparison input changed during scoring')
     commitments = dict(rankings=expected_rankings_sha256, references=expected_reference_rows_sha256,
                        candidates=expected_candidate_rows_sha256)
     if has_index:
         commitments['current_index_handoff'] = expected_current_index_handoff_sha256
     if replay:
         commitments["eligibility_evidence"] = expected_eligibility_evidence_sha256
+    reviewed_metrics = None
+    if has_judgments:
+        query_bindings = {}
+        for qid in order:
+            source, inputs = expected_rows[qid][:2] if replay else (query_sources[qid], query_inputs.get(qid, {}))
+            need(source is not None and all(key in inputs for key in input_split_fields),
+                 "evaluation judgment requires a frozen protected source role for every query")
+            query_bindings[qid] = {"source_sha256": source, **{key: inputs[key] for key in input_split_fields}}
+        need(all(_complete_norm_payload_shape(value) for value in bank.values()),
+             "evaluation judgments require complete candidate payloads including their source and scope")
+        population = _reviewed_retrieval_judgment_population(
+            judgments, commitments, query_bindings, eligible_by_query, formal_hashes, indexed_endpoints)
+        reviewed_metrics = dict(
+            semantic_relevance_metrics=_reviewed_retrieval_cutoffs(
+                population, methods, cutoffs, "semantic_relation", _SEMANTIC_JUDGMENT_LANES, "compatible"),
+            legal_applicability_metrics=_reviewed_retrieval_cutoffs(
+                population, methods, cutoffs, "legal_applicability", _APPLICABILITY_JUDGMENT_LANES, "applicable"),
+        )
+        need(sha(_complete_norm_payload_copy(judgment_ledger)) == expected_judgment_ledger_sha256,
+             "evaluation judgment ledger changed during scoring")
+        commitments["evaluation_judgments"] = expected_judgment_ledger_sha256
+    need(_complete_norm_payload_wire(_complete_norm_payload_copy(original))==_complete_norm_payload_wire(frozen),
+         'retrieval comparison input changed during scoring')
     if replay_random:
         commitments["random_order_checkpoint"] = expected_random_order_checkpoint_sha256
     result = dict(schema='complete-norm-retrieved-example-payload-diagnostics/v1',
@@ -3754,6 +3891,12 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
         syntax_or_logic_family_validity_verified=False,semantic_equivalence_proved=False,
         governing_definition_meaning_verified=False,source_fidelity_proved=False,structural_usefulness_proved=False,
         legal_admission_or_proof_authority=False,generator_invoked_by_scorer=False)
+    if reviewed_metrics is not None:
+        result.update(
+            reviewed_metrics, scope="posthoc_literal_payload_and_pinned_evaluation_judgment_comparison",
+            evaluation_judgment_schema=_RETRIEVAL_JUDGMENT_SCHEMA,
+            evaluation_review_authentication_verified=False,
+        )
     if replay_joint:
         commitments["joint_checkpoint"] = expected_joint_checkpoint_sha256
         result["joint_projection_replay"] = dict(
@@ -3846,6 +3989,158 @@ def evaluate_complete_norm_typed_structure(examples: Sequence[Mapping[str, Any]]
 
 __all__ += ["CANONICAL_TYPED_STRUCTURE_PROFILE", "COMPLETE_NORM_TYPED_STRUCTURE_METRICS_SCHEMA",
             "evaluate_complete_norm_typed_structure"]
+
+
+COMPLETE_NORM_SOURCE_CONTRAST_METRICS_SCHEMA = "complete-norm-source-contrast-metrics/v1"
+
+
+def score_complete_norm_source_contrasts(examples, pairs, *,
+                                         expected_examples_sha256, expected_pairs_sha256):
+    """Score paired typed responses to independently enrolled source changes.
+
+    Examples use the complete-norm case fields plus a source_sha256 fingerprint.
+    An ordered pair declares pair_id and left/right records, each containing
+    case_id and source_sha256. Every selected case must occur in exactly one
+    pair. The two expected hashes use the existing complete-norm JSON wire.
+    The caller supplies source fingerprints and pair membership independently
+    of the measured predictions.
+
+    A structural contrast requires different alpha-canonical formula roots or
+    argument roles under the same legal and expression profiles. Typed matches
+    also require the corresponding signature declarations. Full-nine literal
+    equality is reported separately. Incomplete and invalid outputs keep their
+    original pairs in the denominator. The scorer neither authenticates actual
+    source bytes or a producer nor establishes causal or legal fidelity.
+    """
+    if (type(examples) not in (list, tuple) or type(pairs) not in (list, tuple)
+            or not 1 <= len(pairs) <= 2048 or len(examples) != 2 * len(pairs)):
+        raise ValueError("bounded disjoint source contrast population required")
+
+    rows = _complete_norm_payload_copy(list(examples))
+    groups = _complete_norm_payload_copy(list(pairs))
+    rows_wire = _complete_norm_payload_wire(rows)
+    pairs_wire = _complete_norm_payload_wire(groups)
+    if (type(expected_examples_sha256) is not str or type(expected_pairs_sha256) is not str
+            or hashlib.sha256(rows_wire).hexdigest() != expected_examples_sha256
+            or hashlib.sha256(pairs_wire).hexdigest() != expected_pairs_sha256):
+        raise ValueError("independent source contrast input commitment differs")
+
+    def text(value):
+        return type(value) is str and 0 < len(value) <= 512
+
+    selected = {}
+    sources = set()
+    fields = {"case_id", "source_sha256", "reference", "candidate", "outcome"}
+    for row in rows:
+        if (type(row) is not dict or set(row) != fields or not text(row["case_id"])
+                or row["case_id"] in selected or type(row["source_sha256"]) is not str
+                or re.fullmatch(r"[0-9a-f]{64}", row["source_sha256"]) is None
+                or row["source_sha256"] in sources):
+            raise ValueError("unique enrolled case and source fingerprint required")
+        selected[row["case_id"]] = row
+        sources.add(row["source_sha256"])
+
+    covered, pair_ids = set(), set()
+    for group in groups:
+        if (type(group) is not dict or set(group) != {"pair_id", "left", "right"}
+                or not text(group["pair_id"]) or group["pair_id"] in pair_ids):
+            raise ValueError("unique ordered source contrast pair required")
+        pair_ids.add(group["pair_id"])
+        for member in (group["left"], group["right"]):
+            if (type(member) is not dict or set(member) != {"case_id", "source_sha256"}
+                    or not text(member["case_id"]) or member["case_id"] not in selected
+                    or member["case_id"] in covered
+                    or member["source_sha256"] != selected[member["case_id"]]["source_sha256"]):
+                raise ValueError("contrast pairs must bind distinct enrolled source identities")
+            covered.add(member["case_id"])
+
+    scorer_rows = [{key: row[key] for key in row if key != "source_sha256"} for row in rows]
+    full_nine = evaluate_complete_norm_payloads(scorer_rows)
+    typed_audit = evaluate_complete_norm_typed_structure(scorer_rows)
+    literal = {case["case_id"]: bool(case["scores"]["full_nine_payload_exact"])
+               for case in full_nine["cases"]}
+    canonical = {case["case_id"] for case in typed_audit["cases"]
+                 if case["status"] == "canonical_formula"}
+
+    from ...logic.syntax_core.algebra import AlgebraError, AlgebraLimits, LogicExpressionAlgebra
+    from ...logic.syntax_core.ast import TypedExpression
+
+    algebra = LogicExpressionAlgebra(limits=AlgebraLimits(max_nodes=4096, max_depth=96))
+
+    def projection(payload):
+        wire = payload["typed_expression"]
+        expression = TypedExpression.from_dict(wire)
+        try:
+            root = algebra.semantic_identity(expression.root)
+        except AlgebraError:
+            return None
+        roles = {row["symbol"]: row["roles"] for row in payload["argument_roles"]}
+        if len(roles) != len(payload["argument_roles"]):
+            return None
+        signature = expression.signature.to_dict()
+        del signature["signature_id"], signature["metadata"]
+        signature["sorts"].sort(key=_complete_norm_payload_wire)
+        for symbol in signature["symbols"]:
+            del symbol["metadata"]
+        signature["symbols"].sort(key=_complete_norm_payload_wire)
+        profiles = _complete_norm_payload_wire([payload["profile"], wire["family"], wire["profile"]])
+        structure = _complete_norm_payload_wire([root, roles])
+        return profiles, structure, _complete_norm_payload_wire(signature)
+
+    details = []
+    for group in groups:
+        left_id, right_id = group["left"]["case_id"], group["right"]["case_id"]
+        left, right = selected[left_id], selected[right_id]
+        reference_left = projection(left["reference"])
+        reference_right = projection(right["reference"])
+        if (reference_left is None or reference_right is None
+                or reference_left[0] != reference_right[0] or reference_left[1] == reference_right[1]):
+            raise ValueError("contrast references need a distinct canonical formula or ordered roles under the same profiles")
+
+        candidate_left = projection(left["candidate"]) if left_id in canonical else None
+        candidate_right = projection(right["candidate"]) if right_id in canonical else None
+        left_own = candidate_left == reference_left
+        right_own = candidate_right == reference_right
+        left_cross = candidate_left == reference_right
+        right_cross = candidate_right == reference_left
+        both = candidate_left is not None and candidate_right is not None
+        details.append({
+            "pair_id": group["pair_id"],
+            "left": {"case_id": left_id, "outcome": left["outcome"], "typed_own_match": left_own,
+                     "typed_cross_match": left_cross, "full_nine_payload_exact": literal[left_id]},
+            "right": {"case_id": right_id, "outcome": right["outcome"], "typed_own_match": right_own,
+                      "typed_cross_match": right_cross, "full_nine_payload_exact": literal[right_id]},
+            "both_typed_candidates_available": both,
+            "both_follow_typed_contrast": left_own and right_own,
+            "both_full_nine_payload_exact": literal[left_id] and literal[right_id],
+            "swapped_typed_targets": left_cross and right_cross,
+            "repeated_typed_output": both and candidate_left[:2] == candidate_right[:2],
+        })
+    if (_complete_norm_payload_wire(rows) != rows_wire
+            or _complete_norm_payload_wire(groups) != pairs_wire
+            or _complete_norm_payload_wire(_complete_norm_payload_copy(list(examples))) != rows_wire
+            or _complete_norm_payload_wire(_complete_norm_payload_copy(list(pairs))) != pairs_wire):
+        raise ValueError("source contrast inputs changed during scoring")
+
+    metrics = ("both_typed_candidates_available", "both_follow_typed_contrast",
+               "both_full_nine_payload_exact", "swapped_typed_targets", "repeated_typed_output")
+    counts = {name: sum(pair[name] for pair in details) for name in metrics}
+    return {
+        "schema": COMPLETE_NORM_SOURCE_CONTRAST_METRICS_SCHEMA,
+        "scope": "paired_canonical_typed_structure_and_separate_exact_payload_only",
+        "example_count": len(rows), "pair_denominator": len(groups), "counts": counts,
+        "rates": {name: count / len(groups) for name, count in counts.items()},
+        "input_commitments": {"examples_sha256": expected_examples_sha256, "pairs_sha256": expected_pairs_sha256},
+        "pairs": details,
+        "source_fingerprints_are_caller_declared": True,
+        "source_bytes_authenticated": False, "producer_authenticity_verified": False,
+        "reference_authenticity_verified": False, "causal_source_dependence_established": False,
+        "legal_admission_or_proof_authority": False, "semantic_equivalence_proved": False,
+        "source_fidelity_proved": False, "generator_invoked_by_scorer": False,
+    }
+
+
+__all__ += ["COMPLETE_NORM_SOURCE_CONTRAST_METRICS_SCHEMA", "score_complete_norm_source_contrasts"]
 
 
 def evaluate_complete_norm_candidate_syntax(examples: Sequence[Mapping[str, Any]], *,
