@@ -513,6 +513,216 @@ def test_store_lookup_exact_key_miss_on_dimension_change() -> None:
     assert miss.reason is CacheLookupReason.MISS
 
 
+def _projected_proof_pair():
+    """The portable entry and its full owner project to the same verification key."""
+    full = _unified_key()
+    projected = full.to_verification_cache_key()
+    portable = VerificationCacheEntry.from_typed_result(projected, _sat(), created_at=100.0)
+    lifted = UnifiedProofEntry.from_verification_cache_entry(portable).key
+    assert lifted != full and lifted.to_verification_cache_key() == projected
+    assert full.selected_premise_digests and not lifted.selected_premise_digests
+    direct = UnifiedProofEntry.from_typed_result(full, _theorem(), created_at=100.0)
+    return direct, portable, lifted
+
+
+@pytest.mark.parametrize("portable_first", [False, True])
+@pytest.mark.parametrize("operation", ["lookup", "get", "compute", "put_result", "invalidate", "statistics"])
+def test_ambiguous_verification_projection_never_selects_a_full_owner(portable_first, operation):
+    direct, portable, lifted = _projected_proof_pair()
+    store = DuckDBProofStore()
+    for row in ((portable, direct) if portable_first else (direct, portable)):
+        store.put(row, now=100.0)
+    before = store.stats().copy()
+    with pytest.raises(DuckDBProofStoreIntegrityError, match="verification key is ambiguous"):
+        if operation == "lookup":
+            store.lookup(portable.key, now=101.0)
+        elif operation == "get":
+            store.get(portable.key, now=101.0)
+        elif operation == "compute":
+            store.get_or_compute(portable.key, lambda: pytest.fail("unexpected production"), now=101.0)
+        elif operation == "put_result":
+            store.put_result(portable.key, _theorem(result_id="result:unselected"), now=101.0)
+        elif operation == "statistics":
+            store.access_statistics_for(portable.key)
+        else:
+            store.invalidate(portable.key)
+    assert store.stats() == before
+    assert store.get(direct.key, now=101.0).result_id == direct.result_id
+    assert store.get(lifted, now=101.0).result_id == portable.result_id
+
+
+@pytest.mark.parametrize("removal", ["invalidate", "evict", "expire", "clear"])
+def test_unique_verification_projection_recovers_after_losing_an_alias(removal):
+    direct, portable, lifted = _projected_proof_pair()
+    store = DuckDBProofStore(max_entries=2, positive_ttl_seconds=50.0, negative_ttl_seconds=10.0)
+    if removal == "evict":
+        store.put(portable, now=100.0)
+    store.put_result(direct.key, _theorem(), now=110.0)
+    if removal != "evict":
+        store.put(portable, now=110.0)
+    if removal == "invalidate":
+        assert store.invalidate(lifted)
+    elif removal == "evict":
+        store.put_result(_unified_key(selected_premises=("premise:other",)), _theorem(), now=120.0)
+    elif removal == "expire":
+        assert store.lookup(lifted, now=151.0).reason is CacheLookupReason.EXPIRED
+    else:
+        store.clear()
+        assert not store.lookup(portable.key, now=151.0).hit
+        store.put_result(direct.key, _theorem(), now=151.0)
+    hit = store.lookup(portable.key, now=152.0)
+    assert hit.usable and hit.key_digest == direct.key.digest
+    assert store.get(portable.key, now=152.0).result_id == direct.result_id
+    assert store.invalidate(portable.key) and store.stats()["size"] <= 1
+    assert not store.lookup(direct.key, now=152.0).hit
+
+
+def test_duplicate_writes_and_full_import_preserve_one_verification_projection():
+    direct, portable, _ = _projected_proof_pair()
+    store = DuckDBProofStore()
+    for time_ in (100.0, 101.0):
+        store.put(direct, now=time_)
+    assert store.lookup(portable.key, now=102.0).key_digest == direct.key.digest
+    store.put_result(portable.key, _theorem(result_id="result:replacement"), now=103.0)
+    assert store.get(direct.key, now=103.0).result_id == "result:replacement"
+    assert store.stats()["size"] == 1
+
+
+def test_verification_projection_refuses_a_new_owner_during_production():
+    direct, portable, lifted = _projected_proof_pair()
+    store = DuckDBProofStore()
+
+    def produce():
+        store.put(direct, now=100.0)
+        return portable
+
+    with pytest.raises(DuckDBProofStoreIntegrityError, match="verification key"):
+        store.get_or_compute(portable.key, produce, now=100.0)
+    assert store.stats()["in_flight"] == 0
+    assert store.get(portable.key, now=101.0).result_id == direct.result_id
+    assert store.get(lifted, now=101.0) is None
+
+
+def test_waiter_rechecks_the_requested_verification_projection(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    direct, portable, lifted = _projected_proof_pair()
+    store = DuckDBProofStore()
+    started, finish, waiting, resume = Event(), Event(), Event(), Event()
+
+    def produce():
+        started.set()
+        assert finish.wait(timeout=5)
+        return portable
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        leader = pool.submit(store.get_or_compute, lifted, produce, now=100.0)
+        try:
+            assert started.wait(timeout=5)
+            with store._lock:
+                event = store._flights[lifted.digest].event
+            wait = event.wait
+
+            def after_selection():
+                waiting.set()
+                assert wait(timeout=5)
+                assert resume.wait(timeout=5)
+
+            monkeypatch.setattr(event, "wait", after_selection)
+            waiter = pool.submit(
+                store.get_or_compute, portable.key, lambda: pytest.fail("unexpected production"), now=100.0
+            )
+            assert waiting.wait(timeout=5)
+            finish.set()
+            assert leader.result(timeout=5).usable
+            store.put(direct, now=101.0)
+        finally:
+            finish.set()
+            resume.set()
+        with pytest.raises(DuckDBProofStoreIntegrityError, match="verification key is ambiguous"):
+            waiter.result(timeout=5)
+    assert store.get(direct.key, now=102.0).result_id == direct.result_id
+    assert store.get(lifted, now=102.0).result_id == portable.result_id
+
+
+@pytest.mark.parametrize("operation", ["lookup", "get", "compute", "put_result"])
+def test_verification_projection_rechecks_aliases_before_selecting_the_row(operation):
+    direct, portable, _ = _projected_proof_pair()
+    store = DuckDBProofStore()
+    store.put(direct, now=100.0)
+    inserted = False
+
+    class Observation(float):
+        def __float__(self):
+            nonlocal inserted
+            if not inserted:
+                inserted = True
+                store.put(portable, now=100.0)
+            return super().__float__()
+
+    now = Observation(101.0)
+    with pytest.raises(DuckDBProofStoreIntegrityError, match="verification key is ambiguous"):
+        if operation == "lookup":
+            store.lookup(portable.key, now=now)
+        elif operation == "get":
+            store.get(portable.key, now=now)
+        elif operation == "compute":
+            store.get_or_compute(portable.key, lambda: pytest.fail("unexpected production"), now=now)
+        else:
+            store.put_result(portable.key, _theorem(result_id="result:unselected"), now=now)
+    assert inserted
+    assert store.get(direct.key, now=102.0).result_id == direct.result_id
+
+
+def test_get_rechecks_verification_projection_on_the_final_read(monkeypatch):
+    direct, portable, _ = _projected_proof_pair()
+    store = DuckDBProofStore()
+    store.put(direct, now=100.0)
+    lookup = store.lookup
+
+    def lookup_and_import(*args, **kwargs):
+        hit = lookup(*args, **kwargs)
+        assert hit.usable
+        store.put(portable, now=101.0)
+        return hit
+
+    monkeypatch.setattr(store, "lookup", lookup_and_import)
+    with pytest.raises(DuckDBProofStoreIntegrityError, match="verification key is ambiguous"):
+        store.get(portable.key, now=101.0)
+
+
+@pytest.mark.parametrize("operation", ["exact", "projected", "refetch"])
+def test_store_refuses_a_valid_row_in_another_owners_slot(monkeypatch, operation):
+    direct, portable, default = _projected_proof_pair()
+    store = DuckDBProofStore()
+    store.put(direct, now=100.0)
+    other = UnifiedProofEntry.from_verification_cache_entry(portable)
+    assert other.verify_integrity().key == default
+    if operation == "refetch":
+        lookup = store.lookup
+
+        def lookup_and_replace(*args, **kwargs):
+            result = lookup(*args, **kwargs)
+            assert result.usable
+            store._entries[direct.key.digest] = other
+            return result
+
+        monkeypatch.setattr(store, "lookup", lookup_and_replace)
+        assert store.get(direct.key, now=101.0) is None
+        return
+
+    # The row is valid in isolation. Its own complete key differs from the slot.
+    store._entries[direct.key.digest] = other
+    if operation == "projected":
+        with pytest.raises(DuckDBProofStoreIntegrityError, match="verification index"):
+            store.lookup(portable.key, now=101.0)
+        return
+    stale = store.lookup(direct.key, now=101.0)
+    assert stale.reason is CacheLookupReason.STALE and stale.entry is None
+    assert store.lookup(portable.key, now=101.0).reason is CacheLookupReason.MISS
+
+
 def test_store_rejects_tampered_in_memory_entry() -> None:
     store = DuckDBProofStore()
     key = _unified_key()

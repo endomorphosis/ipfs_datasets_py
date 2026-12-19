@@ -1195,12 +1195,8 @@ class DuckDBProofCoordinator:
         current = self.now() if now is None else float(now)
 
         if key is None:
-            # Resolve from store secondary index or require UnifiedProofKey path
-            # via entry.
-            if isinstance(entry, UnifiedProofEntry):
-                unified = entry.key
-            elif isinstance(entry, VerificationCacheEntry):
-                unified = self._store._resolve_unified_key(entry.key)
+            if isinstance(entry, (UnifiedProofEntry, VerificationCacheEntry)):
+                key = entry.key
             elif isinstance(entry, TypedBackendResult):
                 raise DuckDBProofCoordinationError(
                     "key is required when publishing a TypedBackendResult"
@@ -1210,8 +1206,7 @@ class DuckDBProofCoordinator:
                     "entry must be UnifiedProofEntry, VerificationCacheEntry, "
                     "or TypedBackendResult"
                 )
-        else:
-            unified = self._resolve_key(key)
+        unified = self._resolve_key(key)
 
         if unified.digest != claim.key_digest:
             raise DuckDBProofCoordinationError(
@@ -1237,7 +1232,11 @@ class DuckDBProofCoordinator:
                     f"entry polarity {unified_entry.polarity.value!r} contradicts "
                     f"outcome {unified_entry.outcome.value!r}"
                 )
-            stored = self._store.put(unified_entry, now=current)
+            # A direct import can change the portable key's owner even while
+            # this claim is live. Check and publish under the same store lock.
+            with self._store._lock:
+                self._store._require_same_owner(key, unified)
+                stored = self._store.put(unified_entry, now=current)
             # Handoff window is measured from publication time.  When a caller
             # injects a logical clock that is behind wall-clock claim time, keep
             # expires_at >= claimed_at without extending the window indefinitely.
@@ -1462,9 +1461,10 @@ class DuckDBProofCoordinator:
                 key_digest = _text(key, "key_digest")
                 store_removed = self._store._invalidate_digest(key_digest)
             else:
-                unified = self._resolve_key(key)
-                key_digest = unified.digest
-                store_removed = self._store.invalidate(unified)
+                with self._store._lock:
+                    unified = self._resolve_key(key)
+                    key_digest = unified.digest
+                    store_removed = self._store.invalidate(unified)
             claim = self._claims.pop(key_digest, None)
             flight = self._flights.pop(key_digest, None)
             self._handoffs.pop(key_digest, None)
@@ -1566,7 +1566,6 @@ class DuckDBProofCoordinator:
 
         if not callable(producer):
             raise TypeError("producer must be callable")
-        unified = self._resolve_key(key)
         wait_bound = (
             self.wait_timeout_seconds
             if wait_timeout_seconds is None
@@ -1583,7 +1582,7 @@ class DuckDBProofCoordinator:
 
             # A terminal refusal must preserve the selected observation.
             existing = self.lookup(
-                unified,
+                key,
                 max_trust_level=max_trust_level,
                 max_evidence_authority=max_evidence_authority,
                 now=now,
@@ -1598,6 +1597,9 @@ class DuckDBProofCoordinator:
                     recovered=False,
                 )
 
+            # Lookup can retire an expired row. Resolve the next generation
+            # only after that retirement, keeping the caller's original key.
+            unified = self._resolve_key(key)
             claim = self.claim(
                 unified,
                 owner_id=owner_id,
@@ -1614,7 +1616,7 @@ class DuckDBProofCoordinator:
                 try:
                     produced = producer()
                     result = self.publish(
-                        claim, produced, key=unified, max_trust_level=max_trust_level,
+                        claim, produced, key=key, max_trust_level=max_trust_level,
                         max_evidence_authority=max_evidence_authority, now=now,
                     )
                     return CoordinationResult(
@@ -1663,11 +1665,13 @@ class DuckDBProofCoordinator:
             while time.monotonic() < deadline:
                 # Store may have been filled by the leader.
                 hit = self.lookup(
-                    unified,
+                    key,
                     max_trust_level=max_trust_level,
                     max_evidence_authority=max_evidence_authority,
                     now=now,
                 )
+                if hit.key_digest != claim.key_digest:
+                    raise DuckDBProofCoordinationError("waiter key changed during production")
                 if self._store._lookup_is_final(hit):
                     return CoordinationResult(
                         lookup=hit,
@@ -1690,6 +1694,7 @@ class DuckDBProofCoordinator:
                             if error is not None:
                                 raise error
                             if entry is not None:
+                                self._store._require_same_owner(key, unified)
                                 evaluated = self._store._evaluate_entry(
                                     entry,
                                     unified,

@@ -793,6 +793,29 @@ current proof credit, including after migration. Regenerate the aggregate
 from the original record. A prior aggregate alone cannot establish
 this check.
 
+### Choose the complete proof key before reuse
+
+A shorter `VerificationCacheKey` can identify several distinct
+`UnifiedProofKey` records. For example, an imported proof can have the
+same portable key as a counterexample saved through the verification
+interface. Choosing whichever arrived last would make the answer depend
+on import order.
+
+The [store](../../common/duckdb_proof_store.py) tracks every full key
+for each portable key in memory. The SQL reader also checks retained
+revocations. A portable lookup with multiple matches raises
+`DuckDBProofStoreIntegrityError`. Select the complete key independently
+from the original request. Keep both records until their individual
+retention policies allow removal. A row stored under a different full
+key cannot satisfy the request.
+
+The [coordinator](../../common/duckdb_proof_coordination.py) checks
+the caller's key after an expired row leaves the cache, before saving
+a producer's result and when returning a result to a waiter. A claim
+for one full key cannot transfer to another key during computation.
+If the selection changes, resolve the original request again before
+starting a new attempt.
+
 The [unified proof store](../../common/duckdb_proof_store.py) checks
 the formal scope both when storing and when reading a positive legal
 aggregate. The required obligation IDs and the complete proof contexts

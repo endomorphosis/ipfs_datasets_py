@@ -1,5 +1,19 @@
 # Current handoff
 
+## Resolve an ambiguous proof lookup
+
+An imported proof and a counterexample can share the shorter cache
+key. A lookup used to return the last one written. Use the
+[complete key](ARCHITECTURE.md#choose-the-complete-proof-key-before-reuse)
+from the original request when the store reports ambiguity. Verify the
+toolchain and premises before choosing a record. Keep both saved records.
+
+The store and coordinator checks (DQK-025 and DQK-027) reproduced
+32 failures across 36 local cases. All 36 passed after the fix,
+including a second import while a caller waited and a valid record
+placed in the wrong slot. These software checks confer no new Lean or
+statutory authority. A managed SQL replay remains separate.
+
 ## Recover a saved proof without losing evidence
 
 The [proof cache](ARCHITECTURE.md#bind-reuse-to-immutable-evidence) used
