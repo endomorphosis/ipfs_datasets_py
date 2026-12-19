@@ -3025,6 +3025,27 @@ def test_bound_mixed_norm_graph_respects_observed_source_region(owner, tmp_path,
 
 
 
+def test_bound_population_comparison_has_native_owner_source_origin(owner):
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_native_v2 as native
+
+    snapshot = native._live_compiled_module_bindings(owner)
+    native._live_check_module_bindings(snapshot)
+
+
+def test_bound_population_comparison_refuses_a_wrapped_native_owner_method(owner, monkeypatch):
+    from contextlib import contextmanager
+
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_native_v2 as native
+
+    cls = owner._BoundSourceOpeningReuse
+    original = cls.compare_bound_population
+    wrapped = contextmanager(original)
+    assert wrapped.__wrapped__ is original
+    monkeypatch.setattr(cls, "compare_bound_population", wrapped)
+    with pytest.raises(ValueError, match=r"source origin _BoundSourceOpeningReuse\.compare_bound_population"):
+        native._live_compiled_module_bindings(owner)
+
+
 def test_bound_population_comparison_releases_only_its_own_capacity(owner):
     from ipfs_datasets_py.logic.autoformal import legal_norm_interpretation_review_v1 as norm
 

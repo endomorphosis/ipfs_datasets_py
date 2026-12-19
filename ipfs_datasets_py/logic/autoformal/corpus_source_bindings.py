@@ -1505,9 +1505,12 @@ class _BoundSourceOpeningReuse:
             self._entries[commitment] = _RetainedSourceOpening(projection, readback, backends, fingerprint)
             self._remaining = remaining
 
-    @contextmanager
     def compare_bound_population(self, working, commitment):
         """Temporarily compare against an independent, canonically pinned population."""
+        # The live Native owner checks the class method against its source code.
+        return contextmanager(self._compare_bound_population)(working, commitment)
+
+    def _compare_bound_population(self, working, commitment):
         from sys import getsizeof
         from . import legal_norm_interpretation_review_v1 as norm
 

@@ -1,5 +1,20 @@
 # Current handoff
 
+## Preserve the source origin of the bound population opener
+
+The V5 bound-population comparison now creates its scoped context
+manager inside a source-defined method. The original comparison,
+capacity accounting and cleanup remain in its generator. The Lean
+provenance check still rejects an externally wrapped or replaced method.
+
+The integrated source guard passed all three focused cases. Installed
+Lean 4.34.1 then checked the source-bound fictional corpus across ten
+modules and thirty conditional declarations. The retained archive
+preserved one definition and two distinct normative occurrences and
+rejected changes to the compiled bytes, source files, declaration
+bindings and compiler outcome. These fixture checks leave statutory
+review and admission pending.
+
 ## LIR-22 ties proof guidance to the checked proposal
 
 Leanstral now rejects a changed legal obligation, projection or compiler
