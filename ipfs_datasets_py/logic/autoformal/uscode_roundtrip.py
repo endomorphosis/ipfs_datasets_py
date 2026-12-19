@@ -13037,6 +13037,277 @@ def _negative_join(read, groups, order, receipt_sha256, lock, *, lock_sha256, ma
     return rows,links
 
 
+def _citation_release(base, *, arm="matched"):
+    from ..formalization.autoencoder import checkpoint_hub as hub
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_feedback as fb
+
+    book = hub._citation_manifest(base,"checkpoints/feedback.json")
+    windows = hub._citation_manifest(base,"checkpoints/windows.json")
+    selection = book["selection"]
+    require(book["schema"]=="uslm-citation-feedback/v1" and book["profile"]==windows["profile"]=="citation"
+            and book["cohort"]==windows["cohort"] and book["head"]==selection["best"]=="matched"
+            and book["selection_sha256"]==sha(wire(selection)) and selection["design"]==sha(wire(book["design"]))
+            and book["windows_sha256"]==hub._CITATION_FILES["checkpoints/windows.json"]
+            and all(selection[k+"_read"] is False for k in ("holdout","canary","validation")),
+            "different reference selection")
+    parent = windows["checkpoints"]["transfer64"]
+    require(parent["sha256"]==book["design"]["reference"]==hub._CITATION_PARENT
+            and parent["path"]==hub._CITATION_BASE+"checkpoints/w64/transfer64.json"
+            and parent["schema"]==fb.aligned.SCHEMA and parent["hidden_size"]==64,
+            "changed reference parent")
+    if arm in book["checkpoints"]:
+        row = book["checkpoints"][arm]
+        require(arm in ("matched","checked","half") and row["schema"]==fb.SCHEMA
+                and row["evidence_sha256"]==selection["design"] and row["parent_sha256"]==parent["sha256"]
+                and row["sha256"]==selection["scores"][arm]["checkpoint"]
+                and row["state_sha256"]==selection["scores"][arm]["weights"]
+                and row["path"]==hub._CITATION_BASE+"checkpoints/w64/"+arm+".json"
+                and (arm!="matched" or row["sha256"]==hub._CITATION_CHECKPOINT), "different reference arm")
+        return [row,parent]
+    if arm in windows["checkpoints"]:
+        record = windows["checkpoints"][arm]
+        name = arm
+    else:
+        scale = hub._citation_manifest(base,"checkpoints/scaling.json")
+        require(arm in scale["checkpoints"] and scale["cohort"]==book["cohort"],"unknown reference arm")
+        r = scale["checkpoints"][arm]
+        record = dict(r,state_sha256=r["weights"],pairs_sha256=r["inputs_sha256"])
+        name = r["arm"]
+    width = record["hidden_size"]
+    require(width in (8,16,32,64) and record["path"]==f"{hub._CITATION_BASE}checkpoints/w{width}/{name}.json",
+            "changed reference checkpoint path")
+    return [record]
+
+
+def load_citation_checkpoint(directory, *, arm="matched"):
+    """Load any of the sixteen public CPU arms, preserving its trained window layout."""
+    root = Path(directory).absolute()
+    records = _citation_release(root,arm=arm)
+    return dict(_load_paired_records(root,records[0],records),profile="citation",
+                citation_windows=not arm.startswith(("base","align")))
+
+
+def _citation_dataset_row(row,split):
+    """Development is a physical subset of TRAIN, never the protected validation split."""
+    parsed = dict(row)
+    parent,arity = parsed.pop("parent"),parsed.pop("arity")
+    require(parsed["profile"]=="citation" and parsed["split"]=="train" and type(parent) is str and parent
+            and arity==len(parse_citation_term(parsed["lean"])[0]), "invalid citation training row")
+    parsed["split"] = split
+    return parsed
+
+
+def _citation_pair_file(root,label):
+    from ..formalization.autoencoder import checkpoint_hub as hub
+    manifest = hub._citation_manifest(root,"pairs/manifest.json")
+    entry = manifest["files"][label]
+    result = hub._group_bytes(root/hub._CITATION_BASE/"pairs"/(label+".jsonl"),entry["sha256"])
+    require(manifest["training_only"] and len(result)==entry["bytes"] and len(result.splitlines())==entry["rows"],
+            "changed reference training population")
+    return result
+
+
+def _citation_window(path,split):
+    from io import BytesIO
+    label = {"train":"train","validation":"development"}[split]
+    require(path.name==label+".jsonl" and path.parent.name=="pairs" and
+            path.parent.parent.name=="v1" and path.parent.parent.parent.name=="references",
+            "choose train or TRAIN development for citation")
+    return BytesIO(_citation_pair_file(path.parents[3],label))
+
+
+def _citation_responses(train,examples,marks,cases):
+    """Use active separation witnesses for changing the printed role.
+
+    This is not a preference between readings *within* a role. Reject only
+    substitutions that fail a literal check and change the vector of
+    available readings in at least one active assignment. Different
+    enumerations of the same set may not serve as a negative example.
+    """
+    from . import legal_relational_contrast as contrast
+
+    observed = cases["comparison"]
+    names = observed["alternatives"]
+    require(names==list(contrast._REFERENCE_READINGS) and not cases["errors"] and
+            len(marks)==len(train), "different reference cases")
+    worlds = {r["case"]:r["values"] for r in observed["observations"]
+              if r["case"].startswith("n1") and all(r["active"])}
+    require(len(worlds)==4, "missing active checks")
+    def table(role):
+        labels = contrast._REFERENCE_ALTERNATIVES[role]
+        return {key:sorted({v[names.index(n)] for n in labels}) for key,v in worlds.items()}
+    roles = sorted({token[4:] for r in examples if r["direction"]=="encode"
+                    for token in r["target"].split() if token.startswith("role")})
+    tables = {r:table(r) for r in roles}
+    require(set(roles)<=set(_CITATION_MODES), "unsupported reference contrast")
+    # Exclude empty pointer-only alternatives. No course of action is
+    # inferred from a citation which merely qualifies another locator.
+    supported = [r for r in roles if contrast._REFERENCE_ALTERNATIVES[r]]
+    bindings = {r["id"]:r for r in marks}
+    population = {r["id"]:r for r in train}
+    checks,choices = [],[]
+    for entry in examples:
+        if entry["direction"]!="encode":
+            continue
+        key,slot,direction = entry["id"].rsplit("/",2)
+        row,mark = population[key],bindings[key]
+        require(direction=="encode" and row["split"]=="train" and
+                mark["source_sha256"]==sha(row["wording"].encode()) and
+                mark["term_sha256"]==sha(row["term"].encode()) and
+                int(slot)<mark["links"],"unverified reference control")
+        role = row["modes"][int(slot)]
+        if role not in supported:
+            continue
+        bad, evidence = [], []
+        for rival in sorted(supported,key=lambda r:sha(wire([entry["id"],r]))):
+            witness = next((k for k,t in tables[role].items() if t!=tables[rival][k]),None)
+            if not witness:
+                continue
+            fields = parse_citation_term(row["term"])
+            s = fields[0][int(slot)]
+            require(s[3]==role, "wrong reference field")
+            s[3] = rival
+            other = citation_term(fields)
+            inspection = inspect_citation_prediction(row["wording"],other)
+            require(inspection["status"]=="different_relation_or_locator" and inspection["recovered"]
+                    and not inspection["supported"], "unseparated reference choice")
+            candidate = entry["target"].split()
+            index = candidate.index("role"+role)
+            candidate[index] = "role"+rival
+            bad.append(" ".join(candidate))
+            evidence.append(dict(role=rival,term_sha256=sha(other.encode()),case=witness,
+                                 kept=tables[role][witness],changed=tables[rival][witness]))
+            if len(bad)==2:
+                break
+        require(len(bad)==2,"no active alternative witnesses")
+        choices.append(dict(id=entry["id"],target=entry["target"],rejected=bad,reward=1.0))
+        checks.append(dict(id=entry["id"],role=role,slot=int(slot),module=mark["module"],
+                           namespace=mark["namespace"],readback_sha256=mark["readback_sha256"],rivals=evidence))
+    require(len(choices)>=128,"insufficient distinct training controls")
+    return choices,checks
+
+
+def _reference_rows(root,label):
+    """Reconstruct minimal input records. The reference indexes never supply neural outputs."""
+    rows = []
+    for line in _citation_pair_file(root,label).splitlines():
+        row = json.loads(line)
+        _citation_dataset_row(row,"train")
+        text,term = row["text"],row["lean"]
+        fields = parse_citation_term(term)[0]
+        require(inspect_citation_prediction(text,term)["supported"] and text==row["reconstruction"],
+                "different reference training target")
+        rows.append(dict(id=row["id"],source=row["id"],wording=text,term=term,split="train",
+                         parents=[dict(parent=row["parent"],split="train",result="unique_literal")],
+                         arity=len(fields),modes=[v[3] for v in fields]))
+    return rows
+
+
+def _citation_training_release(root):
+    """Recover the training split and all active controls from pinned material only."""
+    from ..formalization.autoencoder import checkpoint_hub as hub
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_feedback as fb
+
+    corpus = hub._citation_manifest(root,"pairs/manifest.json")
+    cache = hub._citation_manifest(root,"feedback/files.json")
+    book = hub._citation_manifest(root,"checkpoints/feedback.json")
+    plan = book["design"]
+    def fetch(key):
+        return hub._group_bytes(root/hub._CITATION_BASE/"feedback"/key,cache["files"][key]["sha256"])
+    receipt = json.loads(fetch("receipt.json"))
+    require(corpus["training_only"] is cache["training_only"] is receipt["training_only"] is receipt["passed"] is True
+            and cache["proof_receipt_sha256"]==cache["files"]["receipt.json"]["sha256"]==plan["proofs"]==corpus["proofs"]
+            and corpus["cohort"]==book["cohort"]==receipt["manifest_sha256"]==plan["manifest_sha256"]
+            and corpus["design"]==sha(wire(plan))==book["selection"]["design"]
+            and not any(corpus[k] for k in ("validation","canary","holdout")), "different reference proof cache")
+    for key in ("cases.json","choices.json","witnesses.json","index.json"):
+        require(receipt["files"][key]==cache["files"][key]["sha256"],"different active controls")
+    train,dev = (_reference_rows(root,k) for k in ("train","development"))
+    whole = _citation_examples(_definition_batches(train)[0])
+    tune = _citation_examples(dev)[:16]
+    tiles,validation,excluded = citation_training_windows(train,dev)
+    cases = json.loads(fetch("cases.json"))
+    marks = json.loads(fetch("index.json"))
+    require(len(train)==receipt["rows"]==len(marks) and len(whole)==2*len(train)
+            and [v["id"] for v in marks]==[r["id"] for r in train],"wrong training occurrence")
+    observed = []
+    for unit in receipt["reports"]:
+        name = unit["module"]
+        for suffix,field in (("lean/"+name+".lean","source_sha256"),
+                             ("theorems/"+name+".json","paths_sha256"),
+                             ("readers/"+name+".lean","reader_sha256"),
+                             ("observed/"+name+".tsv","readback_sha256")):
+            if field in unit:
+                require(sha(fetch(suffix))==unit[field],"changed reference proof material")
+        if name=="USCodeReferenceCases":
+            require(_citation_cases(cases)["expected"]==fetch("observed/"+name+".tsv"),"different active witnesses")
+        elif unit["rows"]:
+            observed.extend((name,row) for row in fetch("observed/"+name+".tsv").splitlines(keepends=True))
+    for mark,row,(name,line) in zip(marks,train,observed,strict=True):
+        require(mark["module"]==name and mark["readback_sha256"]==sha(line)
+                and line.split(b"\t")[0]==row["id"].encode() and line.split(b"\t")[-1]==row["wording"].encode()+b"\n"
+                and mark["term_sha256"]==sha(row["term"].encode()),"reference proof does not match source")
+    choices,witnesses = _citation_responses(train,tiles,marks,cases)
+    require(wire(choices)==fetch("choices.json") and wire(witnesses)==fetch("witnesses.json")
+            and len(choices)==receipt["controls"]==plan["controls"]
+            and plan["choices_sha256"]==fb.sha(fb.raw(choices)) and plan["inputs_sha256"]==fb.sha(fb.raw(tiles)),
+            "invalid proof-derived controls")
+    for label,rows in (("whole",_citation_examples(train)),("windows",tiles),("tune",validation),
+                       ("exclusions",excluded),("choices",choices)):
+        require(b"".join(map(wire,rows))==_citation_pair_file(root,label),"different training pairs")
+    return whole,tune,tiles,validation,choices,plan
+
+
+def replay_citation_training(directory, *, out, from_scratch=False):
+    """Recreate a matched control, a proof-feedback head and their half delta on one CPU.
+
+    The long recipe additionally trains the whole model, its aligned child
+    and the windows parent. Compare numerical state, since timestamps and
+    local parent receipts can differ. Never publish or change a selection.
+    """
+    import torch
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_feedback as fb
+    root,out = Path(directory).absolute(),Path(out).absolute()
+    require(not out.exists() and out.resolve()==out and root.resolve()==root and root not in out.parents
+            and torch.get_num_threads()==1 and type(from_scratch) is bool,
+            "fresh external directory and one CPU thread required")
+    parent = load_citation_checkpoint(root,arm="transfer64")
+    whole,tune,tiles,validation,choices,plan = _citation_training_release(root)
+    out.mkdir(exist_ok=False)
+    states = {}
+    def check(name,model):
+        record = _citation_release(root,arm=name)[0]
+        state = model["training"]
+        require(state["training_pairs_sha256"]==record["pairs_sha256"],"wrong replay population")
+        if "tuning_pairs_sha256" in state:
+            require(state["tuning_pairs_sha256"]==record["tune_sha256"],"different diagnostic subset")
+        observed,expected = state["final_state_sha256"],record["state_sha256"]
+        states[name] = dict(checkpoint=model["descriptor"],state_sha256=observed,
+                            expected_sha256=expected,matched=observed==expected)
+    if from_scratch:
+        previous = None
+        for key,examples,diagnostics in (("base64",whole,tune),("align64",whole,tune),("transfer64",tiles,validation)):
+            row = _citation_release(root,arm=key)[0]
+            require(row["inputs_sha256" if key!="transfer64" else "pairs_sha256"]==fb.sha(fb.raw(examples))
+                    and row["tune_sha256"]==fb.sha(fb.raw(diagnostics)), "changed whole or tiled order")
+            common = dict(output_dir=out/key,epochs=row["epochs"],max_seconds=1200,seed=row["seed"],copy_dropout=0.2)
+            if previous is None:
+                previous = fb.pointer.train_paired_copy(examples,diagnostics,hidden_size=64,embedding_dim=64,**common)
+            else:
+                previous = fb.aligned.train_paired_copy_continuation(examples,diagnostics,parent_descriptor=previous,
+                           learning_rate=0.003,alignment_weight=0.5,coverage_weight=0.15,**common)
+            parent = fb.aligned._load_parent(previous)
+            check(key,parent)
+    options = dict(parent_descriptor=parent["descriptor"],evidence_sha256=sha(wire(plan)))
+    updates = _matched_candidates(tiles,choices,options,out,**plan["schedule"])
+    for name,descriptor in updates.items():
+        check(name,fb.load_update(descriptor,**options))
+    return dict(profile="citation",arms=states,all_matched=all(v["matched"] for v in states.values()),
+                parent_sha256=parent["descriptor"]["sha256"],protocol_sha256=options["evidence_sha256"],
+                training_pairs=len(tiles),tuning_pairs=len(validation),checked_controls=len(choices),
+                training_only=True,holdout_read=False,lean_executed=False,model_promoted=False,meaning_selected=False)
+
+
 def _negative_release(base, *, width=64, arm="frozen"):
     from ..formalization.autoencoder import checkpoint_hub as hub
     from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_feedback as fb
@@ -13073,6 +13344,20 @@ def load_negative_checkpoint(directory, *, width=64, arm="frozen"):
     base = Path(directory).absolute()
     records = _negative_release(base,width=width,arm=arm)
     return dict(_load_paired_records(base,records[0],records), profile="negative")
+
+
+def read_published_citation(directory,identifier):
+    """Recover the actual Lean term and preserve origin separately from its reverse result."""
+    from ..formalization.autoencoder import checkpoint_hub as hub
+    item = hub._citation_location(directory,identifier)
+    loc = item["declaration"]
+    path = Path(directory).absolute()/loc["path"]
+    require(path.resolve()==path,"unexpected reference declaration alias")
+    term = read_paired_declaration(path,"citation",line=loc["line"],sha256=loc["source_sha256"])
+    text = citation_prose(term)
+    require(sha(term.encode())==item["term_sha256"] and sha(text.encode())==item["text_sha256"]
+            and inspect_citation_prediction(text,term)["supported"],"different saved reference")
+    return dict(item,term=term)
 
 
 def read_published_negative(directory, identifier):
@@ -13242,6 +13527,8 @@ def paired_release_files(directory, profile, *, feedback_arm=None):
     if feedback_arm is not None:
         require(profile=="effect","feedback selection requires the effect profile")
         return _effect_feedback_release(base,feedback_arm)
+    if profile == "citation":
+        return _citation_release(base)
     if profile == "negative":
         return _negative_release(base)
     if profile == "collection":
@@ -13714,8 +14001,10 @@ def _tiled_generation(loaded, requests, direction, maximum):
     return results
 
 
-def predict_citations(loaded,values,direction,*,tiled=True):
-    """Use fixed singleton reference windows or the unmodified full sequence."""
+def predict_citations(loaded,values,direction,*,tiled=None):
+    """Use the checkpoint's fitted layout unless explicitly running an ablation."""
+    if tiled is None:
+        tiled = loaded.get("citation_windows",True)
     return _paired_inference(loaded,"citation",values,direction,None,batch=True,tiled=tiled)
 
 
@@ -13793,7 +14082,8 @@ def _paired_inference(loaded, profile, values, direction, reading, *, batch, neg
 
 def predict_paired(loaded, profile, value, direction, *, reading=None):
     """Run one free neural decode. Malformed predictions have no substitute answer."""
-    return _paired_inference(loaded, profile, [value], direction, reading, batch=False)[0]
+    tiled = profile=="citation" and loaded.get("citation_windows",True)
+    return _paired_inference(loaded,profile,[value],direction,reading,batch=tiled,tiled=tiled)[0]
 
 
 def predict_paired_batch(loaded, profile, values, direction, *, reading=None):
@@ -13804,7 +14094,8 @@ def predict_paired_batch(loaded, profile, values, direction, *, reading=None):
     or copy dictionaries are shared between rows. Floating point results can
     depend on batch composition. Use predict_paired for scalar replay.
     """
-    return _paired_inference(loaded, profile, values, direction, reading, batch=True)
+    tiled = profile=="citation" and loaded.get("citation_windows",True)
+    return _paired_inference(loaded,profile,values,direction,reading,batch=True,tiled=tiled)
 
 
 def _source_group_checks(profile, source_text, term):
@@ -14920,6 +15211,11 @@ def _release_pair(row, profile, *, marked=False):
                 and (expr == "atom") == (hint == "opaque")
                 and target == definition_prose(term) == f"“{head}” {_DEF_CUES[op]} {m[3]}.",
                 "changed definition, reading or reconstruction")
+    elif profile=="citation":
+        require(text==target and inspect_citation_prediction(text,term)["supported"],
+                "changed reference wording, attachment, role or locator")
+        item = dict(id=row["id"],wording=text,term=term,arity=len(fields[0]))
+        return [v for window in _citation_segments(item) for v in window]
     elif profile == "negative":
         require(text==target and inspect_negative_prediction(text,term)["supported"],
                 "different negative wording, scope or cue")
@@ -14977,7 +15273,10 @@ def read_paired_examples(path, profile, *, split, limit, offset=0, marked=None):
             "bounded canonical JSONL path required")
     rows, examples, identities = [], [], set()
     compact = profile=="negative" and path.parent.parent.name=="v1" and path.parent.parent.parent.name=="negatives"
-    with (_negative_window(path,split) if compact else path.open("rb")) as stream:
+    reference = (profile=="citation" and path.parent.parent.name=="v1" and
+                 path.parent.parent.parent.name=="references")
+    with (_citation_window(path,split) if reference else
+          _negative_window(path,split) if compact else path.open("rb")) as stream:
         for _ in range(offset):
             skip = stream.readline(512 << 10)
             require(0 < len(skip) < 512 << 10, "offset outside bounded rows")
@@ -14989,6 +15288,8 @@ def read_paired_examples(path, profile, *, split, limit, offset=0, marked=None):
             row = pointer._json(line)
             if compact:
                 row = _negative_window_row(row,split)
+            if reference:
+                row = _citation_dataset_row(row,split)
             require(type(row) is dict and set(row) == {
                 "profile", "split", "id", "cluster", "text", "lean", "reconstruction",
                 "reading", "source_member", "record_sha256", "cohort_sha256"}
@@ -15267,7 +15568,7 @@ def _paired_cli(argv=None):
 
     parser = argparse.ArgumentParser(description="Offline U.S. Code paired decoders")
     parser.add_argument("--model-dir", type=Path, required=True, help="directory containing checkpoints/")
-    parser.add_argument("--profile", choices=(*_FILES_PROFILES,"collection","effect","negative"), required=True)
+    parser.add_argument("--profile", choices=(*_FILES_PROFILES,"collection","effect","negative","citation"), required=True)
     parser.add_argument("--feedback-arm",choices=("locked","matched","checked","half","frozen"),
                         help="effect only, default without this option is the original scale model")
     parser.add_argument("--overlay", type=Path)
@@ -15280,6 +15581,7 @@ def _paired_cli(argv=None):
         inputs.add_argument("--input")
         inputs.add_argument("--input-file", type=Path)
         if direction == "decode":
+            inputs.add_argument("--saved-citation",help="read a saved reference by member:block:start")
             inputs.add_argument("--saved-negative",help="read a saved negative subject by member:block:start")
             inputs.add_argument("--saved-effect",help="read one provision by member:block:start")
             inputs.add_argument("--saved-group", help="read a published grouped declaration by lead ID")
@@ -15305,7 +15607,7 @@ def _paired_cli(argv=None):
     check = sub.add_parser("score")
     update = sub.add_parser("replay-feedback",help="reproduce both provision updates and the half delta")
     update.add_argument("--output",type=Path,required=True)
-    replay = sub.add_parser("retrain", help="replay the collection, effect or negative CPU training recipe")
+    replay = sub.add_parser("retrain", help="replay the collection, effect, negative or citation CPU training recipe")
     replay.add_argument("--width",type=int,choices=(8,16,32,64),help="negative comparison width, default 64")
     replay.add_argument("--from-scratch", action="store_true", help="include the first training pass")
     replay.add_argument("--output", type=Path, required=True)
@@ -15329,6 +15631,10 @@ def _paired_cli(argv=None):
         require((args.overlay is None) == (args.overlay_sha256 is None), "supply both overlay and SHA256")
         extra = None if args.overlay is None else dict(path=args.overlay,sha256=args.overlay_sha256)
         saved_effect = getattr(args,"saved_effect",None)
+        saved_citation = getattr(args,"saved_citation",None)
+        if saved_citation is not None:
+            require(profile=="citation" and extra is None and args.line is args.source_sha256 is None,
+                    "saved-citation uses its locked checkpoint and recorded line")
         saved_negative = getattr(args,"saved_negative",None)
         if saved_negative is not None:
             require(profile=="negative" and extra is None and args.line is args.source_sha256 is None,
@@ -15351,6 +15657,9 @@ def _paired_cli(argv=None):
         if args.action == "replay-feedback":
             require(profile=="effect" and extra is None,"replay-feedback requires a plain provision base")
             result = replay_effect_feedback(directory,out=args.output)
+        elif args.action=="retrain" and profile=="citation":
+            require(extra is None,"citation replay expects the published inputs")
+            result = replay_citation_training(directory,out=args.output,from_scratch=args.from_scratch)
         elif args.action=="retrain" and profile=="negative":
             require(extra is None and not args.from_scratch, "negative replay starts at the frozen checkpoint")
             result = replay_negative_training(directory,out=args.output,width=args.width or 64)
@@ -15376,7 +15685,11 @@ def _paired_cli(argv=None):
                 text, origin = args.input, None
                 retry = getattr(args, "saved_recovery", None)
                 named = retry if retry is not None else getattr(args, "saved_reading", None)
-                if saved_negative is not None:
+                if saved_citation is not None:
+                    origin = read_published_citation(directory,saved_citation)
+                    require(origin["checkpoint_sha256"]==state["descriptor"]["sha256"],"different citation head")
+                    text = origin.pop("term")
+                elif saved_negative is not None:
                     origin = read_published_negative(directory,saved_negative)
                     require(origin["checkpoint_sha256"]==state["descriptor"]["sha256"],"different negative head")
                     text = origin.pop("term")
@@ -15436,14 +15749,18 @@ def _paired_cli(argv=None):
                         result["lean_file_sha256"] = sha(data)
                     if args.action == "roundtrip":
                         result["reverse"] = predict_paired(state, profile, result["value"], "decode")
-                        if profile=="negative":
+                        if profile in ("negative","citation"):
                             result["wording_exact"] = result["reverse"].get("value")==text
-                if saved_negative is not None:
+                            if profile=="citation":
+                                result["roundtrip_and_cues"] = result["wording_exact"] and result["cue_check"]["supported"]
+                if saved_negative is not None or saved_citation is not None:
                     result["saved_wording_exact"] = (result["generated"] and
                                                      sha(result["value"].encode())==origin["text_sha256"])
         sys.stdout.buffer.write(wire(result))
         return 0 if (result.get("generated",True) and result.get("reverse",{}).get("generated",True)
-                     and result.get("all_matched",True)) else 1
+                     and result.get("all_matched",True) and result.get("roundtrip_and_cues",True)
+                     and (saved_citation is None or result.get("saved_wording_exact",False))
+                     and (profile!="citation" or result.get("cue_check",{}).get("supported",True))) else 1
     except (ValueError, OSError, KeyError, TypeError) as exc:
         parser.error(str(exc))
 

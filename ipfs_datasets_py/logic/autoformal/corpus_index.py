@@ -3152,7 +3152,76 @@ def _scope_sources(directory,coverage,counts,crosswalk,*,citations):
             "incomplete scope source ledger")
 
 
-def _negative_public_targets(root, prior):
+def _citation_public_join(root,read,groups,order,design,lock):
+    """Join all arms without calling models. Separate directions, spillover and source roles."""
+    import json
+    from . import uscode_roundtrip as rt
+    from .uscode_uslm import require,sha,wire
+    from ..formalization.autoencoder import checkpoint_hub as hub
+
+    base = root/hub._CITATION_BASE
+    graph = hub._citation_manifest(root,"graph/receipt.json")
+    book = hub._citation_manifest(root,"checkpoints/feedback.json")
+    controls = book["selection"]["scores"]
+    result = json.loads(read("predictions/receipt.json",design["predictions"]))
+    config = json.loads(read("predictions/design.json",result["design"]))
+    require(config["lock"]==design["lock"]==result["lock"] and config["cohort"]==design["cohort"]==book["cohort"]
+            and config["graph"]==design["graph"]==hub._CITATION_FILES["graph/receipt.json"]
+            and config["selected"]==lock["chosen"]==book["head"] and lock["selection"]==book["selection_sha256"]
+            and graph["inputs"]["cohort"]==book["cohort"] and graph["inputs"]["coverage"]==_PASSAGE_PRIOR
+            and config["ordering"]==sha(b"".join(map(wire,order))) and not result["trained_on_protected"]
+            and set(groups)==set(config["groups"]) and set(controls)==set(lock["arms"]),
+            "different reference evaluation")
+    geo = hub._group_bytes(base/"graph/rows.jsonl",graph["rows_sha256"])
+    addresses = {v["id"]:v for v in map(json.loads,geo.splitlines())}
+    require(len(addresses)==len(geo.splitlines())==len(order)==result["rows"]==graph["counts"]["sites"],
+            "wrong reference graph population")
+    seen,chosen = set(),{}
+    for group,items in groups.items():
+        arms = lock["arms"] if group in rt._OPERATIONS else [lock["chosen"]]
+        require(config["groups"][group]==dict(rows=len(items),sha256=sha(b"".join(map(wire,items))))
+                and config["arm_map"][group]==arms,"different reference split")
+        for arm in arms:
+            name = group+"/"+arm+".json"
+            seen.add(name)
+            meta = result["forecasts"][name]
+            scores = json.loads(read("predictions/"+name,meta["pin"]))
+            require(meta["group"]==group and meta["arm"]==arm and scores["weights"]==controls[arm]["weights"]
+                    and scores["checkpoint"]==controls[arm]["checkpoint"] and scores["tiled"] is True
+                    and scores["counts"]==meta["counts"] and scores["teacher_forced"]==meta["teacher_forced"]
+                    and scores["batch_size"]==config["batch"]==32,"different reference predictions")
+            rt._scope_matches(items,scores,citations=True)
+            if arm==lock["chosen"]:
+                chosen.update({v["id"]:v for v in scores["predictions"]})
+    require(seen==result["forecasts"].keys() and len(chosen)==len(order),"incomplete reference predictions")
+    links,rows = [],[]
+    for n,(row,group,reason) in enumerate(order):
+        key = row["id"]
+        obs,addr = chosen.pop(key),addresses.pop(key)
+        origin = "prediction" if obs["checks"]["forward"] else "rule"
+        term = obs["observations"]["encode"]["value"] if origin=="prediction" else row["term"]
+        require(sha(term.encode())==addr["term_sha256"] and row["source_sha256"]==addr["text_sha256"]
+                and sha(wire(row["site"]))==addr["site_sha256"] and len(addr["links"])==row["arity"]
+                and not any(v["meaning_selected"] or v["applicability_assessed"] for v in addr["links"]),
+                "reference or site changed")
+        rows.append(dict(row,term=term))
+        links.append(dict(id=key,index=n,group=group,split=row["split"],decision=reason,origin=origin,
+                          status=obs["status"],checks=obs["checks"],history_sha256=row["site"]["history_sha256"],
+                          site_sha256=addr["site_sha256"],observation_sha256=sha(wire(obs)),
+                          row_sha256=obs["row_sha256"],term_sha256=addr["term_sha256"],
+                          text_sha256=addr["text_sha256"],graph_sha256=sha(wire(addr)),
+                          meaning_selected=False,binding_resolved=False))
+    require(not chosen and not addresses and
+            b"".join(map(wire,links))==read("predictions/links.jsonl",result["links_sha256"]),
+            "different published reference joins")
+    return rows,links
+
+
+def _negative_public_targets(root,prior):
+    return _public_scope_targets(root,prior,citations=False)
+
+
+def _public_scope_targets(root,prior,*,citations):
     """Bind every saved output to its original split, parent, declaration and readback."""
     from collections import Counter
     import json
@@ -3160,26 +3229,38 @@ def _negative_public_targets(root, prior):
     from ..formalization.autoencoder import checkpoint_hub as hub
     from .uscode_uslm import require, sha, wire
 
-    table = hub._negative_manifest(root,"proofs/files.json")
-    receipt = hub._negative_manifest(root,"proofs/receipt.json")
-    lookup = hub._negative_manifest(root,"proofs/lookup.json")
-    lock = hub._negative_manifest(root,"strategies/lock.json")
+    manifest_at = hub._citation_manifest if citations else hub._negative_manifest
+    prior_pin = _PASSAGE_PRIOR if citations else _NEGATIVE_PRIOR
+    base = hub._CITATION_BASE+"proofs/" if citations else hub._NEGATIVE_PROOFS
+    table = manifest_at(root,"proofs/files.json")
+    receipt = manifest_at(root,"proofs/receipt.json")
+    lookup = manifest_at(root,"proofs/lookup.json")
+    lock = manifest_at(root,"strategies/lock.json")
     def read(key,pin=None):
         item = table["files"][key]
-        raw = hub._group_bytes(root/hub._NEGATIVE_PROOFS/key,item["sha256"])
+        raw = hub._group_bytes(root/base/key,item["sha256"])
         require(len(raw)==item["bytes"] and (pin is None or pin==item["sha256"]),"changed negative proof entry")
         return raw
     def lines(key,pin=None):
         return list(map(json.loads,read(key,pin).splitlines()))
     design = json.loads(read("design.json",receipt["design_sha256"]))
-    require(table["prior_sha256"]==_NEGATIVE_PRIOR and table["receipt_sha256"]==lookup["receipt_sha256"]==
-            hub._NEGATIVE_FILES["proofs/receipt.json"] and table["lock_sha256"]==design["lock_sha256"]==
-            hub._NEGATIVE_FILES["strategies/lock.json"] and table["checkpoint_sha256"]==lookup["checkpoint_sha256"]==
-            design["checkpoint_sha256"]==lock["checkpoint_sha256"]==hub._NEGATIVE_CHECKPOINT and
-            design["strategy"]==lock["recipe"] and design["weights"]==lock["weights"]==hub._NEGATIVE_WEIGHTS
-            and receipt["passed"] is True and receipt["meaning_selected"] is False,"changed negative proof bundle")
-    manifest = json.loads(read("sources/manifest.json",design["source_sha256"]))
-    require(manifest["coverage_sha256"]==_NEGATIVE_PRIOR and manifest["books_sha256"]==u._PUBLIC_BOOKS_SHA256
+    if citations:
+        require(table["prior_sha256"]==prior_pin and table["receipt_sha256"]==lookup["receipt_sha256"]==
+                hub._CITATION_FILES["proofs/receipt.json"] and table["lock_sha256"]==design["lock"]==
+                hub._CITATION_FILES["strategies/lock.json"] and table["checkpoint_sha256"]==
+                lookup["checkpoint_sha256"]==lock["checkpoint"]==hub._CITATION_CHECKPOINT and
+                design["recipe"]==lock["recipe"] and receipt["passed"] is True and not receipt["meaning_selected"],
+                "different reference corpus")
+        manifest = json.loads(read("sources/manifest.json",design["cohort"]))
+    else:
+        require(table["prior_sha256"]==_NEGATIVE_PRIOR and table["receipt_sha256"]==lookup["receipt_sha256"]==
+                hub._NEGATIVE_FILES["proofs/receipt.json"] and table["lock_sha256"]==design["lock_sha256"]==
+                hub._NEGATIVE_FILES["strategies/lock.json"] and table["checkpoint_sha256"]==lookup["checkpoint_sha256"]==
+                design["checkpoint_sha256"]==lock["checkpoint_sha256"]==hub._NEGATIVE_CHECKPOINT and
+                design["strategy"]==lock["recipe"] and design["weights"]==lock["weights"]==hub._NEGATIVE_WEIGHTS
+                and receipt["passed"] is True and receipt["meaning_selected"] is False,"changed negative proof bundle")
+        manifest = json.loads(read("sources/manifest.json",design["source_sha256"]))
+    require(manifest["coverage_sha256"]==prior_pin and manifest["books_sha256"]==u._PUBLIC_BOOKS_SHA256
             and manifest["crosswalk_sha256"]==json.loads(hub._group_bytes(
                 root/"corpus/books.json",u._PUBLIC_BOOKS_SHA256))["crosswalk_sha256"], "different source inventory")
     sites = lines("sources/sites.jsonl",manifest["sites"])
@@ -3192,52 +3273,75 @@ def _negative_public_targets(root, prior):
                 all(r["split"]==split and (split=="train" or r["member"] not in rt._NEGATIVE_EXPOSURE)
                     for r in group), "wrong negative split")
         groups[split] = group
-    groups,order = rt._negative_groups(manifest,groups,sites,decisions)
-    links = read("predictions/links.jsonl")
-    rows,observations = rt._negative_join(lambda k,pin: json.loads(read("predictions/"+k,pin)),groups,order,
-            design["receipt_sha256"],lock,lock_sha256=design["lock_sha256"],
-            manifest_sha256=design["source_sha256"],links_sha256=sha(links))
-    step = design["shard_size"]
+    groups,order = rt._scope_groups(manifest,groups,sites,decisions,citations=citations)
+    if citations:
+        rows,observations = _citation_public_join(root,read,groups,order,design,lock)
+        step = design["shard"]
+        require(step==112 and design["first"]==101,"changed reference chunking")
+    else:
+        links = read("predictions/links.jsonl")
+        rows,observations = rt._negative_join(lambda k,pin: json.loads(read("predictions/"+k,pin)),groups,order,
+                design["receipt_sha256"],lock,lock_sha256=design["lock_sha256"],
+                manifest_sha256=design["source_sha256"],links_sha256=sha(links))
+        step = design["shard_size"]
+        require(len(rows)==design["observed"] and step==96,"missing negative declarations")
     outputs = lines("index.jsonl",receipt["index_sha256"])
-    require(len(outputs)==len(rows)==design["observed"] and step==96,"missing negative declarations")
+    require(len(outputs)==len(rows),"incomplete scope declaration set")
     reports = iter(receipt["results"])
     def check(unit):
         stamp = next(reports)
         mod = unit["module"]
         require(stamp["module"]==mod and read("lean/"+mod+".lean",stamp["source_sha256"])==unit["source"].encode()
                 and read("theorems/"+mod+".json",stamp["paths_sha256"])==wire(unit["paths"])
-                and len(unit["paths"])==stamp["axiom_reports"],"changed negative source or theorem")
+                and len(unit["paths"])==stamp["axiom_reports"],"changed scope source or theorem")
         if "reader" in unit:
             require(read("readers/"+mod+".lean",stamp["reader_sha256"])==unit["reader"].encode() and
                     read("observed/"+mod+".tsv",stamp["readback_sha256"])==unit["expected"] and
-                    len(unit["locations"])==stamp["rows"],"changed negative compiled observation")
-    check(rt._negative_library())
+                    len(unit["locations"])==stamp["rows"],"changed scope compiled observation")
+    if citations:
+        # Common theorem names contain path-dependent producer hashes.
+        # Verify the released bytes directly and regenerate the data modules.
+        for name in hub._CITATION_MODULES[:2]:
+            common = next(reports)
+            require(common["module"]==name and len(json.loads(read("theorems/"+name+".json",
+                    common["paths_sha256"])))==common["axiom_reports"],"different theorem library")
+            read("lean/"+name+".lean",common["source_sha256"])
+            if common["rows"]:
+                read("readers/"+name+".lean",common["reader_sha256"])
+                read("observed/"+name+".tsv",common["readback_sha256"])
+    else:
+        check(rt._negative_library())
+    build = rt._citation_unit if citations else rt._negative_unit
     eligible, counters = {},Counter()
     for start in range(0,len(rows),step):
-        unit = rt._negative_unit(rows[start:start+step],101+start//step,recipe=lock["recipe"])
+        unit = build(rows[start:start+step],101+start//step,recipe=lock["recipe"])
         check(unit)
         for idx,loc in enumerate(unit["locations"],start):
             pair, joined = rows[idx], observations[idx]
             key = pair["id"]
+            address = [loc["module"],loc["line"],loc["term_sha256"],loc["source_sha256"],
+                       joined["origin"],joined["decision"],joined["split"]]
+            if citations:
+                address.extend((joined["checks"]["reverse"],loc["links"]))
+                counters["sites"] += loc["links"]
             require(key==loc["id"]==joined["id"] and key not in eligible
                     and outputs[idx]==dict(joined,declaration=loc)
-                    and lookup["entries"][key]==[loc["module"],loc["line"],loc["term_sha256"],loc["source_sha256"],
-                                                 joined["origin"],joined["decision"],joined["split"]],
-                    "changed negative address or disposition")
+                    and lookup["entries"][key]==address,"changed scope address or disposition")
             eligible[key] = (pair["site"],joined,loc)
             counters.update((joined["origin"],joined["group"],joined["status"],"checked"))
             counters["both"] += int(joined["checks"]["both"])
-            counters["alternatives"] += len(joined["alternatives"])
+            counters["alternatives"] += loc["views"] if citations else len(joined["alternatives"])
     require(next(reports,None) is None and dict(counters)==receipt["counts"] and
             receipt["axiom_reports"]==sum(s["axiom_reports"] for s in receipt["results"])
-            and set(eligible)==lookup["entries"].keys(),"negative declaration ledger incomplete")
+            and set(eligible)==lookup["entries"].keys(),"scope declaration ledger incomplete")
     # The archived physical bindings are commitments only. Recheck visible source even for open sites.
     survey = Counter()
-    for row,archived in zip(negative_sources(root,coverage=prior,counts=survey),sites,strict=True):
+    scan = citation_sources if citations else negative_sources
+    for row,archived in zip(scan(root,coverage=prior,counts=survey),sites,strict=True):
         require(wire(row)==wire(dict(archived,split=None,parent=None) if row["status"]=="hypothesis" else archived),
-                "unbound negative source occurrence")
+                "unbound scope source occurrence")
     require({k:v for k,v in manifest["survey"].items() if not k.startswith("split:")}==
-            {k:v for k,v in survey.items() if not k.startswith("split:")},"changed negative source survey")
+            {k:v for k,v in survey.items() if not k.startswith("split:")},"changed scope source survey")
     return eligible,survey
 
 
@@ -3247,6 +3351,15 @@ def published_negative_coverage(directory, *, out, coverage=None):
     Start with exactly the preceding uncovered parts. The count is a union of
     structural data declarations, including rule emissions and unresolved readings.
     """
+    return _published_scope_coverage(directory,out,coverage,citations=False)
+
+
+def published_citation_coverage(directory,*,out,coverage=None):
+    """Extend the v6 union only on byte-checked reference packets. No new training, inference or Lean."""
+    return _published_scope_coverage(directory,out,coverage,citations=True)
+
+
+def _published_scope_coverage(directory,out,coverage,*,citations):
     from collections import Counter,defaultdict
     from pathlib import Path
     from . import uscode_uslm as u, uscode_definitions as d
@@ -3254,11 +3367,15 @@ def published_negative_coverage(directory, *, out, coverage=None):
     from .uscode_uslm import require, file_sha
 
     root,out = Path(directory).absolute(),Path(out).absolute()
-    prior = root/"evidence/coverage/v5" if coverage is None else Path(coverage).absolute()
+    prior_pin = _PASSAGE_PRIOR if citations else _NEGATIVE_PRIOR
+    selection = hub._CITATION_CHECKPOINT if citations else hub._NEGATIVE_CHECKPOINT
+    files = hub._CITATION_FILES if citations else hub._NEGATIVE_FILES
+    cycle = "cycle_without_relation" if citations else "cycle_without_force"
+    prior = root/("evidence/coverage/v6" if citations else "evidence/coverage/v5") if coverage is None else Path(coverage).absolute()
     require(all(v.resolve()==v for v in (root,prior,out)) and not out.exists() and
             prior not in out.parents and root not in out.parents,"fresh external coverage output required")
-    targets,survey = _negative_public_targets(root,prior)
-    report = d._pinned_json(prior/"summary.json",_NEGATIVE_PRIOR)
+    targets,survey = _public_scope_targets(root,prior,citations=True) if citations else _negative_public_targets(root,prior)
+    report = d._pinned_json(prior/"summary.json",prior_pin)
     titles = defaultdict(Counter)
     source = prior/"remaining.tsv"
     delta,rest = out/"parts.tsv",out/"remaining.tsv"
@@ -3266,7 +3383,7 @@ def published_negative_coverage(directory, *, out, coverage=None):
     with source.open("rb") as old,delta.open("xb") as new,rest.open("xb") as missing:
         missing.write(next(old))
         new.write(d._tsv("id","prior","history_sha256","group","origin","forward","reverse","through_lean",
-                         "through_prose","cycle_without_force","alternatives","term_sha256","module","line"))
+                         "through_prose",cycle,"alternatives","term_sha256","module","line"))
         for raw in old:
             key,origin,kind,flags,pin,history = raw.decode().removesuffix("\n").split("\t")
             counts = titles[key.partition(":")[0]]
@@ -3278,14 +3395,17 @@ def published_negative_coverage(directory, *, out, coverage=None):
                 continue
             site,obs,loc = targets.pop(key)
             require((site["kind"],site["flags"],site["text_sha256"],site["history_sha256"])==
-                    (kind,int(flags),pin,history),"negative occurrence changed")
+                    (kind,int(flags),pin,history),"scope occurrence changed")
             checks = obs["checks"]
             counts.update(("added",obs["origin"],"group:"+obs["group"]))
-            counts["alternatives"] += len(obs["alternatives"])
+            alternatives = loc["views"] if citations else len(obs["alternatives"])
+            counts["alternatives"] += alternatives
+            if citations:
+                counts["sites"] += loc["links"]
             counts.update({key:int(v) for key,v in checks.items()})
             new.write(d._tsv(key,origin,history,obs["group"],obs["origin"],
-                    *(int(checks[k]) for k in ("forward","reverse","through_lean","through_prose","cycle_without_force")),
-                    len(obs["alternatives"]),loc["term_sha256"],loc["module"],loc["line"]))
+                    *(int(checks[k]) for k in ("forward","reverse","through_lean","through_prose",cycle)),
+                    alternatives,loc["term_sha256"],loc["module"],loc["line"]))
     require(not targets and file_sha(source)==report["files"]["remaining.tsv"],"changed coverage base")
     total = Counter()
     for title,prev in report["titles"].items():
@@ -3293,14 +3413,14 @@ def published_negative_coverage(directory, *, out, coverage=None):
         counts.update(parts=prev["parts"],blocks=prev["blocks"],starting_union=prev["union_with_rules"],
                       union_with_rules=prev["union_with_rules"]+counts["added"])
         require(counts["remaining"]+counts["added"]==prev.get("remaining",0) and
-                counts["parts"]==counts["remaining"]+counts["union_with_rules"],"negative part imbalance")
+                counts["parts"]==counts["remaining"]+counts["union_with_rules"],"scope part imbalance")
         total.update(counts)
     require(set(titles)==set(report["titles"]) and total["parts"]==report["counts"]["parts"] and
             total["added"]==survey["hypothesis"]==total["prediction"]+total["rule"] and
             total["remaining"]==survey["open"]+survey["other"]+survey["excluded"],"changed coverage count")
-    result = dict(schema="legal-uslm-negative-coverage/v1",books_sha256=u._PUBLIC_BOOKS_SHA256,
-                  prior_sha256=_NEGATIVE_PRIOR,proof_index_sha256=hub._NEGATIVE_FILES["proofs/files.json"],
-                  checkpoint_sha256=hub._NEGATIVE_CHECKPOINT,titles=dict(titles),counts=dict(total),
+    result = dict(schema="legal-uslm-reference-coverage/v1" if citations else "legal-uslm-negative-coverage/v1",books_sha256=u._PUBLIC_BOOKS_SHA256,
+                  prior_sha256=prior_pin,proof_index_sha256=files["proofs/files.json"],
+                  checkpoint_sha256=selection,titles=dict(titles),counts=dict(total),
                   survey={k:v for k,v in survey.items() if not k.startswith("split:")},
                   files={f.name:file_sha(f) for f in (delta,rest)},admitted=False,formalized=False,
                   physical_crosswalk_replayed=False,independent_review_required=False,trained=False,

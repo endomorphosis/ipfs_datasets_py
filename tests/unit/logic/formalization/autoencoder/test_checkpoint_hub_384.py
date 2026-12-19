@@ -435,6 +435,93 @@ def test_reading_uses_shared_collection_weights_without_changing_old_manifests(t
         plan()
 
 
+def test_reference_downloads_bind_parents_without_fetching_labels_by_default(tmp_path):
+    data,_ = _paired_inventory(tmp_path)
+    data["schema"] = hub._CITATION_DOWNLOAD
+    data["models"] = dict(effect=[hub._EFFECT_CHECKPOINT,hub._EFFECT_PARENT],
+                          collection=[hub._BRANCH_CHECKPOINT],negative=[hub._NEGATIVE_CHECKPOINT],
+                          citation=[hub._CITATION_CHECKPOINT,hub._CITATION_PARENT])
+    files = data["files"] = {}
+    dummy = dict(sha256="a"*64,bytes=1)
+    b = hub._CITATION_BASE
+    for k in ("LICENSE","requirements.txt","ORIGIN.json","ipfs_datasets_py/logic/autoformal/uscode_roundtrip.py",
+              "ipfs_datasets_py/logic/formalization/autoencoder/checkpoint_hub.py"):
+        files[hub._CITATION_RUNTIME+k] = dummy
+    for k,pin in hub._CITATION_FILES.items():
+        files[b+k] = dict(dummy,sha256=pin)
+    for arm,pin in zip(("matched","transfer64"),data["models"]["citation"]):
+        files[b+"checkpoints/w64/"+arm+".json"] = dict(dummy,sha256=pin)
+    for k in ("checkpoints/w8/base8.json","pairs/train.jsonl","pairs/development.jsonl",
+              "proofs/sources/holdout.jsonl","graph/edges.jsonl","feedback/controls.json"):
+        files[b+k] = dummy
+    for name in ("summary.json","remaining.tsv"):
+        files["evidence/coverage/v6/"+name] = dummy
+    manifest = tmp_path/"downloads.json"
+    def plan(training=False,**options):
+        raw = hub._raw(data)
+        manifest.write_bytes(raw)
+        return hub._paired_inventory(manifest,hashlib.sha256(raw).hexdigest(),"citation",
+                                     training=training,library=False,**options)
+    normal = plan()
+    assert normal[b+"checkpoints/w64/matched.json"]["kind"]=="model"
+    assert normal[b+"strategies/lock.json"]["kind"]=="dataset"
+    assert not any(k.startswith(tuple(b+p+"/" for p in ("pairs","proofs","graph","feedback"))) for k in normal)
+    lead = "usc01.xml:46:0"
+    assert set(plan(saved_citation=lead))-set(normal)=={b+"proofs/lookup.json",b+"proofs/receipt.json"}
+    train = plan(training=True)
+    assert train[b+"checkpoints/w8/base8.json"]["kind"]=="model"
+    assert train[b+"pairs/train.jsonl"]["kind"]=="dataset"
+    assert not any(k.startswith((b+"proofs/",b+"graph/")) for k in train)
+    full = plan(citations=True)
+    assert b+"proofs/sources/holdout.jsonl" in full and b+"graph/edges.jsonl" in full
+    for opts in (dict(saved_citation=lead,citations=True),dict(saved_citation=lead,negatives=True),
+                 dict(saved_citation="usc01.xml:0:0"),dict(saved_citation="../usc01.xml:1:0"),
+                 dict(saved_citation=lead,saved_negative=lead)):
+        with pytest.raises(ValueError):
+            plan(**opts)
+    files[b+"proofs/receipt.json"] = dummy
+    with pytest.raises(ValueError):
+        plan(saved_citation=lead)
+    files[b+"checkpoints/w64/transfer64.json"] = dummy
+    with pytest.raises(ValueError):
+        plan()
+
+
+def test_saved_citation_binds_actual_line_and_keeps_role_failures(tmp_path,monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import uscode_roundtrip as rt
+    text = "Except as provided in this section, notice is required."
+    term = rt.citation_rule(text)
+    raw = ("namespace Example\ndef emitted : Packet := "+term+"\nend Example\n").encode()
+    name,key = "USCodeReferences0101","usc01.xml:46:0"
+    path = tmp_path/hub._CITATION_BASE/"proofs/lean"/(name+".lean")
+    path.parent.mkdir(parents=True)
+    path.write_bytes(raw)
+    meta = dict(counts={"checked":9000},passed=True,meaning_selected=False,
+                results=[dict(module=name,source_sha256=rt.sha(raw))])
+    units = dict.fromkeys(range(8999))
+    units[key] = [name,2,rt.sha(term.encode()),rt.sha(text.encode()),"rule","selected","train",True,1]
+    guide = dict(schema="uslm-reference-lookup/v1",checkpoint_sha256=hub._CITATION_CHECKPOINT,
+                 receipt_sha256=hub._CITATION_FILES["proofs/receipt.json"],entries=units)
+    monkeypatch.setattr(hub,"_citation_manifest",lambda root,k:guide if k.endswith("lookup.json") else meta)
+    record=rt.read_published_citation(tmp_path,key)
+    assert record["term"]==term and record["declaration_origin"]=="rule" and record["recorded_reverse_exact"]
+    assert not record["binding_resolved"] and not record["meaning_selected"]
+    units[key][3]="b"*64
+    with pytest.raises(ValueError):
+        rt.read_published_citation(tmp_path,key)
+    units[key][3]=rt.sha(text.encode())
+    path.write_bytes(raw+b"-- changed")
+    with pytest.raises(ValueError):
+        rt.read_published_citation(tmp_path,key)
+    wrong = term.replace(".exception",".condition")
+    raw = raw.replace(term.encode(),wrong.encode())
+    path.write_bytes(raw)
+    meta["results"][0]["source_sha256"]=rt.sha(raw)
+    units[key][2]=rt.sha(wrong.encode())
+    with pytest.raises(ValueError):
+        rt.read_published_citation(tmp_path,key)
+
+
 def test_negative_public_requests_bind_checkpoint_and_separate_training(tmp_path):
     data,_ = _paired_inventory(tmp_path)
     rt = hub._NEGATIVE_RUNTIME

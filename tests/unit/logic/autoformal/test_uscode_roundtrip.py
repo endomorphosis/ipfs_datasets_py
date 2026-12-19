@@ -76,6 +76,48 @@ def test_reference_windows_reassemble_both_streams_and_refuse_foreign_pointers(m
         p._tiled_generation("assisted",[p._citation_pair(sample,"encode")["source"]],"encode",192)
 
 
+def test_reference_train_development_is_not_a_gradient_file(tmp_path,monkeypatch):
+    from ipfs_datasets_py.logic.formalization.autoencoder import checkpoint_hub as hub
+    directory = tmp_path/"references/v1/pairs"
+    directory.mkdir(parents=True)
+    x = "Except as provided in this section, see paragraph (2)."
+    row = dict(text=x,lean=p.citation_rule(x),reconstruction=x,reading=None,id="usc01.xml:46:0",
+               profile="citation",split="train",cluster="c",parent="sec1",arity=2,
+               source_member="usc01.xml",record_sha256="2"*64,cohort_sha256="3"*64)
+    raw = p.wire(row)
+    manifest = dict(training_only=True,files={"development":{"sha256":p.sha(raw),"rows":1,"bytes":len(raw)}})
+    monkeypatch.setattr(hub,"_citation_manifest",lambda root,n:manifest)
+    file = directory/"development.jsonl"
+    file.write_bytes(raw)
+    with pytest.raises(ValueError):
+        p.read_paired_examples(file,"citation",split="train",limit=1)
+    rows,items = p.read_paired_examples(file,"citation",split="validation",limit=1)
+    assert rows[0]["split"]=="validation" and rows[0]["reconstruction"]==x
+    assert Counter(i["direction"] for i in items)=={"encode":2,"decode":2}
+    with pytest.raises(ValueError):
+        p._release_pair(dict(rows[0],lean=row["lean"].replace(".exception",".condition")),"citation")
+    file.write_bytes(raw+raw)
+    with pytest.raises(ValueError):
+        p.read_paired_examples(file,"citation",split="validation",limit=1)
+
+
+def test_reference_cli_roundtrip_cannot_repair_a_failed_role(tmp_path,monkeypatch,capsys):
+    import json
+    pytest.importorskip("torch")
+    x = "Except as provided in this section, notice is required."
+    bad = p.citation_rule(x).replace(".exception",".condition")
+    monkeypatch.setattr(p,"load_paired_release",lambda *a,**k:dict())
+    def predict(state,profile,text,direction,**kwargs):
+        if direction=="decode":
+            assert text==bad
+            return dict(generated=True,value=x)
+        return dict(generated=True,value=bad,cue_check=p.inspect_citation_prediction(x,bad))
+    monkeypatch.setattr(p,"predict_paired",predict)
+    assert p._paired_cli(["--model-dir",str(tmp_path),"--profile","citation","roundtrip","--input",x])==1
+    record=json.loads(capsys.readouterr().out)
+    assert record["wording_exact"] and not record["roundtrip_and_cues"]
+
+
 def test_negative_predictions_must_preserve_scope_and_force():
     text = "None of the documents in the office may be copied."
     term = p.negative_subject_term(text)

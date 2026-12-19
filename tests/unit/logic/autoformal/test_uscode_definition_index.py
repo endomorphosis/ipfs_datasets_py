@@ -5,6 +5,33 @@ import pytest
 from ipfs_datasets_py.logic.autoformal import corpus_index as ci, uscode_uslm as u
 
 
+def test_reference_coverage_consumes_only_open_coordinates(tmp_path,monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import uscode_definitions as defs
+    prior=tmp_path/"before"
+    prior.mkdir()
+    source=prior/"remaining.tsv"
+    a,b="usc01.xml:10:0","usc01.xml:11:0"
+    source.write_text("header\n"+a+"\tnone\tphrase\t1\ttext\thistory\n"+b+"\tnone\tword\t2\tother\tpast\n")
+    receipt=dict(files={"remaining.tsv":u.file_sha(source)},counts={"parts":4},
+                 titles={"usc01.xml":dict(parts=4,blocks=3,union_with_rules=2,remaining=2)})
+    monkeypatch.setattr(defs,"_pinned_json",lambda path,pin:receipt)
+    target=(dict(kind="phrase",flags=1,text_sha256="text",history_sha256="history"),
+            dict(origin="rule",group="gap",checks=dict(forward=False,reverse=True,through_lean=True,
+                                                       through_prose=False,cycle_without_relation=True)),
+            dict(links=1,views=2,term_sha256="term",module="USCodeReferences0101",line=4))
+    def targets(root,previous,*,citations):
+        assert citations and previous==prior
+        return {a:target},dict(open=1,other=0,excluded=0,hypothesis=1)
+    monkeypatch.setattr(ci,"_public_scope_targets",targets)
+    info=ci.published_citation_coverage(tmp_path/"library",out=tmp_path/"result",coverage=prior)
+    counts=info["counts"]
+    assert counts["union_with_rules"]==3 and counts["remaining"]==1 and counts["cycle_without_relation"]==1
+    assert counts["rule"]==1 and not counts["forward"] and not info["formalized"]
+    target[0]["text_sha256"]="other"
+    with pytest.raises(ValueError,match="scope occurrence"):
+        ci.published_citation_coverage(tmp_path/"library",out=tmp_path/"changed",coverage=prior)
+
+
 @pytest.mark.parametrize("target",["/us/usc/t18/s209/a","/us/usc/t18/s209","/us/usc/t17/s209/a"])
 def test_reference_xml_targets_require_every_qualifier_and_preserve_offsets(target):
     from collections import Counter

@@ -7954,75 +7954,7 @@ def _citation_populations(directory,pin,partitions):
     return train,dev,examples,excluded
 
 
-def _citation_responses(train,examples,marks,cases):
-    """Use active separation witnesses for changing the printed role.
-
-    This is not a preference between readings *within* a role. Reject only
-    substitutions that fail a literal check and change the vector of
-    available readings in at least one active assignment. Different
-    enumerations of the same set may not serve as a negative example.
-    """
-    from . import legal_relational_contrast as contrast
-
-    observed = cases["comparison"]
-    names = observed["alternatives"]
-    require(names==list(contrast._REFERENCE_READINGS) and not cases["errors"] and
-            len(marks)==len(train), "different reference cases")
-    worlds = {r["case"]:r["values"] for r in observed["observations"]
-              if r["case"].startswith("n1") and all(r["active"])}
-    require(len(worlds)==4, "missing active checks")
-    def table(role):
-        labels = contrast._REFERENCE_ALTERNATIVES[role]
-        return {key:sorted({v[names.index(n)] for n in labels}) for key,v in worlds.items()}
-    roles = sorted({token[4:] for r in examples if r["direction"]=="encode"
-                    for token in r["target"].split() if token.startswith("role")})
-    tables = {r:table(r) for r in roles}
-    require(set(roles)<=set(pairs._CITATION_MODES), "unsupported reference contrast")
-    # Exclude empty pointer-only alternatives. No course of action is
-    # inferred from a citation which merely qualifies another locator.
-    supported = [r for r in roles if contrast._REFERENCE_ALTERNATIVES[r]]
-    bindings = {r["id"]:r for r in marks}
-    population = {r["id"]:r for r in train}
-    checks,choices = [],[]
-    for entry in examples:
-        if entry["direction"]!="encode":
-            continue
-        key,slot,direction = entry["id"].rsplit("/",2)
-        row,mark = population[key],bindings[key]
-        require(direction=="encode" and row["split"]=="train" and
-                mark["source_sha256"]==sha(row["wording"].encode()) and
-                mark["term_sha256"]==sha(row["term"].encode()) and
-                int(slot)<mark["links"],"unverified reference control")
-        role = row["modes"][int(slot)]
-        if role not in supported:
-            continue
-        bad, evidence = [], []
-        for rival in sorted(supported,key=lambda r:sha(wire([entry["id"],r]))):
-            witness = next((k for k,t in tables[role].items() if t!=tables[rival][k]),None)
-            if not witness:
-                continue
-            fields = pairs.parse_citation_term(row["term"])
-            s = fields[0][int(slot)]
-            require(s[3]==role, "wrong reference field")
-            s[3] = rival
-            other = pairs.citation_term(fields)
-            inspection = pairs.inspect_citation_prediction(row["wording"],other)
-            require(inspection["status"]=="different_relation_or_locator" and inspection["recovered"]
-                    and not inspection["supported"], "unseparated reference choice")
-            candidate = entry["target"].split()
-            index = candidate.index("role"+role)
-            candidate[index] = "role"+rival
-            bad.append(" ".join(candidate))
-            evidence.append(dict(role=rival,term_sha256=sha(other.encode()),case=witness,
-                                 kept=tables[role][witness],changed=tables[rival][witness]))
-            if len(bad)==2:
-                break
-        require(len(bad)==2,"no active alternative witnesses")
-        choices.append(dict(id=entry["id"],target=entry["target"],rejected=bad,reward=1.0))
-        checks.append(dict(id=entry["id"],role=role,slot=int(slot),module=mark["module"],
-                           namespace=mark["namespace"],readback_sha256=mark["readback_sha256"],rivals=evidence))
-    require(len(choices)>=128,"insufficient distinct training controls")
-    return choices,checks
+_citation_responses = pairs._citation_responses
 
 
 def check_citation_training(directory, *, manifest_sha256, partitions, local, out):
