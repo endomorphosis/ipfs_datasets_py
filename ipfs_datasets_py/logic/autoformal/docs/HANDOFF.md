@@ -1,5 +1,18 @@
 # Current handoff
 
+## Check each source behind a proof before using it for training
+
+For [checked feedback](ARCHITECTURE.md#checked-proof-feedback-and-training-updates),
+follow the selected receipt digest to its claim. Check the review status
+of each source it names, including definitions and supporting premises.
+A proof can replay successfully while its training use remains blocked.
+
+The regression tests exercise both training paths with fictional data.
+They cover sources inherited through a premise, unused assumptions and
+distinct receipts with the same display ID. A separate replay of a
+saved Lean proof kept the held-out sample out of both the eligible set
+and the update count.
+
 ## Check restored proofs before resuming cache writes
 
 If a cache write reports a changed file, keep both backups. Reopen the

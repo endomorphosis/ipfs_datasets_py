@@ -1222,9 +1222,23 @@ class ProofFeedbackTrainingTarget:
         ]
         if not selected_sources:
             raise ProofFeedbackTrustError("checked obligation does not bind the current sample source")
-        reviewed_statuses = {SourceReviewStatus.HUMAN_REVIEWED, SourceReviewStatus.TRUSTED_FIXTURE}
-        if any(source.review_status not in reviewed_statuses for source in selected_sources):
-            raise ProofFeedbackTrustError("checked obligation requires a reviewed sample source")
+        # Cache replay requires this claim to cover the selected obligation,
+        # its premises and their transitive source bindings. The sample digest
+        # alone cannot identify sources for a separate definition or premise.
+        binding = next(
+            (entry for entry in proof.proof_bindings if entry["receipt_digest"] == receipt.digest), None
+        )
+        if binding is None:
+            raise ProofFeedbackTrustError("checked receipt requires its selected proof binding")
+        claim_refs = frozenset(binding["claim"]["source_refs"])
+        statuses = {
+            source.review_status for source in artifact.source_map.sources if source.ref_id in claim_refs
+        }
+        reviewed = {SourceReviewStatus.HUMAN_REVIEWED, SourceReviewStatus.TRUSTED_FIXTURE}
+        if not statuses or not statuses.issubset(reviewed):
+            raise ProofFeedbackTrustError(
+                "checked obligation requires a reviewed sample source and reviewed supporting sources"
+            )
         citation = sample.citation
         cited_sources = [
             source for source in selected_sources if source.metadata.get("citation") == citation
@@ -1240,16 +1254,11 @@ class ProofFeedbackTrainingTarget:
         if (legacy_identity != sample.modal_ir.canonical_hash()
                 or artifact.declaration_digest != f"sha256:{legacy_identity}"):
             raise ProofFeedbackTrustError("checked artifact does not bind the current modal interpretation")
-        if any(source.review_status is SourceReviewStatus.HUMAN_REVIEWED for source in selected_sources):
+        if SourceReviewStatus.HUMAN_REVIEWED in statuses:
             # Cache replay preserves fictional proofs for fixture consumers.
             # Human-reviewed bytes require a real observation on the selected receipt.
-            binding = next(
-                (entry for entry in proof.proof_bindings if entry["receipt_digest"] == receipt.digest), None
-            )
-            if binding is None or (
-                binding["result"]["payload"]["kernel_receipt"]["native_identity"]["observation_kind"]
-                != "bounded_native_version_probe"
-            ):
+            identity = binding["result"]["payload"]["kernel_receipt"]["native_identity"]
+            if identity["observation_kind"] != "bounded_native_version_probe":
                 raise ProofFeedbackTrustError("human-reviewed source requires observed native Lean evidence")
         return KernelReconstructionFeedback(
             status="proved",
