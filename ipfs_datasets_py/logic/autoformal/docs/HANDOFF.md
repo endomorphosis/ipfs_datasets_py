@@ -12593,6 +12593,12 @@ Reviewed retention now reports unsupported rate against all rows in the frozen e
 
 Fresh reservation feedback preserves each previously two-way exact occurrence alongside its aggregate baseline. A replacement success cannot compensate for a lost retained occurrence. Staging and protected evaluation check saved forecasts against the whole rows. Historical replay uses its pinned selection rule. The reconciled local tests cover the published USLM partition checks and the occurrence-retention controls.
 
+Qwen v9/v10 saved-output replay now checks the loader receipt against the original request's ordered assets and model/optimizer pair, backend identity, source and runtime pins, and restoration and authority flags. Even when the producer returns an observed batch error, the saved load must still match. Local regressions verify these checks on authored records. The archived pretrained source-only and rich-context comparisons remain at three incomplete outputs per arm. A lexical arm matched to that pretrained pair and population remains unmeasured in the saved evidence.
+
+Evaluation graph summaries add measured build durations before rounding the total to milliseconds. Warm graph hits reuse the saved graph and do not add a computation.
+
+Reviewed relation masks refuse an incompatible label for the same authenticated source and complete formal view even when two separately pinned assessments describe it. The mask retains its existing abstention for unknown or analogy labels. The local regression replays both assessments in V2 and retains the same-assessment controls in V2, V3, and V4.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer

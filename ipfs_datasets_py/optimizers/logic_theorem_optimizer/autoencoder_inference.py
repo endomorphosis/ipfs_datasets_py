@@ -254,6 +254,45 @@ def _reviewed_evaluation_measurement_cases(rows, evaluation, generation, checkpo
     return cases, join_scope
 
 
+def _check_profiled_qwen_loader_output(loader, request):
+    """Bind the saved v9/v10 load and restore receipt to the original request."""
+    from . import autoencoder_training_worker as worker
+
+    asset_names = ("recipe_artifact", "model_config_artifact", "tokenizer_artifact",
+                   "license_artifact", "model_checkpoint", "optimizer_checkpoint")
+    expected = {
+        "schema": "reviewed-local-decoder-runtime-load/v2",
+        "artifacts": [request["assets"][name] for name in asset_names],
+        "producer_pins": request["source_sha256"],
+        "expected_backend_identity": request["backend_identity"],
+        "loaded_backend_identity": request["backend_identity"],
+        "admission_profile": request["admission_profile"],
+        "runtime_profile": request["runtime_profile"],
+        "max_model_bytes": request["max_model_bytes"],
+        "device": "cpu",
+        "dtype": "bfloat16",
+        "checkpoint_restored": True,
+        "matched_pair": True,
+        "load_performed": True,
+        "restore_performed": True,
+        "training_performed": False,
+        "downloads_performed": False,
+        "resource_granted": False,
+        "automatic_old_source_checkpoint_migration": False,
+        "license_bytes_are_permission": False,
+        "pretrained_quality_verified": False,
+        "legal_meaning_verified": False,
+        "proof_authority": False,
+        "convergence_proved": False,
+        "corpus_admitted": False,
+    }
+    if (type(loader) is not dict or not set(expected) <= set(loader)
+            or worker._json_bytes({name: loader[name] for name in expected}) != worker._json_bytes(expected)
+            or type(loader.get("optimizer_steps")) is not int or not 0 <= loader["optimizer_steps"] <= 10**9
+            or loader.get("explicit_source_epoch_migration_performed", False) is not False):
+        raise ValueError("Qwen2 saved loader identity, checkpoint pair or scope differs")
+
+
 def _check_profiled_qwen_evaluation_outputs(cycle, request, evaluation, generation, commitment_sha256):
     """Join Qwen v9/v10 saved dispositions to their original request and scorer."""
     from ...logic.autoformal import training_cycle_inputs as inputs
@@ -1450,10 +1489,13 @@ def _check_reviewed_evaluation_outputs(cycle, request, *, physical_corpus_handof
         if reference.path != path:
             raise ValueError("reviewed output artifact path differs from original request")
         load_evaluation = (digest_omitted or profiled_qwen) and name == "evaluation"
+        check_qwen_loader = profiled_qwen and name == "loader"
         body = worker._reviewed_decoder_artifact(reference, limit=REVIEWED_EVALUATION_OUTPUT_LIMIT,
-                                                 load=load_evaluation or source_bound)
+                                                 load=load_evaluation or check_qwen_loader or source_bound)
         if load_evaluation:
             evaluation_bytes = body
+        if check_qwen_loader:
+            _check_profiled_qwen_loader_output(worker._parse_json(body), request)
         if source_bound:
             source_bound_outputs[name] = worker._parse_json(body)
     if source_bound:
