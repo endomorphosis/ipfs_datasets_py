@@ -1,5 +1,21 @@
 # Current handoff
 
+## Recheck producer pins on cache restart
+
+Both a saved census and a worker completion let an incomplete rendering
+survive a restart. The prior producer list omitted the two files that
+determine whether a rendering covers every clause. With [the updated
+fingerprint](ARCHITECTURE.md#reopen-cached-spans-when-coverage-rules-change),
+each test cache compiled the affected sentence once and recorded the
+missing second duty as a gap. A current seal survived alongside it.
+
+The [cache regressions](../../../../tests/unit/logic/test_span_cache.py)
+also cover ambiguous saved pins and a failed snapshot write across two
+batches. The [ingest checks](../../../../tests/unit/logic/test_ingest_ipfs_uscode_corpus.py)
+exercise the first claim after reopening. These runs used temporary local
+catalogs. Existing archives, approved edit scopes and review decisions
+are unchanged.
+
 ## Keep incomplete compilations open during repair
 
 The [supervisor](../supervisor_loop.py), [span evidence](../span_evidence.py),
