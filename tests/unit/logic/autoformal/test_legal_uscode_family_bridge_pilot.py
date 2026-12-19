@@ -3984,3 +3984,180 @@ def test_embedded_may_retry_order_preserves_repeated_source_text(monkeypatch, al
             assert entry["requests"][1]["candidate"]["canonical_ir"] == good[i]["canonical_ir"]
     assert not any(result[k] for k in ("admitted", "formalized", "training_executed", "proof_authority"))
     assert frozen == (sources, good)
+
+
+def _period_reading(cue="shall", obj="3 copies", *, gap=" ", actor="The café"):
+    src, row = _literal_prediction(actor, cue, "retain", obj)
+    text = src["source_text"][:-1] + gap + "."
+    src.update(source_text=text, source_sha256=hashlib.sha256(text.encode()).hexdigest())
+    row["source_sha256"] = src["source_sha256"]
+    return src, _digit_rows(row)[0]
+
+
+@pytest.mark.parametrize("cue", tuple(pilot.CUES))
+def test_separated_period_opt_in_preserves_unicode_and_three_inverses(cue):
+    src, row = _period_reading(cue, "1 plan for the café")
+    old = deepcopy((src, row))
+    with pytest.raises(pilot.Refusal, match="incomplete_literal_copy"):
+        pilot.indexed_request_for_prediction(src, row, "a"*64)
+    q = pilot.indexed_request_for_prediction(src, row, "a"*64, allow_separated_period=True)
+    occ, = q["occurrence_bindings"]
+    assert occ["source_text"] == src["source_text"] == q["candidate"]["source_text"]
+    assert q["candidate"]["canonical_ir"] == row["canonical_ir"]
+    assert occ["facets"]["object"]["end_char"] == len(src["source_text"]) - 2
+    assert occ["facets"]["modality"]["start_char"] == len("The café ")
+    terms = []
+    for family in pilot.FAMILIES:
+        r = pilot.bridge.prepare_source_family(family=family, **q)
+        terms.append(dict(family=family, lean_body=r["lean_body"], symbol_table=r["symbol_table"]))
+    adjacent = pilot.ground_wording_options(terms)
+    options = pilot.ground_wording_options(terms, allow_separated_period=True)
+    assert src["source_text"] not in adjacent and src["source_text"] in options
+    assert options == [s for text in adjacent for s in (text, text[:-1] + " .")]
+    assert len(set(options)) == 2 * sum(v == pilot.CUES[cue] for v in pilot.CUES.values())
+    assert (src, row) == old
+
+
+@pytest.mark.parametrize("gap", ["  ", "\t", "\n", "\u00a0", "\r", " ·", "X", ". "])
+def test_separated_period_preserves_unexplained_source_gaps(gap):
+    src, row = _period_reading(gap=gap)
+    res = pilot.select_indexed_literal_prediction(src, ("a"*64, [row]), allow_separated_period=True)
+    assert res["schema"] == "indexed-period-selection/v1" and res["attempts"][0]["rows"] == [row]
+    assert res["selected_sha256"] is None and res["requests"] == []
+    assert res["attempts"][0]["reason"] == "incomplete_literal_copy"
+
+
+@pytest.mark.parametrize("obj", ["3 copies ", " 3 copies"])
+def test_separated_period_never_hides_the_gap_in_a_copied_field(obj):
+    src, row = _period_reading(obj=obj, gap="")
+    with pytest.raises(pilot.Refusal, match="untrimmed_period_field"):
+        pilot.indexed_request_for_prediction(src, row, "a"*64, allow_separated_period=True)
+
+
+def test_separated_period_keeps_adjacent_source_and_binds_digest_and_field_end():
+    s, y = _period_reading(gap="")
+    ordinary = pilot.indexed_request_for_prediction(s, y, "a"*64)
+    assert ordinary == pilot.indexed_request_for_prediction(s, y, "a"*64, allow_separated_period=True)
+    s2, y2 = _period_reading()
+    with pytest.raises(pilot.Refusal, match="source_prediction_hash_disagreement"):
+        pilot.indexed_request_for_prediction(s2, y, "a"*64, allow_separated_period=True)
+    y2["span_diagnostics"]["facets"]["object"]["char_end"] += 1
+    with pytest.raises(pilot.Refusal, match="predicted_facet_exact_source_disagreement"):
+        pilot.indexed_request_for_prediction(s2, y2, "a"*64, allow_separated_period=True)
+
+
+@pytest.mark.parametrize("invalid", [1, None, "false", []])
+def test_separated_period_option_requires_explicit_boolean(invalid):
+    s, y = _period_reading()
+    with pytest.raises(pilot.Refusal, match="period_option_boolean_required"):
+        pilot.select_indexed_literal_prediction(s, ("a"*64, [y]), allow_separated_period=invalid)
+    with pytest.raises(pilot.Refusal, match="period_option_boolean_required"):
+        pilot.ground_wording_options([], allow_separated_period=invalid)
+    with pytest.raises(pilot.Refusal, match="period_option_boolean_required"):
+        pilot.recover_indexed_wording([], release_root=None, revision=None, partitions=None,
+                                       allow_separated_period=invalid)
+
+
+def test_separated_period_cannot_change_paired_or_guarded_routing():
+    s, y = _period_reading()
+    with pytest.raises(pilot.Refusal, match="period_option_requires_single_clause"):
+        pilot.select_indexed_literal_prediction(s, ("a"*64, [y]), allow_separated_period=True, explicit_subjects=True)
+    with pytest.raises(pilot.Refusal, match="period_option_requires_plain_ground_terms"):
+        pilot._recover_wording([], None, None, None, allow_separated_period=True, trailing_guard=True)
+
+
+@pytest.mark.parametrize("shared", [True, False])
+def test_separated_period_graph_counts_alternatives_before_matching(tmp_path, monkeypatch, shared):
+    kw = _wording_graph(tmp_path, monkeypatch)
+    nodes = [f"sha256:{i:064x}" for i in (4, 5)]
+    view = _ground_terms()
+    old = pilot.recover_indexed_wording([view]*2, shared_scan=shared, section_node_cids=nodes, **kw)
+    result = pilot.recover_indexed_wording([view]*2, shared_scan=shared, section_node_cids=nodes,
+                                            allow_separated_period=True, **kw)
+    assert result["schema"] == "legal-uscode-indexed-period-wording/v1"
+    assert old["schema"] == "legal-uscode-indexed-ground-wording/v1"
+    assert result["unique_queries"] == 2*old["unique_queries"] == 4
+    assert result["rows"][0]["status"] == "multiple_alignments"
+    a, b = result["section_rows"]
+    assert a["alignments"] == 2 and a["text"] is None and a["selector"] is None
+    assert b["text"] == "The agency must retain records." and b["alignments"] == 1
+    assert [row["quote"] for row in a["options"]] == pilot.ground_wording_options(view, allow_separated_period=True)
+    assert not any(result[key] for key in ("proof_authority", "legal_authority", "formalized", "semantic_acceptance"))
+    expected = [b["selector"]]*2
+    compare = dict(terms=[view]*2, original_selectors=expected, release_id=result["release_id"], partitions=kw["partitions"])
+    answer = pilot.compare_section_wording_origins(result, **compare)
+    assert [r["status"] for r in answer["rows"]] == ["withheld", "same_occurrence"]
+    edited = deepcopy(result)
+    other = _ground_terms(operation="file")
+    edited["section_rows"][1]["terms_sha256"] = edited["rows"][1]["terms_sha256"] = pilot._digest(other)
+    with pytest.raises(pilot.Refusal, match="period_origin_terms_differ"):
+        pilot.compare_section_wording_origins(edited, **dict(compare, terms=[view, other]))
+
+
+def test_separated_period_two_exact_spellings_are_not_unique():
+    terms = _ground_terms()
+    opts = pilot.ground_wording_options(terms, allow_separated_period=True)
+    places = {s: dict(alignments=int(i < 2), status="unique_span" if i < 2 else "no_match",
+                      selector={"ordinal": i} if i < 2 else None) for i, s in enumerate(opts)}
+    assert opts[0][:-1] + " ." == opts[1]
+    withheld = pilot._wording_result(terms, opts, places)
+    assert withheld["alignments"] == 2 and withheld["status"] == "multiple_alignments"
+    assert withheld["text"] is withheld["selector"] is None
+    places[opts[0]] = dict(alignments=0, status="no_match", selector=None)
+    match = pilot._wording_result(terms, opts, places)
+    assert match["text"] == opts[1] and match["selector"] == {"ordinal": 1}
+
+
+def test_separated_period_batch_attempts_only_unresolved_and_keeps_every_refusal(monkeypatch):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_grounding as g
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_digit_residual as d
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_printed_readout as pr
+
+    cp = {"test": 1}
+    parent = g.checkpoint_digest(cp)
+    digit, printed = (hashlib.sha256(v).hexdigest() for v in (b"digit", b"printed"))
+    sources, predictions, calls = [], [], []
+    for i, word in enumerate(("receipts", "2 charts", "maps", "3 books")):
+        src, row = _period_reading(obj=word)
+        sources.append(dict(src, id=str(i)))
+        predictions.append(row)
+    before = deepcopy((sources, predictions))
+    original = [predictions[0]] + [_digit_abstain(row) for row in predictions[1:]]
+
+    class Decoder:
+        def __init__(self, state):
+            assert state == cp
+
+        def decode_formal_logic(self, texts):
+            calls.append(("parent", texts))
+            return dict(checkpoint_sha256=parent, rows=original)
+
+    def second(texts, **cfg):
+        assert cfg["program_sha256"] == digit
+        calls.append(("digit", texts))
+        return dict(checkpoint_sha256=parent, program_sha256=digit, rows=[predictions[1], original[3]],
+                    lookup_calls=4, state_sha256="c"*64, weight_sha256="d"*64)
+
+    def third(texts, **cfg):
+        assert cfg["program_sha256"] == printed
+        calls.append(("printed", texts))
+        return dict(checkpoint_sha256=parent, program_sha256=printed, rows=[predictions[2], original[3]],
+                    lookup_calls=4, state_sha256="e"*64, arm="relative", step=96,
+                    same_torch_version=True, model_state_unchanged=True)
+
+    monkeypatch.setattr(g, "GroundedSpanDecoder", Decoder)
+    monkeypatch.setattr(d, "decode_digit_program", second)
+    monkeypatch.setattr(pr, "decode_printed_program", third)
+    result = pilot.decode_indexed_with_printed_fallback(
+        sources, checkpoint=cp, checkpoint_sha256=parent, program_bytes=b"digit", program_sha256=digit,
+        printed_bytes=b"printed", printed_sha256=printed, allow_separated_period=True)
+    texts = [s["source_text"] for s in sources]
+    assert calls == [("parent", texts), ("digit", [texts[1], texts[3]]), ("printed", texts[2:])]
+    assert result["schema"] == "indexed-period-printed-fallback/v1"
+    assert result["prior"]["schema"] == "indexed-period-digit-fallback/v1"
+    assert result["retried"] == [2, 3]
+    row = result["results"]
+    assert [k["selected_sha256"] for k in row] == [parent, digit, printed, None]
+    assert all(len(k["requests"]) == 3 for k in row[:3]) and not row[3]["requests"]
+    assert len(result["prior"]["results"][3]["attempts"]) == 2
+    assert (sources, predictions) == before

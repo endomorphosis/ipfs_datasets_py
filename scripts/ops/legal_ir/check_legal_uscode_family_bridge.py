@@ -548,12 +548,15 @@ def indexed_guard_request_for_prediction(source, prediction, checkpoint_sha256):
     return _bind_prediction(source, prediction, checkpoint_sha256, positions=positions)
 
 
-def indexed_request_for_prediction(source, prediction, checkpoint_sha256):
+def indexed_request_for_prediction(source, prediction, checkpoint_sha256, *, allow_separated_period=False):
     """Restrict the existing binding to a contiguous literal copy with a final period.
 
     The object is an opaque remainder. It may contain qualifications or
     additional norms. This test of surface coverage cannot rule them out.
+    With allow_separated_period the final full stop may follow one ASCII
+    space. Keep it outside the object. Neither text nor pointers are edited.
     """
+    _require(type(allow_separated_period) is bool, "period_option_boolean_required")
     request = request_for_prediction(source, prediction, checkpoint_sha256)
     facets = request["occurrence_bindings"][0]["facets"]
     start, parts = 0, []
@@ -563,7 +566,12 @@ def indexed_request_for_prediction(source, prediction, checkpoint_sha256):
         start = facet["end_char"] + 1
         parts.append(facet["source_text"])
     _require(not any(c.isspace() for c in parts[2]), "composite_action")
-    _require(" ".join(parts) + "." == source["source_text"], "incomplete_literal_copy")
+    ending = "."
+    if allow_separated_period:
+        _require(all(part == part.strip() for part in parts), "untrimmed_period_field")
+        if source["source_text"].endswith(" ."):
+            ending = " ."
+    _require(" ".join(parts) + ending == source["source_text"], "incomplete_literal_copy")
     _validate_indexed_context(source["source_text"], facets["modality"]["start_char"],
                               facets["modality"]["end_char"])
     return request
@@ -810,7 +818,7 @@ def _literal_views(source, explicit_subjects):
     return [source]
 
 
-def _literal_attempt(source, views, proposal, explicit_subjects, *, embedded=False):
+def _literal_attempt(source, views, proposal, explicit_subjects, *, embedded=False, allow_separated_period=False):
     _require(type(proposal) in (list, tuple) and len(proposal) == 2, "one_digest_and_literal_rows_required")
     pin, rows = proposal
     _require(type(pin) is str and re.fullmatch(r"[0-9a-f]{64}", pin)
@@ -844,33 +852,44 @@ def _literal_attempt(source, views, proposal, explicit_subjects, *, embedded=Fal
         if explicit_subjects:
             pair = paired_modal_requests_for_predictions(source, rows, pin, explicit_subjects=True)
             return slot, pair["requests"]
-        bind = indexed_embedded_request_for_prediction if embedded else indexed_request_for_prediction
-        request = bind(source, rows[0], pin)
+        if embedded:
+            request = indexed_embedded_request_for_prediction(source, rows[0], pin)
+        else:
+            request = indexed_request_for_prediction(source, rows[0], pin, allow_separated_period=allow_separated_period)
         return slot, [dict(deepcopy(request), family=f) for f in FAMILIES]
     except Refusal as error:
         slot["reason"] = str(error)
         return slot, []
 
 
-def select_indexed_literal_prediction(source, primary, *, fallback=None, explicit_subjects=False):
+def _literal_period_options(allow_separated_period, explicit_subjects):
+    _require(type(allow_separated_period) is bool, "period_option_boolean_required")
+    _require(not (allow_separated_period and explicit_subjects), "period_option_requires_single_clause")
+    return {"allow_separated_period": True} if allow_separated_period else {}
+
+
+def select_indexed_literal_prediction(source, primary, *, fallback=None, explicit_subjects=False,
+                                      allow_separated_period=False):
     """Bind a frozen reading first. On refusal only, try one complete ASCII-digit alternative.
 
     Proposals are (effective digest, original row list). Only attempted rows
     are inspected and retained. A bound reading is a literal surface match.
     No attachment, legal meaning, proof, checkpoint or target is authenticated.
     """
+    period = _literal_period_options(allow_separated_period, explicit_subjects)
     views = _literal_views(source, explicit_subjects)
     eligible = any(re.search("[0-9]", v["source_text"]) is not None for v in views)
-    slot, requests = _literal_attempt(source, views, primary, explicit_subjects)
+    slot, requests = _literal_attempt(source, views, primary, explicit_subjects, **period)
     attempts = [slot]
     if fallback is not None:
         _require(type(fallback) in (list, tuple) and len(fallback) == 2 and type(fallback[0]) is str
                  and re.fullmatch(r"[0-9a-f]{64}", fallback[0]) and fallback[0] != primary[0],
                  "distinct_literal_digests_required")
         if eligible and not requests:
-            slot, requests = _literal_attempt(source, views, fallback, explicit_subjects)
+            slot, requests = _literal_attempt(source, views, fallback, explicit_subjects, **period)
             attempts.append(slot)
-    return dict(schema="indexed-literal-selection/v1", source_id=source["id"],
+    schema = "indexed-period-selection/v1" if period else "indexed-literal-selection/v1"
+    return dict(schema=schema, source_id=source["id"],
                 source_sha256=source["source_sha256"], digit_eligible=eligible, explicit_subjects=explicit_subjects,
                 attempts=attempts, selected_sha256=slot["effective_sha256"] if requests else None,
                 requests=requests, source_semantics_verified=False, actor_attachment_verified=False,
@@ -878,12 +897,13 @@ def select_indexed_literal_prediction(source, primary, *, fallback=None, explici
 
 
 def decode_indexed_with_digit_fallback(sources, *, checkpoint, checkpoint_sha256, program_bytes,
-                                       program_sha256, explicit_subjects=False):
+                                       program_sha256, explicit_subjects=False, allow_separated_period=False):
     """Run a frozen CPU parent on all views and its digit intervention on eligible refusals only."""
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_grounding as ground
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_span_digit_residual import decode_digit_program
 
     _require(type(sources) in (list, tuple) and 1 <= len(sources) <= 64, "bounded_literal_batch_required")
+    period = _literal_period_options(allow_separated_period, explicit_subjects)
     groups = [_literal_views(s, explicit_subjects) for s in sources]
     _require(len({s["id"] for s in sources}) == len(sources), "distinct_literal_source_ids_required")
     _require(type(program_bytes) is bytes and 0 < len(program_bytes) <= 1024**2
@@ -900,7 +920,7 @@ def decode_indexed_with_digit_fallback(sources, *, checkpoint, checkpoint_sha256
              "literal_parent_batch_differs")
     width = len(groups[0])
     primary = [(checkpoint_sha256, original["rows"][i:i+width]) for i in range(0, len(texts), width)]
-    options = dict(explicit_subjects=explicit_subjects)
+    options = dict(explicit_subjects=explicit_subjects, **period)
     results = [select_indexed_literal_prediction(s, p, **options) for s, p in zip(sources, primary, strict=True)]
     pending = [i for i, r in enumerate(results) if r["digit_eligible"] and not r["requests"]]
     intervention = None
@@ -914,7 +934,8 @@ def decode_indexed_with_digit_fallback(sources, *, checkpoint, checkpoint_sha256
         for j, i in enumerate(pending):
             fallback = (program_sha256, trial["rows"][j*width:(j+1)*width])
             results[i] = select_indexed_literal_prediction(sources[i], primary[i], fallback=fallback, **options)
-    return dict(schema="indexed-digit-fallback/v1", checkpoint_sha256=checkpoint_sha256,
+    schema = "indexed-period-digit-fallback/v1" if period else "indexed-digit-fallback/v1"
+    return dict(schema=schema, checkpoint_sha256=checkpoint_sha256,
                 program_sha256=program_sha256, intervention=intervention, results=results,
                 parent_views=len(texts), intervention_views=width*len(pending), target_access=False,
                 training_executed=False, admitted=False, formalized=False, proof_authority=False,
@@ -922,21 +943,23 @@ def decode_indexed_with_digit_fallback(sources, *, checkpoint, checkpoint_sha256
 
 
 def decode_indexed_with_printed_fallback(sources, *, checkpoint, checkpoint_sha256, program_bytes,
-                                         program_sha256, printed_bytes, printed_sha256):
+                                         program_sha256, printed_bytes, printed_sha256, allow_separated_period=False):
     """Try a printed-boundary readout only on unresolved single-clause inputs.
 
     The digit route, including its refusals, is retained under "prior".
     Each retried row in "results" describes just its new attempt. Bindings
     are provisional. The next word can be a list marker or a modifier.
+    The period option applies to all attempts, including any retries.
     """
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_span_printed_readout import decode_printed_program
 
     _require(type(printed_bytes) is bytes and 0 < len(printed_bytes) <= 1024**2
              and type(printed_sha256) is str and printed_sha256 not in (checkpoint_sha256, program_sha256)
              and hashlib.sha256(printed_bytes).hexdigest() == printed_sha256, "printed_program_pin_differs")
+    period = _literal_period_options(allow_separated_period, False)
     prior = decode_indexed_with_digit_fallback(
         sources, checkpoint=checkpoint, checkpoint_sha256=checkpoint_sha256,
-        program_bytes=program_bytes, program_sha256=program_sha256)
+        program_bytes=program_bytes, program_sha256=program_sha256, **period)
     results = deepcopy(prior["results"])
     pending = [i for i, result in enumerate(results) if not result["requests"]]
     intervention = None
@@ -949,8 +972,9 @@ def decode_indexed_with_printed_fallback(sources, *, checkpoint, checkpoint_sha2
                  and trial["model_state_unchanged"] is True, "printed_intervention_batch_differs")
         intervention = {k: trial[k] for k in ("state_sha256", "arm", "step", "lookup_calls", "same_torch_version")}
         for index, row in zip(pending, trial["rows"], strict=True):
-            results[index] = select_indexed_literal_prediction(sources[index], (printed_sha256, [row]))
-    return dict(schema="indexed-printed-fallback/v1", checkpoint_sha256=checkpoint_sha256, prior=prior,
+            results[index] = select_indexed_literal_prediction(sources[index], (printed_sha256, [row]), **period)
+    schema = "indexed-period-printed-fallback/v1" if period else "indexed-printed-fallback/v1"
+    return dict(schema=schema, checkpoint_sha256=checkpoint_sha256, prior=prior,
                 printed_sha256=printed_sha256, intervention=intervention, retried=pending, results=results,
                 target_access=False, training_executed=False, admitted=False, formalized=False, proof_authority=False,
                 source_semantics_verified=False, checkpoint_promoted=False)
@@ -1245,15 +1269,21 @@ def _validate_indexed_lookup(page, local, partitions, *, kind):
              and population["inventory_sha256"] == partitions.inventory.sha256, f"{kind}_population_differs")
 
 
-def ground_wording_options(terms):
+def ground_wording_options(terms, *, allow_separated_period=False):
     """Invert one ground triple before consulting the index.
 
     The dictionaries carry the actor, action and (opaque) object. The Lean
     bodies determine roles and modality, but cannot distinguish synonymous
     modal spellings. Enumerate exactly this pilot's lower-case cue vocabulary.
     No source identifier, section, spelling hint or expected text is accepted.
+    The terms also omit the gap before a final period. When enabled, return
+    both spellings for every cue, with no preference for either.
     """
-    return _wording_options(terms, trailing_guard=False)
+    _require(type(allow_separated_period) is bool, "period_option_boolean_required")
+    adjacent = _wording_options(terms, trailing_guard=False)
+    if not allow_separated_period:
+        return adjacent
+    return [spelling for text in adjacent for spelling in (text, text[:-1] + " .")]
 
 
 def guard_wording_options(terms, *, include_dcec=False):
@@ -1614,7 +1644,7 @@ def compare_ordered_wording_origins(answer, *, answer_sha256, terms, original_se
 
 
 def recover_indexed_wording(triples, *, release_root, partitions, revision, shared_scan=False,
-                            section_node_cids=None):
+                            section_node_cids=None, allow_separated_period=False):
     """Search *all* spellings and withhold ambiguous, missing or partial hits.
 
     Uniqueness is relative to the pinned training population and this closed
@@ -1628,9 +1658,11 @@ def recover_indexed_wording(triples, *, release_root, partitions, revision, shar
     The section key is independent side information. A unique match does
     not verify that the key was correct. Keep the original selector for
     a separate check before accepting any reconstructed occurrence.
+    With allow_separated_period both endings count toward ambiguity.
     """
     return _recover_wording(triples, release_root, partitions, revision, trailing_guard=False,
-                            shared_scan=shared_scan, section_node_cids=section_node_cids)
+                            shared_scan=shared_scan, section_node_cids=section_node_cids,
+                            allow_separated_period=allow_separated_period)
 
 
 def recover_guarded_wording(pairs, *, release_root, partitions, revision, include_dcec=False, shared_scan=False,
@@ -1800,10 +1832,15 @@ def recover_indexed_printed_day_wording(declarations, *, release_root, partition
 
 def _recover_wording(views, release_root, partitions, revision, *, trailing_guard, include_dcec=False,
                      shared_scan=False, section_node_cids=None, deadline=False, printed_day=False, action_words=None,
-                     dated_action=False, order_window=None, paired=False, explicit_subjects=False, embedded=False):
+                     dated_action=False, order_window=None, paired=False, explicit_subjects=False, embedded=False,
+                     allow_separated_period=False):
     from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
 
     ordered = order_window is not None
+    _require(type(allow_separated_period) is bool, "period_option_boolean_required")
+    _require(not allow_separated_period or (action_words is None and not any(
+        (ordered, trailing_guard, include_dcec, deadline, printed_day, paired, explicit_subjects, dated_action, embedded))),
+        "period_option_requires_plain_ground_terms")
     _require(type(embedded) is bool and (not embedded or (shared_scan and action_words is None and not any(
         (ordered, trailing_guard, include_dcec, deadline, printed_day, paired, explicit_subjects, dated_action)))),
         "embedded_wording_scope_differs")
@@ -1853,6 +1890,8 @@ def _recover_wording(views, release_root, partitions, revision, *, trailing_guar
     options = {"include_dcec": True} if include_dcec else {}
     if paired:
         options = {"explicit_subjects": explicit_subjects}
+    if allow_separated_period:
+        options = {"allow_separated_period": True}
     choices = [enumerate_options(terms, **options) for terms in views]
     queries = dict.fromkeys(text for options in choices for text in options)
     # Validate every spelling and the complete request before the first file read.
@@ -1929,6 +1968,9 @@ def _recover_wording(views, release_root, partitions, revision, *, trailing_guar
         context.update(_ordered_wording_results(matches, rows, choices, section_node_cids, order_window))
         schema = "legal-uscode-indexed-ordered-wording/v1"
         scope = "Whole-span ground inverse conditional on externally supplied order. Original position unverified."
+    elif allow_separated_period:
+        schema = "legal-uscode-indexed-period-wording/v1"
+        scope = "One whole span across all lower-case cue spellings and both period endings in the training split."
     elif embedded:
         schema = "legal-uscode-indexed-embedded-wording/v1"
         scope = "Whole opaque-argument spellings in the training split. Attachment and force are hypotheses."
@@ -2017,6 +2059,9 @@ def compare_section_wording_origins(answer, *, terms, original_selectors, releas
                      "wording_origin_content_differs")
             if answer.get("schema") == "legal-uscode-indexed-embedded-wording/v1":
                 _require(row["text"] in embedded_wording_options(view), "embedded_origin_terms_differ")
+            if answer.get("schema") == "legal-uscode-indexed-period-wording/v1":
+                _require(row["text"] in ground_wording_options(view, allow_separated_period=True),
+                         "period_origin_terms_differ")
             status = "same_occurrence" if row["selector"] == expected else "different_occurrence"
         else:
             _require(state == ("no_match" if not count else "not_whole_span" if count == 1 else "multiple_alignments")
