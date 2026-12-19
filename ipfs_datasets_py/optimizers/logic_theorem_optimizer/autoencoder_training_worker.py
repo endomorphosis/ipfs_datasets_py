@@ -3095,9 +3095,12 @@ REVIEWED_GENERATION_CONTEXT_MAX_RECORDS = 32
 REVIEWED_GENERATION_CONTEXT_MAX_BYTES = 16 * 1024
 REVIEWED_GENERATION_CONTEXT_MAX_TOKENS = 4096  # Includes its own BOS/EOS; no extra full-source allowance.
 REVIEWED_LLAMA_SHARED_PREFIX_GENERATION_PROFILE = "builtin-llama-shared-prefix-kv/v1"
+REVIEWED_LLAMA_BOUNDED_PREFILL_GENERATION_PROFILE = "builtin-llama-bounded-prefill-kv/v1"
 _LLAMA_CACHE_GENERATION_PROFILES = {
     "builtin-llama-dynamic-kv/v1", REVIEWED_LLAMA_SHARED_PREFIX_GENERATION_PROFILE,
+    REVIEWED_LLAMA_BOUNDED_PREFILL_GENERATION_PROFILE,
 }
+_LLAMA_PREFILL_CHUNK_TOKENS = 256
 _SHARED_PREFIX_MIN_TOKENS = 1024
 _SHARED_PREFIX_MAX_CACHE_BYTES = 128 * 1024**2
 REVIEWED_QWEN2_CONTEXT_BUDGET_PROFILE = "qwen2-full-context-8192/v1"
@@ -4262,8 +4265,11 @@ class TorchReviewedDecoderBackend:
         The explicit CPU BF16 Llama cache profile prefills the whole source and
         BOS once, then retains every key/value position while advancing one
         generated token. Its cache is row-local and never supplied by callers.
-        Full-prefix behavior remains the default; cache numerics are a separate
-        profile, not a universal bit-equivalence or source-faithfulness claim.
+        Full-prefix behavior remains the default. The bounded-prefill profile
+        carries the complete ChatML frame through the same owned cache in
+        slices of at most 256 query positions. Only the last slice supplies
+        the first output token. An expired prefill yields an incomplete row and
+        discards its cache before processing the next row.
         Opt-in ChatML conditioning supplies a fixed public LegalIR task and the
         complete source wire as system/user messages, ending with the fixed
         assistant role header. Logical output BOS identifies that role boundary;
@@ -4320,7 +4326,8 @@ class TorchReviewedDecoderBackend:
                 raise TrainingJobValidationError("finite positive per-row generation time budget required")
         qwen2_chatml = conditioning_profile in (_REVIEWED_QWEN2_CHATML_PROFILES | {REVIEWED_DIGEST_OMITTED_CHATML_PROFILE})
         chatml = qwen2_chatml or conditioning_profile == "chatml-complete-legal-ir/v1"
-        share_prefix = generation_profile == REVIEWED_LLAMA_SHARED_PREFIX_GENERATION_PROFILE
+        bounded_prefill = generation_profile == REVIEWED_LLAMA_BOUNDED_PREFILL_GENERATION_PROFILE
+        share_prefix = bounded_prefill or generation_profile == REVIEWED_LLAMA_SHARED_PREFIX_GENERATION_PROFILE
         if share_prefix and conditioning_profile != "chatml-complete-legal-ir/v1":
             raise TrainingJobValidationError("shared prefix generation requires explicit Llama ChatML conditioning")
         cached_llama = generation_profile in _LLAMA_CACHE_GENERATION_PROFILES or generation_profile == "builtin-qwen2-dynamic-kv/v1"
@@ -4493,6 +4500,38 @@ class TorchReviewedDecoderBackend:
                 if _reviewed_wire(records) != original_raw:
                     raise TrainingJobValidationError("generation source records changed during callback")
 
+            def row_time_expired(started):
+                return (max_generation_seconds is not None
+                        and time.monotonic() - started >= max_generation_seconds)
+
+            def prefill_in_chunks(cache, input_tokens, first_position, started):
+                if not input_tokens:
+                    raise TrainingJobValidationError("bounded prefill requires a nonempty receiving suffix")
+                prefix_epoch[0]()
+                for offset in range(0, len(input_tokens), _LLAMA_PREFILL_CHUNK_TOKENS):
+                    if row_time_expired(started):
+                        return None
+                    chunk = input_tokens[offset:offset + _LLAMA_PREFILL_CHUNK_TOKENS]
+                    position = first_position + offset
+                    end = position + len(chunk)
+                    output = model_owner(
+                        input_ids=torch.tensor([chunk], dtype=torch.long, device=device),
+                        attention_mask=torch.ones((1, end), dtype=torch.long, device=device),
+                        position_ids=torch.arange(position, end, dtype=torch.long, device=device).unsqueeze(0),
+                        past_key_values=cache, use_cache=True, logits_to_keep=1)
+                    current()
+                    prefix_epoch[0]()
+                    if getattr(output, "past_key_values", None) is not cache:
+                        raise TrainingJobValidationError("native cached Llama producer replaced owned cache")
+                    check_cache(cache, end)
+                    if row_time_expired(started):
+                        return None
+                    if end == first_position + len(input_tokens):
+                        return output
+                    # Release each chunk's output before allocating the next
+                    # attention workspace. Its K/V stays in the owned cache.
+                    del output
+
             # All sources and full requested output budgets pass before the
             # first forward. No shorter prefix or early-EOS assumption admits
             # an otherwise oversized source/output pair.
@@ -4590,11 +4629,11 @@ class TorchReviewedDecoderBackend:
                     reason, outcome, candidate, text = "output_limit_without_eos", "incomplete", None, None
                     for _ in range(max_output_tokens - 1):
                         current()
-                        if (max_generation_seconds is not None and
-                                time.monotonic() - generation_started >= max_generation_seconds):
+                        if row_time_expired(generation_started):
                             reason = "generation_time_limit_without_eos"
                             break
                         first_forward = len(generated) == 1
+                        chunked_first = bounded_prefill and first_forward
                         if cached_llama:
                             if waiting_prefix is not None:
                                 check_cache(cache, cache_tokens)
@@ -4602,45 +4641,57 @@ class TorchReviewedDecoderBackend:
                                 cache, waiting_prefix = waiting_prefix, None
                                 seeded_tokens = waiting_tokens
                             guarded_prefill = share_prefix and first_forward and (seeded_tokens or outgoing_prefix)
-                            if seeded_tokens or guarded_prefill:
+                            if (seeded_tokens or guarded_prefill) and not chunked_first:
                                 # A later continuation still consumes the
                                 # transferred K/V, even after the suffix ran.
                                 prefix_epoch[0]()
-                                if (max_generation_seconds is not None and
-                                        time.monotonic() - generation_started >= max_generation_seconds):
+                                if row_time_expired(generation_started):
                                     reason = "generation_time_limit_without_eos"
                                     break
                             prior_tokens = seeded_tokens if first_forward else len(source) + len(generated) - 1 - input_offset
                             check_cache(cache, prior_tokens)
                             step_input = source[seeded_tokens:] + generated[input_offset:] if first_forward else generated[-1:]
-                            input_ids = torch.tensor([step_input], dtype=torch.long, device=device)
-                            arguments = {"input_ids": input_ids,
-                                "attention_mask": torch.ones((1, len(source) + len(generated) - input_offset), dtype=torch.long, device=device),
-                                "position_ids": torch.arange(prior_tokens, len(source) + len(generated) - input_offset,
-                                    dtype=torch.long, device=device).unsqueeze(0),
-                                "past_key_values": cache, "use_cache": True}
+                            if chunked_first:
+                                output = prefill_in_chunks(cache, step_input, prior_tokens, generation_started)
+                                if output is None:
+                                    reason = "generation_time_limit_without_eos"
+                                    del cache
+                                    break
+                            else:
+                                input_ids = torch.tensor([step_input], dtype=torch.long, device=device)
+                                arguments = {"input_ids": input_ids,
+                                    "attention_mask": torch.ones((1, len(source) + len(generated) - input_offset), dtype=torch.long, device=device),
+                                    "position_ids": torch.arange(prior_tokens, len(source) + len(generated) - input_offset,
+                                        dtype=torch.long, device=device).unsqueeze(0),
+                                    "past_key_values": cache, "use_cache": True}
                         else:
                             input_ids = torch.tensor([source if self.architecture == "encoder_decoder" else source + generated[input_offset:]],
                                                      dtype=torch.long, device=device)
                             arguments = {"input_ids": input_ids, "attention_mask": torch.ones_like(input_ids)}
-                        if self.architecture == "encoder_decoder":
-                            arguments["decoder_input_ids"] = torch.tensor([generated], dtype=torch.long, device=device)
-                        if projected_model:
-                            # Project only the next-token position. The entire
-                            # source/prefix still enters native self-attention;
-                            # avoid retaining sequence-by-vocabulary logits.
-                            arguments["logits_to_keep"] = 1
-                        output = self.model(**arguments)
-                        del arguments
+                        if not chunked_first:
+                            if self.architecture == "encoder_decoder":
+                                arguments["decoder_input_ids"] = torch.tensor([generated], dtype=torch.long, device=device)
+                            if projected_model:
+                                # Keep only the next-token position's logits.
+                                arguments["logits_to_keep"] = 1
+                            output = self.model(**arguments)
+                            del arguments
                         if cached_llama and (seeded_tokens or guarded_prefill):
-                            prefix_epoch[0]()
+                            if not chunked_first:
+                                prefix_epoch[0]()
                             if first_forward and outgoing_prefix:
                                 if getattr(output, "past_key_values", None) is not cache:
                                     raise TrainingJobValidationError("native cached Llama producer replaced owned cache")
                                 check_cache(cache, len(source))
                                 sealed_prefix = seal_prefix(cache, outgoing_prefix)
                                 sealed_tokens = outgoing_prefix
-                        current()
+                        if not chunked_first:
+                            current()
+                        elif row_time_expired(generation_started):
+                            reason = "generation_time_limit_without_eos"
+                            sealed_prefix, sealed_tokens = None, 0
+                            del output, cache
+                            break
                         if cached_llama:
                             if getattr(output, "past_key_values", None) is not cache:
                                 raise TrainingJobValidationError("native cached Llama producer replaced owned cache")

@@ -3292,7 +3292,8 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
             else:
                 conditioning_profiles = {"chatml-complete-legal-ir/v1"}
             generation_profiles = ({"builtin-qwen2-dynamic-kv/v1"} if qwen2_generation else
-                                   {"builtin-llama-dynamic-kv/v1", "builtin-llama-shared-prefix-kv/v1"})
+                                   {"builtin-llama-dynamic-kv/v1", "builtin-llama-shared-prefix-kv/v1",
+                                    "builtin-llama-bounded-prefill-kv/v1"})
             generation_schema = (
                 "reviewed-decoder-digest-omitted-terminal-generation-policy/v1" if terminal_generation
                 else "reviewed-decoder-digest-omitted-generation-policy/v1" if digest_omitted_generation
