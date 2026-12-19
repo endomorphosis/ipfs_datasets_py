@@ -92,6 +92,87 @@ def test_incomplete_build_blocks_reference_access(tmp_path, monkeypatch):
     assert opened == []
 
 
+@pytest.mark.parametrize("duplicate", [None, "original", "selection", "qualified", "old"])
+def test_saved_comparison_requires_one_entry_per_model_in_every_roster(tmp_path, duplicate):
+    def save(path, value):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        raw = json.dumps(value, sort_keys=True).encode()
+        path.write_bytes(raw)
+        return {"path": str(path), "sha256": hashlib.sha256(raw).hexdigest()}
+
+    run, qualified, old = (tmp_path / part for part in ("run", "qualified", "old"))
+    authored = candidate()
+    source = {"id": authored["candidate_id"], "source_text": authored["source_text"],
+              "source_sha256": authored["source_sha256"]}
+    reference = {**source, "canonical_ir": authored["canonical_ir"],
+                 "canonical_target_sha256": summary.digest(authored["canonical_ir"], ascii=True)}
+    save(run / "prepared-inputs.json", {"challenge": [source]})
+    plan = save(run / "plan.json", {
+        "challenge_targets": save(tmp_path / "references.json", {"targets": [reference]}),
+        "corpus": save(tmp_path / "corpus.json", {"splits": {"challenge": [reference]}}),
+    })
+    checkpoint = "a" * 64
+    prediction = {"id": source["id"], "source_sha256": source["source_sha256"],
+                  "status": "abstained", "target_access": False, "teacher_forcing": False}
+    generation = {"rows": [prediction], "generation_inputs_contained_references": False,
+                  "reports": [{"checkpoint_sha256": checkpoint, "rows": [prediction],
+                               "target_access": False, "teacher_forcing": False}]}
+    old_selection = save(old / "empty-selection.json", [])
+    frozen = {}
+    rosters = {key: [] for key in ("original", "selection", "qualified", "old")}
+    for index in range(15):
+        name = f"authored-{index}"
+        arm = "parent_source" if index >= 12 else "candidate"
+        save(run / name / "challenge-generation.json", generation)
+        frozen[name] = {"challenge": summary.digest(generation, ascii=True)}
+        rosters["original"].append({
+            "name": name, "arm": arm, "checkpoint": {"sha256": checkpoint},
+            "scores": {"challenge": {"facets": dict.fromkeys(summary.FACETS, 0)}},
+        })
+        rosters["selection"].append({
+            "name": name, "arm": arm, "rows": [],
+            "excluded": [{"candidate_id": source["id"], "row_index": 0, "source_sha256": source["source_sha256"],
+                          "reason": "decoder_abstained", "detail": "authored abstention"}],
+        })
+        rosters["qualified"].append({
+            "name": name, "arm": arm, "builds": [],
+            "source_count": 1, "decoded_count": 0, "supported_count": 0, "built_count": 0, "excluded_count": 1,
+        })
+        rosters["old"].append({
+            "name": name, "selected_candidates": old_selection, "builds": [],
+            "challenge_count": 1, "decoded_count": 0, "supported_count": 0, "built_candidate_count": 0,
+        })
+    if duplicate:
+        rosters[duplicate].append(rosters[duplicate][0].copy())
+    save(run / "summary.json", {
+        "plan_sha256": plan["sha256"], "runs": rosters["original"],
+        "generation_frozen": save(run / "generation-frozen.json", frozen),
+    })
+    save(old / "summary.json", {"models": rosters["old"], "input_sha256": {}})
+    save(qualified / "summary.json", {
+        "schema": "legal-qualified-decoder-builds/v1", "input_sha256": {},
+        "canonical_references_used_for_selection": False, "semantic_scores_used_for_selection": False,
+        "interpretation_policy": save(qualified / "policy.json", {
+            "id": summary.POLICY, "source_semantics_verified": False,
+        }),
+        "frozen_selections": save(qualified / "frozen-selections.json", rosters["selection"]),
+        "toolchain": "leanprover/lean4:v4.34.1", "models": rosters["qualified"],
+        "totals": {key: sum(model[key] for model in rosters["qualified"])
+                   for key in ("source_count", "decoded_count", "supported_count", "built_count", "excluded_count")},
+    })
+    output = tmp_path / "comparison.json"
+    if duplicate:
+        with pytest.raises(ValueError, match="duplicate models in " + duplicate + " roster"):
+            summary.summarize(run, qualified, old, output)
+        assert not output.exists()
+    else:
+        result = summary.summarize(run, qualified, old, output)
+        assert len(result["models"]) == 15
+        assert result["groups"]["selected_12_heads"]["prediction_count"] == 12
+        assert result["groups"]["parent_3_heads"]["prediction_count"] == 3
+        assert result["qualified"] is result["admitted"] is False
+
+
 def receipt_fixture(tmp_path):
     from ipfs_datasets_py.logic.autoformal import legal_qualified_lake as gate
     row = candidate()

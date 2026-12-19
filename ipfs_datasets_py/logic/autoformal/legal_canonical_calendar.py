@@ -38,8 +38,12 @@ _TYPED_DEADLINE_LEAD = (
     r"(?:within|less than) [^.;\s]+ (?:calendar|business) days? (?:after|from|before) event\b"
     r"|(?:on or before|before|after) (?:event or instant|event|instant)\b")
 _TYPED_DEADLINE_PREFIX = re.compile(_TYPED_DEADLINE_LEAD)
+_CONTROLLED_STATEMENT_HEAD = re.compile(
+    r"(?:Norm|Definition|Policy)[ \t]*:", re.IGNORECASE | re.ASCII)
 _TYPED_CALENDAR_SOURCE_MARKER = re.compile(
-    rf"(?: Temporal: |; )(?:effective (?:from|through)\b|{_TYPED_DEADLINE_LEAD})")
+    r"(?:\bTemporal[ \t]*:|;)[ \t]*"
+    rf"(?:effective(?:[ \t]+|[-_])(?:from|through)\b|{_TYPED_DEADLINE_LEAD})",
+    re.IGNORECASE | re.ASCII)
 _CIVIL_DEADLINE_CHOICES = {
     "temporal_kind": "inclusive_civil_event_deadline",
     "origin": "caller_supplied_evaluation_date_ordinal",
@@ -161,11 +165,12 @@ def _has_typed_calendar_source(candidate):
     ):
         return True
     # Select typed replay for an explicit marker even when the date is malformed
-    # or the supplied canonical IR omits it. Skip quoted atoms using their JSON
-    # boundaries so text mentioning a marker stays in its original profile.
+    # or the supplied canonical IR omits it. Recognition can be broader than
+    # the strict reader: malformed controlled prose must not use the fallback.
+    # Quoted atoms do not select the typed route.
     text = candidate.get("source_text")
     if (type(text) is not str or len(text) > previous.MAX_SOURCE_BYTES
-            or not text.startswith(("Norm: ", "Definition: ", "Policy: "))):
+            or _CONTROLLED_STATEMENT_HEAD.match(text.lstrip()) is None):
         return False
     decoder = json.JSONDecoder()
     position = 0

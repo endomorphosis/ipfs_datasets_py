@@ -1412,9 +1412,35 @@ def test_explicit_effective_date_never_falls_back_when_replay_abstains(clause, e
             calendar.prepare_canonical_qualified(row, sidecar)
 
 
+
+@pytest.mark.parametrize("source", [
+    pytest.param(" " + _EFFECTIVE_NORM + " Temporal: effective from 2024-05-24.",
+                 id="leading-space-before-statement"),
+    pytest.param(_EFFECTIVE_NORM + " temporal: effective through 2024-05-31.",
+                 id="lowercase-temporal-label"),
+    pytest.param(_EFFECTIVE_NORM + ' Temporal:\twithin 2 calendar days after event "notice".',
+                 id="tab-before-named-deadline"),
+])
+@pytest.mark.parametrize("entry", ["skeleton", "preparation"])
+def test_malformed_typed_calendar_labels_cannot_erase_date_guards(source, entry):
+    row = candidate(None)
+    row["source_text"] = source
+    row["source_sha256"] = hashlib.sha256(source.encode()).hexdigest()
+    sidecar = previous.interpretation_skeleton(row)
+    for declaration in sidecar["formulas"]:
+        declaration.update(activation_scope="all_conditions_at_evaluation_origin",
+                           exception_scope="activation_time_waiver")
+    with pytest.raises(ValueError, match="exact controlled effective-date source required"):
+        if entry == "skeleton":
+            calendar.interpretation_skeleton(row)
+        else:
+            calendar.prepare_canonical_qualified(row, sidecar)
+
+
 @pytest.mark.parametrize("literal", [
     "Recorded text says Temporal: effective from next Tuesday",
     "Recorded text says Temporal: effective through next Tuesday",
+    "Recorded text says temporal: EFFECTIVE THROUGH next Tuesday",
     'Records quote "a label"; effective from next Tuesday',
 ])
 def test_quoted_effective_date_markers_keep_structural_route(literal):

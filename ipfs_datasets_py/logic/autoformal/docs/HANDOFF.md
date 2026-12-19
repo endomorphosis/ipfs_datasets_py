@@ -13366,6 +13366,12 @@ Saved decoder comparisons now require one to three distinct integer seeds before
 
 The controlled prose compiler now abstains when a leading If clause has an empty condition, including when a later condition or exception is present. Three regressions reproduced silent condition loss and all 123 owning tests passed. This qualification uses authored fictional prose.
 
+Recognizable effective-date and named-deadline syntax now reaches strict calendar validation even when spacing or field case is malformed. The compiler does not turn those clauses into undated obligations. Quoted marker text retains its ordinary meaning. Six authored regressions reproduced and 193 ordinary calendar tests passed. Calendar Native cases were outside that run. A separate two-case generic Lean 4.34.1 run checked exact propositions, quoted declaration identity and refusal of unapproved dependencies on authored propositions.
+
+The qualified decoder summary requires exactly one row per model in each saved roster before replay. The previous reader could report 16 source rows after collapsing them to 15 model predictions. Four duplicate-input controls reproduced and 18 ordinary tests passed.
+
+Saved grouped decoder comparisons now check every explicit producer row ID against the independently ordered source. Scoring, abstentions, BOS-to-EOS validation and legacy rows without an ID retain their established paths. Four contradictory IDs reproduced on the previous reader and 130 ordinary tests passed.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer
