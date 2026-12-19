@@ -372,6 +372,13 @@ reload. Two accepted proofs of the same theorem have separate receipts.
 Neither acceptance establishes that the source text expresses the law
 correctly.
 
+Use the draft from `leanstral_draft_guidance` for compiler hints. The
+compiler overlay checks the full draft again, including nested features.
+It also checks each sample ID and modal IR hash supplied by the compiler.
+Older callers may omit those fields. The serialized diagnostic keeps its
+existing shape. Passing a saved mapping to the compiler merge records it
+as report-only and leaves the compiler's ranking and focus unchanged.
+
 ## Preserve source release and evaluation identity
 
 The U.S. Code scraper uses the [House catalog](https://uscode.house.gov/download.html)
