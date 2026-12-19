@@ -514,6 +514,69 @@ The instrument check also recovered the frozen winner. Each adapted
 arm lost one exact retention item. The better checked reward on that
 experiment did not establish improved reconstruction.
 
+### Replaying the eight original paired decoders
+
+Restore the four releases under `recovery_v1.releases` as shown above.
+The [forecast supplement](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/ea77b49a1756c2921ec0942b4e9ba819a45e00db/releases/20261219-uslm-119-102-forecast-aec6d98a)
+adds the exact split, screening, selection and prediction files used
+with those weights. Its 119 files include two original attribution
+files also kept with the later instrument experiment. This avoids a
+dependency on a later model. Keep each archive at its own revision.
+
+```bash
+entry=20261219-uslm-119-102-forecast-aec6d98a
+hf download Publicus/autoformalization-artifacts --repo-type dataset \
+  --revision ea77b49a1756c2921ec0942b4e9ba819a45e00db \
+  --include "releases/$entry/*" --local-dir "$WORK/forecast-download"
+usc=(python -B scripts/ops/legal_ir/run_uscode_formal_logic.py release)
+pin=cf05b0e310482c7bfeb67f157704e0e77072a60bb78fbcca99c56303eadadfd0
+"${usc[@]}" restore-snapshot --snapshot "$WORK/forecast-download/releases/$entry" \
+  --manifest-sha256 "$pin" --out "$WORK/forecasts"
+args=()
+for name in proof coordinates projections model forecasts; do
+  args+=("--$name" "$WORK/$name" "--$name-sha256" "$(sha256sum "$WORK/$name/manifest.json" | cut -d' ' -f1)")
+done
+"${usc[@]}" check-paired-snapshots "${args[@]}"
+```
+
+Use restored directories checked against the separate trusted manifest
+pins before running the loop. The command runs the selected weight
+sets on CPU. It checks 135,432 distinct block links in the original
+crosswalk and all recorded split dispositions. It compares every
+forecast, score and ranking, including failures, then regenerates
+the Lean text, expected theorem maps, attempt ledgers and readbacks.
+The 10,426 validation, canary and holdout rows produced 29,441 theorem
+entries and 9,494 readback rows. Definitions have no readback step
+or separate validation candidate ledger. These are comparisons with
+historical proof records. The command does not import the archived
+objects, rerun Lean, select checkpoints again or train on the examples.
+
+| Holdout | Examples | Text → Lean | Lean → text | Both free | Both ranked | Both rules |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Two actions | 134 | 121 | 119 | 112 | 134 | 134 |
+| Attribution | 206 | 189 | 200 | 188 | 204 | 206 |
+| Modal chain | 715 | 668 | 697 | 667 | 714 | 715 |
+| Classification | 330 | 330 | 330 | 330 | 330 | 330 |
+| Conditional clause | 245 | 231 | 234 | 229 | 245 | 245 |
+| Definition | 248 | 245 | 244 | 244 | 248 | 248 |
+| Numbered list | 702 | 666 | 673 | 653 | 700 | 702 |
+| Quantity | 16 | 15 | 16 | 15 | 15 | 16 |
+
+The two directions are free generation. “Both” means both directions
+on the same row. Only the ranked and rule controls receive a grammar
+parse. The rules reproduce the controlled targets by construction.
+These are per-family reconstructions, with overlapping sources and
+different tasks. They do not measure legal correctness or the fraction
+of the Code translated.
+
+The clause, definition and list runs used the earlier search source
+`654b07e9…`. The new version `9a6cf1b9…` exposes the existing bound as
+a parameter. The replay checks that exact transition, verifies both
+caller identities and compares all search outcomes. It preserves
+the original caller hashes in the old proof inputs. This exception
+does not authorize new training or reuse of an old native result.
+
+
 ### Replaying ground predictions after the verifier change
 
 The four original snapshots used verification profile v8. Keep all
@@ -625,8 +688,8 @@ the 98 forecasts. The other splits provided no policy rewards.
 ### Sharing a release between agents
 
 Use `recovery_catalog_v2.releases` in the same evidence file for the
-32 pinned model and dataset releases checked together on 19 December.
-The inventory covers 296 files and 447 distinct checkpoints or policies.
+33 pinned model and dataset releases checked together on 19 December.
+The inventory covers 302 files and 447 distinct checkpoints or policies.
 Archived policies and trained tensors have separate restoration checks.
 Select by repository type and directory, then verify the manifest pin.
 Two agents can read the same immutable download and write to separate

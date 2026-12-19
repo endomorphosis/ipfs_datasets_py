@@ -1,5 +1,45 @@
 {
   "profile": "USLM-119-102-ground-v1",
+  "paired_forecasts_v1": {
+    "code": "aec6d98ae26b0b676b4522fe9b7ae87936078523",
+    "merged_code": "4a09c859c45590d2536e4970379c22778de71213",
+    "release_key": "forecast-aec6d98a",
+    "manifest_sha256": "cf05b0e310482c7bfeb67f157704e0e77072a60bb78fbcca99c56303eadadfd0",
+    "command": "release check-paired-snapshots",
+    "stdout_sha256": {
+      "aec6d98ae26b0b676b4522fe9b7ae87936078523": "9b490b25a0f50456bc712e2233818c10e19126db9b9ef718dffefa7d8a43166b",
+      "4a09c859c45590d2536e4970379c22778de71213": "18bb358c2b7a4678a6f90aab6760b840cd99841b16bd43bc48687a6f97f190e6"
+    },
+    "distinct_source_blocks": 135432,
+    "recovered_files": 119,
+    "restored_bytes": 309913033,
+    "families": [
+      "action",
+      "attribution",
+      "chain",
+      "class",
+      "clause",
+      "definition",
+      "list",
+      "quantity"
+    ],
+    "splits": [
+      "validation",
+      "canary",
+      "holdout"
+    ],
+    "family_rows": 10426,
+    "theorem_entries": 29441,
+    "readback_rows": 9494,
+    "all_recorded_forecasts_match": true,
+    "all_recorded_scores_match": true,
+    "model_selection_repeated": false,
+    "native_rerun": false,
+    "training_authority": false,
+    "source_semantics_verified": false,
+    "admitted": false,
+    "provider_calls": 0
+  },
   "item_conduct_v1": {
     "code": "06399c0a0aa569145e682a6c14217682a4c5254e",
     "receipt_sha256": "2f4c89ac1a31b037dcedd4c24aaebe9de39b0456e2a89c127862d4a53a4684a3",
@@ -1412,15 +1452,15 @@
     }
   },
   "recovery_catalog_v2": {
-    "as_of_utc": "2026-12-19T00:55:24Z",
+    "as_of_utc": "2026-12-19T01:38:34Z",
     "scope": "USLM 119-102. This run only. Pinned revisions and observed heads have identical file sets and blob identities within each named release. Training, proof and publication authority remain separate.",
-    "checked_releases": 32,
-    "compressed_files_and_metadata": 296,
-    "bytes": 3035426511,
+    "checked_releases": 33,
+    "compressed_files_and_metadata": 302,
+    "bytes": 3097343979,
     "observed_model_head": "8fc58acc0a8cd0c5c0f6b4514fe7235bd25d8346",
-    "observed_dataset_head": "e71014a31bfc5ca1e0c28a1194a916d2da49686b",
-    "observations_sha256": "8a07be72e6774e4981a9f5d8113ca6da1a0019acd7bfe7ceef14621e05649e41",
-    "original_inventory_sha256": "bba75431f5b38186bca387624a391952147d10afe090bb8ab7ab2ec952997e3a",
+    "observed_dataset_head": "0502cbbc7de177b11bb5fcc94fc135af5bf4fa0a",
+    "observations_sha256": "2a03f487f68270fe58baf0b7d52fc40ac40a367375c6414c505d7b025920aa27",
+    "original_inventory_sha256": "13023795c8da8376167d1128168c661e0531c053f02dab1eb377b18546f5eaae",
     "original_paths": {
       "lean_sources": 1222,
       "lean_objects": 778,
@@ -1741,6 +1781,15 @@
           "manifest_sha256": "bade372caf702b341f9b09dacae60e8c39daf1bc68c0c50bf3e8a1ae68e6a6ef",
           "files": 4,
           "bytes": 26021458
+        },
+        "forecast-aec6d98a": {
+          "repository": "Publicus/autoformalization-artifacts",
+          "repo_type": "dataset",
+          "directory": "releases/20261219-uslm-119-102-forecast-aec6d98a",
+          "revision": "ea77b49a1756c2921ec0942b4e9ba819a45e00db",
+          "manifest_sha256": "cf05b0e310482c7bfeb67f157704e0e77072a60bb78fbcca99c56303eadadfd0",
+          "files": 6,
+          "bytes": 61917468
         }
       }
     }

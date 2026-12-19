@@ -1237,6 +1237,11 @@ a named parent, 14,606 varied in direction by reading or parent.
 The 27 Lean declarations require the stated common context. Keep the
 72 model checks apart from the 101,970 list occurrences.
 
+[Replay the eight original paired decoders](guides/uscode_source_coordinates.md#replaying-the-eight-original-paired-decoders)
+with `check-paired-snapshots` after restoring the five pinned releases.
+This compares 10,426 recorded predictions with their scores, choices and
+proof inputs. Rebuilding Lean is a separate step.
+
 [Bind each list item to its lead](guides/uscode_source_coordinates.md#binding-a-list-item-to-its-lead)
 with `item-conduct` after both `reservations` and `group-witnesses`.
 The verified release covers 43,417 candidate readings and 59,052
