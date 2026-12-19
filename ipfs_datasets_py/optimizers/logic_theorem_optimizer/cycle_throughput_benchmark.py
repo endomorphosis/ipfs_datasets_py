@@ -378,6 +378,14 @@ def _phase_observation(phase: Any, seconds: Any) -> Optional[tuple[str, float]]:
     return canonical_runtime_phase(phase), duration
 
 
+def _cycle_spans(spans: Sequence[Any]) -> Iterable[Mapping[str, Any]]:
+    for span in spans:
+        if isinstance(span, Mapping):
+            phase = span.get("phase")
+            if isinstance(phase, str) and canonical_runtime_phase(phase) == "cycle":
+                yield span
+
+
 def _span_coverage_gaps(history: Mapping[str, Any], index: int) -> Iterable[str]:
     """Flag loss in each selected summary even when other timings are available."""
     prefix = f"cycle_phases.summary[{index}]"
@@ -407,6 +415,12 @@ def _span_coverage_gaps(history: Mapping[str, Any], index: int) -> Iterable[str]
     total = len(spans) + counters.get("omitted_span_count", 0)
     if "span_count" in counters and counters["span_count"] != total:
         yield f"{prefix}.span_count"
+    cycle_ids = {
+        span["cycle"] for span in spans
+        if isinstance(span, Mapping) and type(span.get("cycle")) is int
+    }
+    if len(cycle_ids) > 1 or sum(1 for _ in _cycle_spans(spans)) > 1:
+        yield f"{prefix}.cycle_population"
 
 
 def _read_phase_records(summary: Mapping[str, Any]) -> tuple[list[dict[str, Any]], set[str]]:
@@ -466,24 +480,21 @@ def _phase_records(summary: Mapping[str, Any]) -> list[dict[str, Any]]:
 
 
 def _elapsed(summary: Mapping[str, Any]) -> float:
-    value, observed = _number(
-        summary,
-        ("benchmark_elapsed_seconds", "latest_cycle_seconds", "cycle_seconds", "elapsed_seconds"),
-    )
-    if observed and value > 0.0:
-        return value
+    # The denominator names one cycle. Use the summary's own duration or
+    # one explicit whole-cycle span rather than a nested worker duration.
+    keys = ("benchmark_elapsed_seconds", "latest_cycle_seconds", "cycle_seconds", "elapsed_seconds")
+    value = next((summary[key] for key in keys if summary.get(key) is not None), None)
+    elapsed = _finite(value)
+    if elapsed is not None and elapsed > 0.0:
+        return elapsed
     spans = _runtime_block(summary).get("spans", ())
     if isinstance(spans, Sequence) and not isinstance(spans, (str, bytes, bytearray)):
-        elapsed = 0.0
-        for span in spans:
-            if not isinstance(span, Mapping):
-                continue
-            observation = _phase_observation(span.get("phase"), span.get("duration_seconds"))
-            if observation is not None and observation[0] == "cycle":
-                elapsed += observation[1]
-        if math.isfinite(elapsed) and elapsed > 0.0:
-            return elapsed
-    raise BaselineEvidenceError("summary is missing a positive cycle elapsed time")
+        cycles = tuple(_cycle_spans(spans))
+        if len(cycles) == 1:
+            elapsed = _finite(cycles[0].get("duration_seconds"))
+            if elapsed is not None and elapsed > 0.0:
+                return elapsed
+    raise BaselineEvidenceError("summary is missing a positive cycle elapsed time for one cycle")
 
 
 def _phase_measurements(

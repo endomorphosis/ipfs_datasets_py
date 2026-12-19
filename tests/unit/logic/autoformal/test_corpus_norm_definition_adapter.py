@@ -1461,8 +1461,16 @@ def provision_assembly_inputs(request, tmp_path_factory):
     from tests.unit.logic.autoformal import test_legal_reviewed_norm_admission_v3 as mixed
 
     profile = producer_pins.PACKAGE_RELATIVE_PRODUCER_PINS_V1 if request.param == "portable" else None
+    unselected_markup = ""
+    if request.param is True:
+        unselected_markup = "<p>Except during an emergency, the following provisions apply.</p>"
+    elif request.param == "table":
+        unselected_markup = (
+            '<table class="conditions"><tr><th>Condition</th><th>Period</th></tr>'
+            '<tr><td colspan="2">During an emergency.</td></tr></table>'
+        )
     seed = sources._lir02_complete_case(tmp_path_factory.mktemp("provision"), source,
-        mixed=True, nested=request.param == "nested", unselected_lead=request.param is True,
+        mixed=True, nested=request.param == "nested", unselected_statute_markup=unselected_markup,
         producer_pin_profile=profile)
     original = seed["binding_data"]["data"]["arguments"]["alignment_replay_inputs"]
     view = json.loads(original["alignment_report_bytes"])["official_documents"][0]["view_report"]
@@ -1491,7 +1499,25 @@ def provision_assembly_inputs(request, tmp_path_factory):
     options.update(expected_graph_sha256=owner.norm_definition_graph_sha256(graph),
         expected_source_version_cid=graph["source_versions"][0]["record_cid"],
         view_report=view, expected_view_report_sha256=views.document_view_report_sha256(view))
-    return (graph, reviewed, *args), options, request.param is True
+    return (graph, reviewed, *args), options, bool(unselected_markup)
+
+
+@pytest.mark.parametrize("provision_assembly_inputs", ["table"], indirect=True)
+def test_reviewed_provision_preserves_unmapped_statute_table_coordinates(provision_assembly_inputs):
+    operands, options, _ = provision_assembly_inputs
+    report = owner.assemble_reviewed_provision_v1(*operands, **options)
+    unmapped = report["unmapped_statute_blocks"]
+    assert [row["text"] for row in unmapped] == ["Condition", "Period", "During an emergency."]
+    assert report["counts"]["mapped"] == report["counts"]["unmapped"] == 3
+    assert report["statute_blocks_fully_mapped"] is False
+    expected = [block for block in options["view_report"]["document"]["blocks"]
+                if block["region_kind"] == "statute" and block["table_coordinates"] is not None]
+    coordinates = [row["table_coordinates"] for row in unmapped]
+    assert coordinates == [block["table_coordinates"] for block in expected]
+    assert [(row["row_ordinal"], row["column_ordinal"]) for row in coordinates] == [(0, 0), (0, 1), (1, 0)]
+    assert coordinates[-1]["cell_attributes"]["colspan"] == "2"
+    assert owner.validate_reviewed_provision_v1(
+        report, *operands, expected_assembly_sha256=owner.norm_definition_graph_sha256(report), **options) == report
 
 
 @pytest.mark.parametrize("provision_assembly_inputs", ["portable"], indirect=True)
