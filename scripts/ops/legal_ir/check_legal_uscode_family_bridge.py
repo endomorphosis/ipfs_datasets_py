@@ -721,6 +721,129 @@ def paired_modal_requests_for_predictions(source, predictions, checkpoint_sha256
             "formalized": False, "source_semantics_verified": False}
 
 
+def _literal_views(source, explicit_subjects):
+    _require(type(explicit_subjects) is bool, "explicit_subjects_boolean_required")
+    _require(type(source) is dict and set(source) == {"id", "source_text", "source_sha256"}
+             and all(type(v) is str and v.strip() and not re.search(r"[\ud800-\udfff]", v)
+                     for v in source.values())
+             and len(source["id"]) <= 512 and len(source["source_text"]) <= 32768
+             and hashlib.sha256(source["source_text"].encode()).hexdigest() == source["source_sha256"],
+             "exact_literal_source_required")
+    if explicit_subjects:
+        return paired_modal_positions(source["source_text"], explicit_subjects=True)["views"]
+    return [source]
+
+
+def _literal_attempt(source, views, proposal, explicit_subjects):
+    _require(type(proposal) in (list, tuple) and len(proposal) == 2, "one_digest_and_literal_rows_required")
+    pin, rows = proposal
+    _require(type(pin) is str and re.fullmatch(r"[0-9a-f]{64}", pin)
+             and type(rows) in (list, tuple) and len(rows) == len(views), "frozen_literal_views_required")
+    bridge._wire(rows, bound=bridge.MAX_REPORT_BYTES)
+    refusals = []
+    for view, p in zip(views, rows, strict=True):
+        _require(type(p) is dict and p.get("source_sha256") == view["source_sha256"]
+                 and p.get("checkpoint_sha256", pin) == pin and p.get("source_input_conditioned") is True
+                 and p.get("status") in ("decoded", "abstained")
+                 and all(p.get(key) is False for key in (
+                     "teacher_forcing", "target_access", "training_executed", "sample_memory_used",
+                     "latent_input_enabled", "qualified", "admitted", "formalized", "roundtrip_ok",
+                     "proof_authority", "semantic_correctness_verified", "publication_performed",
+                     "promotion_performed")), "frozen_source_only_prediction_required")
+        if p["status"] == "abstained":
+            reason = p.get("reason")
+            _require(p.get("canonical_ir") is None and type(reason) is str and reason.strip(),
+                     "malformed_decoder_abstention")
+            refusals.append(reason)
+        else:
+            diagnostic = p.get("grounding_diagnostics")
+            span = diagnostic.get("trigger_span") if type(diagnostic) is dict else None
+            _require(type(span) is list and len(span) == 2 and all(type(n) is int for n in span),
+                     "literal_trigger_coordinates_required")
+    slot = dict(effective_sha256=pin, rows=deepcopy(list(rows)), reason=None)
+    if refusals:
+        slot["reason"] = refusals[0]
+        return slot, []
+    try:
+        if explicit_subjects:
+            pair = paired_modal_requests_for_predictions(source, rows, pin, explicit_subjects=True)
+            return slot, pair["requests"]
+        request = indexed_request_for_prediction(source, rows[0], pin)
+        return slot, [dict(deepcopy(request), family=f) for f in FAMILIES]
+    except Refusal as error:
+        slot["reason"] = str(error)
+        return slot, []
+
+
+def select_indexed_literal_prediction(source, primary, *, fallback=None, explicit_subjects=False):
+    """Bind a frozen reading first. On refusal only, try one complete ASCII-digit alternative.
+
+    Proposals are (effective digest, original row list). Only attempted rows
+    are inspected and retained. A bound reading is a literal surface match.
+    No attachment, legal meaning, proof, checkpoint or target is authenticated.
+    """
+    views = _literal_views(source, explicit_subjects)
+    eligible = any(re.search("[0-9]", v["source_text"]) is not None for v in views)
+    slot, requests = _literal_attempt(source, views, primary, explicit_subjects)
+    attempts = [slot]
+    if fallback is not None:
+        _require(type(fallback) in (list, tuple) and len(fallback) == 2 and type(fallback[0]) is str
+                 and re.fullmatch(r"[0-9a-f]{64}", fallback[0]) and fallback[0] != primary[0],
+                 "distinct_literal_digests_required")
+        if eligible and not requests:
+            slot, requests = _literal_attempt(source, views, fallback, explicit_subjects)
+            attempts.append(slot)
+    return dict(schema="indexed-literal-selection/v1", source_id=source["id"],
+                source_sha256=source["source_sha256"], digit_eligible=eligible, explicit_subjects=explicit_subjects,
+                attempts=attempts, selected_sha256=slot["effective_sha256"] if requests else None,
+                requests=requests, source_semantics_verified=False, actor_attachment_verified=False,
+                checkpoint_authenticated=False, admitted=False, formalized=False, proof_authority=False)
+
+
+def decode_indexed_with_digit_fallback(sources, *, checkpoint, checkpoint_sha256, program_bytes,
+                                       program_sha256, explicit_subjects=False):
+    """Run a frozen CPU parent on all views and its digit intervention on eligible refusals only."""
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_grounding as ground
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_span_digit_residual import decode_digit_program
+
+    _require(type(sources) in (list, tuple) and 1 <= len(sources) <= 64, "bounded_literal_batch_required")
+    groups = [_literal_views(s, explicit_subjects) for s in sources]
+    _require(len({s["id"] for s in sources}) == len(sources), "distinct_literal_source_ids_required")
+    _require(type(program_bytes) is bytes and 0 < len(program_bytes) <= 1024**2
+             and type(program_sha256) is str and program_sha256 != checkpoint_sha256
+             and hashlib.sha256(program_bytes).hexdigest() == program_sha256, "digit_program_pin_differs")
+    _require(type(checkpoint_sha256) is str and ground.checkpoint_digest(checkpoint) == checkpoint_sha256,
+             "literal_parent_pin_differs")
+    model = ground.GroundedSpanDecoder(checkpoint)
+    texts = [v["source_text"] for views in groups for v in views]
+    for text in texts:
+        ground.span.tokenize_source(text)
+    original = model.decode_formal_logic(texts)
+    _require(original["checkpoint_sha256"] == checkpoint_sha256 and len(original["rows"]) == len(texts),
+             "literal_parent_batch_differs")
+    width = len(groups[0])
+    primary = [(checkpoint_sha256, original["rows"][i:i+width]) for i in range(0, len(texts), width)]
+    options = dict(explicit_subjects=explicit_subjects)
+    results = [select_indexed_literal_prediction(s, p, **options) for s, p in zip(sources, primary, strict=True)]
+    pending = [i for i, r in enumerate(results) if r["digit_eligible"] and not r["requests"]]
+    intervention = None
+    if pending:
+        subset = [v["source_text"] for i in pending for v in groups[i]]
+        trial = decode_digit_program(subset, checkpoint=checkpoint, checkpoint_sha256=checkpoint_sha256,
+                                     program_bytes=program_bytes, program_sha256=program_sha256)
+        _require(trial["program_sha256"] == program_sha256 and trial["checkpoint_sha256"] == checkpoint_sha256
+                 and len(trial["rows"]) == len(subset), "literal_intervention_batch_differs")
+        intervention = {k: trial[k] for k in ("state_sha256", "weight_sha256", "lookup_calls")}
+        for j, i in enumerate(pending):
+            fallback = (program_sha256, trial["rows"][j*width:(j+1)*width])
+            results[i] = select_indexed_literal_prediction(sources[i], primary[i], fallback=fallback, **options)
+    return dict(schema="indexed-digit-fallback/v1", checkpoint_sha256=checkpoint_sha256,
+                program_sha256=program_sha256, intervention=intervention, results=results,
+                parent_views=len(texts), intervention_views=width*len(pending), target_access=False,
+                training_executed=False, admitted=False, formalized=False, proof_authority=False,
+                source_semantics_verified=False, checkpoint_promoted=False)
+
+
 def paired_modal_wording_options(pair, *, explicit_subjects=False):
     """Invert both triples and enumerate the permitted cues and joins.
 

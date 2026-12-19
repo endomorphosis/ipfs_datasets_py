@@ -1,5 +1,67 @@
 # Current handoff
 
+## Recover a missed digit without changing a bound reading
+
+The [digit replay guide](guides/uscode_source_coordinates.md#retrying-a-digit-refusal) links the parent model, 13 intervention snapshots and the corresponding proof cache. Use `decode_indexed_with_digit_fallback` for source-only replay. Keep the parent first. Replacing it outright lost 129 previously bound readings with digits. A replay of 2,916 single-cue inputs and 118 two-subject inputs verified the selection rule on the installed implementation. The older Lean results stay attached to their original executable revision.
+
+The compact source and receipt paths now check the current embedding producer and worker. Read the current cache and crosswalk through both coordinate profiles. The owning tests exercise same-length changes to isolated copies and preserve the refusal for a historical producer. Keep saved dossiers paired with their original byte identities.
+
+The next comparison needs a disjoint, unopened split and independently checked scope, subjects, exceptions and references. A match to printed wording alone cannot settle any of those decisions.
+
+## Check current V12 admission around retained role reads
+
+The original V12 child can reopen its four internally retained transports
+between two fresh acknowledgements of the complete joint admission. Each
+transport and every byte leaf is still rehashed. The second acknowledgement
+is followed by file and ancestor identity checks before the child returns
+detached values. Cold providers and independently supplied callbacks keep
+their individual reads. Per-forward execution and asset checks stay in place.
+
+The same three-row physical fixture used 158
+admission acknowledgements before this change and
+100 afterward. It kept the same
+token sequences, three incomplete outputs, full physical replay and normal
+lease release. The run with the current V5 loader and release coordinator
+used the same number of acknowledgements and finished its last output check
+with 3.98 seconds remaining.
+The limits were 120 seconds, one CPU slot and 1536 MiB. Full-length generation,
+trained-checkpoint performance and statutory review remain open.
+
+## Match V12 TRAIN custody to the checkpoint stage
+
+Live evaluation and saved-output verification both compare each selected
+physical TRAIN component with its pinned V5 stage. They check the retained
+request bytes and declared request digest against the staged request digest,
+and they match both parts of the reviewed graph identity. Repeated physical
+components are refused. Existing V12 requests without physical TRAIN custody
+retain their original replay path.
+
+Five focused regressions failed on the earlier roster-only check and pass
+with the stage join. A signed fictional TRAIN stage and independently signed
+held-out query passed canonical V5 preparation, V12 generation with an
+analytic backend, and saved-output verification. The full preparation receipt
+reported by a pristine loader still depends on live V5 preparation.
+Full-length evaluation on a trained checkpoint and independent statutory
+review remain pending.
+
+## Verify Lean process evidence before using the output
+
+The version probe and compiler now reject internally inconsistent process
+observations, missing pipe readers, conflicting completion flags and
+disagreements with the reported byte counts. A clean-looking version banner
+or dependency report previously sufficed in all 50 altered runner fixtures.
+All 65 focused checks now pass, including clean retries and a tracked
+child that changed groups. The software run passed 1,347 cases with the
+nine installed Lean cases reserved for separate execution.
+
+Eight of those nine cases passed with Lean 4.34.1. The complete registry
+audit compiled seven obligations successfully. The next request timed out
+during resource admission before the compiler started, leaving that audit
+incomplete. The existing time and memory limits remain in force. On the
+updated integration base, 112 selected software cases passed with the same
+kernel and test bytes. These overlapping checks establish no statutory
+admission. The verifier and stored proof formats are unchanged.
+
 ## Measure the full V12 reference output budget before comparing decoders
 
 The existing codec audit accepts `--reviewed-v12-request`, `--request-sha256`,
@@ -12866,6 +12928,16 @@ The source-context inventory, cache intake and candidate crosswalk use current e
 
 The head test restores the prior PyTorch device mode after exercising the meta-device refusal. The grouped local regression preserves the original call-count and loss assertions in the subsequent training controls.
 
+Ordinary and coordinate cache intake and candidate crosswalk now reopen their exact current source owners. The 119 local cases preserved the saved record, source, and fixture authority boundaries. Two original real-cache fixtures stayed skipped because their inputs were unconfigured.
+
+Mixed-replay qualification requires one finite nonnegative gradient observation for each existing auxiliary head. The disabled arm still requires zero gradients. The 37 local cases exercised the report checker using authored metadata.
+
+The receipt-bound decoder adapters now select the exact current embedding and worker sources. The local replay compared six retained source conditionings bit for bit and exercised all three adapter preparation and validation paths with zero new model forwards. The 87 producer tests passed. A wrong receipt digest and incompatible archived producer and checkpoint generations still refuse under their original commitments.
+
+The held-out evaluation handoff can retain exact checked declarations and compiled-file identities for its reviewed reference rows. Archived evidence stays on the scoring side and replays under the same current review, sealed component and split. The signed fictional local qualification compiled 10 modules and checked 30 conditional declarations, then joined all three references through the source-only callback and reporting path. The caller must supply the independent archive digest, and the parent checks it before launching a selected child.
+
+The two retained cache-replay cases that lacked inputs in the first local run at `ed4eae2d` now pass with their original 13 authenticated inputs. Cache intake retains 16 unresolved records. The crosswalk preserves 150 historical candidates and leaves the selections empty. Both reports replay byte for byte.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer
@@ -12927,10 +12999,39 @@ The split guard records the full signed crosswalk references separately from
 ordinary links to other TRAIN units. The target keeps every signed field, and
 the source and tokenizer interfaces keep their existing shapes. Preparation
 replays the selected custody against the current component and requires the
-staged replay mode. Existing serialized V5 worker jobs still require their
-original execution, asset, and source guards. A custody-bearing stage also
-requires an explicitly wired current custody provider before a worker can use
-it.
+staged replay mode. Existing serialized V5 worker jobs retain their
+execution, asset, and source guards. For a custody-bearing stage, the trusted
+runtime and local V5 loader accept `current_physical_custody_inputs_provider`
+and `expected_physical_custody_inputs_sha256` together. The worker observes
+that commitment alongside its current signed source inputs, including after
+backend record validation. The job file format has no provider or
+physical-custody option.
+
+V12 evaluation can reopen a V5 checkpoint whose TRAIN stage selected physical
+custody. In `source_bound_replay`, pair
+`checkpoint_physical_custody_transport_artifact` with an independently selected
+`checkpoint_physical_custody_inputs_sha256`. Use the existing byte-preserving
+bound-component transport for the custody map. The original parent's live
+replay supplies this map as `checkpoint_physical_custody_inputs`, alongside
+the four existing query and checkpoint roles. V12 rechecks the staged
+component roster, the owner's commitment, the transport bytes, and the
+restored checkpoint's training receipt. The held-out query's optional
+physical corpus handoff keeps its own selection. A fresh evaluation request
+pins the updated inference sources and can retain the original V5 training
+job, weights, optimizer state, and their producer pins.
+
+The signed fictional V12 source preflight stages three physical TRAIN rows
+and prepares a separate three-row physical HELDOUT handoff. Each component's
+crosswalk has its own artifact ID before signing. The existing isolation
+check compares the admitted source, provision, and dependency identities
+before the fixture acquires a model lease. The separate
+`physical-train-and-query` case exercises the original parent with a pristine
+local T5 pair when an admitted outer run is available.
+
+The physical V4 admission replay fence now includes the private graph
+validator behind the public wrapper. The intact preservation path can
+authenticate the same signed admission once per physical observation. A
+changed callback identity still requires standalone admission validation.
 
 The mixed-sort reconstruction diagnostics replay both retained §7214
 alternatives through the existing sorted relational validator. Each

@@ -4441,6 +4441,7 @@ def _reviewed_mixed_worker_fixture(tmp_path, *, batch_size=1, backend=None, toke
 
 
 def test_reviewed_mixed_source_bound_v5_worker_rechecks_signed_inputs_before_restore(tmp_path, monkeypatch):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_consumer_binding as consumer
     from tests.unit.logic import test_autoformal_campaign_training_inputs as fixtures
 
     data = fixtures._reviewed_mixed_source_bound_cycle_fixture(tmp_path)
@@ -4514,6 +4515,28 @@ def test_reviewed_mixed_source_bound_v5_worker_rechecks_signed_inputs_before_res
             reviewed_runtime=replace(runtime, current_bound_component_inputs_provider=None))
     with pytest.raises(worker.TrainingJobValidationError, match="bound.component"):
         worker.execute_training_job(spec, reviewed_runtime=replace(runtime, current_bound_component_inputs_provider=None))
+
+    custody = {data.key: {"physical_request_raw": b"selected fixture request"}}
+    custody_pin = consumer.reviewed_admission_inputs_sha256(custody)
+    wrong_custody_pin = consumer.reviewed_admission_inputs_sha256(
+        {data.key: {"physical_request_raw": "selected fixture request"}})
+    assert custody_pin != wrong_custody_pin
+    for field, value in (("current_physical_custody_inputs_provider", "provider"),
+                         ("expected_physical_custody_inputs_sha256", custody_pin)):
+        with pytest.raises(worker.TrainingJobValidationError):
+            worker.TrainingJobSpec.from_dict(dict(payload, **{field: value}))
+    stage_calls = data.registry.stage_calls
+    with pytest.raises(worker.TrainingJobValidationError, match="independent SHA256 must be supplied together"):
+        replace(runtime, current_physical_custody_inputs_provider=lambda: custody)
+    with pytest.raises(worker.TrainingJobValidationError, match="independent SHA256 must be supplied together"):
+        replace(runtime, expected_physical_custody_inputs_sha256=custody_pin)
+    with pytest.raises(worker.TrainingJobValidationError, match="current reviewed physical custody inputs changed"):
+        worker.execute_training_job(spec, reviewed_runtime=replace(runtime,
+            current_physical_custody_inputs_provider=lambda: custody,
+            expected_physical_custody_inputs_sha256=wrong_custody_pin))
+    assert data.registry.stage_calls == stage_calls
+    assert accepted == []
+    assert not Path(spec.output_directory).exists()
 
     stage = fixtures._reviewed_doc(data.registry, payload["stage_artifact"])
     transport = fixtures._reviewed_doc(data.registry, stage["bound_component_transport_artifact"])
@@ -5343,6 +5366,9 @@ def test_reviewed_local_loader_v3_domain_swap_refuses_before_asset_or_model_impo
     ("missing-provider", "live source input provider required"),
     ("changed-provider", "current local decoder bound component inputs changed"),
     ("mutated-spec", "source-bound local decoder job changed"),
+    ("missing-custody-provider", "independent SHA256 must be supplied together"),
+    ("missing-custody-pin", "independent SHA256 must be supplied together"),
+    ("wrong-custody-pin", "current reviewed physical custody inputs changed"),
 ])
 def test_reviewed_local_loader_v5_refuses_crossed_job_or_changed_source_before_model(
         tmp_path, monkeypatch, damage, diagnostic):
@@ -5382,7 +5408,19 @@ def test_reviewed_local_loader_v5_refuses_crossed_job_or_changed_source_before_m
             object.__setattr__(spec, "expected_bound_component_inputs_sha256",
                 consumer.reviewed_admission_inputs_sha256(changed))
             return bound
+        if damage in {"missing-custody-provider", "missing-custody-pin", "wrong-custody-pin"}:
+            return bound
         return changed
+
+    def provide_custody():
+        calls.append("custody")
+        return {"fixture:component": {"physical_request_raw": b"fixture request"}}
+
+    custody_options = {}
+    if damage in {"missing-custody-pin", "wrong-custody-pin"}:
+        custody_options["current_physical_custody_inputs_provider"] = provide_custody
+    if damage in {"missing-custody-provider", "wrong-custody-pin"}:
+        custody_options["expected_physical_custody_inputs_sha256"] = "0" * 64
 
     def check_policy(policy):
         calls.append("asset policy")
@@ -5418,9 +5456,11 @@ def test_reviewed_local_loader_v5_refuses_crossed_job_or_changed_source_before_m
             current_bound_component_inputs_provider=None if damage == "missing-provider" else provide_bound,
             execution_guard=lambda: calls.append("execution"), asset_policy_guard=check_policy,
             recipe_artifact=options["recipe_artifact"], model_config_artifact=options["model_config_artifact"],
-            max_model_bytes=options["max_model_bytes"])
+            max_model_bytes=options["max_model_bytes"], **custody_options)
     assert calls == (["execution", "asset policy", "admission", "bound"]
-                     if damage in {"changed-provider", "mutated-spec"} else [])
+                     if damage in {"changed-provider", "mutated-spec"} else
+                     ["execution", "asset policy", "admission", "bound", "custody"]
+                     if damage == "wrong-custody-pin" else [])
     assert not Path(spec.output_directory).exists()
 
 

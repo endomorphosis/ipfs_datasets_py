@@ -148,6 +148,18 @@ The returned evidence records the explicit assumptions and source-definition
 premise. The existing reviewed consumer determines training eligibility and
 masks. The saved handoff is provenance for a separate training integration.
 
+For a held-out benchmark, pass the same archive tuple to
+`prepare_reviewed_corpus_evaluation_handoff_v1` and to the existing physical
+corpus inputs for evaluation. The held-out binding must independently permit
+the complete selected reference component under the current review, split,
+and exposure policy. Each reference retains its own checked declarations,
+compiled artifact identities, and canonical typed IR digest. The evaluator
+replays the handoff around the producer callback and binds the saved evidence
+to the evaluation artifact. Reference evidence stays on the scoring side. The producer
+continues to receive source and permitted context. The attachment records
+conditional checks of the reviewed references, and candidate proof status
+remains a separate measurement.
+
 The bound-source replay envelope can carry an independently selected
 `current_source_binding_trust` object with `registry`, `policy`,
 `expected_registry_sha256` and `expected_policy_sha256`. The source owner

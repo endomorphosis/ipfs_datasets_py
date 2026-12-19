@@ -11722,7 +11722,7 @@
       "successor_evidence_id": "parent-shared-native-20261020-01"
     }
   ],
-  "last_updated_at_utc": "2026-12-19T01:12:10+00:00",
+  "last_updated_at_utc": "2026-12-19T03:02:48+00:00",
   "limits": [
     "Selected current owners and selected evidence references; a curated navigation catalog, not an exhaustive audit or a second task board.",
     "Recorded hashes are historical observations. Check validates explicit paths/APIs, not numerical qualification.",
@@ -41935,6 +41935,17 @@
       "required_for_catalog_check": false,
       "root": "artifact_workspace",
       "scope": "Two printed subjects in 118 TRAIN candidates. The decoder preserved 117 complete pairs. Nine Lean builds gave 711 empty named axiom lists and all 234 altered choices failed. Of 117 bodies, 100 matched the original location without section context and 112 with it, including 58 complete spans. Verified 36 public files. No new model training or legal approval.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "evidence_ordinal": 728,
+      "id": "ipfs-uscode-digit-refusal-replay-20261219-v1",
+      "observed_bytes": 14522,
+      "observed_sha256": "1cd4337e010b3781140e6e26ea5c81c56131bbf98ba5bcaae4fea44b2b7cbb4a",
+      "path": "/home/barberb/lift_coding/workspace/uscode-native-release-ziDJfHBK/ipfs_uscode/ipfs-uscode-numeral-replay-verified-v1.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "Rechecked a frozen parent, 13 digit interventions and 75 public files. On TRAIN, refusal-only replay recovered 153 single-cue readings and one pair. Lean recorded 478 empty named axiom lists and rejected 308 changed claims in the historical cache. All 154 locations matched with section context, 152 without. No model promotion, legal or held-out claim.",
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
     }
   ]

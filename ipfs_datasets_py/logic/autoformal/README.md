@@ -1,5 +1,7 @@
 # Legal autoformalization
 
+[Retry a refused passage that contains digits](docs/guides/uscode_source_coordinates.md#retrying-a-digit-refusal) with a frozen, reversible change to ten byte embeddings. The optional second pass recovered 153 single-cue readings and one pair of printed subjects on the U.S. Code training split. Each accepted first pass stays unchanged.
+
 [Preserve both subjects in a two-clause passage](docs/guides/uscode_source_coordinates.md#two-printed-subjects) when a conjunction introduces a second printed actor. The opt-in profile tracks both occurrences through the existing paired Lean comparison and the local U.S. Code index. See the [proof cache](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/2a6114386470e905c6144ec7f82e7559b04a3663/experiments/20261219-ipfs-uscode-explicit-v1) for the evidence and an offline reader.
 
 [Compare two modal clauses in one passage](docs/guides/uscode_source_coordinates.md#two-clauses-with-a-shared-subject)

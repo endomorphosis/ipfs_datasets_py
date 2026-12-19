@@ -104,6 +104,11 @@ The adapter uses the existing receipt loader, `EmbeddingInput.from_dict`,
 - Exact source selectors, full untruncated token records and the selected
   result's existing normalized float32 bits.
 
+The adapter checks the exact current receipt reader and worker sources.
+Historical receipts and checkpoints keep their recorded producer and training
+identities. Receipt-bound replay requires those generations to match the
+selected live producer and training implementation.
+
 The runtime asset constant is mutable Python state. Every custody fence checks
 its derived manifest against the fixed hash, and the actual receipt manifest
 must match independently. Matching a mutable constant alone is insufficient.

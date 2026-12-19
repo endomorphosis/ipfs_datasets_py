@@ -6766,11 +6766,11 @@ def _check_retained_corpus_archive(result, packet, options, selection, graph, tm
     assert replay["admitted"] is replay["proof_verified"] is False
     (tmp_path / "checked-corpus-archive-replay.json").write_bytes(canonical(replay))
     _check_retained_corpus_archive_training(
-        corpus, archived, archive_raw, options, selection, graph, admission_operands)
+        corpus, archived, archive_raw, options, selection, graph, admission_operands, tmp_path)
 
 
 def _check_retained_corpus_archive_training(corpus, archived, archive_raw, options, selection, graph,
-                                            admission_operands):
+                                            admission_operands, tmp_path):
     from inspect import Parameter, signature
 
     from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
@@ -6850,6 +6850,102 @@ def _check_retained_corpus_archive_training(corpus, archived, archive_raw, optio
         assert checked_row["corpus_row"]["unit_id"] == offered["unit_id"]
         assert checked_row["complete_ir_sha256"] == sha(canonical(offered["canonical_ir"]))
         assert bound_row["canonical_ir_sha256"] == fixtures.digest(offered["canonical_ir"])
+
+    _check_retained_corpus_archive_heldout(corpus, archive_raw, options, selection, graph, admitted, rows,
+                                           exposure, tmp_path)
+
+
+def _check_retained_corpus_archive_heldout(
+        corpus, archive_raw, options, selection, graph, admitted, rows, exposure, tmp_path):
+    from ipfs_datasets_py.logic.autoformal import corpus_contracts as contracts, legal_release_coordinator_v1 as release
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import (
+        autoencoder_inference as inference, legal_ir_evaluation_artifacts as evaluation,
+        legal_span_consumer_binding as consumer,
+    )
+    from tests.unit.optimizers.logic_theorem_optimizer import (
+        test_legal_ir_evaluation_artifacts as evaluation_fixtures, test_legal_span_consumer_binding as fixtures,
+    )
+
+    split = fixtures.manifest_for(rows, "holdout")
+    exposure = [{**row, "target_exposure": consumer.REVIEWED_HELDOUT_EXPOSURE} for row in exposure]
+    consumer_inputs = dict(split_manifest=split, admission_inputs=admitted, exposure_records=exposure)
+    bound = options["bound_component_inputs"]
+    binding = consumer.prepare_reviewed_source_span_consumer_binding_v3(
+        rows, **consumer_inputs, expected_rows_sha256=fixtures.digest(rows),
+        expected_split_manifest_sha256=fixtures.digest(split),
+        expected_admission_inputs_sha256=consumer.reviewed_admission_inputs_sha256(admitted),
+        expected_exposure_sha256=fixtures.digest(exposure), operation="heldout_evaluation",
+        allow_fictional_fixture=True, allow_heldout_evaluation=True,
+        heldout_evaluation_purpose=consumer.REVIEWED_HELDOUT_PURPOSE, bound_component_inputs=bound)
+    assert binding.receipt()["status"] == "ready"
+
+    physical = {
+        "request_raw": options["physical_request_raw"],
+        "expected_request_sha256": options["expected_physical_request_sha256"],
+        "current_review": selection,
+        "expected_reviewed_corpus_graph": (options["expected_graph_sha256"], graph["record_cid"]),
+        "retained_checked_corpus_archive_raw": archive_raw,
+        "expected_retained_checked_corpus_archive_sha256": sha(archive_raw),
+    }
+    inference._check_parent_physical_corpus_selection({
+        "operation": "heldout_evaluation", "allow_fictional_fixture": True,
+        "heldout_evaluation_purpose": consumer.REVIEWED_HELDOUT_PURPOSE,
+    }, {**physical, "evaluation_binding": binding})
+    physical["expected_bound_component_inputs_sha256"] = options["expected_bound_component_inputs_sha256"]
+    handoff = release.prepare_reviewed_corpus_evaluation_handoff_v1(
+        **physical, **consumer_inputs, bound_component_inputs=bound,
+        evaluation_binding=binding, evaluation_rows=rows)
+    assert handoff["training_mask"] == handoff["reviewed_evaluation_gold_mask"] == 0
+    assert handoff["evaluation_executed"] is handoff["proof_authority"] is handoff["corpus_admitted"] is False
+    checked = handoff["retained_checked_corpus_occurrences"]
+    assert checked["occurrences_cid"] == corpus["record_cid"]
+    assert checked["archive_sha256"] == sha(archive_raw)
+    assert checked["proof_authority"] is checked["native_execution_performed"] is False
+    assert [row["checked_occurrence"] for row in handoff["rows"]] == corpus["rows"]
+
+    raw = canonical(handoff)
+    physical.update(handoff_raw=raw, expected_handoff_sha256=sha(raw))
+    inputs = evaluation_fixtures._producer_bridge_options((binding, rows, consumer_inputs, None))
+    observed_calls = []
+
+    def producer(source_only):
+        observed_calls.append(source_only)
+        return evaluation_fixtures._producer_exact_outputs(rows)
+
+    def evaluate(selected_physical):
+        return evaluation.evaluate_reviewed_source_span_producer_artifact(
+            **inputs, allow_heldout_evaluation=True, bound_component_inputs=bound,
+            physical_corpus_inputs=selected_physical, producer=producer)
+
+    with pytest.raises(ValueError, match="SHA256 mismatch"):
+        evaluate({**physical, "expected_retained_checked_corpus_archive_sha256": "0" * 64})
+    assert observed_calls == []
+    evaluated = evaluate(physical)
+    assert observed_calls == [tuple({
+        "id": row["id"], "source_text": row["source_text"], "context": {"permitted": [], "retrieved": []},
+    } for row in rows)]
+    report = evaluated.to_dict()
+    payload = evaluation_fixtures._producer_payload(evaluated)
+    assert payload["configuration"]["physical_corpus_handoff"] == {
+        "receipt": handoff, "sha256": sha(raw),
+    }
+    assert report["metrics"]["complete_norm_payload"]["metric_numerators"]["full_nine_payload_exact"] == len(rows)
+    assert payload["native_proof_verified"] is payload["corpus_admitted"] is False
+
+    for missing_declarations in (False, True):
+        changed = deepcopy(handoff)
+        del changed["record_cid"], changed["cid_scope"]
+        if missing_declarations:
+            changed["rows"][0]["checked_occurrence"]["checked_declarations"] = []
+        else:
+            changed["retained_checked_corpus_occurrences"]["fixture_only"] = False
+        changed = contracts.seal_record(changed)
+        with pytest.raises(evaluation.InvalidEvaluationArtifactError, match="physical corpus handoff differs"):
+            evaluation._check_saved_physical_corpus_handoff(
+                {"receipt": changed, "sha256": sha(canonical(changed))}, payload["admission_before"], rows)
+
+    (tmp_path / "checked-heldout-handoff.json").write_bytes(raw)
+    (tmp_path / "checked-heldout-evaluation.json").write_bytes(canonical(report))
 
 
 def test_physical_native_workspace_and_file_caps_keep_exact_declared_compiler_argv():
