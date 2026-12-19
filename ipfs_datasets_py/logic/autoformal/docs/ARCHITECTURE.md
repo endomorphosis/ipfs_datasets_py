@@ -1642,6 +1642,14 @@ cover changes during input processing. Callers must still synchronize
 concurrent mutations. Proof feedback carries no independent authority
 to approve an interpretation or admit a statute.
 
+The auxiliary heads skip records whose only signal is an unverified
+reconstruction attempt. The Hammer receipt can record a timeout and a
+definitive kernel refusal under the same status. An independently verified
+counterexample or contract failure can still supervise its own labels.
+An unverified attempt leaves the reconstruction head without a target for
+that record during both training and evaluation. Historical receipts and
+their identifiers retain their original form.
+
 ## Validation binding across worker restarts
 
 The same CLI can write the initial six-field document with

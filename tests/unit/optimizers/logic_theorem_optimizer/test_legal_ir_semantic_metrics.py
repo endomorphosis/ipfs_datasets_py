@@ -562,6 +562,210 @@ def _retrieved_payload_case_with_query_rows():
     return owner, rankings, references, candidates, options
 
 
+@pytest.fixture
+def fictional_retrieval_judgments():
+    import hashlib
+    import json
+
+    owner, rankings, references, candidates, options = _retrieved_payload_case_with_query_rows()
+
+    def formal_hash(payload):
+        return hashlib.sha256(json.dumps(
+            payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False,
+        ).encode("utf-8")).hexdigest()
+
+    def ledger_hash(ledger):
+        return hashlib.sha256(owner._complete_norm_payload_wire(ledger)).hexdigest()
+
+    for cid in ("c", "d", "e"):
+        payload = deepcopy(candidates[0]["canonical_ir"])
+        payload["governing_context"]["instrument_id"] = "fictional-" + cid
+        candidates.append({"id": cid, "canonical_ir": payload})
+    hashes = {row["id"]: formal_hash(row["canonical_ir"]) for row in candidates}
+    rankings["lexical"] = deepcopy(rankings["raw"])
+    rankings["lexical"]["mode"] = "lexical"
+    orders = {
+        "joint": (("a", "alias-a", "c", "b"), ("b", "a", "alias-a", "c")),
+        "raw": (("c", "a", "b", "d"), ("a", "alias-a", "c", "b")),
+        "lexical": (("d", "b", "alias-a", "a"), ("b", "c", "a", "alias-a")),
+    }
+    for method, ranked in rankings.items():
+        for i, (row, ids) in enumerate(zip(ranked["rows"], orders[method], strict=True)):
+            row.update(
+                retrieved_ids=list(ids), eligible_rows=4 if i else 6,
+                excluded_examples=[{"id": cid, "reason": "fictional excluded role"} for cid in ("d", "e")] if i else [],
+                retrieved_endpoint_refs=[{"id": cid, "formal_view_sha256": hashes[cid]} for cid in ids],
+            )
+    pins = options()
+    pins.update(ranking_depth=4, cutoffs=(1, 2, 4))
+    labels = (
+        {"a": ("equivalent", "inapplicable"), "b": ("incompatible", "applicable"),
+         "c": ("unknown", "unknown"), "d": ("analogy", "unknown"), "e": ("unknown", "unknown")},
+        {"a": ("incompatible", "applicable"), "b": ("corresponding", "inapplicable"),
+         "c": ("analogy", "unknown")},
+    )
+    ledger = {
+        "schema": "complete-norm-retrieval-judgments/v1", "purpose": "evaluation",
+        "input_commitments": {
+            "rankings": pins["expected_rankings_sha256"],
+            "references": pins["expected_reference_rows_sha256"],
+            "candidates": pins["expected_candidate_rows_sha256"],
+        },
+        "queries": [],
+    }
+    for row, pairs in zip(rankings["joint"]["rows"], labels, strict=True):
+        ledger["queries"].append({
+            "id": row["id"],
+            "query_binding": {key: row[key] for key in
+                              ("source_sha256", "source_split", "split_sample_id", "source_exposure_group")},
+            "candidates": [
+                {"id": cid, "formal_view_sha256": hashes[cid], "semantic_relation": semantic,
+                 "semantic_evidence_sha256": "a"*64, "legal_applicability": applicability,
+                 "applicability_evidence_sha256": "b"*64}
+                for cid, (semantic, applicability) in pairs.items()
+            ],
+        })
+    return owner, (rankings, references, candidates), pins, ledger, ledger_hash
+
+
+def test_retrieval_judgments_compare_shared_positions_and_separate_applicability(fictional_retrieval_judgments):
+    owner, arguments, options, ledger, digest = fictional_retrieval_judgments
+    evaluate = owner.evaluate_complete_norm_retrieval_rankings
+    legacy = evaluate(*arguments, **options)
+    report = evaluate(*arguments, **options, judgment_ledger=ledger, expected_judgment_ledger_sha256=digest(ledger))
+    assert report["evaluation_judgment_schema"] == ledger["schema"]
+    assert report["input_commitments"] == {**legacy["input_commitments"], "evaluation_judgments": digest(ledger)}
+    assert report["methods"] == legacy["methods"]
+    assert report["evaluation_review_authentication_verified"] is report["legal_admission_or_proof_authority"] is False
+    assert report["source_or_dependency_split_verified"] is False
+    assert legacy["semantic_relevance_metrics"] is legacy["legal_applicability_metrics"] is None
+
+    semantic = report["semantic_relevance_metrics"]
+    assert semantic["eligible_distinct_label_counts"] == {
+        "compatible": 2, "incompatible": 2, "unknown": 2, "analogy": 2,
+    }
+    assert semantic["methods"]["joint"]["1"]["hit_rate"] == 1
+    assert semantic["methods"]["raw"]["1"] == {
+        "query_count": 2, "distinct_ranked_label_counts": {
+            "compatible": 0, "incompatible": 1, "unknown": 1, "analogy": 0,
+        }, "confirmed_hit_queries": 0, "confirmed_no_hit_queries": 1, "indeterminate_hit_queries": 1,
+        "hit_rate": None, "hit_rate_bounds": [0, 0.5],
+    }
+    assert semantic["methods"]["lexical"]["1"]["hit_rate_bounds"] == [0.5, 1]
+    assert semantic["methods"]["joint"]["2"]["distinct_ranked_label_counts"] == {
+        "compatible": 2, "incompatible": 1, "unknown": 0, "analogy": 0,
+    }
+    legal = report["legal_applicability_metrics"]
+    assert legal["eligible_distinct_label_counts"] == {"applicable": 2, "inapplicable": 2, "unknown": 4}
+    assert legal["methods"]["joint"]["1"]["hit_rate"] == 0
+    assert legal["methods"]["raw"]["1"]["hit_rate_bounds"] == [0.5, 1]
+    assert legal["methods"]["joint"]["2"]["hit_rate"] == 0.5
+
+
+@pytest.mark.parametrize(("damage", "message"), [
+    ("ledger-only", "independent digest must be supplied together"),
+    ("digest-only", "independent digest must be supplied together"),
+    ("pin", "ledger digest differs"),
+    ("purpose", "evaluation-only judgment ledger"),
+    ("candidate-pin", "bind the comparison inputs"),
+    ("query-omitted", "evaluation-only judgment ledger"),
+    ("foreign-source", "frozen protected source role"),
+    ("train-query", "frozen protected source role"),
+    ("missing-unranked", "requires an explicit judgment"),
+    ("duplicate-representative", "unique candidate judgment"),
+    ("alias-as-representative", "unique candidate judgment"),
+    ("excluded-candidate", "unique candidate judgment"),
+    ("view-digest", "unique candidate judgment"),
+    ("missing-applicability", "unique candidate judgment"),
+    ("missing-evidence-digest", "unique candidate judgment"),
+])
+def test_retrieval_judgments_refuse_unbound_or_incomplete_review(fictional_retrieval_judgments, damage, message):
+    owner, arguments, options, ledger, digest = fictional_retrieval_judgments
+    offered = ledger
+    rows = ledger["queries"][0]["candidates"]
+    if damage == "purpose":
+        ledger["purpose"] = "training"
+    elif damage == "candidate-pin":
+        ledger["input_commitments"]["candidates"] = "e"*64
+    elif damage == "query-omitted":
+        ledger["queries"].pop()
+    elif damage == "foreign-source":
+        ledger["queries"][0]["query_binding"]["source_sha256"] = "f"*64
+    elif damage == "train-query":
+        ledger["queries"][0]["query_binding"]["source_split"] = "train"
+    elif damage == "missing-unranked":
+        rows.pop()
+    elif damage == "duplicate-representative":
+        rows[-1] = deepcopy(rows[0])
+    elif damage == "alias-as-representative":
+        rows[0]["id"] = "alias-a"
+    elif damage == "excluded-candidate":
+        ledger["queries"][1]["candidates"][-1] = deepcopy(rows[-1])
+    elif damage == "view-digest":
+        rows[0]["formal_view_sha256"] = "e"*64
+    elif damage == "missing-applicability":
+        rows[0].pop("legal_applicability")
+    elif damage == "missing-evidence-digest":
+        rows[0].pop("semantic_evidence_sha256")
+    elif damage == "digest-only":
+        offered = None
+    pin = None if damage == "ledger-only" else "f"*64 if damage == "pin" else digest(ledger)
+    with pytest.raises(ValueError, match=message):
+        owner.evaluate_complete_norm_retrieval_rankings(
+            *arguments, **options, judgment_ledger=offered, expected_judgment_ledger_sha256=pin,
+        )
+
+
+def test_retrieval_judgments_close_over_original_ledger(fictional_retrieval_judgments, monkeypatch):
+    owner, arguments, options, ledger, digest = fictional_retrieval_judgments
+    score = owner._reviewed_retrieval_cutoffs
+
+    def drift(*args, **kwargs):
+        ledger["queries"][0]["candidates"][0]["semantic_relation"] = "unknown"
+        return score(*args, **kwargs)
+
+    monkeypatch.setattr(owner, "_reviewed_retrieval_cutoffs", drift)
+    with pytest.raises(ValueError, match="ledger changed during scoring"):
+        owner.evaluate_complete_norm_retrieval_rankings(
+            *arguments, **options, judgment_ledger=ledger, expected_judgment_ledger_sha256=digest(ledger),
+        )
+
+
+def test_retrieval_judgments_reject_unbound_abstentions(fictional_retrieval_judgments):
+    owner, arguments, options, ledger, digest = fictional_retrieval_judgments
+    rankings = arguments[0]
+    for method in rankings.values():
+        row = method["rows"][0]
+        for key in ("source_split", "split_sample_id", "source_exposure_group", "query_input_sha256",
+                    "query_vector_sha256"):
+            del row[key]
+        row.update(status="abstained", retrieved_ids=[], retrieved_endpoint_refs=[])
+    options["expected_rankings_sha256"] = ledger["input_commitments"]["rankings"] = digest(rankings)
+    with pytest.raises(ValueError, match="requires a frozen protected source role"):
+        owner.evaluate_complete_norm_retrieval_rankings(
+            *arguments, **options, judgment_ledger=ledger, expected_judgment_ledger_sha256=digest(ledger),
+        )
+
+
+def test_retrieval_judgment_representatives_keep_distinct_index_roles(fictional_retrieval_judgments):
+    owner, _, _, ledger, _ = fictional_retrieval_judgments
+    queries = ledger["queries"]
+    bindings = {query["id"]: query["query_binding"] for query in queries}
+    hashes = {row["id"]: row["formal_view_sha256"] for query in queries for row in query["candidates"]}
+    hashes["alias-a"] = hashes["a"]
+    eligible = {"q1": set(hashes), "q2": set(hashes) - {"d", "e"}}
+    indexed = {"a": {"id": "a", "split_sample_id": "train-a"},
+               "alias-a": {"id": "alias-a", "split_sample_id": "train-distinct"}}
+    population = owner._reviewed_retrieval_judgment_population
+    with pytest.raises(ValueError, match="requires an explicit judgment"):
+        population(ledger, ledger["input_commitments"], bindings, eligible, hashes, indexed)
+    for query in queries:
+        query["candidates"].append({**query["candidates"][0], "id": "alias-a"})
+    checked = population(ledger, ledger["input_commitments"], bindings, eligible, hashes, indexed)
+    assert checked["q1"][0]["a"] == "a"
+    assert checked["q1"][0]["alias-a"] == "alias-a"
+
+
 @pytest.mark.parametrize(("field", "value"), [
     ("source_sha256", "e" * 64),
     ("source_split", "validation"),

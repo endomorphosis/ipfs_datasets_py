@@ -13157,6 +13157,14 @@ Managed Lean version and compiler calls now require an observed resource admissi
 
 Saved source-only held-out evaluations can now score independently pinned pairs of structurally different typed references. Incomplete and invalid outputs remain in the pair denominator, and full nine-field exactness is reported separately from canonical typed agreement. Replay of the saved SmolLM2 fictional observation retained one incomplete and invalid pair with zero typed matches and reported its third case separately as unpaired. This replay did not rerun the model or establish causal source dependence.
 
+The exact verification cache and in-memory DuckDB proof store now refuse an already expired insertion before replacing a live entry. The reply reports expiration and leaves the successful-write count unchanged. The existing durable DuckDB path continues to refuse and roll back the expired write. Local checks cover positive and negative TTL boundaries, retrieval and single-flight behavior, and reopening live SQL records.
+
+The opt-in source-withheld relational prose profile assigns deterministic aliases to bound variables. The inverse keeps quantifier structure and types, and the evaluator reports binder-invariant typed agreement separately from spelling-sensitive and byte measurements. Predicate names, types and argument roles remain visible. Local qualification covers the existing spelling-sensitive profile and controls for altered scope, ordering, alias collisions and hidden binder spelling.
+
+Auxiliary proof feedback now skips records whose only signal is an unverified reconstruction. A separate checked counterexample or contract failure can still supply its own targets. The reconstruction head receives no label from the unverified attempt in either training or evaluation. The original proof-feedback records and their content addresses remain readable.
+
+The existing retrieval comparison accepts an optional independently pinned evaluation judgment ledger. It binds held-out queries and eligible candidate roles to the frozen rankings and reports semantic relevance and legal applicability separately. Unknown and analogy labels keep outcomes indeterminate where they affect the top-k result. The scorer reports label coverage and hit-rate bounds and refuses missing judgments. The earlier fictional GTE comparison remains pending independent relevance judgments. This software qualification uses authored fixture labels.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer

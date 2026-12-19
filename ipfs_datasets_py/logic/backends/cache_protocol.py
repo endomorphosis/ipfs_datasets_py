@@ -729,8 +729,8 @@ class ExactVerificationCache:
         positive_ttl_seconds: float = DEFAULT_POSITIVE_TTL_SECONDS,
         negative_ttl_seconds: float = DEFAULT_NEGATIVE_TTL_SECONDS,
     ) -> None:
-        if max_entries <= 0:
-            raise VerificationCacheError("max_entries must be positive")
+        if max_entries < 1:
+            raise VerificationCacheError("max_entries must be at least one")
         if positive_ttl_seconds < 0 or negative_ttl_seconds < 0:
             raise VerificationCacheError("TTL values must be non-negative")
         if negative_ttl_seconds > positive_ttl_seconds and positive_ttl_seconds > 0:
@@ -965,6 +965,7 @@ class ExactVerificationCache:
         *,
         now: float | None = None,
     ) -> VerificationCacheLookup:
+        """Store a live entry or report expiration without replacing the current entry."""
         if not isinstance(entry, VerificationCacheEntry):
             raise TypeError("entry must be a VerificationCacheEntry")
         # Round-trip revalidates integrity and JSON safety.
@@ -973,6 +974,21 @@ class ExactVerificationCache:
         if not math.isfinite(current):
             raise VerificationCacheError("finite observation time required")
         with self._lock:
+            if entry.is_expired(
+                positive_ttl_seconds=self.positive_ttl_seconds,
+                negative_ttl_seconds=self.negative_ttl_seconds,
+                now=current,
+            ):
+                self._trim_locked(now=current)
+                self._stats["expirations"] += 1
+                return VerificationCacheLookup(
+                    entry=None,
+                    hit=False,
+                    usable=False,
+                    reason=CacheLookupReason.EXPIRED,
+                    key_digest=entry.key.digest,
+                    age_seconds=entry.age_seconds(now=current),
+                )
             self._entries[entry.key.digest] = entry
             self._entries.move_to_end(entry.key.digest)
             self._trim_locked(now=current)
@@ -1124,6 +1140,8 @@ class ExactVerificationCache:
                     )
                 stored = self.put(entry, now=now)
                 flight.entry = stored.entry
+            if stored.entry is None:
+                return stored
             evaluated = self._evaluate_entry(
                 stored.entry, key, require_result_authority=required,
                 max_evidence_authority=ceiling,

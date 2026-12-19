@@ -2037,6 +2037,89 @@ def test_current_proof_after_auxiliary_inputs(samples, stage, change):
     assert autoencoder.state.applied_proof_feedback_ids == [r.record_id for r in expected]
 
 
+@pytest.mark.parametrize("has_counterexample", [False, True], ids=["receipt-only", "counterexample"])
+def test_inconclusive_kernel_reconstruction_requires_independent_training_signal(
+    samples, tmp_path, has_counterexample,
+):
+    from dataclasses import replace
+
+    from ipfs_datasets_py.logic.integration.reasoning.hammer import (
+        HammerBackendResult,
+        HammerBackendStatus,
+        HammerGoal,
+        HammerProofReconstructor,
+        HammerResult,
+        HammerStatus,
+        HammerVerification,
+        PremiseSelection,
+    )
+    from ipfs_datasets_py.logic.integration.reasoning.legal_ir_hammer_translation import (
+        reconstruction_receipt_from_hammer_result,
+    )
+    from ipfs_datasets_py.logic.integration.reasoning.legal_ir_proof_feedback import (
+        KernelReconstructionFeedback,
+        ProofFeedbackLabel,
+        ProofFeedbackStore,
+        VerifiedCounterexampleFeedback,
+    )
+
+    sample, _ = samples
+    versions = _versions()
+    _, target = _unattested_current_feedback_fixture(sample, versions)
+    goal = HammerGoal(statement="True", name=target.obligation_id)
+    solver = HammerBackendResult("fixture-solver", HammerBackendStatus.PROVED, True, 0.0, "smt2")
+    reconstruction = HammerProofReconstructor().reconstruct(
+        goal=goal, selected_premises=(), backend_result=solver, verify=True,
+        verifier=lambda *_: HammerVerification(False, checker="fixture-checker", error="timed out"),
+    )
+    # Hammer's rejection status cannot distinguish this timeout from a
+    # definitive check failure.
+    assert reconstruction.status == "kernel_rejected"
+    receipt = reconstruction_receipt_from_hammer_result(HammerResult(
+        HammerStatus.RECONSTRUCTION_FAILED, goal, PremiseSelection([], {}, 0, 0),
+        {}, [solver], reconstruction,
+    ))
+    counterexample = VerifiedCounterexampleFeedback(
+        "fictional_counterexample", "a" * 64, "fixture-witness-checker",
+    ) if has_counterexample else None
+    record = LegalIRProofFeedbackRecord.create(
+        obligation_id=target.obligation_id,
+        obligation_type=target.obligation_type,
+        legal_ir_view=target.legal_ir_view,
+        obligation_digest=target.obligation_digest,
+        semantic_family="conditional_normative",
+        kernel_reconstruction=KernelReconstructionFeedback.from_receipt(receipt),
+        counterexample=counterexample,
+        partition_key=sample.sample_id,
+        partition_policy=ProofFeedbackPartitionPolicy(holdout_fraction=0.0),
+        versions=versions,
+    )
+    wire = record.to_json()
+    store = ProofFeedbackStore(tmp_path)
+    assert store.put(record) is True
+    assert store.get(record.record_id).to_json() == wire
+    assert store.put(record) is False
+    expected_label = (ProofFeedbackLabel.VERIFIED_COUNTEREXAMPLE if has_counterexample
+                      else ProofFeedbackLabel.RECONSTRUCTION_FAILURE)
+    assert record.training_label is expected_label
+    target = replace(target, expected_feedback_record_id=record.record_id)
+    model = AdaptiveModalAutoencoder()
+    before = model.state.to_dict()
+    evaluation = model.evaluate_proof_auxiliary_heads([record], expected_versions=versions)
+    result = model.train_proof_auxiliary_heads(
+        [record], current_proof_targets={target.obligation_id: target}, expected_versions=versions,
+    )
+    assert evaluation["eligible_count"] == result["eligible_count"] == result["applied_count"] == int(has_counterexample)
+    assert evaluation["skipped_untrusted_count"] == result["skipped_untrusted_count"] == int(not has_counterexample)
+    assert evaluation["head_metrics"]["reconstruction_success"]["observation_count"] == 0
+    assert result["head_update_counts"]["reconstruction_success"] == 0
+    assert model.state.proof_auxiliary_head_logits.get("reconstruction_success") == before.get(
+        "proof_auxiliary_head_logits", {}
+    ).get("reconstruction_success")
+    assert model.state.applied_proof_feedback_ids == ([record.record_id] if has_counterexample else [])
+    assert (model.state.to_dict() == before) is not has_counterexample
+
+
 @pytest.mark.parametrize("stage", ["sample", "copy", "before-commit"])
 @pytest.mark.parametrize("change", ["unchanged", "obligation", "assumptions", "sample-ir"])
 def test_current_proof_through_training_transaction(samples, monkeypatch, stage, change):

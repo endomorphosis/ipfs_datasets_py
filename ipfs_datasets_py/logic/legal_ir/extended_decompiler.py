@@ -100,6 +100,7 @@ def decompile_extended(ir: ExtendedLegalIR, *, profile: str = EXTENDED_REALIZER_
 
 # Separate opt-in contracts: these do not widen the literal-slot v2 default.
 RELATIONAL_PROSE_PROFILE = "source-withheld-typed-relational-legal-prose/v1"
+ALPHA_RELATIONAL_PROSE_PROFILE = "source-withheld-alpha-normalized-typed-relational-legal-prose/v1"
 COUNTED_PROSE_PROFILE = "source-withheld-fixed-three-counted-legal-prose/v1"
 PARAMETRIC_COUNTED_PROSE_PROFILE = "source-withheld-authored-parametric-counted-legal-prose/v1"
 POSITIVE_QUANTITY_PROSE_PROFILE = "source-withheld-authored-positive-counted-legal-prose/v1"
@@ -201,7 +202,8 @@ def _relational_prose_input(expression, argument_roles, profile, *, capacity_pro
     if type(expression) is not ast.TypedExpression:
         raise ValueError("canonical TypedExpression required")
     if type(profile) is not str or profile not in (
-            RELATIONAL_PROSE_PROFILE, COUNTED_PROSE_PROFILE, PARAMETRIC_COUNTED_PROSE_PROFILE,
+            RELATIONAL_PROSE_PROFILE, ALPHA_RELATIONAL_PROSE_PROFILE,
+            COUNTED_PROSE_PROFILE, PARAMETRIC_COUNTED_PROSE_PROFILE,
             POSITIVE_QUANTITY_PROSE_PROFILE):
         raise ValueError("explicit supported relational prose profile required")
     if type(argument_roles) is not list:
@@ -250,6 +252,8 @@ def decompile_relational(expression, *, argument_roles, profile: str, capacity_p
     enumerations within their separate producer capacities.
     The relational profile also retains supported generic quantifier/equality
     expansions, without assigning them a new counting interpretation.
+    The opt-in alpha profile replaces bound-variable spellings with predictable
+    aliases. Predicate names, types and argument role labels remain visible.
     """
     from ..syntax_core import ast, signatures
     from ..autoformal import legal_relational_norm_v1 as relational
@@ -257,6 +261,10 @@ def decompile_relational(expression, *, argument_roles, profile: str, capacity_p
     capacity_options = _prose_capacity_options(profile, capacity_profile)
     checked, roles = _relational_prose_input(expression, argument_roles, profile, **capacity_options)
     predicates = {symbol.name: symbol for symbol in checked.signature.symbols}
+    alpha_binders = profile == ALPHA_RELATIONAL_PROSE_PROFILE
+    # The existing node bound limits this many binder introductions. Allow for
+    # any generated names reserved by meaningful predicate declarations.
+    aliases = ("bound_" + str(index) for index in range(1, relational.MAX_NODES + len(predicates) + 1))
     seen_ids, seen_binders, used = set(), set(), set()
     node_count = 0
 
@@ -272,9 +280,10 @@ def decompile_relational(expression, *, argument_roles, profile: str, capacity_p
         kind = node.kind.value
         if kind == "variable":
             relational._safe_name(node.symbol)
-            if node.symbol not in bound or node.sort != bound[node.symbol]:
+            binding = bound.get(node.symbol)
+            if binding is None or node.sort != binding[0]:
                 raise ValueError("explicitly bound same-sort variable required")
-            return node.symbol + " of type " + node.sort.name
+            return binding[1] + " of type " + node.sort.name
         if node.sort != signatures.BOOL_SORT:
             raise ValueError("formula Bool sort required")
         if kind == "predicate":
@@ -314,9 +323,10 @@ def decompile_relational(expression, *, argument_roles, profile: str, capacity_p
                     or binder.sort.name not in {"Object", "EventFrame", "TimeFrame"}):
                 raise ValueError("globally distinct nonshadowing typed binder required")
             seen_binders.add(binder.name)
-            body = visit(node.arguments[0], {**bound, binder.name: binder.sort}, depth + 1)
-            phrase = ("for every " + binder.name + " of type " + binder.sort.name + ", "
-                if kind == "forall" else "there exists " + binder.name + " of type "
+            visible = next(alias for alias in aliases if alias not in predicates) if alpha_binders else binder.name
+            body = visit(node.arguments[0], {**bound, binder.name: (binder.sort, visible)}, depth + 1)
+            phrase = ("for every " + visible + " of type " + binder.sort.name + ", "
+                if kind == "forall" else "there exists " + visible + " of type "
                 + binder.sort.name + " such that ")
             return "(" + phrase + body + ")"
         if kind == "extension":

@@ -3372,13 +3372,110 @@ def evaluate_reviewed_checkpoint_separation(training_report, checkpoint, *,
 __all__ += ["evaluate_reviewed_training_separation", "evaluate_reviewed_checkpoint_separation"]
 
 
+_RETRIEVAL_JUDGMENT_SCHEMA = "complete-norm-retrieval-judgments/v1"
+_SEMANTIC_JUDGMENT_LANES = {
+    "corresponding": "compatible", "equivalent": "compatible",
+    "incompatible": "incompatible", "unknown": "unknown", "analogy": "analogy",
+}
+_APPLICABILITY_JUDGMENT_LANES = {label: label for label in ("applicable", "inapplicable", "unknown")}
+
+
+def _reviewed_retrieval_judgment_population(
+        ledger, commitments, query_bindings, eligible_by_query, formal_hashes, indexed_endpoints):
+    """Join each declared evaluation judgment to its eligible, frozen endpoint."""
+    if (set(ledger) != {"schema", "purpose", "input_commitments", "queries"}
+            or ledger["schema"] != _RETRIEVAL_JUDGMENT_SCHEMA or ledger["purpose"] != "evaluation"
+            or ledger["input_commitments"] != commitments or type(ledger["queries"]) is not list
+            or len(ledger["queries"]) != len(query_bindings)):
+        raise ValueError("closed evaluation-only judgment ledger must bind the comparison inputs")
+
+    role = {
+        cid: _complete_norm_payload_wire({key: value for key, value in endpoint.items() if key != "id"})
+        for cid, endpoint in indexed_endpoints.items()
+    }
+    populations = {}
+    evidence_pin = re.compile(r"[0-9a-f]{64}").fullmatch
+    for (qid, binding), query in zip(query_bindings.items(), ledger["queries"], strict=True):
+        if (type(query) is not dict or set(query) != {"id", "query_binding", "candidates"}
+                or query["id"] != qid or query["query_binding"] != binding
+                or type(query["candidates"]) is not list):
+            raise ValueError("judgment query differs from its frozen protected source role")
+
+        # Collapse exact complete payloads only within identical frozen TRAIN
+        # roles, when an independently pinned index supplies those roles.
+        representatives = {}
+        view_to_representative = {
+            cid: representatives.setdefault((formal_hashes[cid], role.get(cid)), cid)
+            for cid in sorted(eligible_by_query[qid])
+        }
+        expected = set(representatives.values())
+        judgments = {}
+        if len(query["candidates"]) != len(expected):
+            raise ValueError("each eligible distinct candidate requires an explicit judgment")
+        for row in query["candidates"]:
+            if (type(row) is not dict
+                    or set(row) != {"id", "formal_view_sha256", "semantic_relation", "semantic_evidence_sha256",
+                                    "legal_applicability", "applicability_evidence_sha256"}
+                    or type(row["id"]) is not str or row["id"] not in expected or row["id"] in judgments
+                    or row["formal_view_sha256"] != formal_hashes[row["id"]]
+                    or type(row["semantic_relation"]) is not str
+                    or row["semantic_relation"] not in _SEMANTIC_JUDGMENT_LANES
+                    or type(row["legal_applicability"]) is not str
+                    or row["legal_applicability"] not in _APPLICABILITY_JUDGMENT_LANES
+                    or not all(type(row[key]) is str and evidence_pin(row[key])
+                               for key in ("semantic_evidence_sha256", "applicability_evidence_sha256"))):
+                raise ValueError("closed unique candidate judgment and evidence pins required")
+            judgments[row["id"]] = row
+        populations[qid] = (view_to_representative, judgments)
+    return populations
+
+
+def _reviewed_retrieval_cutoffs(populations, methods, cutoffs, field, lanes, positive):
+    eligible_counts = dict.fromkeys(lanes.values(), 0)
+    for _, judgments in populations.values():
+        for row in judgments.values():
+            eligible_counts[lanes[row[field]]] += 1
+    uncertainty = set(lanes.values()) - {positive, "incompatible", "inapplicable"}
+    by_method = {}
+    for name, method in methods.items():
+        by_cutoff = {}
+        for k in cutoffs:
+            counts = dict.fromkeys(eligible_counts, 0)
+            confirmed_hits = indeterminate = 0
+            for case in method["cases"]:
+                aliases, judgments = populations[case["id"]]
+                # Honor the producer's original top-k budget. A duplicate
+                # inside that prefix does not pull in an additional candidate.
+                chosen = {aliases[cid] for cid in case["ranked_candidate_ids"][:k]}
+                observed = [lanes[judgments[cid][field]] for cid in chosen]
+                for label in observed:
+                    counts[label] += 1
+                if positive in observed:
+                    confirmed_hits += 1
+                elif uncertainty.intersection(observed):
+                    indeterminate += 1
+            total = len(populations)
+            by_cutoff[str(k)] = {
+                "query_count": total,
+                "distinct_ranked_label_counts": counts,
+                "confirmed_hit_queries": confirmed_hits,
+                "confirmed_no_hit_queries": total - confirmed_hits - indeterminate,
+                "indeterminate_hit_queries": indeterminate,
+                "hit_rate": confirmed_hits / total if indeterminate == 0 else None,
+                "hit_rate_bounds": [confirmed_hits / total, (confirmed_hits + indeterminate) / total],
+            }
+        by_method[name] = by_cutoff
+    return {"eligible_distinct_label_counts": eligible_counts, "methods": by_method}
+
+
 def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidate_rows, *,
         expected_rankings_sha256, expected_reference_rows_sha256, expected_candidate_rows_sha256,
         ranking_depth, cutoffs=(1, 3), current_index_handoff=None,
         expected_current_index_handoff_sha256=None, eligibility_evidence=None,
         expected_eligibility_evidence_sha256=None,
         random_order_checkpoint=None, expected_random_order_checkpoint_sha256=None,
-        replay_raw_cosine=False, joint_checkpoint=None, expected_joint_checkpoint_sha256=None):
+        replay_raw_cosine=False, joint_checkpoint=None, expected_joint_checkpoint_sha256=None,
+        judgment_ledger=None, expected_judgment_ledger_sha256=None):
     """Posthoc exact payload diagnostics over frozen reviewed-retriever DATA.
 
     Input commitments use this owner's existing complete-payload JSON wire.
@@ -3416,6 +3513,18 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
     abstention needs no vector or split fields.
     Absent exact counterparts have no conditional-match denominator. Unknown
     semantic relevance remains unscored, even when payload fields match.
+
+    The optional independently pinned complete-norm-retrieval-judgments/v1
+    ledger adds evaluation-only rank outcomes. Its input_commitments are the
+    ranking, reference, candidate and supplied index/eligibility digests.
+    Each ordered query binds its source digest, protected split, sample ID,
+    and source exposure group. Each eligible distinct candidate has an
+    explicit semantic relation and separate applicability label with their
+    respective evidence digests. The lexicographically first eligible ID
+    represents byte-equivalent full payloads with the same indexed role.
+    The caller selects and authenticates the review evidence. This API checks
+    its ledger binding and does not authenticate signatures, make legal
+    judgments, or turn the labels into training masks.
     """
     def need(condition, message):
         if not condition: raise ValueError(message)
@@ -3459,7 +3568,14 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
          "joint replay requires the selected checkpoint, independent digest, joint results and eligibility evidence")
     if replay_joint and joint_checkpoint is not random_order_checkpoint:
         original.append(joint_checkpoint)
+    has_judgments = judgment_ledger is not None
+    need(has_judgments == (expected_judgment_ledger_sha256 is not None)
+         and (not has_judgments or (type(judgment_ledger) is dict and pin(expected_judgment_ledger_sha256))),
+         "evaluation judgment ledger and independent digest must be supplied together")
     frozen = _complete_norm_payload_copy(original)
+    judgments = _complete_norm_payload_copy(judgment_ledger) if has_judgments else None
+    if has_judgments:
+        need(sha(judgments) == expected_judgment_ledger_sha256, "independent evaluation judgment ledger digest differs")
     ranked, references, candidates, cutoffs, index, evidence = frozen[:6]
     need(all(type(k) is int and 1<=k<=ranking_depth for k in cutoffs)
          and cutoffs==sorted(set(cutoffs)), 'explicit increasing integer cutoffs required')
@@ -3729,14 +3845,35 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
              "random ranking implementation changed during replay")
     if replay_joint:
         retriever._integrity()
-    need(_complete_norm_payload_wire(_complete_norm_payload_copy(original))==_complete_norm_payload_wire(frozen),
-         'retrieval comparison input changed during scoring')
     commitments = dict(rankings=expected_rankings_sha256, references=expected_reference_rows_sha256,
                        candidates=expected_candidate_rows_sha256)
     if has_index:
         commitments['current_index_handoff'] = expected_current_index_handoff_sha256
     if replay:
         commitments["eligibility_evidence"] = expected_eligibility_evidence_sha256
+    reviewed_metrics = None
+    if has_judgments:
+        query_bindings = {}
+        for qid in order:
+            source, inputs = expected_rows[qid][:2] if replay else (query_sources[qid], query_inputs.get(qid, {}))
+            need(source is not None and all(key in inputs for key in input_split_fields),
+                 "evaluation judgment requires a frozen protected source role for every query")
+            query_bindings[qid] = {"source_sha256": source, **{key: inputs[key] for key in input_split_fields}}
+        need(all(_complete_norm_payload_shape(value) for value in bank.values()),
+             "evaluation judgments require complete candidate payloads including their source and scope")
+        population = _reviewed_retrieval_judgment_population(
+            judgments, commitments, query_bindings, eligible_by_query, formal_hashes, indexed_endpoints)
+        reviewed_metrics = dict(
+            semantic_relevance_metrics=_reviewed_retrieval_cutoffs(
+                population, methods, cutoffs, "semantic_relation", _SEMANTIC_JUDGMENT_LANES, "compatible"),
+            legal_applicability_metrics=_reviewed_retrieval_cutoffs(
+                population, methods, cutoffs, "legal_applicability", _APPLICABILITY_JUDGMENT_LANES, "applicable"),
+        )
+        need(sha(_complete_norm_payload_copy(judgment_ledger)) == expected_judgment_ledger_sha256,
+             "evaluation judgment ledger changed during scoring")
+        commitments["evaluation_judgments"] = expected_judgment_ledger_sha256
+    need(_complete_norm_payload_wire(_complete_norm_payload_copy(original))==_complete_norm_payload_wire(frozen),
+         'retrieval comparison input changed during scoring')
     if replay_random:
         commitments["random_order_checkpoint"] = expected_random_order_checkpoint_sha256
     result = dict(schema='complete-norm-retrieved-example-payload-diagnostics/v1',
@@ -3754,6 +3891,12 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
         syntax_or_logic_family_validity_verified=False,semantic_equivalence_proved=False,
         governing_definition_meaning_verified=False,source_fidelity_proved=False,structural_usefulness_proved=False,
         legal_admission_or_proof_authority=False,generator_invoked_by_scorer=False)
+    if reviewed_metrics is not None:
+        result.update(
+            reviewed_metrics, scope="posthoc_literal_payload_and_pinned_evaluation_judgment_comparison",
+            evaluation_judgment_schema=_RETRIEVAL_JUDGMENT_SCHEMA,
+            evaluation_review_authentication_verified=False,
+        )
     if replay_joint:
         commitments["joint_checkpoint"] = expected_joint_checkpoint_sha256
         result["joint_projection_replay"] = dict(

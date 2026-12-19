@@ -299,12 +299,13 @@ def compile_relational(text: str, *, profile: str, capacity_profile=None):
     signature is available to this inverse. Declaration/scope/type mismatches,
     unsupported clauses and every unconsumed character refuse the whole input.
     """
-    from .extended_decompiler import (RELATIONAL_PROSE_PROFILE, COUNTED_PROSE_PROFILE,
+    from .extended_decompiler import (RELATIONAL_PROSE_PROFILE, ALPHA_RELATIONAL_PROSE_PROFILE, COUNTED_PROSE_PROFILE,
         PARAMETRIC_COUNTED_PROSE_PROFILE, POSITIVE_QUANTITY_PROSE_PROFILE,
         _COUNTED_PROSE_SENTENCE, _prose_capacity_options, decompile_relational)
 
     if type(profile) is not str or profile not in (
-            RELATIONAL_PROSE_PROFILE, COUNTED_PROSE_PROFILE, PARAMETRIC_COUNTED_PROSE_PROFILE,
+            RELATIONAL_PROSE_PROFILE, ALPHA_RELATIONAL_PROSE_PROFILE,
+            COUNTED_PROSE_PROFILE, PARAMETRIC_COUNTED_PROSE_PROFILE,
             POSITIVE_QUANTITY_PROSE_PROFILE):
         raise ValueError("explicit supported relational prose profile required")
     capacity_options = _prose_capacity_options(profile, capacity_profile)
