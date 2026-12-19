@@ -5199,18 +5199,32 @@ def _make_reviewed_decoder_source_producer(runtime, *, binding, rows, split_mani
     def replay_inputs(admission_error="current producer admission inputs changed"):
         admission_provider = (runtime.current_admission_provider if checkpoint_admission_provider is None
                               else current_query_admission_provider)
-        admission = admission_provider()
-        guards["current_admission"] += 1
+        grouped = None
+        if checkpoint_admission_provider is not None:
+            from .autoencoder_inference import _SourceBoundReplayRole
+            grouped = _SourceBoundReplayRole.read_retained_group((
+                admission_provider, checkpoint_admission_provider, checkpoint_bound_provider,
+                current_query_bound_component_inputs_provider))
         bound = {}
         checkpoint_admission = checkpoint_inputs = None
-        if checkpoint_admission_provider is not None:
-            checkpoint_admission = checkpoint_admission_provider()
+        if grouped is not None:
+            admission, checkpoint_admission, checkpoint_inputs, query_inputs = grouped
+            guards["current_admission"] += 1
             guards["current_checkpoint_admission"] += 1
-            checkpoint_inputs = checkpoint_bound_provider()
             guards["current_checkpoint_bound_component_inputs"] += 1
-        if query_bound:
-            query_inputs = current_query_bound_component_inputs_provider()
             guards["current_query_bound_component_inputs"] += 1
+        else:
+            admission = admission_provider()
+            guards["current_admission"] += 1
+            if checkpoint_admission_provider is not None:
+                checkpoint_admission = checkpoint_admission_provider()
+                guards["current_checkpoint_admission"] += 1
+                checkpoint_inputs = checkpoint_bound_provider()
+                guards["current_checkpoint_bound_component_inputs"] += 1
+            if query_bound:
+                query_inputs = current_query_bound_component_inputs_provider()
+                guards["current_query_bound_component_inputs"] += 1
+        if query_bound:
             need(type(query_inputs) is dict and _reviewed_replay_role_matches(
                 current_query_bound_component_inputs_provider, "query_bound_component_inputs", query_inputs,
                 expected_query_bound_component_inputs_sha256), "current producer query source inputs changed")

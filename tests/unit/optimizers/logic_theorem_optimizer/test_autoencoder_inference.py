@@ -5513,6 +5513,153 @@ def test_reviewed_inference_v12_child_role_matches_only_verified_typed_inputs(tm
     assert not crossed.matches_verified(role, value, "0" * 64)
 
 
+@pytest.fixture
+def v12_retained_role_group(tmp_path, monkeypatch):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_training_worker as worker
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_consumer_binding as consumer
+
+    events = []
+    closing = [None]
+    roles = ("query_admission", "checkpoint_admission", "checkpoint_bound_component_inputs",
+             "query_bound_component_inputs")
+
+    def acknowledge():
+        events.append(("ack",))
+        if closing[0] is not None:
+            closing[0]()
+
+    def reserve(size):
+        events.append(("reserve", size))
+        return True
+
+    def prepare(*, cold_role=None, different_ack=False, different_reserve=False):
+        providers, values, references = [], [], []
+        for index, role in enumerate(roles):
+            directory = tmp_path / role / "evidence"
+            directory.mkdir(parents=True)
+            value = {"flag": True, "zero": -0.0,
+                     "payload": [role.encode("ascii"), {"nested": b"leaf-two", "empty": b""}]}
+            role_references = []
+
+            def put(suffix, raw):
+                path = directory / ("role" + suffix)
+                path.write_bytes(raw)
+                descriptor = {"path": str(path), "sha256": _sha(path), "bytes": len(raw)}
+                role_references.append(descriptor)
+                return descriptor
+
+            descriptor = _v12_fixture_transport(value, put, source=role.endswith("_bound_component_inputs"))
+            provider = inference._SourceBoundReplayRole(
+                role, worker.CheckpointArtifact.from_dict(descriptor),
+                consumer.reviewed_admission_inputs_sha256(value),
+                (lambda: acknowledge()) if different_ack and index == 3 else acknowledge,
+                (lambda size: reserve(size)) if different_reserve and index == 3 else reserve)
+            if role != cold_role:
+                assert provider() == value
+            providers.append(provider)
+            values.append(value)
+            references.extend((descriptor, *role_references[:-1]))
+
+        read_artifact = worker._reviewed_decoder_artifact
+
+        def observe_read(reference, *args, **kwargs):
+            events.append(("read", asdict(reference), kwargs.get("load")))
+            return read_artifact(reference, *args, **kwargs)
+
+        monkeypatch.setattr(worker, "_reviewed_decoder_artifact", observe_read)
+        events.clear()
+        return SimpleNamespace(providers=tuple(providers), values=tuple(values), references=references,
+                               events=events, closing=closing)
+
+    return prepare
+
+
+def test_v12_retained_group_checks_each_role_between_two_live_acknowledgements(v12_retained_role_group):
+    group = v12_retained_role_group()
+    read = inference._SourceBoundReplayRole.read_retained_group
+    values = read(group.providers)
+    assert values == group.values
+    expected_reads = [("read", descriptor, False) for descriptor in group.references]
+    assert group.events == [("ack",), *expected_reads, ("ack",)]
+    for provider, value in zip(group.providers, values, strict=True):
+        assert provider.matches_verified(provider._role, value, provider._expected)
+        value["payload"][1]["nested"] = b"only the detached copy"
+
+    group.events.clear()
+    assert read(group.providers) == group.values
+    assert group.events == [("ack",), *expected_reads, ("ack",)]
+
+
+@pytest.mark.parametrize("change", ("cold", "crossed", "generic", "other-ack", "other-reserve"))
+def test_v12_retained_group_rejects_ineligible_providers_without_side_effects(v12_retained_role_group, change):
+    group = v12_retained_role_group(cold_role="checkpoint_admission" if change == "cold" else None,
+                                    different_ack=change == "other-ack", different_reserve=change == "other-reserve")
+    offered = group.providers
+    if change == "crossed":
+        offered = (offered[1], offered[0], *offered[2:])
+    elif change == "generic":
+        offered = (*offered[:3], lambda: pytest.fail("group called an ineligible provider"))
+    assert inference._SourceBoundReplayRole.read_retained_group(offered) is None
+    assert group.events == []
+
+
+@pytest.mark.parametrize("denied_ack", (1, 2))
+def test_v12_retained_group_refuses_original_parent_denial(v12_retained_role_group, denied_ack):
+    error = PermissionError("original parent denied the joint admission")
+    group = v12_retained_role_group()
+
+    def refuse():
+        if group.events.count(("ack",)) == denied_ack:
+            raise error
+
+    group.closing[0] = refuse
+    with pytest.raises(PermissionError) as caught:
+        inference._SourceBoundReplayRole.read_retained_group(group.providers)
+    assert caught.value is error
+    expected_reads = [("read", descriptor, False) for descriptor in group.references]
+    assert group.events == ([("ack",)] if denied_ack == 1 else [("ack",), *expected_reads, ("ack",)])
+
+
+@pytest.mark.parametrize("change", ("transport", "byte-leaf", "ancestor"))
+def test_v12_retained_group_refuses_source_mutation_inside_closing_ack(
+        tmp_path, v12_retained_role_group, change):
+    from os import utime
+
+    group = v12_retained_role_group()
+    descriptor, leaf = (Path(reference["path"]) for reference in group.references[:2])
+    file_before = leaf.stat()
+    original_ancestor = leaf.parent.parent
+    original_identity = original_ancestor.stat().st_ino
+
+    def mutate_at_close():
+        if group.events.count(("ack",)) != 2:
+            return
+        if change == "ancestor":
+            moved = tmp_path / "original-ancestor"
+            original_ancestor.rename(moved)
+            original_ancestor.mkdir()
+            (moved / leaf.parent.name).rename(leaf.parent)
+            assert original_ancestor.stat().st_ino != original_identity
+            file_after = leaf.stat()
+            assert (file_before.st_dev, file_before.st_ino, file_before.st_mode, file_before.st_nlink,
+                    file_before.st_size, file_before.st_mtime_ns, file_before.st_ctime_ns) == (
+                    file_after.st_dev, file_after.st_ino, file_after.st_mode, file_after.st_nlink,
+                    file_after.st_size, file_after.st_mtime_ns, file_after.st_ctime_ns)
+            return
+        path = descriptor if change == "transport" else leaf
+        observed = path.stat()
+        raw = path.read_bytes()
+        path.write_bytes(bytes((raw[0] ^ 1,)) + raw[1:])
+        utime(path, ns=(observed.st_atime_ns, observed.st_mtime_ns))
+        assert path.stat().st_size == len(raw) and path.stat().st_mtime_ns == observed.st_mtime_ns
+
+    group.closing[0] = mutate_at_close
+    with pytest.raises(ValueError, match="changed|differs"):
+        inference._SourceBoundReplayRole.read_retained_group(group.providers)
+    expected_reads = [("read", reference, False) for reference in group.references]
+    assert group.events == [("ack",), *expected_reads, ("ack",)]
+
+
 def test_reviewed_inference_v12_fixed_child_uses_distinct_replay_and_saved_joins(tmp_path, monkeypatch):
     from copy import deepcopy
     from dataclasses import replace

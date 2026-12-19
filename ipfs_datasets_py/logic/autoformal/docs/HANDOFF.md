@@ -1,5 +1,25 @@
 # Current handoff
 
+## Check current V12 admission around retained role reads
+
+The original V12 child can reopen its four internally retained transports
+between two fresh acknowledgements of the complete joint admission. Each
+transport and every byte leaf is still rehashed. The second acknowledgement
+is followed by file and ancestor identity checks before the child returns
+detached values. Cold providers and independently supplied callbacks keep
+their individual reads. Per-forward execution and asset checks stay in place.
+
+The same three-row physical fixture used 158
+admission acknowledgements before this change and
+100 afterward. It kept the same
+token sequences, three incomplete outputs, full physical replay and normal
+lease release. The requalification on the newer V5 custody and release
+revision used the same number of acknowledgements and finished the last
+output check with 4.11 seconds remaining.
+The limits were 120 seconds, one CPU slot and 1536 MiB. Full-length generation,
+trained-checkpoint performance and statutory review remain open.
+
+
 ## Measure the full V12 reference output budget before comparing decoders
 
 The existing codec audit accepts `--reviewed-v12-request`, `--request-sha256`,
