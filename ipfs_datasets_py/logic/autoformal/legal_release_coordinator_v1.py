@@ -5069,6 +5069,7 @@ def _source_bound_admission_replay_callbacks():
         _source_bound_preservation._reviewed_mixed_preservation_operation,
         _source_bound_preservation._reviewed_mixed_preservation_owners,
         _source_bound_graph.validate_reviewed_source_bound_norm_graph_v4,
+        _source_bound_graph._validate_reviewed_source_bound_norm_graph_v4,
         _source_bound_graph._reviewed_graph_operation,
         _source_bound_graph._reviewed_graph_owner,
         _source_bound_admission.validate_reviewed_norm_admission_v3,

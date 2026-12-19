@@ -1015,7 +1015,8 @@ def _physical_source_material(directory, *, source_texts=None, shared_normative_
 def _physical_closure_request(material, *, map_damage=None, reviewed_version=2, return_control=False,
         native_transport="chunk-index/v1",
         foreign_dependency_version="fictional-external-legal-dependency/v1",
-        packaged_graph_variant=None, packaged_corpus_variant=None, whole_norm_profiles=None):
+        packaged_graph_variant=None, packaged_corpus_variant=None, whole_norm_profiles=None,
+        crosswalk_artifact_id="fixture:physical-crosswalk-map"):
     from copy import deepcopy
     from dataclasses import fields
     from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_lake_v2 as transport
@@ -1063,7 +1064,7 @@ def _physical_closure_request(material, *, map_damage=None, reviewed_version=2, 
         raise AssertionError("unknown authored map mutation")
     map_raw = _physical_wire(mapping)
     map_pin = hashlib.sha256(map_raw).hexdigest()
-    map_id = "fixture:physical-crosswalk-map"
+    map_id = crosswalk_artifact_id
     process_raw = (source_history_case["case"]["evidence"][fixture.REVIEWED_PROCESS_ID]
                    if source_history_case is not None
                    else b"Fictional independent review process record. No actual statutory or human-review claim.")
@@ -3857,7 +3858,8 @@ def source_bound_physical_context_packet(tmp_path_factory):
     return _source_bound_physical_context_packet(tmp_path_factory.mktemp("physical-bound-source-history"))
 
 
-def _source_bound_physical_context_packet(root, *, modal=False, capture_archive=False, source_history_case=None):
+def _source_bound_physical_context_packet(root, *, modal=False, capture_archive=False, source_history_case=None,
+                                          crosswalk_artifact_id="fixture:physical-crosswalk-map"):
     from ipfs_datasets_py.logic.autoformal import (
         corpus_source_bindings as bindings, legal_corpus_definition_use_lake_v2 as wire,
         legal_release_coordinator_v1 as release,
@@ -3879,7 +3881,8 @@ def _source_bound_physical_context_packet(root, *, modal=False, capture_archive=
                     definition_application_profile=("modal-whole-norm-definition-expansion/v1"
                         if modal else "whole-norm-definition-expansion/v1"))
     request, control = _physical_closure_request(material, reviewed_version=3, return_control=True,
-        native_transport="direct-packet/v1", whole_norm_profiles=profiles)
+        native_transport="direct-packet/v1", whole_norm_profiles=profiles,
+        crosswalk_artifact_id=crosswalk_artifact_id)
     raw = wire.encode_parent_replay_value_v1(request, max_bytes=release.MAX_CLOSURE_REQUEST_BYTES_V3)
     packet = dict(request=request, raw=raw, request_sha256=hashlib.sha256(raw).hexdigest(),
         control=control, source_options={key: control[key] for key in
@@ -3889,6 +3892,20 @@ def _source_bound_physical_context_packet(root, *, modal=False, capture_archive=
         packet["original_files"] = (material["law_path"], material["entity_path"])
         packet["original_paired_root"] = Path(material["paired_location"]["repository_root"])
     return packet
+
+
+def test_source_bound_physical_replay_fence_requires_original_graph_implementation(monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import corpus_norm_definition_adapter as graphs
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+
+    release._source_bound_admission_replay_fence()
+
+    def replaced_graph_validation(*args, **kwargs):
+        pytest.fail("a substituted graph validator cannot stand in for admission replay")
+
+    monkeypatch.setattr(graphs, "_validate_reviewed_source_bound_norm_graph_v4", replaced_graph_validation)
+    with pytest.raises(release.ReleaseCoordinatorError, match="callback"):
+        release._source_bound_admission_replay_fence()
 
 
 @pytest.mark.parametrize("revoked", [False, True], ids=["current", "source-review-revoked"])

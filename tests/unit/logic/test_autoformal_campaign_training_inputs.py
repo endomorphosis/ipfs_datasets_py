@@ -3414,17 +3414,21 @@ def test_reviewed_source_bound_v5_binds_citation_policy_to_split_history(tmp_pat
 
 @pytest.fixture(scope="module")
 def physical_training_handoff_v5_case(tmp_path_factory):
+    return _physical_training_handoff_v5_case(
+        tmp_path_factory.mktemp("physical-train-handoff"), tmp_path_factory.mktemp("physical-train-v5"))
+
+
+def _physical_training_handoff_v5_case(physical_root, training_root):
     from inspect import signature
 
     from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
     from tests.unit.logic.autoformal import test_corpus_release_cli as physical
 
-    packet = physical._source_bound_physical_context_packet(
-        tmp_path_factory.mktemp("physical-train-handoff"), capture_archive=True)
+    packet = physical._source_bound_physical_context_packet(physical_root, capture_archive=True)
     control = packet["control"]
     bound = packet["source_options"]["bound_component_inputs"]
     data = _reviewed_mixed_cycle_fixture(
-        tmp_path_factory.mktemp("physical-train-v5"), stage=False,
+        training_root, stage=False,
         current=control["case"], bound_component_inputs=bound,
         interpretation_id="fixture:lir02-handoff/selected-interpretation",
     )

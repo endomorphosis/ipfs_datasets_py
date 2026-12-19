@@ -13004,6 +13004,19 @@ physical corpus handoff keeps its own selection. A fresh evaluation request
 pins the updated inference sources and can retain the original V5 training
 job, weights, optimizer state, and their producer pins.
 
+The signed fictional V12 source preflight stages three physical TRAIN rows
+and prepares a separate three-row physical HELDOUT handoff. Each component's
+crosswalk has its own artifact ID before signing. The existing isolation
+check compares the admitted source, provision, and dependency identities
+before the fixture acquires a model lease. The separate
+`physical-train-and-query` case exercises the original parent with a pristine
+local T5 pair when an admitted outer run is available.
+
+The physical V4 admission replay fence now includes the private graph
+validator behind the public wrapper. The intact preservation path can
+authenticate the same signed admission once per physical observation. A
+changed callback identity still requires standalone admission validation.
+
 The mixed-sort reconstruction diagnostics replay both retained §7214
 alternatives through the existing sorted relational validator. Each
 self-comparison matches all 111 typed paths. Both cross-comparisons keep
