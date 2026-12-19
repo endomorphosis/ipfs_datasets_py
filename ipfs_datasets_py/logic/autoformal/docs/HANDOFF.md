@@ -1,5 +1,14 @@
 # Current handoff
 
+## Reuse the verified opening within one V4 physical replay
+
+The release coordinator now uses one bounded source-opening scratch object across both core passes of a source-bound V4 call. It retains the independent current trust decision, original file readbacks, graph closing replay and physical descriptor fences. Unsupported and over-budget openings take the existing complete replay. The replay gives each call a fresh scratch object.
+
+The same model-free parent replay check passed before and after the change. Full source-binding regenerations fell from five to four, while both core passes ran. CPU time for the successful replay fell from 65.19 to 57.44 seconds. A forced zero-retention fallback returned the identical current receipt. The source-drift and deadline controls passed, and three cases were rerun on the newer civil-date policy.
+
+In the original-parent test, the fixture now copies its known typed admission values through the existing exact copier, which detaches the containers on every call. The existing provider, child and parent checks still ran. The child reached 259 acknowledgements and exited successfully, with zero optimizer steps. The original parent entered physical replay with 13.79 seconds left. It reached a typed timeout during the first graph's closing source replay, saved the failure receipt and released its lease inside the original cleanup window. Full physical fixture qualification remains open.
+
+
 ## Recheck the original readback before auditing a frozen evaluation
 
 The live frozen-evaluation reader checks the independently pinned
