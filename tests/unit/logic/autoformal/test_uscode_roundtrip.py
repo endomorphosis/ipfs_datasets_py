@@ -1275,6 +1275,132 @@ def test_class_replay_requires_all_validation_reports_in_lock_order(tmp_path):
         load([first,second])
 
 
+@pytest.fixture(scope="module")
+def saved_native_class_evaluation(tmp_path_factory):
+    import os
+    from pathlib import Path
+    import time
+
+    from ipfs_datasets_py.logic.autoformal import legal_relational_contrast as contrast
+    from ipfs_datasets_py.logic.autoformal import uscode_definitions as definitions
+
+    executable = os.environ.get("LEGAL_USLM_TEST_LEAN")
+    if executable is None:
+        pytest.skip("requires the installed Lean fixture")
+    executable = Path(executable)
+    work = tmp_path_factory.mktemp("saved-class-evaluation")
+    library = work / "library"
+    library.mkdir()
+    toolchain = "leanprover/lean4:v4.34.1"
+    predication = contrast._PREDICATION_LEAN
+    core = predication[predication.index("variable {E : Type}"):predication.index("theorem sameSubject")]
+    files = {
+        "USCode.lean": "namespace USCodePredication\n" + core
+                       + "theorem fixture : True := trivial\n#print axioms fixture\nend USCodePredication\n",
+        "USCodeClassContexts.lean": "namespace USCodeClassContexts\ndef fixture : Nat := 1\nend USCodeClassContexts\n",
+        "lean-toolchain": toolchain + "\n",
+        "lakefile.toml": 'name = "fixture"\n[[lean_lib]]\nname = "legal"\n'
+                         'roots = ["USCode", "USCodeClassContexts"]\n',
+    }
+    built = definitions._build_files(
+        files, {"USCodePredication.fixture": "USCode.lean"}, lake_executable=executable.with_name("lake"),
+        toolchain=toolchain, out=library,
+    )
+    assert built["passed"]
+    inputs = p.source._stage_checked_files(library/"compiled", {
+        name.removeprefix(".lake/build/lib/lean/"): digest for name,digest in built["objects"].items()
+    })
+    cohorts = {}
+    for number,(split,text) in enumerate((
+        ("validation", "A tomato is a fruit."),
+        ("canary", "No square is a circle."),
+        ("holdout", "Every item is an article."),
+    ), 1):
+        label = p._class_rule(text)
+        fields = p._class_fields(text, label)
+        cohorts[split] = [dict(id=f"usc01.xml:{number}:0", wording=text, term=p.class_term(fields),
+                               kind="s", flags=0, container="content", grouped=False, split=split,
+                               choice=fields[-1], readings=label["readings"])]
+
+    def forecasts(rows):
+        values = []
+        for row in rows:
+            item = dict(id=row["id"], row_sha256=p.sha(p.wire(row)), encode_exact=True,
+                        decode_exact=True, source_bound=True)
+            for direction,in_key,out_key in (("encode", "wording", "term"), ("decode", "term", "wording")):
+                pair = p._class_pair(row, direction)
+                item[direction] = dict(generated=True, ended=True, tokens=pair["target"].split(), target_access=False,
+                                       input_sha256=p.sha(row[in_key].encode()), value=row[out_key])
+            values.append(item)
+        return values
+
+    def metrics(_model, rows, _report):
+        count = len(rows)
+        return dict(weights="a"*64, predictions=forecasts(rows), teacher_forced={"loss":0.1},
+                    counts=dict(readings=count, bound=count, encode_exact=count, decode_exact=count, both_exact=count))
+
+    parent = work/"validation-parent.json"
+    recorded = metrics(None, cohorts["validation"], {})
+    parent.write_bytes(p.wire(recorded))
+    selected = dict(weights=recorded["weights"], checkpoint={"sha256":"b"*64},
+                    arms={"validation":dict(recorded, sha256=p.file_sha(parent))})
+    replays = [(parent, None, selected, "c"*64)]
+    manifest_pin, library_pin = "d"*64, "e"*64
+    lock = p._freeze(
+        replays, selected, schema="legal-uslm-class-evaluation/v1", search_policy=p._CLASS_SEARCH,
+        models=[(parent, "c"*64)], updates=[], manifest_sha256=manifest_pin, library_sha256=library_pin,
+        policy="authored classification fixture", extra={"proof_strategy":"reuse"},
+    )
+
+    def compare(_model, rows):
+        recorded = metrics(None, rows, {})
+        arm = {name:recorded[name] for name in ("counts", "predictions")}
+        return dict(arms={"constrained":arm, "rules_only":arm}, search_pins=lock["search_pins"],
+                    policy=p._CLASS_SEARCH, seconds=0.0)
+
+    out = work/"evaluation"
+    rows, predictions, results = p._evaluate_locked(
+        cohorts.__getitem__, cohorts["validation"], replays, selected, evaluate=metrics,
+        compare=compare, lock=lock, out=out,
+    )
+    code, paths, attempts, expected = p._class_module(rows, predictions)
+    (out/"attempts.json").write_bytes(p.wire(attempts))
+    check = p._packet_check(
+        inputs, executable, built["binaries"], code, paths, expected, out=out, quantity=False, classes=True,
+    )
+    report = p._finish_evaluation(out, lock, check, results, attempts, time.monotonic(), "authored observations")
+    assert report["passed"] is True and report["dispatch"]["rows"] == 3
+    return out, report, manifest_pin, {"class_contexts_sha256":library_pin}
+
+
+@pytest.mark.parametrize("changes", [
+    {},
+    {"command": ["/another/lean", "--run", "Replay.lean"]},
+    {"returncode": False},
+    {"timed_out": True},
+    {"native_lifecycle": {"cleanup_confirmed": "false"}},
+    {"stdout": "another decoder\n"},
+])
+def test_frozen_class_evaluation_rechecks_original_native_readback(tmp_path, saved_native_class_evaluation, changes):
+    import json
+    from shutil import copytree
+
+    original, report, manifest_pin, local = saved_native_class_evaluation
+    evaluation = copytree(original, tmp_path/"evaluation")
+    receipt, replay = evaluation/"report.json", evaluation/"replay.json"
+    original_digest = p.file_sha(receipt)
+    assert p._frozen_inputs(evaluation, original_digest, manifest_pin, local, classes=True) == report
+    if changes:
+        observation = dict(json.loads(replay.read_bytes()), **changes)
+        replay.write_bytes(p.wire(observation))
+        with pytest.raises(ValueError, match="changed original decoder execution"):
+            p._frozen_inputs(evaluation, original_digest, manifest_pin, local, classes=True)
+        changed = dict(report, dispatch=dict(report["dispatch"], process_sha256=p.file_sha(replay)))
+        receipt.write_bytes(p.wire(changed))
+        with pytest.raises(ValueError, match="changed original decoder execution"):
+            p._frozen_inputs(evaluation, p.file_sha(receipt), manifest_pin, local, classes=True)
+
+
 @pytest.mark.parametrize("problem", ["circular", "missing", "foreign", "wrong-kind"])
 def test_snapshot_checkpoint_parent_must_be_same_family(problem):
     base = dict(kind="paired_copy", family="class")

@@ -6985,6 +6985,20 @@ def _frozen_inputs(evaluation,evaluation_sha256,manifest_sha256,local,*,classes=
             and check["process_sha256"]==process
             and check["source_sha256"]==file_sha(evaluation/"Replay.lean")==sha(decoder().encode()),
             "changed original decoder execution")
+    if portable_files is None:
+        message = "changed original decoder execution"
+        require(report["passed"] is report["import_passed"] is check["passed"] is check["match"] is True
+                and type(check["rows"]) is type(check["expected"]) is int, message)
+        lean = [path for path in report["binaries"] if Path(path).name == "lean"]
+        require(len(lean) == 1, message)
+        obs = get(evaluation/"replay.json", check["process_sha256"])
+        defs._require_clean_native_observation(obs, [lean[0], "--run", "Replay.lean"], message)
+        confirmation = ("checked nested expressions\n" if trees else "checked noun readings\n" if nouns else
+                        "checked class readings\n" if classes else "checked modal sites\n")
+        elapsed = defs._replay_fields({"elapsed_seconds": obs.get("elapsed_seconds")}, "elapsed_seconds")
+        require(obs["stdout"] == confirmation and obs["stderr"] == ""
+                and type(check["seconds"]) in (int, float) and check["seconds"] == elapsed["elapsed_seconds"],
+                message)
     return report
 
 
