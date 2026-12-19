@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
-from .span_agreement import compilation_gap_reason
+from .span_agreement import checked_census_row, compilation_gap_reason
 from .supervisor_queue import EDIT_SCOPES, canonical_bytes
 
 SCHEMA = "uscode-autoformal-span-cache/v1"
@@ -1921,8 +1921,8 @@ class SpanCache:
         """Seal or gap exact text; validate all writes before compiler changes."""
 
         rows = [
-            dict(row) for row in agreement.get("rows") or []
-            if isinstance(row, Mapping) and not row.get("skipped")
+            checked_census_row(row) for row in agreement.get("rows") or []
+            if isinstance(row, Mapping) and row.get("skipped") is not True
             and (row.get("source_span_id") or row.get("id"))
         ]
         write_rows = self._census_write_rows(rows, enqueue=True)
@@ -1965,6 +1965,7 @@ class SpanCache:
                         span_id,
                     ],
                 )
+                self._db.execute("DELETE FROM span_terms WHERE source_span_id = ?", [span_id])
                 gaps += 1
         stats = self.stats()
         return {
@@ -2117,7 +2118,7 @@ class SpanCache:
         """Seal or gap exact claimed text; refuse oversized batches before writes."""
 
         rows = [
-            dict(row) for row in rows
+            checked_census_row(row) for row in rows
             if isinstance(row, Mapping) and row.get("source_span_id")
         ]
         write_rows = self._census_write_rows(rows, enqueue=False)
@@ -2155,6 +2156,7 @@ class SpanCache:
                         span_id,
                     ],
                 )
+                self._db.execute("DELETE FROM span_terms WHERE source_span_id = ?", [span_id])
                 gaps += 1
         stats = self.stats()
         return {

@@ -37,6 +37,11 @@ def compilation_gap_reason(result: Mapping[str, Any]) -> str:
     text = result.get("decompiled")
     if not isinstance(text, str) or not text.strip():
         return "incomplete_compilation"
+    return _coverage_gap(result)
+
+
+def _coverage_gap(result: Mapping[str, Any]) -> str:
+    """Check only the coverage fields. Older saved rows can omit the rendering."""
     if result.get("compilation_complete", True) is not True:
         return "incomplete_compilation"
     if result.get("fields") or result.get("unsupported_fields"):
@@ -49,6 +54,36 @@ def compilation_gap_reason(result: Mapping[str, Any]) -> str:
                for part in parts):
             return "incomplete_compilation"
     return ""
+
+
+def incomplete_census_compilation(row: Mapping[str, Any]) -> bool:
+    """A saved positive cannot supersede an explicit compiler failure or loss."""
+    compiler = row.get("compiler_result")
+    if compiler is not None and not isinstance(compiler, Mapping):
+        return True
+    for result in (row, compiler):
+        if result is None:
+            continue
+        if _coverage_gap(result):
+            return True
+        # The top-level status can be a census or queue state.
+        if "compiler_status" in result and result["compiler_status"] not in ("compiled", "roundtrip_ok"):
+            return True
+    return bool(compiler and "status" in compiler and compiler["status"] not in ("compiled", "roundtrip_ok"))
+
+
+def checked_census_row(row: Mapping[str, Any]) -> dict[str, Any]:
+    """Copy a census row, keeping malformed decisions visible for repair."""
+    item = dict(row)
+    if type(item.get("skipped", False)) is not bool:
+        item.update(skipped=False, agrees=False, reason="invalid_census_flag")
+    elif item.get("skipped") is True:
+        item["agrees"] = False
+    elif type(item.get("agrees", False)) is not bool:
+        item.update(agrees=False, reason="invalid_census_flag")
+    elif item.get("agrees") is True and incomplete_census_compilation(item):
+        item.update(agrees=False, reason="incomplete_compilation")
+    return item
 
 
 def threshold_at_round(round_index: int) -> dict[str, float]:
@@ -265,7 +300,11 @@ def encoding_consensus(row: Mapping[str, Any]) -> str:
         if isinstance(item, Mapping)
     )
     decompiled = str(row.get("decompiled") or "").strip()
-    compiler_ok = (row.get("agrees") is True or row.get("compiled") is True) and bool(decompiled)
+    compiler_ok = (
+        (row.get("agrees") is True or row.get("compiled") is True)
+        and bool(decompiled)
+        and not incomplete_census_compilation(row)
+    )
     alignment = result_alignment(row)
     cross_entropy = alignment["cross_entropy_loss"]
     matched = (
@@ -315,7 +354,7 @@ def decide_span(row: Mapping[str, Any], *, lake_ok: bool | None = None) -> dict[
     0.72 on the complete decode. Shorter outputs keep the existing limits.
     """
 
-    item = dict(row)
+    item = checked_census_row(row)
     repair = dict(item.get("repair") or {})
     captured = dict(repair.get("autoencoder") or {})
     decoded = measured_decode(captured)
@@ -516,7 +555,7 @@ def annotate_compiled_batch(
     """Check rejected rows first and compiled rows separately, preserving row order."""
     from .lake_probe import check_rendered_source, stored_formula_source
 
-    items = [dict(row) for row in rows]
+    items = [checked_census_row(row) for row in rows]
     outcomes: list[bool | None] = [None] * len(items)
     for compiled, limit in ((False, lake_limit), (True, lake_successes)):
         remaining = max(0, int(limit))

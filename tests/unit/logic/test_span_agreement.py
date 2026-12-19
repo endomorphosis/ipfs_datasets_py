@@ -483,3 +483,25 @@ def test_federal_sample_reads_a_cache_without_writing(tmp_path) -> None:
     writer.close()
     assert saved == 1
     assert next(row for row in loaded if row["source_span_id"] == "s0")["repair"]["fix"] == "parse the actor"
+
+
+def test_saved_census_good_formula_cannot_rescue_an_incomplete_rendering():
+    duty = {
+        "agrees": True,
+        "compiled": True,
+        "decompiled": "Agency must make records available.",
+        "repair": {"autoencoder": {
+            "decoded_text": "Each agency shall make records available.",
+            "formulas": [{"op": "O", "predicate": "record_available"}],
+        }},
+    }
+    assert encoding_consensus(duty) == "agree"
+    assert decide_span(duty, lake_ok=True)["census"]["agree"]
+    for observation in ({"compilation_complete": False}, {"compiler_result": {"fields": ["temporal"]}}):
+        item = {**duty, **observation}
+        assert encoding_consensus(item) != "agree"
+        decision = decide_span(item, lake_ok=True)
+        assert decision["census"]["agree"] is False
+        assert decision["census"]["work_kind"] == "compiler_decompiler_edit"
+        assert decision["agrees"] is False
+        assert item["agrees"] is True

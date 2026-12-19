@@ -12,6 +12,8 @@ import re
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
+from .span_agreement import checked_census_row, incomplete_census_compilation
+
 
 SCHEMA = "uscode-autoformal-supervisor-todo/v1"
 LOCATOR_SCHEMA = "ipfs_accelerate_py.agent_supervisor.huggingface_todo_locator/v1"
@@ -162,7 +164,7 @@ def discrepancy_tasks(
 ) -> list[dict[str, Any]]:
     """Turn compiler/autoencoder disagreements into supervisor tasks."""
 
-    rows = [dict(row) for row in agreement.get("rows") or []]
+    rows = [checked_census_row(row) for row in agreement.get("rows") or []]
     if not rows:
         for todo in agreement.get("todos") or []:
             metadata = dict(todo.get("metadata") or {}) if isinstance(todo, Mapping) else {}
@@ -512,6 +514,8 @@ def agreement_from_strict_spans(spans: Sequence[Mapping[str, Any]]) -> dict[str,
             continue
         agrees = strict == "roundtrip_ok"
         reason = "" if agrees else str(span.get("strict_reason") or span.get("reason") or "compiler_abstain")
+        if agrees and incomplete_census_compilation(span):
+            agrees, reason = False, "incomplete_compilation"
         rows.append(_strict_row(span, agrees=agrees, skipped=False, reason=reason))
     operative = [row for row in rows if not row["skipped"]]
     agreed = sum(1 for row in operative if row["agrees"])
