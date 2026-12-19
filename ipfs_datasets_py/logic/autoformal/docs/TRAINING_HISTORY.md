@@ -894,6 +894,48 @@ keeps the original evaluation, lock, proof and checkpoint identities.
 
 ## USLM 119-102 conditional round trips
 
+### Finite verbs and proof feedback
+
+Use the [pinned walkthrough](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/24da498db3a6de8adfa29ba890df4aaa9bbc4fe2/releases/uslm-119-102-files-v1/unified/v5/README.md)
+and [all-profile replay](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/e4d59147a1b9e802570885e304a077a7775345f4/releases/uslm-119-102-files-v1/unified/v5/replay/README.md).
+The [evidence index](../../../../docs/autoformalization/evidence/legal-ir-uslm-119-102.json)
+entries `finite_study_v1` and `paired_cpu_v9` retain the state hashes,
+failed comparisons, measured times, coverage qualifications and scripts.
+
+Training used 4,465 examples with 1,074 further examples set aside by
+cluster inside TRAIN. Exact pairs at widths 8, 16, 32 and 64 increased
+from 221 to 518, 903 and 1,004. The best lexical continuation recovered
+1,050 pairs. The best factored variant recovered 1,047 and could score
+a target type absent from the lexical output vocabulary. These widths
+describe the paired decoder. They say nothing about the quality of the
+separate 384D, 768D or 4096D latent profiles.
+
+A cache with 13,412 axiom reports supplied controls for 4,096 candidate
+comparisons. With six further epochs, seed 1729 and rate 0.00075,
+the matched continuation gave 1,052 exact pairs. Weighting the checked
+preferences at 0.75 gave 1,040. A midpoint of the updates gave 1,046
+without another optimizer step. The selected matched checkpoint had
+1,073 exact reverse predictions. It recovered 1,072 wording cycles,
+20 with a wrong role or form. Reverse loss was 0.009326 nats/token.
+One missing forward target type prevented a full forward loss.
+
+The separate strategy test enrolled 48 TRAIN inputs. Only the 46 exact
+predictions received policy updates. For the same checked claim,
+proof bodies of 17, 114 and 153 UTF-8 bytes earned 0.984, 0.900 and
+0.870 respectively. The policy assigned 0.710 probability to reusing
+the short proof. No semantic weight changed in that policy step.
+Retain misses and apply length penalties only to checked alternatives
+for the same source goal. A shorter proof cannot repair a changed claim.
+
+Selection preceded the protected evaluation. The matched checkpoint
+recovered both directions for 102/104 validation, 42/42 canary and
+55/55 holdout examples in the eligible cohorts. Keep the 7,744 excluded
+examples out of these denominators. This tests a narrow grammar against
+structural targets. It establishes neither legal equivalence nor a gain
+from proof reward. A fresh CPU run reproduced all six numerical states
+in the selected path. The 18 public parents each reproduced one example,
+two saved updates and the associated four-row reload checks.
+
 ### Citation roles, copied wording and conditional proofs
 
 The [public experiment](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/72d1e04a10270b852a0220083e0ba18ae6d2dfa2/releases/uslm-119-102-files-v1/unified/v4/README.md) and

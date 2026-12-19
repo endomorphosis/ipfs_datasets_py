@@ -846,6 +846,63 @@ can change the request fingerprints and theorem names. A matching
 byte count alone cannot transfer proof credit. Keep the original
 records and qualify any new outputs separately.
 
+## Decode a finite verb and check its reading
+
+[Generate Lean and train on CPU](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/24da498db3a6de8adfa29ba890df4aaa9bbc4fe2/releases/uslm-119-102-files-v1/unified/v5/README.md) · [Extract a declaration](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/84d99ddbe1a5ddadc25c7437498d20c3321e6169/releases/uslm-119-102-files-v1/passages/v2/README.md) · [Understand the files](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/5cb6b06cb2e65024cb9b0252c13990c6cca1a8ef/releases/uslm-119-102-files-v1/finite/v1/README.md) · [Reproduce all 18 models](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/e4d59147a1b9e802570885e304a077a7775345f4/releases/uslm-119-102-files-v1/unified/v5/replay/README.md)
+
+Try `usc28.xml:86:0` with the [combined reader](#search-the-base-and-both-increments).
+The normalized passage says “(a) The Eastern District comprises three
+divisions.” The [model's Lean file](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/b489323d8c7d1aef3542c3e1714d0b141e7b6dfc/releases/uslm-119-102-files-v1/unified/v5/example/Candidate.lean)
+contains the expression
+
+```lean
+finiteClauses [verb "(a) The Eastern District " "" "comprises" .attribute .composition] " three divisions."
+```
+
+The published expression, the occurrence lookup and a fresh CPU prediction
+all gave the same standalone bytes. The decoder recovered the wording.
+Starting at line 1027 in the [original module](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/a89dfd931b7b158f745d1a20f5955462eb6155ac/releases/uslm-119-102-files-v1/finite/v1/proofs/lean/USCodeFinite0178.lean),
+`options` lists the inclusion and inside readings. `translated` connects
+an offered view with a site and a sentence under a supplied interpretation.
+`reuse` applies an existing check. The declarations do not assert that
+any particular court, place or set has the stated membership.
+
+For a contrast use `usc02.xml:1977:222`, record 78. The
+[model response](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/b489323d8c7d1aef3542c3e1714d0b141e7b6dfc/releases/uslm-119-102-files-v1/unified/v5/example/comparison.json)
+recovers the words while changing the relation. The
+[compiled alternative](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/b489323d8c7d1aef3542c3e1714d0b141e7b6dfc/releases/uslm-119-102-files-v1/unified/v5/example/Fallback.lean)
+has origin `rule`. Keep that origin and the failed prediction when
+evaluating the model. Both kinds of declaration preserve unresolved
+bindings.
+
+### Coverage and reusable evidence
+
+The finite-verb pass used the 31,061 open occurrences of the earlier
+reference snapshot. It retained 2,451 excluded inputs and 2,535 grammar
+gaps. Another 12,591 did not match. The 13,484 additions contain
+24,387 predicate sites and 48,454 offered alternatives. The
+[graph](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/a89dfd931b7b158f745d1a20f5955462eb6155ac/releases/uslm-119-102-files-v1/finite/v1/graph/receipt.json)
+records 563 candidate definition links and 1,120 unique-address
+matches among 1,368 references. A match still needs a compatible scope
+and meaning.
+
+The [module checks](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/a89dfd931b7b158f745d1a20f5955462eb6155ac/releases/uslm-119-102-files-v1/finite/v1/proofs/receipt.json)
+cover 123 modules with 40,469 axiom reports. The 13,484 declarations
+include 13,260 forward predictions and 224 deterministic alternatives.
+Reverse predictions from reference terms matched 13,479 inputs. Cycling
+from wording matched 13,458 strings. Among the 224 substitutions there
+were 198 with a different force or form, 25 missing predictions and one
+changed text. The 147,252-declaration inventory retains earlier records.
+The additional coverage is disjoint by occurrence.
+
+Use `finite` with the train and development splits in
+[the pinned dataset](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/a89dfd931b7b158f745d1a20f5955462eb6155ac/README.md).
+Use `lean_finite` only for inspection. The pinned release has 22
+configurations. Anonymous Datasets 5.2.0 checks matched all 5,539
+paired rows and every new reference row, including the standalone
+SHA-256. Reference data includes protected splits. The earlier
+development experiments below predate the locked coverage result.
+
 ## Decode a statutory cross-reference
 
 Choose the [single-passage example](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/72d1e04a10270b852a0220083e0ba18ae6d2dfa2/releases/uslm-119-102-files-v1/unified/v4/README.md),
@@ -979,8 +1036,10 @@ which interpretation is legally correct.
 
 ### Reproduce the finite-clause development models
 
-These eight small CPU checkpoints test the next step on the 31,061
-remaining parts. They add **zero** entries to v8 structural coverage.
+These eight CPU checkpoints tested the 31,061 parts left by the
+citation study. The development trials first established a training
+baseline. The later [locked run](#coverage-and-reusable-evidence)
+added the declarations to the structural inventory.
 The [checkpoint index](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/4b661883362ede9dd546e665d9d310f7445e224e/releases/uslm-119-102-files-v1/finite/v1/checkpoints/lexical/index.json)
 records the source revision, selected input hashes, parent weights,
 timing and free generation counts. The [pair index](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/3e2fe88e4f45ef44d16dee4af70334fcdd6bfd34/releases/uslm-119-102-files-v1/finite/v1/pairs/index.json)
@@ -1004,7 +1063,7 @@ A successful reconstruction can preserve a mistaken relation.
 | Width 64 then first or remaining windows | 1,045, 1,036 |
 | Rare-token continuation of each | 1,047, 1,050 |
 
-Run `score_finite_development(root)` to check the last result. It includes
+Run `score_finite_development(root, arm="balancedRemaining")` to check the last result. It includes
 22 wrong forward labels with a recovered text and two forward failures.
 The first and remaining batches have 8,192 and 5,970 distinct directional
 inputs after excluding development aliases and duplicates. The last stage

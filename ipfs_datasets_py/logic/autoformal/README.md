@@ -40,6 +40,18 @@ retains multiple matches and does not use old flags as labels.
 
 ## Self-supervised U.S. Code formalization
 
+[Run the current text ↔ Lean 4 example](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/24da498db3a6de8adfa29ba890df4aaa9bbc4fe2/releases/uslm-119-102-files-v1/unified/v5/README.md),
+[extract a complete file by passage ID](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/84d99ddbe1a5ddadc25c7437498d20c3321e6169/releases/uslm-119-102-files-v1/passages/v2/README.md)
+or [train and reload the 18 profiles](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/e4d59147a1b9e802570885e304a077a7775345f4/releases/uslm-119-102-files-v1/unified/v5/replay/README.md).
+The [finite-verb study](docs/guides/uscode_source_coordinates.md#decode-a-finite-verb-and-check-its-reading)
+explains why 198 incorrect relations survive a wording cycle.
+The combined reader returns 147,252 declarations for 481,516
+nonblank parts. It preserves alternative readings, rule fallbacks
+and 17,577 open parts. Earlier structural evidence alone covers
+another 272,815 parts. These are separate inventory counts.
+
+### Previous reference and grouped releases
+
 [Run text → Lean → text and train locally](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/72d1e04a10270b852a0220083e0ba18ae6d2dfa2/releases/uslm-119-102-files-v1/unified/v4/README.md)
 with the released citation checkpoint. [Extract a complete Lean 4 file](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/69b1bc96b9e01c499a42a463016e1bf612de5271/releases/uslm-119-102-files-v1/references/v1/README.md)
 with just Python or [test all 17 profiles](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/96132eff4d141c878ed58740236b1e81dd8d51ec/releases/uslm-119-102-files-v1/unified/v4/replay/README.md) on CPU.

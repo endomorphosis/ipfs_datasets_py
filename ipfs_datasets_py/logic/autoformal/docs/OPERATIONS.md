@@ -143,6 +143,16 @@ the original bytes or a separate observation of the remote metadata.
 
 ### Stage a finished U.S. Code release
 
+For the [18 paired CPU profiles](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/e4d59147a1b9e802570885e304a077a7775345f4/releases/uslm-119-102-files-v1/unified/v5/replay/README.md),
+start from `unified/v5/downloads.json`. Its companion loader verifies
+both Hub revisions. Use the [separate reader](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/84d99ddbe1a5ddadc25c7437498d20c3321e6169/releases/uslm-119-102-files-v1/passages/v2/README.md)
+for a lookup across all three indexes. It supports title-only fetches
+and offline extraction. For an individual model follow the
+[pretrained and from-scratch examples](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/24da498db3a6de8adfa29ba890df4aaa9bbc4fe2/releases/uslm-119-102-files-v1/unified/v5/README.md).
+Write each continuation to its own directory. Verify both the parent and
+the output hashes before comparing workers. The catalogue entries
+`paired_cpu_v9` and `passage_index_v2` pin the scripts and checks.
+
 To [rebuild all 746 modules](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/31e5a20affd4c09333e42b94d5e1b4521cb8802f/releases/uslm-119-102-files-v1/evidence/group-project/v8/README.md),
 use the release client with `--stage-project` and a fresh directory.
 For transcript verification use `--audit-project` with the eight

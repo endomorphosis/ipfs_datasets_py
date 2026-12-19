@@ -1899,12 +1899,22 @@ process fixture and establish no new native or statutory result.
 
 ## USLM 119-102
 
-For USLM 119-102, [start with citation inference and training](guides/uscode_source_coordinates.md#decode-a-statutory-cross-reference).
+For USLM 119-102, start with the [finite-verb study](guides/uscode_source_coordinates.md#decode-a-finite-verb-and-check-its-reading).
+The [evidence index](../../../../docs/autoformalization/evidence/legal-ir-uslm-119-102.json)
+records `paired_cpu_v9`, `finite_study_v1`, `finite_coverage_v8` and
+`passage_index_v2`. Use the [17,577 remaining occurrences](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/a89dfd931b7b158f745d1a20f5955462eb6155ac/releases/uslm-119-102-files-v1/evidence/coverage/v8/remaining.tsv)
+for new structural work. Keep the source ID, text and history hashes.
+The retained 2,451 source and boundary exclusions remain open. Check
+earlier grammars before extending them. The combined passage reader
+leaves alternatives explicit. It never supplies evaluation labels for
+training. Each worker needs separate fresh output paths.
+
+For the earlier reference study, [replay citation inference and training](guides/uscode_source_coordinates.md#decode-a-statutory-cross-reference).
 The [evidence](../../../../docs/autoformalization/evidence/legal-ir-uslm-119-102.json)
 entries `paired_cpu_v8`, `reference_study_v1`, `reference_coverage_v7` and
 `public_group_build_v8`
 bind the public client and runtime, training controls and coverage.
-Continue from the [31,061 open parts](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/e569c752f524528477dda2b442bfe8fa42e30aba/releases/uslm-119-102-files-v1/evidence/coverage/v7/remaining.tsv).
+The finite-verb work started from [31,061 open parts](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/e569c752f524528477dda2b442bfe8fa42e30aba/releases/uslm-119-102-files-v1/evidence/coverage/v7/remaining.tsv).
 Keep the original text and history digests. Of these, 2,451 have an
 owner or boundary exclusion. The other 28,610 include bare pointers,
 unparsed series, ambiguous literals and non-reference clauses.
