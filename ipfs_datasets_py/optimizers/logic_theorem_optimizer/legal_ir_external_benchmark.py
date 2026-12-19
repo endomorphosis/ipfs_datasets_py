@@ -56,9 +56,16 @@ _ADJUDICATION_STATUSES: Final = frozenset(
     {"accepted", "adjudicated", "expert_authored", "reviewed"}
 )
 _TRAINING_BLOCKED_OPERATIONS: Final = frozenset({TRAINING_OPERATION, HPARAM_SELECTION_OPERATION})
-_COMPLETED_PREDICTION_DISPOSITIONS: Final = {
-    "outcome": frozenset({"complete"}),
-    "status": frozenset({"complete", "decoded"}),
+_PREDICTION_STATUS_FIELDS: Final = ("outcome", "status")
+_GENERATION_OUTCOMES: Final = ("complete", "abstained", "incomplete", "unsupported", "invalid", "error")
+_UNKNOWN_GENERATION_OUTCOME: Final = "unrecognized_or_conflicting"
+_TERMINAL_REASON_OUTCOMES: Final = {
+    "empty_output": "abstained",
+    "generation_time_limit_without_eos": "incomplete",
+    "output_limit_without_eos": "incomplete",
+    "unexpected_bos_in_output": "invalid",
+    "invalid_output_transport": "invalid",
+    "invalid_complete_norm_json": "invalid",
 }
 _EXTERNAL_SCORE_NAMES: Final = frozenset({
     "citations", "decompiler_expectations", "expected_ir_families",
@@ -879,12 +886,26 @@ def _prediction_mapping(
     return result
 
 
-def _prediction_completed(disposition: Any) -> bool:
-    return isinstance(disposition, Mapping) and bool(disposition) and all(
-        type(field) is str and field in _COMPLETED_PREDICTION_DISPOSITIONS
-        and type(value) is str and value in _COMPLETED_PREDICTION_DISPOSITIONS[field]
-        for field, value in disposition.items()
-    )
+def _generation_outcome(disposition: Any) -> str:
+    """Reconcile recorded completion and terminal observations without running a decoder."""
+    if not isinstance(disposition, Mapping):
+        return _UNKNOWN_GENERATION_OUTCOME
+    outcomes = set()
+    for field, value in disposition.items():
+        if field == "reason" and value is None:
+            continue
+        if type(field) is not str or type(value) is not str:
+            return _UNKNOWN_GENERATION_OUTCOME
+        if field == "reason":
+            value = _TERMINAL_REASON_OUTCOMES.get(value)
+        elif field == "status" and value == "decoded":
+            value = "complete"
+        elif field not in _PREDICTION_STATUS_FIELDS:
+            return _UNKNOWN_GENERATION_OUTCOME
+        if value not in _GENERATION_OUTCOMES:
+            return _UNKNOWN_GENERATION_OUTCOME
+        outcomes.add(value)
+    return next(iter(outcomes)) if len(outcomes) == 1 else _UNKNOWN_GENERATION_OUTCOME
 
 
 def _evaluate_packet(
@@ -905,10 +926,10 @@ def _evaluate_packet(
     # has no commitment, whereas an explicitly supplied empty row does.
     prediction = _snapshot_prediction(prediction, persisted=True)
     prediction_digest = None if missing_prediction else "sha256:" + _stable_digest(prediction)
-    disposition = {
-        field: prediction[field] for field in _COMPLETED_PREDICTION_DISPOSITIONS if field in prediction
-    }
-    completed = not disposition or _prediction_completed(disposition)
+    disposition = {field: prediction[field] for field in _PREDICTION_STATUS_FIELDS if field in prediction}
+    if prediction.get("reason") is not None:
+        disposition["reason"] = prediction["reason"]
+    completed = not disposition or _generation_outcome(disposition) == "complete"
     citation_score, citation_detail, citation_blocks, source_anchor_counts = _citation_score(
         packet, prediction if completed else {},
     )
@@ -1478,7 +1499,7 @@ def external_benchmark_acceptance_consistent(row: Mapping[str, Any]) -> bool:
         if type(digest) is not str or re.fullmatch(r"sha256:[0-9a-f]{64}", digest) is None:
             return False
     detail = _mapping(row.get("detail"))
-    if "prediction_disposition" in detail and not _prediction_completed(detail["prediction_disposition"]):
+    if "prediction_disposition" in detail and _generation_outcome(detail["prediction_disposition"]) != "complete":
         return False
     proof = _mapping(detail.get("proof_obligations"))
     reading = _mapping(detail.get("decompiler_expectations"))
@@ -1544,9 +1565,7 @@ def _generation_dispositions(
     rows: Sequence[Mapping[str, Any]], missing_predictions: frozenset[str],
 ) -> dict[str, Any]:
     """Count recorded generation outcomes over every selected packet."""
-    recognized = ("complete", "abstained", "incomplete", "unsupported", "invalid", "error")
-    unknown = "unrecognized_or_conflicting"
-    counts = dict.fromkeys((*recognized, "missing", "unreported", unknown), 0)
+    counts = dict.fromkeys((*_GENERATION_OUTCOMES, "missing", "unreported", _UNKNOWN_GENERATION_OUTCOME), 0)
     for row in rows:
         disposition = _mapping(row.get("detail")).get("prediction_disposition")
         if row["packet_id"] in missing_predictions:
@@ -1554,15 +1573,7 @@ def _generation_dispositions(
         elif disposition is None:
             counts["unreported"] += 1
         else:
-            labels = set()
-            for field, value in _mapping(disposition).items():
-                if field == "status" and value == "decoded":
-                    value = "complete"
-                if field not in _COMPLETED_PREDICTION_DISPOSITIONS or type(value) is not str:
-                    value = unknown
-                labels.add(value)
-            resolved = next(iter(labels)) if len(labels) == 1 else unknown
-            counts[resolved if resolved in recognized else unknown] += 1
+            counts[_generation_outcome(disposition)] += 1
     total = len(rows)
     return {
         "schema_version": "legal-ir-external-benchmark-generation-dispositions/v1",

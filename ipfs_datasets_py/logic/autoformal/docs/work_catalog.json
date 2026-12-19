@@ -42298,6 +42298,17 @@
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY",
       "required_for_catalog_check": false,
       "scope": "Local strict proof traceability, canonical deadline selectors, and finite-model-prefix guard with separate managed fictional diagnostic."
+    },
+    {
+      "evidence_ordinal": 751,
+      "id": "reviewed-source-version-terminal-benchmark-decoder-replay-20261219",
+      "path": "/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/reviewed-source-version-terminal-benchmark-decoder-replay-20261219.json",
+      "observed_bytes": 8988,
+      "observed_sha256": "99826158fb1e676d66f19524959eb01a1fce8d014f67dae7798b5abd7934c2b8",
+      "root": "artifact_workspace",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY",
+      "required_for_catalog_check": false,
+      "scope": "Reviewed V3 source revision coherence, benchmark terminal evidence, exact decoder replay, and saved fictional output diagnosis."
     }
   ]
 }

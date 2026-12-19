@@ -2271,7 +2271,10 @@ def _execute_reviewed_evaluation_request(request_artifact, *, parent_client):
         transport = read_json(specification["admission_transport_artifact"], artifact_registry=artifact_registry)
         artifact_registry.bind_transport(transport)
         restored = inputs._reviewed_restore_admission(artifact_registry, transport)
-        if consumer.reviewed_admission_inputs_sha256(restored) != specification["admission_inputs_sha256"]:
+        # The typed restore already checked the complete live value against
+        # this transport digest. Join that authenticated digest to its
+        # independently selected role without hashing the same tree again.
+        if transport["admission_inputs_sha256"] != specification["admission_inputs_sha256"]:
             raise ValueError("pinned local admission transport differs from original parent snapshot")
         return restored
 
@@ -2387,7 +2390,7 @@ def _execute_reviewed_evaluation_request(request_artifact, *, parent_client):
                     source_registry.bind_transport(transport)
                     source_replay = inputs._reviewed_restore_bound_component_inputs(transport,
                         lambda reference: inputs._reviewed_read(source_registry, reference))
-                    if consumer.reviewed_admission_inputs_sha256(source_replay) != component["bound_component_inputs_sha256"]:
+                    if transport["bound_component_inputs_sha256"] != component["bound_component_inputs_sha256"]:
                         raise ValueError("current aggregate TRAIN bound component replay differs: " + identity)
                     value["bound_component_inputs"] = source_replay
                 replay[identity] = value

@@ -14990,3 +14990,15 @@ The held-out feedback and saved ablation paths now keep proof-success and symbol
 The existing eight CPU shards now run eight frozen-tokenizer retention cases in an isolated pinned environment on shard zero. They previously stopped during setup with the modern dependencies. Local validation executed all eight frozen cases and verified the disjoint 1,028-case modern collection, preserving the 1,036-case selection and the existing matrix. The modern population was collected for this partition check.
 
 The retained Qwen optimizer line records three updates and zero exact outputs on three matched fictional holdout cases before and after. The original artifacts needed to independently rerun that exact pair remain unavailable. Independently replayable prompt-only traces produce zero complete outputs on either layout. An authored Lean/prose control changes all four first output tokens after four optimizer steps and still produces zero complete outputs. These scopes remain separate. The existing six-request Title 10 return kit has 54 active blank review slots and 42 deferred slots. The pilot remains pending independent returns.
+
+### Reviewed source revisions and benchmark terminal dispositions
+
+V3 admission now requires disjoint passages bound to the same exact source version to agree on the document revision. A fictional component previously carried conflicting labels onto a single graph source-version node. Separate validated versions may retain separate labels. The 465 admission cases and 112 graph and source cases passed.
+
+The external benchmark now reconciles a generation status with any recorded terminal reason before scoring. Timeouts, empty outputs and transport failures cannot count as accepted predictions alongside a claimed completion. These results remain in the measured denominator. All 499 benchmark and promotion-gate cases passed.
+
+### Reviewed decoder replay and saved output-prefix diagnosis
+
+The production inference child verifies each physical transport with the existing typed restore, then matches its verified digest to the independent parent selection. This avoids repeating the same full-tree digest after restore. Parent acknowledgements, byte-leaf reads and the complete aggregate commitment remain in place. The inference cohort had 199 passes and 12 skips. The six updated signed-context controls passed. Across 13 paired isolated replays of the same fictional inputs, median child replay CPU fell from 303.13 to 241.45 ms, with equal decoded values.
+
+Saved token IDs show a separate decoder error. In the latest compact comparison two of three rows began with a source_text field and an exact prefix of the rank-one TRAIN exemplar. The third began with a context field. Neither field belongs to the required top-level LegalIR schema. The earlier saved source-only control instead echoed its own query in one invalid output and returned two incomplete rows. The observations retain their original weights, stops and fixture scope. They do not establish a trained or independently reviewed statutory result.

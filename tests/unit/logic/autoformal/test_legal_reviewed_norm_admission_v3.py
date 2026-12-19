@@ -2965,3 +2965,29 @@ def test_official_resolved_definition_context_covers_every_selected_use(sibling,
     report = bindings.prepare_bound_norm_component_v2(**arguments)
     assert report["context_bindings"][1]["supplied_context_declaration"] == link["context_declaration"]
     assert report["semantic_use_eligible"] is False
+
+
+@pytest.mark.parametrize("same_version", [True, False], ids=["same-version", "distinct-versions"])
+def test_reviewed_v3_document_revision_must_agree_only_within_one_exact_version(
+        sibling, mixed_case, same_version):
+    variant = "nonoverlapping_paragraphs" if same_version else "different_provision"
+    original, alternate = fixture.reviewed_repeated_permission_source_v2(mixed_case, variant)
+    original_version = original["source_version"]["record_cid"]
+    alternate_version = alternate["source_version"]["record_cid"]
+    assert (original_version == alternate_version) is same_version
+    assert original["occurrence"]["record_cid"] != alternate["occurrence"]["record_cid"]
+    baseline = prepare(sibling, mixed_case)
+    assert [unit["canonical_ir"]["source_binding"]["document_revision"] for unit in baseline["units"][1:]] == [
+        original["document_revision"], original["document_revision"],
+    ]
+
+    alternate["document_revision"] += ":independently-reviewed-revision"
+    if same_version:
+        with pytest.raises(ValueError, match="conflicting document revisions for one source version"):
+            prepare(sibling, mixed_case)
+    else:
+        prepared = prepare(sibling, mixed_case)
+        assert {unit["unit_id"]: unit["canonical_ir"]["source_binding"]["document_revision"]
+                for unit in prepared["units"][1:]} == {
+            unit["unit_id"]: unit["document_revision"] for unit in (original, alternate)
+        }

@@ -4041,7 +4041,26 @@ def _assert_reviewed_aggregate_child_signed_replay(tmp_path, monkeypatch, *, qwe
         assert kwargs["context_transport"] == "shared_json_v4" and kwargs["context_profile"] == context["profile"]
         assert kwargs.get("context_projection") == context.get("context_projection")
         assert kwargs["source_contexts"] == contexts
-        current = kwargs["current_context_inputs_provider"]()
+        commitments = []
+
+        def observe_snapshot(value):
+            result = digest_before_observation(value)
+            commitments.append(result)
+            return result
+
+        digest_before_observation = consumer.reviewed_admission_inputs_sha256
+        with monkeypatch.context() as observer:
+            observer.setattr(consumer, "reviewed_admission_inputs_sha256", observe_snapshot)
+            current = kwargs["current_context_inputs_provider"]()
+        # One fresh aggregate commitment on the original parent, one typed
+        # check per physical transport on the child, then the child aggregate.
+        expected_commitments = [context["admission_inputs_sha256"]]
+        for component in components:
+            expected_commitments.append(component["admission_inputs_sha256"])
+            if "bound_component_inputs_sha256" in component:
+                expected_commitments.append(component["bound_component_inputs_sha256"])
+        expected_commitments.append(context["admission_inputs_sha256"])
+        assert commitments == expected_commitments
         assert kwargs["expected_context_inputs_sha256"] == context["context_inputs_sha256"]
         assert fixtures._aggregate_v4_context_commitment_fixture(current, context["profile"]) == commitment
         fresh = structured.consume_reviewed_contexts_v4(**current,
@@ -4074,6 +4093,15 @@ def _assert_reviewed_aggregate_child_signed_replay(tmp_path, monkeypatch, *, qwe
         inference._execute_reviewed_evaluation_request(write(), parent_client=parent)
     assert calls == ["TRAIN_ADMISSION"] and not Path(request["output_directory"]).exists()
     live_training[identity] = saved
+    calls.clear()
+    # The selected request still pins each component independently, even
+    # though the bytes themselves restore under a valid transport digest.
+    admission_pin = components[0]["admission_inputs_sha256"]
+    components[0]["admission_inputs_sha256"] = "f" * 64
+    with pytest.raises(ValueError, match="pinned local admission transport differs from original parent snapshot"):
+        inference._execute_reviewed_evaluation_request(write(), parent_client=parent)
+    assert calls == ["TRAIN_ADMISSION"] and not Path(request["output_directory"]).exists()
+    components[0]["admission_inputs_sha256"] = admission_pin
     calls.clear()
     bound = next(item for item in components if "bound_component_inputs_sha256" in item)
     pin = bound["bound_component_inputs_sha256"]
