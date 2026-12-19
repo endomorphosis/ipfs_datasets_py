@@ -2633,6 +2633,9 @@ def test_plain_actor_without_an_exclusion_keeps_the_prohibition():
     "unless, in an emergency, the clerk objects",
     "except, during emergency",
     "except",
+    "unless—emergency",
+    "except–during emergency",
+    "except-during emergency",
 ])
 def test_punctuated_exception_cannot_disappear_during_reconstruction(suffix):
     source = f"The agency must file notice {suffix}."
@@ -2661,16 +2664,34 @@ def test_punctuated_exception_cannot_disappear_during_reconstruction(suffix):
     ]
 
 
-def test_opaque_punctuated_exception_cannot_be_rendered_as_an_unqualified_duty():
+@pytest.mark.parametrize(("object_atom", "marker"), [
+    ("notice_unless,_in_an_emergency,_the_clerk_objects", "unless"),
+    ("notice_unless—emergency", "unless"),
+    ("notice_except–during_emergency", "except"),
+    ("notice_except-during_emergency", "except"),
+])
+def test_opaque_punctuated_exception_cannot_be_rendered_as_an_unqualified_duty(object_atom, marker):
     from ipfs_datasets_py.logic.legal_ir.canonical_decompiler import SourceWithheldCanonicalDecompiler
 
-    rule = CanonicalRule("O", "agency", "file", "notice_unless,_in_an_emergency,_the_clerk_objects")
+    rule = CanonicalRule("O", "agency", "file", object_atom)
     rendered = SourceWithheldCanonicalDecompiler().decompile(
         DecompilerRequest(CanonicalRoundTripIR((rule,)), "opaque-punctuated-exception"),
     )
     assert rendered.status is OperationStatus.ABSTAINED
     assert rendered.text is None
-    assert rendered.error.details == {"facet": "object", "delimiter": "unless"}
+    assert rendered.error.details == {"facet": "object", "delimiter": marker}
+
+
+@pytest.mark.parametrize("separator", ["-", "–", "—"])
+def test_quoted_dash_exception_marker_remains_literal_in_source_withheld_prose(separator):
+    from ipfs_datasets_py.logic.legal_ir.canonical_decompiler import SourceWithheldCanonicalDecompiler
+
+    rule = CanonicalRule("O", "agency", "file", f'"sample_except{separator}during_emergency"')
+    rendered = SourceWithheldCanonicalDecompiler().decompile(
+        DecompilerRequest(CanonicalRoundTripIR((rule,)), "quoted-dash-exception"),
+    )
+    assert rendered.status is OperationStatus.SUCCESS
+    assert rendered.text == f'Agency must file "sample except{separator}during emergency".'
 
 
 @pytest.mark.parametrize(("object_atom", "exception"), [

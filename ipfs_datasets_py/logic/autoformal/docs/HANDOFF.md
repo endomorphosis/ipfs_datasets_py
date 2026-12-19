@@ -12940,6 +12940,8 @@ The two retained cache-replay cases that lacked inputs in the first local run at
 
 Reviewed contrastive fitting now checks the inputs after the same float32 normalization used by its two towers. Examples that become identical in one tower cannot carry opposing labels for the other tower. The signed fictional control reproduces this previously accepted contradiction. Eleven focused cases pass, including the existing masked fit and a valid comparable input.
 
+The canonical compiler and reverse renderer now treat a hyphen, en dash or em dash introducing an unsupported exception as a reason to abstain. Previously those forms could lose the exception and yield an unconditional rule. Quoted wording and other independent rules retain their original treatment. All 542 owning tests pass on the exact published document loader, including controls for dotted names.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer
