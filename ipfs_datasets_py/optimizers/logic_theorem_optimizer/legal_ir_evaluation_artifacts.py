@@ -3468,14 +3468,20 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
                     raise InvalidEvaluationArtifactError(str(error)) from error
                 require(item["outcome"] == "complete" or item["candidate"] is None,
                         scope + " requires null non-complete candidates")
-                if not digest_omitted_generation and item["reason"] == "invalid_complete_norm_json":
-                    # Use the full-wire producer's codec and shape test for
-                    # the recorded JSON refusal as well as its token boundary.
-                    from ipfs_datasets_py.logic.autoformal.training_cycle_inputs import _reviewed_json
+                if item["reason"] == "invalid_complete_norm_json":
+                    from ipfs_datasets_py.logic.autoformal.training_cycle_inputs import (
+                        _reviewed_json, assemble_reviewed_decoder_digest_omitted_target,
+                    )
 
+                    text = item["generated_text"]
                     try:
-                        decoded = _reviewed_json(item["generated_text"].encode("utf-8"))
-                        complete_norm = _complete_norm_payload_shape(decoded)
+                        if digest_omitted_generation:
+                            assemble_reviewed_decoder_digest_omitted_target(
+                                text, target_codec=identity["target_codec"],
+                            )
+                            complete_norm = True
+                        else:
+                            complete_norm = _complete_norm_payload_shape(_reviewed_json(text.encode("utf-8")))
                     except (ValueError, TypeError, RecursionError):
                         complete_norm = False
                     require(not complete_norm, scope + " saved invalid output is a complete canonical norm")

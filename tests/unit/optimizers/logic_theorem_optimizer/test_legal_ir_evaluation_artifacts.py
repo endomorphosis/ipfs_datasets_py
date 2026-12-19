@@ -5871,6 +5871,49 @@ def reviewed_terminal_retention_artifacts(reviewed_digest_omitted_retention_arti
             "legacy_control": original["normal"][0]}
 
 
+@pytest.mark.parametrize("fixture_name", [
+    "reviewed_digest_omitted_retention_artifacts",
+    "reviewed_terminal_retention_artifacts",
+])
+@pytest.mark.parametrize("wire_kind", ["own-canonical", "other-canonical", "digest-present"])
+def test_reviewed_digest_omitted_contrast_checks_the_observed_invalid_wire(
+        request, fixture_name, wire_kind):
+    from hashlib import sha256
+
+    from ipfs_datasets_py.logic.autoformal import training_cycle_inputs as inputs
+
+    original = request.getfixturevalue(fixture_name)["normal"][0]
+    observed = original.metadata["source_generation_observation"]
+    prefix = observed["input_profile_id"].partition(":")[0] + ":"
+    invalid = _controlled_digest_omitted_retention_outputs(original, outcome="invalid")
+    rows = _producer_payload(invalid)["reference_population"]
+    reference = rows[1 if wire_kind == "other-canonical" else 0]["canonical_ir"]
+    codec = "complete-reviewed-norm-digest-omitted-json/v1"
+    if wire_kind == "digest-present":
+        # Well-formed JSON still fails this codec when it carries the omitted field.
+        body = inputs._reviewed_wire(reference).decode("utf-8")
+        with pytest.raises(ValueError, match="must omit content_digest"):
+            inputs.assemble_reviewed_decoder_digest_omitted_target(body, target_codec=codec)
+    else:
+        body = inputs.encode_reviewed_decoder_digest_omitted_target(reference, target_codec=codec)
+        assert inputs.assemble_reviewed_decoder_digest_omitted_target(body, target_codec=codec) == reference
+
+    offered = invalid.to_dict()
+    call = offered["metadata"]["source_generation_observation"]["last_call"]
+    call["raw_generation_outputs"][0]["generated_text"] = body
+    call["output_derivation"][0]["raw_model_text_sha256"] = sha256(body.encode("utf-8")).hexdigest()
+    artifact = _recommit_profiled_retention(invalid, offered, prefix=prefix)
+    _, pairs, pins = _reviewed_source_contrast_arguments(artifact)
+    if wire_kind == "digest-present":
+        report = _producer_owner.evaluate_reviewed_source_contrasts(artifact, pairs, **pins)
+        assert report["observation_denominator"] == report["observation_outcome_counts"]["invalid"] == 3
+        assert report["contrast"]["pair_denominator"] == 1
+        assert report["contrast"]["counts"]["both_follow_typed_contrast"] == 0
+    else:
+        with pytest.raises(ValueError, match="saved invalid output is a complete canonical norm"):
+            _producer_owner.evaluate_reviewed_source_contrasts(artifact, pairs, **pins)
+
+
 @pytest.mark.parametrize("case", ["normal", "errors"])
 def test_reviewed_terminal_retention_keeps_the_original_policy_and_observations(
         reviewed_terminal_retention_artifacts, case, monkeypatch):

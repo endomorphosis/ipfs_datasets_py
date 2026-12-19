@@ -13528,6 +13528,12 @@ Saved full-wire source contrast and retention comparisons replay the producer co
 
 The existing V12 fixture reader restores the optional frozen TRAIN custody and physical held-out QUERY provider. Pristine and persisted fixture callers carry the restored roles into the same V12 request. The retained f0 fictional packet passed exact metadata-only physical replay and the existing four-role packet still opens. Three portable source-review producers changed at 0644 and that packet remains pinned to f0. A new fit still needs an operator resource binding.
 
+The flat source compiler now reports a modified proviso when an attached clause starts with “Provided, however,”, “provided further that”, or the supported “provided always that” cue. The earlier compiler could drop the fronted clause and emit an unconditional duty. An ordinary “provided that” condition and a quoted title retain their original behavior. Eight local regressions reproduced the loss. All 1,216 selected compiler, renderer and preflight cases passed after restoring the pinned benchmark inputs. The guarded clause remains unresolved in the flat profile.
+
+Saved source contrast replay uses the selected digest-omitted assembler before counting an invalid output in either digest-omitted profile. Four cases reproduced the contradictory labels. All 97 selected local cases passed using retained fictional fixtures. Genuine codec refusals retain their denominator.
+
+Direct reviewed ranking now uses the same FP32 CPU geometry as saved replay, including under an outer BF16 autocast context. Three baselines reproduced changed raw, joint and random scores. Seven focused fixture cases passed with zero optimizer updates. A separate rich-context fixture abstained at example custody before ranking on both versions. Earlier checkpoints retain their original source bindings.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer
