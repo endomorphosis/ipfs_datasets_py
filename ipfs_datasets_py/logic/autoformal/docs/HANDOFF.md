@@ -15,7 +15,7 @@ validation rebuilt the project and refused altered application custody.
 The four-unit project emits 38 obligations under the limit of 40.
 The test for installed Lean selects the existing admitted compiler route.
 Its tool and resource admission are separate from software validation.
-Physical and release selection remain on the existing profiles.
+Physical corpus export and release admission keep their existing selections.
 
 The source-bound V2 incremental builder accepts the same multi-use
 profile. Its single execution contract binds both signed uses, the full
@@ -23,6 +23,15 @@ application order and the governing-definition edge to every module
 recipe. An exact warm build can reuse the recorded observations. A
 changed complete binding requires recompilation. Cached observations
 grant no fresh compiler, legal, or release authority.
+
+The local V2 component observer now accepts the multi-use profile.
+After the original same-thread Native handle and current review are
+checked, the observer can link each signed use and typed path to its
+checked declaration and the compiled realization artifact. The
+governing edge and the full application digest remain in the evidence.
+Software checks exercise both signed orders and refuse substituted or
+missing use records and unissued handles. The installed Lean cases
+exercise the actual observation after an admitted build.
 
 ## Reproduce a source-boundary retry
 
@@ -4125,6 +4134,22 @@ Legal corpus digest checks reuse the result of canonical CID parsing for the ind
 One unprofiled case-41 comparison passed on `b118426f` and `5ad97bc0`. Test-loop CPU time was 141.08 and 135.38 seconds. Wall time was 143.07 and 136.90 seconds. The ordered release suite requires its own qualification. [Timing evidence](/tmp/LegalIR-case41-cid-comparison-tcKrX9QG/actual-final-cid-case41-timing-closed.json)
 
 ## Reconcile durable proof-cache selectors on reload
+
+Under DQK-067, reading a historical proof by content ID and then
+exporting a separate snapshot could make that proof replace a pending
+selection. The cache now preserves the current selection after promotion
+or export-only cutover. A change of authority during an automatic refresh
+stops the import. Normal writes check the policy before replacing the
+index, including on retry. Explicit compatibility reloads remain available.
+
+The 26 focused cases passed. Before the fix, 18 failed, including two
+that returned a historical theorem receipt for a pending selection.
+Eight integration cases initially refused the changed fixture file.
+The previous file is an exact prefix with five tests appended. After
+updating the loader pin, the same local selection passed 1,768 cases.
+On the next public base, 62 overlapping checks passed. The repository
+modes and theorem receipts in these regressions are fixtures. Installed
+Lean and managed SQL checks remain separate.
 
 Reload refuses conflicting explicit selections for the same source and profile before replacing any verified indexes. A single explicit selection in a partial legacy index also supplies its matching inferred selector. Other source selections and exact historical CID reads retain their behavior.
 
@@ -13092,6 +13117,8 @@ Checkpoint-backed V4 retrieval evaluation now recomputes the exact float32 weigh
 The saved Qwen comparison pairs source-only inference and reviewed TRAIN-context inference on the same decoder checkpoint, source facts, tokenizer, and generation limits. It checks the exact held-out projection of the reviewed split and binds the supplied TRAIN records to a separate context-policy digest. All three fictional queries produced incomplete outputs in both arms of a tiny local Qwen2 run.
 
 The source-withheld round trip now refuses unquoted on condition that and in the event that clauses when the flat IR cannot carry the relation. Quoted titles remain literal. Explicit partial compilation keeps an independent supported rule and records the omitted clause. Eighteen baseline cases reproduced the defect, and all 24 focused cases passed locally. The deontic regression now checks that a conflicting retained obligation cannot promote a recovered prohibition, while a consistent retained prohibition keeps its existing readiness.
+
+Both matched pretrained SmolLM2 arms ran locally on three signed fictional heldouts using the same zero-step checkpoint and generation policy. Source-only inference produced two incomplete outputs and one invalid output. Reviewed TRAIN-context inference produced three incomplete outputs. The complete closeouts and the exact checkpoint recovery kit are recorded in Training History.
 
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections

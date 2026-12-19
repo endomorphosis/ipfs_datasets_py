@@ -405,6 +405,17 @@ for the interpretation and each dependency in a current reuse context.
 Keep each original digest spelling. A historical entry with mutable
 revision labels remains readable for inspection and earns no coverage.
 
+After moving proof authority to the database, use an exact content ID
+to inspect a historical record. Exporting a compatibility snapshot keeps
+the current profile and source selections, even after that read. An
+explicit `reload()` still imports the disk selection. Use a separate
+cache instance if you need to compare that selection with the live one.
+
+When the index policy is unavailable, restore access to the repository
+before retrying a selection or write. The cache checks the policy again
+before installing an automatic refresh and after syncing the temporary
+index on each write attempt.
+
 When building a binding, supply the original artifact and receipt together
 with the exact claim, request, attempt, result and reuse context. The builder
 copies these five inputs before decoding the artifact and receipt. When
@@ -1505,7 +1516,15 @@ one complete execution contract. The contract retains the signed use
 order, all application steps, the governing edge, and the original source
 history. Any change to that binding invalidates the project. Warm reuse
 preserves the recorded theorem observations under the exact same binding.
-Physical and release selectors retain their existing profiles.
+
+The local source-bound component observer accepts the same explicit
+profile after reopening the issued Native V2 handle and rechecking
+current review. It retains the signed use records, source occurrences,
+typed paths, and expression commitments in each application group. Its
+declarations link to the independently pinned realization artifact.
+The governing edge remains distinct from the direct norm uses. The
+observation is conditional evidence. Physical corpus export and release
+admission retain their existing profiles.
 
 ## Check the source used by admission and evaluation
 
