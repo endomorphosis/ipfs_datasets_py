@@ -2555,6 +2555,7 @@ __all__ += ["evaluate_reviewed_source_contrasts"]
 
 _LLAMA_CACHE_COMPARISON = ("builtin-llama-dynamic-kv/v1", "builtin-llama-shared-prefix-kv/v1")
 _LLAMA_PREFILL_COMPARISON = ("builtin-llama-shared-prefix-kv/v1", "builtin-llama-bounded-prefill-kv/v1")
+_LLAMA_ENVELOPE_COMPARISON = ("builtin-llama-bounded-prefill-kv/v1", "builtin-llama-json-envelope-kv/v1")
 _SOURCE_CONDITIONING_COMPARISONS = {
     "Llama": ("reviewed-decoder-source-producer-policy/v3",
               ("chatml-complete-legal-ir/v1", "llama-chatml-field-layouts/v1")),
@@ -2594,6 +2595,16 @@ def compare_reviewed_llama_prefill_profiles(
         unchunked, bounded, expected_before_sha256=expected_unchunked_sha256,
         expected_after_sha256=expected_bounded_sha256, cache_source_epoch_profile=None,
         llama_cache_profiles=_LLAMA_PREFILL_COMPARISON,
+    )
+
+
+def compare_reviewed_llama_envelope_profiles(
+        unconstrained, envelope, *, expected_unconstrained_sha256, expected_envelope_sha256):
+    """Compare exact matched source-only Llama traces that differ only in the JSON envelope mask."""
+    return _compare_reviewed_source_span_artifacts(
+        unconstrained, envelope, expected_before_sha256=expected_unconstrained_sha256,
+        expected_after_sha256=expected_envelope_sha256, cache_source_epoch_profile=None,
+        llama_cache_profiles=_LLAMA_ENVELOPE_COMPARISON,
     )
 
 
@@ -3334,7 +3345,7 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
                 conditioning_profiles = set(_SOURCE_CONDITIONING_COMPARISONS["Llama"][1])
             generation_profiles = ({"builtin-qwen2-dynamic-kv/v1"} if qwen2_generation else
                                    {"builtin-llama-dynamic-kv/v1", "builtin-llama-shared-prefix-kv/v1",
-                                    "builtin-llama-bounded-prefill-kv/v1"})
+                                    "builtin-llama-bounded-prefill-kv/v1", "builtin-llama-json-envelope-kv/v1"})
             generation_schema = (
                 "reviewed-decoder-digest-omitted-terminal-generation-policy/v1" if terminal_generation
                 else "reviewed-decoder-digest-omitted-generation-policy/v1" if digest_omitted_generation
@@ -3684,9 +3695,14 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
             cache_source_epoch_profile, (prior_generation, next_generation))
     if llama_cache_profiles:
         require(prior_generation is not None, "Llama cache comparison requires normal producer observations")
-        order_error = ("Llama prefill comparison requires unchunked shared-prefix and bounded-prefill profiles in order"
-                       if llama_cache_profiles == _LLAMA_PREFILL_COMPARISON else
-                       "Llama cache comparison requires ordinary and shared-prefix profiles in order")
+        if llama_cache_profiles == _LLAMA_ENVELOPE_COMPARISON:
+            require(all("rich_training_context" not in config for config in (prior_config, next_config)),
+                    "Llama envelope comparison requires observed source-only panels")
+            order_error = "Llama envelope comparison requires unconstrained and JSON envelope profiles in order"
+        elif llama_cache_profiles == _LLAMA_PREFILL_COMPARISON:
+            order_error = "Llama prefill comparison requires unchunked shared-prefix and bounded-prefill profiles in order"
+        else:
+            order_error = "Llama cache comparison requires ordinary and shared-prefix profiles in order"
         projected_commitments = []
         for generation, profile in zip((prior_generation, next_generation),
                                        llama_cache_profiles, strict=True):
@@ -3893,8 +3909,11 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
                 except (ValueError, TypeError, KeyError, RecursionError, OverflowError) as error:
                     raise InvalidEvaluationArtifactError("normal retention source-only wire could not be replayed") from error
     if llama_cache_profiles:
-        bounded_prefill = llama_cache_profiles == _LLAMA_PREFILL_COMPARISON
-        candidate_label = "bounded_prefill" if bounded_prefill else "shared_prefix"
+        profile_schema, candidate_label = {
+            _LLAMA_CACHE_COMPARISON: ("reviewed-llama-cache-profile-token-comparison/v1", "shared_prefix"),
+            _LLAMA_PREFILL_COMPARISON: ("reviewed-llama-bounded-prefill-token-comparison/v1", "bounded_prefill"),
+            _LLAMA_ENVELOPE_COMPARISON: ("reviewed-llama-json-envelope-token-comparison/v1", "json_envelope"),
+        }[llama_cache_profiles]
         cases, paired = _compare_reviewed_llama_token_traces(
             prior_payload["reference_population"],
             previous["metadata"]["source_generation_observation"]["last_call"],
@@ -3902,8 +3921,7 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
             candidate_label=candidate_label,
         )
         result = {
-            "schema": ("reviewed-llama-bounded-prefill-token-comparison/v1" if bounded_prefill
-                       else "reviewed-llama-cache-profile-token-comparison/v1"),
+            "schema": profile_schema,
             "baseline_artifact_sha256": expected_before_sha256,
             candidate_label + "_artifact_sha256": expected_after_sha256,
             "reference_population_sha256": before.key.sample_hash,
@@ -3912,7 +3930,7 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
             "denominator": len(cases), "paired_trace_count": paired, "cases": cases,
             "semantic_scoring_performed": False, "proof_authority": False,
         }
-        if bounded_prefill:
+        if llama_cache_profiles != _LLAMA_CACHE_COMPARISON:
             result["generation_profiles"] = dict(zip(("baseline", candidate_label), llama_cache_profiles, strict=True))
         return result
     if rich_retention or context_comparison is not None:
@@ -4110,7 +4128,7 @@ def _compare_reviewed_llama_token_traces(references, baseline, candidate, *, can
 
 __all__ += ["compare_reviewed_source_span_retention", "compare_reviewed_llama_cache_profiles",
             "compare_reviewed_llama_prefill_profiles", "compare_reviewed_llama_context_profiles",
-            "compare_reviewed_llama_source_conditioning_profiles"]
+            "compare_reviewed_llama_source_conditioning_profiles", "compare_reviewed_llama_envelope_profiles"]
 
 
 REVIEWED_DIGEST_CACHE_RETENTION_PROFILE = "reviewed-digest-cache-source-retention-profile/v1"

@@ -15024,3 +15024,9 @@ Physical V4 identity-text release replay checks a supplied viewer URL against th
 Strict proof-artifact validation now requires a successful native reconstruction outcome on the receipt supplying proof, trust and the exact obligation. Backend-only and failed receipts remain readable as historical evidence. Eight false acceptances reproduced through validation and proof export. All 242 current artifact, translation, source-map and compiler-API cases passed.
 
 The reviewed rich-context split guard now detects overlap between explicitly ordered decimal U.S. Code section intervals across editions. It compares parenthetical endpoints conservatively at section granularity and preserves signed identities. Ten previously accepted overlapping cases now stop before the producer, with 36 fictional V2/V3 cases passing. Alphanumeric and dotted range ordering remain outside this comparison. This check does not select an interpretation or admit the pending Title 10 pilot.
+
+### Opt-in Llama LegalIR JSON envelope
+
+The source-only Llama decoder now offers an experimental generation profile that enforces the canonical JSON envelope and waits for a legal terminal transition. The established default profile remains available. The model supplies every value and the final LegalIR codec still validates the complete typed payload. All 54 decoder cases and 36 retained range cases passed on the composed source.
+
+Offline replay accepted all 7,619 tokens across three reference wires under the exact ByteLevel tokenizer and rejected all six historical whitespace divergences. The managed comparison stopped at the existing scheduler capacity check before either generation arm. The separate checkpoint import completed with zero training steps. The local and offline checks establish no model-output or statutory quality.

@@ -5376,3 +5376,9 @@ Saved token IDs show a separate decoder error. In the latest compact comparison 
 The existing decoder now accepts an opt-in prompt with public LegalIR field layouts. The original prompt is unchanged. The saved comparison requires the same source rows, checkpoint and limits. All 29 selected policy, frame and saved-comparison cases passed locally.
 
 Both managed arms used the same zero-step vendor checkpoint and the same three fictional held-out inputs, with a 20-second stop per row. The standard prompt produced 2 allowed first keys and 0 exact typed outputs. The public layouts prompt produced 1 allowed first keys and 0 exact typed outputs. Their evaluation CPU times were 49.00 and 51.32 seconds. The earlier capacity and instrumentation refusals remain in the evidence. The profile is experimental and its fixture results leave independently reviewed statutory evaluation open.
+
+### Opt-in Llama LegalIR JSON envelope
+
+The source-only Llama decoder now offers an experimental generation profile that enforces the canonical JSON envelope and waits for a legal terminal transition. The established default profile remains available. The model supplies every value and the final LegalIR codec still validates the complete typed payload. All 54 decoder cases and 36 retained range cases passed on the composed source.
+
+Offline replay accepted all 7,619 tokens across three reference wires under the exact ByteLevel tokenizer and rejected all six historical whitespace divergences. The managed comparison stopped at the existing scheduler capacity check before either generation arm. The separate checkpoint import completed with zero training steps. The local and offline checks establish no model-output or statutory quality.

@@ -8911,3 +8911,36 @@ def test_reviewed_source_layout_comparator_preserves_public_profile_and_artifact
     assert report["schema"] == f"reviewed-{family.lower()}-source-conditioning-comparison/v1"
     assert report["compared_conditioning_profiles"] == {"before": profiles[0], "after": profiles[1]}
     assert report["denominator"] == 3 and "retention_rate" not in report
+
+
+@pytest.mark.parametrize("reviewed_profiled_retention_artifacts",
+                         ("builtin-llama-bounded-prefill-kv/v1",), indirect=True)
+@pytest.mark.parametrize("damage", [None, "reversed", "time", "checkpoint"])
+def test_reviewed_llama_envelope_comparator_preserves_same_checkpoint_and_limits(
+        reviewed_profiled_retention_artifacts, damage):
+    fixture = reviewed_profiled_retention_artifacts
+    standard = _reopen_profiled_retention_artifact(fixture, "before")
+    envelope = _reopen_profiled_retention_artifact(fixture, "after") if damage == "checkpoint" else standard
+    offered = envelope.to_dict()
+    policy = offered["metadata"]["source_generation_observation"]["input_commitment"]["generation_policy"]
+    policy["generation_profile"] = "builtin-llama-json-envelope-kv/v1"
+    if damage == "time":
+        policy["max_generation_seconds"] *= 2
+    envelope = _recommit_profiled_retention(envelope, offered)
+    if damage == "reversed":
+        standard, envelope = envelope, standard
+    compare = _producer_owner.compare_reviewed_llama_envelope_profiles
+    options = dict(expected_unconstrained_sha256=_producer_digest(standard.to_dict()),
+                   expected_envelope_sha256=_producer_digest(envelope.to_dict()))
+    if damage is not None:
+        with pytest.raises(_producer_owner.InvalidEvaluationArtifactError):
+            compare(standard, envelope, **options)
+    else:
+        report = compare(standard, envelope, **options)
+        assert report["schema"] == "reviewed-llama-json-envelope-token-comparison/v1"
+        assert report["generation_profiles"] == {
+            "baseline": "builtin-llama-bounded-prefill-kv/v1",
+            "json_envelope": "builtin-llama-json-envelope-kv/v1",
+        }
+        assert report["paired_trace_count"] == report["denominator"]
+        assert report["semantic_scoring_performed"] is report["proof_authority"] is False
