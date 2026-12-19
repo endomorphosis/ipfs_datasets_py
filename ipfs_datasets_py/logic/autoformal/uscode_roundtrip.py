@@ -14109,14 +14109,25 @@ def load_negative_checkpoint(directory, *, width=64, arm="frozen"):
 def read_published_citation(directory,identifier):
     """Recover the actual Lean term and preserve origin separately from its reverse result."""
     from ..formalization.autoencoder import checkpoint_hub as hub
-    item = hub._citation_location(directory,identifier)
+    return _read_site_declaration(directory,hub._citation_location(directory,identifier),finite=False)
+
+
+def read_published_finite(directory,identifier):
+    """Read one source-checked finite predicate packet without executing Lean."""
+    from ..formalization.autoencoder import checkpoint_hub as hub
+    return _read_site_declaration(directory,hub._finite_location(directory,identifier),finite=True)
+
+
+def _read_site_declaration(directory,item,*,finite):
+    profile = "finite" if finite else "citation"
+    inspect = inspect_finite_prediction if finite else inspect_citation_prediction
     loc = item["declaration"]
     path = Path(directory).absolute()/loc["path"]
     require(path.resolve()==path,"unexpected reference declaration alias")
-    term = read_paired_declaration(path,"citation",line=loc["line"],sha256=loc["source_sha256"])
-    text = citation_prose(term)
+    term = read_paired_declaration(path,profile,line=loc["line"],sha256=loc["source_sha256"])
+    text = (finite_prose if finite else citation_prose)(term)
     require(sha(term.encode())==item["term_sha256"] and sha(text.encode())==item["text_sha256"]
-            and inspect_citation_prediction(text,term)["supported"],"different saved reference")
+            and inspect(text,term)["supported"],"different saved reference")
     return dict(item,term=term)
 
 
@@ -16414,6 +16425,7 @@ def _paired_cli(argv=None):
         inputs.add_argument("--input")
         inputs.add_argument("--input-file", type=Path)
         if direction == "decode":
+            inputs.add_argument("--saved-finite",help="read a saved finite verb packet by member:block:start")
             inputs.add_argument("--saved-citation",help="read a saved reference by member:block:start")
             inputs.add_argument("--saved-negative",help="read a saved negative subject by member:block:start")
             inputs.add_argument("--saved-effect",help="read one provision by member:block:start")
@@ -16470,9 +16482,14 @@ def _paired_cli(argv=None):
         if profile=="finite":
             require(args.action in ("files","retrain","development","encode","decode","roundtrip")
                     and extra is None and all(getattr(args,k,None) is None for k in (
-                        "line","source_sha256","block","group","saved_group","saved_reading","saved_recovery",
+                        "block","group","saved_group","saved_reading","saved_recovery",
                         "enumeration_layout","list_layout","reading")),"use a plain finite input or its TRAIN replay")
         saved_effect = getattr(args,"saved_effect",None)
+        saved_finite = getattr(args,"saved_finite",None)
+        if saved_finite is not None:
+            require(profile=="finite" and stage in (None,"matched") and extra is None
+                    and args.line is args.source_sha256 is None,"saved-finite requires its locked checkpoint and line")
+            stage = "matched"
         saved_citation = getattr(args,"saved_citation",None)
         if saved_citation is not None:
             require(profile=="citation" and extra is None and args.line is args.source_sha256 is None,
@@ -16534,7 +16551,11 @@ def _paired_cli(argv=None):
                 text, origin = args.input, None
                 retry = getattr(args, "saved_recovery", None)
                 named = retry if retry is not None else getattr(args, "saved_reading", None)
-                if saved_citation is not None:
+                if saved_finite is not None:
+                    origin = read_published_finite(directory,saved_finite)
+                    require(origin["checkpoint_sha256"]==state["descriptor"]["sha256"],"different finite checkpoint")
+                    text = origin.pop("term")
+                elif saved_citation is not None:
                     origin = read_published_citation(directory,saved_citation)
                     require(origin["checkpoint_sha256"]==state["descriptor"]["sha256"],"different citation head")
                     text = origin.pop("term")

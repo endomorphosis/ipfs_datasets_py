@@ -3169,23 +3169,37 @@ def _scope_sources(directory,coverage,counts,crosswalk,*,citations,finite=False)
             "incomplete scope source ledger")
 
 
-def _citation_public_join(root,read,groups,order,design,lock):
+def _site_archive(finite):
+    """Keep each increment tied to its own lookup, grammar and coverage predecessor."""
+    from types import SimpleNamespace
+    from ..formalization.autoencoder import checkpoint_hub as hub
+    if finite:
+        return SimpleNamespace(profile="finite",base=hub._FINITE_BASE,manifest=hub._finite_manifest,
+            files=hub._FINITE_FILES,modules=hub._FINITE_MODULES,checkpoint=hub._FINITE_SELECTED,
+            prior=_FINITE_PRIOR,coverage="evidence/coverage/v7",index=hub._REFERENCE_INDEX)
+    return SimpleNamespace(profile="citation",base=hub._CITATION_BASE,manifest=hub._citation_manifest,
+        files=hub._CITATION_FILES,modules=hub._CITATION_MODULES,checkpoint=hub._CITATION_CHECKPOINT,
+        prior=_PASSAGE_PRIOR,coverage="evidence/coverage/v6",index=hub._PASSAGE_INDEX)
+
+
+def _site_public_join(root,read,groups,order,design,lock,*,finite):
     """Join all arms without calling models. Separate directions, spillover and source roles."""
     import json
     from . import uscode_roundtrip as rt
     from .uscode_uslm import require,sha,wire
     from ..formalization.autoencoder import checkpoint_hub as hub
 
-    base = root/hub._CITATION_BASE
-    graph = hub._citation_manifest(root,"graph/receipt.json")
-    book = hub._citation_manifest(root,"checkpoints/feedback.json")
+    archive = _site_archive(finite)
+    base = root/archive.base
+    graph = archive.manifest(root,"graph/receipt.json")
+    book = archive.manifest(root,"checkpoints/feedback.json")
     controls = book["selection"]["scores"]
     result = json.loads(read("predictions/receipt.json",design["predictions"]))
     config = json.loads(read("predictions/design.json",result["design"]))
     require(config["lock"]==design["lock"]==result["lock"] and config["cohort"]==design["cohort"]==book["cohort"]
-            and config["graph"]==design["graph"]==hub._CITATION_FILES["graph/receipt.json"]
+            and config["graph"]==design["graph"]==archive.files["graph/receipt.json"]
             and config["selected"]==lock["chosen"]==book["head"] and lock["selection"]==book["selection_sha256"]
-            and graph["inputs"]["cohort"]==book["cohort"] and graph["inputs"]["coverage"]==_PASSAGE_PRIOR
+            and graph["inputs"]["cohort"]==book["cohort"] and graph["inputs"]["coverage"]==archive.prior
             and config["ordering"]==sha(b"".join(map(wire,order))) and not result["trained_on_protected"]
             and set(groups)==set(config["groups"]) and set(controls)==set(lock["arms"]),
             "different reference evaluation")
@@ -3207,7 +3221,7 @@ def _citation_public_join(root,read,groups,order,design,lock):
                     and scores["checkpoint"]==controls[arm]["checkpoint"] and scores["tiled"] is True
                     and scores["counts"]==meta["counts"] and scores["teacher_forced"]==meta["teacher_forced"]
                     and scores["batch_size"]==config["batch"]==32,"different reference predictions")
-            rt._scope_matches(items,scores,citations=True)
+            rt._scope_matches(items,scores,citations=not finite,finite=finite)
             if arm==lock["chosen"]:
                 chosen.update({v["id"]:v for v in scores["predictions"]})
     require(seen==result["forecasts"].keys() and len(chosen)==len(order),"incomplete reference predictions")
@@ -3219,7 +3233,8 @@ def _citation_public_join(root,read,groups,order,design,lock):
         term = obs["observations"]["encode"]["value"] if origin=="prediction" else row["term"]
         require(sha(term.encode())==addr["term_sha256"] and row["source_sha256"]==addr["text_sha256"]
                 and sha(wire(row["site"]))==addr["site_sha256"] and len(addr["links"])==row["arity"]
-                and not any(v["meaning_selected"] or v["applicability_assessed"] for v in addr["links"]),
+                and not any(v["meaning_selected"] or v["applicability_assessed"] or
+                            (finite and v["argument_assigned"]) for v in addr["links"]),
                 "reference or site changed")
         rows.append(dict(row,term=term))
         links.append(dict(id=key,index=n,group=group,split=row["split"],decision=reason,origin=origin,
@@ -3238,7 +3253,7 @@ def _negative_public_targets(root,prior):
     return _public_scope_targets(root,prior,citations=False)
 
 
-def _public_scope_targets(root,prior,*,citations):
+def _public_scope_targets(root,prior,*,citations,finite=False):
     """Bind every saved output to its original split, parent, declaration and readback."""
     from collections import Counter
     import json
@@ -3246,9 +3261,10 @@ def _public_scope_targets(root,prior,*,citations):
     from ..formalization.autoencoder import checkpoint_hub as hub
     from .uscode_uslm import require, sha, wire
 
-    manifest_at = hub._citation_manifest if citations else hub._negative_manifest
-    prior_pin = _PASSAGE_PRIOR if citations else _NEGATIVE_PRIOR
-    base = hub._CITATION_BASE+"proofs/" if citations else hub._NEGATIVE_PROOFS
+    prior_pin = _scope_prior(citations=citations,finite=finite)
+    archive = _site_archive(finite) if citations or finite else None
+    manifest_at = archive.manifest if archive else hub._negative_manifest
+    base = archive.base+"proofs/" if archive else hub._NEGATIVE_PROOFS
     table = manifest_at(root,"proofs/files.json")
     receipt = manifest_at(root,"proofs/receipt.json")
     lookup = manifest_at(root,"proofs/lookup.json")
@@ -3261,11 +3277,11 @@ def _public_scope_targets(root,prior,*,citations):
     def lines(key,pin=None):
         return list(map(json.loads,read(key,pin).splitlines()))
     design = json.loads(read("design.json",receipt["design_sha256"]))
-    if citations:
+    if archive:
         require(table["prior_sha256"]==prior_pin and table["receipt_sha256"]==lookup["receipt_sha256"]==
-                hub._CITATION_FILES["proofs/receipt.json"] and table["lock_sha256"]==design["lock"]==
-                hub._CITATION_FILES["strategies/lock.json"] and table["checkpoint_sha256"]==
-                lookup["checkpoint_sha256"]==lock["checkpoint"]==hub._CITATION_CHECKPOINT and
+                archive.files["proofs/receipt.json"] and table["lock_sha256"]==design["lock"]==
+                archive.files["strategies/lock.json"] and table["checkpoint_sha256"]==
+                lookup["checkpoint_sha256"]==lock["checkpoint"]==archive.checkpoint and
                 design["recipe"]==lock["recipe"] and receipt["passed"] is True and not receipt["meaning_selected"],
                 "different reference corpus")
         manifest = json.loads(read("sources/manifest.json",design["cohort"]))
@@ -3290,9 +3306,9 @@ def _public_scope_targets(root,prior,*,citations):
                 all(r["split"]==split and (split=="train" or r["member"] not in rt._NEGATIVE_EXPOSURE)
                     for r in group), "wrong negative split")
         groups[split] = group
-    groups,order = rt._scope_groups(manifest,groups,sites,decisions,citations=citations)
-    if citations:
-        rows,observations = _citation_public_join(root,read,groups,order,design,lock)
+    groups,order = rt._scope_groups(manifest,groups,sites,decisions,citations=citations,finite=finite)
+    if archive:
+        rows,observations = _site_public_join(root,read,groups,order,design,lock,finite=finite)
         step = design["shard"]
         require(step==112 and design["first"]==101,"changed reference chunking")
     else:
@@ -3315,10 +3331,10 @@ def _public_scope_targets(root,prior,*,citations):
             require(read("readers/"+mod+".lean",stamp["reader_sha256"])==unit["reader"].encode() and
                     read("observed/"+mod+".tsv",stamp["readback_sha256"])==unit["expected"] and
                     len(unit["locations"])==stamp["rows"],"changed scope compiled observation")
-    if citations:
+    if archive:
         # Common theorem names contain path-dependent producer hashes.
         # Verify the released bytes directly and regenerate the data modules.
-        for name in hub._CITATION_MODULES[:2]:
+        for name in archive.modules[:2]:
             common = next(reports)
             require(common["module"]==name and len(json.loads(read("theorems/"+name+".json",
                     common["paths_sha256"])))==common["axiom_reports"],"different theorem library")
@@ -3328,7 +3344,7 @@ def _public_scope_targets(root,prior,*,citations):
                 read("observed/"+name+".tsv",common["readback_sha256"])
     else:
         check(rt._negative_library())
-    build = rt._citation_unit if citations else rt._negative_unit
+    build = rt._finite_unit if finite else (rt._citation_unit if citations else rt._negative_unit)
     eligible, counters = {},Counter()
     for start in range(0,len(rows),step):
         unit = build(rows[start:start+step],101+start//step,recipe=lock["recipe"])
@@ -3338,7 +3354,7 @@ def _public_scope_targets(root,prior,*,citations):
             key = pair["id"]
             address = [loc["module"],loc["line"],loc["term_sha256"],loc["source_sha256"],
                        joined["origin"],joined["decision"],joined["split"]]
-            if citations:
+            if archive:
                 address.extend((joined["checks"]["reverse"],loc["links"]))
                 counters["sites"] += loc["links"]
             require(key==loc["id"]==joined["id"] and key not in eligible
@@ -3347,13 +3363,13 @@ def _public_scope_targets(root,prior,*,citations):
             eligible[key] = (pair["site"],joined,loc)
             counters.update((joined["origin"],joined["group"],joined["status"],"checked"))
             counters["both"] += int(joined["checks"]["both"])
-            counters["alternatives"] += loc["views"] if citations else len(joined["alternatives"])
+            counters["alternatives"] += loc["views"] if archive else len(joined["alternatives"])
     require(next(reports,None) is None and dict(counters)==receipt["counts"] and
             receipt["axiom_reports"]==sum(s["axiom_reports"] for s in receipt["results"])
             and set(eligible)==lookup["entries"].keys(),"scope declaration ledger incomplete")
     # The archived physical bindings are commitments only. Recheck visible source even for open sites.
     survey = Counter()
-    scan = citation_sources if citations else negative_sources
+    scan = finite_sources if finite else (citation_sources if citations else negative_sources)
     for row,archived in zip(scan(root,coverage=prior,counts=survey),sites,strict=True):
         require(wire(row)==wire(dict(archived,split=None,parent=None) if row["status"]=="hypothesis" else archived),
                 "unbound scope source occurrence")
@@ -3376,7 +3392,12 @@ def published_citation_coverage(directory,*,out,coverage=None):
     return _published_scope_coverage(directory,out,coverage,citations=True)
 
 
-def _published_scope_coverage(directory,out,coverage,*,citations):
+def published_finite_coverage(directory,*,out,coverage=None):
+    """Account for the finite increment against the preceding reference census."""
+    return _published_scope_coverage(directory,out,coverage,citations=False,finite=True)
+
+
+def _published_scope_coverage(directory,out,coverage,*,citations,finite=False):
     from collections import Counter,defaultdict
     from pathlib import Path
     from . import uscode_uslm as u, uscode_definitions as d
@@ -3384,14 +3405,18 @@ def _published_scope_coverage(directory,out,coverage,*,citations):
     from .uscode_uslm import require, file_sha
 
     root,out = Path(directory).absolute(),Path(out).absolute()
-    prior_pin = _PASSAGE_PRIOR if citations else _NEGATIVE_PRIOR
-    selection = hub._CITATION_CHECKPOINT if citations else hub._NEGATIVE_CHECKPOINT
-    files = hub._CITATION_FILES if citations else hub._NEGATIVE_FILES
-    cycle = "cycle_without_relation" if citations else "cycle_without_force"
-    prior = root/("evidence/coverage/v6" if citations else "evidence/coverage/v5") if coverage is None else Path(coverage).absolute()
+    prior_pin = _scope_prior(citations=citations,finite=finite)
+    archive = _site_archive(finite) if citations or finite else None
+    selection = archive.checkpoint if archive else hub._NEGATIVE_CHECKPOINT
+    files = archive.files if archive else hub._NEGATIVE_FILES
+    cycle = "cycle_without_relation" if archive else "cycle_without_force"
+    prior = root/(archive.coverage if archive else "evidence/coverage/v5") if coverage is None else Path(coverage).absolute()
     require(all(v.resolve()==v for v in (root,prior,out)) and not out.exists() and
             prior not in out.parents and root not in out.parents,"fresh external coverage output required")
-    targets,survey = _public_scope_targets(root,prior,citations=True) if citations else _negative_public_targets(root,prior)
+    if archive:
+        targets,survey = _public_scope_targets(root,prior,citations=citations,finite=finite)
+    else:
+        targets,survey = _negative_public_targets(root,prior)
     report = d._pinned_json(prior/"summary.json",prior_pin)
     titles = defaultdict(Counter)
     source = prior/"remaining.tsv"
@@ -3415,9 +3440,9 @@ def _published_scope_coverage(directory,out,coverage,*,citations):
                     (kind,int(flags),pin,history),"scope occurrence changed")
             checks = obs["checks"]
             counts.update(("added",obs["origin"],"group:"+obs["group"]))
-            alternatives = loc["views"] if citations else len(obs["alternatives"])
+            alternatives = loc["views"] if archive else len(obs["alternatives"])
             counts["alternatives"] += alternatives
-            if citations:
+            if archive:
                 counts["sites"] += loc["links"]
             counts.update({key:int(v) for key,v in checks.items()})
             new.write(d._tsv(key,origin,history,obs["group"],obs["origin"],
@@ -3435,7 +3460,8 @@ def _published_scope_coverage(directory,out,coverage,*,citations):
     require(set(titles)==set(report["titles"]) and total["parts"]==report["counts"]["parts"] and
             total["added"]==survey["hypothesis"]==total["prediction"]+total["rule"] and
             total["remaining"]==survey["open"]+survey["other"]+survey["excluded"],"changed coverage count")
-    result = dict(schema="legal-uslm-reference-coverage/v1" if citations else "legal-uslm-negative-coverage/v1",books_sha256=u._PUBLIC_BOOKS_SHA256,
+    family = "finite" if finite else ("reference" if citations else "negative")
+    result = dict(schema=f"legal-uslm-{family}-coverage/v1",books_sha256=u._PUBLIC_BOOKS_SHA256,
                   prior_sha256=prior_pin,proof_index_sha256=files["proofs/files.json"],
                   checkpoint_sha256=selection,titles=dict(titles),counts=dict(total),
                   survey={k:v for k,v in survey.items() if not k.startswith("split:")},
@@ -3728,7 +3754,7 @@ def _passage_constructor(route, term, templates):
         else:
             text = {"collection": rt.collection_prose, "tree": rt.tree_prose,
                     "effect": rt.effect_prose, "negative": rt.chain_prose,
-                    "citation": rt.citation_prose}[profile](term)
+                    "citation": rt.citation_prose, "finite": rt.finite_prose}[profile](term)
     marker = "\ndef candidate := "
     before, sep, rest = lean.partition(marker)
     require(sep and rest.startswith(term+"\n"), "ambiguous candidate declaration")
@@ -3738,12 +3764,14 @@ def _passage_constructor(route, term, templates):
     return text, sha(lean.encode())
 
 
-def _citation_passage(site, joined, term, location, templates):
+def _citation_passage(site, joined, term, location, templates, *, finite=False):
     """Check the actual declaration and expose all four reconstruction outcomes."""
     from . import uscode_roundtrip as rt
     from .uscode_uslm import require, sha, wire
 
-    text, standalone = _passage_constructor("citation", term, templates)
+    profile = "finite" if finite else "citation"
+    inspect = rt.inspect_finite_prediction if finite else rt.inspect_citation_prediction
+    text, standalone = _passage_constructor(profile, term, templates)
     declared = joined["declaration"]
     checks = joined["checks"]
     key = site["id"]
@@ -3756,12 +3784,12 @@ def _citation_passage(site, joined, term, location, templates):
             and text == site["text"] and site["stop"] == site["offset"]+len(text)
             and sha(text.encode()) == site["text_sha256"] == declared["source_sha256"] == joined["text_sha256"]
             and sha(term.encode()) == declared["term_sha256"] == joined["term_sha256"]
-            and rt.inspect_citation_prediction(text, term)["supported"]
+            and inspect(text, term)["supported"]
             and not joined["binding_resolved"] and not joined["meaning_selected"]
             and checks["both"] == (checks["forward"] and checks["reverse"])
             and checks["cycle_without_relation"] == (checks["through_lean"] and not checks["forward"]),
             "changed citation passage")
-    return dict(id=key, route="citation", profile="citation", origin=origin, split=joined["split"],
+    return dict(id=key, route=profile, profile=profile, origin=origin, split=joined["split"],
                 reverse_exact=checks["reverse"], text=text, lean=term, text_sha256=site["text_sha256"],
                 term_sha256=joined["term_sha256"], standalone_sha256=standalone,
                 path=location["path"], line=location["line"], module_sha256=location["source_sha256"],
@@ -3773,11 +3801,20 @@ def _citation_passage(site, joined, term, location, templates):
                 readback_sha256=declared["readback_sha256"])
 
 
+def export_finite_passages(directory, *, out):
+    """Index only new v9 finite-verb passages and retain the model versus rule distinction."""
+    return _export_site_passages(directory,out,finite=True)
+
+
 def export_citation_passages(directory, *, out):
-    """Export the reference-only increment, retaining the column contract of read_passage.
+    return _export_site_passages(directory,out,finite=False)
+
+
+def _export_site_passages(directory,out,*,finite):
+    """Export the site increment, retaining the column contract of read_passage.
 
     Consume the published native reader bytes, the emitted Lean source and the open
-    parts of v6. Do not manufacture a declaration for the other open coordinates.
+    parts of the preceding release. Do not manufacture a declaration for the other open coordinates.
     No training, model, original task runtime or prover execution is required.
     """
     from collections import Counter, defaultdict
@@ -3790,18 +3827,19 @@ def export_citation_passages(directory, *, out):
     root, out = Path(directory).absolute(), Path(out).absolute()
     require(root.resolve() == root and out.resolve() == out and not out.exists()
             and root not in out.parents, "fresh external passage output required")
-    bundle = root/hub._CITATION_BASE
+    archive = _site_archive(finite)
+    bundle = root/archive.base
     folder = bundle/"proofs"
-    before = root/"evidence/coverage/v6"
-    previous = d._pinned_json(before/"summary.json", _PASSAGE_PRIOR)
-    refs = hub._citation_manifest(root, "proofs/files.json")
-    report = hub._citation_manifest(root, "proofs/receipt.json")
-    lookup = hub._citation_manifest(root, "proofs/lookup.json")
-    graph = hub._citation_manifest(root, "graph/receipt.json")
-    require(refs["prior_sha256"] == _PASSAGE_PRIOR and refs["receipt_sha256"] == lookup["receipt_sha256"] ==
-            hub._CITATION_FILES["proofs/receipt.json"] and report["passed"] and not report["meaning_selected"]
-            and refs["checkpoint_sha256"] == lookup["checkpoint_sha256"] == hub._CITATION_CHECKPOINT
-            and graph["inputs"]["coverage"] == _PASSAGE_PRIOR and not graph["meaning_selected"],
+    before = root/archive.coverage
+    previous = d._pinned_json(before/"summary.json", archive.prior)
+    refs = archive.manifest(root, "proofs/files.json")
+    report = archive.manifest(root, "proofs/receipt.json")
+    lookup = archive.manifest(root, "proofs/lookup.json")
+    graph = archive.manifest(root, "graph/receipt.json")
+    require(refs["prior_sha256"] == archive.prior and refs["receipt_sha256"] == lookup["receipt_sha256"] ==
+            archive.files["proofs/receipt.json"] and report["passed"] and not report["meaning_selected"]
+            and refs["checkpoint_sha256"] == lookup["checkpoint_sha256"] == archive.checkpoint
+            and graph["inputs"]["coverage"] == archive.prior and not graph["meaning_selected"],
             "changed reference release")
     def read(key, pin=None):
         item = refs["files"][key]
@@ -3830,9 +3868,9 @@ def export_citation_passages(directory, *, out):
     templates, rows = {}, defaultdict(list)
     entries = iter(map(json.loads, read("index.jsonl", report["index_sha256"]).splitlines()))
     count = 0
-    for expected, stamp in zip(hub._CITATION_MODULES, report["results"], strict=True):
+    for expected, stamp in zip(archive.modules, report["results"], strict=True):
         require(stamp["module"] == expected, "different reference module order")
-        if expected in hub._CITATION_MODULES[:2]:
+        if expected in archive.modules[:2]:
             continue
         path = "lean/"+expected+".lean"
         lines = read(path, stamp["source_sha256"]).decode().split("\n")
@@ -3853,10 +3891,10 @@ def export_citation_passages(directory, *, out):
             prior, kind, flags, pin, history = gaps.pop(key)
             require((kind, int(flags), pin, history) == (site["kind"], site["flags"], site["text_sha256"],
                     site["history_sha256"]), "changed prior passage")
-            term = rt._emitted_term("citation", lines[loc["line"]-1])
-            pointer = dict(path=hub._CITATION_BASE+"proofs/"+path, line=loc["line"],
-                           checkpoint_sha256=hub._CITATION_CHECKPOINT, source_sha256=stamp["source_sha256"])
-            row = _citation_passage(site, item, term, pointer, templates)
+            term = rt._emitted_term(archive.profile, lines[loc["line"]-1])
+            pointer = dict(path=archive.base+"proofs/"+path, line=loc["line"],
+                           checkpoint_sha256=archive.checkpoint, source_sha256=stamp["source_sha256"])
+            row = _citation_passage(site, item, term, pointer, templates, finite=finite)
             rows[site["member"]].append((row, site["stop"], kind, flags, prior))
             count += 1
     require(next(entries, None) is None and not sites and not relations and count == len(lookup["entries"])
@@ -3882,13 +3920,13 @@ def export_citation_passages(directory, *, out):
             and totals["alternatives"] == report["counts"]["alternatives"]
             and all(totals["origin:"+v] == report["counts"][v] for v in ("prediction","rule")),
             "incomplete reference export")
-    result = dict(schema="legal-uslm-passage-index/v1", release="119-102", subset="citation",
+    result = dict(schema="legal-uslm-passage-index/v1", release="119-102", subset=archive.profile,
                   counts=dict(totals), books=books, templates=templates,
-                  checkpoints={"citation":hub._CITATION_CHECKPOINT},
+                  checkpoints={archive.profile:archive.checkpoint},
                   flags=json.loads(hub._group_bytes(root/"corpus/books.json",u._PUBLIC_BOOKS_SHA256))["flags"],
-                  prior_index_sha256=hub._PASSAGE_INDEX, prior_coverage_sha256=_PASSAGE_PRIOR,
-                  graph_sha256=hub._CITATION_FILES["graph/receipt.json"],
-                  proof_sha256=hub._CITATION_FILES["proofs/receipt.json"],
+                  prior_index_sha256=archive.index, prior_coverage_sha256=archive.prior,
+                  graph_sha256=archive.files["graph/receipt.json"],
+                  proof_sha256=archive.files["proofs/receipt.json"],
                   books_sha256=u._PUBLIC_BOOKS_SHA256, edition_admitted=False, legal_meaning_verified=False,
                   training_allowed=False, independent_review_required=False, model_invoked=False, lean_executed=False)
     u._snapshot_write(out/"manifest.json", wire(result))

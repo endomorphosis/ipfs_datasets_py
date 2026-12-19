@@ -547,9 +547,19 @@ _FINITE_ARMS = ("w8","w16","w32","w64","first","remaining","balancedFirst","bala
 
 
 
+_FINITE_DOWNLOAD = "paired-uslm-download/v9"
+_FINITE_COMBINED_RUNTIME = "unified/v5/runtime/"
+_FINITE_MODULES = ("USCodeFinite","USCodeFiniteCases",*("USCodeFinite%04d"%i for i in range(101,222)))
+_FINITE_PROJECT = {
+    "lakefile.toml": "3414d9d497d5873a9d142d354c6fc4482f05a994cd2a93be9ab14f450980436e",
+    "USCodeFiniteScopes.lean": "e38252886743c8d7b7a1d3947642b00f5753b67d05cccdb49ff107ff652a4556",
+}
 _FINITE_SELECTED = "12dde19fda5d58ed21aa7d9be479484f6a1242f0dc616c44f38dd4fc74cc8d99"
 _FINITE_UPDATES = ("matched","checked","half")
 _FINITE_FILES = {
+    "proofs/files.json": "dbbf4b88edf3ec02204be315ae6ff1a54fca9682068f14952f1325b6b272b22d",
+    "proofs/lookup.json": "1f32c77bbad50978b96fc0835bbce02ced03002352e5432cc1b9dcb98a772671",
+    "proofs/receipt.json": "de681ebec65e53a8fd63dbef2e29eab32e1ccf904e79a03d3630930f2340c7d3",
     "checkpoints/feedback.json": "5b183a876be206a8d084e3327f4714368efc9e0768dff2a48ccaab130342e6dc",
     "checkpoints/lexical/index.json": _FINITE_INDEX,
     "pairs/index.json": _FINITE_PAIRS,
@@ -635,7 +645,7 @@ def _verify_finite_files(root,plan,training):
     for name,row in table["checkpoints"].items():
         path = _FINITE_LEXICAL+name+".json"
         _require(path==row["path"] and (not training and name!="balancedRemaining"
-                 or plan[path]["sha256"]==row["sha256"]), "different finite weights")
+                 or plan.get(path,{}).get("sha256")==row["sha256"]), "different finite weights")
     if training:
         base = _FINITE_BASE+"pairs/"
         pairs = json.loads(_group_bytes(root/base/"index.json",_FINITE_PAIRS))
@@ -644,7 +654,7 @@ def _verify_finite_files(root,plan,training):
                  "different TRAIN cohort")
         for label,entry in pairs["files"].items():
             key = base+label+".jsonl"
-            _require(all(entry[k]==plan[key][k] for k in ("sha256","bytes")),"different TRAIN split")
+            _require(all(entry[k]==plan.get(key,{}).get(k) for k in ("sha256","bytes")),"different TRAIN split")
 
 
 _CITATION_BASE = "references/v1/"
@@ -670,25 +680,89 @@ def _citation_manifest(root,name):
 
 
 def _citation_location(root,identifier):
+    return _site_location(root,identifier,finite=False)
+
+
+def _finite_location(root,identifier):
+    return _site_location(root,identifier,finite=True)
+
+
+def _site_location(root,identifier,*,finite):
     _effect_address(identifier)
-    table = _citation_manifest(root,"proofs/lookup.json")
-    proof = _citation_manifest(root,"proofs/receipt.json")
-    _require(table["schema"]=="uslm-reference-lookup/v1" and table["checkpoint_sha256"]==_CITATION_CHECKPOINT
-             and table["receipt_sha256"]==_CITATION_FILES["proofs/receipt.json"]
-             and identifier in table["entries"] and len(table["entries"])==proof["counts"]["checked"]==9000
+    if finite:
+        base,manifest,files = _FINITE_BASE,_finite_manifest,_FINITE_FILES
+        profile,schema,count = "finite","uslm-finite-lookup/v1",13484
+        checkpoint,modules = _FINITE_SELECTED,_FINITE_MODULES
+    else:
+        base,manifest,files = _CITATION_BASE,_citation_manifest,_CITATION_FILES
+        profile,schema,count = "citation","uslm-reference-lookup/v1",9000
+        checkpoint,modules = _CITATION_CHECKPOINT,_CITATION_MODULES
+    table = manifest(root,"proofs/lookup.json")
+    proof = manifest(root,"proofs/receipt.json")
+    _require(table["schema"]==schema and table["checkpoint_sha256"]==checkpoint
+             and table["receipt_sha256"]==files["proofs/receipt.json"]
+             and identifier in table["entries"] and len(table["entries"])==proof["counts"]["checked"]==count
              and proof["passed"] is True and proof["meaning_selected"] is False,
              "unavailable reference declaration")
     module,line,term,text,origin,decision,split,reverse,sites = table["entries"][identifier]
     records = {v["module"]:v for v in proof["results"]}
-    _require(module in _CITATION_MODULES[2:] and module in records and type(line) is int and line>=1
+    _require(module in modules[2:] and module in records and type(line) is int and line>=1
              and origin in ("rule","prediction") and SHA.fullmatch(term) and SHA.fullmatch(text)
              and type(reverse) is bool and type(sites) is int and 1<=sites<=12,
              "unbound reference declaration")
-    return dict(id=identifier,profile="citation",checkpoint_sha256=_CITATION_CHECKPOINT,
+    return dict(id=identifier,profile=profile,checkpoint_sha256=checkpoint,
                 term_sha256=term,text_sha256=text,declaration_origin=origin,decision=decision,split=split,
                 recorded_reverse_exact=reverse,sites=sites,binding_resolved=False,meaning_selected=False,
-                declaration=dict(path=_CITATION_BASE+"proofs/lean/"+module+".lean",line=line,
+                declaration=dict(path=base+"proofs/lean/"+module+".lean",line=line,
                                  source_sha256=records[module]["source_sha256"]))
+
+
+
+def _finite_plan(record, *, training, full, occurrence):
+    files = record["files"]
+    required = {"checkpoints/feedback.json","checkpoints/lexical/index.json","strategies/lock.json",
+                "checkpoints/lexical/balancedRemaining.json","checkpoints/updates/matched.json"}
+    prefixes = ()
+    if occurrence is not None:
+        _effect_address(occurrence)
+        required.update(("proofs/lookup.json","proofs/receipt.json"))
+    if training:
+        required.update(("pairs/index.json","feedback/files.json","strategies/files.json"))
+        prefixes += ("checkpoints/lexical/","checkpoints/updates/","pairs/","feedback/","strategies/")
+    if full:
+        required.update(("proofs/files.json","proofs/receipt.json","proofs/lookup.json","graph/receipt.json"))
+        prefixes += ("proofs/","graph/")
+    pins = dict(_FINITE_FILES)
+    pins.update({"checkpoints/updates/matched.json":_FINITE_SELECTED,
+                 "checkpoints/lexical/balancedRemaining.json":_FINITE_CHECKPOINT})
+    _require(all(files.get(_FINITE_BASE+k,{}).get("sha256")==pins[k] for k in required),
+             "missing or changed finite release file")
+    wanted = {_FINITE_BASE+k for k in required}
+    wanted.update(k for k in files if k.startswith(tuple(_FINITE_BASE+i for i in prefixes)))
+    if full:
+        wanted.update("evidence/coverage/v7/"+k for k in ("summary.json","remaining.tsv"))
+    return wanted
+
+
+def _verify_finite_locked(root,plan,training):
+    book = _finite_selection(root)
+    _verify_finite_files(root,plan,training)
+    for name,row in book["checkpoints"].items():
+        _require(not training and name!="matched" or plan.get(row["path"],{}).get("sha256")==row["sha256"],
+                 "missing or wrong finite update")
+    for folder in ("proofs/","feedback/","strategies/"):
+        key = folder+"files.json"
+        if _FINITE_BASE+key in plan:
+            _verify_extra_files(_finite_manifest(root,key),_FINITE_BASE+folder,plan,manifest="files.json")
+    if _FINITE_BASE+"graph/receipt.json" in plan:
+        graph = _finite_manifest(root,"graph/receipt.json")
+        _require(graph["inputs"]["cohort"]==book["cohort"] and graph["counts"]["sites"]==13484 and
+                 graph["counts"]["predicate_sites"]==24387 and not graph["meaning_selected"],"wrong finite graph")
+        for key,pin in (("rows.jsonl",graph["rows_sha256"]),("occurrences.flr",graph["inputs"]["frames_sha256"]),
+                        ("profiles.json",graph["profiles_sha256"])):
+            _require(plan.get(_FINITE_BASE+"graph/"+key,{}).get("sha256")==pin,"missing finite graph file")
+        _require(plan.get("evidence/coverage/v7/summary.json",{}).get("sha256")==graph["inputs"]["coverage"],
+                 "wrong coverage predecessor")
 
 
 def _citation_plan(record, *, training, full, occurrence):
@@ -756,23 +830,45 @@ def _citation_project_units(root):
         yield name,root/_CITATION_BASE/"proofs",table["files"]
 
 
+
+def _finite_project_units(root):
+    table = _finite_manifest(root,"proofs/files.json")
+    _require(table["receipt_sha256"]==_FINITE_FILES["proofs/receipt.json"]
+             and table["checkpoint_sha256"]==_FINITE_SELECTED and not table["meaning_selected"],
+             "different finite corpus")
+    for name in _FINITE_MODULES:
+        yield name,root/_FINITE_BASE/"proofs",table["files"]
+
+
+def _finite_audit(root,out):
+    digest = _site_readbacks(_finite_project_units(root),out,"USCodeFinite","USCodeFiniteCases",
+                             "finite.tsv",13484,182)
+    return dict(finite_checked=13484,finite_cases=182,finite_sha256=digest)
+
+
 def _citation_audit(root,out):
+    digest = _site_readbacks(_citation_project_units(root),out,"USCodeReferences","USCodeReferenceCases",
+                             "references.tsv",9000,8)
+    return dict(references_checked=9000,reference_cases=8,references_sha256=digest)
+
+
+def _site_readbacks(units,out,library,control,target,count,cases):
     rows = []
-    for name,base,index in _citation_project_units(root):
-        if name=="USCodeReferences":
+    for name,base,index in units:
+        if name==library:
             continue
         key = "observed/"+name+".tsv"
         data = _group_bytes(base/key,index[key]["sha256"])
         _require(data.endswith(b"\n"),"incomplete reference table")
-        if name=="USCodeReferenceCases":
-            _require(data==_group_bytes(out/(name+".tsv")) and len(data.splitlines())==8,
+        if name==control:
+            _require(data==_group_bytes(out/(name+".tsv")) and len(data.splitlines())==cases,
                      "different reference valuation")
         else:
             rows.append(data)
     table = b"".join(rows)
-    _require(table==_group_bytes(out/"references.tsv") and len(table.splitlines())==9000,
+    _require(table==_group_bytes(out/target) and len(table.splitlines())==count,
              "changed reference readback")
-    return dict(references_checked=9000,reference_cases=8,references_sha256=hashlib.sha256(table).hexdigest())
+    return hashlib.sha256(table).hexdigest()
 
 
 _NEGATIVE_DOWNLOAD = "paired-uslm-download/v7"
@@ -940,7 +1036,7 @@ def _group_pin(profile):
 
 
 def _group_profiles(schema):
-    if schema in (_UNIFIED_DOWNLOAD, _BRANCH_DOWNLOAD, _NEGATIVE_DOWNLOAD, _CITATION_DOWNLOAD):
+    if schema in (_UNIFIED_DOWNLOAD, _BRANCH_DOWNLOAD, _NEGATIVE_DOWNLOAD, _CITATION_DOWNLOAD, _FINITE_DOWNLOAD):
         return (*_GROUPED_INDEX, "reading", "recovery")
     if schema == "paired-uslm-download/v4":
         return (*_GROUPED_INDEX, "reading")
@@ -1054,6 +1150,8 @@ def _group_bytes(path, digest=None):
 
 def _project_layout(root):
     directory = root/"lean/grouped"
+    if (directory/"v9/lakefile.toml").is_file():
+        return directory/"v9", _FINITE_PROJECT, _group_profiles(_FINITE_DOWNLOAD)
     if (directory/"v8/lakefile.toml").is_file():
         return directory/"v8", _CITATION_PROJECT, _group_profiles(_CITATION_DOWNLOAD)
     if (directory/"v7/lakefile.toml").is_file():
@@ -1076,19 +1174,25 @@ def _project_files(root):
     wanted = {key:(library/key, pin) for key,pin in original.items() if key != "lakefile.toml"}
     folder, project, profiles = _project_layout(root)
     wanted.update({key:(folder/key, pin) for key,pin in project.items()})
-    if project is _CITATION_PROJECT:
+    if project is _FINITE_PROJECT:
+        key = "USCodeReferenceScopes.lean"
+        wanted[key] = (directory/"v8"/key,_CITATION_PROJECT[key])
+        more = _scope_project_files(_finite_project_units(root))
+        _require(not wanted.keys() & more.keys(), "shadowed finite module")
+        wanted.update(more)
+    if project is _CITATION_PROJECT or project is _FINITE_PROJECT:
         key = "USCodeNegativeSubjects.lean"
         wanted[key] = (directory/"v7"/key,_NEGATIVE_PROJECT[key])
         more = _scope_project_files(_citation_project_units(root))
         _require(not wanted.keys() & more.keys(), "shadowed reference module")
         wanted.update(more)
-    if project is _NEGATIVE_PROJECT or project is _CITATION_PROJECT:
+    if project is _NEGATIVE_PROJECT or project is _CITATION_PROJECT or project is _FINITE_PROJECT:
         for key in ("USCodeBranched.lean","ReadBranches.lean"):
             wanted[key] = (directory/"v6"/key,_BRANCH_PROJECT[key])
         more = _negative_project_files(root)
         _require(not wanted.keys() & more.keys(), "shadowed negative module")
         wanted.update(more)
-    if project is _BRANCH_PROJECT or project is _NEGATIVE_PROJECT or project is _CITATION_PROJECT:
+    if project is _BRANCH_PROJECT or project is _NEGATIVE_PROJECT or project is _CITATION_PROJECT or project is _FINITE_PROJECT:
         for key in ("USCodeUSLM.lean","ReadEffects.lean"):
             wanted[key] = (directory/"v5"/key,_UNIFIED_PROJECT[key])
         more = _additional_sources(root,branches=True)
@@ -1233,11 +1337,13 @@ def _group_expected(root):
     if "recovery" in profiles:
         extra_roots = [(_EFFECT_PROOFS,_effect_catalog(root))]
         full = _project_layout(root)[1]
-        if full is _CITATION_PROJECT:
+        if full is _FINITE_PROJECT:
+            _scope_project_reports(_finite_project_units(root),expected)
+        if full is _CITATION_PROJECT or full is _FINITE_PROJECT:
             _scope_project_reports(_citation_project_units(root),expected)
-        if full is _NEGATIVE_PROJECT or full is _CITATION_PROJECT:
+        if full is _NEGATIVE_PROJECT or full is _CITATION_PROJECT or full is _FINITE_PROJECT:
             _negative_project_reports(root,expected)
-        if full is _BRANCH_PROJECT or full is _NEGATIVE_PROJECT or full is _CITATION_PROJECT:
+        if full is _BRANCH_PROJECT or full is _NEGATIVE_PROJECT or full is _CITATION_PROJECT or full is _FINITE_PROJECT:
             extra_roots.append((_BRANCH_ROOT,_branch_catalog(root)))
     else:
         extra_roots = []
@@ -1323,8 +1429,8 @@ def _verify_effect_files(root,plan):
     _verify_extra_files(_effect_catalog(root), _EFFECT_PROOFS, plan)
 
 
-def _verify_extra_files(index, base, plan):
-    _require(set(index["files"])|{"index.json"}=={k[len(base):] for k in plan if k.startswith(base)}
+def _verify_extra_files(index, base, plan, *, manifest="index.json"):
+    _require(set(index["files"])|{manifest}=={k[len(base):] for k in plan if k.startswith(base)}
              and all(plan[base+name]["sha256"]==v["sha256"]
                      and plan[base+name]["bytes"]==v["bytes"] for name,v in index["files"].items()),
              "incomplete proof cache")
@@ -1340,6 +1446,8 @@ def audit_group_project(directory, project):
     reports = _group_reports(_group_bytes(out/"build.log"), expected)
     words = _group_bytes(out/"grouped-words.tsv")
     extra = _effect_audit(root,out,wanted) if "USCodeUSLM.lean" in sources else {}
+    if "USCodeFiniteScopes.lean" in sources:
+        extra.update(_finite_audit(root,out))
     if "USCodeReferenceScopes.lean" in sources:
         extra.update(_citation_audit(root,out))
     if "USCodeNegativeSubjects.lean" in sources:
@@ -1371,15 +1479,19 @@ def _paired_group_files(record, profile, *, grouped, saved_group, book):
         extras = [("evidence/lake/", _GROUP_AUDIT)]
         if "recovery" in available:
             project = _UNIFIED_PROJECT
-            if record["schema"] in (_BRANCH_DOWNLOAD,_NEGATIVE_DOWNLOAD,_CITATION_DOWNLOAD):
+            if record["schema"] in (_BRANCH_DOWNLOAD,_NEGATIVE_DOWNLOAD,_CITATION_DOWNLOAD,_FINITE_DOWNLOAD):
                 project = {k:v for k,v in project.items() if k!="lakefile.toml"}
                 branched = _BRANCH_PROJECT
-                if record["schema"] in (_NEGATIVE_DOWNLOAD,_CITATION_DOWNLOAD):
+                if record["schema"] in (_NEGATIVE_DOWNLOAD,_CITATION_DOWNLOAD,_FINITE_DOWNLOAD):
                     branched = {k:v for k,v in branched.items() if k!="lakefile.toml"}
                     negative = _NEGATIVE_PROJECT
-                    if record["schema"]==_CITATION_DOWNLOAD:
+                    if record["schema"] in (_CITATION_DOWNLOAD,_FINITE_DOWNLOAD):
                         negative = {k:v for k,v in negative.items() if k!="lakefile.toml"}
-                        extras.append(("lean/grouped/v8/",_CITATION_PROJECT))
+                        references = _CITATION_PROJECT
+                        if record["schema"]==_FINITE_DOWNLOAD:
+                            references = {k:v for k,v in references.items() if k!="lakefile.toml"}
+                            extras.append(("lean/grouped/v9/",_FINITE_PROJECT))
+                        extras.append(("lean/grouped/v8/",references))
                     extras.append(("lean/grouped/v7/",negative))
                 extras.append(("lean/grouped/v6/", branched))
                 names.update(k for k in record["files"] if k.startswith(_BRANCH_ROOT))
@@ -1459,7 +1571,7 @@ def _verify_group_bundle(root, profile, plan, checkpoint):
 def _paired_inventory(path, sha256, profile, *, training, library, declarations=False,
                       grouped=False, saved_group=None, book=None, saved_reading=None, saved_effect=None, proofs=False,
                       saved_branch=None, branches=False, saved_negative=None, negatives=False,
-                      saved_citation=None, citations=False):
+                      saved_citation=None, citations=False, saved_finite=None, finite=False):
     _require(type(sha256) is str and SHA.fullmatch(sha256), "expected a pinned download list")
     path = Path(path).absolute()
     _require(path.resolve() == path and path.stat().st_size <= 2 << 20, "invalid download list")
@@ -1467,9 +1579,10 @@ def _paired_inventory(path, sha256, profile, *, training, library, declarations=
     _require(type(record) is dict and set(record) == {"schema", "release", "files", "revisions", "models"}
              and record["schema"] in ("paired-uslm-download/v1", "paired-uslm-download/v2",
                                       "paired-uslm-download/v3", "paired-uslm-download/v4", _UNIFIED_DOWNLOAD, _BRANCH_DOWNLOAD,
-                                      _NEGATIVE_DOWNLOAD, _CITATION_DOWNLOAD,"paired-uslm-finite-development/v1")
+                                      _NEGATIVE_DOWNLOAD, _CITATION_DOWNLOAD,_FINITE_DOWNLOAD,"paired-uslm-finite-development/v1")
              and record["release"] == _PAIRED_RELEASE
-             and type(record["files"]) is dict and 1 <= len(record["files"]) <= (2816 if record["schema"]==_CITATION_DOWNLOAD else
+             and type(record["files"]) is dict and 1 <= len(record["files"]) <= (3584 if record["schema"]==_FINITE_DOWNLOAD else
+                 2816 if record["schema"]==_CITATION_DOWNLOAD else
                  2304 if record["schema"]==_NEGATIVE_DOWNLOAD else
                  2048 if record["schema"] in (_UNIFIED_DOWNLOAD,_BRANCH_DOWNLOAD) else
                  1024 if record["schema"] == "paired-uslm-download/v1" else 1536)
@@ -1477,9 +1590,9 @@ def _paired_inventory(path, sha256, profile, *, training, library, declarations=
              and all(type(v) is str and COMMIT.fullmatch(v) for v in record["revisions"].values()),
              "expected an immutable pair of Hub revisions")
     if record["schema"]=="paired-uslm-finite-development/v1":
-        _require(not any((library,grouped,proofs,declarations,branches,negatives,citations)) and
+        _require(not any((library,grouped,proofs,declarations,branches,negatives,citations,finite)) and
                  book is saved_group is saved_reading is saved_effect is saved_branch is
-                 saved_negative is saved_citation is None,"finite development files only")
+                 saved_negative is saved_citation is saved_finite is None,"finite development files only")
         return _finite_inventory(record,profile,training=training)
     choices = record["models"]
     _require(type(choices) is dict and 0 < len(choices) <= 64
@@ -1488,7 +1601,17 @@ def _paired_inventory(path, sha256, profile, *, training, library, declarations=
                      for k, v in choices.items()), "invalid checkpoint lineage")
     _require(profile == "all" or profile in choices, "unknown profile, choose from " + ", ".join(choices))
     selected = sorted(choices) if profile == "all" else [profile]
-    references = record["schema"]==_CITATION_DOWNLOAD
+    predicates = record["schema"]==_FINITE_DOWNLOAD
+    _require(predicates==("finite" in choices) and (not predicates or
+             choices["finite"]==[_FINITE_SELECTED,_FINITE_CHECKPOINT]),"wrong finite model")
+    _require(not (finite or saved_finite is not None) or
+             (predicates and saved_effect is saved_group is saved_reading is saved_branch is
+              saved_negative is saved_citation is book is None and
+              not any((grouped,branches,negatives,proofs,declarations,citations)) and
+              ((finite and saved_finite is None and profile in ("finite","all")) or
+               (not finite and saved_finite is not None and profile=="finite"))),
+             "select one v9 finite request")
+    references = predicates or record["schema"]==_CITATION_DOWNLOAD
     _require(references==("citation" in choices) and (not references or
              choices["citation"]==[_CITATION_CHECKPOINT,_CITATION_PARENT]),"wrong reference model")
     _require(not (citations or saved_citation is not None) or
@@ -1529,7 +1652,7 @@ def _paired_inventory(path, sha256, profile, *, training, library, declarations=
     _require(extended or not (grouped or saved_group is not None or book is not None), "grouped files need v2 or later")
     _require(saved_reading is None or (readings and profile == "collection" and saved_group is None and not grouped),
              "a saved reading requires v4 and only the collection model")
-    runtime = (_CITATION_RUNTIME if references else _NEGATIVE_RUNTIME if extended_negative else _BRANCH_RUNTIME if mixed else _UNIFIED_RUNTIME if unified else _READING_RUNTIME if readings else _COLLECTION_RUNTIME if current else
+    runtime = (_FINITE_COMBINED_RUNTIME if predicates else _CITATION_RUNTIME if references else _NEGATIVE_RUNTIME if extended_negative else _BRANCH_RUNTIME if mixed else _UNIFIED_RUNTIME if unified else _READING_RUNTIME if readings else _COLLECTION_RUNTIME if current else
                _GROUPED_RUNTIME if extended else "runtime/")
     wanted = {runtime+"LICENSE", runtime+"requirements.txt",
               runtime+"ipfs_datasets_py/logic/autoformal/uscode_roundtrip.py"}
@@ -1542,7 +1665,7 @@ def _paired_inventory(path, sha256, profile, *, training, library, declarations=
         for name,pin in (("lookup.json",_BRANCH_LOOKUP),("index.json",_BRANCH_INDEX)):
             if _BRANCH_ROOT+name in wanted:
                 _require(record["files"].get(_BRANCH_ROOT+name,{}).get("sha256")==pin,"wrong branch pin")
-    if profile not in ("collection","effect","negative","citation"):
+    if profile not in ("collection","effect","negative","citation","finite"):
         wanted.update(("checkpoints/selection.json", "checkpoints/index.jsonl"))
     if extended:
         wanted.update((runtime + "ORIGIN.json",
@@ -1551,6 +1674,9 @@ def _paired_inventory(path, sha256, profile, *, training, library, declarations=
         wanted.update(_paired_group_files(record, target, grouped=grouped, book=book,
                                           saved_group=saved_reading if target == "reading" else saved_group))
     for p in selected:
+        if p=="finite":
+            wanted.update(_finite_plan(record,training=training,full=finite or grouped,occurrence=saved_finite))
+            continue
         if p=="citation":
             wanted.update(_citation_plan(record,training=training,full=citations or grouped,
                                          occurrence=saved_citation))
@@ -1595,6 +1721,8 @@ def _paired_inventory(path, sha256, profile, *, training, library, declarations=
                  and type(pin["sha256"]) is str and SHA.fullmatch(pin["sha256"]), "bad download pin")
         if name in wanted or name.startswith(runtime) or library and name.startswith("lean/library/"):
             model = name.startswith((runtime, "checkpoints/")) or (
+                    predicates and name.startswith(_FINITE_BASE+"checkpoints/")
+                    ) or (
                     references and name.startswith(_CITATION_BASE+"checkpoints/")
                     ) or (
                     extended_negative and name.startswith(_NEGATIVE_BASE+"checkpoints/")
@@ -1609,7 +1737,7 @@ def _paired_inventory(path, sha256, profile, *, training, library, declarations=
             plan[name] = dict(pin, kind=kind, revision=record["revisions"][kind])
     # v5 includes the full bidirectional training set, formal source and readback tables.
     # v6 adds the normalized outline records, committed predictions and alternative checks.
-    limit = (1792<<20) if references else (1536<<20) if mixed else (1152<<20) if unified else (1<<30)
+    limit = (2304<<20) if predicates else (1792<<20) if references else (1536<<20) if mixed else (1152<<20) if unified else (1<<30)
     _require(sum(p["bytes"] for p in plan.values()) <= limit, "oversized paired release")
     return plan
 
@@ -1618,7 +1746,7 @@ def fetch_paired_files(manifest, *, sha256, profile, out, training=False, librar
                        declarations=False, grouped=False, saved_group=None, book=None, verify_only=False, download=None,
                        saved_reading=None, saved_effect=None, proofs=False,
                        saved_branch=None, branches=False, saved_negative=None, negatives=False,
-                       saved_citation=None, citations=False):
+                       saved_citation=None, citations=False, saved_finite=None, finite=False):
     """Fetch one or all CPU profiles from public immutable revisions, or verify offline.
 
     Supply the download-list hash from a trusted release. Use a separate,
@@ -1628,13 +1756,14 @@ def fetch_paired_files(manifest, *, sha256, profile, out, training=False, librar
     import os
     import tempfile
 
-    _require(all(type(v) is bool for v in (training, library, declarations, grouped, verify_only, proofs, branches, negatives, citations)),
+    _require(all(type(v) is bool for v in (training, library, declarations, grouped, verify_only, proofs, branches, negatives, citations, finite)),
              "invalid download flags")
     plan = _paired_inventory(manifest, sha256, profile, training=training, library=library,
                              declarations=declarations, grouped=grouped, saved_group=saved_group, book=book,
                              saved_reading=saved_reading,saved_effect=saved_effect,proofs=proofs,
                              saved_branch=saved_branch,branches=branches,saved_negative=saved_negative,negatives=negatives,
-                             saved_citation=saved_citation,citations=citations)
+                             saved_citation=saved_citation,citations=citations,
+                             saved_finite=saved_finite,finite=finite)
     root = Path(out).absolute()
     _require(root.resolve() == root and (not root.exists() or root.is_dir()), "canonical output required")
     if not verify_only:
@@ -1687,13 +1816,17 @@ def fetch_paired_files(manifest, *, sha256, profile, out, training=False, librar
             pin = record["files"].get(name)
             _require(pin and pin["sha256"] == declaration["source_sha256"]
                      and sum(v["bytes"] for v in plan.values()) + pin["bytes"] <=
-                         ((1792<<20) if record["schema"]==_CITATION_DOWNLOAD else
+                         ((2304<<20) if record["schema"]==_FINITE_DOWNLOAD else
+                         (1792<<20) if record["schema"]==_CITATION_DOWNLOAD else
                           (1536<<20) if record["schema"]==_NEGATIVE_DOWNLOAD else
                           (1152<<20) if record["schema"] in (_UNIFIED_DOWNLOAD,_BRANCH_DOWNLOAD) else (1<<30)),
                      "missing or changed grouped declaration")
             plan[name] = dict(pin, kind="dataset", revision=record["revisions"]["dataset"])
             fetch(name, plan[name])
-    if _FINITE_LEXICAL+"index.json" in plan:
+    if _FINITE_BASE+"checkpoints/feedback.json" in plan:
+        _verify_finite_locked(root,plan,training)
+        details["finite_proofs"] = _FINITE_BASE+"proofs/files.json" in plan
+    elif _FINITE_LEXICAL+"index.json" in plan:
         _verify_finite_files(root,plan,training)
         details["development_only"] = True
     if _CITATION_BASE+"checkpoints/feedback.json" in plan:
@@ -1702,8 +1835,9 @@ def fetch_paired_files(manifest, *, sha256, profile, out, training=False, librar
     if _NEGATIVE_BASE+"checkpoints/index.json" in plan:
         _verify_negative_files(root,plan)
         details["negative_proofs"] = _NEGATIVE_PROOFS+"files.json" in plan
-    if any(v is not None for v in (saved_effect,saved_branch,saved_negative,saved_citation)):
-        group = (_citation_location(root,saved_citation) if saved_citation is not None else
+    if any(v is not None for v in (saved_effect,saved_branch,saved_negative,saved_citation,saved_finite)):
+        group = (_finite_location(root,saved_finite) if saved_finite is not None else
+                 _citation_location(root,saved_citation) if saved_citation is not None else
                  _negative_location(root,saved_negative) if saved_negative is not None else
                  _effect_location(root,saved_effect) if saved_branch is None else _branch_location(root,saved_branch))
         if saved_branch is not None:
@@ -1714,12 +1848,13 @@ def fetch_paired_files(manifest, *, sha256, profile, out, training=False, librar
         pin = record["files"].get(name)
         _require(pin and pin["sha256"]==declaration["source_sha256"] and
                  sum(v["bytes"] for v in plan.values())+pin["bytes"]<=(
-                     (1792<<20) if record["schema"]==_CITATION_DOWNLOAD else
+                     (2304<<20) if record["schema"]==_FINITE_DOWNLOAD else
+                         (1792<<20) if record["schema"]==_CITATION_DOWNLOAD else
                      (1536<<20) if record["schema"]==_NEGATIVE_DOWNLOAD else 1<<30),
                  "missing or changed requested declaration")
         plan[name] = dict(pin,kind="dataset",revision=record["revisions"]["dataset"])
         fetch(name,plan[name])
-        details["saved_citation" if saved_citation is not None else "saved_negative" if saved_negative is not None else
+        details["saved_finite" if saved_finite is not None else "saved_citation" if saved_citation is not None else "saved_negative" if saved_negative is not None else
                 "saved_effect" if saved_branch is None else "saved_branch"] = group
     if _BRANCH_ROOT+"index.json" in plan:
         _verify_extra_files(_branch_catalog(root), _BRANCH_ROOT, plan)
@@ -1746,12 +1881,13 @@ def fetch_paired_files(manifest, *, sha256, profile, out, training=False, librar
 # release pin, not a file-supplied digest, commits to the templates and tables.
 _PASSAGE_INDEX = "a2402327959bb14789b4924da2d28cf3075d75bcdeda1bb98b4fe9996d3a2582"
 _REFERENCE_INDEX = "ebbaa109327d2fe25a2cbe129040457e77f3f4bf697f5db717233dd4893ac29e"
+_FINITE_PASSAGES = "d076216af5e70b57b40831b336f2b2d1084ec67e4c1b0d7b11e176eeb8d74f8a"
 _PASSAGE_FIELDS = ("id", "stop", "kind", "flags", "text_sha256", "prior", "groups",
                    "contexts", "records", "status")
 
 
 def read_passage(directory, identifier, *, record=None):
-    """Find a normalized occurrence in the base index or its reference increment.
+    """Find a normalized occurrence in the base index or a pinned increment.
 
     No network, Lean, training or model call. Extract only an explicitly
     selected one-based JSONL line, even when the occurrence has one match.
@@ -1762,12 +1898,16 @@ def read_passage(directory, identifier, *, record=None):
     base = Path(directory).absolute()
     raw = _group_bytes(base/"manifest.json")
     pin = hashlib.sha256(raw).hexdigest()
-    _require(pin in (_PASSAGE_INDEX, _REFERENCE_INDEX), "passage manifest SHA256 mismatch")
+    _require(pin in (_PASSAGE_INDEX, _REFERENCE_INDEX, _FINITE_PASSAGES), "passage manifest SHA256 mismatch")
     index = json.loads(raw)
-    citation = pin == _REFERENCE_INDEX
-    _require((citation and index.get("subset") == "citation" and index["prior_index_sha256"] == _PASSAGE_INDEX
-              and index["checkpoints"] == {"citation":_CITATION_CHECKPOINT})
-             or (not citation and "subset" not in index), "different passage index")
+    subset = {_REFERENCE_INDEX:("citation",_PASSAGE_INDEX,_CITATION_CHECKPOINT),
+              _FINITE_PASSAGES:("finite",_REFERENCE_INDEX,_FINITE_SELECTED)}.get(pin)
+    if subset is None:
+        _require("subset" not in index, "different passage index")
+    else:
+        route_name, prior, checkpoint = subset
+        _require(index.get("subset") == route_name and index["prior_index_sha256"] == prior
+                 and index["checkpoints"] == {route_name:checkpoint}, "different passage index")
     _require(index["schema"] == "legal-uslm-passage-index/v1" and index["release"] == "119-102"
              and member in index["books"], "unknown passage book")
     pins = index["books"][member]
@@ -1775,7 +1915,7 @@ def read_passage(directory, identifier, *, record=None):
     _require(parts.readline() == ("\t".join(_PASSAGE_FIELDS)+"\n").encode(), "changed passage columns")
     prefix = identifier.encode()+b"\t"
     hits = [v for v in parts if v.startswith(prefix)]
-    _require(len(hits) == 1, "outside the reference increment" if citation else
+    _require(len(hits) == 1, "outside the "+("reference" if route_name=="citation" else route_name)+" increment" if subset else
              "no unique nonblank body part at this address")
     source = dict(zip(_PASSAGE_FIELDS, hits[0].decode().removesuffix("\n").split("\t"), strict=True))
     numbers = [int(n) for n in source.pop("records").split(",") if n]
@@ -1803,14 +1943,14 @@ def read_passage(directory, identifier, *, record=None):
                  and hashlib.sha256(term.encode()).hexdigest() == entry["term_sha256"]
                  and hashlib.sha256(text.encode()).hexdigest() == entry["text_sha256"],
                  "different passage or decoder")
-        if citation:
-            _require(route == "citation" and len(numbers) == 1 and not entry["binding_resolved"]
+        if subset:
+            _require(route == route_name and len(numbers) == 1 and not entry["binding_resolved"]
                      and not entry["meaning_selected"] and not entry["training_allowed"]
                      and entry["origin"] == ("prediction" if entry["forward_exact"] else "rule")
                      and entry["cycle_without_relation"] == (entry["through_lean"] and not entry["forward_exact"])
                      and source["stop"] == int(identifier.rsplit(":", 1)[-1])+len(text),
-                     "changed citation result")
-        if route in ("effect", "negative", "citation"):
+                     "changed "+route_name+" result")
+        if route in ("effect", "negative", "citation", "finite"):
             _require(entry["id"] == identifier, "different single-part address")
             piece = text
         else:
@@ -1870,6 +2010,8 @@ def _paired_download_cli():
     p.add_argument("--library", action="store_true", help="also fetch source files for the full Lean build")
     p.add_argument("--declarations", action="store_true", help="include indexed proof inputs for decoding")
     g = p.add_mutually_exclusive_group()
+    g.add_argument("--saved-finite",help="fetch one finite predicate packet by member:block:start")
+    g.add_argument("--finite",action="store_true",help="include finite proof shards, graph and evaluations")
     g.add_argument("--saved-citation",help="fetch one citation by member:block:start")
     g.add_argument("--citations",action="store_true",help="include reference proof shards, graph and evaluations")
     g.add_argument("--saved-negative",help="fetch one negative subject by member:block:start")

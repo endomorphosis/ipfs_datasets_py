@@ -78,37 +78,40 @@ def _passage_sample(tmp_path, monkeypatch):
     return root, key, row
 
 
-def test_reference_increment_reader_keeps_cue_failure_even_when_prose_recovers(tmp_path,monkeypatch):
+@pytest.mark.parametrize("route",["citation","finite"])
+def test_increment_reader_keeps_relation_failure_even_when_prose_recovers(tmp_path,monkeypatch,route):
     from ipfs_datasets_py.logic.autoformal import corpus_index as ci, uscode_roundtrip as rt, uscode_uslm as u
     root, key, row = _passage_sample(tmp_path,monkeypatch)
     manifest = root/"manifest.json"
     base = json.loads(manifest.read_bytes())
-    text = "Except as provided in this section, notice is required."
-    term = rt.citation_rule(text)
+    finite = route=="finite"
+    text = "There may not be a hearing." if finite else "Except as provided in this section, notice is required."
+    term = rt.finite_rule(text) if finite else rt.citation_rule(text)
+    chosen = hub._FINITE_SELECTED if finite else hub._CITATION_CHECKPOINT
     templates = {}
-    _, single = ci._passage_constructor("citation",term,templates)
-    row.update(route="citation", profile="citation", text=text, lean=term, text_sha256=u.sha(text.encode()),
-               term_sha256=u.sha(term.encode()), standalone_sha256=single, checkpoint_sha256=hub._CITATION_CHECKPOINT,
+    _, single = ci._passage_constructor(route,term,templates)
+    row.update(route=route, profile=route, text=text, lean=term, text_sha256=u.sha(text.encode()),
+               term_sha256=u.sha(term.encode()), standalone_sha256=single, checkpoint_sha256=chosen,
                binding_resolved=False, origin="rule", forward_exact=False, through_lean=True, cycle_without_relation=True)
     records, parts = root/"terms/usc01.xml.jsonl", root/"parts/usc01.xml.tsv"
     records.write_bytes(u.wire(row))
     parts.write_bytes(("\t".join(hub._PASSAGE_FIELDS)+"\n").encode()+
                       f"{key}\t{len(text)}\ts\t3\t{row['text_sha256']}\toutside\t\t\t1\tavailable\n".encode())
-    base.update(subset="citation",templates=templates, prior_index_sha256=hub._PASSAGE_INDEX,
-                checkpoints={"citation":hub._CITATION_CHECKPOINT})
+    base.update(subset=route,templates=templates, prior_index_sha256=hub._REFERENCE_INDEX if finite else hub._PASSAGE_INDEX,
+                checkpoints={route:chosen})
     def bind():
         base["books"]["usc01.xml"].update(parts_sha256=u.file_sha(parts),terms_sha256=u.file_sha(records))
         manifest.write_bytes(u.wire(base))
-        monkeypatch.setattr(hub, "_REFERENCE_INDEX", u.file_sha(manifest))
+        monkeypatch.setattr(hub, "_FINITE_PASSAGES" if finite else "_REFERENCE_INDEX", u.file_sha(manifest))
     bind()
     result = hub.read_passage(root,key,record=1)
     assert result["choices"][0]["cycle_without_relation"] and result["choices"][0]["origin"]=="rule"
-    assert rt.read_paired_term("citation",result["selected"]["document"])==term
+    assert rt.read_paired_term(route,result["selected"]["document"])==term
     with pytest.raises(ValueError,match="outside"):
         hub.read_passage(root,"usc01.xml:8:0")
     records.write_bytes(u.wire(dict(row,origin="prediction")))
     bind()
-    with pytest.raises(ValueError,match="citation result"):
+    with pytest.raises(ValueError,match=route+" result"):
         hub.read_passage(root,key)
 
 
@@ -505,6 +508,72 @@ def test_reading_uses_shared_collection_weights_without_changing_old_manifests(t
         plan()
 
 
+def test_finite_locked_downloads_bind_parents_without_fetching_labels_by_default(tmp_path):
+    data,_ = _paired_inventory(tmp_path)
+    data["schema"] = hub._FINITE_DOWNLOAD
+    data["models"] = dict(effect=[hub._EFFECT_CHECKPOINT,hub._EFFECT_PARENT],
+                          collection=[hub._BRANCH_CHECKPOINT],negative=[hub._NEGATIVE_CHECKPOINT],
+                          finite=[hub._FINITE_SELECTED,hub._FINITE_CHECKPOINT],
+                          citation=[hub._CITATION_CHECKPOINT,hub._CITATION_PARENT])
+    files = data["files"] = {}
+    dummy = dict(sha256="a"*64,bytes=1)
+    b = hub._FINITE_BASE
+    for k in ("LICENSE","requirements.txt","ORIGIN.json","ipfs_datasets_py/logic/autoformal/uscode_roundtrip.py",
+              "ipfs_datasets_py/logic/formalization/autoencoder/checkpoint_hub.py"):
+        files[hub._FINITE_COMBINED_RUNTIME+k] = dummy
+    for k,pin in hub._FINITE_FILES.items():
+        files[b+k] = dict(dummy,sha256=pin)
+    for arm,pin in zip(("updates/matched","lexical/balancedRemaining"),data["models"]["finite"]):
+        files[b+"checkpoints/"+arm+".json"] = dict(dummy,sha256=pin)
+    for k in ("checkpoints/lexical/w8.json","pairs/train.jsonl","pairs/development.jsonl",
+              "proofs/sources/holdout.jsonl","graph/rows.jsonl","feedback/controls.json"):
+        files[b+k] = dummy
+    for name in ("summary.json","remaining.tsv"):
+        files["evidence/coverage/v7/"+name] = dummy
+    manifest = tmp_path/"downloads.json"
+    def plan(training=False,**options):
+        raw = hub._raw(data)
+        manifest.write_bytes(raw)
+        return hub._paired_inventory(manifest,hashlib.sha256(raw).hexdigest(),"finite",
+                                     training=training,library=False,**options)
+    normal = plan()
+    assert normal[b+"checkpoints/updates/matched.json"]["kind"]=="model"
+    assert normal[b+"strategies/lock.json"]["kind"]=="dataset"
+    assert not any(k.startswith(tuple(b+p+"/" for p in ("pairs","proofs","graph","feedback"))) for k in normal)
+    lead = "usc01.xml:46:0"
+    assert set(plan(saved_finite=lead))-set(normal)=={b+"proofs/lookup.json",b+"proofs/receipt.json"}
+    train = plan(training=True)
+    assert train[b+"checkpoints/lexical/w8.json"]["kind"]=="model"
+    assert train[b+"pairs/train.jsonl"]["kind"]=="dataset"
+    assert not any(k.startswith((b+"proofs/",b+"graph/")) for k in train)
+    full = plan(finite=True)
+    assert b+"proofs/sources/holdout.jsonl" in full and b+"graph/rows.jsonl" in full
+    for opts in (dict(saved_finite=lead,finite=True),dict(saved_finite=lead,negatives=True),
+                 dict(saved_finite="usc01.xml:0:0"),dict(saved_finite="../usc01.xml:1:0"),
+                 dict(saved_finite=lead,saved_negative=lead)):
+        with pytest.raises(ValueError):
+            plan(**opts)
+    files[b+"proofs/receipt.json"] = dummy
+    with pytest.raises(ValueError):
+        plan(saved_finite=lead)
+    files[b+"checkpoints/lexical/balancedRemaining.json"] = dummy
+    with pytest.raises(ValueError):
+        plan()
+
+
+def test_cache_inventory_requires_the_exact_leaf_set():
+    base = "finite/v1/proofs/"
+    pin = dict(bytes=5,sha256="f"*64)
+    index = {"files":{"lean/saved.lean":pin}}
+    plan = {base+"files.json":pin,base+"lean/saved.lean":pin}
+    hub._verify_extra_files(index,base,plan,manifest="files.json")
+    for key in plan:
+        with pytest.raises(ValueError):
+            hub._verify_extra_files(index,base,{k:v for k,v in plan.items() if k!=key},manifest="files.json")
+    with pytest.raises(ValueError):
+        hub._verify_extra_files(index,base,{**plan,base+"index.json":pin},manifest="files.json")
+
+
 def test_reference_downloads_bind_parents_without_fetching_labels_by_default(tmp_path):
     data,_ = _paired_inventory(tmp_path)
     data["schema"] = hub._CITATION_DOWNLOAD
@@ -557,39 +626,46 @@ def test_reference_downloads_bind_parents_without_fetching_labels_by_default(tmp
         plan()
 
 
-def test_saved_citation_binds_actual_line_and_keeps_role_failures(tmp_path,monkeypatch):
+@pytest.mark.parametrize("finite",[False,True])
+def test_saved_citation_binds_actual_line_and_keeps_role_failures(tmp_path,monkeypatch,finite):
     from ipfs_datasets_py.logic.autoformal import uscode_roundtrip as rt
-    text = "Except as provided in this section, notice is required."
-    term = rt.citation_rule(text)
+    text = "There may not be a hearing." if finite else "Except as provided in this section, notice is required."
+    term = (rt.finite_rule if finite else rt.citation_rule)(text)
+    read = rt.read_published_finite if finite else rt.read_published_citation
+    count = 13484 if finite else 9000
+    base = hub._FINITE_BASE if finite else hub._CITATION_BASE
+    files = hub._FINITE_FILES if finite else hub._CITATION_FILES
     raw = ("namespace Example\ndef emitted : Packet := "+term+"\nend Example\n").encode()
-    name,key = "USCodeReferences0101","usc01.xml:46:0"
-    path = tmp_path/hub._CITATION_BASE/"proofs/lean"/(name+".lean")
+    name,key = ("USCodeFinite0101" if finite else "USCodeReferences0101"),"usc01.xml:46:0"
+    path = tmp_path/base/"proofs/lean"/(name+".lean")
     path.parent.mkdir(parents=True)
     path.write_bytes(raw)
-    meta = dict(counts={"checked":9000},passed=True,meaning_selected=False,
+    meta = dict(counts={"checked":count},passed=True,meaning_selected=False,
                 results=[dict(module=name,source_sha256=rt.sha(raw))])
-    units = dict.fromkeys(range(8999))
+    units = dict.fromkeys(range(count-1))
     units[key] = [name,2,rt.sha(term.encode()),rt.sha(text.encode()),"rule","selected","train",True,1]
-    guide = dict(schema="uslm-reference-lookup/v1",checkpoint_sha256=hub._CITATION_CHECKPOINT,
-                 receipt_sha256=hub._CITATION_FILES["proofs/receipt.json"],entries=units)
-    monkeypatch.setattr(hub,"_citation_manifest",lambda root,k:guide if k.endswith("lookup.json") else meta)
-    record=rt.read_published_citation(tmp_path,key)
+    guide = dict(schema="uslm-finite-lookup/v1" if finite else "uslm-reference-lookup/v1",
+                 checkpoint_sha256=hub._FINITE_SELECTED if finite else hub._CITATION_CHECKPOINT,
+                 receipt_sha256=files["proofs/receipt.json"],entries=units)
+    monkeypatch.setattr(hub,"_finite_manifest" if finite else "_citation_manifest",lambda root,k:guide if k.endswith("lookup.json") else meta)
+    record=read(tmp_path,key)
     assert record["term"]==term and record["declaration_origin"]=="rule" and record["recorded_reverse_exact"]
     assert not record["binding_resolved"] and not record["meaning_selected"]
     units[key][3]="b"*64
     with pytest.raises(ValueError):
-        rt.read_published_citation(tmp_path,key)
+        read(tmp_path,key)
     units[key][3]=rt.sha(text.encode())
     path.write_bytes(raw+b"-- changed")
     with pytest.raises(ValueError):
-        rt.read_published_citation(tmp_path,key)
-    wrong = term.replace(".exception",".condition")
+        read(tmp_path,key)
+    wrong = term.replace(".leaveExistenceNegative",".leave") if finite else term.replace(".exception",".condition")
+    assert wrong!=term
     raw = raw.replace(term.encode(),wrong.encode())
     path.write_bytes(raw)
     meta["results"][0]["source_sha256"]=rt.sha(raw)
     units[key][2]=rt.sha(wrong.encode())
     with pytest.raises(ValueError):
-        rt.read_published_citation(tmp_path,key)
+        read(tmp_path,key)
 
 
 def test_negative_public_requests_bind_checkpoint_and_separate_training(tmp_path):

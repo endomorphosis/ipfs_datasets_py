@@ -39,13 +39,15 @@ def test_finite_scope_frames_preserve_distinct_verbs_utf8_and_overlapping_candid
             ci._finite_scope_links(wrong,ctx,edges,Counter())
 
 
-def test_reference_index_requires_matching_source_and_actual_origin():
+@pytest.mark.parametrize("finite",[False,True])
+def test_reference_index_requires_matching_source_and_actual_origin(finite):
     from ipfs_datasets_py.logic.autoformal import uscode_roundtrip as rt
-    x = "Except as provided in this section, notice is required."
-    key, term = "usc01.xml:46:3",rt.citation_rule(x)
+    x = "Notice is required." if finite else "Except as provided in this section, notice is required."
+    module = "USCodeFinite0101" if finite else "USCodeReferences0101"
+    key, term = "usc01.xml:46:3",(rt.finite_rule if finite else rt.citation_rule)(x)
     site = dict(id=key, text=x, text_sha256=u.sha(x.encode()), offset=3, stop=len(x)+3,
                 status="hypothesis",member="usc01.xml", block=46, history_sha256="c"*64)
-    d = dict(id=key, module="USCodeReferences0101", line=7, links=1, views=2,
+    d = dict(id=key, module=module, line=7, links=1, views=2,
              term_sha256=u.sha(term.encode()), source_sha256=site["text_sha256"],readback_sha256="d"*64)
     scores = dict(forward=False, reverse=True, both=False, through_lean=True, through_prose=True,
                   cycle_without_relation=True)
@@ -53,18 +55,22 @@ def test_reference_index_requires_matching_source_and_actual_origin():
                   status="different_relation_or_locator",checks=scores, graph_sha256="e"*64,
                   meaning_selected=False,binding_resolved=False,site_sha256=u.sha(u.wire(site)),
                   text_sha256=d["source_sha256"], term_sha256=d["term_sha256"],history_sha256=site["history_sha256"])
-    loc = dict(path="proofs/lean/USCodeReferences0101.lean",line=7,source_sha256="1"*64,checkpoint_sha256="2"*64)
-    record = ci._citation_passage(site,joined,term,loc,{})
+    loc = dict(path="proofs/lean/"+module+".lean",line=7,source_sha256="1"*64,checkpoint_sha256="2"*64)
+    record = ci._citation_passage(site,joined,term,loc,{},finite=finite)
+    assert record["route"]==record["profile"]==("finite" if finite else "citation")
     assert record["reverse_exact"] and record["origin"]=="rule" and record["cycle_without_relation"]
     for bad in (dict(joined,origin="prediction"),dict(joined,binding_resolved=True),
                 dict(joined,checks=dict(scores,cycle_without_relation=False)),dict(joined,id="usc02.xml:46:3")):
         with pytest.raises(ValueError):
-            ci._citation_passage(site,bad,term,loc,{})
+            ci._citation_passage(site,bad,term,loc,{},finite=finite)
     with pytest.raises(ValueError):
-        ci._citation_passage(site,joined,term,dict(loc,line=8),{})
+        ci._citation_passage(site,joined,term,dict(loc,line=8),{},finite=finite)
 
 
-def test_reference_coverage_consumes_only_open_coordinates(tmp_path,monkeypatch):
+@pytest.mark.parametrize("finite",[False,True])
+def test_reference_coverage_consumes_only_open_coordinates(tmp_path,monkeypatch,finite):
+    run = ci.published_finite_coverage if finite else ci.published_citation_coverage
+    want = finite
     from ipfs_datasets_py.logic.autoformal import uscode_definitions as defs
     prior=tmp_path/"before"
     prior.mkdir()
@@ -78,17 +84,17 @@ def test_reference_coverage_consumes_only_open_coordinates(tmp_path,monkeypatch)
             dict(origin="rule",group="gap",checks=dict(forward=False,reverse=True,through_lean=True,
                                                        through_prose=False,cycle_without_relation=True)),
             dict(links=1,views=2,term_sha256="term",module="USCodeReferences0101",line=4))
-    def targets(root,previous,*,citations):
-        assert citations and previous==prior
+    def targets(root,previous,*,citations,finite):
+        assert (citations,finite)==(not want,want) and previous==prior
         return {a:target},dict(open=1,other=0,excluded=0,hypothesis=1)
     monkeypatch.setattr(ci,"_public_scope_targets",targets)
-    info=ci.published_citation_coverage(tmp_path/"library",out=tmp_path/"result",coverage=prior)
+    info=run(tmp_path/"library",out=tmp_path/"result",coverage=prior)
     counts=info["counts"]
     assert counts["union_with_rules"]==3 and counts["remaining"]==1 and counts["cycle_without_relation"]==1
     assert counts["rule"]==1 and not counts["forward"] and not info["formalized"]
     target[0]["text_sha256"]="other"
     with pytest.raises(ValueError,match="scope occurrence"):
-        ci.published_citation_coverage(tmp_path/"library",out=tmp_path/"changed",coverage=prior)
+        run(tmp_path/"library",out=tmp_path/"changed",coverage=prior)
 
 
 @pytest.mark.parametrize("target",["/us/usc/t18/s209/a","/us/usc/t18/s209","/us/usc/t17/s209/a"])
