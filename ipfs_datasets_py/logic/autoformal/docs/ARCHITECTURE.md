@@ -466,6 +466,21 @@ This is a consistency check on saved local decisions. To establish the
 provenance of a new proof, retain the original request and checker
 evidence together with the result.
 
+## Decide whether a span still needs repair
+
+Use [compilation_gap_reason](../span_agreement.py) when a repair makes
+fresh compiler output. A rendering counts as complete only if the compiler
+reports success, the text is present and all supplied coverage checks pass.
+An explicit loss or incomplete component keeps the span open even when
+the compiler gives no field name. Older callbacks that return only status
+and rendered text remain supported.
+
+The [cache](../span_cache.py) and [ingest worker](../../../../scripts/ops/legal_ir/ingest_ipfs_uscode_corpus.py)
+retain incomplete output as a gap. [Replay](../gap_compile_replay.py)
+charges a miss, and the supervisor issues no completion receipt. Inspect
+the saved compiler status and reason together. A completed rendering
+still needs independent checks for source fidelity and proof validity.
+
 ## Check for a parked goal before resuming a repair
 
 [The supervisor](../supervisor_loop.py) reads task and goal states together.

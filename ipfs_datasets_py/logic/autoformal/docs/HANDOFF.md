@@ -1,5 +1,20 @@
 # Current handoff
 
+## Keep incomplete compilations open during repair
+
+The [supervisor](../supervisor_loop.py), [span evidence](../span_evidence.py),
+cache, ingest worker and replay now check [the same coverage evidence](ARCHITECTURE.md#decide-whether-a-span-still-needs-repair).
+A second obligation can disappear from an otherwise readable rendering.
+Even if the compiler reports success, an incomplete result stays in the
+repair queue and earns no compile reward.
+
+On ten fictional inputs in two compiler modes, 14 of 20 calls produced
+partial renderings that previously closed the task. Two were complete
+and four abstained. The [regression cases](../../../../tests/unit/logic/test_span_cache.py)
+include reopening the cache and checking both outcomes. These checks
+cover newly processed spans. Check the producer identity before reusing
+older seals. No saved corpus, training weights or approvals changed.
+
 ## Keep a parked repair out of launch preflight
 
 A named task in progress could reach a dependency probe after its goal
@@ -33,9 +48,8 @@ under this check. No legal approval follows from either count.
 
 The wider comparison retained 57 failing cases, including the parked
 task count in the supervisor. The refreshed local selection passed 329
-checks including the quoted-title cases. Check the remaining paths that
-can reuse a partial compilation when processing open tasks and cached
-spans.
+checks including the quoted-title cases. The subsequent repair checks
+above cover partial results from fresh compiler calls.
 
 ## Recheck a clause after its source changes
 

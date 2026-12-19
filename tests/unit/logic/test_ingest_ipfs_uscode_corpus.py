@@ -957,3 +957,18 @@ def test_actual_durable_outbox_replays_on_restart_with_no_compile_work(
         assert pending_exchange_manifests(destination) == []
     finally:
         cache.close()
+
+
+@pytest.mark.parametrize("decoded", [True, False])
+def test_ingest_worker_keeps_partial_rendering_as_a_gap(monkeypatch, decoded):
+    module = _ingest_module()
+    reports = importlib.import_module("ipfs_datasets_py.logic.autoformal.repair_report")
+    text = "The agency shall file notice; and the clerk shall send record to the mayor."
+    monkeypatch.setattr(reports, "codec_capture", lambda *a, **k: {"decoded_text": text if decoded else ""})
+    row = module._compile_claimed({"source_span_id": "notify", "text": text})
+    assert row["compiler_status"] == "compiled" and row["decompiled"]
+    assert row["compiler_result"]["compilation_complete"] is False
+    assert row["compiler_input_mode"] == ("decoded" if decoded else "source_fallback")
+    assert row["agrees"] is False
+    assert row["reason"] == row["repair"]["diagnostic"] == "incomplete_compilation"
+    assert "recipient" in row["repair"]["compiler"]["fields"]

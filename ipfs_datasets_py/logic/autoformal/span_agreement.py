@@ -24,6 +24,33 @@ MIN_LEARNING_RATE = 0.05
 MAX_LEARNING_RATE = 0.35
 
 
+def compilation_gap_reason(result: Mapping[str, Any]) -> str:
+    """An empty reason means the compiler reported a complete rendering.
+
+    A compiled status can describe just one clause. Legacy callbacks sometimes
+    return only a status and text. Respect every supplied coverage observation,
+    including the per-clause flags when there is no named loss.
+    """
+    status = result.get("compiler_status") or result.get("status")
+    if status not in ("compiled", "roundtrip_ok"):
+        return str(result.get("reason") or "compiler_abstain")
+    text = result.get("decompiled")
+    if not isinstance(text, str) or not text.strip():
+        return "incomplete_compilation"
+    if result.get("compilation_complete", True) is not True:
+        return "incomplete_compilation"
+    if result.get("fields") or result.get("unsupported_fields"):
+        return "incomplete_compilation"
+    if "components" in result:
+        parts = result["components"]
+        if not isinstance(parts, (list, tuple)) or not parts:
+            return "incomplete_compilation"
+        if any(not isinstance(part, Mapping) or part.get("compilation_complete") is not True
+               for part in parts):
+            return "incomplete_compilation"
+    return ""
+
+
 def threshold_at_round(round_index: int) -> dict[str, float]:
     """Tighten the holdout gate as training proceeds. Round 0 is the loose gate."""
 
