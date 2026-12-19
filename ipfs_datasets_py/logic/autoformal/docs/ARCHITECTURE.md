@@ -420,6 +420,13 @@ the current profile and source selections, even after that read. An
 explicit `reload()` still imports the disk selection. Use a separate
 cache instance if you need to compare that selection with the live one.
 
+A restore can also replace the index as a write completes. After a
+`put` or export to the active index, the cache compares the opened
+file with the bytes it wrote, in chunks of at most 64 KiB. It remembers
+the generation only if the contents match and the file stayed stable.
+A mismatch requires a verified reload before the next live lookup by
+source or profile, or before writing a new selection.
+
 A writer can save a proof payload and stop before updating the index.
 A lookup by exact content ID can still return the proof. That lookup
 leaves the payload out of exported inventories until a verified index

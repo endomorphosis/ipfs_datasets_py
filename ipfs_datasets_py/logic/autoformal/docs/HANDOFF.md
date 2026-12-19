@@ -4177,6 +4177,19 @@ One unprofiled case-41 comparison passed on `b118426f` and `5ad97bc0`. Test-loop
 
 ## Reconcile durable proof-cache selectors on reload
 
+Under DQK-067 a restore immediately after index replacement could leave
+a writer using its previous selection. In the original 18 cases, eight
+lookups returned a proof for a pending selection and four later writes
+overwrote the restored selection. Comparing the committed index bytes
+before remembering the file generation fixed all 12 failures. The checks
+cover replacement and a rewrite preserving inode, length and mtime.
+
+All 18 passed within 1,813 local software checks. The original fixture is
+an exact prefix and its loader digest was updated. Eight separate checks
+on indexes exceeding 128 KiB covered matching bytes, a late change, short
+reads and a read error after the first chunk. These used scripted proof
+receipts. Nine installed Lean cases and one managed SQL case were excluded.
+
 A separate DQK-067 fix keeps payloads from interrupted writes out of
 compatibility exports. Reading such a payload by content ID used to
 add it to the exported inventory after promotion or export-only cutover.

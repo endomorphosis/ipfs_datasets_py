@@ -181,7 +181,8 @@ def _json_ready(value: Any) -> Any:
 
 def _atomic_write_json(
     path: Path, payload: Mapping[str, Any], *, before_replace: Callable[[], None] | None = None,
-) -> None:
+) -> bytes:
+    """Return the exact serialized bytes submitted to the atomic replacement."""
     path.parent.mkdir(parents=True, exist_ok=True)
     encoded = _canonical_bytes(payload)
     fd, tmp_name = tempfile.mkstemp(
@@ -197,6 +198,7 @@ def _atomic_write_json(
         if before_replace is not None:
             before_replace()
         os.replace(tmp_name, path)
+        return encoded
     except Exception:
         try:
             os.unlink(tmp_name)
@@ -1242,6 +1244,35 @@ class LegalProofCache:
             return None
         return _file_generation(info)
 
+    def _published_index_stamp(self, expected: bytes | None) -> tuple[int, ...] | None:
+        """Cache a generation only if it still identifies the selectors we wrote."""
+        path = self._index_path()
+        if path is None:
+            return None
+        stamp = self._current_disk_index_stamp()
+        if stamp is None or expected is None:
+            return None
+        # An independent restore can replace or rewrite the file before the
+        # first stat. Never attach its generation to our in-memory selectors.
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+        descriptor = os.open(path, flags | getattr(os, "O_BINARY", 0))
+        try:
+            info = os.fstat(descriptor)
+            if not stat.S_ISREG(info.st_mode) or _file_generation(info) != stamp:
+                return None
+            if info.st_size != len(expected):
+                return None
+            # Avoid a second full allocation for a large proof inventory.
+            remaining = memoryview(expected)
+            while remaining:
+                chunk = os.read(descriptor, min(len(remaining), 65536))
+                if not chunk or chunk != remaining[:len(chunk)]:
+                    return None
+                remaining = remaining[len(chunk):]
+            return stamp if _file_generation(os.fstat(descriptor)) == stamp else None
+        finally:
+            os.close(descriptor)
+
     def _legacy_index_policy(self) -> tuple[Any, bool]:
         """Distinguish an absent repository from an unavailable policy."""
         try:
@@ -1386,7 +1417,7 @@ class LegalProofCache:
                     record._checked_envelope()
                     # DQK-067 leaves mutable JSON untouched after cutover.
                     if legacy_index:
-                        self._persist_index(record)
+                        written_index = self._persist_index(record)
                 except BaseException as error:
                     if prior_indexes is not None:
                         (
@@ -1405,7 +1436,7 @@ class LegalProofCache:
                     self._disk_selectors_need_reload = True
                     _sync_directory(record_path.parent.parent)
                     try:
-                        stamp = self._current_disk_index_stamp()
+                        stamp = self._published_index_stamp(written_index)
                     except OSError:
                         stamp = None
                     # The index is already committed. Keep its verified file
@@ -1788,10 +1819,10 @@ class LegalProofCache:
         # Hash and persist the same copy, including when replacing an existing CID.
         _atomic_write_json(path, record._checked_envelope())
 
-    def _persist_index(self, record: LegalProofRecord | None) -> None:
+    def _persist_index(self, record: LegalProofRecord | None) -> bytes | None:
         path = self._index_path()
         if path is None:
-            return
+            return None
 
         def require_index_write() -> None:
             repo, allowed = self._legacy_index_policy()
@@ -1807,9 +1838,9 @@ class LegalProofCache:
         require_index_write()
         payload = self._index_snapshot(pending=record)
         try:
-            _atomic_write_json(path, payload, before_replace=require_index_write)
+            return _atomic_write_json(path, payload, before_replace=require_index_write)
         except OSError:
-            _atomic_write_json(path, payload, before_replace=require_index_write)
+            return _atomic_write_json(path, payload, before_replace=require_index_write)
 
     def _index_snapshot(self, *, pending: LegalProofRecord | None = None) -> dict[str, Any]:
         cids = self._records.keys() - self._unlisted_cids
@@ -1860,8 +1891,10 @@ class LegalProofCache:
             payload = self._index_snapshot()
             payload.update(export_only=True, legacy_file_authoritative=False, owner_task_id="DQK-067")
             if writes_durable_index:
-                _atomic_write_json(target, payload)
-                self._disk_index_stamp = self._current_disk_index_stamp()
+                written_index = _atomic_write_json(target, payload)
+                self._disk_index_stamp = self._published_index_stamp(written_index)
+                if self._disk_index_stamp is None:
+                    self._disk_selectors_need_reload = True
         if not writes_durable_index:
             _atomic_write_json(target, payload)
         return {
