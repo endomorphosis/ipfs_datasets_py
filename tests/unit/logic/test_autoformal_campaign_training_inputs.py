@@ -71,11 +71,13 @@ def _reviewed_transition_fixture(tmp_path, *, count=3):
     from tests.unit.optimizers.logic_theorem_optimizer import test_legal_span_consumer_binding as fixtures
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_eval_splits as splits
     helper, admission, case, rows, options = fixtures.reviewed_public_consumer_case()
+    # Enroll unselected signed sources without reserving the IDs of future active rows.
+    frozen_rows = rows[:count] + [dict(row, id=row["id"] + ":frozen-only") for row in rows[count:]]
     rows, exposure = rows[:count], options["exposure_records"][:count]
     cfg = splits.LegalIREvalSplitConfig()
     manifest = splits.LegalIRSplitManifest(
-        examples=tuple(splits.LegalIRSplitExample.from_sample(row) for row in rows),
-        assignments={row["id"]: "train" for row in rows}, config_digest=cfg.digest).to_dict()
+        examples=tuple(splits.LegalIRSplitExample.from_sample(row) for row in frozen_rows),
+        assignments={row["id"]: "train" for row in frozen_rows}, config_digest=cfg.digest).to_dict()
     options.update(expected_rows_sha256=fixtures.digest(rows), split_manifest=manifest,
                    expected_split_manifest_sha256=fixtures.digest(manifest), exposure_records=exposure,
                    expected_exposure_sha256=fixtures.digest(exposure))
@@ -84,7 +86,7 @@ def _reviewed_transition_fixture(tmp_path, *, count=3):
         "records": [{"id": row["id"], "source_text": row["source_text"],
             "source_sha256": fixtures.source_digest(row["source_text"]),
             "split_example": next(item for item in manifest["examples"] if item["sample_id"] == row["id"]),
-            "assignment": "train"} for row in rows]}
+            "assignment": "train"} for row in frozen_rows]}
     return SimpleNamespace(helper=helper, admission=admission, case=case, rows=rows, options=options,
         config=cfg.to_dict(), history=history, fixtures=fixtures, deepcopy=deepcopy)
 
@@ -212,9 +214,15 @@ def test_reviewed_cycle_retains_adds_and_corrects_with_new_ids_and_complete_hist
         expected_history_sha256=data.fixtures.digest(options["history"]))
     reference = inputs.stage_reviewed_cycle_inputs(registry, **options)
     result = _reviewed_doc(registry, reference)
+    prior_stage = _reviewed_doc(registry, parent)
     assert _reviewed_doc(registry, result["rows_artifact"]) == rows
-    assert _reviewed_doc(registry, _reviewed_doc(registry, parent)["rows_artifact"]) == prior
-    assert len(_reviewed_doc(registry, result["history_artifact"])["records"]) == 4
+    assert _reviewed_doc(registry, prior_stage["rows_artifact"]) == prior
+    prior_records = _reviewed_doc(registry, prior_stage["history_artifact"])["records"]
+    assert [record["id"] for record in prior_records] == [
+        prior[0]["id"], prior[1]["id"], rows[2]["id"] + ":frozen-only"]
+    records = _reviewed_doc(registry, result["history_artifact"])["records"]
+    assert records[:3] == prior_records
+    assert [record["id"] for record in records[3:]] == [rows[1]["id"], rows[2]["id"]]
     assert result["transition"] == changes
     assert result["checkpoint_lineage"] == _reviewed_doc(registry, parent)["checkpoint_lineage"]
 
@@ -315,7 +323,16 @@ def _reviewed_component_successor_options(data, registry, parent, output, *, hel
             expected_admission_inputs_sha256=replay_sha, exposure_records=selected_exposure,
             expected_exposure_sha256=data.fixtures.digest(selected_exposure), operation="training",
             allow_fictional_fixture=True)
-        assert bindings[key].receipt()["status"] == "ready"
+        receipt = bindings[key].receipt()
+        if heldout_dependency and case is other_case:
+            assert receipt["status"] == "blocked"
+            assert receipt["ready_row_count"] == 0
+            assert receipt["blocked_row_count"] == len(selected)
+            assert receipt["blockers"] == [{"reason": "split_policy_disallowed", "diagnostic": {
+                "allowed_splits": ["train"], "operation": "training", "sample_id": other_rows[-1]["id"],
+                "split": "holdout", "known_example": True}}]
+        else:
+            assert receipt["status"] == "ready"
         components.append({"component_id": key, "row_ids": [row["id"] for row in selected],
             "admission_inputs_sha256": replay_sha})
         admissions[key] = replay
@@ -411,7 +428,7 @@ def test_reviewed_component_successor_refuses_linked_heldout_use_before_staging(
     options = _reviewed_component_successor_options(data, registry, parent, tmp_path / "blocked",
         heldout_dependency=True)
     registry.stage_calls = 0
-    with pytest.raises(ValueError, match="reviewed component dependency crosses a non-training frozen assignment"):
+    with pytest.raises(ValueError, match="^fresh complete current reviewed admission required$"):
         inputs.stage_reviewed_cycle_inputs(registry, **options)
     assert registry.stage_calls == 0
     assert not options["output_directory"].exists()
@@ -1438,11 +1455,23 @@ def test_reviewed_positive_history_cannot_lose_frozen_guard_protections(tmp_path
     options = _reviewed_stage_options(data, tmp_path / "never-staged")
     current, historic = _append_reviewed_historical_guard(data, options, kind)
     frozen, recomputed, lossy, clusters = _canonical_reviewed_guard_views(data, current, historic)
-    # The current public consumer remains genuinely ready, and the exact
-    # lossy old guard construction misses the independently observed violation.
+    # Current admission alone remains ready until the historical population is joined.
     assert options["successor_binding"].receipt()["status"] == "ready"
     assert splits.validate_legal_ir_eval_splits(current).passed
-    assert not frozen.passed and lossy.passed
+    assert not frozen.passed
+    if kind == "narrowed_policy":
+        # The current guard protects holdout even when a manifest omits it.
+        before, = (item for item in frozen.violations if item.kind == "content")
+        after, = (item for item in lossy.violations if item.kind == "content")
+        assert before.to_dict() == after.to_dict()
+        assert after.protected_splits == ("holdout",)
+        assert after.sample_ids_by_split == {
+            "holdout": (historic.examples[0].sample_id,),
+            "train": (current.examples[0].sample_id,),
+        }
+        assert not lossy.passed
+    else:
+        assert lossy.passed
     if kind == "frozen_group":
         assert recomputed.passed
         assert clusters[current.examples[0].sample_id] != clusters[historic.examples[0].sample_id]

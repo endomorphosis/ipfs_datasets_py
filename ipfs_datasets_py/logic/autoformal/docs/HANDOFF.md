@@ -13778,6 +13778,8 @@ V4 retained-corpus replay compares the archived formal assumptions with the inde
 
 Aligned source-to-norm preparation now verifies that a normative unit's definition context names exactly the governing definition occurrences selected by its reviewed typed uses. Three pre-change false acceptances allowed another norm, an extraneous norm beside the correct occurrence, or a whole source-version reference. Twenty-five local signed-fictional cases passed, including complete V4 graph replay, official source handling, and both signed orders of the physical crosswalk and grouped preparation fixtures. Independent Title 10 legal review remains pending.
 
+The training-cycle fixtures enroll every signed source in the frozen split while preserving fresh IDs for rows activated later. The held-out dependency fixture checks the exact split-policy refusal before staging. A narrowed manifest still protects the canonical holdout population. All three reproduced fixture failures pass in the corrected local suite.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer
