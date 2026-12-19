@@ -586,6 +586,7 @@ class ExternalBenchmarkReport:
                 "packet_results": packet_rows,
             },
             "measured_validity": _measured_validity(packet_rows, self.missing_prediction_packet_ids),
+            "generation_dispositions": _generation_dispositions(packet_rows, self.missing_prediction_packet_ids),
             "hard_guardrail": EXTERNAL_BENCHMARK_HARD_GUARDRAIL,
             "internal_canary_metrics": _json_value(self.internal_canary_metrics),
             "schema_version": self.schema_version,
@@ -1390,6 +1391,38 @@ def external_benchmark_acceptance_consistent(row: Mapping[str, Any]) -> bool:
     score, rebuilt, _ = _family_coverage(expected, predicted, ambiguity)
     return (score == 1 and families == rebuilt
             and _accepted_semantics_match(_mapping(detail.get("semantic_equivalence")), expected[0]))
+
+
+def _generation_dispositions(
+    rows: Sequence[Mapping[str, Any]], missing_predictions: frozenset[str],
+) -> dict[str, Any]:
+    """Count recorded generation outcomes over every selected packet."""
+    recognized = ("complete", "abstained", "incomplete", "unsupported", "invalid", "error")
+    unknown = "unrecognized_or_conflicting"
+    counts = dict.fromkeys((*recognized, "missing", "unreported", unknown), 0)
+    for row in rows:
+        disposition = _mapping(row.get("detail")).get("prediction_disposition")
+        if row["packet_id"] in missing_predictions:
+            counts["missing"] += 1
+        elif disposition is None:
+            counts["unreported"] += 1
+        else:
+            labels = set()
+            for field, value in _mapping(disposition).items():
+                if field == "status" and value == "decoded":
+                    value = "complete"
+                if field not in _COMPLETED_PREDICTION_DISPOSITIONS or type(value) is not str:
+                    value = unknown
+                labels.add(value)
+            resolved = next(iter(labels)) if len(labels) == 1 else unknown
+            counts[resolved if resolved in recognized else unknown] += 1
+    total = len(rows)
+    return {
+        "schema_version": "legal-ir-external-benchmark-generation-dispositions/v1",
+        "packet_count": total,
+        "counts": counts,
+        "rates": {name: round(count / total, 12) if total else None for name, count in counts.items()},
+    }
 
 
 def _measured_validity(

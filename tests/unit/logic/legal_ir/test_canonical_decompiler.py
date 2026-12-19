@@ -1776,8 +1776,10 @@ def test_decompiler_distinguishes_coordinated_subjects_from_institutional_names(
     [
         pytest.param("agency", "record_on_condition_that_a_clerk_consents", id="condition-tail"),
         pytest.param("agency", "record_in_the_event_that_a_clerk_consents", id="event-tail"),
+        pytest.param("agency", "record_so_long_as_a_clerk_consents", id="so-long-as-tail"),
         pytest.param("on_condition_that_a_clerk_consents,_agency", "record", id="condition-fronted"),
         pytest.param("in_the_event_that_a_clerk_consents,_agency", "record", id="event-fronted"),
+        pytest.param("so_long_as_a_clerk_consents,_agency", "record", id="so-long-as-fronted"),
     ],
 )
 def test_flat_decompiler_refuses_unrepresented_conditional_clause_in_opaque_atom(
@@ -1795,7 +1797,7 @@ def test_flat_decompiler_refuses_unrepresented_conditional_clause_in_opaque_atom
 
 
 @pytest.mark.parametrize("calendar_profile", [False, True], ids=("frozen", "named-calendar"))
-@pytest.mark.parametrize("head", ["on condition that", "in the event that"])
+@pytest.mark.parametrize("head", ["on condition that", "in the event that", "so long as"])
 def test_flat_decompiler_preserves_quoted_conditional_title(calendar_profile, head):
     quoted = head.replace(" ", "_")
     rule = CanonicalRule("O", "agency", "retain", f'record_titled_"{quoted}"')

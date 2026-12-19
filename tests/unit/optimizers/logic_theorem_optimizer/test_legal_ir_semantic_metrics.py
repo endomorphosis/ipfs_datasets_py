@@ -662,6 +662,50 @@ def test_retrieval_judgments_compare_shared_positions_and_separate_applicability
     assert legal["methods"]["joint"]["2"]["hit_rate"] == 0.5
 
 
+@pytest.mark.parametrize("changed_group", [False, True], ids=["exact-alias", "alias-with-different-exposure"])
+def test_retrieval_judgments_count_each_protected_sample_once(fictional_retrieval_judgments, changed_group):
+    owner, arguments, options, ledger, digest = fictional_retrieval_judgments
+    rankings, references, _ = arguments
+    duplicate_id = "q1-alias"
+    query = deepcopy(ledger["queries"][0])
+    query["id"] = duplicate_id
+    if changed_group:
+        query["query_binding"]["source_exposure_group"] = "different-fictional-exposure"
+    ledger["queries"].append(query)
+    for result in rankings.values():
+        duplicate = deepcopy(result["rows"][0])
+        duplicate.update(id=duplicate_id, **query["query_binding"])
+        result["rows"].append(duplicate)
+    references.append({**deepcopy(references[0]), "id": duplicate_id})
+    options["expected_rankings_sha256"] = ledger["input_commitments"]["rankings"] = digest(rankings)
+    options["expected_reference_rows_sha256"] = ledger["input_commitments"]["references"] = digest(references)
+
+    evaluate = owner.evaluate_complete_norm_retrieval_rankings
+    legacy = evaluate(*arguments, **options)
+    assert legacy["methods"]["raw"]["query_count"] == 3
+    assert legacy["semantic_relevance_metrics"] is legacy["legal_applicability_metrics"] is None
+    with pytest.raises(ValueError, match="unique protected split sample IDs"):
+        evaluate(*arguments, **options, judgment_ledger=ledger, expected_judgment_ledger_sha256=digest(ledger))
+
+
+def test_retrieval_judgments_keep_distinct_samples_in_one_exposure_group(fictional_retrieval_judgments):
+    owner, arguments, options, ledger, digest = fictional_retrieval_judgments
+    rankings = arguments[0]
+    first, second = (query["query_binding"] for query in ledger["queries"])
+    assert first["split_sample_id"] != second["split_sample_id"]
+    second["source_exposure_group"] = first["source_exposure_group"]
+    for result in rankings.values():
+        result["rows"][1]["source_exposure_group"] = second["source_exposure_group"]
+    options["expected_rankings_sha256"] = ledger["input_commitments"]["rankings"] = digest(rankings)
+
+    report = owner.evaluate_complete_norm_retrieval_rankings(
+        *arguments, **options, judgment_ledger=ledger, expected_judgment_ledger_sha256=digest(ledger),
+    )
+    raw = report["semantic_relevance_metrics"]["methods"]["raw"]["2"]
+    assert raw["confirmed_hit_queries"] == raw["confirmed_no_hit_queries"] == 1
+    assert raw["query_count"] == 2 and raw["hit_rate"] == 0.5
+
+
 @pytest.mark.parametrize(("damage", "message"), [
     ("ledger-only", "independent digest must be supplied together"),
     ("digest-only", "independent digest must be supplied together"),

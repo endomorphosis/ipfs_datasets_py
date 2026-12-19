@@ -107,6 +107,43 @@ def test_external_acceptance_rejects_retained_noncomplete_generation_evidence():
     assert not external_benchmark_acceptance_consistent(row)
 
 
+@pytest.mark.parametrize(("disposition", "expected"), [
+    pytest.param(None, "missing", id="missing-prediction"),
+    pytest.param({}, "unreported", id="legacy-without-disposition"),
+    pytest.param({"outcome": "complete", "status": "decoded"}, "complete", id="complete"),
+    pytest.param({"status": "abstained", "outcome": "abstained"}, "abstained", id="abstained"),
+    pytest.param({"outcome": "unsupported"}, "unsupported", id="unsupported"),
+    pytest.param({"outcome": "incomplete"}, "incomplete", id="incomplete"),
+    pytest.param({"outcome": "invalid"}, "invalid", id="invalid"),
+    pytest.param({"outcome": "error"}, "error", id="error"),
+    pytest.param({"outcome": "abstained", "status": "decoded"}, "unrecognized_or_conflicting", id="conflict"),
+    pytest.param({"outcome": True}, "unrecognized_or_conflicting", id="nontext"),
+    pytest.param({"outcome": "decoded"}, "unrecognized_or_conflicting", id="wrong-alias"),
+])
+def test_external_outcome_rates_use_every_enrolled_packet(disposition, expected):
+    selected, control = _packets()
+    predictions = [{**_prediction(control), "outcome": "complete"}]
+    if disposition is not None:
+        predictions.append({**_prediction(selected), **disposition})
+    report = evaluate_external_legal_expert_benchmark([selected, control], predictions)
+    data = report.to_dict()
+    counts = data["generation_dispositions"]["counts"]
+    assert data["generation_dispositions"]["packet_count"] == sum(counts.values()) == 2
+    assert counts[expected] == (2 if expected == "complete" else 1)
+    assert data["generation_dispositions"]["rates"][expected] == counts[expected] / 2
+    assert data["generation_dispositions"]["rates"]["abstained"] == (0.5 if expected == "abstained" else 0)
+    assert data["generation_dispositions"]["rates"]["unsupported"] == (0.5 if expected == "unsupported" else 0)
+    assert data["measured_validity"]["packet_count"] == 2
+    assert report.promotion_selection()["packet_ids"] == [selected.packet_id, control.packet_id]
+
+
+def test_external_outcome_rates_are_unavailable_for_empty_cohort():
+    report = evaluate_external_legal_expert_benchmark([], [])
+    dispositions = report.to_dict()["generation_dispositions"]
+    assert dispositions["packet_count"] == sum(dispositions["counts"].values()) == 0
+    assert all(rate is None for rate in dispositions["rates"].values())
+
+
 @pytest.mark.parametrize("alias", ["ir_families", "families", "view_families", "expected_ir_families"])
 @pytest.mark.parametrize("observation", ["equivalent", "empty", "incompatible", "unsupported"])
 def test_external_benchmark_reconciles_simultaneous_family_observations(alias, observation):

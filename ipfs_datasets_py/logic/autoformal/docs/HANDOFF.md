@@ -13216,6 +13216,12 @@ Relational contrast scoring now preserves known left-only, right-only and inacti
 
 Saved Llama source-only and reviewed TRAIN-context observations now use the existing matched-panel comparison checks under their explicit producer policy. Both splits, the independent TRAIN example commitment, the checkpoint pair and the exact reviewed queries remain bound. Sixty-two local tests passed, including Qwen, Llama cache and retention regressions and mixed-family refusal. Replay of the retained SmolLM2 observations covered three fictional queries per arm, with 134 source-only emissions and 21 rich-context emissions and no complete typed IR. The selected TRAIN population was independently reconstructed from the original pinned fixture. No new model execution, training, statutory approval or generalization measurement occurred.
 
+The canonical source guard now recognizes unquoted so long as conditions in both compiler and source-withheld renderer paths. A rule with this unrepresented condition abstains instead of losing the condition. Partial compilation retains independent rules. Ordinary if clauses and quoted source titles keep their existing treatment. The 1,150 local checks cover compiler, renderer, and semantic round-trip behavior.
+
+Reviewed retrieval judgment accounting now counts each protected holdout sample once. A repeated sample under a different query ID or exposure group is refused before scoring. Distinct samples in one exposure group remain available and unjudged outputs retain their original behavior. The fictional reproduction inflated raw GTE top-two hit rate from one of two to two of three without a new observation. All 462 owning cases passed locally.
+
+External benchmark reports now show generation dispositions over the full enrolled cohort. Abstention, unsupported, incomplete, invalid and error outcomes are distinct from missing predictions, legacy omissions and conflicting labels. Rates are unavailable for an empty cohort. This is recorded output coverage. The existing validity and promotion-selection bases remain intact. All 455 local benchmark and promotion checks passed together with the qualified retrieval metric changes.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer

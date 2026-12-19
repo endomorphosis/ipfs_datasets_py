@@ -3518,9 +3518,10 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
     ledger adds evaluation-only rank outcomes. Its input_commitments are the
     ranking, reference, candidate and supplied index/eligibility digests.
     Each ordered query binds its source digest, protected split, sample ID,
-    and source exposure group. Each eligible distinct candidate has an
-    explicit semantic relation and separate applicability label with their
-    respective evidence digests. The lexicographically first eligible ID
+    and source exposure group. A protected sample appears once, while
+    distinct samples may share an exposure group. Each eligible distinct
+    candidate has an explicit semantic relation and a separate applicability
+    label, each with an evidence digest. The first eligible ID in lexical order
     represents byte-equivalent full payloads with the same indexed role.
     The caller selects and authenticates the review evidence. This API checks
     its ledger binding and does not authenticate signatures, make legal
@@ -3859,6 +3860,8 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
             need(source is not None and all(key in inputs for key in input_split_fields),
                  "evaluation judgment requires a frozen protected source role for every query")
             query_bindings[qid] = {"source_sha256": source, **{key: inputs[key] for key in input_split_fields}}
+        sample_ids = {binding["split_sample_id"] for binding in query_bindings.values()}
+        need(len(sample_ids) == len(query_bindings), "evaluation judgments require unique protected split sample IDs")
         need(all(_complete_norm_payload_shape(value) for value in bank.values()),
              "evaluation judgments require complete candidate payloads including their source and scope")
         population = _reviewed_retrieval_judgment_population(
