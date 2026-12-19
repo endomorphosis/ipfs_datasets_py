@@ -573,6 +573,8 @@ def _simulated_reviewed_dispatch(tmp_path, seed, monkeypatch, *, typed=False, ca
 
 @pytest.mark.parametrize(('version', 'timing', 'expected'), [
     pytest.param('v12', {'elapsed_seconds': 4.25}, 4.25, id='v12-recorded'),
+    pytest.param('v13', {'elapsed_seconds': 4.25}, 4.25, id='v13-recorded'),
+    pytest.param('v13', {'elapsed_seconds': True}, 'invalid', id='v13-boolean'),
     pytest.param('v12', {}, None, id='v12-legacy-absent'),
     pytest.param('v11', {'elapsed_seconds': 4.25}, None, id='v11-ignored'),
     pytest.param('v12', {'elapsed_seconds': None}, 'invalid', id='null'),
@@ -581,7 +583,7 @@ def _simulated_reviewed_dispatch(tmp_path, seed, monkeypatch, *, typed=False, ca
     pytest.param('v12', {'elapsed_seconds': -0.25}, 'invalid', id='negative'),
     pytest.param('v12', {'elapsed_seconds': 10**309}, 'invalid', id='overflow'),
 ])
-def test_reviewed_supervisor_projects_only_authenticated_v12_parent_timing(
+def test_reviewed_supervisor_projects_only_authenticated_source_bound_parent_timing(
         tmp_path, reviewed_supervisor_audit_seed, monkeypatch, version, timing, expected):
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_inference as inference
 

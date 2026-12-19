@@ -3321,6 +3321,9 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
             "reviewed-decoder-profiled-producer/v1:": (
                 "reviewed-decoder-source-producer-observation/v3", "reviewed-decoder-source-producer-policy/v3",
                 REVIEWED_V3_SCHEMA, REVIEWED_V3_PROFILE, "complete-reviewed-mixed-sort-norm-admission/v3"),
+            "reviewed-decoder-fitted-llama-producer/v1:": (
+                "reviewed-decoder-source-producer-observation/v3", "reviewed-decoder-source-producer-policy/v3",
+                REVIEWED_V3_SCHEMA, REVIEWED_V3_PROFILE, "complete-reviewed-mixed-sort-norm-admission/v3"),
             "reviewed-decoder-qwen2-profiled-producer/v1:": (
                 "reviewed-decoder-source-producer-observation/v4", "reviewed-decoder-source-producer-policy/v4",
                 REVIEWED_V3_SCHEMA, REVIEWED_V3_PROFILE, "complete-reviewed-mixed-sort-norm-admission/v3"),
@@ -3365,7 +3368,8 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
         terminal_generation = prefix == "reviewed-decoder-digest-omitted-terminal-producer/v1:"
         digest_omitted_generation = terminal_generation or prefix == "reviewed-decoder-digest-omitted-producer/v1:"
         qwen2_generation = digest_omitted_generation or prefix == "reviewed-decoder-qwen2-profiled-producer/v1:"
-        profiled_generation = qwen2_generation or prefix == "reviewed-decoder-profiled-producer/v1:"
+        fitted_llama = prefix == "reviewed-decoder-fitted-llama-producer/v1:"
+        profiled_generation = qwen2_generation or fitted_llama or prefix == "reviewed-decoder-profiled-producer/v1:"
         if profiled_generation:
             fields.add("generation_policy")
         if qwen2_generation:
@@ -3413,6 +3417,15 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
                         "normal retention requires an exact checkpoint source commitment")
                 fields.update(checkpoint_source_fields)
                 checkpoint_sources = {key: commitment[key] for key in checkpoint_source_fields}
+        if fitted_llama:
+            require(not rich and source_bound and checkpoint_source_fields <= checkpoint_sources.keys()
+                    and type(commitment.get("checkpoint_job_sha256")) is str
+                    and re.fullmatch(r"[0-9a-f]{64}", commitment["checkpoint_job_sha256"]) is not None
+                    and type(commitment.get("optimizer_state_byte_limit")) is int
+                    and commitment["optimizer_state_byte_limit"] == 520 * 1024**2,
+                    "fitted Llama retention requires exact V5 job and separate checkpoint source commitments")
+            fields.update(("checkpoint_job_sha256", "optimizer_state_byte_limit"))
+            checkpoint_sources["checkpoint_job_sha256"] = commitment["checkpoint_job_sha256"]
         require(type(commitment) is dict and set(commitment) == fields
                 and commitment.get("schema") == policy_schema
                 and (admission_profile is None or commitment.get("admission_profile") == admission_profile)
@@ -3437,6 +3450,7 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
             else:
                 conditioning_profiles = set(_SOURCE_CONDITIONING_COMPARISONS["Llama"][1])
             generation_profiles = ({"builtin-qwen2-dynamic-kv/v1"} if qwen2_generation else
+                                   {"builtin-llama-bounded-prefill-kv/v1"} if fitted_llama else
                                    {"builtin-llama-dynamic-kv/v1", "builtin-llama-shared-prefix-kv/v1",
                                     *_LLAMA_ENVELOPE_COMPARISON, _LLAMA_TYPED_RECORD_ENVELOPE_COMPARISON[1]})
             generation_schema = (
@@ -3588,6 +3602,16 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
                 and type(assets) is list and 1 <= len(assets) <= 64 and all(artifact_reference(value) for value in assets)
                 and len({value["path"] for value in assets}) == len(assets),
                 "normal retention requires the exact declared checkpoint pair and assets")
+        if fitted_llama:
+            require(config["operation"] == "heldout_evaluation" and identity["pretrained"] is True
+                    and re.fullmatch(r"torch-complete-reviewed-decoder/v2:[0-9a-f]{64}", identity["backend_id"])
+                        is not None
+                    and identity["checkpoint_format"] == "torch-weights-only-complete-reviewed-state-pair/v2"
+                    and pair["model_checkpoint"]["bytes"] <= 512 * 1024**2
+                    and pair["optimizer_checkpoint"]["bytes"] <= commitment["optimizer_state_byte_limit"]
+                    and all(asset == pair["optimizer_checkpoint"] or asset["bytes"] <= 512 * 1024**2
+                            for asset in assets),
+                    "fitted Llama retention checkpoint roles or state bounds differ")
         normalized_assets = []
         for asset in assets:
             aliases = [key for key, value in pair.items() if asset["path"] == value["path"]]
@@ -3771,6 +3795,8 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
                         scope + " generation deadlines exceed the saved producer callback duration")
         row_phase = _check_observed_row_phase_progress(
             call, generation_profile=generation["generation_profile"] if profiled_generation else None)
+        require(not fitted_llama or call.get("completed") is not True or row_phase is not None,
+                "fitted Llama retention requires bounded-prefill row observations")
         normalized = {key: value for key, value in commitment.items()
                       if key not in pair and key not in checkpoint_sources and key != "assets"}
         normalized["assets"] = normalized_assets

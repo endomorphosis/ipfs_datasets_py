@@ -66,6 +66,7 @@ from ipfs_datasets_py.logic.backends.cache_protocol import (
     VERIFICATION_CACHE_PROTOCOL_INTERFACE,
     CacheLookupReason,
     CachePolarity,
+    VerificationCacheEntry,
 )
 from ipfs_datasets_py.logic.backends.results import (
     ResultAuthority,
@@ -96,9 +97,11 @@ from ipfs_datasets_py.logic.common.duckdb_proof_store import (
     PROOFS_CATALOG_DDL,
     PROOFS_CATALOG_TABLES,
     DuckDBProofStore,
+    DuckDBProofStoreIntegrityError,
     ProofOutcomeKind,
     ProofTrustLevel,
     UnifiedProofEntry,
+    UnifiedProofKey,
     build_unified_proof_key,
 )
 from ipfs_datasets_py.logic.families.models import EvidenceAuthority
@@ -384,6 +387,108 @@ def test_coordinated_waiter_rejects_an_ineligible_published_handoff(monkeypatch)
     assert reply.role is CoordinationRole.WAITER and reply.single_flight_shared
     assert not reply.usable and reply.lookup.reason is CacheLookupReason.INSUFFICIENT_AUTHORITY
     assert coordinator.get(key, now=100.0) is not None
+
+
+def _portable_claim_keys():
+    full = _unified_key()
+    portable = full.to_verification_cache_key()
+    default = UnifiedProofKey.from_verification_cache_key(portable)
+    assert default != full and default.to_verification_cache_key() == portable
+    return full, portable, default
+
+
+@pytest.mark.parametrize("projected", [True, False])
+def test_coordinator_preserves_request_key_during_production(projected):
+    coordinator = _coordinator()
+    full, portable, default = _portable_claim_keys()
+
+    def produce():
+        coordinator.store.put_result(full, _theorem(result_id="other"), now=100.0)
+        return _theorem(result_id="produced")
+
+    if projected:
+        with pytest.raises((DuckDBProofCoordinationError, DuckDBProofStoreIntegrityError), match="key"):
+            coordinator.get_or_compute(portable, produce, now=100.0)
+        assert coordinator.get(default, now=100.0) is None
+        assert coordinator.stats()["active_flights"] == 0
+    else:
+        result = coordinator.get_or_compute(default, produce, now=100.0)
+        assert result.usable and result.entry.result_id == "produced"
+    assert coordinator.get(full, now=100.0).result_id == "other"
+
+
+@pytest.mark.parametrize("explicit", [True, False])
+def test_coordinator_rechecks_portable_key_after_serialization(monkeypatch, explicit):
+    coordinator = _coordinator()
+    full, portable, default = _portable_claim_keys()
+    claim = coordinator.claim(portable, now=100.0)
+    entry = VerificationCacheEntry.from_typed_result(portable, _theorem(), created_at=100.0)
+    original = coordinator._coerce_entry
+
+    def coerce(*args, **kwargs):
+        result = original(*args, **kwargs)
+        coordinator.store.put_result(full, _theorem(result_id="other"), now=100.0)
+        return result
+
+    monkeypatch.setattr(coordinator, "_coerce_entry", coerce)
+    with pytest.raises(DuckDBProofStoreIntegrityError, match="verification key"):
+        coordinator.publish(claim, entry, key=portable if explicit else None, now=100.0)
+    coordinator.abandon(claim, now=100.0)
+    assert coordinator.get(default, now=100.0) is None
+    assert coordinator.get(full, now=100.0).result_id == "other"
+
+
+@pytest.mark.parametrize("arrival", ["before_lookup", "after_miss", "replacement", "none"])
+def test_coordinator_waiter_keeps_original_verification_key(monkeypatch, arrival):
+    coordinator = _coordinator()
+    full, portable, default = _portable_claim_keys()
+    leader = coordinator.claim(default, owner_id="leader", now=100.0)
+    flight = coordinator._flights[default.digest]
+    original = coordinator.lookup
+    published = False
+
+    def publish(*, timeout):
+        nonlocal published
+        assert timeout > 0
+        coordinator.publish(leader, _theorem(result_id="first"), key=default, now=100.0)
+        if arrival in {"replacement", "after_miss"}:
+            assert coordinator.store.invalidate(default)
+        if arrival in {"before_lookup", "replacement"}:
+            coordinator.store.put_result(full, _theorem(result_id="second"), now=100.0)
+        published = True
+
+    def lookup(*args, **kwargs):
+        result = original(*args, **kwargs)
+        if published and arrival == "after_miss":
+            assert not result.hit
+            coordinator.store.put_result(full, _theorem(result_id="second"), now=100.0)
+        return result
+
+    def wait():
+        return coordinator.get_or_compute(
+            portable, lambda: pytest.fail("unexpected recovery"), owner_id="waiter", now=100.0,
+        )
+
+    monkeypatch.setattr(flight.event, "wait", publish)
+    monkeypatch.setattr(coordinator, "lookup", lookup)
+    if arrival == "none":
+        reply = wait()
+        assert reply.role is CoordinationRole.WAITER and reply.entry.result_id == "first"
+    else:
+        with pytest.raises((DuckDBProofStoreIntegrityError, DuckDBProofCoordinationError), match="key"):
+            wait()
+        assert coordinator.get(full, now=100.0).result_id == "second"
+    assert published
+
+
+def test_coordinator_uses_the_current_projection_after_expiry():
+    coordinator = _coordinator(positive_ttl_seconds=50.0, negative_ttl_seconds=10.0)
+    full, portable, default = _portable_claim_keys()
+    coordinator.store.put_result(full, _theorem(result_id="expired"), now=100.0)
+    reply = coordinator.get_or_compute(portable, _theorem, now=151.0)
+    assert reply.usable and reply.claim.key_digest == default.digest
+    assert coordinator.get(full, now=151.0) is None
+    assert coordinator.get(portable, now=151.0).key == default
 
 
 def test_coordinated_publication_checks_the_exact_serialized_entry():

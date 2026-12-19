@@ -7917,3 +7917,304 @@ def test_reviewed_inference_replays_selected_llama_envelope_tokens(tmp_path, cas
         with pytest.raises(ValueError, match="saved token sequence violates the selected JSON envelope"):
             inference._check_reviewed_evaluation_outputs(cycle, selected)
     assert request_path.read_bytes() == request_raw
+
+
+def _fitted_llama_source_bound_request(tmp_path, *, retained=None, steps=1):
+    """Reuse V12 source custody with a controlled, never-loaded numerical pair."""
+    from ipfs_datasets_py.logic.autoformal import training_cycle_inputs
+
+    fixture = _source_bound_v12_request_data(tmp_path, None if retained is None else retained.live)
+    request, worker = fixture.request, fixture.worker
+    assets = request["assets"]
+    specifications = fixture.spec.to_dict()
+    fields = ("recipe_artifact", "model_config_artifact", "tokenizer_artifact")
+    for name, digest in zip(fields, worker._REVIEWED_SMOLLM2_135M_ASSET_DIGESTS, strict=True):
+        # Only the tested loader/producer callbacks could open these toy asset
+        # bodies. Keep the real descriptor-selection rule in the receiver.
+        assets[name] = dict(assets[name], sha256=digest)
+    identity = dict(request["backend_identity"],
+        backend_id="torch-complete-reviewed-decoder/v2:" + "9" * 64,
+        checkpoint_format="torch-weights-only-complete-reviewed-state-pair/v2", pretrained=True)
+    specifications.update(backend_identity=identity, tokenizer_artifact=assets["tokenizer_artifact"],
+        backend_artifacts=[assets["recipe_artifact"], assets["model_config_artifact"]])
+    replay = request["source_bound_replay"]
+    if retained is not None:
+        for name in ("rows_artifact", "split_manifest_artifact", "source_contexts_artifact", "exposure_artifact"):
+            request[name] = retained.query[name]
+    count = 1  # one TRAIN member in the existing controlled V12 stage
+    binding = None if steps == 0 else {
+        "schema": training_cycle_inputs.REVIEWED_SOURCE_BOUND_MIXED_DECODER_INPUT_RECEIPT_SCHEMA,
+        "profile": training_cycle_inputs.REVIEWED_SOURCE_BOUND_MIXED_DECODER_INPUT_PROFILE,
+        "admission_profile": specifications["admission_profile"],
+        "stage_artifact_sha256": specifications["stage_artifact"]["sha256"],
+        "staged_bound_component_inputs_sha256": specifications["expected_bound_component_inputs_sha256"],
+        "current_bound_component_inputs_sha256": specifications["expected_bound_component_inputs_sha256"],
+        "record_count": count,
+    }
+    parent = {
+        "schema": worker.REVIEWED_SOURCE_BOUND_MIXED_DECODER_CHECKPOINT_SCHEMA,
+        **{name: specifications[name] for name in ("checkpoint_lineage_id", "base_version_id")},
+        "backend_identity": identity, "assets": [assets[name] for name in (
+            "model_checkpoint", "tokenizer_artifact", "license_artifact", "recipe_artifact", "model_config_artifact")],
+        "model_state": assets["model_checkpoint"], "optimizer_state": assets["optimizer_checkpoint"],
+        "training_binding": binding, "progress": {
+            "epochs_completed": steps // count, "row_cursor": steps % count, "optimizer_steps": steps},
+        "batch_size": 1, "seed": specifications["seed"], "parent_checkpoint_sha256": None,
+        "producer_pins": request["source_sha256"], "token_budgets": {
+            "max_source_tokens": specifications["max_source_tokens"],
+            "max_target_tokens": specifications["max_target_tokens"], "tokenizer_contract": {}},
+        "qualified": False, "promotion_performed": False,
+    }
+    specifications["parent_checkpoint_artifact"] = fixture.put("fitted-parent.json", worker._json_bytes(parent))
+    fixture.spec = worker.ReviewedSourceBoundMixedDecoderTrainingJobSpec.from_dict(specifications)
+    replay["checkpoint_job_artifact"] = fixture.put("fitted-job.json", worker._json_bytes(fixture.spec.to_dict()))
+    request.update(schema=inference.REVIEWED_FITTED_LLAMA_EVALUATION_REQUEST_SCHEMA, backend_identity=identity,
+        runtime_profile=worker.REVIEWED_SMOLLM2_135M_OPTIMIZER_PROFILE, generation_policy={
+            "schema": "reviewed-decoder-generation-policy/v1",
+            "generation_profile": worker.REVIEWED_LLAMA_BOUNDED_PREFILL_GENERATION_PROFILE,
+            "conditioning_profile": "chatml-complete-legal-ir/v1",
+            "max_generation_seconds": 20.0,
+        })
+    request["checkpoint_declarations"]["decoder"]["id"] = identity["backend_id"]
+    request["lifecycle_source_sha256"] = inference._reviewed_evaluation_lifecycle_source_sha256(
+        **inference._reviewed_evaluation_lifecycle_options(request))
+    fixture.fitted_binding = binding
+    fixture.fitted_steps = steps
+    return fixture
+
+
+@pytest.mark.parametrize("damage", [None, "field-layout", "ordinary-profile", "wrong-generation", "fitted-pair",
+                                    "crossed-source", "zero-step", "wrong-stage"])
+def test_reviewed_fitted_llama_v13_request_closes_before_model(tmp_path, monkeypatch, damage):
+    fixture = _fitted_llama_source_bound_request(tmp_path, steps=0 if damage == "zero-step" else 1)
+    worker, request = fixture.worker, fixture.request
+    replay = request["source_bound_replay"]
+    if damage == "field-layout":
+        request["generation_policy"]["conditioning_profile"] = worker.REVIEWED_LLAMA_FIELD_LAYOUTS_PROFILE
+    elif damage == "ordinary-profile":
+        request["runtime_profile"] = "builtin-llama-bfloat16/v1"
+    elif damage == "wrong-generation":
+        request["generation_policy"]["generation_profile"] = "builtin-llama-shared-prefix-kv/v1"
+    elif damage == "fitted-pair":
+        request["assets"]["optimizer_checkpoint"] = fixture.put("wrong-fitted-optimizer", b"wrong AdamW state")
+    elif damage == "crossed-source":
+        replay["query_bound_component_transport_artifact"] = replay["checkpoint_bound_component_transport_artifact"]
+    elif damage == "wrong-stage":
+        parent = worker._parse_json(Path(fixture.spec.parent_checkpoint_artifact.path).read_bytes())
+        parent["training_binding"]["stage_artifact_sha256"] = "0" * 64
+        changed = dict(fixture.spec.to_dict(),
+            parent_checkpoint_artifact=fixture.put("wrong-stage-parent.json", worker._json_bytes(parent)))
+        replay["checkpoint_job_artifact"] = fixture.put("wrong-stage-job.json", worker._json_bytes(changed))
+
+    def no_model(**_options):
+        pytest.fail("request validation opened a model loader")
+
+    monkeypatch.setattr(worker, "load_local_reviewed_source_bound_decoder_runtime_v5", no_model)
+    reference = fixture.write_request()
+    if damage in (None, "field-layout"):
+        assert inference._read_reviewed_evaluation_request(reference)[2] == request
+    else:
+        with pytest.raises(ValueError):
+            inference._read_reviewed_evaluation_request(reference)
+    assert not Path(request["output_directory"]).exists()
+
+
+def _fitted_llama_loader_policy(fixture):
+    from copy import deepcopy
+
+    request, spec, worker = fixture.request, fixture.spec, fixture.worker
+    return dict(schema="reviewed-local-source-bound-decoder-load-policy/v1",
+        backend_identity=request["backend_identity"], assets=deepcopy(list(request["assets"].values())),
+        producer_pins=request["source_sha256"], admission_inputs_sha256=spec.expected_admission_inputs_sha256,
+        bound_component_inputs_sha256=spec.expected_bound_component_inputs_sha256,
+        job_spec_sha256=spec.canonical_sha256, stage_artifact=asdict(spec.stage_artifact),
+        max_model_bytes=request["max_model_bytes"], device="cpu", dtype="bfloat16", load_requested=True,
+        restore_requested=True, training_requested=False, downloads_requested=False,
+        resource_grant_requested=False, admission_profile=request["admission_profile"],
+        runtime_profile=request["runtime_profile"],
+        optimizer_state_byte_limit=worker.REVIEWED_SMOLLM2_135M_OPTIMIZER_BYTES)
+
+
+@pytest.mark.parametrize("damage", [None, "wrong-job", "wrong-optimizer", "generic-cap", "float32"])
+def test_reviewed_fitted_llama_v13_loader_policy_exact_job_and_optimizer(tmp_path, damage):
+    fixture = _fitted_llama_source_bound_request(tmp_path)
+    policy = _fitted_llama_loader_policy(fixture)
+    if damage == "wrong-job":
+        policy["job_spec_sha256"] = "0" * 64
+    elif damage == "wrong-optimizer":
+        policy["assets"][-1] = fixture.request["assets"]["model_checkpoint"]
+    elif damage == "generic-cap":
+        policy["optimizer_state_byte_limit"] = fixture.worker.MAX_REVIEWED_DECODER_STATE_BYTES
+    elif damage == "float32":
+        policy["dtype"] = "float32"
+    if damage is None:
+        inference._check_source_bound_asset_policy(fixture.request, fixture.spec, policy)
+    else:
+        with pytest.raises(ValueError, match="asset policy differs"):
+            inference._check_source_bound_asset_policy(fixture.request, fixture.spec, policy)
+
+
+@pytest.mark.parametrize("damage", [None, "wrong-job", "wrong-optimizer", "generation-policy", "missing-cap"])
+def test_reviewed_fitted_llama_v13_producer_policy_rejects_crossed_state(tmp_path, damage):
+    from copy import deepcopy
+
+    fixture = _fitted_llama_source_bound_request(tmp_path)
+    worker, request = fixture.worker, fixture.request
+    request["source_contexts_artifact"] = fixture.put("retained-contexts.json", b"{}")
+    assets = request["assets"]
+    policy = dict(schema="reviewed-decoder-source-producer-policy/v3",
+        backend_identity=request["backend_identity"], assets=[assets[name] for name in (
+            "recipe_artifact", "model_config_artifact", "tokenizer_artifact", "license_artifact")],
+        model_checkpoint=assets["model_checkpoint"], optimizer_checkpoint=assets["optimizer_checkpoint"],
+        source_contexts_sha256=request["source_contexts_artifact"]["sha256"],
+        admission_inputs_sha256=request["admission_inputs_sha256"], max_source_tokens=request["max_source_tokens"],
+        max_output_tokens=request["max_output_tokens"], operation="heldout_evaluation", training_requested=False,
+        restore_requested=False, admission_profile=request["admission_profile"],
+        generation_policy=deepcopy(request["generation_policy"]), checkpoint_job_sha256=fixture.spec.canonical_sha256,
+        optimizer_state_byte_limit=worker.REVIEWED_SMOLLM2_135M_OPTIMIZER_BYTES)
+    if damage == "wrong-job":
+        policy["checkpoint_job_sha256"] = "0" * 64
+    elif damage == "wrong-optimizer":
+        policy["optimizer_checkpoint"] = policy["model_checkpoint"]
+    elif damage == "generation-policy":
+        policy["generation_policy"]["max_generation_seconds"] = 21.0
+    elif damage == "missing-cap":
+        policy.pop("optimizer_state_byte_limit")
+    if damage is None:
+        inference._check_source_bound_asset_policy(request, fixture.spec, policy)
+    else:
+        with pytest.raises(ValueError, match="asset policy differs"):
+            inference._check_source_bound_asset_policy(request, fixture.spec, policy)
+
+
+def _fitted_llama_current_v12_sources(tmp_path):
+    from dataclasses import replace
+
+    from ipfs_datasets_py.logic.autoformal import corpus_source_bindings
+    from ipfs_datasets_py.logic.autoformal import legal_norm_interpretation_review_v1 as norm
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_training_worker as worker
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_eval_splits as splits
+    from tests.unit.logic.autoformal.test_corpus_source_bindings import _lir02_complete_case
+    from tests.unit.optimizers.logic_theorem_optimizer import test_legal_ir_evaluation_artifacts as evaluation_fixtures
+    from tests.unit.optimizers.logic_theorem_optimizer.test_legal_span_consumer_binding import (
+        reviewed_public_mixed_consumer_case,
+    )
+
+    # The existing fixed-child V12 control uses a current signed query and
+    # independent TRAIN review with controlled checkpoint source bytes.
+    signed = _lir02_complete_case(tmp_path, corpus_source_bindings, mixed=True)
+    _, _, case, rows, admission = reviewed_public_mixed_consumer_case(
+        current=signed["case"], operation="heldout_evaluation")
+    report = corpus_source_bindings.prepare_bound_norm_component_v2(**signed["arguments"])
+    _, _, _, replays, _ = evaluation_fixtures._rich_v3_heldout_case()
+    train = replays["train"]
+    train_id = train["preparation"]["subject"]["graph_id"]
+    live = {
+        "query_admission": admission["admission_inputs"],
+        "query_bound_component_inputs": {"report": report, "expected_report_sha256": norm.norm_review_sha256(report),
+            "preparation_inputs": signed["arguments"]},
+        "checkpoint_admission": {train_id: train},
+        "checkpoint_bound_component_inputs": {train_id: {"report": {}, "expected_report_sha256": "b" * 64,
+            "preparation_inputs": {"raw": b"aggregate source"}}},
+    }
+    split = replace(splits.LegalIRSplitManifest.from_mapping(admission["split_manifest"]),
+                    config_digest=splits.LegalIREvalSplitConfig().digest).to_dict()
+
+    def put(name, value):
+        path = tmp_path / name
+        raw = worker._json_bytes(value)
+        path.write_bytes(raw)
+        return {"path": str(path), "bytes": len(raw), "sha256": worker._digest(raw)}
+
+    contexts = {
+        "profile": "reviewed-source-selection-context/v2",
+        "selection_context": {"schema": "caller-known-interpretation-selection/v1",
+            "interpretation_id": case["declaration"]["interpretation_id"], "selection_mode": "identifier_only"},
+        "rows": [{"id": row["id"], "unit_id": row["unit_id"],
+                  "governing_context": row["canonical_ir"]["governing_context"],
+                  "source_binding": row["canonical_ir"]["source_binding"]}
+                 for row in rows],
+    }
+    query = dict(rows_artifact=put("v12-query-rows.json", rows),
+        split_manifest_artifact=put("v12-query-split.json", split),
+        source_contexts_artifact=put("v12-query-contexts.json", contexts),
+        exposure_artifact=put("v12-query-exposure.json", admission["exposure_records"]))
+    return SimpleNamespace(query=query, live=live, query_rows=rows)
+
+
+def test_reviewed_fitted_llama_v13_routes_current_heldout_through_fitted_v5(tmp_path, monkeypatch):
+    source_root = tmp_path / "current-v12-source-fixture"
+    source_root.mkdir()
+    retained = _fitted_llama_current_v12_sources(source_root)
+    fixture = _fitted_llama_source_bound_request(tmp_path, retained=retained)
+    request, spec, worker = fixture.request, fixture.spec, fixture.worker
+    replay = request["source_bound_replay"]
+    selected = inference._source_bound_evaluation_commitment(request, retained.live)
+    calls = []
+
+    class ReachedGenerationBoundary(Exception):
+        pass
+
+    def acknowledge(offered):
+        assert offered == fixture.consumer.reviewed_admission_inputs_sha256(selected)
+        assert offered != request["admission_inputs_sha256"]
+        return offered
+
+    parent = SimpleNamespace(execution_guard=lambda: None, current_admission_digest=acknowledge,
+        asset_policy_guard=lambda policy: inference._check_source_bound_asset_policy(request, spec, policy))
+
+    def loader(**options):
+        assert options["spec"] == spec and spec.continuation_profile is None
+        assert options["runtime_profile"] == worker.REVIEWED_SMOLLM2_135M_OPTIMIZER_PROFILE
+        assert options["current_admission_provider"]() == retained.live["checkpoint_admission"]
+        assert options["current_bound_component_inputs_provider"]() == retained.live["checkpoint_bound_component_inputs"]
+        assert asdict(spec.base_model_checkpoint) == request["assets"]["model_checkpoint"]
+        assert asdict(spec.base_optimizer_checkpoint) == request["assets"]["optimizer_checkpoint"]
+        options["execution_guard"]()
+        options["asset_policy_guard"](_fitted_llama_loader_policy(fixture))
+        calls.append("V5 fitted pair")
+        artifacts = list(request["assets"].values())
+        receipt = dict(schema="reviewed-local-source-bound-decoder-runtime-load/v1",
+            artifacts=artifacts, assets=artifacts, producer_pins=request["source_sha256"],
+            expected_backend_identity=request["backend_identity"], loaded_backend_identity=request["backend_identity"],
+            job_spec_sha256=spec.canonical_sha256, stage_artifact_sha256=spec.stage_artifact.sha256,
+            parent_checkpoint_sha256=spec.parent_checkpoint_artifact.sha256,
+            staged_bound_component_inputs_sha256=spec.expected_bound_component_inputs_sha256,
+            current_bound_component_inputs_sha256=spec.expected_bound_component_inputs_sha256,
+            training_input_receipt_sha256=worker._digest(worker._json_bytes(fixture.fitted_binding)),
+            device="cpu", dtype="bfloat16", runtime_profile=request["runtime_profile"],
+            max_model_bytes=request["max_model_bytes"],
+            optimizer_steps=fixture.fitted_steps, optimizer_state_byte_limit=worker.REVIEWED_SMOLLM2_135M_OPTIMIZER_BYTES,
+            checkpoint_restored=True, matched_pair=True, training_performed=False, downloads_performed=False,
+            resource_granted=False, license_bytes_are_permission=False, pretrained_quality_verified=False,
+            legal_meaning_verified=False, proof_authority=False, convergence_proved=False, corpus_admitted=False)
+        with pytest.raises(ValueError, match="fitted V5 loader receipt differs"):
+            inference._check_fitted_llama_loader_output(
+                dict(receipt, max_model_bytes=request["max_model_bytes"] + 1), request, spec)
+        return object(), receipt
+
+    def producer(_runtime, **options):
+        assert calls == ["V5 fitted pair"]
+        assert options["expected_checkpoint_job_sha256"] == spec.canonical_sha256
+        assert options["generation_policy"] == request["generation_policy"]
+        assert options["allow_heldout_evaluation"] is True
+        assert options["rows"] == retained.query_rows
+        assert options["current_query_admission_provider"]() == retained.live["query_admission"]
+        assert options["current_query_bound_component_inputs_provider"]() == retained.live["query_bound_component_inputs"]
+        assert options["expected_checkpoint_admission_inputs_sha256"] == replay["checkpoint_admission_inputs_sha256"]
+        assert options["expected_checkpoint_bound_component_inputs_sha256"] == replay["checkpoint_bound_component_inputs_sha256"]
+        assert asdict(options["model_checkpoint"]) == request["assets"]["model_checkpoint"]
+        assert asdict(options["optimizer_checkpoint"]) == request["assets"]["optimizer_checkpoint"]
+        calls.append("profiled heldout producer")
+        raise ReachedGenerationBoundary
+
+    def legacy_loader(**_options):
+        pytest.fail("fitted V13 fell through to legacy T5/V3 loading")
+
+    monkeypatch.setattr(worker, "load_local_reviewed_decoder_runtime_v3", legacy_loader)
+    monkeypatch.setattr(worker, "load_local_reviewed_source_bound_decoder_runtime_v5", loader)
+    monkeypatch.setattr(worker, "make_reviewed_decoder_source_producer_v3", producer)
+    with pytest.raises(ReachedGenerationBoundary):
+        inference._execute_reviewed_evaluation_request(fixture.write_request(), parent_client=parent)
+    assert calls == ["V5 fitted pair", "profiled heldout producer"]
+    assert not Path(request["output_directory"]).exists()

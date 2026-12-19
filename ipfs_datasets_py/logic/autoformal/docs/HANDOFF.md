@@ -1,5 +1,19 @@
 # Current handoff
 
+## Resolve an ambiguous proof lookup
+
+An imported proof and a counterexample can share the shorter cache
+key. A lookup used to return the last one written. Use the
+[complete key](ARCHITECTURE.md#choose-the-complete-proof-key-before-reuse)
+from the original request when the store reports ambiguity. Verify the
+toolchain and premises before choosing a record. Keep both saved records.
+
+The store and coordinator checks (DQK-025 and DQK-027) reproduced
+32 failures across 36 local cases. All 36 passed after the fix,
+including a second import while a caller waited and a valid record
+placed in the wrong slot. These software checks confer no new Lean or
+statutory authority. A managed SQL replay remains separate.
+
 ## Recover a saved proof without losing evidence
 
 The [proof cache](ARCHITECTURE.md#bind-reuse-to-immutable-evidence) used
@@ -15416,6 +15430,14 @@ The existing source-verified encoder ran locally on the nine restored GTE-small 
 Lexical and learned retrieval placed `formal:a:2` third and `formal:b:2` fourth. Raw GTE cosine reversed those two. The first two ranks matched across methods. Eligibility excluded two same-family TRAIN views and the detached scorer produced three distinct blank judgment roles. The panel retains the complete ranking and replay inputs under SHA-256 `e6c3227296523a414fdac4b62e2946cf521cf2e0e527318a21063958ddbb0622`. The experiment uses fictional inputs. Relevance and legal-applicability metrics remain unset.
 
 The [three-step checkpoint and scope](https://huggingface.co/Publicus/legal-ir-autoencoder/tree/c9af9bfa6b995d0021b6efbc88ad791e5cedbf66/experiments/20261219-gte-v4-protected-fixture-72d05713-v1) passed anonymous byte and Git-blob readback. Its model state is retained under SHA-256 `fab0a864359daa3b8a53d1e75b44610dd16027f7e0145fdc231641fd0c69a5ab`. The checkpoint contract records that optimizer state was not retained.
+
+### Evaluate fitted SmolLM2 on the frozen holdout
+
+The existing original-parent evaluator accepts a source-bound v13 request for a fitted SmolLM2 V5 checkpoint. It verifies the exact fitted model and optimizer pair, the canonical V5 job, and the completed TRAIN stage with its own current bindings. It opens the held-out population independently and checks disjointness before generation. The source-only call retains the existing bounded-prefill ChatML framing. Saved replay checks the full prepared-source receipt, generated token trace, disposition, and per-row prompt progress. Supervisor dispatch preserves authenticated parent elapsed time for this route.
+
+Current-source TRAIN replay regenerated all three fictional target and token records byte for byte. The tokenizer implementation changed its origin-sensitive identity relative to the archived zero-step pair. The expanded optimizer profile checks the exact pinned assets and the receiving worker identity. The loader derives the backend identity from the current configuration before opening the model and optimizer state. The archived state retains its own original identity.
+
+Local controls exercised the normal loader and producer handoff, separate replay roles, changed receipt refusal, and saved observations under the optimizer-only byte ceiling. The managed import on Datasets `64b27d01d5486657284c8d64dbb57961e49689b2` produced a fresh current-source zero-step pair. It found bitwise equality across 272 stored tensors and 134,515,008 parameters, with an empty AdamW optimizer, zero forwards, no Source drift and confirmed native cleanup. The seven [pristine checkpoint artifacts](https://huggingface.co/Publicus/legal-ir-autoencoder/tree/fee067f92d327852c0cba77eb7f39946c47c98ae/experiments/20261219-smollm2-v5-pristine-64b27d01-v1) passed anonymous byte readback. An inert V5 job binds this exact pair and all three independently replayed TRAIN records. The supervised step and managed held-out evaluation still require separate runs.
 
 ### Preserve the SmolLM2 V5 optimizer checkpoint
 
