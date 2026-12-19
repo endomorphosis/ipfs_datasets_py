@@ -4812,7 +4812,9 @@ def test_reviewed_mixed_source_v3_legacy_factory_refuses_genuine_prepared_bindin
         fixture.local.checkpoint["model_state"], fixture.local.checkpoint["optimizer_state"]) is True
 
 
-def test_reviewed_source_producer_replays_signed_query_and_independent_checkpoint_sources(tmp_path):
+@pytest.mark.parametrize("fitted_llama", [False, True])
+def test_reviewed_source_producer_replays_signed_query_and_independent_checkpoint_sources(
+        tmp_path, monkeypatch, fitted_llama):
     from copy import deepcopy
     from types import SimpleNamespace
     from ipfs_datasets_py.logic.autoformal import corpus_source_bindings
@@ -4845,10 +4847,22 @@ def test_reviewed_source_producer_replays_signed_query_and_independent_checkpoin
 
     class AbstainingBackend(_CompleteReviewedSGDBackend):
         def identity(self):
-            return dict(super().identity(), implementation_sha256=hashlib.sha256(Path(worker.__file__).read_bytes()).hexdigest())
+            identity = dict(super().identity(), implementation_sha256=hashlib.sha256(Path(worker.__file__).read_bytes()).hexdigest())
+            if fitted_llama:
+                identity.update(backend_id="torch-complete-reviewed-decoder/v2:" + "c" * 64, pretrained=True,
+                    checkpoint_format="torch-weights-only-complete-reviewed-state-pair/v2")
+            return identity
 
-        def generate_batch(self, records, *, max_output_tokens, execution_guard):
+        def generate_batch(self, records, *, max_output_tokens, execution_guard, **generation):
             execution_guard()
+            if fitted_llama:
+                phases = generation.pop("_row_phase_observations")
+                assert generation == {key: policy[key] for key in
+                    ("generation_profile", "conditioning_profile", "max_generation_seconds")}
+                for record in records:
+                    tokens = len(record["source_token_ids"])
+                    phases.append(dict(id=record["id"], prompt_tokens=tokens, prefill_tokens=tokens,
+                                       decode_started=False, deadline_phase=None))
             calls.append([row["id"] for row in records])
             assert all(set(row) == {"id", "unit_id", "source_wire", "source_token_ids"} for row in records)
             assert all(set(json.loads(row["source_wire"])) == {
@@ -4859,15 +4873,41 @@ def test_reviewed_source_producer_replays_signed_query_and_independent_checkpoin
                 "generated_token_ids": [self.tokenizer.bos_token_id, self.tokenizer.eos_token_id],
                 "generated_text": None, "reason": "empty_output"} for row in records]
 
-    backend = AbstainingBackend()
-    backend.tokenizer = _CompleteReviewedByteTokenizer()
-    pair = backend.snapshot_checkpoint()
+    analytic = AbstainingBackend()
+    analytic.tokenizer = _CompleteReviewedByteTokenizer()
+    pair = analytic.snapshot_checkpoint()
+    backend = analytic
+    job_sha = "a" * 64
+    policy = {"schema": "reviewed-decoder-generation-policy/v1",
+              "generation_profile": worker.REVIEWED_LLAMA_BOUNDED_PREFILL_GENERATION_PROFILE,
+              "conditioning_profile": "llama-chatml-field-layouts/v1", "max_generation_seconds": 20.0}
+    if fitted_llama:
+        # Exercise the owned producer with complete admitted rows while avoiding
+        # a 135M-parameter allocation in this checkpoint-policy test.
+        class AdamW:
+            pass
+
+        backend = object.__new__(worker.TorchReviewedDecoderBackend)
+        backend.model = type("LlamaForCausalLM", (), {"__module__": "transformers.models.llama.modeling_llama"})()
+        parameter = SimpleNamespace(device=SimpleNamespace(type="cpu"), dtype="bf16", requires_grad=True,
+                                    numel=lambda: 134_515_008)
+        backend.model.parameters = lambda: iter((parameter,))
+        backend.optimizer = AdamW()
+        backend._torch = lambda: SimpleNamespace(bfloat16="bf16", optim=SimpleNamespace(AdamW=AdamW))
+        backend.architecture, backend.model_profile = "causal_lm", None
+        backend.pretrained, backend.max_sequence_tokens, backend._optimizer_steps = True, 8192, 1
+        backend._optimizer_state_profile = worker.REVIEWED_SMOLLM2_135M_OPTIMIZER_PROFILE
+        backend.tokenizer = analytic.tokenizer
+        backend.identity = analytic.identity
+        backend.generate_batch = analytic.generate_batch
+        backend.restored_checkpoint_matches = analytic.restored_checkpoint_matches
     model, optimizer = (worker.CheckpointArtifact(**_complete_reviewed_artifact(tmp_path / name, pair[key]))
         for name, key in (("bound-model.json", "model_state"), ("bound-optimizer.json", "optimizer_state")))
     def no_registry(*_):
         pytest.fail("producer must not load from the registry")
+    policies = []
     runtime = worker.ReviewedDecoderRuntime(SimpleNamespace(read_artifact=no_registry, artifact_path=no_registry),
-        backend, backend.tokenizer, lambda: deepcopy(current["checkpoint_admission"]), lambda: None, lambda _: None,
+        backend, backend.tokenizer, lambda: deepcopy(current["checkpoint_admission"]), lambda: None, policies.append,
         current_bound_component_inputs_provider=lambda: deepcopy(current["checkpoint"]))
     # Simulate the already verified loader association for the analytic pair.
     # The public loader test below establishes the actual runtime anchor.
@@ -4891,6 +4931,33 @@ def test_reviewed_source_producer_replays_signed_query_and_independent_checkpoin
         expected_checkpoint_admission_inputs_sha256=checkpoint_admission_pin,
         expected_checkpoint_bound_component_inputs_sha256=checkpoint_pin)
 
+    optimizer_reads = []
+    if fitted_llama:
+        object.__setattr__(runtime, "_loaded_optimizer_state_scope", (backend._optimizer_state_profile, job_sha))
+        options.update(expected_checkpoint_job_sha256=job_sha, generation_policy=policy)
+        read_artifact = worker._reviewed_decoder_artifact
+
+        def check_state_limit(reference, *, limit, load):
+            assert limit == (worker.REVIEWED_SMOLLM2_135M_OPTIMIZER_BYTES
+                             if reference == optimizer else worker.MAX_CHECKPOINT_BYTES)
+            optimizer_reads.append(reference == optimizer)
+            return read_artifact(reference, limit=limit, load=load)
+
+        monkeypatch.setattr(worker, "_reviewed_decoder_artifact", check_state_limit)
+        for invalid in (None, "b" * 64):
+            with pytest.raises(ValueError, match="exact V5 job"):
+                worker.make_reviewed_decoder_source_producer_v3(
+                    runtime, **dict(options, expected_checkpoint_job_sha256=invalid))
+        backend._optimizer_steps = 0
+        with pytest.raises(ValueError, match="requires an optimizer step"):
+            worker.make_reviewed_decoder_source_producer_v3(runtime, **options)
+        backend._optimizer_steps = 1
+        assert optimizer_reads == []
+    else:
+        with pytest.raises(ValueError, match="exact V5 job"):
+            worker.make_reviewed_decoder_source_producer_v3(
+                runtime, **options, expected_checkpoint_job_sha256=job_sha)
+
     with pytest.raises(ValueError, match="explicit current provider and independent pin"):
         worker.make_reviewed_decoder_source_producer_v3(runtime,
             **dict(options, current_query_bound_component_inputs_provider=None))
@@ -4912,6 +4979,21 @@ def test_reviewed_source_producer_replays_signed_query_and_independent_checkpoin
     assert commitment["bound_component_inputs_sha256"] == query_pin != checkpoint_pin
     assert commitment["checkpoint_admission_inputs_sha256"] == checkpoint_admission_pin
     assert commitment["checkpoint_bound_component_inputs_sha256"] == checkpoint_pin
+    if fitted_llama:
+        assert producer.input_profile_id.startswith("reviewed-decoder-fitted-llama-producer/v1:")
+        assert commitment["checkpoint_job_sha256"] == job_sha
+        assert commitment["optimizer_state_byte_limit"] == worker.REVIEWED_SMOLLM2_135M_OPTIMIZER_BYTES
+        assert all(item["checkpoint_job_sha256"] == job_sha for item in policies)
+        assert True in optimizer_reads and False in optimizer_reads
+        before_changes = len(optimizer_reads)
+        object.__setattr__(runtime, "_loaded_optimizer_state_scope", (backend._optimizer_state_profile, "b" * 64))
+        with pytest.raises(ValueError, match="loaded optimizer state scope changed"):
+            producer.evaluate(**eval_options)
+        object.__setattr__(runtime, "_loaded_optimizer_state_scope", (backend._optimizer_state_profile, job_sha))
+        assert len(optimizer_reads) == before_changes
+    else:
+        assert "checkpoint_job_sha256" not in commitment
+        assert "optimizer_state_byte_limit" not in commitment
     for gate in ("admission_before", "admission_after"):
         assert payload[gate]["bound_component_inputs_sha256"] == query_pin
         assert payload[gate]["bound_component_identity"] == commitment["bound_component_identity"]
@@ -4925,20 +5007,38 @@ def test_reviewed_source_producer_replays_signed_query_and_independent_checkpoin
         expected_before_sha256=artifact_pin, expected_after_sha256=artifact_pin)
     assert retention["producer_route"] == "normal_source_producer"
     assert retention["denominator"] == retention["counts"]["still_incorrect"] == len(rows)
-    assert retention["before_source_generation"]["checkpoint_source_commitments"] == {
-        "checkpoint_admission_inputs_sha256": checkpoint_admission_pin,
-        "checkpoint_bound_component_inputs_sha256": checkpoint_pin}
+    checkpoint_sources = {"checkpoint_admission_inputs_sha256": checkpoint_admission_pin,
+                          "checkpoint_bound_component_inputs_sha256": checkpoint_pin}
+    if fitted_llama:
+        checkpoint_sources["checkpoint_job_sha256"] = job_sha
+    assert retention["before_source_generation"]["checkpoint_source_commitments"] == checkpoint_sources
 
-    for change, diagnostic in (
-            ("producer_only", "normal retention bound source differs from observed admission"),
-            ("query", "normal retention observations differ in frozen producer inputs"),
-            ("same_pair", "normal retention checkpoint source commitments differ for the same checkpoint pair")):
+    same_pair_refusal = "normal retention checkpoint source commitments differ for the same checkpoint pair"
+    mutations = [
+        ("producer_only", "normal retention bound source differs from observed admission"),
+        ("query", "normal retention observations differ in frozen producer inputs"),
+        ("same_pair", same_pair_refusal),
+    ]
+    if fitted_llama:
+        mutations.extend((("job", same_pair_refusal),
+                          ("state_limit", "fitted Llama retention requires exact V5 job"),
+                          ("model_size", "fitted Llama retention checkpoint roles or state bounds differ"),
+                          ("row_phase", "fitted Llama retention requires bounded-prefill row observations")))
+    for change, diagnostic in mutations:
         tampered = artifact.to_dict()
         tampered_metadata = tampered["metadata"]
         observed = tampered_metadata["source_generation_observation"]
         tampered_commitment = observed["input_commitment"]
         if change == "same_pair":
             tampered_commitment["checkpoint_bound_component_inputs_sha256"] = query_pin
+        elif change == "job":
+            tampered_commitment["checkpoint_job_sha256"] = "b" * 64
+        elif change == "state_limit":
+            tampered_commitment["optimizer_state_byte_limit"] = worker.MAX_CHECKPOINT_BYTES
+        elif change == "model_size":
+            tampered_commitment["model_checkpoint"]["bytes"] = worker.MAX_CHECKPOINT_BYTES + 1
+        elif change == "row_phase":
+            del observed["last_call"]["row_phase_observation"]
         else:
             tampered_commitment["bound_component_inputs_sha256"] = checkpoint_pin
         pin = evaluation.stable_digest(tampered_commitment)
@@ -4964,7 +5064,7 @@ def test_reviewed_source_producer_replays_signed_query_and_independent_checkpoin
     late_change = "checkpoint"
     with pytest.raises(ValueError, match="current producer checkpoint source inputs changed"):
         producer.evaluate(**eval_options)
-    assert len(calls) == 2 and backend.calls == backend.restores == 0
+    assert len(calls) == 2 and analytic.calls == analytic.restores == 0
 
 
 @pytest.mark.parametrize("architecture", ["encoder_decoder", "causal_lm"])
@@ -5655,7 +5755,12 @@ def test_reviewed_local_loader_v5_changed_stage_requires_training_intent(tmp_pat
 def test_reviewed_smollm2_optimizer_envelope_requires_pinned_v5_assets(tmp_path):
     spec = object.__new__(worker.ReviewedSourceBoundMixedDecoderTrainingJobSpec)
     object.__setattr__(spec, "continuation_profile", None)
-    identity = {"backend_id": worker._REVIEWED_SMOLLM2_135M_BACKEND_ID, "pretrained": True}
+    worker_sha = hashlib.sha256(Path(worker.__file__).read_bytes()).hexdigest()
+    object.__setattr__(spec, "expected_source_sha256", {"worker": worker_sha})
+    identity = {"backend_id": "torch-complete-reviewed-decoder/v2:" + "c" * 64,
+                "implementation_sha256": worker_sha, "pretrained": True, "source_conditioned": True,
+                "target_codec": "complete-reviewed-norm-json/v2",
+                "checkpoint_format": "torch-weights-only-complete-reviewed-state-pair/v2"}
     selected = tuple(
         worker.CheckpointArtifact(str(tmp_path / role), digest, 1)
         for role, digest in zip(("recipe", "config", "tokenizer"), worker._REVIEWED_SMOLLM2_135M_ASSET_DIGESTS, strict=True)
@@ -5668,8 +5773,11 @@ def test_reviewed_smollm2_optimizer_envelope_requires_pinned_v5_assets(tmp_path)
         with pytest.raises(worker.TrainingJobValidationError, match="exact V5 SmolLM2 assets"):
             worker._require_reviewed_smollm2_optimizer_assets(spec, identity, *crossed)
 
-    with pytest.raises(worker.TrainingJobValidationError, match="exact V5 SmolLM2 assets"):
-        worker._require_reviewed_smollm2_optimizer_assets(spec, {**identity, "pretrained": False}, *selected)
+    for invalid_identity in ({**identity, "pretrained": False},
+                             {**identity, "implementation_sha256": "d" * 64},
+                             {**identity, "backend_id": "fabricated-configuration"}):
+        with pytest.raises(worker.TrainingJobValidationError, match="exact V5 SmolLM2 assets"):
+            worker._require_reviewed_smollm2_optimizer_assets(spec, invalid_identity, *selected)
     object.__setattr__(spec, "continuation_profile", "another-stage")
     with pytest.raises(worker.TrainingJobValidationError, match="exact V5 SmolLM2 assets"):
         worker._require_reviewed_smollm2_optimizer_assets(spec, identity, *selected)

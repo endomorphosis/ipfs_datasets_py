@@ -678,9 +678,6 @@ MAX_REVIEWED_DECODER_STATE_BYTES = MAX_CHECKPOINT_BYTES
 REVIEWED_SMOLLM2_135M_OPTIMIZER_PROFILE = "builtin-smollm2-135m-bfloat16-adamw/v1"
 REVIEWED_SMOLLM2_135M_OPTIMIZER_BYTES = 520 * 1024**2
 _REVIEWED_SMOLLM2_135M_PARAMETERS = 134_515_008
-_REVIEWED_SMOLLM2_135M_BACKEND_ID = (
-    "torch-complete-reviewed-decoder/v2:d53568bdb7ad27584346b9ae90d10659bdbe01d6519067ee4f460e3837e48a8c"
-)
 # Exact reviewed v2 recipe, model configuration and tokenizer for this envelope.
 _REVIEWED_SMOLLM2_135M_ASSET_DIGESTS = (
     "f05ec8af43d36a844f83515dcd84b774be2b6a019143ac38b346c120da956ee0",
@@ -5086,11 +5083,13 @@ def make_reviewed_decoder_source_producer_v3(runtime, *, binding, rows, split_ma
         current_query_bound_component_inputs_provider=None,
         expected_query_bound_component_inputs_sha256=None,
         expected_checkpoint_admission_inputs_sha256=None,
-        expected_checkpoint_bound_component_inputs_sha256=None, _query_opening_reuse=None):
+        expected_checkpoint_bound_component_inputs_sha256=None,
+        expected_checkpoint_job_sha256=None, _query_opening_reuse=None):
     """Bind admission V3 source or explicitly reviewed heldout TRAIN context.
 
     A source-bound query has its own pinned component replay. For a V5 runtime,
-    independently pin its staged training source population as well.
+    independently pin its staged training source population as well. The
+    fitted SmolLM2 profile also requires the exact V5 checkpoint job digest.
     """
     return _make_reviewed_decoder_source_producer(runtime, binding=binding, rows=rows,
         split_manifest=split_manifest, exposure_records=exposure_records, source_contexts=source_contexts,
@@ -5108,6 +5107,7 @@ def make_reviewed_decoder_source_producer_v3(runtime, *, binding, rows, split_ma
         expected_query_bound_component_inputs_sha256=expected_query_bound_component_inputs_sha256,
         expected_checkpoint_admission_inputs_sha256=expected_checkpoint_admission_inputs_sha256,
         expected_checkpoint_bound_component_inputs_sha256=expected_checkpoint_bound_component_inputs_sha256,
+        expected_checkpoint_job_sha256=expected_checkpoint_job_sha256,
         _admission_version="v3", _query_opening_reuse=_query_opening_reuse)
 
 
@@ -5124,6 +5124,7 @@ def _make_reviewed_decoder_source_producer(runtime, *, binding, rows, split_mani
         expected_query_bound_component_inputs_sha256=None,
         expected_checkpoint_admission_inputs_sha256=None,
         expected_checkpoint_bound_component_inputs_sha256=None,
+        expected_checkpoint_job_sha256=None,
         _admission_version, _target_codec="complete-reviewed-norm-json/v2", _query_opening_reuse=None):
     """Bind a trusted admitted runtime to the reviewed source evaluator.
 
@@ -5226,6 +5227,25 @@ def _make_reviewed_decoder_source_producer(runtime, *, binding, rows, split_mani
              "separate checkpoint and query replay requires the runtime's current checkpoint source provider")
         need(checkpoint_anchor is None, "source-bound loaded checkpoints require their original replay providers")
     backend, tokenizer = runtime.backend, runtime.tokenizer
+    optimizer_scope = runtime._loaded_optimizer_state_scope
+    optimizer_profile = (getattr(backend, "_optimizer_state_profile", None)
+                         if type(backend) is TorchReviewedDecoderBackend else None)
+    fitted_llama = optimizer_scope is not None or optimizer_profile is not None or expected_checkpoint_job_sha256 is not None
+    optimizer_state_limit = state_byte_limit
+    if fitted_llama:
+        need(_admission_version == "v3" and query_bound and checkpoint_bound_provider is not None
+             and allow_heldout_evaluation is True and context_profile is None and context_transport == "plain_json_v1"
+             and type(expected_checkpoint_job_sha256) is str
+             and re.fullmatch(r"[0-9a-f]{64}", expected_checkpoint_job_sha256) is not None
+             and optimizer_scope == (REVIEWED_SMOLLM2_135M_OPTIMIZER_PROFILE, expected_checkpoint_job_sha256)
+             and optimizer_profile == REVIEWED_SMOLLM2_135M_OPTIMIZER_PROFILE
+             and generation_copy is not None
+             and generation_copy["schema"] == "reviewed-decoder-generation-policy/v1"
+             and generation_copy["generation_profile"] == REVIEWED_LLAMA_BOUNDED_PREFILL_GENERATION_PROFILE,
+             "fitted Llama generation requires the exact V5 job, fitted profile and separate source-bound replay")
+        need(type(backend._optimizer_steps) is int and backend._optimizer_steps > 0,
+             "fitted Llama generation requires an optimizer step in the loaded pair")
+        optimizer_state_limit = TorchReviewedDecoderBackend._checkpoint_byte_limit(backend, optimizer=True)
     if generation_copy is not None:
         need(type(backend) is TorchReviewedDecoderBackend and backend.architecture == "causal_lm"
              and type(backend.model).__module__ == ("transformers.models.qwen2.modeling_qwen2" if qwen2_generation else "transformers.models.llama.modeling_llama")
@@ -5365,6 +5385,9 @@ def _make_reviewed_decoder_source_producer(runtime, *, binding, rows, split_mani
         policy.update(schema="reviewed-decoder-source-producer-policy/v4" if qwen2_generation else "reviewed-decoder-source-producer-policy/v3", generation_policy=generation_copy)
         if qwen2_generation:
             policy["runtime_profile"] = "builtin-qwen2-bfloat16/v1"
+    if fitted_llama:
+        policy.update(checkpoint_job_sha256=expected_checkpoint_job_sha256,
+                      optimizer_state_byte_limit=optimizer_state_limit)
     if digest_omitted:
         policy.update(schema=("reviewed-decoder-digest-omitted-terminal-source-producer-policy/v1"
             if generation_copy["schema"] == REVIEWED_DIGEST_OMITTED_TERMINAL_POLICY_SCHEMA else
@@ -5384,6 +5407,10 @@ def _make_reviewed_decoder_source_producer(runtime, *, binding, rows, split_mani
                  "runtime checkpoint admission provider changed")
             need(runtime._loaded_checkpoint_source_anchor is checkpoint_anchor,
                  "runtime loaded checkpoint source anchor changed")
+        need(runtime._loaded_optimizer_state_scope == optimizer_scope
+             and (type(backend) is not TorchReviewedDecoderBackend
+                  or getattr(backend, "_optimizer_state_profile", None) == optimizer_profile),
+             "runtime loaded optimizer state scope changed")
         need(wire(originals) == frozen_raw, "bound producer inputs changed")
         need(all(file_stamp(path) == expected for path, expected in stamps.items()),
              "producer source or asset file identity changed")
@@ -5628,8 +5655,12 @@ def _make_reviewed_decoder_source_producer(runtime, *, binding, rows, split_mani
                  **({"source_bound": True} if query_bound else {})) == source_pins, "producer source pins changed")
             need(copy_json(backend.identity()) == identity_copy, "producer backend identity changed")
             loaded = {}
+            if fitted_llama:
+                need(TorchReviewedDecoderBackend._checkpoint_byte_limit(backend, optimizer=True) == optimizer_state_limit,
+                     "fitted Llama optimizer checkpoint limit changed")
             for path, item in references.items():
-                raw = _reviewed_decoder_artifact(item, limit=state_byte_limit,
+                limit = optimizer_state_limit if path == optimizer_checkpoint.path else state_byte_limit
+                raw = _reviewed_decoder_artifact(item, limit=limit,
                     load=path in {model_checkpoint.path, optimizer_checkpoint.path})
                 if raw is not None:
                     loaded[path] = raw
@@ -5725,6 +5756,7 @@ def _make_reviewed_decoder_source_producer(runtime, *, binding, rows, split_mani
         input_profile_id=("reviewed-decoder-digest-omitted-terminal-producer/v1:"
                           if digest_omitted and generation_copy["schema"] == REVIEWED_DIGEST_OMITTED_TERMINAL_POLICY_SCHEMA
                           else "reviewed-decoder-digest-omitted-producer/v1:" if digest_omitted else "reviewed-decoder-qwen2-profiled-producer/v1:" if qwen2_generation
+                          else "reviewed-decoder-fitted-llama-producer/v1:" if fitted_llama
                           else "reviewed-decoder-profiled-producer/v1:" if generation_copy is not None
                           else "reviewed-decoder-rich-TRAIN-producer/v1:" if context_enabled
                           else "reviewed-decoder-source-producer/v2:" if admission_profile
@@ -5971,10 +6003,20 @@ def load_local_reviewed_source_bound_decoder_runtime_v5(*, spec, registry, curre
 
 
 def _require_reviewed_smollm2_optimizer_assets(spec, identity, recipe, config, tokenizer):
+    # The pinned assets define the recipe. The loader derives the exact
+    # checkpoint identity from today's implementation and live configuration
+    # before opening either numerical state. Historical IDs include their
+    # original tokenizer implementation paths and cannot select a new load.
+    backend_id = identity.get("backend_id")
     if (type(spec) is not ReviewedSourceBoundMixedDecoderTrainingJobSpec
             or spec.continuation_profile is not None
-            or identity["backend_id"] != _REVIEWED_SMOLLM2_135M_BACKEND_ID
-            or identity["pretrained"] is not True
+            or type(backend_id) is not str
+            or re.fullmatch(r"torch-complete-reviewed-decoder/v2:[0-9a-f]{64}", backend_id) is None
+            or identity.get("implementation_sha256") != spec.expected_source_sha256["worker"]
+            or identity.get("checkpoint_format") != "torch-weights-only-complete-reviewed-state-pair/v2"
+            or identity.get("target_codec") != "complete-reviewed-norm-json/v2"
+            or identity.get("source_conditioned") is not True
+            or identity.get("pretrained") is not True
             or tuple(ref.sha256 for ref in (recipe, config, tokenizer)) != _REVIEWED_SMOLLM2_135M_ASSET_DIGESTS):
         raise TrainingJobValidationError("expanded AdamW state requires the exact V5 SmolLM2 assets")
 
