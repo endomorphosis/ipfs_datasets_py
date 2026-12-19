@@ -63,7 +63,7 @@ _SOURCE_SPECS = (
     (None, None, "optimizers/logic_theorem_optimizer/autoencoder_corpus_manifest.py",
      "b067f05b3cfc28cb213a83519530f7148b2a5fa7d5b25809e87e1f7c286f9a5d"),
     (None, None, "optimizers/logic_theorem_optimizer/autoencoder_training_worker.py",
-     "a26fb8bdffd336da44755dd90dca9583b15586becb0ac133cc9f13532afcad88"),
+     "a318c092d20cfe57bcccb1ea4ff963fc55a2886cc8e25722e412455bc8a697cf"),
     (None, None, "optimizers/logic_theorem_optimizer/legal_ir_eval_splits.py",
      "6b0c75b0613968b7aa0e4861fa05219c24cb2882b2148c690dd877dc0b239908"),
 )

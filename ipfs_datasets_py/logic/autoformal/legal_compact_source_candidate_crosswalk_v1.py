@@ -31,7 +31,7 @@ _SELF_PATH = Path(__file__).absolute()
 _SELF_SHA = hashlib.sha256(_SELF_PATH.read_bytes()).hexdigest()
 _RELATIVE = "logic/autoformal/"
 _SOURCE_PINS = {
-    "legal_compact_source_context_cache_intake_v1": "9d950b8e8eaee2deb4a0ce772787507609855de24adf89dbae58022099cbebef",
+    "legal_compact_source_context_cache_intake_v1": "b176d1b05ab6c0bd01a049fa28d4341c206b4937badcf0a11bdaf92d952ac89a",
     "legal_source_span_entity_join_v1": "a7b62d259310dbc6631ca4b88eb45128d07dd522b7c1c3d3c899d9693bab7860",
     "corpus_legacy_source_join": "120b27eed761228e67e9c560777ff355818ceb59855f1d9ffed237cfc9480609",
     "legal_paired_manifest_inventory_v1": "f5778bbb6f2fef41a45057ce45ca2f409f0f27647c39e538b21909dd38a1990b",
