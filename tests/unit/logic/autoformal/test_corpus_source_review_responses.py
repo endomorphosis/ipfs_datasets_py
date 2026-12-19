@@ -2057,9 +2057,151 @@ def test_prepare_official_source_claim_for_detached_signing(
     assert_no_authority(owner, report)
 
 
+@pytest.mark.parametrize("case", [
+    "partial", "pending", "invalid-signature", "missing-observations",
+    "changed-evidence", "duplicate-group", "duplicate-response", "escaped-path", "wrong-subject",
+])
+def test_assess_official_source_response_files_preserves_complete_custody(
+    owner, official_v2_signed_typed_data, tmp_path, case,
+):
+    from ipfs_datasets_py.logic.autoformal import (
+        legal_corpus_definition_use_lake_v2 as wire,
+        legal_norm_content_adjudication_v1 as norm,
+    )
+
+    data = clone_case(official_v2_signed_typed_data)
+    preparation = data["preparation"]
+    ordinal = 2
+    source_group = data["groups"][0]
+    target = data["groups"][ordinal]
+    source_subject = preparation["subjects"][ordinal]
+    if case != "pending":
+        target["evidence_artifacts"] = {
+            name: body for name, body in source_group["evidence_artifacts"].items()
+            if not name.startswith("fixture:typed-response:")
+        }
+        target["reviews"] = source_group["reviews"]
+        for review in target["reviews"]:
+            review["subject"] = deepcopy(source_subject)
+            review["interpretation"]["reviewed_graph_sha256"] = source_subject["graph_sha256"]
+            review["interpretation"]["reviewed_ast_sha256"] = source_subject["ast_sha256"]
+    source_group.update(reviews=[], evidence_artifacts={})
+    data = signed_typed_case(owner, data)
+    if case == "invalid-signature":
+        data["groups"][ordinal]["reviews"][0]["signature"] = "A" * 86
+
+    if case in {"missing-observations", "pending"}:
+        retained = []
+    else:
+        retained = [3, ordinal]
+    for index, (group, dependency) in enumerate(zip(
+        data["groups"], preparation["dependency_manifests"], strict=True,
+    )):
+        if index not in retained:
+            group.update(
+                observed_artifact_sha256s=dict.fromkeys(dependency["expected_artifact_ids"]),
+                observed_pins={kind: {} for kind in source_owner._owners()[2].PIN_KINDS},
+            )
+    custody = tmp_path / "custody"
+    custody.mkdir()
+
+    def retain(name, raw):
+        (custody / name).write_bytes(raw)
+        return {"path": name, "sha256": sha(raw)}
+
+    custody_groups = []
+    for index in tuple(dict.fromkeys([*retained, *([] if case == "pending" else [ordinal])])):
+        group = data["groups"][index]
+        evidence = [
+            {"artifact_id": artifact, **retain(f"evidence-{index}-{entry}.bin", raw)}
+            for entry, (artifact, raw) in enumerate(group["evidence_artifacts"].items())
+        ]
+        returns = [
+            {"signed_claim": retain(f"claim-{index}-{entry}.json", canonical(claim)),
+             "response_artifact_id": binding["artifact_id"]}
+            for entry, (claim, binding) in enumerate(zip(
+                group["reviews"], data["response_bindings"][index]["responses"], strict=True,
+            ))
+        ]
+        custody_groups.append({"queue_ordinal": index, "request_cid": group["request_cid"],
+            "observed_artifact_sha256s": group["observed_artifact_sha256s"],
+            "observed_pins": group["observed_pins"], "returns": returns, "evidence": evidence})
+    if case != "pending":
+        selected = next(group for group in custody_groups if group["queue_ordinal"] == ordinal)
+        evidence_path = custody / selected["evidence"][0]["path"]
+        if case == "changed-evidence":
+            evidence_path.write_bytes(evidence_path.read_bytes() + b" ")
+        if case == "duplicate-group":
+            custody_groups.append(deepcopy(selected))
+        if case == "duplicate-response":
+            selected["returns"][1]["response_artifact_id"] = selected["returns"][0]["response_artifact_id"]
+        if case == "escaped-path":
+            (tmp_path / "outside.bin").write_bytes(evidence_path.read_bytes())
+            selected["evidence"][0]["path"] = "../outside.bin"
+        if case == "wrong-subject":
+            selected.update(queue_ordinal=1, request_cid=preparation["requests"][1]["record_cid"])
+
+    arguments = dict(data["data"]["arguments"])
+    selection = {key: arguments.pop(key) for key in tuple(arguments) if key.startswith("expected_")}
+    selection["expected_preparation_manifest_sha256"] = ref(preparation["manifest"])["sha256"]
+    documents = {
+        "preparation": canonical(preparation),
+        "source-inputs": wire.encode_parent_replay_value_v1(arguments),
+        "selection": canonical(selection),
+        "registry": canonical(data["registry"]),
+        "policy": canonical(data["policy"]),
+        "returns-manifest": canonical({
+            "schema": "legal-official-source-response-custody/v1", "groups": custody_groups,
+        }),
+    }
+    repo = Path(__file__).resolve().parents[4]
+    output = tmp_path / "assessment.json"
+    command = [
+        sys.executable, str(repo / "scripts/ops/legal_ir/check_legal_review_admission.py"),
+        "assess-official-source-response-files", "--at-time-utc", data["at_time_utc"], "--output", str(output),
+    ]
+    for role, payload in documents.items():
+        path = custody / role
+        path.write_bytes(payload)
+        command.extend((f"--{role}", str(path), f"--{role}-sha256", sha(payload)))
+    result = subprocess.run(command, cwd=repo, capture_output=True, text=True, timeout=40,
+                            env=dict(os.environ, IPFS_DATASETS_PY_MINIMAL_IMPORTS="1"))
+    refusals = {
+        "changed-evidence": "custody file differs from expected SHA256",
+        "duplicate-group": "duplicate source custody group",
+        "duplicate-response": "duplicate or missing typed response artifact",
+        "escaped-path": "relative custody file path required",
+        "wrong-subject": "signed return subject differs from selected source request",
+    }
+    if case in refusals:
+        assert result.returncode == 1 and refusals[case] in result.stderr, result.stderr
+        assert not output.exists()
+        return
+
+    assert result.returncode == int(case == "invalid-signature"), result.stderr
+    assert norm._is_review_input(documents["returns-manifest"], set())
+    summary = json.loads(result.stdout)
+    assert summary["returns_manifest_sha256"] == sha(documents["returns-manifest"])
+    assert summary["assessment_sha256"] == sha(output.read_bytes())
+    report = json.loads(output.read_bytes())
+    assert report == assess(owner, data)
+    assert [row["request_cid"] for row in report["records"]] == [
+        request["record_cid"] for request in preparation["requests"]
+    ]
+    assert [row["queue_ordinal"] for row in report["response_results"]] == ([] if case == "pending" else [ordinal, ordinal])
+    assert report["manifest"]["counts"]["authenticated_typed_responses"] == {
+        "pending": 0, "invalid-signature": 1,
+    }.get(case, 2)
+    if case == "missing-observations":
+        assert "required_dependency_closure_not_current" in (
+            report["records"][ordinal]["raw_source_assessment_record"]["assessment"]["blockers"]
+        )
+    assert_no_authority(owner, report)
+
+
 @pytest.mark.parametrize(
     "case",
-    ["signed", "pending", "wrong_preparation", "invalid_signature", "different_input_bytes", "injected_pin"],
+    ["signed", "pending", "lower-limits", "wrong_preparation", "invalid_signature", "different_input_bytes", "injected_pin"],
 )
 def test_official_v2_typed_responses_replay_from_pinned_files(
     owner, official_v2_pending_typed_data, official_v2_signed_typed_data, tmp_path, case
@@ -2067,8 +2209,15 @@ def test_official_v2_typed_responses_replay_from_pinned_files(
     from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_lake_v2 as wire
 
     data = clone_case(
-        official_v2_pending_typed_data if case == "pending" else official_v2_signed_typed_data
+        official_v2_pending_typed_data if case in {"pending", "lower-limits"} else official_v2_signed_typed_data
     )
+    limits = None
+    if case == "lower-limits":
+        limits = {"max_requests": 4}
+        profile = source_owner._producer_pin_profile(data["preparation"]["manifest"]["producer_pins"])
+        data["preparation"] = source_owner.prepare_official_source_review_requests_v2(
+            **data["data"]["arguments"], producer_pin_profile=profile, limits=limits,
+        )
     if case == "invalid_signature":
         data["groups"][0]["reviews"][0]["signature"] = "A" * 86
     arguments = assessment_arguments(data)
@@ -2122,15 +2271,15 @@ def test_official_v2_typed_responses_replay_from_pinned_files(
 
     assert result.returncode == int(case == "invalid_signature"), result.stderr
     report = json.loads(output_path.read_bytes())
-    assert report == assess(owner, data)
+    assert report == assess(owner, data, source_review_limits=limits)
     assert_no_authority(owner, report)
     counts = report["manifest"]["counts"]
     assert counts["groups"] == len(data["preparation"]["requests"])
     assert counts["authenticated_typed_responses"] == {
-        "signed": 2, "pending": 0, "invalid_signature": 1,
+        "signed": 2, "pending": 0, "lower-limits": 0, "invalid_signature": 1,
     }[case]
     assert counts["accepted_adjudications"] == counts["applied_source_decisions"] == 0
-    if case == "pending":
+    if case in {"pending", "lower-limits"}:
         assert not report["response_results"]
         assert counts["missing_authenticated_answer_slots"] == counts["pending_adjudication_slots"]
     if case == "invalid_signature":
