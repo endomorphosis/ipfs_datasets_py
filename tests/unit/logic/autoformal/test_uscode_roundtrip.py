@@ -8,6 +8,17 @@ from ipfs_datasets_py.logic.autoformal import legal_source_family_lake as lake
 from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_paired_copy as pointer
 
 
+def test_collection_replay_rejects_changed_proof_and_recipe(tmp_path):
+    from ipfs_datasets_py.logic.autoformal import corpus_index as idx
+    line, _ = idx._item_layout("f3", *idx._flat_items(3))
+    assert p._collection_frame(line)[1]["different"] == "100"
+    with pytest.raises(ValueError, match="pivotal group"):
+        p._collection_frame(line+b"x")
+    (tmp_path/"site-fits.jsonl").write_bytes(b"{}\n")
+    with pytest.raises(ValueError, match="different collection training file"):
+        p._collection_training_files(tmp_path)
+
+
 @pytest.mark.parametrize("surface,mode,normalized", [
     ("may", "P", "may"), ("shall", "O", "must"), ("must", "O", "must"),
     ("must not", "F", "must not"), ("shall not", "F", "must not")])

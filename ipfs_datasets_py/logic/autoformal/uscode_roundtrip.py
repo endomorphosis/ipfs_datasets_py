@@ -11470,6 +11470,197 @@ def train_paired_release(directory, profile, *, train_file, validation_file, out
                 holdout_read=False, model_promoted=False, **_LIMITS)
 
 
+def _collection_frame(line):
+    """Rebuild the exact two valuations used to distinguish a conjunction from a disjunction."""
+    from . import corpus_index as index
+    key = line.split(b"\t", 2)[1].decode()
+    n = int(key[1:])
+    expected, cases = index._item_layout(key, *index._flat_items(n))
+    require(key == "f"+str(n) and line == expected, "changed pivotal group")
+    # With one true leaf and at least one false leaf, OR is
+    # true and AND is false. All true or all false agree.
+    require(cases["and"][1][:2] == (1,0) and cases["or"][1][:2] == (0,1),
+            "missing distinguishing assignment")
+    return n, dict(layout=key, evidence=sha(expected), different="1"+"0"*(n-1),
+                     agree=["0"*n, "1"*n], results=["or", "neither", "both"])
+
+
+def _collection_comparisons(rows, frames, vocab, *, marked=False, source_hash, binding):
+    """Reward preserving the printed operator, including silence, never a preferred legal theory."""
+    choices, certs, counts = [], [], Counter()
+    for row in rows:
+        require(row["split"] == "train", "only training groups may generate feedback")
+        fields = binding(row)
+        join = fields[-1]
+        frame = frames[row["arity"]]
+        require(frame["layout"] == "f"+str(row["arity"]), "wrong proof arity")
+        sample = _collection_pair(row, "encode",marked=marked)
+        rejected = []
+        for label in _ENUM_JOIN:
+            if label != join:
+                term = collection_term([*fields[:3],label])
+                wrong = _collection_pair(dict(row,term=term),"encode",marked=marked)
+                require(sample["source"] == wrong["source"] and collection_prose(term) == row["wording"]
+                        and sample["target"] != wrong["target"], "different group intervention")
+                rejected.append(wrong["target"])
+        certs.append(dict(id=row["id"], source=source_hash(row), printed=join, witness=frame,
+                          candidates=sha(wire([sample["target"],*rejected]))))
+        if any(set(s.split())-vocab for s in rejected):
+            counts["unavailable"] += 1
+            certs[-1]["status"] = "unavailable"
+            continue
+        choices.append(dict(id=sample["id"], target=sample["target"], rejected=rejected, reward=1.0))
+        counts["used"] += 1
+        counts[join or "silent"] += 1
+        certs[-1]["status"] = "checked"
+    require(choices and len(choices)==len({c["id"] for c in choices}), "empty or duplicate group training")
+    return choices,certs,counts
+
+
+def _matched_candidates(inputs, choices, options, out, rate, epochs, reward_weight, seed):
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_feedback as feedback
+
+    candidates = {}
+    for name, strength in [("matched", 0.0), ("checked", reward_weight)]:
+        candidates[name] = feedback.train_updates(inputs, choices, **options, out=out/name,
+            learning_rate=rate, epochs=epochs, reward_weight=strength, seed=seed, max_seconds=1800)
+    candidates["half"] = feedback.matched_blend(candidates["matched"], candidates["checked"],
+                                               **options, out=out/"half")
+    return candidates
+
+
+_COLLECTION_REPLAY = {
+    "site-fits.jsonl": "1a0201cb4f2749208b28d23785f8cf4864317b286777ece9b0721c505699c13c",
+    "site-contrast-fit.json": "921047ad1fa17b24dd5b12ad0d5f8141ae7438f35f133021518d9b07c85595eb",
+    "pairs/metadata.json": "4bf63b13cdaac1b1726798e3dc2ae8bbae34640225409e8681f2da24979617ec",
+    "site-proof/replay.json": "4bac3953fff923e6b144bddbbe1fafcf501e6f3a2f928ae019e0836862b5b2b1",
+}
+
+
+def _collection_training_files(base):
+    """Read just the two development splits, marked fit recipe and training-only certificates."""
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_feedback as fb
+    def checked(name,pin,limit=2<<20):
+        blob = fb.pointer._read(base/name,bound=limit)
+        require(sha(blob) == pin,"different collection training file "+name)
+        return blob
+    raw = {k:checked(k,v) for k,v in _COLLECTION_REPLAY.items()}
+    fits = [x for x in map(json.loads,raw["site-fits.jsonl"].splitlines()) if x["hidden"]==64]
+    update = json.loads(raw["site-contrast-fit.json"])
+    metadata = json.loads(raw["pairs/metadata.json"])
+    proof = json.loads(raw["site-proof/replay.json"])
+    require(len(fits) == 2 and fits[0]["parent"] is None and fits[1]["parent"] == fits[0]["report_sha256"]
+            and update["parent"] == fits[1]["report_sha256"] == proof["parent_sha256"]
+            and update["parent_checkpoint"] == fits[1]["checkpoint_sha256"]
+            and proof["passed"] and proof["items_sha256"] == update["evidence_sha256"]
+            and fits[0]["manifest_sha256"] == fits[1]["manifest_sha256"] == proof["manifest_sha256"]
+            == metadata["cohort_sha256"] == update["manifest_sha256"]
+            and metadata["holdout_included"] is metadata["canary_included"] is False,
+            "unmatched training releases")
+    frames = {}
+    readings = checked("site-proof/flat-witnesses.tsv",proof["files"]["flat-witnesses.tsv"]["sha256"])
+    for line in readings.splitlines(keepends=True):
+        n, frame = _collection_frame(line)
+        require(n not in frames,"duplicate group arity")
+        frames[n] = frame
+    require(sha(wire(frames)) == update["frames_sha256"] == proof["frames_sha256"],
+            "different item assignments")
+    def rows(split):
+        item = metadata[split]
+        p = base/"pairs"/(split+".jsonl")
+        require(p.resolve()==p and p.is_file() and p.stat().st_size == item["bytes"]
+                and file_sha(p)==item["sha256"], "different "+split+" corpus")
+        data = []
+        for start in range(0,item["rows"],4096):
+            page,_ = read_paired_examples(p,"collection",split=split,offset=start,limit=4096)
+            for row in page:
+                fields = parse_collection_term(row["lean"])
+                data.append(dict(id=row["id"],source=row["id"],split=split,term=row["lean"],wording=row["text"],
+                    arity=_collection_edge(fields[0]),continuation=fields[0][-1]==0,
+                    connector_options=[fields[-1]] if fields[-1] else ["and","or"],record_sha256=row["record_sha256"]))
+        require(len(data)==len({x["id"] for x in data})==item["rows"] and file_sha(p)==item["sha256"],
+                "changed collection corpus")
+        return data
+    train,valid = rows("train"),rows("validation")
+    stages = _definition_batches(train)
+    batches = [_collection_examples(x,marked=True) for x in stages]
+    validation = _collection_examples(valid,marked=True)
+    inputs = [fb.sha(fb.raw(b)) for b in batches]
+    tune = fb.sha(fb.raw(validation[:16]))
+    require(all(t["inputs"]==inputs and t["tune"]==tune and t["schema"]==_COLLECTION_MARKED
+                and t["canary_read"] is t["holdout_read"] is t["validation_used_for_gradients"] is False
+                for t in fits), "changed collection stage inputs")
+    vocab = {t for batch in batches for r in batch for k in ("source","target") for t in r[k].split()}
+    choices,certs,counts = _collection_comparisons(stages[-1],frames,vocab,marked=True,
+        binding=lambda r:parse_collection_term(r["term"]),source_hash=lambda r:r["record_sha256"])
+    require(checked("site-proof/certificates.json",update["certificates_sha256"],8<<20)==wire(certs)
+            and fb.sha(fb.raw(choices))==update["choices_sha256"] and counts==update["contrast_counts"],
+            "training choices differ from proof cache")
+    return train,valid,batches,validation,fits,update,choices
+
+
+def replay_collection_training(directory, *, out, from_scratch=False):
+    """Fit the pinned matched control, checked feedback and half step on the same CPU schedule.
+
+    By default start at the public second pass. Optionally reproduce the twelve preceding
+    stages from scratch. Report differences without changing the public selection. Receipt
+    hashes include elapsed times, so compare final tensor identities independently.
+    """
+    import torch
+    from functools import partial
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_feedback as fb
+
+    require(type(from_scratch) is bool and torch.get_num_threads()==1,"single CPU replay required")
+    root,output = Path(directory).absolute(), Path(out).absolute()
+    require(root.resolve()==root and output.resolve()==output and not output.exists()
+            and root not in output.parents, "new output outside the release required")
+    base = root/"collection/v1"
+    train,valid,batches,validation,fits,j,choices = _collection_training_files(base)
+    score = partial(_collection_metrics,marked=True)
+    fitted = []
+    descriptor = None
+    if not from_scratch:
+        selected,parent = paired_release_files(root,"collection")
+        require(selected["sha256"]==j["arms"]["matched"]["checkpoint"]
+                and parent["sha256"]==j["parent_checkpoint"], "changed public training parent")
+        descriptor = _load_paired_records(root,parent,[parent])["descriptor"]
+    output.mkdir(parents=True,exist_ok=False)
+    if from_scratch:
+        previous = None
+        for recipe in fits:
+            path = output/recipe["trial"]
+            fit = _fit_copy(train,valid,batches,validation,manifest_sha256=j["manifest_sha256"],out=path,
+                hidden=recipe["hidden"],epochs=recipe["epochs_per_stage"],seed=recipe["seed"],
+                parent_report=previous,parent_sha256=file_sha(previous) if previous else None,
+                schedule=recipe["schedule"],schema=_COLLECTION_MARKED,evaluate=score,
+                alphabet_check=j["manifest_sha256"])
+            previous = path/"report.json"
+            descriptor = fit["checkpoint"]
+            checks = [x["weights"]==y["weights"] for x,y in zip(fit["stages"],recipe["stages"],strict=True)]
+            fitted.append(dict(trial=recipe["trial"],steps=fit["steps"],same_tensors=checks,
+                               report_sha256=file_sha(previous)))
+    options = dict(parent_descriptor=descriptor,evidence_sha256=j["evidence_sha256"])
+    candidates = _matched_candidates(batches[-1],choices,options,output,j["learning_rate"],j["epochs"],
+                                     j["reward_weight"],j["seed"])
+    results = {}
+    for name,candidate in candidates.items():
+        model = fb.load_update(candidate,**options)
+        obs = score(model,valid)
+        source._snapshot_write(output/name/"validation.json",wire(obs))
+        results[name] = dict(checkpoint=candidate,updates=model["training"]["updates"],
+            weights=obs["weights"],same_tensors=obs["weights"]==j["arms"][name]["weights"],
+            counts=obs["counts"],teacher_forced=obs["teacher_forced"],
+            validation_sha256=sha(wire(obs)))
+    result = dict(schema="uslm-collection-training-replay/v1",fits=fitted,arms=results,train_rows=len(train),
+        validation_rows=len(valid),torch=str(torch.__version__),from_scratch=from_scratch,
+        parent=descriptor["sha256"],choices_sha256=j["choices_sha256"],proof_cache_sha256=j["evidence_sha256"],
+        all_tensors_match=all(all(t["same_tensors"]) for t in fitted) and all(t["same_tensors"] for t in results.values()),
+        validation_used_for_gradients=False,holdout_read=False,canary_read=False,model_promoted=False,
+        lean_executed=False,**_LIMITS)
+    source._snapshot_write(output/"replay.json",wire(result))
+    return result
+
+
 def _paired_cli(argv=None):
     """Small offline interface used by the public model and dataset examples."""
     import argparse
@@ -11497,6 +11688,9 @@ def _paired_cli(argv=None):
             item.add_argument("--reading", choices=("opaque","coordinated"))
             item.add_argument("--lean-out", type=Path)
     check = sub.add_parser("score")
+    replay = sub.add_parser("retrain", help="replay collection training from the public CPU recipe")
+    replay.add_argument("--from-scratch", action="store_true", help="include both six-stage passes")
+    replay.add_argument("--output", type=Path, required=True)
     fit = sub.add_parser("fit")
     for item in (check, fit):
         item.add_argument("--validation", type=Path, required=True)
@@ -11523,7 +11717,10 @@ def _paired_cli(argv=None):
             return 0
         import torch
         torch.set_num_threads(1)
-        if args.action == "fit":
+        if args.action == "retrain":
+            require(profile == "collection" and extra is None, "retrain expects the base collection release")
+            result = replay_collection_training(directory,out=args.output,from_scratch=args.from_scratch)
+        elif args.action == "fit":
             result = train_paired_release(directory, profile, train_file=args.train,
                 validation_file=args.validation, train_limit=args.train_limit, validation_limit=args.validation_limit,
                 train_offset=args.train_offset, validation_offset=args.validation_offset,

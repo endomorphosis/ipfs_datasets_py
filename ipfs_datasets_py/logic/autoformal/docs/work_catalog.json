@@ -731,6 +731,7 @@
         "read_published_group",
         "read_paired_examples",
         "score_paired",
+        "replay_collection_training",
         "train_paired_release"
       ],
       "owning_tests": [

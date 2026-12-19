@@ -1275,16 +1275,7 @@ def train_definition_updates(directory, *, manifest_sha256, partitions, library,
                 evaluate=pairs._definition_metrics, out=out)
 
 
-def _matched_candidates(inputs, choices, options, out, rate, epochs, reward_weight, seed):
-    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_feedback as feedback
-
-    candidates = {}
-    for name, strength in [("matched", 0.0), ("checked", reward_weight)]:
-        candidates[name] = feedback.train_updates(inputs, choices, **options, out=out/name,
-            learning_rate=rate, epochs=epochs, reward_weight=strength, seed=seed, max_seconds=1800)
-    candidates["half"] = feedback.matched_blend(candidates["matched"], candidates["checked"],
-                                               **options, out=out/"half")
-    return candidates
+_matched_candidates = pairs._matched_candidates
 
 
 def _train_paired_updates(inputs, choices, summary, validation, parent, *, started, library, evidence_sha256,
@@ -6124,23 +6115,15 @@ _COLLECTION_UPDATE = "legal-uslm-collection-contrasts/v1"
 
 def _collection_frames(table, rows):
     """Check both assignments for each item against Lean. Bind every group to its own slots."""
-    from . import corpus_index as index
     pool = {r["id"]: r for r in rows}
     require(pool and len(pool) == len(rows), "repeated collection source")
     frames = {}
     with table.open("rb") as stream:
         for line in stream:
             if line.startswith(b"S\tf"):
-                key = line.split(b"\t", 2)[1].decode()
-                n = int(key[1:])
-                expected, cases = index._item_layout(key, *index._flat_items(n))
-                require(key == "f"+str(n) and n not in frames and line == expected, "changed pivotal group")
-                # With one true leaf and at least one false leaf, OR is
-                # true and AND is false. All true or all false agree.
-                require(cases["and"][1][:2] == (1,0) and cases["or"][1][:2] == (0,1),
-                        "missing distinguishing assignment")
-                frames[n] = dict(layout=key, evidence=sha(expected), different="1"+"0"*(n-1),
-                                 agree=["0"*n, "1"*n], results=["or", "neither", "both"])
+                n, frame = pairs._collection_frame(line)
+                require(n not in frames, "repeated pivotal group")
+                frames[n] = frame
             elif line.startswith(b"G\tE\t"):
                 fields = line.decode().removesuffix("\n").split("\t")
                 if fields[3] != "group":
@@ -6193,37 +6176,8 @@ def _collection_schedule(rows, mode, *, marked=False):
 
 
 def _collection_comparisons(rows, frames, vocab, *, marked=False):
-    """Reward preserving the printed operator, including silence, never a preferred legal theory."""
-    from collections import Counter
-
-    choices, certs, counts = [], [], Counter()
-    for row in rows:
-        require(row["split"] == "train", "only training groups may generate feedback")
-        fields = pairs._collection_binding(row)
-        join = fields[-1]
-        frame = frames[row["arity"]]
-        require(frame["layout"] == "f"+str(row["arity"]), "wrong proof arity")
-        sample = pairs._collection_pair(row, "encode",marked=marked)
-        rejected = []
-        for label in pairs._ENUM_JOIN:
-            if label != join:
-                term = pairs.collection_term([*fields[:3],label])
-                wrong = pairs._collection_pair(dict(row,term=term),"encode",marked=marked)
-                require(sample["source"] == wrong["source"] and pairs.collection_prose(term) == row["wording"]
-                        and sample["target"] != wrong["target"], "different group intervention")
-                rejected.append(wrong["target"])
-        certs.append(dict(id=row["id"], source=sha(wire(row)), printed=join, witness=frame,
-                          candidates=sha(wire([sample["target"],*rejected]))))
-        if any(set(s.split())-vocab for s in rejected):
-            counts["unavailable"] += 1
-            certs[-1]["status"] = "unavailable"
-            continue
-        choices.append(dict(id=sample["id"], target=sample["target"], rejected=rejected, reward=1.0))
-        counts["used"] += 1
-        counts[join or "silent"] += 1
-        certs[-1]["status"] = "checked"
-    require(choices and len(choices)==len({c["id"] for c in choices}), "empty or duplicate group training")
-    return choices,certs,counts
+    return pairs._collection_comparisons(rows,frames,vocab,marked=marked,binding=pairs._collection_binding,
+                                         source_hash=lambda row:sha(wire(row)))
 
 
 def train_collection_updates(directory, *, marked=False, **inputs):

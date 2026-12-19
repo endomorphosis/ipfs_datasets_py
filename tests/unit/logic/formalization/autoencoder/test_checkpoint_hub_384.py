@@ -231,6 +231,59 @@ def test_group_refusal_has_no_declaration_and_cannot_use_adjacent_book(tmp_path,
         hub.fetch_paired_files(**args,saved_group=group,verify_only=True)
 
 
+def test_collection_download_v3_scopes_catalog_weights_and_training(tmp_path):
+    data, _ = _paired_inventory(tmp_path)
+    weight = data["models"].pop("ground")[0]
+    data["schema"] = "paired-uslm-download/v3"
+    data["models"]["collection"] = [weight]
+    runtime, prefix = hub._COLLECTION_RUNTIME, hub._COLLECTION
+    paths = [name.replace("runtime/",runtime).replace("examples/ground/","examples/collection/")
+             .replace("pairs/ground/",prefix+"pairs/") for name in data["files"]]
+    paths.extend([runtime+"ORIGIN.json", runtime+"ipfs_datasets_py/logic/formalization/autoencoder/checkpoint_hub.py",
+                  prefix+"checkpoints/"+weight+".json", "lean/library/USCodeBooks/T01.lean",
+                  "lean/library/USCodeBooks/T01.tsv","lean/library/USCodeBody.lean","lean/library/USCodeBooks.lean",
+                  "lean/library/USCodeCorpus.lean","lean/library/USCodeEnumerations.lean","lean/library/enumerations.tsv"])
+    paths.extend(prefix+n for n in (*hub._COLLECTION_CATALOG,*hub._COLLECTION_TRAIN))
+    data["files"] = {name:dict(bytes=7,sha256=weight) for name in paths}
+    index = tmp_path/"downloads.json"
+
+    def plan(training):
+        index.write_bytes(hub._raw(data))
+        sha = hashlib.sha256(index.read_bytes()).hexdigest()
+        return hub._paired_inventory(index,sha,"collection",training=training,library=False,book="usc01.xml")
+
+    small = plan(False)
+    assert small[prefix+"checkpoints/"+weight+".json"]["kind"] == "model"
+    assert "checkpoints/selection.json" not in small and "lean/library/enumerations.tsv" in small
+    assert prefix+"pairs/train.jsonl" not in small and prefix+"site-fits.jsonl" not in small
+    full = plan(True)
+    assert full[prefix+"site-proof/replay.json"]["kind"] == full[prefix+"pairs/train.jsonl"]["kind"] == "dataset"
+    assert full[prefix+"site-fits.jsonl"]["kind"] == full[prefix+"lock.json"]["kind"] == "model"
+    data["schema"] = "paired-uslm-download/v2"
+    with pytest.raises(ValueError,match="v3"):
+        plan(True)
+    data["schema"] = "paired-uslm-download/v3"
+    data["files"][prefix+"checkpoints/"+weight+".json"]["sha256"] = "0"*64
+    with pytest.raises(ValueError,match="wrong checkpoint"):
+        plan(False)
+
+
+def test_new_group_project_requires_pinned_lean_items_and_project(tmp_path):
+    record = dict(files={},schema="paired-uslm-download/v3")
+    opts = dict(grouped=True,saved_group=None,book=None)
+    with pytest.raises(ValueError,match="project file"):
+        hub._paired_group_files(record,"all",**opts)
+    for base,group in (("lean/grouped/v3/",hub._GROUP_PROJECT_V3),("evidence/lake/",hub._GROUP_AUDIT),
+                       (hub._GROUP_ITEMS,hub._GROUP_AUXILIARY)):
+        record["files"].update({base+n:dict(sha256=h) for n,h in group.items()})
+    planned = hub._paired_group_files(record,"all",**opts)
+    assert hub._GROUP_ITEMS+"USCodeItems.lean" in planned and "lean/grouped/lakefile.toml" not in planned
+    assert "lean/grouped/collection/lookup.json" in planned
+    record["files"][hub._GROUP_ITEMS+"layouts.tsv"]["sha256"] = "0"*64
+    with pytest.raises(ValueError,match="project file"):
+        hub._paired_group_files(record,"all",**opts)
+
+
 def test_group_reports_require_all_source_bindings_and_success():
     line = b"info: Part.lean:194:0: 'Part.Scope.translation' does not depend on any axioms\n"
     end = b"Build completed successfully (3 jobs).\n"
