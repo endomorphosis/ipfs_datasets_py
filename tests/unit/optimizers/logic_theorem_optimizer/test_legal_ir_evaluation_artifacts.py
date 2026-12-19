@@ -3836,6 +3836,14 @@ def test_reviewed_rich_heldout_checks_logical_subsections_before_producer(same_i
     pytest.param("9999(b)(A)", "9999(b);subsection=a", False, id="case-distinct-siblings"),
     pytest.param("9999(b)", "9999(b);subsection=2", True, id="train-parent"),
     pytest.param("9999(b)(2)", "9999;subsection=b", True, id="holdout-parent"),
+    pytest.param("9998-10000", "9999", True, id="train-range-interior"),
+    pytest.param("10000(a)", "9998-10000", True, id="holdout-range-endpoint-child"),
+    pytest.param("9998(a)–10000(b)", "9999(2)", True, id="parenthetical-range-interior"),
+    pytest.param("9998(a)-10000(b)", "10000(b)(1)", True, id="parenthetical-range-endpoint-descendant"),
+    pytest.param("9998-10000", "10000-10002", True, id="range-overlap"),
+    pytest.param("9998-10000", "10001", False, id="range-adjacent-section"),
+    pytest.param("9998-10000", "10001-10003", False, id="disjoint-ranges"),
+    pytest.param("9998-2", "9998", False, id="numeric-hyphenated-section"),
 ])
 def test_reviewed_rich_heldout_groups_usc_occurrences_across_editions(
         version, train_provision, holdout_provision, overlap):
@@ -8873,3 +8881,33 @@ def test_reviewed_llama_prefill_refuses_unmatched_saved_inputs(
         pins["expected_bounded_sha256"] = "0" * 64
     with pytest.raises(_producer_owner.InvalidEvaluationArtifactError, match=message):
         _compare_llama_prefill(unchunked, bounded, **pins)
+
+
+@pytest.mark.parametrize("family", ("Llama", "Qwen"))
+def test_reviewed_source_layout_comparator_preserves_public_profile_and_artifact_pins(monkeypatch, family):
+    standard, layouts = object(), object()
+    before_sha256, after_sha256 = "1" * 64, "2" * 64
+    profiles = ("chatml-complete-legal-ir/v1", "llama-chatml-field-layouts/v1") if family == "Llama" else (
+        "qwen2-chatml-complete-legal-ir/v1", "qwen2-chatml-field-layouts/v1"
+    )
+
+    def replay(before, after, **options):
+        assert before is standard and after is layouts
+        assert options == {
+            "expected_before_sha256": before_sha256, "expected_after_sha256": after_sha256,
+            "cache_source_epoch_profile": None, "llama_cache_profiles": None,
+            "source_conditioning_family": family,
+        }
+        return {
+            "before_source_generation": {"fixed_commitment": {"generation_policy": {"conditioning_profile": profiles[0]}}},
+            "after_source_generation": {"fixed_commitment": {"generation_policy": {"conditioning_profile": profiles[1]}}},
+            "denominator": 3, "retention_rate": None,
+        }
+
+    monkeypatch.setattr(_producer_owner, "_compare_reviewed_source_span_artifacts", replay)
+    compare = getattr(_producer_owner, f"compare_reviewed_{family.lower()}_source_conditioning_profiles")
+    report = compare(standard, layouts, expected_standard_sha256=before_sha256,
+                     expected_field_layouts_sha256=after_sha256)
+    assert report["schema"] == f"reviewed-{family.lower()}-source-conditioning-comparison/v1"
+    assert report["compared_conditioning_profiles"] == {"before": profiles[0], "after": profiles[1]}
+    assert report["denominator"] == 3 and "retention_rate" not in report

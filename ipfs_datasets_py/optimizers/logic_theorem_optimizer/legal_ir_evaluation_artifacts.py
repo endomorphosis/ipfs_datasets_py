@@ -2555,6 +2555,12 @@ __all__ += ["evaluate_reviewed_source_contrasts"]
 
 _LLAMA_CACHE_COMPARISON = ("builtin-llama-dynamic-kv/v1", "builtin-llama-shared-prefix-kv/v1")
 _LLAMA_PREFILL_COMPARISON = ("builtin-llama-shared-prefix-kv/v1", "builtin-llama-bounded-prefill-kv/v1")
+_SOURCE_CONDITIONING_COMPARISONS = {
+    "Llama": ("reviewed-decoder-source-producer-policy/v3",
+              ("chatml-complete-legal-ir/v1", "llama-chatml-field-layouts/v1")),
+    "Qwen": ("reviewed-decoder-source-producer-policy/v4",
+             ("qwen2-chatml-complete-legal-ir/v1", "qwen2-chatml-field-layouts/v1")),
+}
 
 
 def compare_reviewed_llama_cache_profiles(baseline, shared_prefix, *,
@@ -2600,12 +2606,26 @@ def compare_reviewed_qwen_source_conditioning_profiles(
     limits. The observed scores and emitted tokens are paired by reviewed row.
     This replays saved evidence without opening a checkpoint or running a model.
     """
-    result = _compare_reviewed_source_span_artifacts(
-        standard, field_layouts, expected_before_sha256=expected_standard_sha256,
-        expected_after_sha256=expected_field_layouts_sha256, cache_source_epoch_profile=None,
-        llama_cache_profiles=None, qwen_source_conditioning_profiles=True,
+    return _compare_reviewed_source_conditioning(
+        standard, field_layouts, expected_standard_sha256, expected_field_layouts_sha256, family="Qwen",
     )
-    result["schema"] = "reviewed-qwen-source-conditioning-comparison/v1"
+
+
+def compare_reviewed_llama_source_conditioning_profiles(
+        standard, field_layouts, *, expected_standard_sha256, expected_field_layouts_sha256):
+    """Compare saved source-only Llama panels with one checkpoint and two public prompt layouts."""
+    return _compare_reviewed_source_conditioning(
+        standard, field_layouts, expected_standard_sha256, expected_field_layouts_sha256, family="Llama",
+    )
+
+
+def _compare_reviewed_source_conditioning(standard, field_layouts, standard_sha256, layouts_sha256, *, family):
+    result = _compare_reviewed_source_span_artifacts(
+        standard, field_layouts, expected_before_sha256=standard_sha256,
+        expected_after_sha256=layouts_sha256, cache_source_epoch_profile=None,
+        llama_cache_profiles=None, source_conditioning_family=family,
+    )
+    result["schema"] = f"reviewed-{family.lower()}-source-conditioning-comparison/v1"
     result["scope"] = "paired_public_prompt_layouts_on_one_declared_frozen_heldout_component"
     result["compared_conditioning_profiles"] = {
         key: result[key + "_source_generation"]["fixed_commitment"]["generation_policy"]["conditioning_profile"]
@@ -2855,7 +2875,7 @@ def _paired_complete_norm_scores(prior, current):
 
 def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sha256,
                                              expected_after_sha256, cache_source_epoch_profile,
-                                             llama_cache_profiles, qwen_source_conditioning_profiles=False,
+                                             llama_cache_profiles, source_conditioning_family=None,
                                              matched_context_inputs=None, compact_panel=None):
     import json
     from hashlib import sha256
@@ -3311,7 +3331,7 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
             elif qwen2_generation:
                 conditioning_profiles = {"qwen2-chatml-complete-legal-ir/v1", "qwen2-chatml-field-layouts/v1"}
             else:
-                conditioning_profiles = {"chatml-complete-legal-ir/v1"}
+                conditioning_profiles = set(_SOURCE_CONDITIONING_COMPARISONS["Llama"][1])
             generation_profiles = ({"builtin-qwen2-dynamic-kv/v1"} if qwen2_generation else
                                    {"builtin-llama-dynamic-kv/v1", "builtin-llama-shared-prefix-kv/v1",
                                     "builtin-llama-bounded-prefill-kv/v1"})
@@ -3682,19 +3702,19 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
                     next_generation.get("checkpoint_source_commitments")
                 and prior_config["checkpoint_declarations"] == next_config["checkpoint_declarations"],
                 "Llama cache comparison requires the same checkpoint pair, source and declarations")
-    if qwen_source_conditioning_profiles:
+    if source_conditioning_family:
         require(prior_generation is not None
                 and all("rich_training_context" not in config for config in (prior_config, next_config)),
-                "Qwen conditioning comparison requires observed source-only panels")
+                f"{source_conditioning_family} conditioning comparison requires observed source-only panels")
+        policy_schema, profiles = _SOURCE_CONDITIONING_COMPARISONS[source_conditioning_family]
         projected_commitments = []
-        for generation, profile in zip((prior_generation, next_generation),
-                ("qwen2-chatml-complete-legal-ir/v1", "qwen2-chatml-field-layouts/v1"), strict=True):
+        for generation, profile in zip((prior_generation, next_generation), profiles, strict=True):
             fixed = generation["fixed_commitment"]
             policy = fixed.get("generation_policy")
-            require(fixed["schema"] == "reviewed-decoder-source-producer-policy/v4"
+            require(fixed["schema"] == policy_schema
                     and generation["input_receipt"] is not None
                     and type(policy) is dict and policy.get("conditioning_profile") == profile,
-                    "Qwen conditioning comparison requires standard and field-layout observations in order")
+                    f"{source_conditioning_family} conditioning comparison requires standard and field-layout observations in order")
             projected_commitments.append({
                 **fixed, "generation_policy": {key: value for key, value in policy.items()
                                                 if key != "conditioning_profile"},
@@ -3703,7 +3723,7 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
                 and prior_generation.get("checkpoint_source_commitments") ==
                     next_generation.get("checkpoint_source_commitments")
                 and prior_config["checkpoint_declarations"] == next_config["checkpoint_declarations"],
-                "Qwen conditioning comparison requires the same checkpoint pair, source and declarations")
+                f"{source_conditioning_family} conditioning comparison requires the same checkpoint pair, source and declarations")
     if prior_generation is not None and matched_context_inputs is None:
         require(("checkpoint_source_commitments" in prior_generation) == ("checkpoint_source_commitments" in next_generation),
                 "retention checkpoint provenance routes differ")
@@ -4089,7 +4109,8 @@ def _compare_reviewed_llama_token_traces(references, baseline, candidate, *, can
 
 
 __all__ += ["compare_reviewed_source_span_retention", "compare_reviewed_llama_cache_profiles",
-            "compare_reviewed_llama_prefill_profiles", "compare_reviewed_llama_context_profiles"]
+            "compare_reviewed_llama_prefill_profiles", "compare_reviewed_llama_context_profiles",
+            "compare_reviewed_llama_source_conditioning_profiles"]
 
 
 REVIEWED_DIGEST_CACHE_RETENTION_PROFILE = "reviewed-digest-cache-source-retention-profile/v1"

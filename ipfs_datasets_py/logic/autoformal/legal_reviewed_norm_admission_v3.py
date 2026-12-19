@@ -108,6 +108,7 @@ def _reviewed_units(body, source_inputs, relational_inputs):
           and set(source_inputs) == set(relational_inputs) == set(ids), "complete original source and IR inputs required")
     results, expected_artifacts = [], {}
     source_uses = legacy._ReviewedSourceUseTracker()
+    document_revisions = {}
     for unit in units:
         _keys(unit, {"unit_id", "kind", "source_version", "occurrence", "document_revision",
             "parent_unit_ids", "relational_profile", "relational_request_sha256", "source_artifact_id",
@@ -131,6 +132,10 @@ def _reviewed_units(body, source_inputs, relational_inputs):
         occurrence = source._bind_occurrence_to_parent(
             source._occurrence_shape(unit["occurrence"]), parent, extracted_text)
         source_uses.add(unit, version, occurrence)
+        # Distinct spans can share a source version, but cannot rename its revision.
+        revision = unit["document_revision"]
+        _need(document_revisions.setdefault(parent["record_cid"], revision) == revision,
+              "conflicting document revisions for one source version")
         if unit["kind"] == "definition":
             _need(parent["edition"] == body["governing_context"]["governing_edition"],
                   "governing definition source edition differs from the declared governing edition")

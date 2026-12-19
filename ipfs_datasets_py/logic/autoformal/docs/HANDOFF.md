@@ -1,5 +1,20 @@
 # Current handoff
 
+## Check the evidence used to validate a repair
+
+[Repair replay](ARCHITECTURE.md#verify-the-sources-in-a-repair-packet)
+now catches a changed source even when the observer returns the same
+span ID. In one fictional case the observer reported permission to
+disclose records for a span that prohibited disclosure. It previously
+passed. That case now fails, and a fresh replay of the unmodified
+packet still passes.
+
+Local checks covered saved packets, reopened DuckDB tasks and a
+temporary validator deployment. The projection fixture now supplies
+and checks the lease, session, fencing token and epoch used by the
+pinned Accelerate revision. No live queue, deployment or reviewer
+decision changed.
+
 ## Recheck a saved census before closing a repair
 
 The [census check](ARCHITECTURE.md#decide-whether-a-span-still-needs-repair)
@@ -14975,3 +14990,37 @@ The held-out feedback and saved ablation paths now keep proof-success and symbol
 The existing eight CPU shards now run eight frozen-tokenizer retention cases in an isolated pinned environment on shard zero. They previously stopped during setup with the modern dependencies. Local validation executed all eight frozen cases and verified the disjoint 1,028-case modern collection, preserving the 1,036-case selection and the existing matrix. The modern population was collected for this partition check.
 
 The retained Qwen optimizer line records three updates and zero exact outputs on three matched fictional holdout cases before and after. The original artifacts needed to independently rerun that exact pair remain unavailable. Independently replayable prompt-only traces produce zero complete outputs on either layout. An authored Lean/prose control changes all four first output tokens after four optimizer steps and still produces zero complete outputs. These scopes remain separate. The existing six-request Title 10 return kit has 54 active blank review slots and 42 deferred slots. The pilot remains pending independent returns.
+
+### Reviewed source revisions and benchmark terminal dispositions
+
+V3 admission now requires disjoint passages bound to the same exact source version to agree on the document revision. A fictional component previously carried conflicting labels onto a single graph source-version node. Separate validated versions may retain separate labels. The 465 admission cases and 112 graph and source cases passed.
+
+The external benchmark now reconciles a generation status with any recorded terminal reason before scoring. Timeouts, empty outputs and transport failures cannot count as accepted predictions alongside a claimed completion. These results remain in the measured denominator. All 499 benchmark and promotion-gate cases passed.
+
+### Reviewed decoder replay and saved output-prefix diagnosis
+
+The production inference child verifies each physical transport with the existing typed restore, then matches its verified digest to the independent parent selection. This avoids repeating the same full-tree digest after restore. Parent acknowledgements, byte-leaf reads and the complete aggregate commitment remain in place. The inference cohort had 199 passes and 12 skips. The six updated signed-context controls passed. Across 13 paired isolated replays of the same fictional inputs, median child replay CPU fell from 303.13 to 241.45 ms, with equal decoded values.
+
+Saved token IDs show a separate decoder error. In the latest compact comparison two of three rows began with a source_text field and an exact prefix of the rank-one TRAIN exemplar. The third began with a context field. Neither field belongs to the required top-level LegalIR schema. The earlier saved source-only control instead echoed its own query in one invalid output and returned two incomplete rows. The observations retain their original weights, stops and fixture scope. They do not establish a trained or independently reviewed statutory result.
+
+### Matched source-only Llama prompt layouts
+
+The existing decoder now accepts an opt-in prompt with public LegalIR field layouts. The original prompt is unchanged. The saved comparison requires the same source rows, checkpoint and limits. All 29 selected policy, frame and saved-comparison cases passed locally.
+
+Both managed arms used the same zero-step vendor checkpoint and the same three fictional held-out inputs, with a 20-second stop per row. The standard prompt produced 2 allowed first keys and 0 exact typed outputs. The public layouts prompt produced 1 allowed first keys and 0 exact typed outputs. Their evaluation CPU times were 49.00 and 51.32 seconds. The earlier capacity and instrumentation refusals remain in the evidence. The profile is experimental and its fixture results leave independently reviewed statutory evaluation open.
+
+### Check proof selectors, held-out spans, conditions, and release URLs
+
+A proof-cache selector now reopens the persisted index when authority returns to it after a local write. A selector also refuses a result if authority changes or becomes unreadable during record verification. The three lookup surfaces have regressions for both cases, stable local selection, and exact historical access.
+
+The reviewed contrastive mask now checks protected source coordinates against every source unit in each replayed endpoint component, including governing definitions outside the two vector lanes. A differently worded held-out excerpt of the same source range can no longer enter the TRAIN mask through that dependency. An overlapping TRAIN excerpt retains its existing disposition. The signed fixtures cover reviewed V2, V3, and V4.
+
+The flat compiler preserves a trailing necessity clause such as “if approved, and only then” as unsupported. It retains the source range even when the terminal fragment is separated by punctuation or a line break. Partial compilation still retains independent neighboring rules. The source-withheld decompiler refuses the equivalent opaque condition and leaves quoted titles intact.
+
+Physical V4 identity-text release replay checks a supplied viewer URL against the captured physical source row. A sibling URL fails even when the text, checksum, and reviewed crosswalk agree. A matching or omitted URL retains the previous behavior. These admission, reconstruction, and cache controls use authored fixtures. The available Title 10 reviewer returns remain pending.
+
+### Successful proof receipts and held-out section ranges
+
+Strict proof-artifact validation now requires a successful native reconstruction outcome on the receipt supplying proof, trust and the exact obligation. Backend-only and failed receipts remain readable as historical evidence. Eight false acceptances reproduced through validation and proof export. All 242 current artifact, translation, source-map and compiler-API cases passed.
+
+The reviewed rich-context split guard now detects overlap between explicitly ordered decimal U.S. Code section intervals across editions. It compares parenthetical endpoints conservatively at section granularity and preserves signed identities. Ten previously accepted overlapping cases now stop before the producer, with 36 fictional V2/V3 cases passing. Alphanumeric and dotted range ordering remain outside this comparison. This check does not select an interpretation or admit the pending Title 10 pilot.

@@ -45,19 +45,22 @@ def baseline_packet(parent: dict, parent_digest: str, *, census: dict,
     The parent task and its original preserve list are immutable. A new task's
     completion never completes its parent or conceals other baseline failures.
     """
-    from .supervisor_queue import SCHEMA, canonical_bytes, repair_packets
+    from .supervisor_queue import _check_roster, _observed_source, canonical_bytes, repair_packets
     if hashlib.sha256(canonical_bytes(parent)).hexdigest() != parent_digest:
         raise ValueError("parent packet differs from sealed lineage")
+
     old_rows = [parent["row"], *parent["preserve_rows"]]
+    _check_roster(old_rows)
     rows = census.get("rows")
     if (type(rows) is not list or len(rows) != len(old_rows)
-            or [row.get("id") for row in rows] != [row["source_span_id"] for row in old_rows]
             or any(row.get("text") != old["text"] for row, old in zip(rows, old_rows))):
         raise ValueError("fresh census does not bind every parent source row")
+    observations = {old["source_span_id"]: _observed_source(old, row) for old, row in zip(old_rows, rows)}
+    # Only an explicit original failure may authorize the selected repair.
     selected = [row for row in rows if row["id"] == source_span_id]
-    if len(selected) != 1 or selected[0].get("agrees") is not False or selected[0].get("skipped"):
+    if (len(selected) != 1 or selected[0].get("agrees") is not False
+            or selected[0].get("skipped", False) is not False):
         raise ValueError("baseline repair must target a reproduced failure")
-    observations = {row["id"]: row for row in rows}
     fresh_rows = []
     for old in old_rows:
         observed = observations[old["source_span_id"]]
@@ -76,7 +79,8 @@ def baseline_packet(parent: dict, parent_digest: str, *, census: dict,
         "source_sha256": packet["row"]["text_sha256"],
         "baseline_census_sha256": hashlib.sha256(canonical_bytes(census)).hexdigest(),
         "original_failure": selected[0]["reason"],
-        "other_unresolved_sources": [row["id"] for row in rows if row["id"] != source_span_id and not row.get("agrees")],
+        "other_unresolved_sources": [key for key, row in observations.items()
+                                     if key != source_span_id and row.get("agrees") is not True],
         "parent_task_completed": False,
     }
     item["sha256"] = hashlib.sha256(canonical_bytes(packet)).hexdigest()

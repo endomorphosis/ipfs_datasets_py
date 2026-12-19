@@ -30,6 +30,7 @@ from .legal_ir_hammer import LegalIRHammerReport
 from .legal_ir_hammer_translation import (
     LEGAL_IR_HAMMER_RECONSTRUCTION_RECEIPT_SCHEMA_VERSION,
     LEGAL_IR_HAMMER_TRANSLATION_SCHEMA_VERSION,
+    HammerReconstructionOutcome,
     HammerReconstructionReceipt,
     HammerTranslationRecord,
     HammerTrustStatus,
@@ -1416,11 +1417,13 @@ def _validate_obligation_evidence(
     trusted_native_receipts = set()
     if require_trusted_native:
         # Evidence bindings summarize all routes. A trusted kernel policy must
-        # find its proof, trust and checked reconstruction on one receipt.
+        # find its proof, trust and successful checked reconstruction outcome
+        # on one receipt.
         trusted_native_receipts = {
             (receipt.obligation_id, receipt.input_formula_id)
             for receipt in value.reconstruction_receipts
             if receipt.receipt_id
+            and receipt.outcome is HammerReconstructionOutcome.NATIVE_RECONSTRUCTION
             and receipt.backend_proved
             and receipt.trusted
             and receipt.trust_status is HammerTrustStatus.TRUSTED

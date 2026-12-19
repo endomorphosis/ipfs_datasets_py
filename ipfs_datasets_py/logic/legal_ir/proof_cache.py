@@ -1478,6 +1478,10 @@ class LegalProofCache:
                         self._check_index_records(self._verified_record_generations)
                     self._disk_index_stamp = stamp
                     self._disk_selectors_need_reload = stamp is None
+                elif record_path is not None:
+                    # The local selection can change without a legacy index write.
+                    # A later return to legacy authority must reload that index.
+                    self._disk_selectors_need_reload = True
                 self._index_record(record)
         self._shadow_write(record)
         return record
@@ -1541,10 +1545,16 @@ class LegalProofCache:
         self, select_cid: Callable[[], str], *, reload_on_miss: bool = False,
     ) -> LegalProofRecord:
         """Check the current legacy selection under the shared cache lock."""
-        if self.root is None or not self._legacy_index_allowed():
-            if self.root is None and reload_on_miss:
+        if self.root is None:
+            if reload_on_miss:
                 self._reload(automatic=True)
             return self.get(select_cid())
+        if not self._legacy_index_allowed():
+            record = self._get_record(select_cid())
+            if self._legacy_index_allowed():
+                raise LegalProofCacheError("proof index policy changed during selection")
+            self._hits += 1
+            return record
 
         records_dir = self.root / "records"
         with self._disk_cache_lock(exclusive=False):

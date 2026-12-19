@@ -285,8 +285,14 @@ def test_native_duckdb_restart_idempotence_and_sealed_evidence(tmp_path: Path):
         bridge = DatabasePortalExecutionBridge(task_source=source, attempt_root=tmp_path / "attempts",
                                               portal_factory=lambda *args: None)
         attempt = SimpleNamespace(task_cid=record.task_cid, task_alias=record.task_alias,
-                                  attempt_id="attempt-test", claim_id="claim-test", attempt_number=1)
+                                  attempt_id="attempt-test", claim_id="claim-test", attempt_number=1,
+                                  lease_id="test-lease", owner_session_id="test-owner",
+                                  fencing_token=42, fence_epoch=3)
         projection = bridge._render_projection(attempt, record)
+        assert "- Database lease ID: test-lease" in projection
+        assert "- Database owner session ID: test-owner" in projection
+        assert "- Database fencing token: 42" in projection
+        assert "- Database fence epoch: 3" in projection
         assert "- Outputs: ipfs_datasets_py/logic/legal_ir/canonical_decompiler.py," in projection
         assert repair_outputs(items[0]["packet"], items[0]["sha256"])[-1] in projection
         assert "- Validation: python3 scripts/ops/legal_ir/validate_autoformal_repair.py " in projection
@@ -368,3 +374,228 @@ def test_changed_model_captures_are_not_deduplicated(tmp_path):
         result = enqueue_repairs(source, packets(changed, model_identity="next-model"),
                                  packet_directory=tmp_path / "packets")
         assert result["task_count"] == 1
+
+
+def _successful_replay(samples, inference):
+    return {"agrees": True, "operative": len(samples), "agreed": len(samples), "rows": [
+        {"id": row["id"], "text": row["text"], "agrees": True, "status": "agree", "skipped": False}
+        for row in samples
+    ]}
+
+
+@pytest.mark.parametrize("patch", [
+    {"text": "The agency may disclose records."},
+    {"source_span_id": "source-1"},
+    {"text_sha256": "0" * 64},
+    {"entry_cid": "another-document"},
+    {"legal_id": "another-unit"},
+    {"canonical_citation": "another-edition"},
+    {"skipped": 0},
+    {"compilation_complete": False},
+    {"compiler_result": {"status": "compiled", "components": [{"compilation_complete": False}]}},
+    {"unsupported_fields": ["recipient"]},
+    {"status": "gap"},
+])
+def test_repair_evidence_rejects_contradictory_preserve_observations(tmp_path, patch):
+    from ipfs_datasets_py.logic.autoformal.supervisor_queue import persist_packet
+
+    item = packets()[0]
+    path = persist_packet(tmp_path, item["packet"], item["sha256"])
+    packet = read_packet(path, item["sha256"])
+
+    def census(samples, inference):
+        report = _successful_replay(samples, inference)
+        report["rows"][1].update(patch)
+        return report
+
+    result = replay_packet(packet, census=census)
+    assert result["passed"] is False
+    assert result["checked_count"] == 2
+    assert [f["id"] for f in result["failures"]] == ["source-2"]
+    assert result["admitted"] is result["formalized"] is False
+
+
+@pytest.mark.parametrize("patch", [{"agrees": False}, {"agreed": 1}, {"operative": True}])
+def test_repair_evidence_checks_supplied_totals_against_the_bound_population(patch):
+    packet = packets()[0]["packet"]
+
+    def census(samples, inference):
+        return {**_successful_replay(samples, inference), **patch}
+
+    assert not replay_packet(packet, census=census)["passed"]
+
+
+@pytest.mark.parametrize("change", ["text", "nested", "packet"])
+def test_repair_evidence_binds_inputs_across_census(change):
+    from ipfs_datasets_py.logic.autoformal.supervisor_queue import canonical_bytes
+
+    original = agreement()
+    original["rows"][0]["capture"] = {"triples": [{"object": "records"}]}
+    packet = packets(original)[0]["packet"]
+    before = canonical_bytes(packet)
+
+    def census(samples, inference):
+        if change == "text":
+            samples[1]["text"] = "A different rule."
+        elif change == "nested":
+            inference["captures"][0]["triples"][0]["object"] = "permits"
+        else:
+            packet["row"]["source_span_id"] = samples[0]["id"] = "other"
+        return {"rows": [{"id": s["id"], "agrees": True} for s in samples]}
+
+    result = replay_packet(packet, census=census)
+    if change != "packet":
+        assert canonical_bytes(packet) == before
+    assert not result["passed"]
+
+
+@pytest.mark.parametrize("patch", [
+    {"compilation_complete": False}, {"agrees": "false"}, {"skipped": "true"},
+])
+def test_repair_evidence_does_not_promote_malformed_rows_to_preserves(patch):
+    from ipfs_datasets_py.logic.autoformal.supervisor_queue import native_agreement_batches
+
+    data = agreement()
+    data["rows"][1].update(patch)
+    batches = native_agreement_batches(data, limit=1)
+    assert [b["rows"][0]["source_span_id"] for b in batches] == ["source-1", "source-2"]
+    assert all(b["rows"][0]["agrees"] is False for b in batches)
+    with pytest.raises(RepairQueueError, match="no approved"):
+        packets(data)
+
+
+@pytest.mark.parametrize("patch", [
+    {"agrees": "false"}, {"skipped": 0}, {"compiler_result": {"fields": ["scope"]}},
+])
+def test_repair_evidence_versioned_baseline_discloses_unconfirmed_preserves(patch):
+    from ipfs_datasets_py.logic.autoformal.extended_repair import baseline_packet
+
+    parent = packets()[0]
+    old = [parent["packet"]["row"], *parent["packet"]["preserve_rows"]]
+    rows = [{**row, "id": row["source_span_id"]} for row in old]
+    rows[1].update(patch)
+    item = baseline_packet(parent["packet"], parent["sha256"], census={"rows": rows},
+                           source_span_id="source-1", code_identity="new-code")
+    assert item["packet"]["preserve_rows"] == []
+    assert item["packet"]["revision"]["other_unresolved_sources"] == ["source-2"]
+
+
+def test_repair_evidence_versioned_baseline_requires_actual_failure():
+    from ipfs_datasets_py.logic.autoformal.extended_repair import baseline_packet
+
+    parent = packets()[0]
+    old = [parent["packet"]["row"], *parent["packet"]["preserve_rows"]]
+    rows = [{**row, "id": row["source_span_id"]} for row in old]
+    rows[0]["skipped"] = 0
+    with pytest.raises(ValueError, match="reproduced failure"):
+        baseline_packet(parent["packet"], parent["sha256"], census={"rows": rows},
+                        source_span_id="source-1", code_identity="new-code")
+
+
+def test_repair_evidence_does_not_let_a_foreign_digest_be_rewritten():
+    data = agreement()
+    data["rows"][1]["text_sha256"] = "0" * 64
+    with pytest.raises(RepairQueueError, match="digest"):
+        packets(data)
+
+
+def test_repair_evidence_refuses_ambiguous_source_identity():
+    data = agreement()
+    data["rows"][1]["source_span_id"] = "source-1"
+    with pytest.raises(RepairQueueError, match="duplicate"):
+        packets(data)
+
+
+def test_repair_evidence_retains_legacy_and_fresh_census_forms():
+    from ipfs_datasets_py.logic.autoformal.supervisor_queue import native_agreement_batches
+
+    item = packets()[0]
+    assert replay_packet(item["packet"], census=_successful_replay)["passed"]
+    assert replay_packet(item["packet"], census=lambda samples, _: {
+        "rows": [{"id": s["id"], "agrees": True} for s in samples],
+    })["passed"]
+    assert replay_packet(item["packet"])["passed"]
+    data = agreement()
+    data["rows"][1].update(compilation_complete=True)
+    data["rows"].append({"skipped": True, "agrees": False, "reason": "inactive"})
+    assert packets(native_agreement_batches(data)[0])[0]["sha256"] == item["sha256"]
+
+
+@pytest.mark.parametrize("patch", [{"source_span_id": "source-1"}, {"text_sha256": "0" * 64},
+                                   {"entry_cid": "foreign"}, {"legal_id": "foreign"}])
+def test_repair_preserve_identity_rejects_foreign_baseline(patch):
+    from ipfs_datasets_py.logic.autoformal.extended_repair import baseline_packet
+
+    parent = packets()[0]
+    old = [parent["packet"]["row"], *parent["packet"]["preserve_rows"]]
+    rows = [{**row, "id": row["source_span_id"]} for row in old]
+    rows[1].update(patch)
+    with pytest.raises(ValueError, match="every parent source"):
+        baseline_packet(parent["packet"], parent["sha256"], census={"rows": rows},
+                        source_span_id="source-1", code_identity="new-code")
+
+
+def test_repair_preserve_identity_detaches_nested_captures():
+    from ipfs_datasets_py.logic.autoformal.supervisor_queue import canonical_bytes
+    import hashlib
+
+    data = agreement()
+    data["rows"][1]["capture"] = {"triples": [{"object": "records"}]}
+    item = packets(data)[0]
+    data["rows"][1]["capture"]["triples"][0]["object"] = "substituted"
+    assert hashlib.sha256(canonical_bytes(item["packet"])).hexdigest() == item["sha256"]
+
+
+def test_repair_preserve_identity_recheck_saved_text_before_callback():
+    packet = packets()[0]["packet"]
+    packet["preserve_rows"][0]["text"] += " Except in June."
+    calls = []
+
+    def census(samples, inference):
+        calls.append("called")
+        return _successful_replay(samples, inference)
+
+    with pytest.raises(RepairQueueError, match="digest"):
+        replay_packet(packet, census=census)
+    assert not calls
+
+
+def test_repair_preserve_identity_keeps_real_gap_visible():
+    data = agreement()
+    data["rows"][0]["text"] = (
+        "The agency shall file notice; but the clerk shall do so until further notice."
+    )
+    actual = replay_packet(packets(data)[0]["packet"])
+    assert actual["passed"] is False
+    assert actual["checked_count"] == 2
+    assert actual["failures"][0]["id"] == "source-1"
+    # The checker reports the earlier surface loss before the incomplete flag.
+    assert actual["failures"][0]["reason"] == "qualifier_not_in_decompilation"
+
+
+@pytest.mark.parametrize("status", ["gap", "non_operative", "inactive"])
+def test_repair_input_status_overrules_an_obsolete_positive(status):
+    from ipfs_datasets_py.logic.autoformal.supervisor_queue import native_agreement_batches
+
+    data = agreement()
+    data["rows"][1]["status"] = status
+    batches = native_agreement_batches(data, limit=1)
+    assert len(batches) == 2
+    assert batches[1]["rows"][0]["agrees"] is False
+    with pytest.raises(RepairQueueError, match="no approved"):
+        packets(data)
+
+
+def test_repair_input_status_keeps_ordinary_operative_rows():
+    data = agreement()
+    data["rows"][0]["status"] = "gap"
+    data["rows"][1]["status"] = "agree"
+    assert packets(data) == packets()
+
+
+@pytest.mark.parametrize("patch", [{"agrees": 1}, {"agrees": True, "skipped": 0}])
+def test_repair_input_status_does_not_trust_numeric_decisions(patch):
+    data = agreement()
+    data["rows"][1].update(patch)
+    with pytest.raises(RepairQueueError, match="no approved"):
+        packets(data)

@@ -2016,3 +2016,25 @@ def test_decompiler_preserves_objects_without_an_operative_mental_state(calendar
         CompilerRequest(result.text, "literal-object-control", atom_vocabulary=vocabulary)
     )
     assert inverse.status is OperationStatus.SUCCESS and inverse.canonical_ir == ir
+
+
+@pytest.mark.parametrize("calendar_profile", [False, True], ids=["frozen", "named-calendar"])
+@pytest.mark.parametrize("condition", ["approved,_only_then", "approved,_but_only_then", "approved_only_then"])
+def test_attached_necessity_tail_cannot_be_emitted_inside_an_opaque_condition(calendar_profile, condition):
+    rule = CanonicalRule("P", "agency", "file", "notice", conditions=(condition,))
+    request = _calendar_request(CanonicalRoundTripIR((rule,))) if calendar_profile else _request(rule)
+    result, receipt = SourceWithheldCanonicalDecompiler(profile=request.profile).decompile_with_receipt(request)
+
+    assert result.status is OperationStatus.ABSTAINED
+    assert result.error.code is CanonicalErrorCode.UNSUPPORTED_SEMANTICS
+    assert result.error.details == {"facet": "rule", "delimiter": "condition_direction"}
+    assert result.text is None and result.text_cid is None and receipt is None
+
+
+def test_attached_necessity_tail_preserves_quoted_condition_titles():
+    rule = CanonicalRule("P", "agency", "file", "notice", conditions=('event_titled_"only_then"',))
+    result, receipt = SourceWithheldCanonicalDecompiler().decompile_with_receipt(_request(rule))
+
+    assert result.status is OperationStatus.SUCCESS
+    assert result.text == 'Agency may file notice if event titled "only then".'
+    assert result.text_cid is not None and receipt is not None

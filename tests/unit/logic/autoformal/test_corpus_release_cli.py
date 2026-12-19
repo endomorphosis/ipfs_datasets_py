@@ -1220,13 +1220,13 @@ def _physical_closure_request(material, *, map_damage=None, reviewed_version=2, 
         elif packaged_corpus_variant == "published-schema-prefixed-source-checksum":
             corpus_rows[0]["source_checksum"] = "sha256:" + corpus_rows[0]["source_checksum"]
         elif packaged_corpus_variant == "published-schema-matching-official-source-url":
-            corpus_rows[0]["official_source_url"] = material["capture"]["documents"][0]["source_url"]
+            corpus_rows[0]["official_source_url"] = material["laws"][0]["source_url"]
         elif packaged_corpus_variant == "published-schema-null-official-source-url":
             corpus_rows[0]["official_source_url"] = None
         elif packaged_corpus_variant == "published-schema-wrong-official-source-url":
-            documents = material["capture"]["documents"]
-            assert documents[0]["source_url"] != documents[1]["source_url"]
-            corpus_rows[0]["official_source_url"] = documents[1]["source_url"]
+            laws = material["laws"]
+            assert laws[0]["source_url"] != laws[1]["source_url"]
+            corpus_rows[0]["official_source_url"] = laws[1]["source_url"]
         elif packaged_corpus_variant in ("published-schema-verification-failed",
                                          "published-schema-verification-conflict"):
             corpus_rows[0]["verification_result"] = packaged_corpus_variant.rsplit("-", 1)[1]
@@ -7152,6 +7152,30 @@ def test_physical_v4_identity_view_binds_published_source_checksum(physical_clos
     report = release.validate_uscode_release_closure_v4(raw, expected_request_sha256=pin)
     assert report["local_replay_complete"] is True
     assert report["release_ready"] is report["admitted"] is False
+
+
+@pytest.mark.parametrize("variant", [
+    "published-schema-matching-official-source-url",
+    "published-schema-null-official-source-url",
+    "published-schema-wrong-official-source-url",
+])
+def test_physical_v4_identity_view_matches_declared_url_to_captured_law(physical_closure_material_v3, variant):
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+
+    material = physical_closure_material_v3
+    assert material["official_dual_view"] is False
+    assert [doc["raw_row_metadata"]["source_url"] for doc in material["capture"]["documents"]] == [
+        row["source_url"] for row in material["laws"]
+    ]
+    request = reviewed_physical_whole_norm_control_v2(
+        material, packaged_corpus_variant=variant, derive_realization=False)
+    raw, pin = request["physical_request_raw"], request["physical_request_sha256"]
+    if variant == "published-schema-wrong-official-source-url":
+        with pytest.raises(release.ReleaseCoordinatorError, match="published row official source URL differs"):
+            release.validate_uscode_release_closure_v4(raw, expected_request_sha256=pin)
+    else:
+        assert_release_v3_byte_authority_only(
+            release.validate_uscode_release_closure_v4(raw, expected_request_sha256=pin))
 
 
 @pytest.mark.parametrize("variant", ["unselected-addition", "unselected-admitted"])

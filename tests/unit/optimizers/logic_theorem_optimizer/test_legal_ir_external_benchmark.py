@@ -144,6 +144,48 @@ def test_external_outcome_rates_use_every_enrolled_packet(disposition, expected)
     assert report.promotion_selection()["packet_ids"] == [selected.packet_id, control.packet_id]
 
 
+@pytest.mark.parametrize(("labels", "reason", "expected"), [
+    pytest.param({"outcome": "complete", "status": "decoded"}, None, "complete", id="valid-completion"),
+    pytest.param({"outcome": "complete"}, "generation_time_limit_without_eos",
+                 "unrecognized_or_conflicting", id="completion-conflicts-with-timeout"),
+    pytest.param({"status": "decoded"}, "output_limit_without_eos",
+                 "unrecognized_or_conflicting", id="decoded-conflicts-with-token-limit"),
+    pytest.param({"outcome": "complete"}, "empty_output",
+                 "unrecognized_or_conflicting", id="completion-conflicts-with-empty-output"),
+    pytest.param({"outcome": "complete"}, "invalid_output_transport",
+                 "unrecognized_or_conflicting", id="completion-conflicts-with-transport-error"),
+    pytest.param({"outcome": "abstained"}, "empty_output", "abstained", id="consistent-abstention"),
+    pytest.param({"outcome": "incomplete"}, "output_limit_without_eos", "incomplete", id="consistent-limit"),
+    pytest.param({}, "generation_time_limit_without_eos", "incomplete", id="explicit-timeout-without-status"),
+])
+def test_external_outcome_preserves_the_decoder_terminal_reason(labels, reason, expected):
+    selected, control = _packets()
+    prediction = {**_prediction(selected), **labels, "reason": reason}
+    report = evaluate_external_legal_expert_benchmark([selected, control], [prediction, _prediction(control)])
+    row, retained = report.packet_results
+    complete = expected == "complete"
+    assert row.accepted is complete and retained.accepted
+    saved = report.to_dict()
+    assert saved["generation_dispositions"]["packet_count"] == 2
+    assert saved["generation_dispositions"]["counts"][expected] == 1
+    assert saved["generation_dispositions"]["counts"]["unreported"] == 1
+    assert saved["measured_validity"]["semantic_pair_outcome_counts"]["prediction_not_complete"] == int(not complete)
+    assert saved["measured_validity"]["consistent_accepted_measured_packet_count"] == 1 + int(complete)
+    if reason is not None:
+        assert row.detail["prediction_disposition"] == {**labels, "reason": reason}
+        assert row.block_reasons == ("prediction_not_complete",)
+    assert external_benchmark_acceptance_consistent(row.to_dict()) is complete
+
+
+def test_external_acceptance_includes_a_saved_terminal_failure_reason():
+    packet = _packets()[0]
+    prediction = {**_prediction(packet), "status": "decoded"}
+    row = evaluate_external_legal_expert_benchmark([packet], [prediction]).packet_results[0].to_dict()
+    assert external_benchmark_acceptance_consistent(row)
+    row["detail"]["prediction_disposition"]["reason"] = "invalid_complete_norm_json"
+    assert not external_benchmark_acceptance_consistent(row)
+
+
 def test_external_outcome_rates_are_unavailable_for_empty_cohort():
     report = evaluate_external_legal_expert_benchmark([], [])
     dispositions = report.to_dict()["generation_dispositions"]

@@ -335,6 +335,8 @@ def _require_disjoint_reviewed_dependency_sources(group, subject, dependencies, 
     def usc_provisions_without_edition(identities):
         exact = set()
         subdivisions = {}
+        numbered_sections = {}
+        section_ranges = {}
         for *_, provision in identities:
             if not provision.startswith("usc:"):
                 continue
@@ -342,23 +344,52 @@ def _require_disjoint_reviewed_dependency_sources(group, subject, dependencies, 
             exact.add(identity.legal_id)
             if identity.kind not in ("section", "subsection"):
                 continue
-            section = split_section_path(identity.section)
             subsection = identity.subsection or ""
-            if section is None or not re.fullmatch(r"[A-Za-z0-9]*", subsection):
+            if not re.fullmatch(r"[A-Za-z0-9]*", subsection):
+                continue
+            namespace = (identity.jurisdiction, identity.title, identity.appendix,
+                         identity.note, identity.granule, identity.schedule)
+            range_match = re.fullmatch(
+                r"([0-9]+)(?:\([A-Za-z0-9]+\))*-([0-9]+)(?:\([A-Za-z0-9]+\))*",
+                identity.section,
+            )
+            if range_match is not None:
+                start, end = map(int, range_match.groups())
+                if start <= end:
+                    # A shared boundary section does not establish that the
+                    # reviewed ranges disclose independent text.
+                    interval = (start, end)
+                    section_ranges.setdefault(namespace, set()).add(interval)
+                    numbered_sections.setdefault(namespace, set()).add(interval)
+            section = split_section_path(identity.section)
+            if section is None:
                 continue
             base, path = section
+            if re.fullmatch(r"[0-9]+", base):
+                number = int(base)
+                numbered_sections.setdefault(namespace, set()).add((number, number))
             if subsection:
                 path += f"({subsection})"
             key = replace(identity, section=base, subsection=None, kind="section").legal_id
             subdivisions.setdefault(key, set()).add(path)
-        return exact, subdivisions
+        return exact, subdivisions, numbered_sections, section_ranges
 
-    training_exact, training_paths = usc_provisions_without_edition(training_sources)
-    heldout_exact, heldout_paths = usc_provisions_without_edition(heldout_sources)
+    def overlap_with_ranges(ranges, sections):
+        return any(
+            start <= other_end and other_start <= end
+            for namespace in ranges.keys() & sections.keys()
+            for start, end in ranges[namespace]
+            for other_start, other_end in sections[namespace]
+        )
+
+    training_exact, training_paths, training_numbered, training_ranges = usc_provisions_without_edition(training_sources)
+    heldout_exact, heldout_paths, heldout_numbered, heldout_ranges = usc_provisions_without_edition(heldout_sources)
     require(training_exact.isdisjoint(heldout_exact) and not any(
                 left.startswith(right) or right.startswith(left)
                 for key in training_paths.keys() & heldout_paths.keys()
-                for left in training_paths[key] for right in heldout_paths[key]),
+                for left in training_paths[key] for right in heldout_paths[key])
+            and not overlap_with_ranges(training_ranges, heldout_numbered)
+            and not overlap_with_ranges(heldout_ranges, training_numbered),
              "heldout and TRAIN share a reviewed U.S. Code provision across editions or releases")
     # Different raw encodings and nonoverlapping spans can still belong to
     # the same reviewed document. Keep the complete extracted view together.

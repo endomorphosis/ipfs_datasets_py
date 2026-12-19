@@ -34,6 +34,7 @@ _EXCLUSIVE_SUFFIX = (
     rf"(?P<exclusive_preposition>{_EXCLUSIVE_PREPOSITION})[^\S\r\n]+[^,;.!?\r\n]+?"
     r"[^\S\r\n]+(?P<exclusive_only>only)\b(?=[^\S\r\n]*,)"
 )
+_NECESSITY_TAIL = r"\b(?:(?:and|but)\s+)?(?:not\s+)?only\s+then\b"
 _UNREPRESENTED_CONDITION = re.compile(
     rf"\b(?:(?P<additive>not)\s+)?(?:only\s+{_CONDITION_HEAD}\b|{_EXCLUSIVE_PREFIX})"
     rf"|(?:\A|(?<=;))[^\S\r\n]*{_EXCLUSIVE_SUFFIX}"
@@ -48,11 +49,16 @@ _UNREPRESENTED_CONDITION = re.compile(
     # Other exception cues can be ordinary words outside a fronted clause.
     r"|\b(?P<fronted_restriction>whether\s+or\s+not|save\s+(?:if|when(?:ever)?|where)"
     r"|(?:barring|absent)(?=\s+\S))\b"
-    r"|(?:\A|(?<=[.!?;]))[^\S\r\n]*otherwise(?=[^\S\r\n]*,)",
+    r"|(?:\A|(?<=[.!?;]))[^\S\r\n]*otherwise(?=[^\S\r\n]*,)"
+    rf"|(?P<necessity_tail>{_NECESSITY_TAIL})(?=[^\S\r\n]*(?:[,;.!?]|\Z))",
     re.IGNORECASE,
 )
 _WRAPPED_SCOPE_LIMIT = re.compile(
     rf"[^\S\r\n]*(?:,[^\S\r\n]*)?(?:\r\n?|\n)[^\S\r\n]*{_SCOPE_LIMIT_HEAD}",
+    re.IGNORECASE,
+)
+_DETACHED_NECESSITY_TAIL = re.compile(
+    rf"[^\S\r\n]*(?:\.\s+|(?:\r\n?|\n)\s*){_NECESSITY_TAIL}(?=[^\S\r\n]*(?:[.!?]|\Z))",
     re.IGNORECASE,
 )
 _WRAPPED_EXCLUSIVE_SCOPE = re.compile(
@@ -655,6 +661,13 @@ def has_unrepresented_condition_direction(
         start, end = match.span()
         if match["additive"] is not None or _condition_cue_is_quoted(match, quoted):
             continue
+        if match["necessity_tail"] is not None and any(
+            upper <= start and not source_text[upper:start].strip(" ,;\t\r\n")
+            for _, upper in condition_spans
+        ):
+            # The parser can end the condition before the punctuation while
+            # the terminal necessity clause still governs the same rule.
+            return True
         if (match["punctuated_biconditional"] is not None
                 and support is not None and support[1] <= start
                 and source_text[support[1]:start].strip() in ("", ",")):
@@ -711,9 +724,13 @@ def has_deemed_predicate(source_text: object, *, field_spans: object) -> bool:
     return match is not None and not any(_quoted_mask(source_text)[match.start():match.end()])
 
 
-def wrapped_scope_limit_end(source: str, position: int, *, quoted: bytearray) -> int | None:
+def wrapped_scope_limit_end(
+    source: str, position: int, *, quoted: bytearray, after_condition: bool = False,
+) -> int | None:
     """Find an attached limit split off the preceding parsed source span."""
     match = _WRAPPED_SCOPE_LIMIT.match(source, position)
+    if match is None and after_condition:
+        match = _DETACHED_NECESSITY_TAIL.match(source, position)
     if match is not None and not any(quoted[match.start():match.end()]):
         return match.end()
     return None
