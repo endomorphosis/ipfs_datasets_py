@@ -16,6 +16,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
+from functools import partial
 from typing import Any, ClassVar, Final
 
 from ipfs_datasets_py.logic.syntax_core.ast import (
@@ -226,6 +227,41 @@ def _with_args(
     )
 
 
+def _with_extension_parts(
+    node: LogicNode,
+    children: tuple[LogicNode, ...],
+    arguments: tuple[LogicNode, ...],
+    *,
+    binders: tuple[Binder, ...],
+    id_factory: list[int],
+    tag: str,
+) -> LogicNode:
+    extension = node.extension
+    assert extension is not None
+    if (
+        children == extension.children
+        and arguments == node.arguments
+        and binders == node.binders
+    ):
+        return node
+    payload = LogicExtensionNode(
+        node_id=_next_id(id_factory, extension.node_id, tag),
+        family=extension.family,
+        profile=extension.profile,
+        features=extension.features,
+        payload_schema=extension.payload_schema,
+        payload=_thaw_mapping(extension.payload),
+        children=children,
+    )
+    return _with_args(
+        node,
+        arguments,
+        binders=binders,
+        extension=payload,
+        node_id=_next_id(id_factory, node.node_id, tag),
+    )
+
+
 def _rename_free_in_body(
     node: LogicNode,
     old: str,
@@ -301,47 +337,25 @@ def _rename_free_in_body(
         )
 
     if _is_extension(kind) and node.extension is not None:
-        children = tuple(
-            _rename_free_in_body(
-                child,
-                old,
-                new,
-                bound=bound,
-                budget=budget,
-                depth=depth + 1,
-                id_factory=id_factory,
-            )
-            for child in node.extension.children
-        )
-        args = tuple(
-            _rename_free_in_body(
-                arg,
-                old,
-                new,
-                bound=bound,
-                budget=budget,
-                depth=depth + 1,
-                id_factory=id_factory,
-            )
-            for arg in node.arguments
-        )
-        if children == node.extension.children and args == node.arguments:
+        binder_names = _binder_names(node.binders)
+        if old in binder_names:
             return node
-        extension = LogicExtensionNode(
-            node_id=_next_id(id_factory, node.extension.node_id, "rn"),
-            family=node.extension.family,
-            profile=node.extension.profile,
-            features=node.extension.features,
-            payload_schema=node.extension.payload_schema,
-            payload=_thaw_mapping(node.extension.payload),
-            children=children,
+        rename = partial(
+            _rename_free_in_body,
+            old=old,
+            new=new,
+            bound=bound | binder_names,
+            budget=budget,
+            depth=depth + 1,
+            id_factory=id_factory,
         )
-        return LogicNode(
-            node_id=_next_id(id_factory, node.node_id, "rn"),
-            kind=NodeKind.EXTENSION,
-            arguments=args,
-            extension=extension,
-            sort=node.sort,
+        return _with_extension_parts(
+            node,
+            tuple(map(rename, node.extension.children)),
+            tuple(map(rename, node.arguments)),
+            binders=node.binders,
+            id_factory=id_factory,
+            tag="rn",
         )
 
     new_args = tuple(
@@ -416,6 +430,8 @@ def _free_vars(
         )
         return value_free | body_free
 
+    if _is_extension(kind):
+        bound = bound | _binder_names(node.binders)
     free = set()
     for child in node.children():
         free |= _free_vars(child, bound=bound, budget=budget, depth=depth + 1)
@@ -916,49 +932,45 @@ def _substitute(
         )
 
     if _is_extension(kind) and node.extension is not None:
-        children = tuple(
-            _substitute(
-                child,
-                var,
-                replacement,
-                free_of_replacement=free_of_replacement,
-                used_names=used_names,
-                budget=budget,
-                depth=depth + 1,
-                id_factory=id_factory,
-            )
-            for child in node.extension.children
-        )
-        args = tuple(
-            _substitute(
-                arg,
-                var,
-                replacement,
-                free_of_replacement=free_of_replacement,
-                used_names=used_names,
-                budget=budget,
-                depth=depth + 1,
-                id_factory=id_factory,
-            )
-            for arg in node.arguments
-        )
-        if children == node.extension.children and args == node.arguments:
+        if var in _binder_names(node.binders):
             return node
-        extension = LogicExtensionNode(
-            node_id=_next_id(id_factory, node.extension.node_id, "sub"),
-            family=node.extension.family,
-            profile=node.extension.profile,
-            features=node.extension.features,
-            payload_schema=node.extension.payload_schema,
-            payload=_thaw_mapping(node.extension.payload),
-            children=children,
+
+        children = node.extension.children
+        arguments = node.arguments
+        binders = list(node.binders)
+        for index, binder in enumerate(node.binders):
+            if binder.name in free_of_replacement:
+                fresh = _fresh_name(binder.name, used_names)
+                rename = partial(
+                    _rename_free_in_body,
+                    old=binder.name,
+                    new=fresh,
+                    bound=frozenset(),
+                    budget=budget,
+                    depth=depth + 1,
+                    id_factory=id_factory,
+                )
+                children = tuple(map(rename, children))
+                arguments = tuple(map(rename, arguments))
+                binders[index] = Binder(fresh, binder.sort)
+
+        replace = partial(
+            _substitute,
+            var=var,
+            replacement=replacement,
+            free_of_replacement=free_of_replacement,
+            used_names=used_names,
+            budget=budget,
+            depth=depth + 1,
+            id_factory=id_factory,
         )
-        return LogicNode(
-            node_id=_next_id(id_factory, node.node_id, "sub"),
-            kind=NodeKind.EXTENSION,
-            arguments=args,
-            extension=extension,
-            sort=node.sort,
+        return _with_extension_parts(
+            node,
+            tuple(map(replace, children)),
+            tuple(map(replace, arguments)),
+            binders=tuple(binders),
+            id_factory=id_factory,
+            tag="sub",
         )
 
     new_args = tuple(

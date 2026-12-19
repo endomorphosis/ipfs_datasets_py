@@ -117,6 +117,15 @@ A label by itself can match an unambiguous reference. If the selected
 packet repeats a label for different sources or spans, provide enough
 provenance to identify each reference separately.
 
+Use `source_anchor_coverage` for a separate source coverage measurement.
+An anchor counts as observed when a single citation claim matches the
+declared source ID and nonempty span and uniquely identifies the reference.
+Conflicting claims for a label leave its anchors uncovered. Missing and
+incomplete predictions, and references without spans, remain in the
+denominator. This measures reported provenance against the reference
+packet. Source-byte verification and legal correspondence still require
+their own evidence.
+
 Give each expected proof obligation a unique ID. The evaluator reports a
 conflict when a declaration on the prediction or its selected candidate IR
 gives that ID a different statement or family. A duplicate matching claim

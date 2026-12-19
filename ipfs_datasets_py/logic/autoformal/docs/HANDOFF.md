@@ -13245,6 +13245,10 @@ The grouped Lean audit reads LF and CRLF physical build lines and accepts Lake's
 
 Live typed normalization now preserves registered extension binders and term result sorts and keeps operands whose variables share names but have different sorts. Scope-aware comparison distinguishes captured from free variables. Commutative trees remain deterministic when the retained ordering digest ties. Existing v1 fingerprint bytes are preserved for archived identities, with the live typed comparison used for deduplication. The 649 local syntax and counted/relational tests include the retained mixed alternatives.
 
+Registered extension binders now scope over both wrapper arguments and payload children during free-variable analysis, substitution and outer alpha renaming. A local binder protects its bound occurrences. Substituting a free variable freshens a conflicting local binder to preserve the intended free occurrence. Registry checks and typed codec round trips are included in the 656 passing syntax and nearby legal tests.
+
+The external benchmark now separates citation label credit from source-anchor coverage. Coverage needs a single claim with the exact declared source ID and span. Missing predictions, missing reference spans and conflicting observations remain in the enrolled denominator. A controlled two-packet example retains two accepted legacy outcomes and measures one complete source-anchor match. All 462 local reports and promotion checks passed. The measurement concerns reported anchors. Source-byte and legal correspondence checks retain their separate evidence.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer

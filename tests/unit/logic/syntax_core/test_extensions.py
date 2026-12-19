@@ -8,9 +8,12 @@ Acceptance coverage:
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 
 from ipfs_datasets_py.logic.syntax_core.algebra import (
+    DEFAULT_ALGEBRA,
     alpha_equivalent,
     free_variables,
     semantic_identity,
@@ -533,6 +536,96 @@ def test_normalization_retains_registered_non_boolean_result_sort() -> None:
     result = LogicElaborator(signature=signature, extension_registry=registry).elaborate(node)
     assert result.backend_ready and result.normalized_root is not None
     assert result.root.result_sort == result.normalized_root.result_sort == person
+
+
+
+@pytest.fixture
+def scoped_extension_for_rewrite():
+    person = atomic_sort("Person")
+    signature = many_sorted_fol_signature(
+        "sig:delegate", sorts=(person,), predicates=(("permits", (person, person)),)
+    )
+    descriptor = ExtensionSchemaDescriptor(
+        schema_id="ext:fictional-delegate/v1",
+        payload_schema="first_order.authored_delegate/v1",
+        family=signature.family,
+        profile=signature.profile,
+        features=("authored_delegate",),
+        child_positions=(ExtensionPosition("decision", "child", category="formula"),),
+        binder_positions=(ExtensionPosition("delegate", "binder", sort=person),),
+    )
+    registry = empty_extension_registry()
+    registry.register(descriptor)
+    x = mk_variable("n:applicant", "x", person)
+    y = mk_variable("n:delegate", "y", person)
+    node = mk_extension(
+        "n:delegation", family=signature.family, profile=signature.profile,
+        features=descriptor.features, payload_schema=descriptor.payload_schema,
+        payload={"operation": "there-exists"},
+        children=(mk_predicate("n:permits", "permits", (x, y)),),
+        binders=(Binder("y", person),),
+    )
+    node = replace(node, arguments=(x, y))
+    assert registry.validate_extension(node).ok
+    return node, registry, person
+
+
+def _assert_registered_rewrite(node, registry, person, *, binder, applicant):
+    assert registry.validate_extension(node).ok
+    assert node.binders == (Binder(binder, person),)
+    child, = node.extension.children
+    for terms in (child.arguments, node.arguments):
+        assert tuple(term.symbol for term in terms) == (applicant, binder)
+        assert all(term.result_sort == person for term in terms)
+
+
+def test_registered_extension_algebra_and_ast_agree_on_free_variables(scoped_extension_for_rewrite):
+    node, _, _ = scoped_extension_for_rewrite
+    assert free_variables(node) == node.free_variable_names() == frozenset({"x"})
+
+
+def test_registered_extension_substitution_skips_shadowed_variable(scoped_extension_for_rewrite):
+    node, _, person = scoped_extension_for_rewrite
+    assert substitute(node, "y", mk_variable("n:new", "z", person)) is node
+
+
+@pytest.mark.parametrize("replacement", ["y", "z"])
+def test_registered_extension_substitution_preserves_scope(scoped_extension_for_rewrite, replacement):
+    node, registry, person = scoped_extension_for_rewrite
+    result = substitute(node, "x", mk_variable("n:new", replacement, person))
+    (binder,) = result.binders
+    if replacement == "y":
+        assert binder.name != "y"
+    else:
+        assert binder.name == "y"
+    _assert_registered_rewrite(result, registry, person, binder=binder.name, applicant=replacement)
+    assert free_variables(result) == result.free_variable_names() == frozenset({replacement})
+    decoded = TypedLogicCodec(extension_registry=registry).round_trip_bytes(result)
+    assert decoded.to_dict() == result.to_dict()
+    assert registry.validate_extension(decoded).ok
+
+
+@pytest.mark.parametrize(("name", "applicant"), [("y", "x"), ("x", "z")])
+def test_quantifier_alpha_rename_respects_nested_extension_binders(
+    scoped_extension_for_rewrite, name, applicant
+):
+    node, registry, person = scoped_extension_for_rewrite
+    outer = mk_forall("n:outer", (Binder(name, person),), node)
+    result = DEFAULT_ALGEBRA.alpha_rename_binder(outer, name, "z")
+    (inner,) = result.arguments
+    _assert_registered_rewrite(inner, registry, person, binder="y", applicant=applicant)
+    assert alpha_equivalent(outer, result)
+
+
+def test_capture_avoidance_keeps_nested_extension_shadowing(scoped_extension_for_rewrite):
+    node, registry, person = scoped_extension_for_rewrite
+    outer = mk_forall("n:outer", (Binder("y", person),), node)
+    result = substitute(outer, "x", mk_variable("n:new", "y", person))
+    (inner,) = result.arguments
+    (binder,) = inner.binders
+    assert binder.name not in {"y", result.binders[0].name}
+    _assert_registered_rewrite(inner, registry, person, binder=binder.name, applicant="y")
+    assert free_variables(result) == result.free_variable_names() == frozenset({"y"})
 
 
 def test_registry_to_dict_round_trip() -> None:
