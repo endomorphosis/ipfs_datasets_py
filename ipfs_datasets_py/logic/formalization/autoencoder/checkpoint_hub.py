@@ -368,10 +368,13 @@ _GROUPED_INDEX = {
 
 _READING_RUNTIME = "readings/v1/runtime/"
 _READING_INDEX = "70504abc7b0e48a13055f3d532e4781130e7d148e809c55ec77ae8ca92c4ee5f"
+_RECOVERY_INDEX = "181fbdf41d3d42ccc497f155494affe93a6c20a654b19e3c313ab3abdfb924f0"
 _READING_IMPORTS = {"USCodeUSLMCollection": "collection", "USCodeUSLMEnumeration": "enumeration"}
 
 
 def _group_pin(profile):
+    if profile == "recovery":
+        return _RECOVERY_INDEX
     return _READING_INDEX if profile == "reading" else _GROUPED_INDEX[profile]
 
 
@@ -382,9 +385,9 @@ def _group_profiles(schema):
 
 
 def _group_address(profile, identifier):
-    _require((profile in _GROUPED_INDEX or profile == "reading") and type(identifier) is str and
+    _require((profile in _GROUPED_INDEX or profile in ("reading","recovery")) and type(identifier) is str and
              re.fullmatch(r"usc[0-9]{2}[Aa]?\.xml:[1-9][0-9]{0,8}", identifier),
-             "expected a list, tree, enumeration, collection or reading lead, e.g. usc01.xml:56")
+             "expected a list, tree, enumeration, collection, reading or recovery lead, e.g. usc01.xml:56")
     return "lean/grouped/" + profile + "/", identifier.partition(":")[0]
 
 
@@ -415,7 +418,7 @@ def _group_location(root, profile, identifier):
     _require(len(rows) == 1, "no unique saved group for this lead")
     row, = rows
     loc = row["declaration"]
-    status = {"collection": "collection", "reading": "reading", "tree": "outline", "list": "numbered", "enumeration": "numbered"}
+    status = {"collection": "collection", "reading": "reading", "recovery": "reading", "tree": "outline", "list": "numbered", "enumeration": "numbered"}
     _require((loc is not None) == (row["outcome"] == status[profile]), "invalid declaration status")
     result = dict(id=identifier, profile=profile, outcome=row["outcome"], lead=row["lead"], blocks=row["blocks"],
                   connector_options=row.get("connector_options"), text_sha256=row["text_sha256"],
@@ -423,7 +426,16 @@ def _group_location(root, profile, identifier):
                   recorded_reconstruction=row["reconstructed"], declaration=None)
     if profile == "collection":
         result.update(split=row["split"], screen=row["screen"], continuation=row["continuation"])
-    if profile == "reading":
+    if profile == "recovery":
+        _require(receipt["original_index"] == _group_pin("list")
+                 and receipt["lead_subset"] == "no_declaration" and row["lead"] == "intro"
+                 and row["original_outcome"] in ("fields","invalid_prediction","invalid_or_incomplete_output")
+                 and row["continuation"] is False and row["connector_options"] in (["and"],["or"]),
+                 "unbound recovered list")
+        result.update(original_index=receipt["original_index"], original_line=row["original_line"],
+                      original_prediction_sha256=row["original_prediction_sha256"],
+                      original_outcome=row["original_outcome"])
+    if profile in ("reading","recovery"):
         _require(receipt["roles_predicted"] is row["roles_predicted"] is row["meaning_selected"] is False
                  and row["lead"] in ("intro","description","continuation"), "unbound reading")
         result.update(model_profile="collection", roles_predicted=False, meaning_selected=False,

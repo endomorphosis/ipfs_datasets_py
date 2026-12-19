@@ -10627,7 +10627,7 @@ def read_published_group(directory, profile, identifier):
     """
     from ..formalization.autoencoder import checkpoint_hub as hub
     origin = hub._group_location(directory, profile, identifier)
-    decoder = "collection" if profile == "reading" else profile
+    decoder = "collection" if profile in ("reading","recovery") else profile
     require(origin["checkpoint_sha256"] == paired_release_files(directory, decoder)[0]["sha256"],
             "different model for this grouped run")
     loc = origin["declaration"]
@@ -12185,12 +12185,14 @@ def _paired_cli(argv=None):
         if direction == "decode":
             inputs.add_argument("--saved-group", help="read a published grouped declaration by lead ID")
             inputs.add_argument("--saved-reading", help="recover a named layout with --profile collection")
+            inputs.add_argument("--saved-recovery", help="read the separate list follow-up with --profile collection")
             item.add_argument("--line", type=int, help="one-based def emitted line in a saved Lean file")
             item.add_argument("--source-sha256", help="required file digest with --line")
         else:
             inputs.add_argument("--block", help="normalized book occurrence, e.g. usc05.xml:906")
             inputs.add_argument("--group", help="complete list, enumeration or tree lead, e.g. usc01.xml:56")
             inputs.add_argument("--enumeration-layout", help="indent an enumeration for the collection decoder")
+            inputs.add_argument("--list-layout", help="indent a numbered list for the collection decoder")
             item.add_argument("--reading", choices=("opaque","coordinated"))
             item.add_argument("--lean-out", type=Path)
     check = sub.add_parser("score")
@@ -12240,23 +12242,26 @@ def _paired_cli(argv=None):
                 result = score_paired(state, profile, *data)
             else:
                 text, origin = args.input, None
-                named = getattr(args, "saved_reading", None)
+                retry = getattr(args, "saved_recovery", None)
+                named = retry if retry is not None else getattr(args, "saved_reading", None)
                 if named is not None or getattr(args, "saved_group", None) is not None:
                     require(args.line is None and args.source_sha256 is None,
                             "use a saved group or an explicit line and digest")
                     require(named is None or profile == "collection", "saved readings use collection")
-                    origin = (read_published_group(directory, "reading", named) if named is not None
+                    layout = "recovery" if retry is not None else "reading"
+                    origin = (read_published_group(directory, layout, named) if named is not None
                               else read_published_group(directory, profile, args.saved_group))
                     text = origin.pop("term")
                     if text is None:
                         sys.stdout.buffer.write(wire(dict(generated=False, status="no_saved_declaration",
                                                           source=origin, model_invoked=False)))
                         return 1
-                elif getattr(args, "enumeration_layout", None) is not None:
+                elif getattr(args, "enumeration_layout", None) is not None or getattr(args, "list_layout", None) is not None:
                     from . import corpus_index
-                    require(profile == "collection", "enumeration layout requires collection")
-                    member, _, block = args.enumeration_layout.partition(":")
-                    raw = corpus_index.published_group(directory, "enumeration", member, int(block))
+                    layout = "list" if getattr(args, "list_layout", None) is not None else "enumeration"
+                    require(profile == "collection", layout + " layout requires collection")
+                    member, _, block = (args.list_layout if layout == "list" else args.enumeration_layout).partition(":")
+                    raw = corpus_index.published_group(directory, layout, member, int(block))
                     origin = dict(_reading_input(raw), unindented_sha256=raw["text_sha256"],
                                   model_profile="collection", roles_predicted=False, meaning_selected=False)
                     text = origin["text"]

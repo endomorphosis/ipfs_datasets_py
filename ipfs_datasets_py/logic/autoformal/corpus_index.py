@@ -2315,6 +2315,29 @@ def _group_books(base, guide):
     require(index.hexdigest() == guide["index_sha256"], "incomplete group books")
 
 
+def _refused_groups(root, outcomes):
+    """Join the follow-up to every prior refusal. Keep both observations in coverage."""
+    from . import uscode_roundtrip as rt
+    from .uscode_uslm import require
+
+    for group, original in zip(published_groups(root, "list"), rt._list_history(root), strict=True):
+        require(group["id"] == original["id"] and group["text_sha256"] == original["text_sha256"],
+                "different original list")
+        if original["declaration"] is not None:
+            continue
+        row = next(outcomes, None)
+        require(row and row["original_line"] == original["line"] and row["split"] == original["split"]
+                and row["original_outcome"] == original["outcome"]
+                and row["original_prediction_sha256"] == original["prediction_sha256"]
+                and row["record_sha256"] == original["record_sha256"]
+                and row["profile_indices"] == original["profile_indices"]
+                and row["group"] == original["group"] and row["comparison"] == original["comparison"]
+                and row["connector_options"] in (["and"],["or"]) and row["lead"] == "intro",
+                "different list refusal or comparison")
+        yield dict(rt._reading_input(group),profile="recovery"), row
+    require(next(outcomes,None) is None, "unmatched list follow-up")
+
+
 def _coverage_records(root, profile, pins):
     """Stream the pinned per-book indexes once, including refusals, in source order."""
     from collections import Counter
@@ -2322,24 +2345,23 @@ def _coverage_records(root, profile, pins):
     import json
     from ..formalization.autoencoder import checkpoint_hub as hub
     from . import uscode_roundtrip as rt
-    from .uscode_uslm import member_names, require, sha
+    from .uscode_uslm import require, sha
 
     base = root/"lean/grouped"/profile
     pin = hub._group_pin(profile)
-    decoder = "collection" if profile == "reading" else profile
+    decoder = "collection" if profile in ("reading","recovery") else profile
     guide = json.loads(hub._group_bytes(base/"lookup.json", pin))
     receipt = json.loads(hub._group_bytes(base/"receipt.json", guide["receipt_sha256"]))
     signature = rt.paired_release_files(root, decoder)[0]["sha256"]
     require(guide["schema"] == "legal-uslm-group-index/v1" and receipt["schema"] == "legal-uslm-group-readback/v1"
             and receipt["passed"] is True and guide["profile"] == receipt["profile"] == profile
             and guide["checkpoint_sha256"] == receipt["checkpoint_sha256"] == signature
-            and guide["order"] == sorted(guide["books"]) and set(guide["order"]) <= set(member_names())
             and guide["modules"] == {t["module"]:t["source_sha256"] for t in receipt["results"]},
             "changed group binding")
     pins[profile] = dict(lookup=pin, receipt=guide["receipt_sha256"], checkpoint=signature,
                          outcomes=receipt["outcomes"], counts=receipt["counts"])
     valid = {"list":"numbered", "tree":"outline", "enumeration":"numbered", "collection":"collection",
-             "reading":"reading"}
+             "reading":"reading","recovery":"reading"}
     outcomes, totals = Counter(), Counter()
 
     @lru_cache(maxsize=1)
@@ -2347,14 +2369,21 @@ def _coverage_records(root, profile, pins):
         require(re.fullmatch("USCodeUSLM"+profile.capitalize()+"[0-9]{4}", name), "bad group module")
         return hub._group_bytes(base/(name+".lean"), guide["modules"][name]).split(b"\n")
 
-    for group, row in zip(published_groups(root, profile), _group_books(base, guide), strict=True):
+    history = _group_books(base, guide)
+    if profile == "recovery":
+        require(receipt["original_index"] == hub._group_pin("list") and receipt["lead_subset"] == "no_declaration",
+                "different prior list index")
+        entries = _refused_groups(root, history)
+    else:
+        entries = zip(published_groups(root, profile), history, strict=True)
+    for group, row in entries:
         loc = row["declaration"]
         require(row["id"] == group["id"] and row["blocks"] == group["blocks"]
                 and row["text_sha256"] == group["text_sha256"] and type(row["reconstructed"]) is bool
                 and (loc is not None) == (row["outcome"] == valid[profile])
                 and (decoder != "collection" or row["continuation"] is group["continuation"]),
                 "unbound coverage row")
-        if profile == "reading":
+        if profile in ("reading","recovery"):
             original = "\n".join(s.lstrip(" ") for s in group["text"].split("\n"))
             require(row["roles_predicted"] is row["meaning_selected"] is False
                     and row["lead"] in ("intro","description","continuation")
@@ -2489,8 +2518,8 @@ def _coverage_book(name, blocks, records, prior, stream):
     return counts
 
 
-def published_group_coverage(directory, *, prior, out, include_readings=False):
-    """Reconcile v3 and optionally the v4 reading index with the 119-102 part ledger.
+def published_group_coverage(directory, *, prior, out, include_readings=False, include_recovery=False):
+    """Reconcile the grouped indexes and optional list follow-up with the 119-102 part ledger.
 
     Use a verified full public download and the plain prior.tsv. Each address is
     counted once. Checked means a source-aligned *group* that contains this part.
@@ -2510,10 +2539,13 @@ def published_group_coverage(directory, *, prior, out, include_readings=False):
     names = u.member_names()
     pins = {}
     streams = {"books": groupby(u.published_body_blocks(root), lambda row: row[0])}
-    require(type(include_readings) is bool, "expected explicit reading selection")
+    require(type(include_readings) is bool and type(include_recovery) is bool
+            and (not include_recovery or include_readings), "expected explicit reading selection")
     profiles = ("list", "tree", "enumeration", "collection")
     if include_readings:
         profiles += ("reading",)
+    if include_recovery:
+        profiles += ("recovery",)
     for profile in profiles:
         streams[profile] = groupby(_coverage_records(root, profile, pins), lambda pair: pair[0]["member"])
 
@@ -2539,7 +2571,7 @@ def published_group_coverage(directory, *, prior, out, include_readings=False):
             total.update(counts)
         require(not ledger.read(1) and all(next(s, None) is None for s in streams.values())
                 and file_sha(original) == _CONDUCT_TSV, "unmatched source or conduct records")
-    version = "v2" if include_readings else "v1"
+    version = "v3" if include_recovery else "v2" if include_readings else "v1"
     summary = dict(schema="legal-uslm-group-coverage/"+version, books_sha256=u._PUBLIC_BOOKS_SHA256,
                    profiles=pins, prior_sha256=_CONDUCT_TSV, files=files, titles=titles, counts=dict(total),
                    new_direct_readings=0, legal_meaning_verified=False, independent_review_required=False,

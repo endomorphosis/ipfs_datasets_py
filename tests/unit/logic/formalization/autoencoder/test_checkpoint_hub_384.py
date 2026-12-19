@@ -231,6 +231,38 @@ def test_group_refusal_has_no_declaration_and_cannot_use_adjacent_book(tmp_path,
         hub.fetch_paired_files(**args,saved_group=group,verify_only=True)
 
 
+def test_followup_lookup_keeps_failed_result_and_original_identity(tmp_path,monkeypatch):
+    key = "usc02.xml:65"
+    root = tmp_path/"lean/grouped/recovery"
+    (root/"books").mkdir(parents=True)
+    row = dict(id=key,lead="intro",blocks=3,connector_options=["or"],outcome="fields",declaration=None,
+               split="train",continuation=False,roles_predicted=False,meaning_selected=False,reconstructed=False,
+               text_sha256="e"*64,original_line=5,original_prediction_sha256="f"*64,original_outcome="invalid_prediction")
+    def write(name,obj):
+        raw = hub._raw(obj) + b"\n"
+        (root/name).write_bytes(raw)
+        return hashlib.sha256(raw).hexdigest()
+    def setup():
+        path = "books/usc02.xml.jsonl"
+        metadata = dict(path=path,rows=1,sha256=write(path,row),bytes=(root/path).stat().st_size)
+        base = dict(profile="recovery",checkpoint_sha256="a"*64,index_sha256=metadata["sha256"])
+        stamp = write("receipt.json",dict(**base,schema="legal-uslm-group-readback/v1",passed=True,
+            original_index=hub._group_pin("list"),roles_predicted=False,formalized=False,
+            meaning_selected=False,lead_subset="no_declaration"))
+        pin = write("lookup.json",dict(**base,schema="legal-uslm-group-index/v1",receipt_sha256=stamp,
+                                       books={"usc02.xml":metadata}))
+        monkeypatch.setattr(hub,"_RECOVERY_INDEX",pin)
+    setup()
+    result = hub._group_location(tmp_path,"recovery",key)
+    assert result["model_profile"] == "collection" and result["declaration"] is None
+    assert result["original_outcome"] == "invalid_prediction" and result["outcome"] == "fields"
+    assert "recovery" not in hub._group_profiles("paired-uslm-download/v4")
+    row.update(original_outcome="numbered")
+    setup()
+    with pytest.raises(ValueError,match="unbound recovered"):
+        hub._group_location(tmp_path,"recovery",key)
+
+
 def test_collection_download_v3_scopes_catalog_weights_and_training(tmp_path):
     data, _ = _paired_inventory(tmp_path)
     weight = data["models"].pop("ground")[0]

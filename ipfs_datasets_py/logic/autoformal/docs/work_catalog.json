@@ -726,6 +726,7 @@
         "predict_published_groups",
         "forecast_collection_groups",
         "forecast_enumeration_layouts",
+        "forecast_refused_lists",
         "published_group_modules",
         "standalone_lean",
         "read_paired_term",

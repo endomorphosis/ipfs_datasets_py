@@ -183,6 +183,36 @@ def test_coverage_keeps_empty_books_and_checks_final_rows(tmp_path, monkeypatch)
     assert not (tmp_path/"bad/summary.json").exists()
 
 
+def test_recovery_stream_matches_only_original_refusals_in_order(tmp_path,monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import uscode_roundtrip as rt
+
+    raw = "The clerk shall—\ncopy; or\nfile."
+    group = dict(profile="list", id="usc01.xml:1",text=raw,text_sha256=u.sha(raw.encode()),
+                 block_sha256=[u.sha(t.encode()) for t in raw.splitlines()],blocks=3,
+                 nodes=[5,6,7],continuation=False)
+    first = dict(group,id="usc01.xml:4")
+    history = dict(id=group["id"],text_sha256=group["text_sha256"],line=1,outcome="fields",
+                   declaration=None,split="train",prediction_sha256="d"*64,record_sha256="c"*64,
+                   group="a",comparison=None,profile_indices=[2,8])
+    positive = dict(history,id=first["id"],line=2,declaration=dict(module="m"),outcome="numbered")
+    follow = dict(original_line=1,original_outcome="fields",split="train",original_prediction_sha256="d"*64,
+                  record_sha256="c"*64,profile_indices=[2,8],connector_options=["or"],lead="intro",
+                  group="a",comparison=None)
+    monkeypatch.setattr(ci,"published_groups",lambda root,kind:iter([group,first]))
+    monkeypatch.setattr(rt,"_list_history",lambda root:iter([history,positive]))
+    (source,row), = ci._refused_groups(tmp_path,iter([follow]))
+    assert row == follow and source["profile"] == "recovery"
+    assert source["text"] == raw.replace("\n","\n ")
+    for change in (dict(original_line=2),dict(original_prediction_sha256="e"*64),dict(split="validation"),
+                   dict(profile_indices=[8,2]),dict(connector_options=["or","and"]),dict(comparison={}),
+                   dict(group="b"),dict(original_outcome="numbered")):
+        with pytest.raises(ValueError):
+            list(ci._refused_groups(tmp_path,iter([dict(follow,**change)])))
+    for missing in ([],[follow,follow]):
+        with pytest.raises(ValueError):
+            list(ci._refused_groups(tmp_path,iter(missing)))
+
+
 @pytest.mark.parametrize("fault", [None, "operator", "slipped", "different_step", "count", "no_source", "damaged_source"])
 def test_coverage_rechecks_emitted_term_and_group_index(tmp_path, monkeypatch, fault):
     from ipfs_datasets_py.logic.autoformal import uscode_roundtrip as rt
