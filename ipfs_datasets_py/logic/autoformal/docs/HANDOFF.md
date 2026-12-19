@@ -1,5 +1,29 @@
 # Current handoff
 
+## LIR-22 proof strategy updates use a fixed training split
+
+Choose a `ProofFeedbackPartitionPolicy` before proposing proofs. Pass it
+as `partition_policy` to both [training entry points](../../modal/leanstral.py).
+Only a TRAIN sample can change the weights. HOLDOUT can still be checked
+for evaluation. Keep `partition_policy_sha256` with the weights when
+saving or continuing a policy. Earlier weights without this digest can
+still rank proposals. Start a fresh policy for further training.
+
+The live trainer used to learn from simulated compiler responses and
+from two proofs differing only in LF versus CRLF. It now retains both
+observations and their original lengths for inspection and leaves the
+weights and sample history unchanged. Each main proof must fit the
+12,000-byte UTF-8 limit already used for supplemental proofs.
+
+The installed Lean 4.34.1 regression on authored examples checked the
+line-ending pair, two actual strategies on TRAIN and both on HOLDOUT.
+The split check stopped the attempted HOLDOUT update before dispatch.
+The shorter proof's probability moved from 0.5 to 0.50336 on TRAIN.
+A separate cold-cache comparison produced 0.50356 and invoked Lean
+zero additional times during replay. These are local tactic-ordering
+observations. They establish no legal judgment, language model gain or
+new training permission. See [checked proof strategies](ARCHITECTURE.md#checked-proof-strategies).
+
 ## Reuse verified checkpoint roles in the V5 loader
 
 Source-bound V5 loader guards now use the same exact role comparison as the V12 inference producer. In V12, each guard still asks the original parent for current admission and reopens the pinned transport and byte leaves. Admission is checked again after the bound-source callback. Ordinary and unretained providers keep the canonical digest check. The three live preparations before construction, before restore and after restore stay independent.
