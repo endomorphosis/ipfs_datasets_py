@@ -42485,6 +42485,17 @@
       "required_for_catalog_check": false,
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY",
       "scope": "Source-context sharing in complete reviewed targets and exact reported formal round-trip comparison. Fictional fixtures."
+    },
+    {
+      "evidence_ordinal": 768,
+      "id": "legalir-retained-checked-toolchain-join-20261219",
+      "path": "/home/barberb/codex-recovery/2026-12-16/reviewed-retained-replay-toolchain-current-zUz8FL4Y/legalir-retained-checked-toolchain-join-20261219.json",
+      "observed_bytes": 3868,
+      "observed_sha256": "14e676bd2e31bc127c8c2f8a71b943fdd650a18d8c5dd3a0bde7153fb66c15f9",
+      "root": "artifact_workspace",
+      "required_for_catalog_check": false,
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY",
+      "scope": "Independently replayed toolchain join for retained checked-corpus replay. Signed fictional fixtures."
     }
   ]
 }

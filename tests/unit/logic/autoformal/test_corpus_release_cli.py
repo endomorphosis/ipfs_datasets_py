@@ -10951,8 +10951,10 @@ def retained_grouped_corpus_projection(source_bound_physical_multi_use_packet):
         manifest, args[2], source_bound=True,
         instance_identity_profile=preparation_options["instance_identity_profile"],
         definition_application_profile=preparation_options["definition_application_profile"])
+    receipt["toolchain"] = manifest["toolchain"]
     units = manifest["units"]
     coverage = {
+        "toolchain": manifest["toolchain"],
         "ordered_unit_ids": [unit["unit_id"] for unit in units],
         "obligations": [{"declaration": name, "axiom_dependencies": []}
                         for name in manifest["preservation_obligations"]],
@@ -11147,7 +11149,7 @@ def test_retained_grouped_corpus_replays_the_same_signed_review_at_a_later_time(
 
 @pytest.mark.parametrize("damage", [
     "row", "application-order", "application-artifact", "application-fixture-flag",
-    "application-derived-selection", "source-trust", "formal-assumptions",
+    "application-derived-selection", "source-trust", "formal-assumptions", "toolchain",
 ])
 def test_source_bound_physical_multi_use_refuses_wrong_retained_join(
         source_bound_physical_multi_use_packet, retained_grouped_corpus_projection, damage):
@@ -11185,6 +11187,17 @@ def test_source_bound_physical_multi_use_refuses_wrong_retained_join(
         checked = seal_record({key: value for key, value in checked.items() if key not in {"record_cid", "cid_scope"}})
         record["checked_whole_project_observation_cid"] = checked["record_cid"]
         error = "retained checked corpus formal assumptions differ from the replayed admission"
+    elif damage == "toolchain":
+        manifest, receipt = grouped
+        # The archived projection is internally consistent; the exact
+        # independently replayed physical request still selects the original toolchain.
+        assert manifest["toolchain"] == receipt["toolchain"] == checked["toolchain"]
+        assert manifest["toolchain"] != "leanprover/lean4:v4.0.0"
+        manifest["toolchain"] = receipt["toolchain"] = checked["toolchain"] = "leanprover/lean4:v4.0.0"
+        checked["retained_receipt_sha256"] = hashlib.sha256(release._canonical(receipt)).hexdigest()
+        checked = seal_record({key: value for key, value in checked.items() if key not in {"record_cid", "cid_scope"}})
+        record["checked_whole_project_observation_cid"] = checked["record_cid"]
+        error = "retained checked corpus toolchain differs from the replayed physical request"
     else:
         if damage == "application-order":
             duty, = [group for group in checked["checked_definition_applications"] if len(group["uses"]) == 2]

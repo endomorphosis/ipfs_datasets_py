@@ -3787,8 +3787,10 @@ def _replay_retained_checked_corpus_review(context, selection, current_review, a
         source_options=source_options, opening_reuse=opening_reuse)
 
 
-def _require_retained_checked_corpus_assumptions(record, admission):
-    _need(record["formal_assumptions"] == admission["formal_assumptions"],
+def _require_retained_checked_corpus_context(record, receipt, context):
+    _need(receipt["toolchain"] == context["toolchain"],
+          "retained checked corpus toolchain differs from the replayed physical request")
+    _need(record["formal_assumptions"] == context["admission"]["formal_assumptions"],
           "retained checked corpus formal assumptions differ from the replayed admission")
 
 
@@ -3853,7 +3855,8 @@ def validate_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
     observations to those same rows after verifying the archived byte and
     record bindings under the current review. A later evaluation also
     replays the archived evaluation time with the same selected review
-    inputs. Formal assumptions must match the independently replayed admission.
+    inputs. The saved toolchain must match the independently replayed physical
+    request, and formal assumptions must match the replayed admission.
     For the grouped multi-use profile, the archived checked application
     order and realization artifact
     must also agree with the signed graph. The result records historical
@@ -4018,7 +4021,8 @@ def _replay_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
                 retained_application_scope.update(_replay_retained_multi_use_application_scope(
                     context, archived, review))
             elif archived is not None:
-                _require_retained_checked_corpus_assumptions(archived_record, context["admission"])
+                _, receipt = archived[4]
+                _require_retained_checked_corpus_context(archived_record, receipt, context)
             checked = whole_project = None
             if native_selection is not None:
                 checked, whole_project = _observe_physical_v4_checked_native(
@@ -4563,7 +4567,7 @@ def _replay_retained_multi_use_application_scope(context, archived, review):
     from . import legal_corpus_shared_lake as shared, legal_native_ast_preservation as ast
 
     record, historical_review, checked, _, (manifest, receipt) = archived
-    _require_retained_checked_corpus_assumptions(record, context["admission"])
+    _require_retained_checked_corpus_context(record, receipt, context)
     upstream = context["preparation"].to_dict()
     _need(_canonical(manifest["upstream_manifest"]) == _canonical(upstream),
           "retained checked corpus application belongs to a different preservation project")

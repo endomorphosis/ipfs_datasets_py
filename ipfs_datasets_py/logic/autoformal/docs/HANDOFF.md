@@ -15534,3 +15534,20 @@ accepted packets to one. This is a reported surface comparison; format-only
 differences can also lose credit when no grammar is supplied. Independent
 compilation, legal interpretation approval, training, and corpus admission
 are outside these results.
+
+### 2026-12-19 — Bind retained checked corpus replay to its requested Lean toolchain
+
+The release coordinator now compares the toolchain in a retained compiler
+receipt with the independently replayed physical request. This check covers
+grouped and plain retained replay. The existing formal-assumption and
+authority checks still apply.
+
+On the prior source epoch, signed fictional grouped fixtures in both review
+orders exposed the gap. Giving the archived manifest, receipt and checked
+projection a consistent different toolchain previously passed. With the fix,
+both refuse, both matching later-review controls pass, and the four existing
+proof-profile controls still pass. The same eight software cases passed after
+rebinding onto the published compact-target epoch. The plain replay path was
+reviewed statically. This is replay qualification for fictional inputs and an
+authored retained projection. No Lean invocation, statutory interpretation
+approval or corpus admission was performed.
