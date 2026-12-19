@@ -4535,6 +4535,32 @@ def test_heldout_parent_checks_archive_identity_before_dispatch(archive, pin, di
         inference._check_parent_physical_corpus_selection({}, physical)
 
 
+@pytest.mark.parametrize(("selection", "diagnostic"), (
+    ("flag-type", "explicit boolean retained physical artifact replay required"),
+    ("tables-without-replay", "exact paired-cache material requires physical V4 retained replay"),
+    ("missing-tables", "exact three retained paired-cache tables required per selected bundle"),
+    ("byte-limit", "retained paired bundle aggregate byte bound exceeded"),
+))
+def test_heldout_parent_checks_retained_table_selection_before_dispatch(selection, diagnostic, monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import legal_paired_payload_intake_v1 as payload
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_inference as inference
+
+    monkeypatch.setitem(payload.DEFAULT_LIMITS, "max_bytes", 8)
+    tables = dict.fromkeys(("law.parquet", "entities.parquet", "alignment.parquet"), b"tile")
+    physical = dict.fromkeys(("request_raw", "expected_request_sha256", "current_review",
+                              "expected_reviewed_corpus_graph", "evaluation_binding"))
+    if selection == "flag-type":
+        physical.update(replay_retained_artifacts=1)
+    elif selection == "tables-without-replay":
+        physical.update(retained_paired_cache_files=tables)
+    elif selection == "missing-tables":
+        physical.update(replay_retained_artifacts=True, retained_paired_cache_files={})
+    else:
+        physical.update(replay_retained_artifacts=True, retained_paired_cache_files=tables)
+    with pytest.raises(ValueError, match=diagnostic):
+        inference._check_parent_physical_corpus_selection({}, physical)
+
+
 @pytest.mark.parametrize("selection", ["current", "split-blocked", "other-clock", "changed-admission"])
 def test_physical_v4_corpus_row_handoff_requires_the_same_current_training_binding(
         source_bound_physical_context_packet, selection, monkeypatch):

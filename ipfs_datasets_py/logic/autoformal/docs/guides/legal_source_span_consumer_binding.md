@@ -124,6 +124,12 @@ paired-cache files are gone, supply the manifest-bound table bytes as
 held-out evaluator accepts these same fields in `physical_corpus_inputs`
 and checks the selection before dispatch and after the callback.
 
+The original V12 inference parent accepts these fields from its current
+physical corpus provider. It checks the table selection and byte bound
+before dispatch. After the child exits, the parent replays the V4 handoff
+from the selected tables and compares it with the request's original
+handoff digest. The retained physical inputs stay with the parent.
+
 The same independently pinned request, reviewed graph, signed source
 component and current review must still validate. A byte-exact replay
 preserves the handoff receipt. The V4 replay report records fresh local

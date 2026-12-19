@@ -1256,8 +1256,12 @@ def _check_parent_physical_corpus_selection(request, physical_inputs):
     fields = {"request_raw", "expected_request_sha256", "current_review", "expected_reviewed_corpus_graph",
               "evaluation_binding"}
     archive_fields = {"retained_checked_corpus_archive_raw", "expected_retained_checked_corpus_archive_sha256"}
-    if type(physical_inputs) is not dict or set(physical_inputs) not in (fields, fields | archive_fields):
+    replay_fields = {"replay_retained_artifacts", "retained_paired_cache_files"}
+    if type(physical_inputs) is not dict or physical_inputs.keys() - replay_fields not in (fields, fields | archive_fields):
         raise ValueError("closed current physical corpus replay inputs required")
+    if physical_inputs.keys() & replay_fields:
+        release._physical_v4_retained_input_snapshot(
+            physical_inputs.get("replay_retained_artifacts", False), physical_inputs.get("retained_paired_cache_files"))
     if archive_fields <= physical_inputs.keys():
         from ...logic.autoformal.legal_corpus_definition_use_lake_v2 import MAX_PARENT_REPLAY_BYTES
 

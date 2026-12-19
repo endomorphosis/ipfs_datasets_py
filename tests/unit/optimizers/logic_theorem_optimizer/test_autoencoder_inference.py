@@ -6498,7 +6498,7 @@ def _load_source_bound_v12_frozen_fixture(packet_reference, *, allow_successor=F
             checkpoint_admission=checkpoint_admission, checkpoint_bound_component_inputs=checkpoint_source))
 
 
-def _reviewed_pristine_v12_physical_inputs(tmp_path, *, physical_train_custody):
+def _reviewed_pristine_v12_physical_inputs(tmp_path, *, physical_train_custody, detached_physical=False):
     """Prepare independently signed TRAIN and HELDOUT input populations."""
     from copy import deepcopy
 
@@ -6573,7 +6573,7 @@ def _reviewed_pristine_v12_physical_inputs(tmp_path, *, physical_train_custody):
     query_options = ({"crosswalk_artifact_id": "fixture:archive-holdout-physical-crosswalk"}
                      if physical_train_custody else {})
     corpus = release_fixtures._source_bound_physical_context_packet(
-        corpus_root, source_history_case=reviewed_holdout, **query_options)
+        corpus_root, source_history_case=reviewed_holdout, capture_archive=detached_physical, **query_options)
     selection = corpus["control"]
     _, admission_module, case, rows, bind_options = consumer_fixtures.reviewed_public_mixed_consumer_case(
         current=selection["case"], operation="heldout_evaluation")
@@ -6609,6 +6609,14 @@ def _reviewed_pristine_v12_physical_inputs(tmp_path, *, physical_train_custody):
         **physical_inputs, **corpus["source_options"], evaluation_rows=rows, split_manifest=split,
         admission_inputs=admission, exposure_records=bind_options["exposure_records"], evaluation_binding=binding)
     physical_digest = worker._digest(canonical_dag_json_bytes(handoff))
+    if detached_physical:
+        import shutil
+
+        for path in corpus["original_files"]:
+            path.unlink()
+        shutil.rmtree(corpus["original_paired_root"])
+        assert all(not path.exists() for path in (*corpus["original_files"], corpus["original_paired_root"]))
+        physical_inputs.update(replay_retained_artifacts=True, retained_paired_cache_files=corpus["archived_tables"])
     physical_calls = []
 
     def physical_provider():
@@ -6640,14 +6648,16 @@ def test_reviewed_inference_v12_physical_train_and_query_source_preflight(tmp_pa
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("physical_corpus, copy_admission_roles, physical_train_custody", [
-    pytest.param(False, True, False, id="source-only"),
-    pytest.param(True, True, False, marks=pytest.mark.heavy, id="physical-corpus"),
-    pytest.param(True, False, False, marks=pytest.mark.heavy, id="physical-live-roles"),
-    pytest.param(True, True, True, marks=pytest.mark.heavy, id="physical-train-and-query"),
+@pytest.mark.parametrize("physical_corpus, copy_admission_roles, physical_train_custody, detached_physical", [
+    pytest.param(False, True, False, False, id="source-only"),
+    pytest.param(True, True, False, False, marks=pytest.mark.heavy, id="physical-corpus"),
+    pytest.param(True, False, False, False, marks=pytest.mark.heavy, id="physical-live-roles"),
+    pytest.param(True, True, True, False, marks=pytest.mark.heavy, id="physical-train-and-query"),
+    pytest.param(True, False, False, True, marks=pytest.mark.heavy, id="physical-retained-tables"),
 ])
 def test_reviewed_inference_v12_original_parent_restores_pristine_v5_and_scores_disjoint_fixture(
-        tmp_path, monkeypatch, capsys, request, physical_corpus, copy_admission_roles, physical_train_custody):
+        tmp_path, monkeypatch, capsys, request, physical_corpus, copy_admission_roles, physical_train_custody,
+        detached_physical):
     from copy import deepcopy
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_training_worker as worker
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_consumer_binding as consumer
@@ -6656,7 +6666,8 @@ def test_reviewed_inference_v12_original_parent_restores_pristine_v5_and_scores_
 
     physical_provider = None
     if physical_corpus:
-        physical = _reviewed_pristine_v12_physical_inputs(tmp_path, physical_train_custody=physical_train_custody)
+        physical = _reviewed_pristine_v12_physical_inputs(
+            tmp_path, physical_train_custody=physical_train_custody, detached_physical=detached_physical)
         train, data = physical.train, physical.data
         physical_provider = physical.provider
     else:

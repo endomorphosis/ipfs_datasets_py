@@ -12951,6 +12951,8 @@ Reviewed contrastive fitting now checks the inputs after the same float32 normal
 
 The canonical compiler and reverse renderer now treat a hyphen, en dash or em dash introducing an unsupported exception as a reason to abstain. Previously those forms could lose the exception and yield an unconditional rule. Quoted wording and other independent rules retain their original treatment. All 542 owning tests pass on the exact published document loader, including controls for dotted names.
 
+The original V12 inference parent can now replay a held-out physical handoff after its original files are removed. It accepts the existing V4 retained table selection, checks the aggregate table bytes before launching the worker, and rebuilds the independently pinned handoff after the child exits. A signed fictional three-row cohort passed the normal CLI replay with a restored checkpoint and zero optimizer steps. The generation outcomes remain a separate observation from successful replay.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer

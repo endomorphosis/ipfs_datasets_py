@@ -548,6 +548,10 @@ def _physical_v4_retained_input_snapshot(replay_retained_artifacts, tables):
     captured = dict(tables)
     _need(all(type(path) is str and type(body) is bytes for path, body in captured.items()),
           "retained paired-cache paths and table bodies require exact strings and bytes")
+    from .legal_paired_payload_intake_v1 import DEFAULT_LIMITS
+
+    _need(sum(map(len, captured.values())) <= DEFAULT_LIMITS["max_bytes"],
+          "retained paired bundle aggregate byte bound exceeded")
     return captured
 
 
