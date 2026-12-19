@@ -873,6 +873,33 @@ class ReviewedSourceBoundMixedDecoderTrainingJobSpec(ReviewedMixedDecoderTrainin
         super().__post_init__()
 
 
+def _require_reviewed_physical_custody_provider(provider, expected_sha256):
+    if provider is None and expected_sha256 is None:
+        return
+    if (not callable(provider) or type(expected_sha256) is not str
+            or re.fullmatch(r"[0-9a-f]{64}", expected_sha256) is None):
+        raise TrainingJobValidationError("current physical custody provider and independent SHA256 must be supplied together")
+
+
+def _observe_reviewed_physical_custody(provider, expected_sha256):
+    if provider is None:
+        return {}
+    from . import legal_span_consumer_binding as consumer
+
+    # The input owner separately authenticates each component and its staged
+    # custody lineage. The runtime pin is only a commitment to this observation.
+    value = provider()
+    try:
+        matches = (type(value) is dict and bool(value)
+                   and consumer.reviewed_admission_inputs_sha256(value) == expected_sha256)
+    except consumer.SourceSpanConsumerBindingError as error:
+        raise TrainingJobValidationError("current reviewed physical custody inputs changed") from error
+    if not matches:
+        raise TrainingJobValidationError("current reviewed physical custody inputs changed")
+    return {"current_physical_custody_inputs": value,
+            "expected_physical_custody_inputs_sha256": expected_sha256}
+
+
 @dataclass(frozen=True)
 class ReviewedDecoderRuntime:
     """Trusted application injection, not a portable grant or serialized job.
@@ -890,6 +917,8 @@ class ReviewedDecoderRuntime:
     execution_guard: Callable[[], Any]
     asset_policy_guard: Callable[[Mapping[str, Any]], Any]
     current_bound_component_inputs_provider: Callable[[], Mapping[str, Any]] | None = field(default=None, kw_only=True)
+    current_physical_custody_inputs_provider: Callable[[], Mapping[str, Any]] | None = field(default=None, kw_only=True)
+    expected_physical_custody_inputs_sha256: str | None = field(default=None, kw_only=True)
     _loaded_checkpoint_source_anchor: tuple[tuple[str, int], tuple[str, int], str, str] | None = field(
         default=None, init=False, repr=False, compare=False)
 
@@ -897,6 +926,8 @@ class ReviewedDecoderRuntime:
         if self.current_bound_component_inputs_provider is not None and not callable(
                 self.current_bound_component_inputs_provider):
             raise TrainingJobValidationError("caller-owned current bound component inputs provider must be callable")
+        _require_reviewed_physical_custody_provider(self.current_physical_custody_inputs_provider,
+                                                   self.expected_physical_custody_inputs_sha256)
         for name in ("current_admission_provider", "execution_guard", "asset_policy_guard"):
             if not callable(getattr(self, name)):
                 raise TrainingJobValidationError("caller-owned reviewed decoder " + name + " required")
@@ -1203,8 +1234,11 @@ def _reviewed_validate_resume_progress(progress, row_count, batch_size, optimize
 
 
 def _prepare_reviewed_source_bound_worker_inputs(spec, registry, tokenizer, admission, bound, exposure, contexts,
-        *, _opening_reuse=None):
+        *, _opening_reuse=None, current_physical_custody_inputs=None, expected_physical_custody_inputs_sha256=None):
     from ...logic.autoformal import training_cycle_inputs as inputs
+    custody_options = ({} if expected_physical_custody_inputs_sha256 is None else {
+        "current_physical_custody_inputs": current_physical_custody_inputs,
+        "expected_physical_custody_inputs_sha256": expected_physical_custody_inputs_sha256})
     try:
         value = inputs.prepare_reviewed_mixed_source_bound_decoder_training_inputs_v5(
             registry, admission_profile=spec.admission_profile,
@@ -1218,7 +1252,7 @@ def _prepare_reviewed_source_bound_worker_inputs(spec, registry, tokenizer, admi
             split_config=_thaw(spec.split_config), expected_split_config_sha256=spec.expected_split_config_sha256,
             tokenizer=tokenizer, max_source_tokens=spec.max_source_tokens,
             max_target_tokens=spec.max_target_tokens, allow_fictional_fixture=spec.allow_fictional_fixture,
-            **({"_opening_reuse": _opening_reuse} if _opening_reuse is not None else {}))
+            **({"_opening_reuse": _opening_reuse} if _opening_reuse is not None else {}), **custody_options)
     except inputs.ReviewedDecoderInputValidationError as error:
         raise TrainingJobValidationError("current source-bound reviewed decoder inputs changed or unsupported") from error
     receipt = value.get("receipt", {})
@@ -1259,6 +1293,11 @@ def _execute_reviewed_decoder_job(spec: ReviewedDecoderTrainingJobSpec, runtime:
     bound_provider = runtime.current_bound_component_inputs_provider
     if source_bound and not callable(bound_provider):
         raise TrainingJobValidationError("explicit current source-bound component inputs provider required before model work")
+    custody_provider = runtime.current_physical_custody_inputs_provider
+    custody_sha256 = runtime.expected_physical_custody_inputs_sha256
+    _require_reviewed_physical_custody_provider(custody_provider, custody_sha256)
+    if not source_bound and custody_provider is not None:
+        raise TrainingJobValidationError("physical custody inputs require an explicit source-bound job")
     mixed = source_bound or type(spec) in (ReviewedMixedDecoderTrainingJobSpec,
                                           ReviewedDigestOmittedDecoderTrainingJobSpec,
                                           ReviewedDigestCacheEpochTrainingJobSpec)
@@ -1298,6 +1337,13 @@ def _execute_reviewed_decoder_job(spec: ReviewedDecoderTrainingJobSpec, runtime:
             raise TrainingJobValidationError("current source-bound component inputs changed")
         return supplied
 
+    def observe_custody():
+        options = _observe_reviewed_physical_custody(custody_provider, custody_sha256)
+        if (runtime.current_physical_custody_inputs_provider is not custody_provider
+                or runtime.expected_physical_custody_inputs_sha256 != custody_sha256):
+            raise TrainingJobValidationError("caller-owned physical custody provider or commitment changed")
+        return options
+
     def current():
         nonlocal prepared, checkpoint_limit
         runtime.execution_guard()
@@ -1327,12 +1373,14 @@ def _execute_reviewed_decoder_job(spec: ReviewedDecoderTrainingJobSpec, runtime:
         guard_calls["current_admission"] += 1
         if source_bound:
             value = _prepare_reviewed_source_bound_worker_inputs(
-                spec, runtime.registry, runtime.tokenizer, admission, observe_bound(), exposure, contexts)
+                spec, runtime.registry, runtime.tokenizer, admission, observe_bound(), exposure, contexts,
+                **observe_custody())
             # Tokenizer and registry callbacks can replace a provider's
             # subsequent answer without mutating the object already returned.
             fresh_admission = runtime.current_admission_provider()
             guard_calls["current_admission"] += 1
             observe_bound()
+            observe_custody()
             if (consumer.reviewed_admission_inputs_sha256(fresh_admission) != spec.expected_admission_inputs_sha256
                     or spec.canonical_sha256 != job_spec_sha256
                     or current_pins() != source_pins
@@ -5533,8 +5581,13 @@ def load_local_reviewed_decoder_runtime_v3(*, admission_profile, registry, curre
 def load_local_reviewed_source_bound_decoder_runtime_v5(*, spec, registry, current_admission_provider,
         current_bound_component_inputs_provider, execution_guard, asset_policy_guard, recipe_artifact,
         model_config_artifact, max_model_bytes, runtime_profile="builtin-t5-gpt2-float32/v1",
-        allow_stage_transition=True):
-    """Replay the selected V5 source, training inputs and optional stage ancestry."""
+        allow_stage_transition=True, current_physical_custody_inputs_provider=None,
+        expected_physical_custody_inputs_sha256=None):
+    """Replay selected V5 inputs and optional stage ancestry.
+
+    For a custody-bound stage, the caller supplies a live custody provider and
+    its independent typed commitment at runtime.
+    """
     if type(spec) is not ReviewedSourceBoundMixedDecoderTrainingJobSpec:
         raise TrainingJobValidationError("explicit source-bound reviewed decoder job required")
     if type(allow_stage_transition) is not bool:
@@ -5542,6 +5595,11 @@ def load_local_reviewed_source_bound_decoder_runtime_v5(*, spec, registry, curre
     if any(type(item) is not CheckpointArtifact or item not in spec.backend_artifacts
            for item in (recipe_artifact, model_config_artifact)):
         raise TrainingJobValidationError("V5 recipe and model configuration must be exact job assets")
+    _require_reviewed_physical_custody_provider(current_physical_custody_inputs_provider,
+                                               expected_physical_custody_inputs_sha256)
+    custody_options = ({} if current_physical_custody_inputs_provider is None else {
+        "_current_physical_custody_inputs_provider": current_physical_custody_inputs_provider,
+        "_expected_physical_custody_inputs_sha256": expected_physical_custody_inputs_sha256})
     return _load_local_reviewed_decoder_runtime(registry=registry, current_admission_provider=current_admission_provider,
         execution_guard=execution_guard, asset_policy_guard=asset_policy_guard,
         recipe_artifact=recipe_artifact, model_config_artifact=model_config_artifact,
@@ -5552,7 +5610,7 @@ def load_local_reviewed_source_bound_decoder_runtime_v5(*, spec, registry, curre
         expected_admission_inputs_sha256=spec.expected_admission_inputs_sha256, max_model_bytes=max_model_bytes,
         _admission_version="v3", _runtime_profile=runtime_profile, _source_bound_job=spec,
         _current_bound_component_inputs_provider=current_bound_component_inputs_provider,
-        _allow_source_bound_stage_transition=allow_stage_transition)
+        _allow_source_bound_stage_transition=allow_stage_transition, **custody_options)
 
 
 def _load_local_reviewed_decoder_runtime(*, registry, current_admission_provider,
@@ -5562,7 +5620,8 @@ def _load_local_reviewed_decoder_runtime(*, registry, current_admission_provider
         expected_admission_inputs_sha256, max_model_bytes, _admission_version, _runtime_profile,
         _source_epoch_migration=None, _target_codec="complete-reviewed-norm-json/v2", _cache_epoch_migration_artifact=None,
         _source_bound_job=None, _current_bound_component_inputs_provider=None,
-        _allow_source_bound_stage_transition=True):
+        _allow_source_bound_stage_transition=True, _current_physical_custody_inputs_provider=None,
+        _expected_physical_custody_inputs_sha256=None):
     """Load an explicitly profiled built-in CPU decoder and paired state.
 
     The caller owns live execution, license/asset policy and current admission.
@@ -5583,6 +5642,10 @@ def _load_local_reviewed_decoder_runtime(*, registry, current_admission_provider
         raise TrainingJobValidationError("explicit current V5 loader binding and live source input provider required")
     if not source_bound and _current_bound_component_inputs_provider is not None:
         raise TrainingJobValidationError("current bound component inputs require an explicit source-bound job")
+    _require_reviewed_physical_custody_provider(_current_physical_custody_inputs_provider,
+                                               _expected_physical_custody_inputs_sha256)
+    if not source_bound and _current_physical_custody_inputs_provider is not None:
+        raise TrainingJobValidationError("physical custody inputs require an explicit source-bound job")
     if digest_omitted and (_admission_version != "v3" or (_source_epoch_migration is not None and
             (type(_source_epoch_migration) is not dict or _source_epoch_migration.get("profile") not in (REVIEWED_DIGEST_CACHE_EPOCH_PROFILE, REVIEWED_DIGEST_CACHE_PRISTINE_EPOCH_PROFILE)))):
         raise TrainingJobValidationError("digest-omitted loader requires fresh current-source admission; no old-objective migration")
@@ -5710,7 +5773,6 @@ def _load_local_reviewed_decoder_runtime(*, registry, current_admission_provider
             else consumer.reviewed_admission_inputs_sha256(admission) == expected_admission_inputs_sha256)
         if not admission_matches:
             raise TrainingJobValidationError("current local decoder admission inputs changed")
-        bound = None
         if source_bound:
             bound = _current_bound_component_inputs_provider()
             guards["current_bound_component_inputs"] += 1
@@ -5718,6 +5780,8 @@ def _load_local_reviewed_decoder_runtime(*, registry, current_admission_provider
                     not _reviewed_replay_role_matches(_current_bound_component_inputs_provider,
                         "checkpoint_bound_component_inputs", bound, bound_inputs_sha256)):
                 raise TrainingJobValidationError("current local decoder bound component inputs changed")
+            custody = _observe_reviewed_physical_custody(_current_physical_custody_inputs_provider,
+                                                         _expected_physical_custody_inputs_sha256)
             if not _reviewed_replay_role_matches(current_admission_provider, "checkpoint_admission",
                     admission, expected_admission_inputs_sha256):
                 raise TrainingJobValidationError("current local decoder admission inputs changed")
@@ -5728,7 +5792,7 @@ def _load_local_reviewed_decoder_runtime(*, registry, current_admission_provider
                 or any(file_stamp(item) != stamps[item.path] for item in watched_artifacts if item.path in stamps)):
             raise TrainingJobValidationError("local decoder source, identity or asset binding changed")
         if source_bound:
-            return admission, bound
+            return admission, bound, custody
 
     # Both real policies run before any artifact loader or numerical import.
     current()
@@ -5830,9 +5894,10 @@ def _load_local_reviewed_decoder_runtime(*, registry, current_admission_provider
             training_cycle_inputs.MAX_REVIEWED_ARTIFACT_BYTES)
 
     def replay_source_bound(tokenizer):
-        admission, bound = current()
+        admission, bound, custody = current()
         prepared = _prepare_reviewed_source_bound_worker_inputs(
-            _source_bound_job, registry, tokenizer, admission, bound, exposure, contexts, **loader_opening_options)
+            _source_bound_job, registry, tokenizer, admission, bound, exposure, contexts,
+            **loader_opening_options, **custody)
         binding = prepared["receipt"]
         continuation = None
         offset = 0
@@ -6036,9 +6101,13 @@ def _load_local_reviewed_decoder_runtime(*, registry, current_admission_provider
         current()
         for item in references:
             _reviewed_decoder_artifact(item, limit=state_limit, load=False)
+        runtime_custody = ({} if _current_physical_custody_inputs_provider is None else {
+            "current_physical_custody_inputs_provider": _current_physical_custody_inputs_provider,
+            "expected_physical_custody_inputs_sha256": _expected_physical_custody_inputs_sha256})
         runtime = ReviewedDecoderRuntime(registry, backend, tokenizer,
             current_admission_provider, execution_guard, asset_policy_guard,
-            **({"current_bound_component_inputs_provider": _current_bound_component_inputs_provider} if source_bound else {}))
+            **({"current_bound_component_inputs_provider": _current_bound_component_inputs_provider}
+               if source_bound else {}), **runtime_custody)
         receipt = {"schema": ("reviewed-local-decoder-runtime-load/v2" if admission_profile else
                               "reviewed-local-decoder-runtime-load/v1"), "artifacts": [asdict(item) for item in references],
             "producer_pins": pins, "json_artifact_identities": json_identities,

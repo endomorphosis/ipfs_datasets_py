@@ -12931,10 +12931,13 @@ The split guard records the full signed crosswalk references separately from
 ordinary links to other TRAIN units. The target keeps every signed field, and
 the source and tokenizer interfaces keep their existing shapes. Preparation
 replays the selected custody against the current component and requires the
-staged replay mode. Existing serialized V5 worker jobs still require their
-original execution, asset, and source guards. A custody-bearing stage also
-requires an explicitly wired current custody provider before a worker can use
-it.
+staged replay mode. Existing serialized V5 worker jobs retain their
+execution, asset, and source guards. For a custody-bearing stage, the trusted
+runtime and local V5 loader accept `current_physical_custody_inputs_provider`
+and `expected_physical_custody_inputs_sha256` together. The worker observes
+that commitment alongside its current signed source inputs, including after
+backend record validation. The job file format has no provider or
+physical-custody option.
 
 The mixed-sort reconstruction diagnostics replay both retained §7214
 alternatives through the existing sorted relational validator. Each
