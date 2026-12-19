@@ -42217,6 +42217,17 @@
       "root": "artifact_workspace",
       "scope": "Existing CPU BF16 Llama profile bounded prefill, 85 local tests, exact zero-step reimport, and 1 verified managed fictional inference arms.",
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "evidence_ordinal": 744,
+      "id": "llama-bounded-replay-and-title10-unsigned-review-readiness-20261219",
+      "observed_bytes": 2189,
+      "observed_sha256": "fe80a9c3bbd4dfaf3803d5ea5f092ef2b051f1c224353b4d2fb2cb5abafb787a",
+      "path": "withheld-local-path-b2d450a10e6bbdf8d787c671",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "Saved bounded-prefill token comparison and public input replay, scoped fictional qualification; six unsigned Title 10 requests and actual negative CLI checks.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
     }
   ]
 }

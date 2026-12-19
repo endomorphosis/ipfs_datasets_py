@@ -14784,3 +14784,13 @@ The rich arm lacks a verified complete observation in this run. The host did not
 The release coordinator evaluates the current signed review at the selected clock and replays the archived review at its original clock using the same trust and dependency inputs. It rejects clock rollback and attaches the archived conditional evidence only when the original provenance, proof profiles and corpus rows still match. The original archive stays distinct from the current review observation.
 
 Local qualification covered 32 distinct cases, including signed fictional physical replay in both grouping orders, clock rollback, and archive pin and proof-profile checks. The fixture used an authored archive projection. Live Lean compilation and statutory review remain pending for this change.
+
+### Verify bounded prefill against saved observations
+
+`compare_reviewed_llama_prefill_profiles` compares an unchunked shared-prefix run and a bounded-prefill run under the same checkpoint pair, observed tokenized inputs and generation limits. It retains the reviewed denominator, reports the observed emitted-token overlap and distinguishes missing evidence from an observed empty trace. The earlier dynamic-to-shared comparison retains its existing report. The public inference reader independently replays bounded-prefill source-only and full aggregate inputs with the request-pinned tokenizer. It refuses consistently resealed saved traces whose prepared-record or token commitment differs from the replay. The two focused offline suites passed 18 and 50 cases on the publication base.
+
+The archived 135M checkpoint comparison retains one verified source-only run. The controlled compact and full-context runs remain pending because the existing scheduler did not have sufficient headroom in the observed windows. Those windows produced no child inference.
+
+### Reissue the unsigned Title 10 reviewer kit under current source identity
+
+Reissued the four operative requests and two §101 supplements with the maintained source identity producer. The six request bodies and their order are unchanged. Fifty-four answer slots remain blank and forty-two questions are deferred. The existing CLI refused eight negative cases across the two cohorts. All nine files in the reviewer ZIP matched their expected bytes, and all 32 required producer and CLI roles matched the subsequent main base. External delivery, independent signed reviews, the selected governing edition and trust binding, and resulting statutory admission remain pending.
