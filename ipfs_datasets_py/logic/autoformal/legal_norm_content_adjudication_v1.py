@@ -532,6 +532,7 @@ _REVIEW_INPUT_SCHEMAS = frozenset({
     "legal-corpus-official-source-review-packet-document/v2",
     "legal-corpus-typed-source-context-response/v1",
     "legal-official-source-review-return/v1",
+    "legal-official-source-response-custody/v1",
     "legal-corpus-typed-source-response-result/v1",
     "legal-corpus-source-answer-variant/v1",
     "legal-corpus-pending-source-answer-adjudication/v1",
