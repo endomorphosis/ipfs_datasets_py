@@ -104,6 +104,43 @@ def test_object_wording_with_mental_state_word_preserves_existing_controlled_and
     assert controlled.unsupported_semantics[0].code == "explicit_qualifier.unsupported_punctuation"
 
 
+@pytest.mark.parametrize("profile", [
+    subject.PROFILE,
+    subject.EXPLICIT_PARAPHRASE_PROFILE,
+    subject.CALENDAR_DATE_QUALIFIER_PROFILE,
+    subject.CALENDAR_DATE_SOURCE_QUALIFIER_PROFILE,
+])
+@pytest.mark.parametrize("suffix,opaque_atom,other_atom", [
+    ("if eligible except emergency", "eligible_except_emergency", "emergency"),
+    ("unless emergency when approved", "emergency_when_approved", "approved"),
+    ("before the hearing except emergency", "before_the_hearing_except_emergency", "emergency"),
+], ids=("exception-in-condition", "condition-in-exception", "exception-in-temporal"))
+def test_complete_match_cannot_hide_a_clause_in_another_qualifier_facet(profile, suffix, opaque_atom, other_atom):
+    vocabulary = CanonicalAtomVocabulary(("clerk",), ("file",), ("notice",), (opaque_atom, other_atom))
+    request = CompilerRequest(f"Clerk must file notice {suffix}.", "cross-facet-source", vocabulary)
+    result = subject.ExplicitQualifierCanonicalCompiler(profile=profile).compile(request)
+
+    assert result.status is OperationStatus.ABSTAINED
+    assert result.canonical_ir is None and result.source_map == () and result.component_trace == ()
+    issue, = result.unsupported_semantics
+    assert issue.code == "explicit_qualifier.cross_facet_clause"
+
+
+def test_separate_qualifier_facets_keep_their_literal_atoms():
+    vocabulary = CanonicalAtomVocabulary(
+        ("clerk",), ("file",), ("notice",), ("exception_register_ready", "before_the_hearing", "emergency"),
+    )
+    result = compile_text(
+        "If exception register ready, clerk must file notice before the hearing unless emergency.", vocabulary,
+    )
+
+    assert result.status is OperationStatus.SUCCESS
+    rule, = result.canonical_ir.rules
+    assert rule.conditions == ("exception_register_ready",)
+    assert rule.temporal == ("before_the_hearing",)
+    assert rule.exceptions == ("emergency",)
+
+
 def test_leading_condition_and_distinct_numeric_deadlines_preserve_all_constraints(vocabulary):
     result = compile_text("If public interest and public safety, the agency may file the notice within 48 hours and within 10 days, unless emergency or legal hold.", vocabulary)
     rule = result.canonical_ir.rules[0]
