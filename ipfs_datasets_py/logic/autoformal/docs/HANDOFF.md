@@ -1,5 +1,13 @@
 # Current handoff
 
+## Review the role of “may” before crediting text reconstruction
+
+[The embedded cue guide](guides/uscode_source_coordinates.md#reviewing-an-embedded-may) gives the frozen inputs, example and [Lean archive](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/0b31a7516ab688d5f8b8d6a257447b8ed225b69e/experiments/20261219-ipfs-uscode-embedded-proofs-v1). Use the existing optional retry only on this narrow profile. Keep the last-cue baseline and the deterministic rule alongside the learned policy. The rule matched more reserved TRAIN layouts than the policy. None of these comparisons justifies promotion.
+
+The maintained API replayed 1,955 grouped training occurrences. Nine remain unresolved. Of the 1,946 exact copies, 1,722 carried warning signs and stayed out of the logic comparison. All 224 other hypotheses passed the structural checks and returned to their physical positions when supplied the lexical dictionary and graph section. Field widths exposed 102 errors invisible to a text-only score. The first control run stopped on the predicted cue “shall stay”. The final test treated it as raw bytes and kept it outside the vocabulary. Counts include the replacement run once.
+
+For follow-up, review subject negation, scope and timing against the surrounding subsection before adding any semantic labels. Keep graph context separate from the answer selector, and score paraphrase, copying, proof cost and legal review independently. The comparison used the training partition only. No legal edition, legal equivalence or model release is approved here.
+
 ## Keep both signed definition uses when expanding one reviewed duty
 
 The source-bound definition realization owner has an opt-in nested
