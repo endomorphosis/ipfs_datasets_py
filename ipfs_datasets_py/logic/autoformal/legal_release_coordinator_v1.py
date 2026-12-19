@@ -441,7 +441,7 @@ def _require_published_hf_corpus_row(body, *, error, expected_source_checksum=No
     """Check the selected row's published CorpusRecord and citation fields."""
     from dataclasses import replace
     from ...processors.legal_data import uscode_identity as identity_owner
-    from ...processors.legal_data.uscode_release_schema import CorpusRecord, SCHEMA_VERSION
+    from ...processors.legal_data.uscode_release_schema import CorpusRecord, SCHEMA_VERSION, VerificationResult
 
     error += ": invalid published row"
     _need(body.get("schema_version") == SCHEMA_VERSION, error + " schema version")
@@ -467,6 +467,8 @@ def _require_published_hf_corpus_row(body, *, error, expected_source_checksum=No
     if expected_source_checksum is not None:
         _need(record.source_checksum == expected_source_checksum,
               error + ": published row source checksum differs from the reviewed raw source")
+    _need(record.verification_result is VerificationResult.VERIFIED,
+          error + ": published row source verification is not verified")
 
 
 def _require_hf_reviewed_corpus_v4(package_row, reviewed_sources, *, reviewed_version, provenance_kind,
@@ -3723,15 +3725,32 @@ def _read_retained_checked_corpus_occurrences(archive):
     return record, review, checked, receipt["units"], (manifest, receipt) if grouped else None
 
 
+def _same_checked_corpus_review(original, replayed):
+    """Compare the shared review provenance across the two observation schemas."""
+    fields = {
+        "registry_sha256", "policy_sha256", "reviews_sha256", "at_time_utc",
+        "caller_observation_sha256", "current_assessment_sha256", "dependency_invalidation_sha256",
+        "evaluation_clock_authenticated", "registry_freshness_authenticated",
+        "bound_component_inputs_sha256", "bound_component_identity", "graph_sha256", "admission_sha256",
+    }
+    if "current_source_binding_trust" in original or "current_source_binding_trust" in replayed:
+        fields.add("current_source_binding_trust")
+    return (
+        "physical_request_sha256" in original and "request_sha256" in replayed
+        and original["physical_request_sha256"] == replayed["request_sha256"]
+        and fields <= original.keys() and fields <= replayed.keys()
+        and _canonical({field: original[field] for field in fields})
+        == _canonical({field: replayed[field] for field in fields})
+    )
+
+
 def _retained_checked_corpus_observation(archived, report, review, retained_application_scope):
     """Attach the original observation only to the same replayed rows and review."""
     record, historical_review, historical_project, units, _ = archived
-    review_fields = ("reviews_sha256", "at_time_utc", "caller_observation_sha256",
-                     "current_assessment_sha256", "dependency_invalidation_sha256")
     component_fields = ("graph_sha256", "admission_sha256", "preservation_sha256",
                         "bound_component_inputs_sha256", "bound_component_identity")
     _need(all(historical_project[key] == report[key] for key in component_fields)
-          and all(historical_review[key] == review[key] for key in review_fields)
+          and _same_checked_corpus_review(historical_review, review)
           and units == report["unit_preservation_bindings"]
           and [row["corpus_row"] for row in record["rows"]] == report["verified_corpus_row_bindings"],
           "retained checked corpus archive differs from current review or verified corpus rows")
@@ -4866,11 +4885,9 @@ def observe_reviewed_source_bound_native_corpus_v1(
     corpus_review = closure["current_review_observation"]
     component_fields = ("graph_sha256", "admission_sha256", "preservation_sha256",
                         "bound_component_inputs_sha256", "bound_component_identity")
-    review_fields = ("reviews_sha256", "at_time_utc", "caller_observation_sha256",
-                     "current_assessment_sha256", "dependency_invalidation_sha256")
     _need(checked["physical_request_sha256"] == closure["request_sha256"]
           and all(checked[field] == closure[field] for field in component_fields)
-          and all(review[field] == corpus_review[field] for field in review_fields),
+          and _same_checked_corpus_review(review, corpus_review),
           "checked project and corpus rows differ in component or current review")
 
     units = original["native_opening"]["units"]

@@ -13484,6 +13484,16 @@ from the reviewed component even when those definitions have no ranking
 entry. Ranking still selects the indexed rows. Definition expansion keeps
 the original provenance and enforces the same reference exclusions.
 
+The file-based signed-return handoff now supplies the adjudicated inputs to the installed-Lean checked-source test. The local run preserved one reviewed fictional definition and two distinct uses, with 10 compiled modules, 30 empty-axiom conditional reports, and four definition application obligations. The existing collector verifies and retains the exact adjudication input beside the packet within its 48 MiB allowance. The collector checks reject a missing custody digest or changed input. This qualification uses fictional returns and confers only fixture-scoped use.
+
+Typed alpha renaming preserves distinct IDs for repeated bound occurrences and round-trips the issuer, bearer, and recipient positions. The regression covers nested capture and keeps ordinary substitution and round-trip fingerprints stable.
+
+Saved benchmark reports score assignment-to-outcome evidence separately from formal evidence. Counterexample variable names contribute to their own scenario evidence only. A separate tokenizer-only check on three retained fictional training rows measured full target lengths of 1,355, 1,587, and 1,963 of 4,096 tokens, all with exact reconstruction. A bounded optimizer experiment still awaits resource admission.
+
+Saved physical held-out handoffs now compare the retained Lean assumption list with every exact reviewed typed target. The local regression rejects a changed summary and a different assumption in a later occurrence, even when the occurrence digests still match the offered rows. The source-definition premise remains explicit. This check covers saved fictional evidence.
+
+Source-contrast scoring preserves actor sorts for free variables and extension binders. It still recognizes a pure bound-name change as the same typed structure. Four focused controls reproduced the earlier omissions. All 20 focused cases, 80 related scorer cases, and 84 integrated evaluation cases passed in their respective local runs. Persisted identity and historical report schemas remain unchanged.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer
@@ -13871,3 +13881,24 @@ the training and held-out handoff checks using the returned archive. On
 94-file packet. All 24 local collector cases passed, including refusal when
 a valid companion declaration was moved to a different occurrence. The
 approved grouped SDK binding remains unconfigured.
+
+### Checked corpus review and viewer provenance
+
+The live and retained corpus joins now compare the request, review registry
+and policy, freshness and clock flags, and exact source-component
+commitments alongside the existing dependency observations. A selected
+versioned V4 Parquet row must declare verified source provenance. The
+fictional test cohorts exercise both failed and conflicting declarations
+and changes to the saved review labels.
+
+Local qualification passed 16 grouped replay cases across both signed
+review orders and 15 viewer cases. All 14 inconsistent-review regressions
+reproduced before the fix. Both non-verified viewer declarations also
+reproduced before the fix.
+
+The saved whole-norm fixture still reproduces its original three-occurrence,
+30-declaration observation at the producer checkout path. Full replay from
+a relocated checkout refuses at the earlier occurrence-corpus regeneration
+step because the legacy manifest keys producer hashes by resolved absolute
+path. The archived packet and review join can still be checked independently
+in the new checkout. Preserve the original provenance for historic receipts.

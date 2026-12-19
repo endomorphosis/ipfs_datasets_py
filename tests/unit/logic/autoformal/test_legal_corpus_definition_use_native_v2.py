@@ -7273,12 +7273,12 @@ def _check_reviewed_physical_native_plan_and_live_handle(
     *[("3", change) for change in (
         "none", "official", "signed", "missing", "duplicate", "swapped", "suite_error",
         "changed-output", "missing-output", "symlink-output", "oversize-output", "nonfixture",
-        "unexpected-role",
+        "unexpected-role", "changed-source-custody", "missing-source-custody-pin",
     )],
     *[("8", change) for change in (
         "none", "missing-corpus-pin", "duplicate-corpus-pin", "changed-corpus", "symlink-corpus",
         "wrong-request", "wrong-occurrence", "wrong-artifact", "wrong-compiled-module",
-        "duplicate-declaration", "swapped-companion-declarations",
+        "duplicate-declaration", "swapped-companion-declarations", "wrong-assumptions",
     )],
 ])
 def test_physical_replay_export_requires_the_checked_receipt_per_case(tmp_path, shard, change):
@@ -7295,6 +7295,7 @@ def test_physical_replay_export_requires_the_checked_receipt_per_case(tmp_path, 
         if shard == "3" else {"whole": "actual-source-bound-physical-whole-norm"}
     )
     cases = list(directories)
+    custody_raw = b"fictional selected source custody transport"
     payloads = {}
     packets = {}
     for label, directory in directories.items():
@@ -7412,6 +7413,8 @@ def test_physical_replay_export_requires_the_checked_receipt_per_case(tmp_path, 
             elif change == "swapped-companion-declarations":
                 left, right = (row["checked_declarations"] for row in rows[1:])
                 left[-1], right[-1] = right[-1], left[-1]
+            elif change == "wrong-assumptions":
+                corpus["formal_assumptions"] = [{"id": "unrelated-fictional-premise"}]
             corpus_raw = canonical(corpus)
             corpus_path = output.parent / "checked-corpus-occurrences.json"
             if change == "symlink-corpus":
@@ -7421,6 +7424,8 @@ def test_physical_replay_export_requires_the_checked_receipt_per_case(tmp_path, 
             else:
                 corpus_path.write_bytes(corpus_raw + b" " if change == "changed-corpus" else corpus_raw)
         if label == "signed":
+            custody = output.parent / "signed-return-adjudication-inputs.data"
+            custody.write_bytes(custody_raw + (b" changed" if change == "changed-source-custody" else b""))
             compiled = output / "compiled/Fixture0.olean"
             if change == "changed-output":
                 compiled.write_bytes(b"x" * compiled.stat().st_size)
@@ -7448,6 +7453,8 @@ def test_physical_replay_export_requires_the_checked_receipt_per_case(tmp_path, 
             ET.SubElement(props, "property", name="physical_build_receipt_sha256", value=pin)
         if change == "duplicate" and index == 1:
             ET.SubElement(props, "property", name="physical_build_receipt_sha256", value=pin)
+        if label == "signed" and change != "missing-source-custody-pin":
+            ET.SubElement(props, "property", name="physical_checked_source_custody_sha256", value=sha(custody_raw))
         if label == "whole" and change != "missing-corpus-pin":
             ET.SubElement(props, "property", name="physical_checked_corpus_sha256", value=sha(corpus_raw))
             if change == "duplicate-corpus-pin":
@@ -7476,6 +7483,7 @@ def test_physical_replay_export_requires_the_checked_receipt_per_case(tmp_path, 
             return
         assert official.read_bytes() == payloads["official"]
         assert signed.read_bytes() == payloads["signed"]
+        assert (packet_root / "signed-return-adjudication-inputs.data").read_bytes() == custody_raw
         for name, label in (("primary", "official"), ("direct-signed", "signed")):
             captured = reviewed_live_success_packet_v2(packet_root / name)
             assert dict(captured) == packets[label]
@@ -7483,6 +7491,7 @@ def test_physical_replay_export_requires_the_checked_receipt_per_case(tmp_path, 
     else:
         assert result.returncode == 1, result.stderr
         error = ("checked corpus" if shard == "8" else
+                 "checked source custody" if change in {"changed-source-custody", "missing-source-custody-pin"} else
                  "each selected installed Lean" if change == "suite_error" else
                  "checked build receipt" if change in {"official", "signed", "missing", "duplicate", "swapped"}
                  else "selected fixture packet")
@@ -7494,8 +7503,10 @@ def test_physical_replay_export_requires_the_checked_receipt_per_case(tmp_path, 
 @pytest.fixture
 def record_physical_build(request):
     """Bind the checked in-memory receipt to this test, before the separate archive step."""
-    def record(digest):
+    def record(digest, *, adjudication_custody_sha256=None):
         request.node.user_properties.append(("physical_build_receipt_sha256", digest))
+        if adjudication_custody_sha256 is not None:
+            request.node.user_properties.append(("physical_checked_source_custody_sha256", adjudication_custody_sha256))
 
     return record
 
@@ -9241,7 +9252,7 @@ def test_direct_official_source_bound_native_installed_preserves_signed_meaning(
     saved = official.v2_saved.__wrapped__(tmp_path_factory)
     owner = official.sibling.__wrapped__(saved)
     mixed = official.mixed_base.__wrapped__(owner, saved)
-    source_inputs = official.official_bound_mixed_case.__wrapped__(mixed)
+    source_inputs, custody = official.custody_bound_mixed_case.__wrapped__(mixed, tmp_path_factory)
     args, replay = official.fixture.reviewed_assessment_arguments_v2(owner, mixed)
     case = _prepare_source_bound_realization_from_inputs(source_inputs, args, replay, nested=False)
     realization, _, graph, admission, *_ = case[0]
@@ -9254,7 +9265,9 @@ def test_direct_official_source_bound_native_installed_preserves_signed_meaning(
     digest = _assert_source_bound_component_replay(
         bound_norm_installed_lake, case, tmp_path,
         retain_compiled_archive=os.environ.get("IPFS_DATASETS_RETAIN_DIRECT_OFFICIAL_COMPILED_ARCHIVE") == "1")
-    record_physical_build(digest)
+    with (tmp_path / "signed-return-adjudication-inputs.data").open("xb") as stream:
+        stream.write(custody)
+    record_physical_build(digest, adjudication_custody_sha256=sha(custody))
 
 
 def test_source_bound_nested_installed_lean_checks_all40_with_current_review(

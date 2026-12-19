@@ -1499,6 +1499,17 @@ jobs:
                     or len(signed_receipt["definition_application_obligations"]) != 4):
                 raise SystemExit("expected the complete direct signed-source expansion and its compiled modules")
             packets["direct-signed"] = read_packet(signed_source, signed_raw, signed_receipt)
+            custody_pins = cases[1].findall("./properties/property[@name='physical_checked_source_custody_sha256']")
+            try:
+                remaining = 48 * 1024**2 - sum(map(len, packets["direct-signed"].values()))
+                signed_custody = read_selected_file(
+                    signed_source.parent / "signed-return-adjudication-inputs.data", remaining,
+                )
+                if (not signed_custody or len(custody_pins) != 1
+                        or custody_pins[0].get("value") != hashlib.sha256(signed_custody).hexdigest()):
+                    raise ValueError("bytes differ from the selected source custody pin")
+            except (OSError, ValueError) as error:
+                raise SystemExit(f"cannot retain checked source custody: {error}") from error
         output = Path("physical-native-replay-packets")
         if os.path.lexists(output):
             raise SystemExit("selected fixture packet destination already exists")
@@ -1512,6 +1523,9 @@ jobs:
             if whole_corpus:
                 with (Path(staged) / "checked-corpus-occurrences.json").open("xb") as stream:
                     stream.write(checked_corpus)
+            if shard == "3":
+                with (Path(staged) / "signed-return-adjudication-inputs.data").open("xb") as stream:
+                    stream.write(signed_custody)
             os.rename(staged, output)
         if shard == "3":
             with open("physical-native-direct-signed-build-receipt.json", "xb") as stream:

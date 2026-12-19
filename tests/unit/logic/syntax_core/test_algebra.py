@@ -624,3 +624,20 @@ def test_application_free_vars_and_subst() -> None:
     result = substitute(term, "x", _const("alice"))
     assert free_variables(result) == frozenset()
     assert result.arguments[0].symbol == "alice"
+
+
+def test_alpha_renamed_occurrences_are_distinct_in_a_let_body() -> None:
+    value = _var("x", node_id="n:outer:value")
+    original = mk_let(
+        "n:let", Binder("x", _person()), value,
+        _pred("P", _var("x", "n:bound:left"), _var("x", "n:bound:right")),
+    )
+    result = DEFAULT_ALGEBRA.alpha_rename_binder(original, "x", "representative")
+
+    assert result.arguments[0] is value
+    first, second = result.arguments[1].arguments
+    assert first.symbol == second.symbol == "representative"
+    assert first.node_id != second.node_id
+    assert alpha_equivalent(original, result)
+    assert semantic_identity(original) == semantic_identity(result)
+    assert free_variables(result) == frozenset({"x"})

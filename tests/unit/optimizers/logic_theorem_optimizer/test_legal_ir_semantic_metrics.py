@@ -1652,6 +1652,31 @@ def test_counterexample_scores_bind_assignments_to_reported_outcomes(drift):
         assert result.detail["raw_input_coverage"]["canonical_typed_ir_validated"] is False
 
 
+@pytest.mark.parametrize("changed", [None, "duty", "start", "obligation_id"],
+    ids=["same-witness", "witness-duty", "witness-date", "witness-proof-id"])
+def test_counterexample_assignments_do_not_change_reported_formal_evidence(changed):
+    reference, candidate = _reference_ir(), _isomorphic_ir()
+    assignment = {"notice": False, "duty": "submit appeal", "start": "2030-01-01",
+        "obligation_id": "witness-alias-one"}
+    reference["counterexamples"][0]["assignment"] = assignment
+    candidate_assignment = candidate["counterexamples"][0]["assignment"] = dict(assignment)
+    if changed:
+        candidate_assignment[changed] = {"duty": "retain appeal", "start": "2031-01-01",
+            "obligation_id": "witness-alias-two"}[changed]
+
+    result = evaluate_legal_ir_semantic_equivalence(reference, candidate, family="deontic")
+    assert result.complete
+    assert result.scores[OBLIGATION_EQUIVALENCE] == 1.0
+    assert result.scores[TEMPORAL_WINDOW_AGREEMENT] == 1.0
+    assert result.raw_deltas[PROOF_OBLIGATION_DELTA] == 0.0
+    assert result.scores[PROOF_OBLIGATION_DELTA_SCORE] == 1.0
+    assert result.detail["proof_obligation_counts"] == {
+        "reference": 1, "candidate": 1, "symmetric_difference": 0,
+    }
+    assert result.detail["counterexample_signature_sizes"] == {"reference": 1, "candidate": 1}
+    assert result.scores[COUNTEREXAMPLE_EQUIVALENCE] == float(changed is None)
+
+
 @pytest.mark.parametrize("scenario", [
     {"assignment": {"notice": False}, "violates": " "},
     {"violates": "po-notice"},
@@ -2976,3 +3001,74 @@ def test_checkpoint_separation_refuses_caller_changes_during_forward(saved_revie
     monkeypatch.setattr(joint, "_restore_reviewed", restore_with_hook)
     with pytest.raises(ValueError, match="changed during replay"):
         _score_reviewed_pair(pair)
+
+
+def _contrast_equality_payload(sort_name, *, negated=False, binder_name=None):
+    from ipfs_datasets_py.logic.syntax_core import ast, signatures
+
+    sorts = {name: signatures.atomic_sort(name) for name in ("Person", "Organization")}
+    signature = signatures.many_sorted_fol_signature("fixture:equal-roles", sorts=tuple(sorts.values()))
+    sort = sorts[sort_name]
+    actor = binder_name or "actor"
+    root = ast.mk_equality(
+        "fixture:role-equality",
+        ast.mk_variable("fixture:actor", actor, sort),
+        ast.mk_variable("fixture:delegate", "delegate", sort),
+    )
+    if binder_name is not None:
+        root = ast.mk_extension(
+            "fixture:scope", family=signature.family, profile=signature.profile,
+            features=("authored_scope",), payload_schema="first_order.authored_scope/v1",
+            payload={"operation": "there-exists"}, children=(root,),
+            binders=(ast.Binder(binder_name, sort), ast.Binder("delegate", sort)),
+        )
+        assert not root.free_variable_names()
+    if negated:
+        root = ast.mk_not("fixture:role-negation", root)
+    payload = _complete_norm_payload_fixture()
+    payload.update(
+        typed_expression=ast.TypedExpression("fixture:typed-roles", root, signature).to_dict(),
+        argument_roles=[], definition_uses=[], cross_references=[],
+    )
+    return payload
+
+
+def test_complete_source_contrast_does_not_credit_a_wrong_actor_sort():
+    owner, rows, pairs = _source_contrast_fixture()
+    left = _contrast_equality_payload("Person")
+    right = _contrast_equality_payload("Person", negated=True)
+    rows[0].update(reference=left, candidate=_contrast_equality_payload("Organization"))
+    rows[1].update(reference=right, candidate=deepcopy(right))
+
+    report = _score_source_contrasts(owner, rows, pairs)
+    pair, = report["pairs"]
+    assert report["pair_denominator"] == 1
+    assert pair["both_typed_candidates_available"]
+    assert not pair["left"]["typed_own_match"]
+    assert pair["right"]["typed_own_match"]
+    assert not pair["both_follow_typed_contrast"]
+
+
+@pytest.mark.parametrize("binder_name", [None, "actor"], ids=["free-slots", "closed-extension"])
+def test_complete_source_contrast_keeps_actor_sort_contrasts_enrolled(binder_name):
+    owner, rows, pairs = _source_contrast_fixture()
+    for row, sort in zip(rows, ("Person", "Organization"), strict=True):
+        target = _contrast_equality_payload(sort, binder_name=binder_name)
+        row.update(reference=target, candidate=deepcopy(target))
+
+    report = _score_source_contrasts(owner, rows, pairs)
+    pair, = report["pairs"]
+    assert pair["both_follow_typed_contrast"]
+    assert pair["both_full_nine_payload_exact"]
+    assert not pair["repeated_typed_output"]
+    assert not pair["swapped_typed_targets"]
+
+
+def test_complete_source_contrast_does_not_enroll_a_pure_extension_binder_rename():
+    owner, rows, pairs = _source_contrast_fixture()
+    for row, binder in zip(rows, ("actor", "bearer"), strict=True):
+        target = _contrast_equality_payload("Person", binder_name=binder)
+        row.update(reference=target, candidate=deepcopy(target))
+
+    with pytest.raises(ValueError, match="distinct canonical formula or ordered roles"):
+        _score_source_contrasts(owner, rows, pairs)

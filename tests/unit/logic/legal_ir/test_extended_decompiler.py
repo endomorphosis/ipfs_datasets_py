@@ -1758,3 +1758,39 @@ def test_deadline_attachment_respects_existing_tdfol_directions(connector):
     assert item["relation"] == connector
     assert item["offset"] == 2 and item["anchor"] == "receipt_of_notice"
     assert "unresolved_deadline_attachments" not in result
+
+
+@pytest.mark.parametrize("new_name", ["delegate", "recipient"])
+def test_alpha_renamed_occurrences_round_trip_inside_a_typed_modal_rule(new_name):
+    from ipfs_datasets_py.logic.legal_ir.extended_compiler import compile_relational
+    from ipfs_datasets_py.logic.legal_ir.extended_decompiler import RELATIONAL_PROSE_PROFILE, decompile_relational
+    from ipfs_datasets_py.logic.syntax_core import algebra, ast
+
+    profile = RELATIONAL_PROSE_PROFILE
+    source = (
+        "Typed legal rule: tdfol/tdfol_default.\n"
+        "Types: Object.\n"
+        "Predicate Authorizes: issuer of type Object; recipient of type Object.\n"
+        "Predicate Files: bearer of type Object; recipient of type Object.\n"
+        "Rule: (for every issuer of type Object, (there exists recipient of type Object such that "
+        "(if (Authorizes holds for issuer: issuer of type Object; recipient: recipient of type Object) "
+        "then (it is obligatory that (Files holds for bearer: issuer of type Object; "
+        "recipient: recipient of type Object)))))."
+    )
+    original, roles = compile_relational(source, profile=profile)
+    assert decompile_relational(original, argument_roles=roles, profile=profile) == source
+
+    tool = algebra.LogicExpressionAlgebra()
+    root = tool.alpha_rename_binder(original.root, "issuer", new_name)
+    renamed = ast.TypedExpression("test:renamed", root, original.signature)
+    text = decompile_relational(renamed, argument_roles=roles, profile=profile)
+
+    inner = root.arguments[0].binders[0].name
+    assert inner != new_name
+    assert f"issuer: {new_name} of type Object; recipient: {inner} of type Object" in text
+    assert f"bearer: {new_name} of type Object; recipient: {inner} of type Object" in text
+    assert "it is obligatory that" in text
+    restored, restored_roles = compile_relational(text, profile=profile)
+    assert restored_roles == roles
+    assert tool.alpha_equivalent(original.root, restored.root)
+    assert tool.semantic_identity(original.root) == tool.semantic_identity(restored.root)

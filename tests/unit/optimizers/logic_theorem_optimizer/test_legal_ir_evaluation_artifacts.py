@@ -7947,8 +7947,9 @@ def test_reviewed_heldout_JSON_annotations_scan_quoted_objects_once(
 
 @pytest.mark.parametrize("case", ["agree", "distinct_paths", "canonical_prime", "same_row_bytes",
                                   "same_row_sha256", "cross_row_bytes", "cross_row_sha256",
-                                  "empty_module_component", "separator_in_declaration"])
-def test_saved_checked_handoff_requires_one_descriptor_per_compiled_path(case):
+                                  "empty_module_component", "separator_in_declaration",
+                                  "changed_assumption_summary", "mixed_row_assumptions"])
+def test_saved_checked_handoff_requires_consistent_artifact_descriptors_and_assumptions(case):
     from ipfs_datasets_py.logic.autoformal.corpus_contracts import seal_record
     from ipfs_datasets_py.utils.cid_utils import canonical_dag_json_bytes, cid_for_dag_json
 
@@ -7968,6 +7969,8 @@ def test_saved_checked_handoff_requires_one_descriptor_per_compiled_path(case):
         ir = _producer_complete_norm()
         ir["source_binding"].update(source_version_cid=version, occurrence_cid=occurrence)
         ir["definition_uses"][0]["use_occurrence_cid"] = occurrence
+        if case == "mixed_row_assumptions" and ordinal == 2:
+            ir["assumptions"] = ["fixture:second-unit-assumption"]
         text = f"Fictional notice {ordinal}."
         reference = {"id": f"sample-{ordinal}", "unit_id": unit_id, "source_text": text, "canonical_ir": ir}
         identity = {"id": reference["id"], "source_text_sha256": _producer_text_digest(text),
@@ -7999,7 +8002,7 @@ def test_saved_checked_handoff_requires_one_descriptor_per_compiled_path(case):
         second[-1]["compiled_artifact"]["bytes"] += 1
     elif case == "separator_in_declaration":
         second[-1]["declaration"] = "Fixture/Shared.apply_2"
-    elif case != "agree":
+    elif case in {"same_row_bytes", "same_row_sha256", "cross_row_bytes", "cross_row_sha256"}:
         artifact = (first[1] if case.startswith("same_row_") else second[-1])["compiled_artifact"]
         if case.endswith("_bytes"):
             artifact["bytes"] += 1
@@ -8022,7 +8025,8 @@ def test_saved_checked_handoff_requires_one_descriptor_per_compiled_path(case):
             "scope": "retained-conditional-observation", "retained_packet_sha256": digest("packet"),
             "retained_receipt_sha256": digest("build"), "current_review_observation_cid": review_cid,
             "native_execution_performed": False, "proof_authority": False,
-            "checked_under_explicit_hypotheses": True, "formal_assumptions": [],
+            "checked_under_explicit_hypotheses": True,
+            "formal_assumptions": ["fixture:unreviewed-assumption"] if case == "changed_assumption_summary" else [],
             "source_definition_premise_required": True, "fixture_only": True}})
     evidence = {"receipt": receipt, "sha256": digest(receipt)}
 
