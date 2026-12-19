@@ -184,6 +184,29 @@ def test_utf8_byte_budget_and_invalid_unicode_are_explicit_not_character_counts(
         decompile_extended(value)
 
 
+@pytest.mark.parametrize("text", [
+    r'Norm: "\ud800" must "file" "notice".',
+    r'Definition: "registry" means "list\udc00".',
+    r'Policy: "agency" supports "access". Conditions: "clear"; "\ud800e".',
+    'Norm: "clerk" may "file" "notice".\n'
+    r'Norm: "clerk" must "keep" "copy". Exceptions: "\udc00".',
+])
+def test_compile_extended_refuses_escaped_unpaired_surrogate(text):
+    assert text.encode("utf-8")
+    assert compile_extended(text) is None
+
+
+def test_compile_extended_preserves_escaped_unicode_scalar_and_literal_escape():
+    text = r'Norm: "clerk" may "file" "notice\ud83d\udcc4". Conditions: "\\ud800".'
+    expected = ExtendedLegalIR((
+        NormV2("P", "clerk", "file", "notice📄", conditions=(r"\ud800",)),
+    ))
+    assert compile_extended(text).to_dict() == expected.to_dict()
+    rendered = decompile_extended(expected)
+    assert "📄" in rendered
+    assert compile_extended(rendered).to_dict() == expected.to_dict()
+
+
 def test_collection_and_statement_bounds_refuse_without_dropping_extra_material():
     line = 'Norm: "a" may "b" "c".'
     expected = ExtendedLegalIR((NormV2("P", "a", "b", "c"),)).to_dict()["statements"][0]

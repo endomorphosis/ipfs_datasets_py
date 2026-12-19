@@ -1119,7 +1119,8 @@ class ReviewedLegalJointRetriever:
             raw_source_sha256 = hashlib.sha256(query["source_text"].encode("utf-8")).hexdigest()
             query_jurisdiction = splits._safe_key(sample.jurisdiction)
             reasons = []
-            if row["status"] != "available": reasons.append("query_representation_unavailable")
+            if mode != "lexical" and row["status"] != "available":
+                reasons.append("query_representation_unavailable")
             eligible = []
             excluded = []
             for index, endpoint in enumerate(endpoints):
@@ -1155,10 +1156,8 @@ class ReviewedLegalJointRetriever:
                     "status": "abstained", "abstention_reasons": reasons, "eligible_rows": len(eligible),
                     "excluded_examples": excluded, "context": None, "retrieved_ids": []})
                 continue
-            query_vector = _vector(row["vector"])
             # Only permitted vectors enter projection/ranking. Complete index
             # admission is separately replayed, without forwarding query IR.
-            source = torch.tensor([query_vector], dtype=torch.float32, device="cpu")
             formal = torch.tensor([formal_rows[index] for index in eligible], dtype=torch.float32, device="cpu")
             with torch.no_grad():
                 if mode == "lexical":
@@ -1170,6 +1169,7 @@ class ReviewedLegalJointRetriever:
                     ranked = [positions[item.frame.frame_id] for item in ranked_rows]
                     lexical_scores = {positions[item.frame.frame_id]:item.score for item in ranked_rows}
                 else:
+                    source = torch.tensor([_vector(row["vector"])], dtype=torch.float32, device="cpu")
                     if mode == "joint":
                         projected_query, projected_examples = self._model(source, formal)
                     else:

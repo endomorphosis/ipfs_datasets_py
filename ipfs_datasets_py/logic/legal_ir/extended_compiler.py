@@ -41,6 +41,8 @@ class _ClauseReader:
         if not self.starts('"'):
             raise ValueError("quoted literal required")
         value, self.position = self.decoder.raw_decode(self.text, self.position)
+        # JSON escapes can decode to surrogate code points in otherwise valid UTF-8.
+        value.encode("utf-8")
         return value
 
     def temporal_atom(self):

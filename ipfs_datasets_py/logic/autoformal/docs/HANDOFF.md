@@ -13320,6 +13320,12 @@ The in-memory exact verification cache rechecks a newer same-key commit before a
 
 Proof-feedback trials now distinguish directly reported compiler loss from loss summarized over observed families. Family-average comparisons require the same measured families and sample counts. Saved legacy trials retain their original representation, while current replay refuses compiler-primary approvals when retained evidence shows differing support. Three baseline cases reproduced incomparable scores being accepted. All 81 owning local checks passed.
 
+The controlled-prose compiler now refuses an unpaired surrogate decoded from a JSON string escape before accepting typed IR. Escaped supplementary characters and literal escape text still round-trip. Four baseline cases reproduced compiler output that the UTF-8 renderer could not represent. All 236 local compiler and renderer checks passed.
+
+The local replay qualifier now checks the actual detached candidate's HEAD and Git status along with the original repository. The only expected untracked change is the exact diagnostic file when the qualifier created it. Six baseline cases reproduced inaccurate snapshot reporting. All 21 local checks passed with temporary Git worktrees and simulated validator responses.
+
+The reviewed lexical baseline now ranks verified query text when its embedding is unavailable, using the same eligible TRAIN formal index and exclusions. Vector-based arms record their own abstention and keep the same enrolled query denominator. The saved scorer independently replays that distinction. The baseline reproduced a false lexical abstention, and all 573 selected local retrieval and metric checks passed.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer

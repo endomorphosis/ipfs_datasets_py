@@ -282,6 +282,13 @@ subtracts the best selected score before division if the usual float32
 scaling would be unsafe. This keeps the best logit at zero and preserves
 ties. Training and the legacy numerical checkpoint path are unchanged.
 
+The reviewed lexical baseline ranks the exact source text against eligible
+TRAIN formal documents even when the pinned query lane reports an
+unavailable embedding. It retains the source and lane identities and
+records a null query vector digest. Vector-based arms record an abstention
+for that same enrolled query. Saved evaluation replays each arm against the
+same candidate exclusions and retains the query in both denominators.
+
 Before the producer receives context, `evaluate_reviewed_source_span_producer_artifact`
 checks it against the held-out references. When comparing saved reports,
 `compare_reviewed_source_span_retention` checks the recorded examples again

@@ -521,7 +521,7 @@ def test_selected_legacy_numerical_ast_policy_detects_math_or_exclusion_changes(
 def _reviewed_structural_query_fixture(owner, original, *, query=None,
         lineage_group_id="fixture:heldout-unrelated-family", admission_version="v2",
         split_metadata=None, saved_query_fingerprint_text=None, share_first_statute_family=False,
-        training_jurisdiction=None, query_jurisdiction=None):
+        training_jurisdiction=None, query_jurisdiction=None, query_vector_available=True):
     """Extend the existing toy ledger with a source-only held-out query."""
     from ipfs_datasets_py.logic.formalization.autoencoder import alignment_lane_bundle as lanes
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_eval_splits as splits
@@ -575,10 +575,12 @@ def _reviewed_structural_query_fixture(owner, original, *, query=None,
     profile = copy.deepcopy(inputs["source_lane"]["profile"])
     request = {"source_text": query["source_text"], "context": {"role": "none_required", "text": "", "bindings": {},
         "sha256": hashlib.sha256(b"").hexdigest()}}
-    vector = [1.0] + [0.0] * 383
+    vector = [1.0] + [0.0] * 383 if query_vector_available else None
     binding = {"id": query["id"], "input_sha256": lanes._digest(request),
         "encoder_text_sha256": hashlib.sha256(query["source_text"].encode()).hexdigest(),
-        "status": "available", "reason": None, "vector_sha256": lanes._digest(vector),
+        "status": "available" if query_vector_available else "unavailable",
+        "reason": None if query_vector_available else "fictional source encoder returned no vector",
+        "vector_sha256": lanes._digest(vector) if query_vector_available else None,
         "upstream_vector_sha256": None, "token_receipt_sha256": None}
     row = {**binding, "input": request, "encoder_text": query["source_text"], "vector": vector,
         "producer_row_sha256": lanes._digest(binding)}
@@ -1535,7 +1537,7 @@ def test_reviewed_v4_tiny_joint_updates_restore_and_rank_current_index(steps, tm
 def _reviewed_v4_fixed_comparison(*, share_first_statute_family=False, evidence_out=None,
                                   split_metadata=None, exclude_artifact=False, retain_formal_lane=False, query=None,
                                   random_checkpoint_out=None, joint_checkpoint_out=None,
-                                  training_jurisdiction=None, query_jurisdiction=None):
+                                  training_jurisdiction=None, query_jurisdiction=None, query_vector_available=True):
     """Exercise signed admission on fixed vectors, optionally with a tiny joint fit."""
     from tests.unit.logic.formalization.autoencoder import test_alignment_relation_mask_handoff as owner
 
@@ -1544,7 +1546,8 @@ def _reviewed_v4_fixed_comparison(*, share_first_statute_family=False, evidence_
     assert historical_handoff["reviewed_objective_mask_ready"] is True
     indexed, query, lane, expected = _reviewed_structural_query_fixture(owner, case, admission_version="v4",
         share_first_statute_family=share_first_statute_family, split_metadata=split_metadata, query=query,
-        training_jurisdiction=training_jurisdiction, query_jurisdiction=query_jurisdiction)
+        training_jurisdiction=training_jurisdiction, query_jurisdiction=query_jurisdiction,
+        query_vector_available=query_vector_available)
     forbidden = {query["id"]: []}
     if exclude_artifact:
         forbidden[query["id"]].append(indexed["preparation"]["formal_endpoints"][-1]["formal_view_sha256"])
@@ -2560,6 +2563,44 @@ def test_reviewed_v4_posthoc_lexical_replays_query_and_exclusions(text, unscorab
     assert result["lexical_ranking_replayed"] is not unscorable
     assert result["methods"]["lexical"]["cutoffs"]["1"]["denominator"] == 1
     assert result["methods"]["lexical"]["abstention_count"] == int(unscorable)
+
+
+@pytest.mark.parametrize("available", (True, False), ids=("embedded", "embedding-unavailable"))
+def test_reviewed_v4_lexical_compares_the_same_query_when_its_embedding_is_unavailable(available):
+    evidence = {}
+    query = {"id": "query:heldout", "source_text": "A fictional officer files a report.",
+             "split_sample_id": "sample:heldout-query"}
+    retrieve, refs, bank, index, _ = _reviewed_v4_fixed_comparison(
+        query=query, evidence_out=evidence, retain_formal_lane=True,
+        exclude_artifact=True, query_vector_available=available)
+    rankings = retrieve(("lexical", "raw"), 2)
+    lexical, = rankings["lexical"]["rows"]
+    raw, = rankings["raw"]["rows"]
+    assert lexical["status"] == "retrieved"
+    assert lexical["query_vector_sha256"] == evidence["query_payload"]["query_source_lane"]["rows"][0]["vector_sha256"]
+    assert lexical["excluded_examples"] == raw["excluded_examples"]
+    assert {row["reason"] for row in lexical["excluded_examples"]} == {"forbidden_reference_artifact"}
+    assert raw["status"] == ("retrieved" if available else "abstained")
+    if not available:
+        assert raw["abstention_reasons"] == ["query_representation_unavailable"]
+
+    def score(data):
+        return _score_v4_fixed_comparison(
+            data, refs, bank, ranking_depth=2, current_index_handoff=index,
+            expected_current_index_handoff_sha256=retrieval.checkpoint_digest(index),
+            eligibility_evidence=evidence, expected_eligibility_evidence_sha256=retrieval.checkpoint_digest(evidence))
+
+    comparison = score(rankings)
+    assert comparison["lexical_ranking_replayed"]
+    for method in ("lexical", "raw"):
+        assert comparison["methods"][method]["cutoffs"]["1"]["denominator"] == 1
+    assert comparison["methods"]["lexical"]["abstention_count"] == 0
+    assert comparison["methods"]["raw"]["abstention_count"] == int(not available)
+    if not available:
+        changed = copy.deepcopy(rankings)
+        changed["lexical"]["rows"][0]["query_vector_sha256"] = "a" * 64
+        with pytest.raises(ValueError, match="inputs or abstention differs from replay"):
+            score(changed)
 
 
 @pytest.fixture(scope="module")
