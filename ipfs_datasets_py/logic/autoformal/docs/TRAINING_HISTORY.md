@@ -557,6 +557,53 @@ and its source. The rule arm reconstructs its own grammar. Opaque words,
 identity of predicates and legal scope still require assumptions.
 Keep the opened holdout for reporting only.
 
+### Anonymous USLM groups
+
+The screen began with 43,108 groups. Of these 15,083 lacked a joint
+source binding, 4,214 touched an exposed title, 1,266 overlapped another
+split and 751 were redundant. The remaining 21,794 supplied 21,086
+training, 384 validation, 142 canary and 182 holdout examples. This
+development comparison made no predictions on the last two splits.
+
+Each pass trained in six successive batches in both directions. Each
+continuation inherited the previous weights with fresh Adam state.
+The columns report exact free generation on all 384 validation groups,
+including the 31 with no visible connector. Loss uses teacher forcing,
+in nats per output token. Both ablations (disable copying or zero the
+head) had zero joint exact pairs in each 32-row diagnostic.
+
+| Width | Pass | Epochs in this pass | Parameters | Text to Lean | Lean to text | Both | Both when silent | Forward loss | Reverse loss |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 8 | 1 | 1 | 28,956 | 275 | 181 | 178 | 0 | 0.91984 | 0.95979 |
+| 8 | 2 | 1 | 28,956 | 295 | 200 | 195 | 0 | 0.72730 | 0.75242 |
+| 16 | 1 | 2 | 58,332 | 320 | 342 | 318 | 0 | 0.47563 | 0.49961 |
+| 16 | 2 | 2 | 58,332 | 318 | 353 | 318 | 0 | 0.45599 | 0.47974 |
+| 32 | 1 | 2 | 121,692 | 345 | 362 | 344 | 2 | 0.18710 | 0.19466 |
+| 32 | 2 | 2 | 121,692 | 354 | 372 | 353 | 10 | 0.15733 | 0.16189 |
+| 64 | 1 | 2 | 266,844 | 364 | 381 | 364 | 12 | 0.04238 | 0.03922 |
+| 64 | 2 | 2 | 266,844 | 364 | 382 | 364 | 12 | 0.03737 | 0.03165 |
+
+Two distinct kinds of proof feedback followed the second width-64 fit.
+On the stratified training sample 27 of 64 reconstructions were exact
+both ways. Lean returned 57 axiom reports for two proofs per exact pair
+and three shared theorems. The 37 failures received no reward. With the
+same goal, reuse cost 55 UTF-8 bytes and induction 248. After replay
+the proof policy assigned 0.83018 probability to reuse, up from 0.5.
+This changed proof selection only.
+
+For the weights we used 3,514 final-stage train examples with two
+alternative boundary labels each, including 325 silent sources.
+With identical scheduling, 330 optimizer steps and a reward coefficient
+of zero or 0.25, **both** runs gave 365 exact pairs, 382 reverse and
+13 silent pairs on validation. Training reward increased in the
+feedback arm but it had no advantage in exact reconstruction.
+The halfway weight interpolation gave 368 exact pairs and 16 silent
+pairs but dropped to 380 reverse. The latter improved joint reconstruction at the
+expense of reverse accuracy. This experiment did not promote a legal interpretation.
+
+See [the source and proof guide](guides/uscode_source_coordinates.md#check-the-anonymous-group-models)
+and `collection_development_v1` in the [release record](../../../../docs/autoformalization/evidence/legal-ir-uslm-119-102.json).
+
 ### Repeating the public paired model checks
 
 The [grouped client](guides/uscode_source_coordinates.md#run-a-saved-group-or-create-a-new-lean-file)

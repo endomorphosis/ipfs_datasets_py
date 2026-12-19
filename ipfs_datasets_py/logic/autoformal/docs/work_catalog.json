@@ -801,6 +801,9 @@
         "train_reservations",
         "replay_reservation_snapshots",
         "prepare_collection_pairs",
+        "prove_collection_strategies",
+        "learn_collection_strategies",
+        "train_collection_updates",
         "check_published_groups"
       ],
       "owning_tests": [

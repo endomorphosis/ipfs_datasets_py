@@ -1541,12 +1541,21 @@ process fixture and establish no new native or statutory result.
 
 ## USLM 119-102
 
+See [anonymous groups](guides/uscode_source_coordinates.md#check-the-anonymous-group-models)
+for a separate collection profile with an optional parent continuation.
+Its [width and feedback comparison](TRAINING_HISTORY.md#anonymous-uslm-groups)
+uses development data only. Retain failed attempts. Neither the native
+strategy check nor the prior grouped v2 release covers all these groups.
+
 [Start with the plain files](guides/uscode_source_coordinates.md#use-the-pretrained-uslm-models-and-plain-lean-sources)
 for new inference or training. The original selection has 510 files.
 The [grouped client](guides/uscode_source_coordinates.md#run-a-saved-group-or-create-a-new-lean-file)
 verifies 958 files with all options, or 85 for the training example.
 Use its own runtime, pinned manifest and fresh destination. The same
-checkpoints serve both clients. Anonymous retrieval reproduced the hashes,
+checkpoints serve both clients. The [clean build and captured
+readbacks](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/4193ff47da9fb90de3c8eb631293a9c2fdfbc6e6/releases/uslm-119-102-files-v1/evidence/group-project/README.md)
+cover all 376 modules together. The full source audit and a fresh
+compilation are separate commands. Anonymous retrieval reproduced the hashes,
 90,707 train and validation rows, 13 validation tables and 12 sets of
 saved-input predictions. The released CPU runtime includes the exact
 source for these paths. Use the complete checkout for historical native

@@ -7,8 +7,7 @@ import pytest
 from ipfs_datasets_py.logic.autoformal import uscode_proof_feedback as pr
 
 
-def test_group_assignment_requires_the_actual_continuation_and_single_section():
-    from copy import deepcopy
+def _anonymous_example(*, details=False):
     from ipfs_datasets_py.logic.autoformal import uscode_roundtrip as p
     text = "Consider—\none;\ntwo;\nwhere applicable."
     parts = p._collection_parts("Consider—\n one;\n two;\nwhere applicable.")
@@ -28,6 +27,13 @@ def test_group_assignment_requires_the_actual_continuation_and_single_section():
                             variants=["collective","union","intersection"]))
     link = dict(id=row["id"],indices=[1,4,6],outer_hypothesis=False,meaning_selected=False)
     item = p._collection_row(row,link,text)
+    return (item,row,link,text,parts) if details else item
+
+
+def test_group_assignment_requires_the_actual_continuation_and_single_section():
+    from copy import deepcopy
+    from ipfs_datasets_py.logic.autoformal import uscode_roundtrip as p
+    item,row,link,text,parts = _anonymous_example(details=True)
     assert item["arity"]==2 and item["continuation"] and len(item["parents"])==4
     assert p._collection_binding(item) == parts
     for field,value in [("parent","elsewhere"),("split","validation"),("block",8),("sha256","wrong")]:
@@ -43,6 +49,68 @@ def test_group_assignment_requires_the_actual_continuation_and_single_section():
         p._collection_row(row,link,text.replace("one;","another;"))
     with pytest.raises(ValueError):
         p._collection_row(dict(row,connector_options=["or"]),link,text)
+
+
+def test_group_reward_keeps_silence_and_only_uses_checked_training_slots(tmp_path):
+    from ipfs_datasets_py.logic.autoformal import corpus_index as index
+    p = pr.pairs
+    row = _anonymous_example()
+    layout = index._item_layout("f2", *index._flat_items(2))[0]
+    group = b"G\tE\tf2\tgroup\tusc01.xml:50\tg7\t1,4,6\t\tdefinition\tequivalence\t\n"
+    path = tmp_path/"observed.tsv"
+    path.write_bytes(layout+group)
+    frames = pr._collection_frames(path,[row])
+    assert frames[2]["different"]=="10" and frames[2]["agree"]==["00","11"]
+    assert pr._noun_sample([row],collection=True)==[row]
+    sample = p._collection_pair(row,"encode")
+    tokens = set(sample["target"].split()) | {"useconjunction","usedisjunction"}
+    choices, cert, counts = pr._collection_comparisons([row],frames,tokens)
+    assert counts==dict(silent=1,used=1)
+    assert cert[0]["printed"] is None and choices[0]["id"]==sample["id"]
+    assert choices[0]["rejected"]==[sample["target"].replace("useunspecified",t)
+                                    for t in ("useconjunction","usedisjunction")]
+    assert all("use" not in t for t in sample["source"].split())
+    for bad in [dict(row,split="canary"),dict(row,split="holdout"),dict(row,connector_options=["or"])]:
+        with pytest.raises(ValueError):
+            pr._collection_comparisons([bad],frames,tokens)
+    with pytest.raises(ValueError):
+        pr._collection_comparisons([row],frames,tokens-{"useconjunction"})
+    with pytest.raises(ValueError):
+        pr._collection_comparisons([row,row],frames,tokens)
+    with pytest.raises(ValueError):
+        pr._collection_schedule([row],"twice")
+    for bad in (group, layout, layout+group*2, layout*2+group, layout.replace(b":10:",b":11:")+group,
+                layout+group.replace(b"1,4,6",b"1,6,4"),layout+group.replace(b"\t\t",b"\tor\t")):
+        path.write_bytes(bad)
+        with pytest.raises(ValueError):
+            pr._collection_frames(path,[row])
+
+
+def test_group_decoder_proves_only_bidirectionally_exact_training_cases():
+    from functools import partial
+    p = pr.pairs
+    row = _anonymous_example()
+    def emit(direction):
+        sample = p._collection_pair(row,direction)
+        value = row["term"] if direction=="encode" else row["wording"]
+        return dict(status="generated",generated=True,ended=True,target_access=False,
+                    input_sha256=p.sha(row["wording" if direction=="encode" else "term"].encode()),
+                    value=value,tokens=sample["target"].split())
+    obs = dict(id=row["id"],row_sha256=p.sha(p.wire(row)),encode=emit("encode"),
+               decode=emit("decode"),encode_exact=True,decode_exact=True,both_exact=True,source_bound=True)
+    code,paths,attempts,output=pr._strategy_bindings([row],[obs],
+        *p._collection_module([row],{"train":[obs]},strategies=True),
+        declare=partial(p._collection_declaration,strategies=True),module="USCodeCollectionDecoder",
+        goal=p._COLLECTION_GOAL,bodies=p._COLLECTION_BODIES)
+    assert len(paths)==5 and "theorem separated " in code and "theorem together " in code
+    assert output.startswith(b"usc01.xml:50\t\t2\t2\t")
+    assert set(attempts[0]["bindings"])=={"induct","reuse"}
+    assert attempts[0]["bindings"]["induct"]["proof_utf8_bytes"]>attempts[0]["bindings"]["reuse"]["proof_utf8_bytes"]
+    with pytest.raises(ValueError):
+        p._collection_declaration(row,row["term"].replace(".unspecified",".conjunction"))
+    obs["decode"]["tokens"].pop()
+    with pytest.raises(ValueError):
+        p._collection_module([row],{"train":[obs]},strategies=True)
 
 
 def test_group_index_requires_the_exact_native_result_and_includes_refusals():

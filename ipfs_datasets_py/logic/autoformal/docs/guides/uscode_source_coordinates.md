@@ -764,6 +764,18 @@ sit outside the library. To rebuild with Lean 4.34.1, follow the
 [project instructions](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/5ecdbf1153b98b85976dd937fce3d86164b94554/releases/uslm-119-102-files-v1/lean/grouped/README.md). The source-only
 audit and the compiler run serve different purposes.
 
+The [complete build and transcript guide](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/4193ff47da9fb90de3c8eb631293a9c2fdfbc6e6/releases/uslm-119-102-files-v1/evidence/group-project/README.md)
+gives both paths. A clean Lean 4.34.1 run built 376 modules and
+returned all 251,682 expected axiom reports. The combined reader
+recovered 50,744 group texts. Its keys include the profile since
+source blocks overlap. The run took 3,821.90 seconds including three
+additional shard readers. There were 152 unused-name warnings and two
+deprecated syntax warnings. A fresh project reproduced the offline
+comparison with the anonymously retrieved files. The
+`public_group_build_v1` receipt in the release record binds the
+commands, evidence and pinned source. It covers the grouped v2
+release only. It makes no ruling on the meaning of a grouping.
+
 | Profile | Source groups | Checked declarations | Also exact on neural return |
 | --- | ---: | ---: | ---: |
 | Nested tree | 12,156 | 12,040 | 12,023 |
@@ -861,6 +873,38 @@ child. `read_collection_pairs` verifies the split and its permitted
 operation. `train_collection_model` uses the paired copy backend in
 both directions. Width here is the recurrent hidden size. It does not
 denote an 8D, 384D, 768D or 4096D embedding release.
+
+### Check the anonymous group models
+
+The [base checkpoints](https://huggingface.co/Publicus/legal-ir-autoencoder/tree/7cdc5508b3f4768f4f0609e7009994088399b90d/releases/uslm-119-102-files-v1/collection/v1)
+include hidden widths 8, 16, 32 and 64 and every intermediate
+stage. [Training and validation JSONL](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/e7a72b674ec9c48ecad56523cf81836dfa8682cb/releases/uslm-119-102-files-v1/collection/v1/pairs)
+reproduced all six stage inputs and the tuning prefix. The new files
+share neither ID, cluster, source string nor term across these two
+splits. They still come from an exposed development corpus.
+
+The [native strategy check](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/9750ffd0332b4e7c6f1182a836318ed7179ab890/releases/uslm-119-102-files-v1/collection/v1/proof)
+contains the actual sources, proof bodies, axiom reports, predictions,
+attempt ledger, readbacks and policy. For each invocation supply the
+same cohort, frozen partitions, trained parent report and the local
+source and item receipts. `prove_collection_strategies` draws at most
+64 training IDs by cycling through printed connector, continuation
+and arity. `learn_collection_strategies` opens the pinned receipt,
+recomputes the predictions and theorem bodies, verifies the native
+process and compares the reader output to the original bytes. It
+rewards a shorter proof only for an identical goal after both routes
+check. A missed reconstruction earns neither proof.
+
+`train_collection_updates` separately uses the last inherited training
+batch and the checked item cache. Each leaf has its own hypothetical
+predicate at the same point. All true or all false makes the conjunction
+and disjunction agree. A single true leaf separates them. An alternative
+label can preserve every word and change the recorded boundary.
+The reward favors the visible label or an explicit record of silence.
+It makes no choice between possible meanings when the source is silent.
+For silent groups the collective interpretation also stays open.
+The [measurements](../TRAINING_HISTORY.md#anonymous-uslm-groups) retain
+all widths, both matched arms and the interpolation.
 
 ## Restoring the U.S. Code proof and model snapshots
 

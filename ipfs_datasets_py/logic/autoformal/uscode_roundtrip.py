@@ -5354,8 +5354,9 @@ def _quantity_module(rows,forecasts,*,strategies=False,recipe="reuse"):
     return _packet_module(rows,forecasts,strategies,recipe,_quantity_stream,_quantity_output,quantity=True)
 
 
-def _packet_module(rows,forecasts,strategies,recipe,stream,output,*,quantity,chain=False,classes=False,nouns=False,trees=False):
-    require(sum((quantity,chain,classes,nouns,trees))<=1,"ambiguous decoder")
+def _packet_module(rows,forecasts,strategies,recipe,stream,output,*,quantity,chain=False,classes=False,nouns=False,
+                   trees=False,collection=False):
+    require(sum((quantity,chain,classes,nouns,trees,collection))<=1,"ambiguous decoder")
     decoder="USCodeQuantityDecoder" if quantity else "USCodeAttributionDecoder"
     module=decoder+".lean"
     declare=_quantity_declaration if quantity else _attr_declaration
@@ -5382,12 +5383,17 @@ def _packet_module(rows,forecasts,strategies,recipe,stream,output,*,quantity,cha
         module=decoder+".lean"
         paths={decoder+".correspondence":module}
         code=[_TREE_LEAN]
+    if collection:
+        decoder,declare="USCodeCollectionDecoder",_collection_declaration
+        module=decoder+".lean"
+        paths={decoder+"."+k:module for k in ("correspondence","separated","together")}
+        code=[_COLLECTION_PROOFS]
     expected=bytearray()
     require(rows and forecasts and all(len(v)==len(rows) for v in forecasts.values())
             and len({r["id"] for r in rows})==len(rows),"invalid packet predictions")
     for j,row in enumerate(rows):
         key=row["id"]
-        require(source._clause_key(key+":0" if quantity or trees else key),"unexpected source identifier")
+        require(source._clause_key(key+":0" if quantity or trees or collection else key),"unexpected source identifier")
         results={name:_replay_pair(row,v[j],stream,output) for name,v in forecasts.items()}
         support=[name for name,(fwd,rev) in results.items() if fwd and (rev or not strategies)]
         names=[]
@@ -5410,7 +5416,7 @@ def _packet_module(rows,forecasts,strategies,recipe,stream,output,*,quantity,cha
         wanted=(6 if strategies else 5)*len(items)+4
     if chain:
         wanted=(1+int(strategies))*len(items)+2
-    if classes:
+    if classes or collection:
         wanted=(1+int(strategies))*len(items)+3
     if nouns:
         wanted=(1+int(strategies))*len(items)+len(_NOUN_THEOREMS)
@@ -5431,13 +5437,16 @@ def _attr_check(inputs,exe,binaries,code,paths,expected,*,out):
     return _packet_check(inputs,exe,binaries,code,paths,expected,out=out,quantity=False)
 
 
-def _packet_check(inputs,exe,binaries,code,paths,expected,*,out,quantity,chain=False,classes=False,nouns=False,trees=False):
+def _packet_check(inputs,exe,binaries,code,paths,expected,*,out,quantity,chain=False,classes=False,nouns=False,
+                  trees=False,collection=False):
     from . import uscode_definitions as defs
 
     decoder="USCodeQuantityDecoder" if quantity else "USCodeAttributionDecoder"
     reader=_quantity_decoder_readback if quantity else _attr_readback
     message="checked quantity roles\n" if quantity else "checked attribution roles\n"
-    require(sum((quantity,chain,classes,nouns,trees))<=1,"ambiguous packet")
+    require(sum((quantity,chain,classes,nouns,trees,collection))<=1,"ambiguous packet")
+    if collection:
+        decoder,reader,message="USCodeCollectionDecoder",_collection_readback,"checked group alternatives\n"
     if trees:
         decoder,reader,message="USCodeTreeDecoder",_tree_decoder_readback,"checked nested expressions\n"
     if nouns:
@@ -10223,6 +10232,137 @@ def train_collection_model(directory, *, manifest_sha256, partitions, out, hidde
                      out=out, hidden=hidden, epochs=epochs, seed=seed, parent_report=parent_report,
                      parent_sha256=parent_sha256, schedule="once", schema=_COLLECTION_FIT,
                      evaluate=_collection_metrics, alphabet_check=manifest_sha256)
+
+
+# The data constructor in standalone_lean and the checker share one grammar.
+# Tree slot 1 is the first child, never the parent text. A possible
+# collective interpretation remains independent of either Boolean reading.
+_COLLECTION_PROOFS = ("""import USCode
+import USCodeItems
+
+namespace USCodeCollectionDecoder
+open USCodeNested LegalRelationalAstPreservation
+set_option autoImplicit false
+
+""" + _COLLECTION_LEAN + r"""
+def Packet.body (p : Packet) (flag : Bool) : Tree :=
+  (List.range (p.items.length - 1)).foldl
+    (fun left i => Tree.join 0 flag left (.atom (i+2))) (.atom 1)
+
+def Packet.corresponds (p : Packet) (printed : Boundary) (n : Nat)
+    {E A : Type} (name : Nat → String) (i : Interpretation E A) (x : E) (t : Nat) : Prop :=
+  p.boundary = printed ∧ p.items.length = n ∧
+  ∀ flag : Bool, USCodeItems.Expression i x t name (p.body flag) none ↔
+    (p.body flag).meaning none (fun j => i.atom (name j) [x] t)
+
+theorem correspondence (p : Packet) (printed : Boundary) (n : Nat)
+    (opEq : p.boundary = printed) (count : p.items.length = n)
+    {E A : Type} (name : Nat → String) (i : Interpretation E A) (x : E) (t : Nat) :
+    p.corresponds printed n name i x t :=
+  ⟨opEq, count, fun flag => USCodeNested.translation name (p.body flag) none i x t⟩
+
+-- A shared valuation can refute an implication between readings.
+-- This is a counterexample to equivalence, not evidence for either law.
+theorem separated (a b : Tree) (v : Nat → Bool)
+    (ha : a.read none v = true) (hb : b.read none v = false) :
+    a.meaning none (fun j => v j = true) ∧ ¬ b.meaning none (fun j => v j = true) :=
+  ⟨(reflects a none v).mpr ha, fun h => Bool.noConfusion (hb.symm.trans ((reflects b none v).mp h))⟩
+
+theorem together (a b : Tree) (v : Nat → Bool)
+    (ha : a.read none v = true) (hb : b.read none v = true) :
+    a.meaning none (fun j => v j = true) ∧ b.meaning none (fun j => v j = true) :=
+  ⟨(reflects a none v).mpr ha, (reflects b none v).mpr hb⟩
+
+#print axioms correspondence
+#print axioms separated
+#print axioms together
+""")
+_COLLECTION_GOAL = """{E A : Type} (name : Nat → String) (i : Interpretation E A)
+    (x : E) (t : Nat) : emitted.corresponds printed arity name i x t"""
+_COLLECTION_BODIES = {
+    "reuse": "correspondence emitted printed arity rfl rfl name i x t",
+    "induct": """by
+  refine ⟨rfl, rfl, ?_⟩
+  intro flag
+  unfold USCodeItems.Expression
+  generalize emitted.body flag = q
+  induction q with
+  | atom k => exact Iff.rfl
+  | join k b l r hl hr =>
+    exact USCodeNested.reduceCases (op none k b) _ _ _ _ _ hl hr""",
+}
+
+
+def _collection_readback():
+    # Use the same inner and outer punctuation checks as the original
+    # USLM replay. The returned text is compared to the original locations.
+    from . import uscode_definitions as defs
+    rules = defs._ENUM_READBACK
+    marks = rules[rules.index("def innerMarker"):rules.index("def recoverEnumeration")]
+    return ("""import USCodeCollectionDecoder
+open USCodeCollectionDecoder USCodeNested USCodeItems
+""" + marks + r"""
+def observe (p : Packet) : Option (List String) := do
+  let n := p.items.length
+  guard (2 ≤ n && n ≤ 61)
+  let mut cues := #[]
+  for item in p.items.dropLast do
+    cues := cues.push (← innerMarker item.2)
+  let cue ← cues.back?
+  guard (cues.all (fun w => w == "" || w == cue))
+  let wanted := if cue == "and" then Boundary.conjunction
+                else if cue == "or" then Boundary.disjunction else Boundary.unspecified
+  guard (p.boundary == wanted && lastMarker (← p.items.getLast?).2)
+  if let some tail := p.continuation then guard (lastMarker tail.2)
+  let mut fields := [cue, toString n, toString p.connectors.length]
+  for flag in [true,false] do
+    let q := p.body flag
+    guard (q.read none (fun _ => true) && !q.read none (fun _ => false))
+    for k in [1:n+1] do
+      let need := !(q.read none (missing k))
+      let enough := q.read none (alone k)
+      let witness := fun j => if same j k then false else flag
+      guard (!q.read none witness && q.read none (put witness k true))
+      fields := fields ++ [if need then "1" else "0",if enough then "1" else "0"]
+  return fields ++ p.wording
+
+def main : IO Unit := do
+  IO.FS.withFile "observed.tsv" .write fun h => do
+    for block in decoded do
+      for (key,p) in block do
+        let some fields := observe p | throw (IO.userError ("unbound group " ++ key))
+        h.putStrLn (String.intercalate "\t" (key :: fields))
+  IO.println "checked group alternatives"
+""")
+
+
+def _collection_declaration(row, term, *, strategies=False, recipe="reuse"):
+    from . import uscode_definitions as defs, corpus_index as index
+
+    fields = _collection_binding(row)
+    require(recipe in _COLLECTION_BODIES and term == row["term"], "unbound group prediction")
+    n, join = row["arity"], fields[-1]
+    shape, children = index._flat_items(n)
+    flags = [bit for op in ("and","or") for trial in index._item_cases(shape,children,op).values()
+             for bit in trial[:2]]
+    expected = defs._tsv(row["id"],join or "",n,len(row["connector_options"]),*flags,*row["wording"].split("\n"))
+    expression = re.sub(_LIST_STR, lambda m:_list_literal(json.loads(m[0])), term)
+    ns = "Local"+sha(wire([row["id"],term]))
+    lines = ["namespace "+ns, "def emitted : Packet := "+expression,
+             "def arity : Nat := "+str(n), "def printed : Boundary := ."+_ENUM_JOIN[join]]
+    names = []
+    for key,body in _COLLECTION_BODIES.items():
+        if strategies or key == recipe:
+            name = key if strategies else "translation"
+            names.append("USCodeCollectionDecoder."+ns+"."+name)
+            lines.extend(["theorem "+name+" "+_COLLECTION_GOAL+" :=\n  "+body, "#print axioms "+name])
+    lines.append("end "+ns)
+    return "\n".join(lines)+"\n", names, ns, expected
+
+
+def _collection_module(rows, forecasts, *, strategies=False, recipe="reuse"):
+    return _packet_module(rows, forecasts, strategies, recipe, _collection_stream, _collection_output,
+                          quantity=False, collection=True)
 
 
 # Offline routes for the published USLM 119-102 paired evaluation checkpoints.

@@ -1305,7 +1305,9 @@ def _train_paired_updates(inputs, choices, summary, validation, parent, *, start
               "validation_readings": len(validation), "epochs": epochs, "seed": seed, "learning_rate": 0.00075,
               "canary_read": False, "holdout_read": False, "validation_used_for_gradients": False,
               "producer": file_sha(Path(__file__)), "greedy": True, "review_required": False, "provider_calls": 0,
-              "meaning_selected": False, "reward": "binary, fixed requested syntax, two checked counterexamples",
+              "meaning_selected": False,
+              "reward": ("printed connector or silence, two alternative labels, checked pivotal assignments"
+                         if schema == _COLLECTION_UPDATE else "binary, fixed requested syntax, two checked counterexamples"),
               "proof_length": "fixed proof recipes, no reward for shortening statements or prose", **pairs._LIMITS}
     out.mkdir(parents=True, exist_ok=False)
     (out/"design.json").write_bytes(wire(design))
@@ -1603,7 +1605,7 @@ def _strategy_policy(attempts, *, proof_pin, binary_pin, design, source_partitio
         bodies = pairs._CLAUSE_BODIES
     require(any(bodies is v for v in (pairs._CLAUSE_BODIES,pairs._LIST_BODIES,pairs._ATTR_BODIES,
                                        pairs._QUANTITY_BODIES,pairs._CHAIN_BODIES,pairs._CLASS_BODIES,
-                                       pairs._NOUN_BODIES,pairs._TREE_BODIES)),
+                                       pairs._NOUN_BODIES,pairs._TREE_BODIES,pairs._COLLECTION_BODIES)),
             "unknown proof catalog")
     require(len({body.replace("\r\n", "\n").replace("\r", "\n") for body in bodies.values()}) == len(bodies),
             "repeated proof body")
@@ -1990,7 +1992,8 @@ def prove_list_strategies(directory, *, manifest_sha256, partitions, parent_repo
 
 
 def _checked_numbered_readback(directory, proof, expected, executable, *, actions=False, attribution=False,
-                               quantity=False,chain=False,classes=False,nouns=False,trees=False,enumeration=False):
+                               quantity=False,chain=False,classes=False,nouns=False,trees=False,enumeration=False,
+                               collection=False):
     """Require exact predictions, roles and argument order from the local native consumer."""
     script = (pairs._enumeration_reader() if enumeration else
               pairs._action_replay_source() if actions else pairs._list_replay_source())
@@ -2007,6 +2010,8 @@ def _checked_numbered_readback(directory, proof, expected, executable, *, action
         script,message=pairs._noun_decoder_readback(),"checked noun readings\n"
     if trees:
         script,message=pairs._tree_decoder_readback(),"checked nested expressions\n"
+    if collection:
+        script,message=pairs._collection_readback(),"checked group alternatives\n"
     result = proof["dispatch"]
     obs = _pinned(directory/"replay.json",result["process_sha256"])
     lifecycle = obs.get("native_lifecycle")
@@ -2031,13 +2036,13 @@ def _checked_numbered_readback(directory, proof, expected, executable, *, action
 
 def _cached_list_policy(data, evidence, pin, *, source_partitions_sha256,
                         actions=False, attribution=False, quantity=False,chain=False,
-                        classes=False,nouns=False,trees=False,enumeration=False):
+                        classes=False,nouns=False,trees=False,enumeration=False,collection=False):
     from . import uscode_definitions as defs
 
     inputs,exe,binaries,forecasts,code,paths,attempts,expected,design = data
     receipt = _pinned(evidence/"receipt.json",pin)
-    require(sum((actions,attribution,quantity,chain,classes,nouns,trees,enumeration))<=1,"ambiguous decoder family")
-    module=("USCodeTreeDecoder" if trees else "USCodeNounDecoder" if nouns else "USCodeClassDecoder" if classes else "USCodeChainDecoder" if chain else "USCodeQuantityDecoder" if quantity else
+    require(sum((actions,attribution,quantity,chain,classes,nouns,trees,enumeration,collection))<=1,"ambiguous decoder family")
+    module=("USCodeCollectionDecoder" if collection else "USCodeTreeDecoder" if trees else "USCodeNounDecoder" if nouns else "USCodeClassDecoder" if classes else "USCodeChainDecoder" if chain else "USCodeQuantityDecoder" if quantity else
             "USCodeAttributionDecoder" if attribution else
             "USCodeActions" if actions else "USCodeNumbered")
     require(receipt["module"]==module and receipt["import_passed"] is True
@@ -2051,10 +2056,11 @@ def _cached_list_policy(data, evidence, pin, *, source_partitions_sha256,
     defs._checked_module(evidence,receipt,binaries)
     _checked_numbered_readback(evidence,receipt,expected,exe,actions=actions,attribution=attribution,
                                quantity=quantity,chain=chain,classes=classes,nouns=nouns,trees=trees,
-                               enumeration=enumeration)
+                               enumeration=enumeration,collection=collection)
     result = _strategy_policy(attempts,proof_pin=pin,binary_pin=sha(wire(binaries)),
                               design=design,source_partitions_sha256=source_partitions_sha256,
-                              bodies=pairs._TREE_BODIES if trees else pairs._NOUN_BODIES if nouns else
+                              bodies=pairs._COLLECTION_BODIES if collection else
+                              pairs._TREE_BODIES if trees else pairs._NOUN_BODIES if nouns else
                               pairs._CLASS_BODIES if classes else pairs._CHAIN_BODIES if chain else
                               pairs._QUANTITY_BODIES if quantity else
                               pairs._ATTR_BODIES if attribution else pairs._LIST_BODIES)
@@ -2279,7 +2285,9 @@ def _strategy_bindings(batch,forecasts,code,paths,raw,expected,*,declare,module,
             continue
         program,targets,ns,_=declare(row,obs["encode"]["value"])
         require(names==targets and code.count(program)==1,"different proven packet")
-        link=([row["layout"],row["parents"],row["root_program"],row["modes"]] if module=="USCodeTreeDecoder" else
+        link=([row["slots_sha256"],row["parents"],row["connector_options"],row["continuation"]]
+              if module=="USCodeCollectionDecoder" else
+              [row["layout"],row["parents"],row["root_program"],row["modes"]] if module=="USCodeTreeDecoder" else
               [row["context_sha256"],row["observed_sha256"],row["relation"],row["views"],row["choice"],row["readings"]]
               if module=="USCodeNounDecoder" else
               [row["context_sha256"],row["observed_sha256"],row["readings"]] if module=="USCodeClassDecoder" else
@@ -2501,14 +2509,20 @@ def _attr_controls(rows,frames,vocab,*,runs=False,instruments=False):
     return choices,certs,counts
 
 
-def _witness_data(train,validation,parent,frames,local,*,quantities,chain=False,classes=False,nouns=False,trees=False):
+def _witness_data(train,validation,parent,frames,local,*,quantities,chain=False,classes=False,nouns=False,
+                  trees=False,collection=False):
     """Share the matched control, per-stage enrollment and trace hashes across decoder tasks."""
     from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_feedback as feedback
 
     def digest(v):
         return feedback.sha(feedback.raw(v))
-    require(sum((chain,quantities,classes,nouns,trees))<=1,"ambiguous feedback profile")
-    if trees:
+    require(sum((chain,quantities,classes,nouns,trees,collection))<=1,"ambiguous feedback profile")
+    if collection:
+        schema,schedule=pairs._COLLECTION_FIT,_collection_schedule
+        examples,compare=pairs._collection_examples,_collection_comparisons
+        assumptions=("Match the printed boundary alone. Independent leaves at one point distinguish AND from OR. "
+                     "Silence leaves both possible. No claim about an outer rule or collective interpretation.")
+    elif trees:
         from functools import partial
         adjacent=parent["schema"]==pairs._TREE_ADJACENT
         profile=pairs._outline_profile("tree-adjacent" if adjacent else "tree")
@@ -2558,13 +2572,17 @@ def _train_witnesses(directory,*,manifest_sha256,partitions,parent_report,parent
     from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_aligned as aligned
 
     started=time.monotonic()
-    require(family in ("chain","quantity","attribution","class","noun","tree","tree-adjacent"),"unknown witness family")
+    require(family in ("chain","quantity","attribution","class","noun","tree","tree-adjacent","collection"),"unknown witness family")
     chain=family=="chain"
     quantities=family=="quantity"
     classes=family=="class"
     nouns=family=="noun"
     trees=family in ("tree","tree-adjacent")
-    if trees:
+    collection=family=="collection"
+    if collection:
+        spec,read,metrics=pairs._COLLECTION_FIT,pairs.read_collection_pairs,pairs._collection_metrics
+        key,schema="items",_COLLECTION_UPDATE
+    elif trees:
         profile=pairs._outline_profile(family)
         spec,read,metrics=profile.fit,profile.read,profile.metrics
         key,schema="items",_TREE_UPDATE
@@ -2587,7 +2605,9 @@ def _train_witnesses(directory,*,manifest_sha256,partitions,parent_report,parent
                 split=k,operation=pairs._OPERATIONS[k]) for k in ("train","validation")]
     parent,_=pairs._reopen_copy(parent_report,parent_sha256,manifest_sha256=manifest_sha256,schema=spec)
     require(parent["checkpoint"]["schema"]==aligned.SCHEMA,"choose an aligned continuation")
-    if trees:
+    if collection:
+        frames=_collection_evidence(directory,manifest_sha256,partitions,local,train,valid)[0]
+    elif trees:
         frames=_tree_evidence(directory,manifest_sha256,local,train,valid)
     elif nouns:
         frames=_noun_evidence(directory,manifest_sha256,local,train,valid)
@@ -2603,7 +2623,8 @@ def _train_witnesses(directory,*,manifest_sha256,partitions,parent_report,parent
     else:
         _,objects,_,frames=_attribution_evidence(directory,manifest_sha256,local)
         del objects
-    batch,choices,certs,summary=_witness_data(train,valid,parent,frames,local,quantities=quantities,chain=chain,classes=classes,nouns=nouns,trees=trees)
+    batch,choices,certs,summary=_witness_data(train,valid,parent,frames,local,quantities=quantities,chain=chain,
+                                                classes=classes,nouns=nouns,trees=trees,collection=collection)
     return _train_paired_updates(batch,choices,summary,valid,parent,started=started,library=local[key],
         evidence_sha256=local[key+"_sha256"],parent_sha256=parent_sha256,manifest_sha256=manifest_sha256,
         epochs=epochs,seed=seed,reward_weight=reward_weight,schema=schema,evaluate=metrics,out=out,certificates=certs)
@@ -4015,13 +4036,17 @@ def train_noun_updates(directory, **inputs):
 _NOUN_POLICY = "legal-uslm-noun-strategies/v1"
 
 
-def _noun_sample(rows,*,trees=False):
+def _noun_sample(rows,*,trees=False,collection=False):
     """Interleave stratum queues. Never select or replace a sample using a model result."""
     from collections import defaultdict
     groups=defaultdict(list)
     for r in sorted(rows,key=lambda x:sha(x["id"].encode())):
         require(r["split"]=="train" and r["id"]==r["source"], "expected training noun")
-        key=pairs._tree_strata(r) if trees else (r["relation"],r["choice"])
+        if collection:
+            require(not trees, "ambiguous training sample")
+            key=(tuple(r["connector_options"]),r["continuation"],r["arity"])
+        else:
+            key=pairs._tree_strata(r) if trees else (r["relation"],r["choice"])
         groups[key].append(r)
     sample=[r for i in range(64) for key in sorted(groups) for r in groups[key][i:i+1]][:64]
     require(0<len(sample)==len({r["wording"] for r in sample})==len({r["id"] for r in sample}),
@@ -4119,12 +4144,13 @@ def prove_noun_strategies(directory,*,manifest_sha256,partitions,parent_report,p
     return _prove_outline(data,out,trees=False)
 
 
-def _prove_outline(data,out,*,trees):
+def _prove_outline(data,out,*,trees,collection=False):
     inputs,exe,binaries,forecasts,code,paths,attempts,expected,design=data
     out.mkdir(parents=True,exist_ok=False)
     for name,record in (("design",design),("predictions",forecasts),("attempts",attempts)):
         (out/(name+".json")).write_bytes(wire(record))
-    result=pairs._packet_check(inputs,exe,binaries,code,paths,expected,out=out,quantity=False,nouns=not trees,trees=trees)
+    result=pairs._packet_check(inputs,exe,binaries,code,paths,expected,out=out,quantity=False,
+                               nouns=not (trees or collection),trees=trees,collection=collection)
     receipt={**design,**result,"design_sha256":sha(wire(design))}
     (out/"receipt.json").write_bytes(wire(receipt))
     return receipt
@@ -6017,15 +6043,9 @@ def _enumeration_readings(sources, coordinates, projections, header, report, bin
     return rows, comparisons, records, dict(counts)
 
 
-def prepare_collection_pairs(*, coordinates, coordinates_sha256, projections, projections_sha256,
-                             crosswalk, crosswalk_sha256, partitions, out):
-    """Recover all anonymous groups from the pinned, previously compiled enumeration table.
-
-    Recompute source bindings before screening. The historical readback
-    attests to the lexical layout and template options only. This step
-    executes no archived objects and consumes no prediction or test result.
-    """
-    from collections import Counter, defaultdict
+def _collection_pool(*, coordinates, coordinates_sha256, projections, projections_sha256,
+                     crosswalk, crosswalk_sha256, partitions):
+    """Recompute every anonymous grouping. Never borrow a target from a model output."""
     from . import uscode_uslm as source, uscode_definitions as defs
     header = _pinned(coordinates/"manifest.json", coordinates_sha256)
     receipt = _pinned(projections/"receipt.json", projections_sha256)
@@ -6041,7 +6061,7 @@ def prepare_collection_pairs(*, coordinates, coordinates_sha256, projections, pr
             and all(header[k] is receipt[k] is False for k in defs._LIMITS),
             "different enumeration corpus or partition")
     sources = {"E": (projections/"enumerations.tsv", projections/"observed.tsv")}
-    bindings, groups, counts = {}, defaultdict(list), Counter()
+    bindings = {}
     rows, _, _, summary = _enumeration_readings(sources, coordinates, projections, header, receipt,
                                                bindings, collections=True)
     # The coordinate owner counts parent continuations in blocks:tail,
@@ -6054,6 +6074,23 @@ def prepare_collection_pairs(*, coordinates, coordinates_sha256, projections, pr
     for member, link in source._crosswalk_stream(crosswalk, cross):
         require(bindings.pop((member,link["block"]),link) == link, "different group crosswalk")
     require(not bindings, "missing group crosswalk")
+    return rows, summary, header, receipt, cross
+
+
+def prepare_collection_pairs(*, coordinates, coordinates_sha256, projections, projections_sha256,
+                             crosswalk, crosswalk_sha256, partitions, out):
+    """Recover all anonymous groups from the pinned, previously compiled enumeration table.
+
+    Recompute source bindings before screening. The historical readback
+    attests to the lexical layout and template options only. This step
+    executes no archived objects and consumes no prediction or test result.
+    """
+    from collections import Counter, defaultdict
+    rows, summary, header, receipt, cross = _collection_pool(
+        coordinates=coordinates,coordinates_sha256=coordinates_sha256,projections=projections,
+        projections_sha256=projections_sha256,crosswalk=crosswalk,crosswalk_sha256=crosswalk_sha256,
+        partitions=partitions)
+    groups, counts = defaultdict(list), Counter()
     files = pairs._save_modal_pairs(out, partitions, rows, counts, groups, pairs._collection_pair,
                                     exposure=pairs._NOUN_EXPOSURE)
     result = dict(schema=pairs._COLLECTION_PAIRS, partitions=cross["splits"], files=files, counts=counts,
@@ -6067,6 +6104,170 @@ def prepare_collection_pairs(*, coordinates, coordinates_sha256, projections, pr
                   meaning_selected=False, governing_scope_selected=False, independent_review_required=False,
                   **pairs._LIMITS)
     _reservation_write(out, "manifest", result)
+    return result
+
+
+_COLLECTION_UPDATE = "legal-uslm-collection-contrasts/v1"
+
+
+def _collection_frames(table, rows):
+    """Check both assignments for each item against Lean. Bind every group to its own slots."""
+    from . import corpus_index as index
+    pool = {r["id"]: r for r in rows}
+    require(pool and len(pool) == len(rows), "repeated collection source")
+    frames = {}
+    with table.open("rb") as stream:
+        for line in stream:
+            if line.startswith(b"S\tf"):
+                key = line.split(b"\t", 2)[1].decode()
+                n = int(key[1:])
+                expected, cases = index._item_layout(key, *index._flat_items(n))
+                require(key == "f"+str(n) and n not in frames and line == expected, "changed pivotal group")
+                # With one true leaf and at least one false leaf, OR is
+                # true and AND is false. All true or all false agree.
+                require(cases["and"][1][:2] == (1,0) and cases["or"][1][:2] == (0,1),
+                        "missing distinguishing assignment")
+                frames[n] = dict(layout=key, evidence=sha(expected), different="1"+"0"*(n-1),
+                                 agree=["0"*n, "1"*n], results=["or", "neither", "both"])
+            elif line.startswith(b"G\tE\t"):
+                fields = line.decode().removesuffix("\n").split("\t")
+                if fields[3] != "group":
+                    continue
+                row = pool.pop(fields[4], None)
+                require(row is not None and len(fields)==11 and fields[2]=="f"+str(row["arity"])
+                        and fields[6]==",".join(map(str,row["slots"]))
+                        and fields[7:]==[pairs._collection_binding(row)[-1] or "", "definition","equivalence",""],
+                        "unrelated group readback")
+    require(not pool and all(r["arity"] in frames for r in rows), "incomplete group occurrence or layout")
+    return frames
+
+
+def _collection_evidence(directory, manifest_sha256, partitions, local, train, valid):
+    """Replay the screen with the original prepared bindings. Consume only locally checked objects."""
+    from . import uscode_definitions as defs, corpus_index as index
+
+    manifest = _pinned(directory/"manifest.json",manifest_sha256)
+    args = {k: local[k] for k in ("coordinates","projections","crosswalk", *manifest["parents"])}
+    require(manifest["schema"] == pairs._COLLECTION_PAIRS and set(manifest["parents"]) ==
+            {"coordinates_sha256","projections_sha256","crosswalk_sha256"}
+            and all(args[k] == v for k,v in manifest["parents"].items()),
+            "different collection inputs")
+    rows, counts, header, receipt, _ = _collection_pool(partitions=partitions, **args)
+    require(receipt["dispatch"]["observed_sha256"] == manifest["observed_sha256"]
+            and receipt["source_archive"] == manifest["source_archive_sha256"]
+            and header["inventory_sha256"] == manifest["inventory_sha256"]
+            and counts == manifest["enumeration_counts"], "different grouping cohort")
+    _noun_roster(rows, pairs._collection_pair, train, valid, manifest["decisions"], files=manifest["files"])
+    objects, exe, binaries = _noun_compiler(local)
+    items = local["items"]
+    parent = {k:local[k] for k in ("proof_sha256","rebuilt_sha256","nominals_sha256")}
+    parent["source_archive_sha256"] = manifest["source_archive_sha256"]
+    record = defs._checked_capture(items,local["items_sha256"],parent=parent,
+        schema=index._ITEM_SCHEMA,module="USCodeItems",binaries=binaries,inputs=objects)
+    code, paths = index._item_proofs()
+    require(record["source_sha256"] == sha(code.encode()) and record["theorems_sha256"] == sha(wire(paths))
+            and record["dispatch"]["source_sha256"] == sha(index._item_reader().encode())
+            and record["downloaded_objects_loaded"] is False, "unrelated group proof")
+    frames = _collection_frames(items/"observed.tsv",rows)
+    require(file_sha(items/"observed.tsv") == record["dispatch"]["observed_sha256"]
+            and file_sha(items/"receipt.json") == local["items_sha256"]
+            and file_sha(directory/"manifest.json") == manifest_sha256, "group evidence changed")
+    return frames, objects, exe, binaries
+
+
+def _collection_schedule(rows, mode):
+    require(mode == "once", "different group schedule")
+    return pairs._collection_examples(rows)
+
+
+def _collection_comparisons(rows, frames, vocab):
+    """Reward preserving the printed operator, including silence, never a preferred legal theory."""
+    from collections import Counter
+
+    choices, certs, counts = [], [], Counter()
+    for row in rows:
+        require(row["split"] == "train", "only training groups may generate feedback")
+        fields = pairs._collection_binding(row)
+        join = fields[-1]
+        frame = frames[row["arity"]]
+        require(frame["layout"] == "f"+str(row["arity"]), "wrong proof arity")
+        sample = pairs._collection_pair(row, "encode")
+        rejected = []
+        for label in pairs._ENUM_JOIN:
+            if label != join:
+                term = pairs.collection_term([*fields[:3],label])
+                wrong = pairs._collection_pair(dict(row,term=term),"encode")
+                require(sample["source"] == wrong["source"] and pairs.collection_prose(term) == row["wording"]
+                        and sample["target"] != wrong["target"], "different group intervention")
+                rejected.append(wrong["target"])
+        certs.append(dict(id=row["id"], source=sha(wire(row)), printed=join, witness=frame,
+                          candidates=sha(wire([sample["target"],*rejected]))))
+        if any(set(s.split())-vocab for s in rejected):
+            counts["unavailable"] += 1
+            certs[-1]["status"] = "unavailable"
+            continue
+        choices.append(dict(id=sample["id"], target=sample["target"], rejected=rejected, reward=1.0))
+        counts["used"] += 1
+        counts[join or "silent"] += 1
+        certs[-1]["status"] = "checked"
+    require(choices and len(choices)==len({c["id"] for c in choices}), "empty or duplicate group training")
+    return choices,certs,counts
+
+
+def train_collection_updates(directory, **inputs):
+    """Compare identical reconstruction steps, checked connector reward and half the matched delta."""
+    return _train_witnesses(directory, family="collection", **inputs)
+
+
+def _collection_strategies(directory, manifest_sha256, partitions, parent_report, parent_sha256, local):
+    from functools import partial
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_aligned as aligned
+    import torch
+
+    require(torch.get_num_threads()==1, "deterministic proof sample")
+    train, valid = [pairs.read_collection_pairs(directory,manifest_sha256=manifest_sha256,partitions=partitions,
+                    split=s,operation=pairs._OPERATIONS[s]) for s in ("train","validation")]
+    frames, inputs, exe, binaries = _collection_evidence(directory,manifest_sha256,partitions,local,train,valid)
+    parent, model = pairs._reopen_copy(parent_report,parent_sha256,manifest_sha256=manifest_sha256,
+                                       schema=pairs._COLLECTION_FIT)
+    require(parent["alphabet_check"]==manifest_sha256 and parent["validation_used_for_gradients"] is False
+            and parent["validation_readings"]==len(valid) and parent["train_readings"]==len(train)
+            and parent["tune"]==aligned._sha(aligned._raw(pairs._collection_examples(valid[:8])))
+            and parent["inputs"]==[aligned._sha(aligned._raw(_collection_schedule(g,parent["schedule"])))
+                                   for g in pairs._definition_batches(train)],"different group training population")
+    sample = _noun_sample(train, collection=True)
+    forecasts = pairs._collection_metrics(model,sample,cycles=False)["predictions"]
+    require(all((obs[d]["status"]=="generated")==obs[d]["generated"]
+                for obs in forecasts for d in ("encode","decode")), "free group predictions required")
+    code, paths, attempts, expected = _strategy_bindings(sample,forecasts,
+        *pairs._collection_module(sample,{"train":forecasts},strategies=True),
+        declare=partial(pairs._collection_declaration,strategies=True),module="USCodeCollectionDecoder",
+        goal=pairs._COLLECTION_GOAL,bodies=pairs._COLLECTION_BODIES)
+    design = dict(schema="legal-uslm-collection-strategies/v1", manifest_sha256=manifest_sha256,
+        parent_sha256=parent_sha256, weights=parent["weights"], items_sha256=local["items_sha256"],
+        rebuilt_sha256=local["rebuilt_sha256"], frames_sha256=sha(wire(frames)), enrolled=len(sample),
+        eligible=sum(t["both_exact"] for t in attempts), sample="train ID digest by cue, continuation and arity, up to 64",
+        predictions_sha256=sha(wire(forecasts)), attempts_sha256=sha(wire(attempts)),
+        readback_sha256=sha(expected), strategies=list(pairs._COLLECTION_BODIES),
+        goal_sha256=sha(pairs._COLLECTION_GOAL.encode()), holdout_read=False, canary_read=False,
+        independent_review_required=False, meaning_selected=False, semantic_updates=0, provider_calls=0, **pairs._LIMITS)
+    return (inputs,exe,binaries,forecasts,code,paths,attempts,expected,design)
+
+
+def prove_collection_strategies(directory,*,manifest_sha256,partitions,parent_report,parent_sha256,out,**local):
+    """Check both proof routes for exact two-way training predictions, retaining the misses."""
+    data = _collection_strategies(directory,manifest_sha256,partitions,parent_report,parent_sha256,local)
+    return _prove_outline(data,out,trees=False,collection=True)
+
+
+def learn_collection_strategies(directory,*,manifest_sha256,partitions,parent_report,parent_sha256,out,
+                                evidence,evidence_sha256,**local):
+    """Rebuild the comparison and charge proof bytes only after checking the cached Lean process."""
+    data = _collection_strategies(directory,manifest_sha256,partitions,parent_report,parent_sha256,local)
+    result = _cached_list_policy(data,evidence,evidence_sha256,source_partitions_sha256=partitions.sha256,
+                                 collection=True)
+    out.mkdir(parents=True, exist_ok=False)
+    _reservation_write(out,"policy",result)
     return result
 
 
