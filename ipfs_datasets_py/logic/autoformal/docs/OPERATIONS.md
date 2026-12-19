@@ -120,6 +120,21 @@ includes both model checkpoints and datasets of Lean artifacts.
 
 ### Stage a finished U.S. Code release
 
+For [v7](guides/uscode_source_coordinates.md#run-the-v7-paired-decoders),
+use the corrected [manifest](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/1a4f3876534a2e4636b4c7869fc21163715ea34c/releases/uslm-119-102-files-v1/unified/v3/downloads-02.json). Keep the public model and dataset
+revisions in it. The [small example](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/df5bd1857ecd698774bb139e1be06b5f82c0bab3/releases/uslm-119-102-files-v1/unified/v3/README.md) uses 70 verified files. The
+[all-profile inference path](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/ce97c32a327251a189922e8f6e7c7fd2ba038161/releases/uslm-119-102-files-v1/unified/v3/datasets/README.md#predict-with-all-profiles) uses 153 files
+and one JSONL of standalone Lean sources. Training uses 299 files. The
+complete `--profile all --training --library --declarations --grouped`
+verification uses 2,079. Run in separate directories for concurrent users.
+Never install directly into the prior release.
+
+The [project command](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/bd45fec5c6c4f892fa9673a5e7efc6ef8a7aa2e6/releases/uslm-119-102-files-v1/unified/v3/README.md#stage-or-build-the-combined-project) selects
+1,940 inputs for a separate staging directory of 1,157 files. Count
+662 library modules and 409 reader scripts separately. Staging verifies
+file contents without building or running a reader. The [v6 build audit](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/d7520ba5d39e3cbaccf4ea1da4c4bff804e12337/releases/uslm-119-102-files-v1/evidence/group-project/v6/README.md)
+covers the preceding 648 modules. Its results do not count the v7 additions.
+
 Use [v6 mixed-outline inference](guides/uscode_source_coordinates.md#run-the-v6-mixed-outlines)
 for the extension. Verify the two bootstrap files, then select
 `--profile collection --saved-branch usc01.xml:39` for one example or

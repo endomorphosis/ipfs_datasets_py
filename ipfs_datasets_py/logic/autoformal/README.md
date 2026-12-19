@@ -40,12 +40,27 @@ retains multiple matches and does not use old flags as labels.
 
 ## Self-supervised U.S. Code formalization
 
+[Run a pretrained model on CPU](docs/guides/uscode_source_coordinates.md#run-the-v7-paired-decoders).
+The [10.3 MB walkthrough](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/df5bd1857ecd698774bb139e1be06b5f82c0bab3/releases/uslm-119-102-files-v1/unified/v3/README.md) reads a sentence, emits a typed Lean
+declaration and reconstructs the wording. [All 16 examples](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/resolve/e458166d08e9a436d23a7627fdc32afe5ab88290/releases/uslm-119-102-files-v1/unified/v3/datasets/examples.jsonl)
+fit in 52 kB of JSONL. The [dataset guide](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/ce97c32a327251a189922e8f6e7c7fd2ba038161/releases/uslm-119-102-files-v1/unified/v3/datasets/README.md) covers the difference
+between a standalone file and a constructor. Both can be used for reverse
+inference. [Training and resume](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/df5bd1857ecd698774bb139e1be06b5f82c0bab3/releases/uslm-119-102-files-v1/unified/v3/README.md#run-all-16-profiles) include the
+parent checkpoints, two sample updates per profile and the earlier
+validation results. Models are local and profile-specific.
+
+The [negative-subject extension](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/bd45fec5c6c4f892fa9673a5e7efc6ef8a7aa2e6/releases/uslm-119-102-files-v1/unified/v3/README.md) adds 1,050 distinct proposals.
+The v6 occurrence ledger now covers 731,847 of 771,908 parts at least
+partially, including deterministic terms. It leaves 40,061 open.
+Matching both directions and checking a conditional theorem still leave
+meaning, authority and applicability open.
+
 [Run the v6 nested list walkthrough](docs/guides/uscode_source_coordinates.md#run-the-v6-mixed-outlines)
 to download a pretrained collection model, read an [indexed Lean shard](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/d077a82274382ae34a8eb743ee3d20f23c653774/releases/uslm-119-102-files-v1/branches/v1/proofs/lean/USCodeBranch0001.lean#L8)
 and translate in both directions. [The Hub guide](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/7e6a0e0d87d6a937b47ba3e995b999e99e10c1c8/releases/uslm-119-102-files-v1/unified/v2/README.md) includes
 a four-step training example and a failure that preserves wording while
 changing an operator. [The occurrence audit](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/624b55d5a7e7a0e031073411371f0f9d656a0ae4/releases/uslm-119-102-files-v1/unified/v2/README.md#coverage-and-prediction-results)
-adds 26,373 distinct parts to the previous inventory. This gives 730,797
+adds 26,373 distinct parts to the previous inventory. That stage gave 730,797
 parts with at least partial observations and 41,111 outstanding. These
 counts describe source coverage. They leave legal interpretations open.
 

@@ -894,6 +894,51 @@ keeps the original evaluation, lock, proof and checkpoint identities.
 
 ## USLM 119-102 conditional round trips
 
+### Negative subjects and paired training on CPU
+
+Follow [the pinned v7 training instructions](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/df5bd1857ecd698774bb139e1be06b5f82c0bab3/releases/uslm-119-102-files-v1/unified/v3/README.md#fine-tune-and-reload-the-selected-checkpoint)
+for inference, continuation, a score before and after fitting, or replay
+of a proof-guided comparison. The [16-profile qualification](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/bc113a0a1a7b79cce6702f366b44039db0b2b97c/releases/uslm-119-102-files-v1/unified/v3/replay/receipt.json)
+scores each parent before the updates. It checked 32 published overlays
+and independently reproduced their file hashes with two sequential
+16-row windows per model. Four optimizer steps per profile update the
+readout and copy gate. The 15 earlier profiles retained 5,691 exact
+pairs among 6,015 validation examples. Score the 70 additional development
+examples separately. No holdout was read by the replay.
+
+The [negative study](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/b1bee4717fc627c894fdcaf444531e9fd5fa70a5/releases/uslm-119-102-files-v1/negatives/v1/strategies/lock.json) retained 582 TRAIN examples, nine
+validation, two canary and seven holdout. Another 450 occurrences stayed
+outside split scoring. The 582 divide into 453 fitting, 70 development and
+59 adjacent examples. Rehearsal used 384 older examples. The 192-row
+legacy validation check informed selection. All 20 [checkpoints](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/04a87a485eabc097e467fd969da0c304486e792c/releases/uslm-119-102-files-v1/negatives/v1/checkpoints/index.json)
+remain available. These recurrent widths are distinct from the dimensions
+of the latent LegalIR encoders.
+
+| Width | Parent exact both ways on 70 | Checked update | Parent exact on 192 | Checked update | Previously exact pairs lost |
+|---:|---:|---:|---:|---:|---:|
+| 8 | 0 | 0 | 8 | 10 | 6 |
+| 16 | 0 | 70 | 58 | 25 | 38 |
+| 32 | 0 | 70 | 125 | 58 | 74 |
+| 64 | 70 | 70 | 166 | 147 | 19 |
+
+The [comparison](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/b1bee4717fc627c894fdcaf444531e9fd5fa70a5/releases/uslm-119-102-files-v1/negatives/v1/strategies/comparison) includes the frozen checkpoint, anchor
+training, matched and proof-guided continuations, and their midpoint
+in parameter space. Widths increased only while exact development
+reconstruction or retention failed. Only the frozen 64-wide parent
+qualified with lexical handling of “None of”. Lower loss alone would
+have admitted a regression. All four training results at each width
+replayed to the recorded tensor hashes. The negative head's 70 exact
+development matches and seven exact holdout matches are structural.
+The latter set is too small to establish generality.
+
+The [training cache](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/b1bee4717fc627c894fdcaf444531e9fd5fa70a5/releases/uslm-119-102-files-v1/negatives/v1/feedback) contains 453 source-bound declarations,
+1,371 axiom reports and 906 directional choices. Separately, the
+[proof strategy policy](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/b1bee4717fc627c894fdcaf444531e9fd5fa70a5/releases/uslm-119-102-files-v1/negatives/v1/strategies/policy.json) admitted 32 of 33 enrolled examples
+for reward updates. On the same checked statement and readback,
+the three proof bodies cost 17, 105 and 144 UTF-8 bytes. Reuse reached
+probability 0.5884 after 32 updates. The policy optimizes proof length
+conditional on closure. It makes no updates to the legal readings.
+
 ### Mixed outlines with the frozen collection model
 
 The [v6 inference and training walkthrough](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/7e6a0e0d87d6a937b47ba3e995b999e99e10c1c8/releases/uslm-119-102-files-v1/unified/v2/README.md) uses the existing

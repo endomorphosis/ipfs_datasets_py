@@ -1741,13 +1741,30 @@ process fixture and establish no new native or statutory result.
 
 ## USLM 119-102
 
-For the source-linked USLM corpus, [start with v6](guides/uscode_source_coordinates.md#run-the-v6-mixed-outlines).
+For USLM 119-102, [start with the v7 profiles](guides/uscode_source_coordinates.md#run-the-v7-paired-decoders).
+Use `unified/v3/downloads-02.json`. The previous inventory passed the
+examples but omitted the ground compiler needed by validation. Fetch
+model, data and examples at the distinct revisions in `paired_cpu_v7`.
+The maintained [evidence](../../../../docs/autoformalization/evidence/legal-ir-uslm-119-102.json)
+also records `negative_study_v1`, `negative_coverage_v6` and
+`public_group_build_v6`. Extend the [40,061-part complement](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/b1bee4717fc627c894fdcaf444531e9fd5fa70a5/releases/uslm-119-102-files-v1/evidence/coverage/v6)
+by the original ID, text and history digests. Keep the 2,451 unresolved
+owners and boundaries visible. Do not add overlapping counts.
+
+Keep `negative` separate from `chain` even with a shared constructor.
+One control at `usc39.xml:864:0` reconstructs the wording through its own
+term while changing the force. Its emitted declaration is rule-derived.
+The learned result remains a failure. The [named datasets](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/ce97c32a327251a189922e8f6e7c7fd2ba038161/releases/uslm-119-102-files-v1/unified/v3/datasets/README.md) include a
+separate development partition inside TRAIN and preserve the source
+of each standalone example.
+
+For the earlier mixed outlines, [start with v6](guides/uscode_source_coordinates.md#run-the-v6-mixed-outlines).
 The mixed-outline grammar and existing collection checkpoint share the
 `uscode_roundtrip` owner. The [proof guide](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/624b55d5a7e7a0e031073411371f0f9d656a0ae4/releases/uslm-119-102-files-v1/unified/v2/README.md) records the finite
 comparisons. Preserve the distinction between a different legal reading,
 a printed-connector control and a failed prediction. The [remaining
 ledger](guides/uscode_source_coordinates.md#count-a-mixed-part-once)
-has 41,111 outstanding parts. Use its history hashes for subsequent joins.
+had 41,111 outstanding parts before the negative-subject extension.
 The proof reader checks syntax and interpreted truth conditions without
 requiring independent review or selecting a controlling interpretation.
 

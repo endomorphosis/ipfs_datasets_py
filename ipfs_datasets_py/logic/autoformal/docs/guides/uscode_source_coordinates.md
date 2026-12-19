@@ -805,6 +805,101 @@ can change the request fingerprints and theorem names. A matching
 byte count alone cannot transfer proof credit. Keep the original
 records and qualify any new outputs separately.
 
+## Run the v7 paired decoders
+
+Start with the [model guide](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/df5bd1857ecd698774bb139e1be06b5f82c0bab3/releases/uslm-119-102-files-v1/unified/v3/README.md) for a Title 2 passage or the
+[16-profile reader](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/ce97c32a327251a189922e8f6e7c7fd2ba038161/releases/uslm-119-102-files-v1/unified/v3/datasets/README.md) to try every checkpoint with a single
+[JSONL file](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/resolve/e458166d08e9a436d23a7627fdc32afe5ab88290/releases/uslm-119-102-files-v1/unified/v3/datasets/examples.jsonl). The latter stores a complete Lean file in
+`lean` and one constructor in `term`. Write `lean.encode("utf-8")`
+without an extra newline. The [dataset index](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/e458166d08e9a436d23a7627fdc32afe5ab88290/releases/uslm-119-102-files-v1/unified/v3/datasets/manifest.json)
+binds all train and comparison files. No tar extraction is needed.
+
+For a data-only example with `datasets==5.2.0` use a new directory.
+
+```python
+from datasets import load_dataset
+from pathlib import Path
+import hashlib
+
+repo = "Publicus/autoformalization-artifacts"
+rev = "3f0cfbf8007a0a5ec85d5acc6ccf4118847593d6"
+examples = load_dataset(repo, "lean_examples", split="examples", revision=rev, token=False)
+assert len(examples) == 16
+for row in examples:
+    data = row["lean"].encode("utf-8")
+    assert hashlib.sha256(data).hexdigest() == row["lean_sha256"]
+    print(row["profile"], row["id"], row["source_split"], row["source_line"])
+row = next(x for x in examples if x["profile"] == "negative")
+print(row["text"], row["term"], row["reconstruction"], sep="\n")
+with Path("Negative.lean").open("xb") as f:
+    f.write(row["lean"].encode("utf-8"))
+development = load_dataset(repo, "negative", split="development", revision=rev, token=False)
+pair = development[row["source_line"] - 1]
+assert pair["id"] == row["id"] and pair["term"] == row["term"] and pair["split"] == "train"
+```
+
+For the matching local model, use the [quick start](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/df5bd1857ecd698774bb139e1be06b5f82c0bab3/releases/uslm-119-102-files-v1/unified/v3/README.md#quick-start)
+in a fresh shell. Its client runs outside a checkout. After the setup
+block, use the same `ROOT` and Python environment.
+
+```bash
+negative decode --saved-negative usc02.xml:6415:0 > from-source.json
+files --profile negative --training
+negative score --validation "$ROOT/negatives/v1/pairs/development.jsonl" \
+  --validation-limit 70 > negative-development.json
+```
+
+The [file guide](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/bd45fec5c6c4f892fa9673a5e7efc6ef8a7aa2e6/releases/uslm-119-102-files-v1/unified/v3/README.md) explains the original shard and declaration line,
+digests, witness table and readbacks. On a new input `generated` indicates
+a parsed value. Test `cue_check` and source binding separately.
+`uscode_roundtrip.read_published_negative` loads the saved constructor,
+`chain_prose` restores the literal fields, and `predict_paired` runs
+the model. The latter does not fill in failed predictions from a rule.
+
+### Check negative subjects and their alternatives
+
+In [the 1,050 proposals](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/b1bee4717fc627c894fdcaf444531e9fd5fa70a5/releases/uslm-119-102-files-v1/negatives/v1/proofs) 1,049 matched both independent
+directions with the selected model. All 1,050 reproduced the wording
+through their own predicted terms. At [the remaining site](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/b1bee4717fc627c894fdcaf444531e9fd5fa70a5/releases/uslm-119-102-files-v1/negatives/v1/proofs/lean/USCodeNegative0108.lean#L1463),
+the generated cue tag changed from `negativeRequired` to `negativeShall`.
+Its source-bound rule term enters the Lean library separately. The
+earlier width-128 model made 86 such errors without the lexical change.
+The same weights with lexical handling of “None of” reduced this to one.
+
+The [Lean library](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/b1bee4717fc627c894fdcaf444531e9fd5fa70a5/releases/uslm-119-102-files-v1/negatives/v1/proofs/lean/USCodeNegative.lean) works with an explicit time and conditional
+bearer, activation and conduct predicates. It preserves 2,731 possible
+readings. In the [frame observations](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/b1bee4717fc627c894fdcaf444531e9fd5fa70a5/releases/uslm-119-102-files-v1/negatives/v1/feedback/frames.json), prohibition and
+absence of permission disagree on 64 of 128 active independent cases
+and none of 12 active shared-ideal cases. Six and 36 inactive controls
+respectively are excluded from those denominators. The native proof
+of `sameIdeal` uses its own assumptions. `separateAssumptions` supplies
+a counterexample when those assumptions change. No vote or independent
+review selects a governing interpretation.
+
+### Count the negative-subject increment
+
+Follow [the coverage replay](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/df5bd1857ecd698774bb139e1be06b5f82c0bab3/releases/uslm-119-102-files-v1/unified/v3/README.md#reproduce-the-coverage-count). The
+v6 occurrence ledger and the v7 client have separate version numbers.
+The public replay verifies the previous complement, current source
+hashes and statement readbacks. It does not re-establish private
+physical-section splits or authenticate the edition.
+
+| Observation | Count |
+|---|---:|
+| Earlier partial coverage | 730,797 |
+| New model terms | 1,049 |
+| New rule term | 1 |
+| Partial union of 771,908 | 731,847 |
+| Remaining outside this extension | 36,386 |
+| Negative sites still open | 1,224 |
+| Owner or boundary problems | 2,451 |
+
+The 1,050 native declarations and their shared library produced
+3,160 named axiom reports. These are separate from the [earlier joint
+build](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/d7520ba5d39e3cbaccf4ea1da4c4bff804e12337/releases/uslm-119-102-files-v1/evidence/group-project/v6/README.md) of 648 modules with 369,319 named axiom reports,
+154 warnings and a 1,131-file source audit. Use the [training history](../TRAINING_HISTORY.md#negative-subjects-and-paired-training-on-cpu)
+for enrollment, policy choices and regressions.
+
 ## Run the v6 mixed outlines
 
 Use [the CPU commands](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/7e6a0e0d87d6a937b47ba3e995b999e99e10c1c8/releases/uslm-119-102-files-v1/unified/v2/README.md) for the frozen collection checkpoint
