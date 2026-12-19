@@ -988,7 +988,8 @@ def test_lean_native_proposal_requires_both_submitted_proofs(tmp_path):
     from types import SimpleNamespace
     from ipfs_datasets_py.logic.modal.leanstral import (
         LEANSTRAL_PROPOSAL_SCHEMA_VERSION, LegalIRLeanTask, LeanstralProposal,
-        LeanstralConfig, LeanstralShadowRunner, validate_leanstral_proposal,
+        LeanstralConfig, LeanstralShadowRunner, leanstral_draft_guidance,
+        validate_leanstral_proposal,
     )
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_samples import build_us_code_sample
 
@@ -1045,6 +1046,11 @@ def test_lean_native_proposal_requires_both_submitted_proofs(tmp_path):
     verbose_proof = "by\n  -- Longer proof of the same generated goal.\n  decide"
     verbose = validate(_NATIVE_MODAL_EVIDENCE_PROOF, main_proof=verbose_proof)
     assert verbose.accepted, verbose.reasons
+    assert shadow.guidance is not None and shadow.guidance.trusted
+    # Two valid proofs of the same declaration still have separate receipts.
+    swapped = leanstral_draft_guidance(task, shadow.proposal, verbose)
+    assert not swapped.trusted and not swapped.accepted
+    assert swapped.validation_reasons == ("lean_proposal_guidance_binding_mismatch",)
     short_reward = checked.to_dict()["proof_reward"]
     long_reward = verbose.to_dict()["proof_reward"]
     assert short_reward["comparison_sha256"] == long_reward["comparison_sha256"]

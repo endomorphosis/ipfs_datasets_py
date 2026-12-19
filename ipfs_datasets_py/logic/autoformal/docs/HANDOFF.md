@@ -1,5 +1,22 @@
 # Current handoff
 
+## LIR-22 ties proof guidance to the checked proposal
+
+Leanstral now rejects a changed legal obligation, projection or compiler
+specification before calling Lean. Only the proposal and task that
+produced a validation can use its receipts for trusted guidance. Keep
+the original proof map with the result. A changed submission needs its
+own validation.
+
+The local software suite passed 119 cases, including 28 earlier failures.
+All 19 saved task comparisons kept the same IDs, prompt and Lean bytes.
+The first two native checks timed out in resource admission before a
+process started. Both passed later with Lean 4.34.1 at the original
+512 MiB limit. Swapping two valid proofs of the same statement lost
+guidance trust. Lean also rejected the deliberately ill-typed proof.
+These tests used authored fixtures and a scripted response. Statutory
+review and learned model quality remain open.
+
 ## Keep the full Linux process census in decoder custody checks
 
 The daemon now parses process identities from the binary Linux stat record and uses directory names directly for the census. A valid process name can contain a right parenthesis or non-UTF-8 bytes. The previous text read failed on a real child with such a name. The census still reads the leader independently to check birth identity, enumerates every numeric entry, and totals RSS and live members of the selected group.
