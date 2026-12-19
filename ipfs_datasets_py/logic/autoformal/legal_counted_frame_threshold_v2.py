@@ -633,7 +633,7 @@ __all__ += ["authored_counted_threshold_request_v3", "prepare_counted_threshold_
 QUANTITY_REQUEST_SCHEMA = "legal-counted-frame-quantity-request/v4"
 QUANTITY_SCHEMA = "legal-counted-frame-quantity-report/v4"
 QUANTITY_PROFILE = "authored-positive-lower-or-exact-enumeration-per-event-and-time/v4"
-_QUANTITY_RELATIONAL_SHA = "83a80a60f026e8b1aaac44330a5ca65f9cf32d9854ecffabddba823ef6673a2e"
+_QUANTITY_RELATIONAL_SHA = "252514e50112de51858fbfe09d0f1d16faace8e6dd7ae15442d4c7ac1c23968a"
 _QUANTITY_FIELDS = frozenset(("schema", "profile", "quantity", "threshold",
     "interpretation_status", "frame", "membership", "distinctness", "source_binding"))
 

@@ -20,7 +20,7 @@ PREFIX_SCHEMA = "legal-counted-threshold-prefix-inspection/v2"
 _SELF_PATH = Path(__file__).absolute()
 _SELF_PIN = hashlib.sha256(_SELF_PATH.read_bytes()).hexdigest()
 _FACTORY_NAME = "ipfs_datasets_py.logic.autoformal.legal_counted_frame_threshold_v2"
-_FACTORY_SHA = "3f455e26e166bb1d6bdaf78cf57a8b3f15103bffac6940c734ef927a3b107ce1"
+_FACTORY_SHA = "ea2236368df047344f9ccf43b3221c7f86a08ac92f5e0c5a579a4c2b8b8f4a9c"
 _CONTEXT_SHA = "50424a78f7bd5b489de16fe1f4eb4ec38fb7d853b48d1b3b358429dc657ecb85"
 _LIMITATIONS = [
     "The closed language has three explicitly authored limits, not arbitrary formulas or reviewed statutory examples.",

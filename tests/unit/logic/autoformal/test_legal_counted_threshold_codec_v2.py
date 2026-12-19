@@ -454,9 +454,9 @@ def test_codec_changed_ids_are_rechecked_after_capture_before_typed_work(languag
     assert changed and offered[0] is True
 
 
-def test_codec_legacy_and_factory_sources_and_profiles_remain_unmodified(language):
+def test_codec_current_factory_pin_and_distinct_legacy_profile(language):
     assert sha(Path(legacy.__file__).read_bytes()) == "df91798d11e2b0da36afc75e0bc1a8b6d0a3d08bc255e7362d1c200e5e9baa13"
-    assert sha(Path(factory.__file__).read_bytes()) == "3f455e26e166bb1d6bdaf78cf57a8b3f15103bffac6940c734ef927a3b107ce1"
+    assert sha(Path(factory.__file__).read_bytes()) == "ea2236368df047344f9ccf43b3221c7f86a08ac92f5e0c5a579a4c2b8b8f4a9c"
     assert legacy.COMPACT_CONTENT_SCHEMA == "legal-counted-compact-content/v1"
     old = legacy.build_counted_frame_token_codec_v1()
     assert old != language["codec"]

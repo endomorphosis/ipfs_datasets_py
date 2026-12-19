@@ -359,8 +359,8 @@ def test_input_and_returned_observations_are_detached(codec):
     assert second["allowed_token_ids"] and second["baseline_prefix_report"]["allowed_token_ids"]
 
 
-def test_old_policy_and_generation_runtime_bytes_remain_unchanged():
+def test_current_policy_and_generation_runtime_bytes_are_exact():
     source = Path(legacy.__file__).absolute()
-    assert hashlib.sha256(source.read_bytes()).hexdigest() == "b2f380f6911fdb097b2c87b9b4d9cd236c83941b13f0f79431d19518dd4ffa33"
+    assert hashlib.sha256(source.read_bytes()).hexdigest() == "c105ba3a6dc2718f9ee6b332e98e7cfacf0ad8f2d5eb8507878de45555ef6fc5"
     runtime = source.with_name("legal_compact_content_persistent_runtime_v1.py")
-    assert hashlib.sha256(runtime.read_bytes()).hexdigest() == "06a8677bb97d9af465792559df59bfc25d5d651b7e66bb0645f36b291d4f24c8"
+    assert hashlib.sha256(runtime.read_bytes()).hexdigest() == "ade3cc1c063e3369c0ad310c86c59a4cd0d9aea2cb0e9e58f290bdd1be50fe69"

@@ -38,11 +38,11 @@ _TOKEN_NAME = "ipfs_datasets_py.logic.formalization.autoencoder.legal_compact_co
 _CONTENT_NAME = "ipfs_datasets_py.logic.autoformal.legal_compact_content_v1"
 _SOURCE_SPECS = (
     ("logic/formalization/autoencoder/legal_compact_content_tokens_v1.py",
-     "e32ed5143f8bb4d388ba7bf0bddf4891bf886c5be5d02da3288d0bbcaa01448c"),
+     "45bb71bac75086f01c59f6e0896a733b3864924da403f2c4c3464954861dd969"),
     ("logic/autoformal/legal_compact_content_v1.py",
-     "13707c6833ab3f097756f68883a5e6d36713219c10f4af8eb0c7a3cb2c7aca11"),
+     "5eaf609f6146708c7e974622f25c1864e7f67f4c1ed61905cbf23a0291e7cce3"),
     ("logic/autoformal/legal_relational_norm_v1.py",
-     "83a80a60f026e8b1aaac44330a5ca65f9cf32d9854ecffabddba823ef6673a2e"),
+     "252514e50112de51858fbfe09d0f1d16faace8e6dd7ae15442d4c7ac1c23968a"),
     ("logic/syntax_core/ast.py", "4709513f18ab270858fe9595d88a847ddc52092606c52c7802947abed1ab9ac4"),
     ("logic/syntax_core/signatures.py", "49dd4fb0096661a05a15f056eb57248349e2b4e0b02e83239f36db36788c75bf"),
     ("logic/TDFOL/tdfol_core.py", "67be350d1fb0422a64ab040349b2d51c4008fbeeb8b59a99b8901d681d7d71c7"),
