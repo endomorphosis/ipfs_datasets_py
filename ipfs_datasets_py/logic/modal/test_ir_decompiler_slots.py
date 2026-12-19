@@ -1,5 +1,7 @@
 """Regression tests for positional citation/source-id decompiler slots."""
 
+import pytest
+
 from ipfs_datasets_py.logic.modal.codec import modal_ir_to_flogic_triples
 from ipfs_datasets_py.logic.modal.decompiler import (
     decode_modal_ir_document,
@@ -1546,6 +1548,63 @@ def test_modal_ir_to_flogic_triples_filters_connective_anchor_tokens() -> None:
     assert "any" not in objects("source_object_anchor")
     assert "officer:deontic" in objects("source_object_family")
     assert "for:deontic" not in objects("source_object_family")
+
+
+@pytest.mark.parametrize(
+    ("text", "clipped", "conditions"),
+    [
+        ("The clerk shall preserve “if a witness arrives, release the file”.", False, []),
+        ('The clerk shall preserve "if a witness arrives, release the file".', False, []),
+        ("The clerk shall preserve ‘if a witness arrives, release the file’.", False, []),
+        ("The clerk shall preserve “if a witness arrives, release the file”.", True, []),
+        ("The clerk shall preserve “except as provided in the next notice”.", False, []),
+        (
+            "The clerk shall preserve “if a witness arrives” provided that the archivist agrees.",
+            False,
+            ["provided that the archivist agrees"],
+        ),
+        (
+            "The clerk shall preserve the notice if the label says “active, pending” and the archivist agrees.",
+            False,
+            ["if the label says “active, pending” and the archivist agrees"],
+        ),
+        (
+            "The clerk shall preserve the notice if the archivist agrees.",
+            False,
+            ["if the archivist agrees"],
+        ),
+    ],
+)
+def test_inferred_scope_distinguishes_quoted_notice_from_live_condition(text, clipped, conditions):
+    source_id = "fictional-notice"
+    formula = ModalIRFormula(
+        formula_id="preserve-notice",
+        operator=ModalIROperator("deontic", "kd", "O", "obligatory"),
+        predicate=ModalIRPredicate("preserve_printed_notice"),
+        provenance=ModalIRProvenance(source_id, text.index("if") if clipped else 0, len(text)),
+    )
+    document = ModalIRDocument(
+        document_id=source_id,
+        source="us_code",
+        normalized_text=text,
+        formulas=[formula],
+    )
+    decoded = decode_modal_ir_document(document)
+    if not clipped:
+        assert decoded.text == text
+    slots = decoded_modal_phrase_slot_text_map(decoded)
+    triples = modal_ir_to_flogic_triples(document)
+    assert {
+        "prose_conditions": slots.get("condition", []),
+        "structured_conditions": [item["object"] for item in triples if item["predicate"] == "condition"],
+        "prose_exceptions": slots.get("exception", []),
+        "structured_exceptions": [item["object"] for item in triples if item["predicate"] == "exception"],
+    } == {
+        "prose_conditions": conditions,
+        "structured_conditions": conditions,
+        "prose_exceptions": [],
+        "structured_exceptions": [],
+    }
 
 
 def test_decode_modal_ir_document_trims_gpo_fragment_from_inferred_conditions() -> None:

@@ -2161,7 +2161,8 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
             unit_lookup, unit_bindings = {}, []
             unit_corpus_keys = []
             reviewed_corpus_sources = {}
-            reviewed_source_checksums = {} if reviewed_version == 4 and dual_view else None
+            # Both V4 profiles verify the signed raw source for each physical row.
+            reviewed_source_checksums = {} if reviewed_version == 4 else None
             prepared_view, previous_row = [], None
             for unit, selected in zip(declaration["units"], unit_maps, strict=True):
                 _check_resource_operation_deadline()

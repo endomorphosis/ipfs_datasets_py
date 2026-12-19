@@ -526,6 +526,10 @@ def test_shared_project_writer_loader_preserve_exact_manifest_and_all_modules(
         "binary_changed",
         "workspace_not_cleaned",
         "error_on_success",
+        "compiler_error_stdout",
+        "compiler_error_stderr",
+        "compiler_error_json",
+        "compiler_warning",
         "postrun_revalidation_refused",
         "missing_binary",
     ],
@@ -598,6 +602,15 @@ def test_fake_native_build_requires_every_definition_norm_axiom_and_unchanged_bi
             stderr = f"'{name}' depends on axioms: [Classical.choice]"
         elif failure == "foreign_location":
             stdout = "info: Foreign.lean:1:0: " + stdout
+        elif failure == "compiler_error_stdout":
+            source = theorem_bindings[0]["module_path"]
+            stdout += f"\nerror: {source}:8:0: authored Lean compiler diagnostic"
+        elif failure == "compiler_error_stderr":
+            stderr = "error: authored Lean compiler diagnostic"
+        elif failure == "compiler_error_json":
+            stderr = json.dumps({"severity": "error", "data": "authored Lean compiler diagnostic"})
+        elif failure == "compiler_warning":
+            stderr = "warning: authored example mentions an error without reporting one"
         captured.update(outputs)
         return native.process.ToolRunResult(
             interface_version="authored-fake-build/v1",
@@ -628,9 +641,13 @@ def test_fake_native_build_requires_every_definition_norm_axiom_and_unchanged_bi
         lake_executable=str(executable),
         output_directory=output,
     )
-    assert receipt["build_passed"] is (failure is None)
-    assert receipt["composition_obligations_checked"] is (failure is None)
-    assert receipt["lean_compilation_verified"] is (failure is None)
+    passed = failure in {None, "compiler_warning"}
+    assert receipt["build_passed"] is passed
+    assert receipt["composition_obligations_checked"] is passed
+    assert receipt["lean_compilation_verified"] is passed
+    if failure in {"compiler_error_stdout", "compiler_error_stderr", "compiler_error_json"}:
+        assert receipt["returncode"] == 0
+        assert "authored Lean compiler diagnostic" in receipt["stdout"] + receipt["stderr"]
     assert receipt["backend_executed"] is True
     assert receipt["binaries_unchanged"] is (failure not in {"binary_changed", "missing_binary"})
     assert receipt["workspace_cleaned"] is (failure != "workspace_not_cleaned")

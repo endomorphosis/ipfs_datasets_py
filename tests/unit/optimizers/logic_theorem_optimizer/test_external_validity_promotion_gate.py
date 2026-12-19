@@ -302,7 +302,7 @@ def test_external_validity_cli_writes_decision_and_report(tmp_path: Path) -> Non
     assert "Decision: `accepted`" in report_path.read_text(encoding="utf-8")
 
 
-def _actual_external_benchmark_report(selection="complete", *, return_producer=False):
+def _actual_external_benchmark_report(selection="complete", *, return_producer=False, reading_suffix=""):
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_external_benchmark import (
         evaluate_external_legal_expert_benchmark,
         load_external_expert_benchmark_packets,
@@ -325,7 +325,7 @@ def _actual_external_benchmark_report(selection="complete", *, return_producer=F
             "predicted_ir_families": list(packet.expected_ir_families),
             "citations": [citation.citation for citation in packet.citations],
             "proof_obligation_ids": list(packet.required_proof_obligation_ids),
-            "decompiled_text": packet.decompiler_expectations.expected_reading,
+            "decompiled_text": packet.decompiler_expectations.expected_reading + reading_suffix,
             "round_trip_success": True,
         }
         for packet in packets
@@ -334,10 +334,14 @@ def _actual_external_benchmark_report(selection="complete", *, return_producer=F
     return producer if return_producer else producer.to_dict()
 
 
-def test_external_validity_gate_accepts_consistent_produced_packet_rows() -> None:
+@pytest.mark.parametrize("legacy", [False, True], ids=["prediction-commitments", "historical-rows"])
+def test_external_validity_gate_accepts_consistent_produced_packet_rows(legacy) -> None:
     evidence = _complete_evidence()
     report = _actual_external_benchmark_report()
     assert report["accepted"] and len(report["external_validity"]["packet_results"]) == 2
+    if legacy:
+        for row in report["external_validity"]["packet_results"]:
+            del row["prediction_digest"]
     evidence["evidence"]["external_benchmark_scores"] = _bind(report)
     result = external_validity_promotion_gate(evidence)
 
@@ -934,6 +938,22 @@ def test_external_benchmark_selects_original_result_rows_independently():
     report["external_validity"]["packet_results"].reverse()
     assert _result_pin(report) != expected["packet_results_digest"]
     assert selector == producer.promotion_selection()
+
+
+def test_benchmark_gate_keeps_equal_score_outputs_distinct_with_an_independent_selection():
+    original = _actual_external_benchmark_report(return_producer=True)
+    alternate = _actual_external_benchmark_report(return_producer=True, reading_suffix=" ")
+    assert original.accepted and alternate.accepted
+    assert original.external_validity_score == alternate.external_validity_score == 1.0
+    evidence = _complete_evidence()
+    evidence["expected_external_benchmark"] = original.promotion_selection()
+    evidence["evidence"]["external_benchmark_scores"] = _bind(original.to_dict())
+    established = external_validity_promotion_gate(evidence)
+    assert established.accepted, established.failures
+    evidence["evidence"]["external_benchmark_scores"] = _bind(alternate.to_dict())
+    selected = external_validity_promotion_gate(evidence)
+    assert not selected.accepted
+    assert "external_benchmark_scores:selected_results_mismatch" in selected.failures
 
 
 @pytest.mark.parametrize("damage", [None, "labels", "swap", "anchor", "bool", "invalid", "foreign-pin"])

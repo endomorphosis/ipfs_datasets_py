@@ -1198,9 +1198,8 @@ def _physical_closure_request(material, *, map_damage=None, reviewed_version=2, 
     if packaged_corpus_variant is not None and packaged_corpus_variant.startswith("published-schema-"):
         from ipfs_datasets_py.processors.legal_data.uscode_release_schema import SCHEMA_VERSION
 
-        assert material["official_dual_view"]
-        for row, law, unit in zip(corpus_rows, material["laws"], material["units"], strict=True):
-            row.update(title=law["title"], section=law["section"], schema_version=SCHEMA_VERSION,
+        for row, document, unit in zip(corpus_rows, material["capture"]["documents"], material["units"], strict=True):
+            row.update(title=document["title"], section=document["section"], schema_version=SCHEMA_VERSION,
                 admission_status="admitted", admission_reason="signed fictional viewer fixture",
                 source_checksum=unit["source_version"]["raw_artifact"]["sha256"],
                 verification_result="verified", acquisition_time="2024-01-01T00:00:00Z")
@@ -7110,6 +7109,28 @@ def test_physical_v4_checks_the_declared_selected_viewer_schema(tmp_path, varian
         return
     if variant not in ("published-schema-complete", "published-schema-prefixed-source-checksum"):
         with pytest.raises(release.ReleaseCoordinatorError, match="HF corpus rows differ.*published row"):
+            release.validate_uscode_release_closure_v4(raw, expected_request_sha256=pin)
+        return
+    report = release.validate_uscode_release_closure_v4(raw, expected_request_sha256=pin)
+    assert report["local_replay_complete"] is True
+    assert report["release_ready"] is report["admitted"] is False
+
+
+@pytest.mark.parametrize("variant", [
+    "published-schema-complete",
+    "published-schema-prefixed-source-checksum",
+    "published-schema-wrong-source-checksum",
+])
+def test_physical_v4_identity_view_binds_published_source_checksum(physical_closure_material_v3, variant):
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+
+    material = physical_closure_material_v3
+    assert material["official_dual_view"] is False
+    request = reviewed_physical_whole_norm_control_v2(
+        material, packaged_corpus_variant=variant, derive_realization=False)
+    raw, pin = request["physical_request_raw"], request["physical_request_sha256"]
+    if variant == "published-schema-wrong-source-checksum":
+        with pytest.raises(release.ReleaseCoordinatorError, match="published row source checksum differs"):
             release.validate_uscode_release_closure_v4(raw, expected_request_sha256=pin)
         return
     report = release.validate_uscode_release_closure_v4(raw, expected_request_sha256=pin)

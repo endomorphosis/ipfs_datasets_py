@@ -13639,6 +13639,14 @@ Reviewed retrieval performs its input comparison, fitting, and recall calculatio
 
 The bounded typed primary feedback update orders its detached formulas by the pinned source spans before selecting features. Reordering the stored formula list preserves the weight update, including when the feature cache was warmed on the reordered sample. Changing a formula's modal force still changes the selected content and prevents the update.
 
+Shared definition builds use the canonical Lean diagnostic parser on both compiler streams. A zero exit and complete dependency observations still require a clean diagnostic capture. Local authored controls cover plain and JSON compiler errors and an ordinary warning.
+
+Physical V4 replay checks each selected published viewer row's source checksum against the signed raw source in both the identity-text and official HTML paths. The identity-view fixtures accept the matching bare or prefixed checksum and refuse a checksum from a different reviewed source.
+
+Modal prose and fLogic reconstruction ignore scope connectors inside quoted source literals. They preserve punctuation inside a quoted operand of a real condition. The original source and the explicit typed clauses retain their existing representation.
+
+External benchmark result rows commit to the captured prediction used for scoring. A missing output records a null commitment and an explicit empty output has its own digest. An independently retained promotion selection now distinguishes predictions even when their scores and semantic comparisons agree. Saved reports from before the field was added retain their original selection digests.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer

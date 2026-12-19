@@ -644,6 +644,7 @@ def build_shared_definition_corpus(preparation, *, candidate_inputs, expected_po
         _fail("fresh shared build output directory required")
     checked = validate_shared_definition_corpus(
         preparation, candidate_inputs=candidate_inputs, expected_population=expected_population, toolchain=toolchain)
+    from ..backends.kernel import lean as lean_kernel
     from . import legal_source_definition_norm_lake as native
 
     executable, binaries, probes = native.shared._installed_toolchain(lake_executable, toolchain)
@@ -674,8 +675,9 @@ def build_shared_definition_corpus(preparation, *, candidate_inputs, expected_po
     coverage = set(result.output_files) == set(paths) and all(result.output_files.values())
     expected = [row["composition_theorem"] for row in manifest["norm_bindings"]]
     axioms, _, reports_valid = joint_owner._empty_axiom_observations(result.stdout, result.stderr, expected)
+    compiler_errors = lean_kernel._lean_error_diagnostics(result.stdout, result.stderr)
     passed = bool(result.ok and result.pid is not None and tuple(result.command) == command and coverage and unchanged
-        and reports_valid and not result.output_truncated
+        and reports_valid and not compiler_errors and not result.output_truncated
         and not result.workspace_limit_exceeded and result.workspace_cleaned and not result.error
         and post_run_error is None and not re.search(r"\b(?:sorry|sorryAx)\b", result.stdout + result.stderr))
     receipt = contracts.seal_record({

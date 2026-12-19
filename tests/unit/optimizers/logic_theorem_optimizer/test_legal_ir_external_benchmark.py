@@ -49,6 +49,13 @@ def _prediction(packet: ExternalLegalExpertBenchmarkPacket) -> dict[str, object]
     }
 
 
+def _report_without_prediction_digests(report):
+    data = report.to_dict()
+    for row in data["external_validity"]["packet_results"]:
+        del row["prediction_digest"]
+    return data
+
+
 def test_fixture_loads_versioned_external_expert_packets() -> None:
     packets = _packets()
 
@@ -287,7 +294,9 @@ def test_external_benchmark_reconciles_simultaneous_family_observations(alias, o
         [packet, control], [dict(prediction, **{alias: values[observation]}), _prediction(control)]
     )
     if observation in {"equivalent", "empty"}:
-        assert report.to_dict() == baseline.to_dict()
+        assert report.packet_results[0].prediction_digest != baseline.packet_results[0].prediction_digest
+        assert report.packet_results[1].prediction_digest == baseline.packet_results[1].prediction_digest
+        assert _report_without_prediction_digests(report) == _report_without_prediction_digests(baseline)
         return
 
     first, retained = report.packet_results
@@ -339,6 +348,60 @@ def test_external_benchmark_requires_one_unambiguous_predicted_ir(alias):
             evaluate_external_legal_expert_benchmark((packet,), [prediction])
     else:
         assert evaluate_external_legal_expert_benchmark((packet,), [prediction]).accepted
+
+
+def test_external_benchmark_selection_distinguishes_equal_scores_for_different_outputs():
+    import hashlib
+    import json
+
+    packet = _packets()[0]
+    first = _prediction(packet)
+    second = {**first, "decompiled_text": first["decompiled_text"] + " "}
+    reports = [evaluate_external_legal_expert_benchmark([packet], [prediction])
+               for prediction in (first, second)]
+    assert all(report.accepted for report in reports)
+    left, right = [report.packet_results[0].to_dict() for report in reports]
+    assert left["scores"] == right["scores"] and left["detail"] == right["detail"]
+    assert reports[0].promotion_selection() != reports[1].promotion_selection()
+
+    for prediction, result in zip((first, second), (left, right), strict=True):
+        wire = json.dumps(prediction, sort_keys=True, ensure_ascii=True,
+                          separators=(",", ":"), allow_nan=False).encode("utf-8")
+        assert result["prediction_digest"] == "sha256:" + hashlib.sha256(wire).hexdigest()
+
+
+def test_legacy_benchmark_result_constructor_keeps_its_original_acceptance_shape():
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_external_benchmark import (
+        ExternalBenchmarkPacketResult,
+    )
+
+    packet = _packets()[0]
+    [current] = evaluate_external_legal_expert_benchmark([packet], [_prediction(packet)]).packet_results
+    legacy = ExternalBenchmarkPacketResult(
+        packet_id=current.packet_id, accepted=current.accepted, scores=current.scores,
+        block_reasons=current.block_reasons, detail=current.detail,
+    )
+    row = legacy.to_dict()
+    assert "prediction_digest" not in row
+    assert row == {key: value for key, value in current.to_dict().items() if key != "prediction_digest"}
+    assert external_benchmark_acceptance_consistent(row)
+    assert not external_benchmark_acceptance_consistent({**row, "prediction_digest": None})
+
+
+def test_external_benchmark_selection_distinguishes_missing_prediction_from_an_empty_row():
+    packet = _packets()[0]
+    missing = evaluate_external_legal_expert_benchmark([packet], {})
+    observed_empty = evaluate_external_legal_expert_benchmark([packet], {packet.packet_id: {}})
+    assert not missing.accepted and not observed_empty.accepted
+    missing_row, empty_row = [report.packet_results[0].to_dict() for report in (missing, observed_empty)]
+    assert missing_row["scores"] == empty_row["scores"]
+    assert missing.promotion_selection() != observed_empty.promotion_selection()
+    assert missing_row["prediction_digest"] is None
+    assert empty_row["prediction_digest"] == (
+        "sha256:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+    )
+    assert missing.to_dict()["generation_dispositions"]["counts"]["missing"] == 1
+    assert observed_empty.to_dict()["generation_dispositions"]["counts"]["unreported"] == 1
 
 
 def test_external_validity_report_is_separate_from_internal_canary_metrics() -> None:
@@ -1578,11 +1641,11 @@ def test_external_benchmark_detaches_gold_even_when_callbacks_restore_original(p
     original = deepcopy(packet.reference_ir)
     wrong = deepcopy(_prediction(packet))
     wrong["candidate_ir"]["rules"][0]["modality"] = "permission"
+    if pinned:
+        wrong["packet_digest"] = selected_digest
     baseline = evaluate_external_legal_expert_benchmark([packet], [deepcopy(wrong)],
         internal_canary_metrics={"fixture_metric": 1})
     assert baseline.accepted is False
-    if pinned:
-        wrong["packet_digest"] = selected_digest
     events = []
 
     class Prediction(dict):
@@ -1628,7 +1691,8 @@ def test_external_benchmark_selected_snapshots_preserve_ordinary_report(pinned):
     report = evaluate_external_legal_expert_benchmark([packet], [prediction],
         internal_canary_metrics={"fixture_metric": 1})
     assert report.accepted is True
-    assert report.to_dict() == baseline.to_dict()
+    assert (report.packet_results[0].prediction_digest != baseline.packet_results[0].prediction_digest) is pinned
+    assert _report_without_prediction_digests(report) == _report_without_prediction_digests(baseline)
     assert packet.digest == selected_digest
 
 
