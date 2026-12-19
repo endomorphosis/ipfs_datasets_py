@@ -439,6 +439,17 @@ including through a directory alias. The exporter checks the destination
 again after syncing the temporary file. If a backup directory changes
 during export, verify its location before retrying.
 
+An explicit disk export checks the file for every listed content ID,
+including earlier proof revisions. It reads one proof at a time, then
+rechecks the file generations after syncing the temporary index. A
+missing, damaged or replaced proof stops the export before it replaces
+the previous index. Restore the affected proof and retry the export.
+
+The compatibility file contains only the index. To share a restorable
+cache, also copy each listed file from `records/` and reopen the copy
+with a fresh cache instance. Keep the previous backup until that check
+passes. A memory-only export has no disk proofs to verify or copy.
+
 A writer can save a proof payload and stop before updating the index.
 A lookup by exact content ID can still return the proof. That lookup
 leaves the payload out of exported inventories until a verified index
