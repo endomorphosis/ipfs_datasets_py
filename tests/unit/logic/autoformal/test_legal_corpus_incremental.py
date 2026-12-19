@@ -3772,3 +3772,122 @@ def test_source_bound_nested_incremental_rejects_changed_binding(
     with pytest.raises(ValueError):
         inc._realization_binding(binding, **profiles)
     assert runtime["compiler"].calls == []
+
+
+def test_source_bound_multi_use_incremental_preserves_both_signed_donors_and_reuses_exact_artifacts(
+        reviewed_incremental_runtime_v3):
+    from tests.unit.logic.autoformal import test_legal_corpus_definition_use_native_v2 as witnesses
+
+    runtime = reviewed_incremental_runtime_v3
+    operands, options, direct_uses = witnesses._source_bound_multi_use_realization_inputs(
+        runtime["directory"], reverse_duty_uses=False)
+    preservation = operands[0]
+    profile = shared.REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE
+    options = options | {
+        "expected_preservation_sha256": shared.reviewed_preservation_corpus_sha256(preservation),
+        "definition_application_profile": profile,
+    }
+    prepared = shared.prepare_reviewed_source_bound_definition_realization_corpus_v2(*operands, **options)
+    manifest = prepared.to_dict()
+    assert len(manifest["expected_modules"]) == 11
+    assert len(manifest["preservation_obligations"]) == 38
+    options["expected_realization_sha256"] = shared.reviewed_preservation_corpus_sha256(prepared)
+    case = (prepared, *operands), options
+
+    cold = build_source_bound_nested_incremental(runtime, case, "multi-use-cold")
+    assert cold[0]["build_passed"] is True
+    assert len(runtime["compiler"].calls) == 11
+    assert sorted(cold[0]["compiled_modules"]) == sorted(manifest["expected_modules"])
+    assert sorted(cold[0]["fresh_theorems"]) == sorted(manifest["preservation_obligations"])
+    warm = build_source_bound_nested_incremental(runtime, case, "multi-use-warm", previous=cold)
+    assert warm[0]["build_passed"] is True
+    assert len(runtime["compiler"].calls) == 11
+    assert warm[0]["compiled_modules"] == warm[0]["fresh_theorems"] == []
+    assert warm[0]["reused_modules"] == manifest["expected_modules"]
+    assert warm[0]["reused_theorems"] == cold[0]["fresh_theorems"]
+    assert warm[0]["artifact_root_cid"] == cold[0]["artifact_root_cid"]
+    assert artifacts(warm) == artifacts(cold)
+    assert all(body.startswith(b"authored-fake-olean-no-native-proof\0") for body in artifacts(warm).values())
+
+    saved = cache(warm)
+    assert (warm[1] / "cache.json").stat().st_size <= contracts.MAX_RECORD_BYTES
+    assert "+source-bound/v2+reviewed-source-use/v1+" + profile + "+" in saved["profile"]
+    assert saved["profile"] == saved["execution_contract"]["profile"]
+    record = saved["execution_contract"]["realization_binding"]
+    binding = record["binding"]
+    for key in ("bound_component_identity", "bound_component_inputs_sha256", "definition_applications",
+                "definition_application_obligations"):
+        assert binding[key] == manifest[key] == warm[0][key]
+    assert binding["selection"] == manifest["selection"]
+    assert all(row["recipe"]["realization_provenance"]["realization_binding_cid"] == record["record_cid"]
+               for row in saved["module_facts"])
+
+    duty_id = direct_uses[0]["use_unit_id"]
+    duty, = [group for group in binding["definition_applications"] if group["unit_id"] == duty_id]
+    expected = [(row["definition_unit_id"], row["record_cid"], row["target_typed_paths"]) for row in direct_uses]
+    assert len(expected) == 2 and expected[0][0] != expected[1][0]
+    assert [(row["definition_unit_id"], row["definition_use_record_cid"], row["target_typed_paths"])
+            for row in duty["applications"]] == expected
+    for receipt, _ in (cold, warm):
+        assert receipt["training_mask"] == receipt["evaluation_gold_mask"] == 0
+        assert not any(receipt["authority"].values())
+        assert receipt["original_success_authenticated"] is receipt["fresh_proof_for_reused_modules"] is False
+
+    # Recommit the outer rows after substituting another genuine signed use from
+    # this duty. The original artifacts and all other receipt bytes still match.
+    forged = deepcopy(saved)
+    contract = forged["execution_contract"]
+    record = contract["realization_binding"]
+    duty, = [group for group in record["binding"]["definition_applications"] if group["unit_id"] == duty_id]
+    first, second = duty["applications"]
+    assert first["definition_use_record_cid"] != second["definition_use_record_cid"]
+    second["definition_use_record_cid"] = first["definition_use_record_cid"]
+    contract["realization_binding"] = reseal(record)
+    forged["execution_contract"] = reseal(contract)
+    for fact in forged["module_facts"]:
+        recipe = fact["recipe"]
+        recipe["realization_provenance"]["realization_binding_cid"] = contract["realization_binding"]["record_cid"]
+        recipe["contract_cid"] = forged["execution_contract"]["record_cid"]
+        fact["output"]["recipe_cid"] = runtime["incremental"].cid_for_dag_json(recipe)
+    raw = canonical_dag_json_bytes(reseal(forged))
+    with pytest.raises(ValueError, match="exact original governing use"):
+        build_source_bound_nested_incremental(runtime, case, "multi-use-forged", previous_cache_raw=raw,
+            expected_previous_cache_sha256=sha(raw), previous_artifacts=artifacts(warm))
+    assert len(runtime["compiler"].calls) == 11
+    assert not (runtime["directory"] / "multi-use-forged").exists()
+    assert cache(warm) == saved
+
+    # Reapply the same typed duty with a newly signed application order.
+    reversed_source = runtime["directory"] / "reversed-signed-order"
+    reversed_source.mkdir()
+    reversed_operands, reversed_options, reversed_uses = witnesses._source_bound_multi_use_realization_inputs(
+        reversed_source, reverse_duty_uses=True)
+    reversed_options = reversed_options | {
+        "expected_preservation_sha256": shared.reviewed_preservation_corpus_sha256(reversed_operands[0]),
+        "definition_application_profile": profile,
+    }
+    reversed_preparation = shared.prepare_reviewed_source_bound_definition_realization_corpus_v2(
+        *reversed_operands, **reversed_options)
+    reversed_manifest = reversed_preparation.to_dict()
+    reversed_options["expected_realization_sha256"] = shared.reviewed_preservation_corpus_sha256(reversed_preparation)
+    for key in ("unit_id", "source_occurrence_cid", "relational_request_sha256"):
+        assert [row[key] for row in reversed_manifest["units"]] == [row[key] for row in manifest["units"]]
+    assert reversed_options["expected_admission_sha256"] != options["expected_admission_sha256"]
+    revised_duty, = [group for group in reversed_manifest["definition_applications"] if group["unit_id"] == duty_id]
+    assert [(step["definition_unit_id"], step["target_typed_paths"]) for step in revised_duty["applications"]] == [
+        (row[0], row[2]) for row in reversed(expected)]
+    assert [step["definition_use_record_cid"] for step in revised_duty["applications"]] == [
+        use["record_cid"] for use in reversed_uses]
+
+    changed = build_source_bound_nested_incremental(
+        runtime, ((reversed_preparation, *reversed_operands), reversed_options),
+        "multi-use-reversed", previous=warm)
+    assert changed[0]["build_passed"] is True
+    assert len(runtime["compiler"].calls) == 22
+    assert changed[0]["reused_modules"] == changed[0]["reused_theorems"] == []
+    assert sorted(changed[0]["compiled_modules"]) == sorted(reversed_manifest["expected_modules"])
+    assert len(changed[0]["fresh_theorems"]) == 38
+    assert sorted(changed[0]["fresh_theorems"]) == sorted(reversed_manifest["preservation_obligations"])
+    assert changed[0]["definition_applications"] == reversed_manifest["definition_applications"]
+    assert changed[0]["artifact_root_cid"] != warm[0]["artifact_root_cid"]
+    assert cache(warm) == saved
