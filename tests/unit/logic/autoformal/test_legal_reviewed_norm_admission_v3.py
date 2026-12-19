@@ -898,7 +898,8 @@ def bind_reviewed_occurrences(case, source_bindings):
 
 def _official_bound_source_inputs(case, source_fixture, *, unrelated_definition_context=False,
                                   definition_context_purpose="governing definition",
-                                  retain_definition_background=False, include_all_definition_context=False):
+                                  retain_definition_background=False, include_all_definition_context=False,
+                                  definition_context_already_declared=False):
     arguments = source_fixture.official_occurrence_case()
     scope_document = arguments["document_inputs"][0]
     scope_only = arguments["occurrence_inputs"][0]
@@ -941,6 +942,8 @@ def _official_bound_source_inputs(case, source_fixture, *, unrelated_definition_
             context = sources.build_context_declaration(occurrence, expected_occurrence_cid=occurrence["record_cid"],
                 availability="declared_context", reason="Both authored context records are supplied.",
                 context_references=[*original["context_references"], *definitions])
+            if definition_context_already_declared:
+                arguments["occurrence_inputs"][-1]["context"] = context
         contexts.append(context)
     arguments["document_inputs"] = [*documents_by_cid.values(), scope_document]
     arguments["occurrence_inputs"].append(scope_only)
@@ -951,7 +954,8 @@ def _official_bound_source_inputs(case, source_fixture, *, unrelated_definition_
 def _build_official_bound_mixed_case(mixed_base, *, source_assessment_time=None,
                                     unrelated_definition_context=False, response_directory=None,
                                     producer_pin_profile=None, definition_context_purpose="governing definition",
-                                    retain_definition_background=False, include_all_definition_context=False):
+                                    retain_definition_background=False, include_all_definition_context=False,
+                                    definition_context_already_declared=False):
     from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as bindings
     from tests.unit.logic.autoformal import test_corpus_source_bindings as binding_fixture
 
@@ -964,7 +968,8 @@ def _build_official_bound_mixed_case(mixed_base, *, source_assessment_time=None,
         mixed_base, source_fixture, unrelated_definition_context=unrelated_definition_context,
         definition_context_purpose=definition_context_purpose,
         retain_definition_background=retain_definition_background,
-        include_all_definition_context=include_all_definition_context)
+        include_all_definition_context=include_all_definition_context,
+        definition_context_already_declared=definition_context_already_declared)
     prep, registry, policy, groups, options, _ = source_fixture.official_pending_assessment(
         binding_fixture.source_owner, {**source_args, "producer_pin_profile": producer_pin_profile})
     data = typed_fixture.official_v2_signed_typed_data.__wrapped__(dict(data={"arguments": source_args},
@@ -2965,6 +2970,45 @@ def test_official_resolved_definition_context_covers_every_selected_use(sibling,
     report = bindings.prepare_bound_norm_component_v2(**arguments)
     assert report["context_bindings"][1]["supplied_context_declaration"] == link["context_declaration"]
     assert report["semantic_use_eligible"] is False
+
+
+@pytest.mark.parametrize(("purpose", "include_all", "accepted"), [
+    pytest.param("governing definition", False, False, id="missing-explicit-governing-definition"),
+    pytest.param("governing definition", True, True, id="complete-explicit-governing-definitions"),
+    pytest.param("definition", False, True, id="generic-definition-background"),
+])
+def test_original_official_governing_context_covers_selected_typed_uses(
+        sibling, mixed_case, purpose, include_all, accepted):
+    from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as bindings
+
+    first, second = _official_two_governing_definitions(sibling, mixed_case)
+    assert_signatures_valid(mixed_case)
+    assert assess(sibling, mixed_case)["semantic_use_eligible"] is True
+
+    arguments = _build_official_bound_mixed_case(
+        mixed_case, definition_context_purpose=purpose, include_all_definition_context=include_all,
+        definition_context_already_declared=True,
+    )
+    link = arguments["unit_bindings"][1]
+    group = arguments["binding_report"]["records"][1]
+    assert group["structured_source_binding_declared_under_selected_profile"] is True
+    choice = group["binding_declaration_record"]["choice"]
+    assert choice["context_ref"]["record_cid"] == link["context_declaration"]["record_cid"]
+    assert "resolved_context_ref" not in choice
+    selected = {ref["record_cid"] for ref in link["context_declaration"]["context_references"]
+                if ref["purpose"] == purpose}
+    expected = {first["occurrence"]["record_cid"]}
+    if include_all:
+        expected.add(second["occurrence"]["record_cid"])
+    assert selected == expected
+    if not accepted:
+        with pytest.raises(ValueError, match="governing definition context differs from selected typed definition occurrences"):
+            bindings.prepare_bound_norm_component_v2(**arguments)
+        return
+
+    report = bindings.prepare_bound_norm_component_v2(**arguments)
+    assert report["context_bindings"][1]["supplied_context_declaration"] == link["context_declaration"]
+    assert report["semantic_use_eligible"] is report["corpus_admitted"] is False
 
 
 @pytest.mark.parametrize("same_version", [True, False], ids=["same-version", "distinct-versions"])

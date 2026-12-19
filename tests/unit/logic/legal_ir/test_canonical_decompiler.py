@@ -2232,3 +2232,38 @@ def test_flat_profiles_distinguish_perfect_predicates_from_ordinary_actions(
         assert inverse.error.details == {"facet": "action", "delimiter": "unrepresented_perfect_modal_predicate"}
         assert inverse.text is inverse.text_cid is None
         assert inverse.component_trace == () and receipt is None
+
+
+@pytest.mark.parametrize("calendar_profile", [False, True], ids=("frozen", "named-calendar"))
+@pytest.mark.parametrize("rule", [
+    CanonicalRule("O", "save_for_reports_involving_juveniles,_agency", "file", "notice"),
+    CanonicalRule("O", "agency", "file", "notice_save_for_reports_involving_juveniles"),
+    CanonicalRule("P", "agency", "file_notice_save", "for_reports_involving_juveniles"),
+    CanonicalRule("F", "agency", "file", "notice,_save_for_reports_involving_juveniles"),
+    CanonicalRule("O", "assembly_save_for_the_chair", "file", "notice"),
+])
+def test_save_for_exception_cannot_hide_in_a_source_withheld_atom(calendar_profile, rule):
+    request = _calendar_request(CanonicalRoundTripIR((rule,))) if calendar_profile else _request(rule)
+    result, receipt = SourceWithheldCanonicalDecompiler(profile=request.profile).decompile_with_receipt(request)
+    assert result.status is OperationStatus.ABSTAINED
+    assert result.error.code is CanonicalErrorCode.UNSUPPORTED_SEMANTICS
+    assert result.error.details == {"facet": "rule", "delimiter": "condition_direction"}
+    assert result.text is None and result.text_cid is None and receipt is None
+
+
+@pytest.mark.parametrize("calendar_profile", [False, True], ids=("frozen", "named-calendar"))
+@pytest.mark.parametrize(("rule", "text"), [
+    (CanonicalRule("O", "agency", "save", "for_retirement"), "Agency must save for retirement."),
+    (CanonicalRule("F", "agency", "save", "for_retirement"), "Agency must not save for retirement."),
+    (CanonicalRule("O", "agency", "elect", "to_save_for_retirement"), "Agency must elect to save for retirement."),
+    (CanonicalRule("O", "agency", "notify", "providers_who_save_for_retirement"),
+     "Agency must notify providers who save for retirement."),
+    (CanonicalRule("O", "agency", "file", 'notice_titled_"save_for_later"'),
+     'Agency must file notice titled "save for later".'),
+])
+def test_save_for_exception_detection_keeps_source_withheld_verbs_and_titles(calendar_profile, rule, text):
+    request = _calendar_request(CanonicalRoundTripIR((rule,))) if calendar_profile else _request(rule)
+    result, receipt = SourceWithheldCanonicalDecompiler(profile=request.profile).decompile_with_receipt(request)
+    assert result.status is OperationStatus.SUCCESS
+    assert result.text == text
+    assert result.text_cid is not None and receipt is not None

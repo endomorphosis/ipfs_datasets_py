@@ -2556,6 +2556,9 @@ __all__ += ["evaluate_reviewed_source_contrasts"]
 _LLAMA_CACHE_COMPARISON = ("builtin-llama-dynamic-kv/v1", "builtin-llama-shared-prefix-kv/v1")
 _LLAMA_PREFILL_COMPARISON = ("builtin-llama-shared-prefix-kv/v1", "builtin-llama-bounded-prefill-kv/v1")
 _LLAMA_ENVELOPE_COMPARISON = ("builtin-llama-bounded-prefill-kv/v1", "builtin-llama-json-envelope-kv/v1")
+_LLAMA_TYPED_RECORD_ENVELOPE_COMPARISON = (
+    _LLAMA_ENVELOPE_COMPARISON[1], "builtin-llama-typed-record-envelope-kv/v1",
+)
 _ROW_PHASE_OBSERVATION_SCHEMA = "reviewed-bounded-prefill-row-progress/v1"
 _ROW_PHASE_MAX_PROMPT_TOKENS = 262144  # Bounded Llama's maximum admitted sequence length.
 _SOURCE_CONDITIONING_COMPARISONS = {
@@ -2570,7 +2573,8 @@ def _check_observed_row_phase_progress(call, *, generation_profile):
     """Check bounded Llama progress against the saved, ordered token traces."""
     if "row_phase_observation" not in call:
         return None
-    if call["completed"] is not True or generation_profile not in _LLAMA_ENVELOPE_COMPARISON:
+    if call["completed"] is not True or generation_profile not in (
+            *_LLAMA_ENVELOPE_COMPARISON, _LLAMA_TYPED_RECORD_ENVELOPE_COMPARISON[1]):
         raise InvalidEvaluationArtifactError("row phase observation requires a completed bounded Llama call")
     progress = call["row_phase_observation"]
     raw = call["raw_generation_outputs"]
@@ -2644,6 +2648,16 @@ def compare_reviewed_llama_envelope_profiles(
         unconstrained, envelope, expected_before_sha256=expected_unconstrained_sha256,
         expected_after_sha256=expected_envelope_sha256, cache_source_epoch_profile=None,
         llama_cache_profiles=_LLAMA_ENVELOPE_COMPARISON,
+    )
+
+
+def compare_reviewed_llama_typed_record_envelope_profiles(
+        envelope, typed_records, *, expected_envelope_sha256, expected_typed_records_sha256):
+    """Compare matched source-only traces with and without typed record constraints."""
+    return _compare_reviewed_source_span_artifacts(
+        envelope, typed_records, expected_before_sha256=expected_envelope_sha256,
+        expected_after_sha256=expected_typed_records_sha256, cache_source_epoch_profile=None,
+        llama_cache_profiles=_LLAMA_TYPED_RECORD_ENVELOPE_COMPARISON,
     )
 
 
@@ -3424,7 +3438,7 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
                 conditioning_profiles = set(_SOURCE_CONDITIONING_COMPARISONS["Llama"][1])
             generation_profiles = ({"builtin-qwen2-dynamic-kv/v1"} if qwen2_generation else
                                    {"builtin-llama-dynamic-kv/v1", "builtin-llama-shared-prefix-kv/v1",
-                                    "builtin-llama-bounded-prefill-kv/v1", "builtin-llama-json-envelope-kv/v1"})
+                                    *_LLAMA_ENVELOPE_COMPARISON, _LLAMA_TYPED_RECORD_ENVELOPE_COMPARISON[1]})
             generation_schema = (
                 "reviewed-decoder-digest-omitted-terminal-generation-policy/v1" if terminal_generation
                 else "reviewed-decoder-digest-omitted-generation-policy/v1" if digest_omitted_generation
@@ -3776,10 +3790,14 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
             cache_source_epoch_profile, (prior_generation, next_generation))
     if llama_cache_profiles:
         require(prior_generation is not None, "Llama cache comparison requires normal producer observations")
-        if llama_cache_profiles == _LLAMA_ENVELOPE_COMPARISON:
+        if llama_cache_profiles in (_LLAMA_ENVELOPE_COMPARISON, _LLAMA_TYPED_RECORD_ENVELOPE_COMPARISON):
             require(all("rich_training_context" not in config for config in (prior_config, next_config)),
                     "Llama envelope comparison requires observed source-only panels")
-            order_error = "Llama envelope comparison requires unconstrained and JSON envelope profiles in order"
+            order_error = (
+                "Llama envelope comparison requires unconstrained and JSON envelope profiles in order"
+                if llama_cache_profiles == _LLAMA_ENVELOPE_COMPARISON else
+                "Llama envelope comparison requires JSON envelope and typed-record profiles in order"
+            )
         elif llama_cache_profiles == _LLAMA_PREFILL_COMPARISON:
             order_error = "Llama prefill comparison requires unchunked shared-prefix and bounded-prefill profiles in order"
         else:
@@ -4017,12 +4035,14 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
             _LLAMA_CACHE_COMPARISON: ("reviewed-llama-cache-profile-token-comparison/v1", "shared_prefix"),
             _LLAMA_PREFILL_COMPARISON: ("reviewed-llama-bounded-prefill-token-comparison/v1", "bounded_prefill"),
             _LLAMA_ENVELOPE_COMPARISON: ("reviewed-llama-json-envelope-token-comparison/v1", "json_envelope"),
+            _LLAMA_TYPED_RECORD_ENVELOPE_COMPARISON: (
+                "reviewed-llama-typed-record-envelope-token-comparison/v1", "typed_record_envelope"),
         }[llama_cache_profiles]
+        references = prior_payload["reference_population"]
+        baseline_call = previous["metadata"]["source_generation_observation"]["last_call"]
+        candidate_call = current["metadata"]["source_generation_observation"]["last_call"]
         cases, paired = _compare_reviewed_llama_token_traces(
-            prior_payload["reference_population"],
-            previous["metadata"]["source_generation_observation"]["last_call"],
-            current["metadata"]["source_generation_observation"]["last_call"],
-            candidate_label=candidate_label,
+            references, baseline_call, candidate_call, candidate_label=candidate_label,
         )
         result = {
             "schema": profile_schema,
@@ -4032,6 +4052,9 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
             "matched_tokenized_inputs": (prior_generation["input_receipt"] is not None
                                          and next_generation["input_receipt"] is not None),
             "denominator": len(cases), "paired_trace_count": paired, "cases": cases,
+            "generation_terminal_eos_observations": _reviewed_terminal_eos_observations(
+                references, {"baseline": baseline_call, candidate_label: candidate_call},
+            ),
             "semantic_scoring_performed": False, "proof_authority": False,
         }
         if llama_cache_profiles != _LLAMA_CACHE_COMPARISON:
@@ -4108,8 +4131,7 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
         }
 
     if prior_generation is not None:
-        def generation_observations(panel, payload):
-            call = panel["metadata"]["source_generation_observation"]["last_call"]
+        def generation_observations(call, payload):
             raw = call.get("raw_generation_outputs")
             if raw is None:
                 # The validated callback failure has an ordered outcome for
@@ -4132,8 +4154,11 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
                      "emitted_token_counts_by_outcome": dict(counts_by_outcome)},
                     {"trace_row_count": len(raw), "reason_counts": dict(reason_counts), "rows": disposition_rows})
 
-        prior_tokens, prior_dispositions = generation_observations(previous, prior_payload)
-        next_tokens, next_dispositions = generation_observations(current, next_payload)
+        prior_call = previous["metadata"]["source_generation_observation"]["last_call"]
+        next_call = current["metadata"]["source_generation_observation"]["last_call"]
+        prior_tokens, prior_dispositions = generation_observations(prior_call, prior_payload)
+        next_tokens, next_dispositions = generation_observations(next_call, next_payload)
+        terminal_calls = {"before": prior_call}
         result["generation_token_observations"] = {
             "scope": "saved_emitted_token_ids_excluding_opening_bos",
             "denominator": len(cases),
@@ -4148,7 +4173,9 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
         }
         if compact_panel is not None:
             compact_scores, compact_typed, compact_candidate = rescore(compact, compact_payload, compact_config)
-            compact_tokens, compact_dispositions = generation_observations(compact, compact_payload)
+            compact_call = compact["metadata"]["source_generation_observation"]["last_call"]
+            compact_tokens, compact_dispositions = generation_observations(compact_call, compact_payload)
+            terminal_calls["compact"] = compact_call
             result["generation_disposition_observations"]["compact"] = compact_dispositions
             result["compact_context"] = {
                 "artifact_sha256": compact_digest,
@@ -4165,6 +4192,10 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
                 result["compact_context"]["canonical_typed_structure_scores"] = compact_typed
             if compact_candidate is not None:
                 result["compact_context"]["candidate_syntax_scores"] = compact_candidate
+        terminal_calls["after"] = next_call
+        result["generation_terminal_eos_observations"] = _reviewed_terminal_eos_observations(
+            prior_payload["reference_population"], terminal_calls,
+        )
 
     def paired_audit_coverage(prior, current, status, count_field):
         counts = dict.fromkeys(match_labels.values(), 0)
@@ -4205,6 +4236,38 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
             training_review_signatures_reverified=False,
         )
     return result
+
+
+def _reviewed_terminal_eos_observations(references, calls):
+    """Measure EOS in validated saved traces independently of payload outcome."""
+    from itertools import combinations
+
+    states = {}
+    arm_counts = {}
+    for arm, call in calls.items():
+        traces = call.get("raw_generation_outputs")
+        if traces is None:
+            reached = [None] * len(references)
+        else:
+            eos = call["input_receipt"]["tokenizer_contract"]["eos_token_id"]
+            reached = [trace["generated_token_ids"][-1] == eos for trace in traces]
+        states[arm] = reached
+        counts = Counter(reached)
+        arm_counts[arm] = {"eos_reached": counts[True], "eos_not_reached": counts[False],
+                           "trace_unavailable": counts[None]}
+
+    pairs = []
+    for left, right in combinations(states, 2):
+        transitions = Counter(zip(states[left], states[right], strict=True))
+        counts = {"both": transitions[True, True], "left_only": transitions[True, False],
+                  "right_only": transitions[False, True], "neither": transitions[False, False]}
+        counts["trace_unavailable"] = len(references) - sum(counts.values())
+        pairs.append({"left": left, "right": right, "counts": counts})
+
+    cases = [{"id": row["id"], "eos_reached": dict(zip(states, values, strict=True))}
+             for row, *values in zip(references, *states.values(), strict=True)]
+    return {"scope": "saved_terminal_eos_independent_of_payload_outcome", "denominator": len(references),
+            "arm_counts": arm_counts, "pairs": pairs, "cases": cases}
 
 
 def _compare_reviewed_llama_token_traces(references, baseline, candidate, *, candidate_label):
@@ -4249,7 +4312,8 @@ def _compare_reviewed_llama_token_traces(references, baseline, candidate, *, can
 __all__ += ["compare_reviewed_source_span_retention", "compare_reviewed_llama_cache_profiles",
             "compare_reviewed_llama_prefill_profiles", "compare_reviewed_llama_context_profiles",
             "compare_reviewed_llama_source_conditioning_profiles", "compare_reviewed_llama_envelope_profiles",
-            "compare_reviewed_llama_rich_conditioning_profiles"]
+            "compare_reviewed_llama_rich_conditioning_profiles",
+            "compare_reviewed_llama_typed_record_envelope_profiles"]
 
 
 REVIEWED_DIGEST_CACHE_RETENTION_PROFILE = "reviewed-digest-cache-source-retention-profile/v1"
