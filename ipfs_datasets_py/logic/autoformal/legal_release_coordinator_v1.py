@@ -975,7 +975,7 @@ def prepare_physical_span_crosswalk_v4(unit_selection_raw, *, expected_unit_sele
 def _validate_uscode_release_byte_closure(request_raw: bytes, *, expected_request_sha256: str, reviewed_version: int, _captured_native_context=None,
         _native_transport="chunk-index/v1", original_parent_handle=None, _original_parent_context=None,
         _retained_paired_cache_files=None, _dual_view_join_id=None, _bound_source_options=None,
-        _opening_reuse=None, _physical_preparation_only=False) -> dict:
+        _opening_reuse=None, _physical_preparation_only=False, _checked_grouped_corpus=False) -> dict:
     """Replay exact local package, source/IR/graph/dependency/Lean-text custody.
 
     The request uses the existing bounded plain-value replay codec, including
@@ -1023,6 +1023,9 @@ def _validate_uscode_release_byte_closure(request_raw: bytes, *, expected_reques
     _need(type(_physical_preparation_only) is bool and (not _physical_preparation_only
         or (source_bound and _captured_native_context is None and _retained_paired_cache_files is None
             and _opening_reuse is None)), "physical preparation requires live source-only replay")
+    _need(type(_checked_grouped_corpus) is bool and (not _checked_grouped_corpus
+        or (source_bound and not _physical_preparation_only and _retained_paired_cache_files is None)),
+        "checked grouped corpus requires separate live source-bound replay")
     if direct:
         _release_direct_v3_policy()
     if reviewed_version in (3, 4):
@@ -1159,9 +1162,11 @@ def _validate_uscode_release_byte_closure(request_raw: bytes, *, expected_reques
     selected_profiles = {}
     if reviewed_version == 4:
         definition_profile = replay["definition_application_profile"]
-        source_bound_multi_use = (source_bound and _physical_preparation_only
+        source_bound_multi_use = (source_bound and (_physical_preparation_only or _checked_grouped_corpus)
             and request["native"] is None
             and definition_profile == shared.REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE)
+        if _checked_grouped_corpus:
+            _need(source_bound_multi_use, "checked grouped corpus requires the signed multi-use profile")
         _need(replay["instance_identity_profile"] == "reviewed-source-use/v1"
               and (definition_profile == "whole-norm-definition-expansion/v1"
                    or (source_bound and definition_profile == "modal-whole-norm-definition-expansion/v1")
@@ -1546,7 +1551,8 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
         reviewed_version: int, _observe_checked_context=None, _native_transport="chunk-index/v1",
         original_parent_handle=None, replay_retained_artifacts=False, _retained_paired_cache_files=None,
         _observe_law_viewer=None, _bound_source_options=None, _include_verified_corpus_row_bindings=False,
-        _observe_realization_report=None, _opening_reuse=None, _include_physical_custody_cross_references=False) -> dict:
+        _observe_realization_report=None, _opening_reuse=None, _include_physical_custody_cross_references=False,
+        _checked_grouped_corpus=False) -> dict:
     """Replay a reviewed, exact physical law/span/entity-to-IR component.
 
     Crosswalk bytes are versioned cross-reference dependencies of every reviewed
@@ -1603,6 +1609,13 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
         _release_v3_policy()
         if direct:
             _release_direct_v3_policy()
+    _need(type(_checked_grouped_corpus) is bool and (not _checked_grouped_corpus
+        or (reviewed_version == 4 and direct and _bound_source_options is not None
+            and _observe_checked_context is not None and _include_verified_corpus_row_bindings is True
+            and _observe_law_viewer is _observe_realization_report is original_parent_handle is None
+            and _retained_paired_cache_files is None and not replay_retained_artifacts
+            and not _include_physical_custody_cross_references)),
+        "checked grouped corpus requires its live physical current-review observer")
     if _observe_checked_context is not None:
         _need(reviewed_version in (3, 4) and type(_observe_checked_context) is _types.FunctionType,
               "one finite internal V3 context observer required")
@@ -1881,9 +1894,11 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
     core_sha = hashlib.sha256(core_raw).hexdigest()
 
     join_transport = {"_dual_view_join_id": dual_view_join_id} if dual_view else {}
+    grouped_scope = {"_checked_grouped_corpus": True} if _checked_grouped_corpus else {}
+    join_transport.update(grouped_scope)
     if _bound_source_options is not None:
         join_transport["_bound_source_options"] = _bound_source_options
-        # Only the held preparation observer may select the multi-use byte replay.
+        # The held preparation observer retains its separate replay scope.
         if _observe_realization_report is not None:
             _need(_observe_checked_context is None and _observe_law_viewer is None
                   and not replay_retained_artifacts, "physical preparation requires its own source-only observer")
@@ -2375,7 +2390,7 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
                          law_raw),
                         (str(entity_path), tuple(getattr(entity_path.lstat(), key) for key in identity_keys),
                          entity_raw))
-                    context_snapshot = _physical_replay_context_snapshot(context)
+                    context_snapshot = _physical_replay_context_snapshot(context, **grouped_scope)
                 closed_state = {}
 
                 def close_law():
@@ -2397,7 +2412,7 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
                 def close_context():
                     observer_owner_fence()
                     if _observe_checked_context is not None:
-                        _need(_physical_replay_context_snapshot(context) == context_snapshot,
+                        _need(_physical_replay_context_snapshot(context, **grouped_scope) == context_snapshot,
                               "complete current replay inputs changed during physical observation")
 
                 def close_realization_report():
@@ -2949,7 +2964,7 @@ def _physical_complete_checks_v1(checks, *, primary=None, _closing_failures=None
         raise failure
 
 
-def _physical_replay_context_snapshot(context):
+def _physical_replay_context_snapshot(context, *, _checked_grouped_corpus=False):
     """Fingerprint a complete internal observation; confer no live authority."""
     from . import legal_corpus_definition_use_native_v2 as native
     _joined_release_guard()
@@ -2959,6 +2974,8 @@ def _physical_replay_context_snapshot(context):
     _need(type(context) is dict, "closed physical context required")
     selected_version = context.get("reviewed_version")
     _need(type(selected_version) is int and selected_version in (3, 4), "closed physical context version required")
+    _need(type(_checked_grouped_corpus) is bool and (not _checked_grouped_corpus or selected_version == 4),
+          "checked grouped corpus requires a V4 context")
     selected_profiles = ()
     if selected_version == 4:
         from . import corpus_norm_definition_adapter as graphs
@@ -2966,11 +2983,16 @@ def _physical_replay_context_snapshot(context):
         _release_v4_policy()
         fields |= {"instance_identity_profile", "definition_application_profile"}
         definition_profile = context.get("definition_application_profile")
-        source_bound_modal = (definition_profile == "modal-whole-norm-definition-expansion/v1"
-            and type(context.get("graph")) is dict and context["graph"].get("schema") == graphs.REVIEWED_GRAPH_SCHEMA_V4)
+        source_bound = (type(context.get("graph")) is dict
+                        and context["graph"].get("schema") == graphs.REVIEWED_GRAPH_SCHEMA_V4)
+        if _checked_grouped_corpus:
+            selected_profile = source_bound and definition_profile == _SOURCE_BOUND_MULTI_USE_APPLICATION_PROFILE
+        else:
+            selected_profile = (definition_profile == "whole-norm-definition-expansion/v1"
+                                or (source_bound and definition_profile == "modal-whole-norm-definition-expansion/v1"))
         _need(context.get("instance_identity_profile") == "reviewed-source-use/v1"
-              and (definition_profile == "whole-norm-definition-expansion/v1" or source_bound_modal)
-              and context.get("native") is None, "source-only joint physical V4 context required")
+              and selected_profile and context.get("native") is None,
+              "source-only joint physical V4 context required")
         selected_profiles = (context["instance_identity_profile"], context["definition_application_profile"])
     _need(set(context) == fields,
           "closed complete physical V3 runtime context required")
@@ -3068,7 +3090,8 @@ def _release_v4_policy():
 
 def _validate_uscode_release_byte_closure_v4(request_raw, *, expected_request_sha256,
         _captured_native_context=None, _native_transport="direct-packet/v1", _retained_paired_cache_files=None,
-        _dual_view_join_id=None, _bound_source_options=None, _opening_reuse=None, _physical_preparation_only=False):
+        _dual_view_join_id=None, _bound_source_options=None, _opening_reuse=None, _physical_preparation_only=False,
+        _checked_grouped_corpus=False):
     _release_v4_policy()
     _need(_native_transport == "direct-packet/v1", "physical V4 direct transport required")
     return _validate_uscode_release_byte_closure(request_raw,
@@ -3076,7 +3099,7 @@ def _validate_uscode_release_byte_closure_v4(request_raw, *, expected_request_sh
         _captured_native_context=_captured_native_context, _native_transport=_native_transport,
         _retained_paired_cache_files=_retained_paired_cache_files, _dual_view_join_id=_dual_view_join_id,
         _bound_source_options=_bound_source_options, _opening_reuse=_opening_reuse,
-        _physical_preparation_only=_physical_preparation_only)
+        _physical_preparation_only=_physical_preparation_only, _checked_grouped_corpus=_checked_grouped_corpus)
 
 
 def _physical_v4_current_review_selection(current_review, *, source_bound=False):
@@ -3740,7 +3763,7 @@ def _replay_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
         verify_original_law_viewer_readback=None, bound_component_inputs=None,
         expected_bound_component_inputs_sha256=None, expected_retained_modal_graph=None,
         expected_reviewed_corpus_graph=None, retained_checked_corpus_archive=None, opening_reuse=None,
-        include_physical_custody_cross_references=False):
+        include_physical_custody_cross_references=False, _checked_grouped_corpus=False):
     from ...optimizers.logic_theorem_optimizer.resource_scheduler import _check_resource_operation_deadline
 
     _check_resource_operation_deadline()
@@ -3752,6 +3775,15 @@ def _replay_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
         _need(checked_native is None, "source-bound physical replay requires its separate Native observer")
     source_options = _physical_bound_source_selection(
         bound_component_inputs, expected_bound_component_inputs_sha256)
+    _need(type(_checked_grouped_corpus) is bool and (not _checked_grouped_corpus
+        or (source_options is not None and current_review is not None
+            and expected_reviewed_corpus_graph is not None and not replay_retained_artifacts
+            and paired_cache_snapshot is None and not include_declared_eligibility
+            and not include_physical_custody_cross_references
+            and checked_native is whole_project_artifact_sha256s is law_viewer_readback
+                is verify_original_law_viewer_readback is expected_retained_modal_graph
+                is retained_checked_corpus_archive is opening_reuse is None)),
+        "checked grouped corpus requires live physical rows and independently selected current review")
     if source_options is not None and opening_reuse is None:
         opening_reuse = _physical_source_openings()
     graph_selection = None
@@ -3843,6 +3875,8 @@ def _replay_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
 
     custody_options = ({"_include_physical_custody_cross_references": True}
                        if include_physical_custody_cross_references else {})
+    if _checked_grouped_corpus:
+        custody_options["_checked_grouped_corpus"] = True
     report = _validate_uscode_release_physical_closure(request_raw,
         expected_request_sha256=expected_request_sha256, reviewed_version=4,
         _native_transport="direct-packet/v1", _observe_checked_context=observer,
@@ -4268,9 +4302,9 @@ _SOURCE_BOUND_MULTI_USE_APPLICATION_PROFILE = "nested-multi-use-whole-norm-defin
 
 
 def _source_bound_native_component_profiles(instance_identity_profile, definition_application_profile, *, physical):
-    supported = (("whole-norm-definition-expansion/v1", "modal-whole-norm-definition-expansion/v1")
-        if physical else ("whole-norm-definition-expansion/v1", "nested-whole-norm-definition-expansion/v1",
-                          _SOURCE_BOUND_MULTI_USE_APPLICATION_PROFILE))
+    alternate = ("modal-whole-norm-definition-expansion/v1" if physical
+                 else "nested-whole-norm-definition-expansion/v1")
+    supported = ("whole-norm-definition-expansion/v1", alternate, _SOURCE_BOUND_MULTI_USE_APPLICATION_PROFILE)
     _need(type(instance_identity_profile) is str and instance_identity_profile == "reviewed-source-use/v1"
           and type(definition_application_profile) is str and definition_application_profile in supported,
           "source-bound component requires the joint source-use whole-norm profile")
@@ -4706,11 +4740,20 @@ def observe_reviewed_source_bound_native_corpus_v1(
     source_options = _physical_bound_source_selection(bound_component_inputs, expected_bound_component_inputs_sha256)
     _need(source_options is not None and type(physical_request_raw) is bytes,
           "checked corpus occurrences require the original source-bound physical request")
+    grouped = native_options.get("definition_application_profile") == _SOURCE_BOUND_MULTI_USE_APPLICATION_PROFILE
+    if grouped:
+        profiles = _source_bound_native_component_profiles(native_options.get("instance_identity_profile"),
+            native_options.get("definition_application_profile"), physical=True)
+        native._live_entry_guard(7)
+        entry = native._live_handle_entry(handle, reviewed_version=7, **profiles)
     contents, _ = native._reviewed_physical_retained_packet_v2(packet_files)
-    closure = validate_uscode_release_closure_v4(
-        physical_request_raw, expected_request_sha256=expected_physical_request_sha256,
-        current_review=selection, expected_reviewed_corpus_graph=expected_reviewed_corpus_graph,
-        **source_options)
+    replay_options = dict(expected_request_sha256=expected_physical_request_sha256, current_review=selection,
+        expected_reviewed_corpus_graph=expected_reviewed_corpus_graph, **source_options)
+    if grouped:
+        closure = _replay_uscode_release_closure_v4(
+            physical_request_raw, _checked_grouped_corpus=True, **replay_options)
+    else:
+        closure = validate_uscode_release_closure_v4(physical_request_raw, **replay_options)
     original = observe_reviewed_source_bound_native_component_v1(
         handle, tuple(contents.items()), realization, preservation, graph, admission, *args,
         current_review=selection, expected_graph_sha256=expected_graph_sha256,
@@ -4753,6 +4796,10 @@ def observe_reviewed_source_bound_native_corpus_v1(
     _need(_canonical(_physical_v4_current_review_selection(current_review, source_bound=True))
           == _canonical(selection), "checked corpus review selection changed during physical replay")
     _physical_bound_source_selection(bound_component_inputs, expected_bound_component_inputs_sha256)
+    if grouped:
+        native._live_entry_guard(7)
+        _need(native._live_handle_entry(handle, reviewed_version=7, **profiles) is entry,
+              "original grouped Native handle changed during checked corpus observation")
     _joined_release_guard()
     return {**original, "checked_corpus_occurrences": evidence}
 

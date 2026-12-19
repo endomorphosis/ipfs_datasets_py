@@ -10016,7 +10016,7 @@ def test_physical_multi_use_build_requires_sdk_parent_before_replay(
     (True, "reviewed-source-use/v1", "whole-norm-definition-expansion/v1", True),
     (True, "reviewed-source-use/v1", "modal-whole-norm-definition-expansion/v1", True),
     (False, "reviewed-source-use/v1", "modal-whole-norm-definition-expansion/v1", False),
-    (True, "reviewed-source-use/v1", "nested-multi-use-whole-norm-definition-expansion/v1", False),
+    (True, "reviewed-source-use/v1", "nested-multi-use-whole-norm-definition-expansion/v1", True),
     (True, "reviewed-source-use/v1", "nested-whole-norm-definition-expansion/v1", False),
     (False, None, "nested-multi-use-whole-norm-definition-expansion/v1", False),
     (False, "reviewed-source-use/v1", "unknown-definition-application/v1", False),
@@ -10067,6 +10067,119 @@ def _assert_source_bound_multi_use_release_scope(scope, manifest, direct_uses):
     assert [(use["definition_use_record_cid"], use["target_typed_paths"], use["source_occurrence_cid"])
             for use in duty["uses"]] == [
         (row["record_cid"], row["target_typed_paths"], row["use_occurrence_cid"]) for row in direct_uses]
+
+
+def test_physical_multi_use_component_observer_routes_v7_and_retains_scope(tmp_path, monkeypatch):
+    """Replay the signed physical fixture through the authored Native boundary."""
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_shared_lake as shared
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+    from tests.unit.logic.autoformal import test_corpus_release_cli as physical
+    from tests.unit.logic.autoformal.test_corpus_source_bindings import _lir02_current_source_trust
+
+    reviewed_retained_no_tools_v2(monkeypatch)
+    history = tmp_path / "history"
+    history.mkdir()
+    seed = _source_bound_multi_use_source_history_case(history, reverse_duty_uses=True)
+    application = shared.REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE
+    physical_packet = physical._source_bound_physical_context_packet(
+        tmp_path, source_history_case=seed, definition_application_profile=application)
+    operands, options = physical.source_bound_physical_realization_inputs(
+        physical_packet, definition_application_profile=application)
+    project = shared.prepare_reviewed_physical_definition_realization_corpus_v2(*operands, **options)
+    manifest = project.to_dict()
+    options["expected_realization_sha256"] = shared.reviewed_preservation_corpus_sha256(project)
+    _, graph, admission, *_ = operands
+    profiles = {key: options[key] for key in ("instance_identity_profile", "definition_application_profile")}
+    binding = native._reviewed_physical_definition_realization_receipt_binding(
+        manifest, admission, source_bound=True, **profiles)
+
+    # Authored process outputs exercise the observation join. They cannot
+    # issue a verified Native handle or establish an installed Lean result.
+    modules = manifest["expected_modules"]
+    obligations = manifest["preservation_obligations"]
+    members = [module.replace(".", "/") + ".olean" for module in modules]
+    artifact_files = {".lake/build/lib/lean/" + name: "compiled/" + name for name in members}
+    bodies = {path: f"authored artifact {path}".encode() for path in artifact_files.values()}
+    binary_pins = {"/fixture/lean": sha(b"authored lean"), "/fixture/lake": sha(b"authored lake")}
+    receipt = canonical({
+        **binding, "binary_sha256": binary_pins, "toolchain": options["toolchain"],
+        "conditional_theorems": obligations, "theorem_axiom_dependencies": dict.fromkeys(obligations, []),
+        "axiom_observation_errors": [], "conditional_kernel_status": "checked_under_explicit_hypotheses",
+        "compiled_modules": modules, "expected_modules": modules, "executed_project_sha256": manifest["file_sha256"],
+        "artifact_files": artifact_files,
+        "artifact_bytes": {output: len(bodies[path]) for output, path in artifact_files.items()},
+        "artifact_sha256": {output: sha(bodies[path]) for output, path in artifact_files.items()},
+        **dict.fromkeys(("axiom_observations_passed", "build_passed", "manifest_coverage_passed",
+                        "executed_project_readback_passed"), True),
+    })
+    packet = tuple(sorted({"build-receipt.json": receipt, **bodies}.items()))
+    _, inventory = native._reviewed_physical_retained_packet_v2(packet)
+    pins = {
+        "expected_receipt_sha256": sha(receipt),
+        "expected_packet_sha256": sha(canonical(inventory)),
+        "expected_binary_sha256": binary_pins,
+    }
+    opened = {
+        **binding, "schema": native._reviewed_physical_native_domains(True)[2][0],
+        "record_cid": contracts.seal_record({"schema": "authored-v7-opening/v1"})["record_cid"],
+        "retained_receipt_sha256": pins["expected_receipt_sha256"],
+        "retained_packet_sha256": pins["expected_packet_sha256"],
+        "preparation_sha256": options["expected_realization_sha256"],
+        "graph_sha256": options["expected_graph_sha256"], "admission_sha256": options["expected_admission_sha256"],
+        "obligations": obligations, "packet_inventory": inventory,
+        "authority": dict.fromkeys(native.AUTHORITY, False), "training_mask": 0, "evaluation_gold_mask": 0,
+        **dict.fromkeys(("live_native_success_authenticated", "native_execution_authenticated",
+                        "retained_observations_consistent", "current_complete_semantics_replayed"), True),
+        **dict.fromkeys(("original_success_authenticated", "original_admitted_parent_custody_authenticated",
+                        "native_execution_performed", "release_ready", "Lean_admitted"), False),
+    }
+    handle, entry = object(), object()
+    loaded = []
+
+    def check_version(*, reviewed_version):
+        assert reviewed_version == 7
+
+    def check_handle(offered, *, reviewed_version, **observed_profiles):
+        check_version(reviewed_version=reviewed_version)
+        assert offered is handle and observed_profiles == profiles
+        return entry
+
+    def load(offered, supplied_packet, *supplied_operands, **supplied_options):
+        assert offered is handle and supplied_packet == packet
+        assert supplied_operands == (project, *operands) and supplied_options == options | pins
+        loaded.append(offered)
+        return opened
+
+    monkeypatch.setattr(native, "_live_entry_guard", lambda version: check_version(reviewed_version=version))
+    monkeypatch.setattr(native, "_live_handle_entry", check_handle)
+    monkeypatch.setattr(native, "_live_integrity_checker", lambda owners, **kw: check_version(**kw))
+    monkeypatch.setattr(native, "load_verified_reviewed_physical_definition_realization_native_v2", load)
+    current_review = _source_bound_release_review_options(options)
+    current_review["current_source_binding_trust"] = _lir02_current_source_trust(
+        options["bound_component_inputs"], current_review["at_time_utc"], revoked=False)
+    result = release.observe_reviewed_source_bound_native_component_v1(
+        handle, packet, project, *operands, **options, **pins, current_review=current_review,
+        expected_compiled_artifact_sha256s={path: sha(raw) for path, raw in bodies.items()})
+    assert loaded == [handle]
+    review = result["current_review_observation"]
+    checked = result["checked_whole_project_observation"]
+    assert review["current_source_binding_trust"]["registry_freshness_authenticated"] is False
+    assert checked["current_review_observation_cid"] == review["record_cid"]
+    assert checked["physical_request_sha256"] == options["expected_physical_request_sha256"]
+    assert checked["physical_context_sha256"] == manifest["physical_context_sha256"]
+    assert len(checked["obligations"]) == 38
+    duty_id = manifest["units"][2]["unit_id"]
+    direct_uses = [row for row in graph["definition_use_records"] if row["use_unit_id"] == duty_id]
+    _assert_source_bound_multi_use_release_scope(checked, manifest, direct_uses)
+    module = manifest["definition_application_obligations"][0].rpartition(".")[0]
+    path = "compiled/" + module.replace(".", "/") + ".olean"
+    assert checked["definition_application_compiled_artifact"] == {
+        "path": path, "bytes": len(bodies[path]), "sha256": sha(bodies[path]),
+    }
+    assert result["fixture_only"] is checked["checked_under_explicit_hypotheses"] is True
+    assert checked["proof_authority"] is checked["proof_receipt_issued"] is False
+    assert result["release_ready"] is result["admitted"] is result["Lean_admitted"] is False
+    assert result["training_mask"] == result["evaluation_gold_mask"] == 0
 
 
 @pytest.mark.parametrize("reverse_duty_uses", [False, True], ids=["review-order", "reversed-review-order"])
