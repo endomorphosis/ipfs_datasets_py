@@ -1234,3 +1234,43 @@ def test_saved_census_demoted_row_has_no_current_term_links(tmp_path):
         assert cache.term_groups()
     finally:
         cache.close()
+
+
+@pytest.mark.parametrize("change", [
+    "none", "text", "legal_id", "stored_digest", "stored_text", "other_span", "stripped",
+])
+def test_gap_replay_persists_only_against_the_exact_current_source(tmp_path, change):
+    from ipfs_datasets_py.logic.autoformal.gap_compile_replay import replay_gaps
+
+    path = tmp_path / "gaps.duckdb"
+    source = {"text": "The café shall keep the permit.", "source_span_id": "one", "legal_id": "fiction:1"}
+    cache = SpanCache(path)
+    try:
+        cache.apply_census({"rows": [dict(source, agrees=False), dict(source, source_span_id="two", agrees=False)]})
+        selected = cache.list_gaps()[0]
+        report = replay_gaps([selected], str, lambda _: {"compiler_status": "abstain", "reason": "missing_actor"})
+        row = report["rows"][0]
+    finally:
+        cache.close()
+
+    cache = SpanCache(path)
+    try:
+        if change in ("text", "legal_id"):
+            replacement = {"text": "The café shall discard the permit."} if change == "text" else {"legal_id": "fiction:2"}
+            cache.apply_census({"rows": [{**source, **replacement, "agrees": False, "repair": {"fix": "new"}}]})
+        elif change == "stored_digest":
+            cache._db.execute("UPDATE span_cache SET source_sha256 = ? WHERE source_span_id = 'one'", ["0" * 64])
+        elif change == "stored_text":
+            cache._db.execute("UPDATE span_cache SET source_text = 'changed' WHERE source_span_id = 'one'")
+        elif change == "other_span":
+            row["source_span_id"] = "two"
+        elif change == "stripped":
+            row.pop("source_sha256", None)
+        before = cache.list_gaps()
+        count = cache.save_gap_repairs([row])
+        if change == "none":
+            assert count == 1 and cache.list_gaps()[0]["repair"] == row["repair"]
+        else:
+            assert count == 0 and cache.list_gaps() == before
+    finally:
+        cache.close()
