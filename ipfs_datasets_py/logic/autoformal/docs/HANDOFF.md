@@ -13422,6 +13422,24 @@ The saved decoder comparison rechecks the complete ordered set of
 challenge IDs, source texts and source digests against the independently
 pinned corpus before scoring held-out references.
 
+Each legal proof-cache shadow write now uses one registered repository and
+backend for both key projection and persistence. A write already in progress
+can finish on its original route after rebinding. Failed registration leaves
+that route intact. Installed Lean 4.34.1 rechecked the fictional proof-cache
+round trip. The cache reuse and mismatch checks launched no compiler processes.
+
+Flat compilation and rendering refuse an actor qualifier they cannot
+represent, such as acting jointly, separately, individually, or in groups
+of a stated size. Partial compilation can retain separately supported rules.
+
+Proof-feedback replay can retry an interrupted timeout or cancellation under
+the same request and review policy. Earlier interruption records remain
+readable, and a later completed result is reusable.
+
+The saved comparison checks its current per-panel dataset-transfer
+metrics against the per-run summaries, keeping reference-free transfer
+diagnostics distinct from reviewed scoring.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer

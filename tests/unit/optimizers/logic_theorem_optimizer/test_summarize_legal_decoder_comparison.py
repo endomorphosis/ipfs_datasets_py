@@ -182,11 +182,17 @@ def saved_comparison(tmp_path, request):
             report["generation"] = generation(predictions, checkpoint_pin, control, arm=arm, vectors=vectors)
             _write(run / name / f"challenge-{control}.json", report)
             scores[name][f"challenge_{control}"] = challenge_summary
+        transfer_prediction = {**prediction, "source_sha256": oov["source_sha256"],
+                               "reason": None if exact else "generation_length_limit"}
+        transfer_scores = {"count": 1, "decoded": int(exact), "abstained": int(not exact),
+                           "abstention_reasons": {} if exact else {"generation_length_limit": 1},
+                           "semantic_accuracy": None, "reason": "no independently reviewed statutory references"}
         _write(run / name / "dataset-transfer.json", {
-            "generation": generation([{**prediction, "source_sha256": oov["source_sha256"]}],
-                                    checkpoint_pin, "normal", arm=arm, vectors=None if standard is None else standard[:1]),
-            "metrics": {"decoded": int(exact), "abstained": int(not exact)},
+            "generation": generation([transfer_prediction], checkpoint_pin, "normal", arm=arm,
+                                     vectors=None if standard is None else standard[:1]),
+            "metrics": transfer_scores,
         })
+        scores[name]["dataset_transfer"] = transfer_scores
         for panel, rows in panels.items():
             predictions = [{**prediction, "source_sha256": row["source_sha256"]} for row in rows]
             predictions[1].update(status="abstained", canonical_ir=None, reason="generation_length_limit")
@@ -218,6 +224,10 @@ def test_frozen_comparison_credits_each_model_on_its_own_saved_outputs(saved_com
     observed = report["other_panel_recorded_metrics"]["source_facets-13"]["heldout"]
     assert (observed["count"], observed["decoded"], observed["abstained"], observed["exact"]) == (2, 1, 1, 1)
     assert report["dataset_transfer"]["existing_latent"]["semantic_accuracy"] is None
+    transfer = report["dataset_transfer"]["source_ce-13"]
+    assert (transfer["count"], transfer["decoded"], transfer["abstained"]) == (1, 0, 1)
+    assert transfer["abstention_reasons"] == {"generation_length_limit": 1}
+    assert transfer["semantic_accuracy"] is None
     assert report["latent_sensitivity"]["hybrid_ce-13"]["disabled_latent"]["control_metrics"]["count"] == 2
     assert report["statutory_semantic_accuracy_verified"] is False
 
@@ -896,6 +906,34 @@ def test_frozen_comparison_replays_complete_visible_panels(saved_comparison, pan
         comparison.summarize(run)
 
 
+@pytest.mark.parametrize(("target", "field", "value", "message"), [
+    ("panel", "count", 2, "saved dataset transfer measurements differ from replay"),
+    ("panel", "abstention_reasons", {"generated_ir_rejected": 1},
+     "saved dataset transfer measurements differ from replay"),
+    ("both", "semantic_accuracy", 1.0, "saved dataset transfer measurements differ from replay"),
+    ("summary", "abstention_reasons", {}, "dataset transfer summary differs from replay"),
+    ("summary", None, None, "dataset transfer summary differs from replay"),
+])
+def test_frozen_comparison_replays_reference_free_dataset_transfer(saved_comparison, target, field, value, message):
+    model = "source_ce-13"
+    if target in ("panel", "both"):
+        path = saved_comparison / model / "dataset-transfer.json"
+        report = _read(path)
+        report["metrics"][field] = value
+        _write(path, report)
+    if target in ("summary", "both"):
+        path = saved_comparison / "summary.json"
+        summary = _read(path)
+        arm = next(entry for entry in summary["runs"] if entry["name"] == model)
+        if field is None:
+            del arm["scores"]["dataset_transfer"]
+        else:
+            arm["scores"]["dataset_transfer"][field] = value
+        _write(path, summary)
+    with pytest.raises(ValueError, match=message):
+        comparison.summarize(saved_comparison)
+
+
 
 @pytest.mark.parametrize(("damage", "message"), [
     ("training_rows", "frozen branch fitting inputs differ"),
@@ -1011,7 +1049,14 @@ def test_unversioned_saved_comparison_preserves_descriptive_results(saved_compar
     assert comparison.summarize(saved_comparison)["declared_frozen_fit_commitments_matched"] is True
     del plan["schema"], summary["schema"]
     summary["plan_sha256"] = _write(plan_path, plan)["sha256"]
+    for entry in summary["runs"]:
+        del entry["scores"]["dataset_transfer"]
     _write(summary_path, summary)
+
+    path = saved_comparison / "source_ce-13/dataset-transfer.json"
+    historical_transfer = _read(path)
+    historical_transfer["metrics"] = {"decoded": 0, "abstained": 1}
+    _write(path, historical_transfer)
 
     path = saved_comparison / "source_facets-13/challenge.json"
     legacy_challenge = _read(path)
@@ -1040,4 +1085,5 @@ def test_unversioned_saved_comparison_preserves_descriptive_results(saved_compar
     assert legacy["prepared_fitting_inputs_verified"] is False
     assert legacy["prepared_evaluation_inputs_verified"] is False
     assert legacy["challenge_count"] == 2
+    assert legacy["dataset_transfer"]["source_ce-13"]["abstention_reasons"] == {"generation_length_limit": 1}
     assert legacy["frozen_checkpoints_verified_before_reference_access"] is True

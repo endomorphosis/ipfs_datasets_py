@@ -1330,6 +1330,55 @@ def test_v1_artifact_shadow_key_keeps_its_existing_dimensions() -> None:
     assert "property_value" not in key
 
 
+def test_shadow_write_keeps_repository_and_backend_selected_before_rebind():
+    class RecordingRepository(_ShadowObservation):
+        def project_key(self, backend, **kwargs):
+            return {"backend": backend, **kwargs}
+
+        def write(self, backend, **kwargs):
+            self.writes.append({"backend": backend, **kwargs})
+
+    class RebindingRepository(RecordingRepository):
+        def project_key(self, backend, **kwargs):
+            key = super().project_key(backend, **kwargs)
+            cache.bind_shadow_repository(successor, backend="integration")
+            return key
+
+    cache = LegalProofCache()
+    original = RebindingRepository()
+    successor = RecordingRepository()
+    cache.bind_shadow_repository(original)
+    record, _, _, _, _ = _bound_record()
+    cache.put(record)
+    first, = original.writes
+    assert first["backend"] == first["key"]["backend"] == "legal_ir"
+    assert first["envelope_content_id"] == record.content_cid
+    assert first["status"] == "proved"
+    assert not successor.writes
+
+    cache.put(_legal_artifact(), profile="next-route")
+    second, = successor.writes
+    assert second["backend"] == second["key"]["backend"] == "integration"
+    assert len(original.writes) == 1
+
+
+def test_failed_shadow_registration_keeps_the_previous_route():
+    class UnavailableRepository(_ShadowObservation):
+        def register_backend(self, backend):
+            raise ValueError("backend registration failed")
+
+    cache = LegalProofCache()
+    original = _ShadowObservation()
+    unavailable = UnavailableRepository()
+    cache.bind_shadow_repository(original)
+    with pytest.raises(ValueError, match="backend registration failed"):
+        cache.bind_shadow_repository(unavailable, backend="integration")
+    record = cache.put(_legal_artifact(), profile="retained-route")
+    written, = original.writes
+    assert written["envelope_content_id"] == record.content_cid
+    assert not unavailable.writes
+
+
 @pytest.mark.parametrize("facet", ["artifact", "receipt"])
 def test_shadow_writer_rechecks_a_detached_snapshot_after_nested_mutation(facet: str) -> None:
     record, _, _, _, _ = _bound_record()

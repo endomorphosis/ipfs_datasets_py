@@ -277,13 +277,23 @@ def _require_unambiguous_clause_boundaries(sentence: str, parts: list[tuple[str,
                     break
                 start = end + 1
 
-    from .canonical_source_guards import has_deemed_predicate, has_unrepresented_condition_direction
+    from .canonical_source_guards import (
+        has_deemed_predicate,
+        has_unrepresented_actor_participation,
+        has_unrepresented_condition_direction,
+    )
 
     modal_start = len(actor) + 1
     field_spans = {
         "subject": (0, len(actor)),
         "modal": (modal_start, modal_start + len(surfaces["modality"])),
     }
+    if has_unrepresented_actor_participation(
+        sentence, support_span=(0, len(sentence)), field_spans=field_spans,
+    ):
+        raise _UnsupportedQualifierSurface(
+            "actor", "actor_participation", message="The flat actor cannot preserve this participation qualifier.",
+        )
     if has_unrepresented_condition_direction(
         sentence, support_span=(0, len(sentence)), field_spans=field_spans, conditions=conditions,
     ):

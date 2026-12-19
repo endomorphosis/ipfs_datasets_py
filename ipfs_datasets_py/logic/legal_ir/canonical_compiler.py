@@ -927,6 +927,7 @@ def _project_legal_norms(
         SUBJECT_EXCEPTION_UNREPRESENTED,
         drops_alternative_clause,
         has_deemed_predicate,
+        has_unrepresented_actor_participation,
         has_unrepresented_condition_direction,
         separate_scope_provisos,
         subject_exception_spans,
@@ -1004,6 +1005,15 @@ def _project_legal_norms(
                 unsupported.append(_UnsupportedProjection(
                     code=f"typed_deontic.{SUBJECT_EXCEPTION_UNREPRESENTED}",
                     message="The flat actor cannot represent an excluded class of participants.",
+                    norm=norm,
+                    norm_index=norm_index,
+                ))
+            if has_unrepresented_actor_participation(
+                source_text, support_span=data.get("support_span"), field_spans=field_spans,
+            ):
+                unsupported.append(_UnsupportedProjection(
+                    code="typed_deontic.unrepresented_actor_participation",
+                    message="The flat actor cannot preserve this participation qualifier.",
                     norm=norm,
                     norm_index=norm_index,
                 ))

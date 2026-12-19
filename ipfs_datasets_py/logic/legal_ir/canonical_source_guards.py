@@ -180,6 +180,12 @@ SPELLED_SMALL_NUMBER = (
 )
 
 DAY_COUNT_MODIFIER_UNREPRESENTED = "unrepresented_day_count_modifier"
+_FRONTED_ACTOR_PARTICIPATION = re.compile(
+    r"(?:\A|(?<=[,;]))\s*(?P<qualifier>acting\s+(?:jointly|separately|individually)"
+    rf"|in\s+groups\s+of\s+(?:\d+|{SPELLED_SMALL_NUMBER}))\s*,",
+    re.IGNORECASE,
+)
+
 _DURATION_AMOUNT = rf"(?:\d+|a|(?:{SPELLED_SMALL_NUMBER})(?:\s+\(\d+\))?)"
 DURATION_UNIT = r"(?:(?:calendar|business)\s+)?(?:days?|weeks?|months?|years?|hours?)"
 _DAY_COUNT = re.compile(
@@ -493,6 +499,29 @@ def _local_span(value: object, length: int) -> tuple[int, int] | None:
             and 0 <= value[0] < value[1] <= length):
         return value[0], value[1]
     return None
+
+
+def has_unrepresented_actor_participation(
+    source_text: object, *, support_span: object, field_spans: object,
+) -> bool:
+    """Bind an explicit participation qualifier to its adjacent actor."""
+    if not isinstance(source_text, str) or not isinstance(field_spans, Mapping):
+        return False
+    length = len(source_text)
+    subject = _local_span(field_spans.get("subject"), length)
+    if subject is None:
+        return False
+    support = _local_span(support_span, length)
+    syntax = _opaque_quoted_view(source_text)
+    for qualifier in _FRONTED_ACTOR_PARTICIPATION.finditer(syntax, 0, subject[1]):
+        end = qualifier.end()
+        # The compiler can drop the whole prefix from the observed rule.
+        if support is not None and end <= support[0] and not syntax[end:support[0]].strip():
+            return True
+        # The renderer can place the prefix inside an opaque actor atom.
+        if qualifier.start("qualifier") == subject[0] and syntax[end:subject[1]].strip():
+            return True
+    return False
 
 
 def separate_scope_provisos(
