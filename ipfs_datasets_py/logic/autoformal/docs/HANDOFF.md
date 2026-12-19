@@ -1,5 +1,22 @@
 # Current handoff
 
+## Keep both signed definition uses when expanding one reviewed duty
+
+The source-bound definition realization owner has an opt-in nested
+multi-use profile. It applies each reviewed use in its signed order,
+retains the original graph record and typed paths for each step, and
+joins the next step to the exact preceding expression and ordered roles.
+One whole-norm equivalence follows from the independently denoted
+original definitions. The source equality for each occurrence remains
+outside its quantified body statement.
+
+Both fictional signed orders passed local preparation. Direct V2
+validation rebuilt the project and refused altered application custody.
+The four-unit project emits 38 obligations under the limit of 40.
+The test for installed Lean selects the existing admitted compiler route.
+Its tool and resource admission are separate from software validation.
+Physical, release and incremental selection remain on the existing profiles.
+
 ## Reproduce a source-boundary retry
 
 The [printed boundary guide](guides/uscode_source_coordinates.md#recovering-printed-word-boundaries) gives the three artifact pins and a local example. Keep the first successful reading. In the 1,559-row TRAIN replay the final readout recovered 637 copies and left 128 unresolved. The layout rule could copy all 128. Keep its outputs separate from learned examples.
