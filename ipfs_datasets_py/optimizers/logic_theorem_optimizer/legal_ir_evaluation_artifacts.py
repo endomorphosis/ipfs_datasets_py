@@ -2630,14 +2630,37 @@ def compare_reviewed_llama_source_conditioning_profiles(
     )
 
 
-def _compare_reviewed_source_conditioning(standard, field_layouts, standard_sha256, layouts_sha256, *, family):
+def compare_reviewed_llama_rich_conditioning_profiles(
+        standard, field_layouts, *, expected_standard_sha256, expected_field_layouts_sha256,
+        reviewed_context_split_manifest, expected_reviewed_context_records_sha256):
+    """Replay two Llama prompt layouts with one complete reviewed TRAIN context.
+
+    Both saved observations must bind the same full TRAIN/heldout split,
+    independently selected context records, expanded source wires, checkpoint
+    pair, producer sources, tokenizer, and generation budgets. The comparison
+    checks saved evidence and pairs full-payload scores without model execution
+    or current review replay.
+    """
+    return _compare_reviewed_source_conditioning(
+        standard, field_layouts, expected_standard_sha256, expected_field_layouts_sha256, family="Llama",
+        rich_conditioning_inputs=(reviewed_context_split_manifest, expected_reviewed_context_records_sha256),
+    )
+
+
+def _compare_reviewed_source_conditioning(standard, field_layouts, standard_sha256, layouts_sha256, *,
+                                         family, rich_conditioning_inputs=None):
     result = _compare_reviewed_source_span_artifacts(
         standard, field_layouts, expected_before_sha256=standard_sha256,
         expected_after_sha256=layouts_sha256, cache_source_epoch_profile=None,
         llama_cache_profiles=None, source_conditioning_family=family,
+        rich_conditioning_inputs=rich_conditioning_inputs,
     )
     result["schema"] = f"reviewed-{family.lower()}-source-conditioning-comparison/v1"
     result["scope"] = "paired_public_prompt_layouts_on_one_declared_frozen_heldout_component"
+    if rich_conditioning_inputs is not None:
+        result["schema"] = "reviewed-llama-rich-conditioning-comparison/v1"
+        result["scope"] = "paired_public_prompt_layouts_with_one_frozen_reviewed_TRAIN_context"
+        result["reviewed_context_records_sha256"] = rich_conditioning_inputs[1]
     result["compared_conditioning_profiles"] = {
         key: result[key + "_source_generation"]["fixed_commitment"]["generation_policy"]["conditioning_profile"]
         for key in ("before", "after")
@@ -2730,43 +2753,43 @@ def _compare_reviewed_context_profiles(
     return result
 
 
-def _check_context_split_projection(offered_manifests, configs, references, *, scope):
+def _check_reviewed_context_split(offered_manifest, rich, references, *, scope, source_only_input=None):
     import json
     from dataclasses import replace
     from . import legal_ir_eval_splits as splits, legal_span_consumer_binding as consumer
 
     query_ids = {row["id"] for row in references}
     query_items = [{"sample_id": row["id"]} for row in references]
-    manifests = []
-    try:
-        for offered, config in zip(offered_manifests, configs, strict=True):
-            snapshot = json.loads(consumer._preflight(offered))
-            pin = config["heldout_evaluation"]["split_manifest_sha256"]
-            guard = consumer._guard(snapshot, pin)
-            manifest, examples = consumer._manifest(snapshot, guard)
-            splits.authorize_legal_ir_split_use(manifest, operation="heldout_evaluation", items=query_items)
-            for row in references:
-                consumer._check_split_example_source(
-                    examples[row["id"]], row["source_text"], manifest.metadata, reviewed=True)
-            manifests.append(manifest)
 
-        source_only, reviewed_context = manifests
+    def replay(offered, config):
+        snapshot = json.loads(consumer._preflight(offered))
+        pin = config["heldout_evaluation"]["split_manifest_sha256"]
+        guard = consumer._guard(snapshot, pin)
+        manifest, examples = consumer._manifest(snapshot, guard)
+        splits.authorize_legal_ir_split_use(manifest, operation="heldout_evaluation", items=query_items)
+        for row in references:
+            consumer._check_split_example_source(
+                examples[row["id"]], row["source_text"], manifest.metadata, reviewed=True)
+        return manifest, examples
+
+    try:
+        source_only = replay(*source_only_input)[0] if source_only_input is not None else None
+        reviewed_context, examples = replay(offered_manifest, rich)
         training_ids = reviewed_context.samples_by_split[splits.TRAIN_SPLIT]
-        rich = configs[1]
         if (not training_ids or rich["heldout_evaluation"]["training_example_ids"] != training_ids
                 or set(reviewed_context.samples_by_split[splits.HOLDOUT_SPLIT]) != query_ids
                 or set(reviewed_context.assignments) != query_ids.union(training_ids)):
             raise ValueError("reviewed context requires the complete TRAIN and heldout split")
-        projected = replace(
-            reviewed_context,
-            examples=tuple(row for row in reviewed_context.examples if row.sample_id in query_ids),
-            assignments={key: reviewed_context.assignments[key] for key in query_ids},
-            metadata={**reviewed_context.metadata, "source_only_projection_of": reviewed_context.digest},
-        )
-        if stable_digest(source_only.to_dict()) != stable_digest(projected.to_dict()):
-            raise ValueError("source-only split must be the exact reviewed-context heldout projection")
+        if source_only is not None:
+            projected = replace(
+                reviewed_context,
+                examples=tuple(row for row in reviewed_context.examples if row.sample_id in query_ids),
+                assignments={key: reviewed_context.assignments[key] for key in query_ids},
+                metadata={**reviewed_context.metadata, "source_only_projection_of": reviewed_context.digest},
+            )
+            if stable_digest(source_only.to_dict()) != stable_digest(projected.to_dict()):
+                raise ValueError("source-only split must be the exact reviewed-context heldout projection")
 
-        examples = {item.sample_id: item for item in reviewed_context.examples}
         retrieved_ids = set()
         for records in rich["retrieved_examples"].values():
             for record in records:
@@ -2853,7 +2876,8 @@ def _compare_context_inputs(prior, current, configs, payloads, split_manifests,
         if (not same_except(left, right, {"heldout_evaluation", "input_sha256s"})
                 or not same_except(left["input_sha256s"], right["input_sha256s"], {"split_manifest"})):
             raise InvalidEvaluationArtifactError(scope + " requires the same independently observed query admission")
-    _check_context_split_projection(split_manifests, configs, payloads[0]["reference_population"], scope=scope)
+    _check_reviewed_context_split(split_manifests[1], rich, payloads[0]["reference_population"], scope=scope,
+                                  source_only_input=(split_manifests[0], source_only))
     return {
         arm: _context_comparison_arm(config, observation)
         for arm, config, observation in zip(("before", "after"), configs, (prior, current), strict=True)
@@ -2887,7 +2911,8 @@ def _paired_complete_norm_scores(prior, current):
 def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sha256,
                                              expected_after_sha256, cache_source_epoch_profile,
                                              llama_cache_profiles, source_conditioning_family=None,
-                                             matched_context_inputs=None, compact_panel=None):
+                                             matched_context_inputs=None, compact_panel=None,
+                                             rich_conditioning_inputs=None):
     import json
     from hashlib import sha256
     from ipfs_datasets_py.logic.autoformal.legal_norm_content_adjudication_v1 import REVIEWED_USES
@@ -3719,9 +3744,12 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
                 and prior_config["checkpoint_declarations"] == next_config["checkpoint_declarations"],
                 "Llama cache comparison requires the same checkpoint pair, source and declarations")
     if source_conditioning_family:
+        rich_conditioning = rich_conditioning_inputs is not None
+        required_context = "full reviewed TRAIN context" if rich_conditioning else "source-only"
         require(prior_generation is not None
-                and all("rich_training_context" not in config for config in (prior_config, next_config)),
-                f"{source_conditioning_family} conditioning comparison requires observed source-only panels")
+                and all(("rich_training_context" in config) == rich_conditioning
+                         for config in (prior_config, next_config)),
+                f"{source_conditioning_family} conditioning comparison requires observed {required_context} panels")
         policy_schema, profiles = _SOURCE_CONDITIONING_COMPARISONS[source_conditioning_family]
         projected_commitments = []
         for generation, profile in zip((prior_generation, next_generation), profiles, strict=True):
@@ -3731,6 +3759,12 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
                     and generation["input_receipt"] is not None
                     and type(policy) is dict and policy.get("conditioning_profile") == profile,
                     f"{source_conditioning_family} conditioning comparison requires standard and field-layout observations in order")
+            if rich_conditioning:
+                require(generation["input_receipt"]["context_mode"] == "rich_full_ast",
+                        "Llama rich conditioning comparison requires full expanded TRAIN context")
+                require(type(rich_conditioning_inputs[1]) is str
+                        and fixed["context_records_sha256"] == rich_conditioning_inputs[1],
+                        "Llama rich conditioning comparison differs from independently selected TRAIN records")
             projected_commitments.append({
                 **fixed, "generation_policy": {key: value for key, value in policy.items()
                                                 if key != "conditioning_profile"},
@@ -3769,6 +3803,10 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
                 and prior_config["checkpoint_declarations"]["encoder"] == next_config["checkpoint_declarations"]["encoder"]
                 and stable_digest(prior_payload["producer_arguments"]) == stable_digest(next_payload["producer_arguments"]))),
             "retention observations differ in frozen source, split, dependencies, context, compiler, encoder or budget")
+
+    if rich_conditioning_inputs is not None:
+        _check_reviewed_context_split(rich_conditioning_inputs[0], prior_config,
+                                      prior_payload["reference_population"], scope="Llama rich conditioning comparison")
 
     rich_retention = "rich_training_context" in prior_config
 
@@ -4128,7 +4166,8 @@ def _compare_reviewed_llama_token_traces(references, baseline, candidate, *, can
 
 __all__ += ["compare_reviewed_source_span_retention", "compare_reviewed_llama_cache_profiles",
             "compare_reviewed_llama_prefill_profiles", "compare_reviewed_llama_context_profiles",
-            "compare_reviewed_llama_source_conditioning_profiles", "compare_reviewed_llama_envelope_profiles"]
+            "compare_reviewed_llama_source_conditioning_profiles", "compare_reviewed_llama_envelope_profiles",
+            "compare_reviewed_llama_rich_conditioning_profiles"]
 
 
 REVIEWED_DIGEST_CACHE_RETENTION_PROFILE = "reviewed-digest-cache-source-retention-profile/v1"
