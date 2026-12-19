@@ -1186,16 +1186,21 @@ def test_reviewed_v4_actual_fixture_masks_and_current_denial_precede_torch(monke
 
 
 
-@pytest.mark.parametrize("scale", [1.0, 1.0 - 2**-24], ids=["identical", "identical_after_normalization"])
-def test_reviewed_fit_refuses_opposite_labels_on_identical_inputs_before_model(monkeypatch, scale):
+def _reviewed_opposing_labels_case(scale):
     from tests.unit.logic.formalization.autoencoder import test_alignment_relation_declarations as declarations
-    from tests.unit.logic.formalization.autoencoder import test_alignment_relation_mask_handoff as owner
 
     def component(**options):
         vector_scale = scale if options["sample_id_prefix"] == "v4:b:" else 1.0
         return declarations.reviewed_pair_fixture_v3(**options, vector_scale=vector_scale)
 
-    case = declarations.reviewed_pair_fixture_v4(cross_relation="incompatible", fixture_factory=component)
+    return declarations.reviewed_pair_fixture_v4(cross_relation="incompatible", fixture_factory=component)
+
+
+@pytest.mark.parametrize("scale", [1.0, 1.0 - 2**-24], ids=["identical", "identical_after_normalization"])
+def test_reviewed_fit_refuses_opposite_labels_on_identical_inputs_before_model(monkeypatch, scale):
+    from tests.unit.logic.formalization.autoencoder import test_alignment_relation_mask_handoff as owner
+
+    case = _reviewed_opposing_labels_case(scale)
     args, inputs = owner.reviewed_mask_arguments_v2(case)
     reviewed = owner.subject.compile_reviewed_train_relation_masks_v4(*args, **inputs)
     assert reviewed["reviewed_pair_labels_authenticated"] is True
@@ -1243,15 +1248,25 @@ def test_reviewed_fit_accepts_distinguishable_normalized_inputs_before_model(mon
         retrieval.train_reviewed_retriever_v4(*args, **inputs, steps=1, joint_dimension=8)
 
 
-def test_reviewed_restore_rejects_training_claim_on_indistinguishable_opposite_labels(tmp_path):
+@pytest.fixture(scope="module", params=[1.0, 1.0 - 2**-24], ids=["identical", "identical_after_normalization"])
+def reviewed_opposing_seed(request):
     from tests.unit.logic.formalization.autoencoder import test_alignment_relation_mask_handoff as owner
 
-    case = owner.fixtures.reviewed_pair_fixture_v4(cross_relation="incompatible")
+    case = _reviewed_opposing_labels_case(request.param)
     args, inputs = owner.reviewed_mask_arguments_v2(case)
     original = retrieval.train_reviewed_retriever_v4(*args, **inputs, steps=0, joint_dimension=8)
     checkpoint = original["checkpoint"]
     assert original["report"]["training_executed"] is False
     assert checkpoint["training_handoff"]["reviewed_pair_labels_authenticated"] is True
+    return original
+
+
+@pytest.mark.parametrize("consumer", ["load", "save", "retrieve", "training_score"])
+def test_reviewed_restore_rejects_training_claim_on_indistinguishable_opposite_labels(
+        tmp_path, reviewed_opposing_seed, consumer):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics as metrics
+
+    checkpoint = reviewed_opposing_seed["checkpoint"]
     original_path = tmp_path / "seed-only.json"
     digest = retrieval.save_checkpoint(checkpoint, original_path)
     assert retrieval.load_checkpoint(original_path, expected_sha256=digest) == checkpoint
@@ -1263,9 +1278,26 @@ def test_reviewed_restore_rejects_training_claim_on_indistinguishable_opposite_l
     # progress the producer refuses for this exact training handoff.
     raw = retrieval._raw(contradictory) + b"\n"
     path = tmp_path / "impossible-progress.json"
-    path.write_bytes(raw)
+    pin = retrieval.checkpoint_digest(contradictory)
     with pytest.raises(ValueError, match="opposite reviewed labels on identical objective inputs"):
-        retrieval.load_checkpoint(path, expected_sha256=hashlib.sha256(raw).hexdigest())
+        if consumer == "load":
+            path.write_bytes(raw)
+            retrieval.load_checkpoint(path, expected_sha256=hashlib.sha256(raw).hexdigest())
+        elif consumer == "save":
+            retrieval.save_checkpoint(contradictory, path)
+        elif consumer == "retrieve":
+            retrieval.ReviewedLegalJointRetriever(contradictory, expected_checkpoint_sha256=pin)
+        else:
+            # Even a reissued report with arithmetically valid seed recalls
+            # cannot attribute an impossible update to this grid.
+            report = dict(reviewed_opposing_seed["report"], checkpoint_sha256=pin,
+                          optimizer_steps=1, training_executed=True, losses=[1.0])
+            metrics.evaluate_reviewed_checkpoint_separation(report, contradictory,
+                expected_training_report_sha256=retrieval.checkpoint_digest(report),
+                expected_checkpoint_sha256=pin)
+    if consumer == "save":
+        assert not path.exists()
+    assert checkpoint["progress"]["optimizer_steps"] == 0
 
 
 def test_reviewed_v4_source_query_preparation_retains_authenticated_context_set():

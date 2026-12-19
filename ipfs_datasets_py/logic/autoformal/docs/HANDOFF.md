@@ -12646,12 +12646,13 @@ encoder and confirms that a stock encoding is refused under the override.
 
 ### Bind reviewed supervision to distinguishable inputs
 
-The existing reviewed retriever refuses a numerical fit when an
-authenticated positive and a permitted negative use the same pair
-of float32 vectors. The current source-only model cannot distinguish
-these inputs even when the reviews select different legal contexts.
-The signed relations remain available, and unknown and analogy rows
-stay masked. This check runs only before a fitting update.
+The reviewed retriever checks for opposite labels on identical pairs
+of input vectors both before fitting and when restoring a checkpoint
+that claims a training step. Two distinct float32 vectors can become
+identical when the towers normalize them. The same check now covers
+saving, loading, retrieval and TRAIN score replay. Signed reviews can
+still distinguish legal contexts. Unknown and analogy rows stay masked,
+and a zero-step checkpoint remains available for diagnostics.
 
 ### Keep duration limits in typed temporal fields
 
