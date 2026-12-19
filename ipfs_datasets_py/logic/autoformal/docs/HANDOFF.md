@@ -1,5 +1,19 @@
 # Current handoff
 
+## Recheck a clause after its source changes
+
+After replacing a document, compile its clauses before reading back a
+cycle. See [session reuse](ARCHITECTURE.md#reopen-a-document-in-the-same-session)
+and the [regression cases](../../../../tests/unit/logic/test_autoformal_semantic_integrity.py).
+Changing “shall” to “may” under the same ID now clears the previous result.
+A rule CID alone can no longer produce a positive proof label.
+
+Local checks covered 51 new cases, including callback and shared-store
+edits. All 115 focused cases passed on the refreshed base. A broader
+comparison had the same 18 existing failures in `test_autoformal.py`
+before and after the change. Resolve those parsing and fidelity cases
+separately. No native proof or statutory review was issued.
+
 ## Find a quoted definition by its training rank
 
 Use the [indexed definition guide](guides/uscode_source_coordinates.md#recover-a-quoted-definition-from-the-training-index) to reopen a passage, keep its competing readings and find the Lean files. The lookup joins 6,271 readings to 5,560 distinct intervals and points to 60 model checkpoints. The longer experiment selected the control without proof rewards. Neither experiment met the development thresholds. Preserve these checkpoints as experiments.

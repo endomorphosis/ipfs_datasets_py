@@ -466,6 +466,21 @@ This is a consistency check on saved local decisions. To establish the
 provenance of a new proof, retain the original request and checker
 evidence together with the result.
 
+## Reopen a document in the same session
+
+A clause ID can outlive its wording. [AutoformalSession](../__init__.py)
+keeps a private copy of the instrument for each document ID. A change to
+the text, jurisdiction, document type, segmentation, source coordinates
+or repeal edges retires that document’s rows, vocabulary, temporal data
+and repair attempts. An identical reopen or a workflow mark preserves
+the retry limit. The same check applies to shared document stores.
+
+A successful cycle must identify the current request and reproduce each
+displayed rule in order, including its rendering, offsets and temporal
+records. The session checks the source and rule again after consuming
+a callback result. A content ID in a clause or supervisor receipt is a
+diagnostic reference. It confers no proof, review or completion authority.
+
 ## Preserve source release and evaluation identity
 
 The U.S. Code scraper uses the [House catalog](https://uscode.house.gov/download.html)

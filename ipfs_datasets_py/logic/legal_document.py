@@ -73,6 +73,20 @@ class Document:
     clauses: list[Clause] = field(default_factory=list)
     edges: list[dict[str, str]] = field(default_factory=list)
 
+    def same_source(self, other: Document | None) -> bool:
+        """Compare the instrument and operative clauses independently of workflow marks."""
+        if (other is None or self.id != other.id or self.text != other.text
+                or self.jurisdiction != other.jurisdiction or self.document_type != other.document_type
+                or self.edges != other.edges or len(self.clauses) != len(other.clauses)):
+            return False
+        for left, right in zip(self.clauses, other.clauses):
+            if (left.id != right.id or left.text != right.text
+                    or (left.start, left.end) != (right.start, right.end)
+                    or left.source_selector != right.source_selector
+                    or (left.disposition == "inactive") != (right.disposition == "inactive")):
+                return False
+        return True
+
 
 def segment_paragraphs(text: str) -> list[str]:
     """Split on blank lines and on a short heading. Does not interpret the text."""
@@ -412,7 +426,7 @@ class DocumentStore:
         if doc is None or clause is None:
             return {"error": "not_found"}
         view = self._public_clause(clause)
-        view["edges"] = [edge for edge in doc.edges if clause.id in (edge["source"], edge["target"])]
+        view["edges"] = [dict(edge) for edge in doc.edges if clause.id in (edge["source"], edge["target"])]
         view["text"] = clause.text
         return view
 
