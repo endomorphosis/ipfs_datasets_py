@@ -1419,6 +1419,8 @@ _REALIZATION_BINDING_FIELDS = {"preparation_sha256", "preservation_sha256", "gra
 
 
 _NESTED_APPLICATION = "nested-whole-norm-definition-expansion/v1"
+_MULTI_USE_APPLICATION = "nested-multi-use-whole-norm-definition-expansion/v1"
+_SOURCE_BOUND_REALIZATION_APPLICATIONS = (_NESTED_APPLICATION, _MULTI_USE_APPLICATION)
 
 
 def _realization_application_keywords(definition_application_profile):
@@ -1426,7 +1428,7 @@ def _realization_application_keywords(definition_application_profile):
     if definition_application_profile is None:
         return {}
     if (type(definition_application_profile) is not str
-            or definition_application_profile not in ("whole-norm-definition-expansion/v1", _NESTED_APPLICATION)):
+            or definition_application_profile not in ("whole-norm-definition-expansion/v1", *_SOURCE_BOUND_REALIZATION_APPLICATIONS)):
         _fail("explicit supported whole-norm definition application profile required")
     return {"definition_application_profile": definition_application_profile}
 
@@ -1469,7 +1471,7 @@ def _realization_preparation_binding(preparation, *, instance_identity_profile=N
     if definition_application_profile is not None:
         value.update({key: manifest[key] for key in ("definition_application_profile",
             "definition_applications", "definition_application_obligations")})
-    if definition_application_profile == _NESTED_APPLICATION:
+    if definition_application_profile in _SOURCE_BOUND_REALIZATION_APPLICATIONS:
         value.update(_parent_native()._reviewed_realization_source_binding(manifest, source_bound=True))
     return _realization_binding(value, **_reviewed_identity_keywords(instance_identity_profile),
         **_realization_application_keywords(definition_application_profile))
@@ -1510,11 +1512,11 @@ def _realization_profile(instance_identity_profile, *, definition_application_pr
     """Bind a caller-selected realization cache domain, never a saved artifact."""
     _reviewed_profile(instance_identity_profile)
     application = _realization_application_keywords(definition_application_profile)
-    if definition_application_profile == _NESTED_APPLICATION:
+    if definition_application_profile in _SOURCE_BOUND_REALIZATION_APPLICATIONS:
         if instance_identity_profile != "reviewed-source-use/v1":
             _fail("nested source-bound realization requires explicit reviewed source-use identity")
         return (REALIZATION_PROFILE + "+source-bound/v2+reviewed-source-use/v1+"
-            + _NESTED_APPLICATION + "+interned-application-binding/v1")
+            + definition_application_profile + "+interned-application-binding/v1")
     return (REALIZATION_PROFILE + ("+reviewed-source-use/v1" if instance_identity_profile is not None else "")
         + ("+whole-norm-definition-expansion/v1+interned-application-binding/v1" if application else ""))
 
@@ -1562,9 +1564,12 @@ def _realization_policy(*, instance_identity_profile=None, definition_applicatio
             "verified-reviewed-definition-realization-olean-per-module/v1", "LegalReviewedDefinitionRealization"):
         _fail("fixed separate reviewed realization incremental domain required")
     owner = _parent_native()
-    if _NESTED_APPLICATION != "nested-whole-norm-definition-expansion/v1":
+    if (_SOURCE_BOUND_REALIZATION_APPLICATIONS != ("nested-whole-norm-definition-expansion/v1",
+            "nested-multi-use-whole-norm-definition-expansion/v1")
+            or _SOURCE_BOUND_REALIZATION_APPLICATIONS != (_NESTED_APPLICATION, _MULTI_USE_APPLICATION)
+            or _MULTI_USE_APPLICATION != shared.REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE):
         _fail("fixed nested source-bound application domain required")
-    if definition_application_profile == _NESTED_APPLICATION:
+    if definition_application_profile in _SOURCE_BOUND_REALIZATION_APPLICATIONS:
         owner._reviewed_source_bound_definition_realization_native_policy(shared,
             instance_identity_profile=instance_identity_profile,
             definition_application_profile=definition_application_profile)
@@ -1584,7 +1589,7 @@ def _realization_owner_pins(incremental, passes, manifest, *, instance_identity_
         _fail("realization incremental owner changed since import")
     owner = _parent_native()
     pins = (owner._reviewed_source_bound_definition_realization_native_pins
-        if definition_application_profile == _NESTED_APPLICATION else owner._reviewed_definition_realization_native_pins)
+        if definition_application_profile in _SOURCE_BOUND_REALIZATION_APPLICATIONS else owner._reviewed_definition_realization_native_pins)
     return pins(owner._owners(), manifest, **_reviewed_identity_keywords(instance_identity_profile),
             **_realization_application_keywords(definition_application_profile)) | {
         str(Path(module.__file__).resolve()): _sha(Path(module.__file__).read_bytes())
@@ -1597,7 +1602,7 @@ def _realization_replay(preparation, inputs, expected_preparation_sha256, toolch
     _realization_profile(inputs.get("instance_identity_profile"), **_realization_application_keywords(definition_application_profile))
     owner = _parent_native()
     validate = (owner.validate_reviewed_source_bound_definition_realization_native_v2
-        if definition_application_profile == _NESTED_APPLICATION else owner.validate_reviewed_definition_realization_native_v1)
+        if definition_application_profile in _SOURCE_BOUND_REALIZATION_APPLICATIONS else owner.validate_reviewed_definition_realization_native_v1)
     return validate(
         preparation, inputs["preservation"], inputs["graph"], inputs["admission"], *inputs["args"],
         expected_realization_sha256=expected_preparation_sha256,
@@ -1669,8 +1674,9 @@ def _realization_guard(preparation, inputs, expected_preparation_sha256, toolcha
     _, commitment = norm._snapshot(offered_inputs())
     callbacks = _realization_callbacks()
     source_callbacks = ()
-    if definition_application_profile == _NESTED_APPLICATION:
+    if definition_application_profile in _SOURCE_BOUND_REALIZATION_APPLICATIONS:
         owner = _parent_native()
+        multi_use = definition_application_profile == _MULTI_USE_APPLICATION
         source_callbacks = tuple((module, name, getattr(module, name), getattr(module, name).__code__)
             for module, names in (
                 (owner, ("validate_reviewed_source_bound_definition_realization_native_v2",
@@ -1678,8 +1684,10 @@ def _realization_guard(preparation, inputs, expected_preparation_sha256, toolcha
                     "_reviewed_source_bound_definition_realization_native_pins",
                     "_reviewed_definition_realization_native_manifest", "_reviewed_realization_source_binding",
                     "_reviewed_source_bound_definition_realization_receipt_binding",
-                    "_reviewed_definition_realization_scope")),
-                (shared, ("_reviewed_application_targets",)))
+                    "_reviewed_definition_realization_scope")
+                    + (("_reviewed_multi_use_realization_theorem_bindings",) if multi_use else ())),
+                (shared, ("_reviewed_application_targets",)
+                    + (("_reviewed_grouped_application_steps",) if multi_use else ())))
             for name in names)
     application_checker = (shared._reviewed_definition_application_rows
         if definition_application_profile is not None else None)
@@ -1720,7 +1728,7 @@ def _realization_guard(preparation, inputs, expected_preparation_sha256, toolcha
 
 def _realization_model(binding, *, instance_identity_profile=None, definition_application_profile=None):
     _realization_profile(instance_identity_profile, **_realization_application_keywords(definition_application_profile))
-    nested = definition_application_profile == _NESTED_APPLICATION
+    nested = definition_application_profile in _SOURCE_BOUND_REALIZATION_APPLICATIONS
     profile = shared._reviewed_definition_realization_profile(instance_identity_profile,
         definition_application_profile=definition_application_profile, source_bound=nested)
     identity = {"profile": profile, "upstream_preservation_sha256": binding["preservation_sha256"],
@@ -1737,7 +1745,7 @@ def _realization_application_theorems(binding, profile):
     # Independent manifest order: the derived definition precedes both norm uses.
     units = binding["units"]
     targets = [unit for unit in units if unit["kind"] == "norm"]
-    if profile == _NESTED_APPLICATION:
+    if profile in _SOURCE_BOUND_REALIZATION_APPLICATIONS:
         dependent = binding["selection"]["definition_unit_id"]
         targets = [unit for unit in units if unit["unit_id"] == dependent] + targets
     return [f"unit_{unit['ordinal']}_{suffix}" for unit in targets
@@ -1746,19 +1754,21 @@ def _realization_application_theorems(binding, profile):
 
 def _realization_theorems(binding, *, definition_application_profile=None):
     _realization_application_keywords(definition_application_profile)
+    occurrence_suffixes = (("source_and_body",) if definition_application_profile == _MULTI_USE_APPLICATION
+        else ("source_exact", "matches_body"))
     names = ["definition_body_source_exact", "definition_realized",
-        *(name for ordinal in range(len(binding["selection"]["occurrences"]))
-          for name in ("occurrence_" + str(ordinal) + "_source_exact", "occurrence_" + str(ordinal) + "_matches_body")),
+        *(f"occurrence_{ordinal}_{suffix}" for ordinal in range(len(binding["selection"]["occurrences"]))
+          for suffix in occurrence_suffixes),
         *("unit_" + str(ordinal) + "_preservation_under_realization" for ordinal in range(len(binding["units"])))]
 
-    if definition_application_profile == _NESTED_APPLICATION:
+    if definition_application_profile in _SOURCE_BOUND_REALIZATION_APPLICATIONS:
         names[:0] = ["governing_definition_body_source_exact", "governing_definition_realized"]
     if definition_application_profile is not None:
         names.extend(_realization_application_theorems(binding, definition_application_profile))
     return names
 
 
-def _nested_realization_binding(value, by_id, definition_fields):
+def _nested_realization_binding(value, by_id, definition_fields, *, multi_use=False):
     """Require a complete source-bound component before deriving any cache hits."""
     _parent_native()._reviewed_realization_source_binding(value, source_bound=True)
     identity = value["bound_component_identity"]
@@ -1790,11 +1800,27 @@ def _nested_realization_binding(value, by_id, definition_fields):
             or governing["definition_ir_sha256"] != parent["complete_ir_sha256"]):
         _fail("nested selection belongs to another governing definition")
     definitions = {item["definition_unit_id"]: item for item in (selected, governing)}
+    uses = selected["definition_use_records"]
     if (any(type(row) is not dict or type(row.get("definition_unit_id")) is not str
             for row in selected["occurrences"])
             or {row["definition_unit_id"] for row in selected["occurrences"]} != set(definitions)
-            or len(definitions) != 2 or type(selected["definition_use_records"]) is not list
-            or len(selected["definition_use_records"]) != 2):
+            or len(definitions) != 2 or type(uses) is not list):
+        _fail("each nested definition requires its own direct norm use")
+    if multi_use:
+        if not 3 <= len(uses) <= 4 or any(type(row) is not dict for row in uses):
+            _fail("complete multi-use realization requires three or four direct reviewed uses")
+        records = [(contracts.require_cid(row.get("record_cid"), "reviewed definition use"),
+                    contracts.require_text(row.get("use_unit_id"), "reviewed norm unit"),
+                    contracts.require_text(row.get("definition_unit_id"), "reviewed definition unit"))
+                   for row in uses]
+        occurrences = list(dict.fromkeys((
+            contracts.require_cid(row.get("definition_use_record_cid"), "realization governing dependency"),
+            contracts.require_text(row.get("unit_id"), "realization norm unit"), row["definition_unit_id"])
+            for row in selected["occurrences"]))
+        if (records != occurrences or len({cid for cid, _, _ in records}) != len(records)
+                or len({(unit, donor) for _, unit, donor in records}) != len(records)):
+            _fail("complete ordered multi-use graph records required for the exact norm and definition joins")
+    elif len(uses) != 2:
         _fail("each nested definition requires its own direct norm use")
     return definitions
 
@@ -1804,7 +1830,7 @@ def _realization_binding(value, *, instance_identity_profile=None, definition_ap
     identity_fields = {"instance_identity_profile"} if instance_identity_profile is not None else set()
     application_fields = ({"definition_application_profile", "definition_applications", "definition_application_obligations"}
         if definition_application_profile is not None else set())
-    nested = definition_application_profile == _NESTED_APPLICATION
+    nested = definition_application_profile in _SOURCE_BOUND_REALIZATION_APPLICATIONS
     source_fields = {"bound_component_identity", "bound_component_inputs_sha256"} if nested else set()
     contracts.require_keys(value, _REALIZATION_BINDING_FIELDS | identity_fields | application_fields | source_fields,
         "complete realization cache binding")
@@ -1846,7 +1872,8 @@ def _realization_binding(value, *, instance_identity_profile=None, definition_ap
             or selection["definition_source_occurrence_cid"] != definition["source_occurrence_cid"]
             or selection["definition_ir_sha256"] != definition["complete_ir_sha256"]):
         _fail("realization selection belongs to another complete definition")
-    definitions = _nested_realization_binding(value, by_id, definition_fields) if nested else {}
+    definitions = (_nested_realization_binding(value, by_id, definition_fields,
+        multi_use=definition_application_profile == _MULTI_USE_APPLICATION) if nested else {})
     if definition_application_profile is not None:
         shared._reviewed_definition_application_rows(value["definition_applications"], selection, units,
             definition_application_profile=definition_application_profile)
@@ -1968,7 +1995,7 @@ def _realization_facts(preparation, contract, graph, *, instance_identity_profil
     manifest, files = preparation.to_dict(), dict(preparation.files)
     owner = _parent_native()
     owner._reviewed_definition_realization_native_manifest(manifest, shared,
-        **({"source_bound": True} if definition_application_profile == _NESTED_APPLICATION else {}),
+        **({"source_bound": True} if definition_application_profile in _SOURCE_BOUND_REALIZATION_APPLICATIONS else {}),
         **_reviewed_identity_keywords(instance_identity_profile), **_realization_application_keywords(definition_application_profile))
     upstream_manifest = manifest["upstream_manifest"]
     upstream_files = {name: files[name] for name in upstream_manifest["file_sha256"] if name != "lakefile.toml"}
@@ -2023,7 +2050,7 @@ def _realization_receipt(receipt, preparation, inputs, expected_preparation_sha2
     _realization_application_keywords(definition_application_profile)
     manifest = preparation.to_dict()
     owner = _parent_native()
-    nested = definition_application_profile == _NESTED_APPLICATION
+    nested = definition_application_profile in _SOURCE_BOUND_REALIZATION_APPLICATIONS
     binding = (owner._reviewed_source_bound_definition_realization_receipt_binding if nested
         else owner._reviewed_definition_realization_receipt_binding)
     return contracts.seal_record({**{key: value for key, value in receipt.items() if key not in {"record_cid", "cid_scope"}},
@@ -2060,7 +2087,7 @@ def build_incremental_reviewed_definition_realization_corpus_v1(preparation, pre
     machinery in a separate cache domain. It issues no original-success or
     legally accepted-meaning capability and never retags an old V3 receipt.
     """
-    if definition_application_profile == _NESTED_APPLICATION:
+    if definition_application_profile in _SOURCE_BOUND_REALIZATION_APPLICATIONS:
         _fail("explicit supported whole-norm definition application profile required for V1")
     return _incremental_realization(preparation, preservation, graph, admission, *args,
         expected_realization_sha256=expected_realization_sha256,
@@ -2082,11 +2109,11 @@ def build_incremental_reviewed_source_bound_definition_realization_corpus_v2(
         operation_timeout_seconds=3600, cancellation=None, **kwargs):
     """Recheck the V4 component and both linked definitions on every invocation.
 
-    Only the explicit source-use, nested V2 profile is supported. An unchanged
-    contract permits technical artifact reuse. Both original definitions remain
-    hypotheses wherever the dependent meaning is used.
+    Either nested application profile requires explicit source-use identity.
+    Reuse requires the same contract, including every signed use and its order.
+    Both original definitions remain hypotheses where the dependent meaning is used.
     """
-    if (type(definition_application_profile) is not str or definition_application_profile != _NESTED_APPLICATION
+    if (type(definition_application_profile) is not str or definition_application_profile not in _SOURCE_BOUND_REALIZATION_APPLICATIONS
             or type(instance_identity_profile) is not str or instance_identity_profile != "reviewed-source-use/v1"):
         _fail("explicit nested application and reviewed source-use identity required for source-bound V2")
     contracts.require_sha256(expected_bound_component_inputs_sha256, "incremental bound component inputs")

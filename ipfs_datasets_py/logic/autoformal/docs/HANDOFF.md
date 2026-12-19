@@ -15,7 +15,14 @@ validation rebuilt the project and refused altered application custody.
 The four-unit project emits 38 obligations under the limit of 40.
 The test for installed Lean selects the existing admitted compiler route.
 Its tool and resource admission are separate from software validation.
-Physical, release and incremental selection remain on the existing profiles.
+Physical and release selection remain on the existing profiles.
+
+The source-bound V2 incremental builder accepts the same multi-use
+profile. Its single execution contract binds both signed uses, the full
+application order and the governing-definition edge to every module
+recipe. An exact warm build can reuse the recorded observations. A
+changed complete binding requires recompilation. Cached observations
+grant no fresh compiler, legal, or release authority.
 
 ## Reproduce a source-boundary retry
 

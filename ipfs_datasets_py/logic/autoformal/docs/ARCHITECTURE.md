@@ -1499,9 +1499,13 @@ fixture requires 38 obligations under the existing ceiling of 40. The
 source-path equality is independent of the quantified body statement.
 The original profile retains its per-occurrence theorem inventory.
 
-This profile supports complete project preparation and direct V2
-validation. Physical, release and incremental selectors remain on their
-existing profiles.
+This profile supports complete project preparation, direct V2 validation,
+and the source-bound V2 incremental builder. Each module recipe refers to
+one complete execution contract. The contract retains the signed use
+order, all application steps, the governing edge, and the original source
+history. Any change to that binding invalidates the project. Warm reuse
+preserves the recorded theorem observations under the exact same binding.
+Physical and release selectors retain their existing profiles.
 
 ## Check the source used by admission and evaluation
 
