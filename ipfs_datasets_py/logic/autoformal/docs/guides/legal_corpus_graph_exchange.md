@@ -197,6 +197,20 @@ Keep the history outside the physical request. It retains the existing
 signed-input snapshot bounds, while the physical packet retains its own
 wire and artifact bounds.
 
+To share a physical request across installations, prepare its preservation
+with `prepare_reviewed_source_bound_norm_preservation_corpus_v4` and
+`producer_pin_profile="package_relative/v1"`. This requires a verified V4
+graph with the same profile. The request pins the complete portable
+preservation, including every child manifest and companion file. Each
+installation regenerates the children locally and verifies the complete
+transport bytes under the original request and preservation digests.
+
+Supply the original signed inputs and the required physical source files
+when replaying the request. A fresh realization verifies local producer
+files and records their absolute paths for execution. Historical checked
+packets are verified with their original request, project and receipt
+identities.
+
 Replay checks both input identities and the full physical crosswalk recorded
 in the reviewed declaration. The source-bound project records the history
 commitment and physical bindings and generates conditional Lean text over
