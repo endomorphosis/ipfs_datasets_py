@@ -6937,7 +6937,7 @@ def check_published_groups(directory, profile, *, evidence, alternatives, proof,
             for folder in (directory, evidence, alternatives, proof, rebuilt)), "new separate proof output required")
     sources = {m.__name__:file_sha(Path(m.__file__)) for m in (pairs, d, u, corpus_index, legal_relational_contrast)}
     sources[__name__] = file_sha(Path(__file__))
-    if profile == "reading":
+    if profile in ("reading","recovery"):
         require(isinstance(forecast, Path) and custody._canonical(forecast,directory=True) not in out.parents,
                 "expected separate layout capture")
     units = pairs.published_group_modules(directory, profile, evidence=evidence, alternatives=alternatives,
@@ -6948,7 +6948,7 @@ def check_published_groups(directory, profile, *, evidence, alternatives, proof,
                                      rebuilt_sha256=rebuilt_sha256, lake_executable=lake_executable)
     extra = {}
     original = profile
-    if profile in ("collection","reading"):
+    if profile in ("collection","reading","recovery"):
         require(all(isinstance(p,Path) and custody._canonical(p,directory=True) not in out.parents
                     for p in (items,nominals)) and items_sha256 == _COLLECTION_ITEMS
                 and nominals_sha256 == _COLLECTION_NOMINALS, "expected local collection proof inputs")
@@ -6963,7 +6963,13 @@ def check_published_groups(directory, profile, *, evidence, alternatives, proof,
         require(item["source_sha256"] == sha(code.encode()) and item["theorems_sha256"] == sha(wire(paths))
                 and item["downloaded_objects_loaded"] is False,"wrong item library")
         original = "enumeration"
-        if profile == "reading":
+        if profile == "recovery":
+            from ..formalization.autoencoder import checkpoint_hub as hub
+            original = "list"
+            extra.update(layout_summary_sha256=pairs._RECOVERY_SUMMARY,
+                         layout_predictions_sha256=pairs._RECOVERY_FORECAST, original_index=hub._group_pin("list"),
+                         lead_subset="no_declaration", roles_predicted=False)
+        elif profile == "reading":
             extra.update(layout_summary_sha256=pairs._READING_SUMMARY,
                          layout_predictions_sha256=pairs._READING_FORECAST,
                          lead_subset="non_anonymous", roles_predicted=False)
@@ -6977,7 +6983,7 @@ def check_published_groups(directory, profile, *, evidence, alternatives, proof,
     out.mkdir(parents=True, exist_ok=False)
     plan = dict(schema=_GROUP_CHECK, profile=profile, proof_sha256=proof_sha256,
                 rebuilt_sha256=rebuilt_sha256, shard_size=shard_size, producers=sources,
-                evidence=list(pairs._GROUP_EVIDENCE["enumeration" if profile=="reading" else profile]),
+                evidence=list(pairs._GROUP_EVIDENCE["enumeration" if profile=="reading" else original if profile=="recovery" else profile]),
                 alternatives=pairs._GROUP_ALTERNATIVES[original], **extra,
                 checkpoint_sha256=shared["checkpoint_sha256"], weights_sha256=shared["weights_sha256"],
                 toolchain=checked["receipt"]["toolchain"],

@@ -2295,11 +2295,30 @@ _GROUP_COLUMNS = ("member", "block", "start", "stop", "node", "owner", "kind", "
                   "groups_seen", "skipped", "checked", "checked_cycle", "groups")
 
 
+def _group_books(base, guide):
+    """Validate the member bytes and the full concatenated outcome ledger in order."""
+    import hashlib
+    import json
+    from ..formalization.autoencoder import checkpoint_hub as hub
+    from .uscode_uslm import member_names, require
+
+    require(guide["order"] == sorted(guide["books"]) and set(guide["order"]) <= set(member_names()),
+            "changed book order")
+    index = hashlib.sha256()
+    for name in guide["order"]:
+        book = guide["books"][name]
+        require(book["path"] == "books/"+name+".jsonl", "different group book")
+        raw = hub._group_bytes(base/book["path"], book["sha256"])
+        require(len(raw) == book["bytes"] and raw.count(b"\n") == book["rows"], "truncated group book")
+        index.update(raw)
+        yield from map(json.loads, raw.splitlines())
+    require(index.hexdigest() == guide["index_sha256"], "incomplete group books")
+
+
 def _coverage_records(root, profile, pins):
     """Stream the pinned per-book indexes once, including refusals, in source order."""
     from collections import Counter
     from functools import lru_cache
-    import hashlib
     import json
     from ..formalization.autoencoder import checkpoint_hub as hub
     from . import uscode_roundtrip as rt
@@ -2321,7 +2340,6 @@ def _coverage_records(root, profile, pins):
                          outcomes=receipt["outcomes"], counts=receipt["counts"])
     valid = {"list":"numbered", "tree":"outline", "enumeration":"numbered", "collection":"collection",
              "reading":"reading"}
-    index = hashlib.sha256()
     outcomes, totals = Counter(), Counter()
 
     @lru_cache(maxsize=1)
@@ -2329,16 +2347,7 @@ def _coverage_records(root, profile, pins):
         require(re.fullmatch("USCodeUSLM"+profile.capitalize()+"[0-9]{4}", name), "bad group module")
         return hub._group_bytes(base/(name+".lean"), guide["modules"][name]).split(b"\n")
 
-    def entries():
-        for name in guide["order"]:
-            book = guide["books"][name]
-            require(book["path"] == "books/"+name+".jsonl", "different group book")
-            raw = hub._group_bytes(base/book["path"], book["sha256"])
-            require(len(raw) == book["bytes"] and raw.count(b"\n") == book["rows"], "truncated group book")
-            index.update(raw)
-            yield from map(json.loads, raw.splitlines())
-
-    for group, row in zip(published_groups(root, profile), entries(), strict=True):
+    for group, row in zip(published_groups(root, profile), _group_books(base, guide), strict=True):
         loc = row["declaration"]
         require(row["id"] == group["id"] and row["blocks"] == group["blocks"]
                 and row["text_sha256"] == group["text_sha256"] and type(row["reconstructed"]) is bool
@@ -2367,7 +2376,7 @@ def _coverage_records(root, profile, pins):
             totals["cycle_exact"] += row["reconstructed"]
             totals["block_occurrences"] += group["blocks"]
         yield group, row
-    require(index.hexdigest() == guide["index_sha256"] == receipt["index_sha256"]
+    require(guide["index_sha256"] == receipt["index_sha256"]
             and outcomes == receipt["outcomes"]
             and all(totals[k] == receipt["counts"][k] for k in ("attempted","checked","cycle_exact","block_occurrences")),
             "incomplete group replay")

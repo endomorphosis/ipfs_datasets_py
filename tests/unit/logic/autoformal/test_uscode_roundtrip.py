@@ -2096,9 +2096,9 @@ def test_named_layout_invalid_extent_cannot_silently_become_another_input(bad):
         p._reading_input(dict(base,**bad))
 
 
-def _named_packet(lead, family, force, qual, method, resume):
+def _named_packet(lead, family, force, qual, method, resume, *, join=None):
     from ipfs_datasets_py.logic.autoformal import corpus_index as ci
-    raw = _layout_source(lead,"the tree;", "the fruit.", *([resume] if resume else []), continuation=bool(resume))
+    raw = _layout_source(lead,"the tree;" + (" "+join if join else ""), "the fruit.", *([resume] if resume else []), continuation=bool(resume))
     row = p._reading_input(raw)
     text = row["text"]
     fields = p._collection_parts(text)
@@ -2106,12 +2106,12 @@ def _named_packet(lead, family, force, qual, method, resume):
     parts = [["B",f"usc01.xml:{49+j}",str(row["nodes"][j]),"7","0","0",str(len(s)),
               str(len(s.encode())),s,t] for j,(s,t) in enumerate(zip(fields[1],fields[2],strict=True))]
     children = [[s,t] for s,t in zip(fields[1][1:3],fields[2][1:3],strict=True)]
-    labels = p._list_labels([qual or family,"","","",force,"","","",children,None])
+    labels = p._list_labels([qual or family,"","","",force,"","","",children,join])
     records = {}
     for i,label in enumerate(labels):
         keys = ci._list_slots(tuple(label),dict(head="x",subject="y",prefix="z",marker="w"),["a","b"])
         records[tuple(label)] = dict(index=i,markers=list(keys))
-    descriptor = [row["id"],"g8",",".join(map(str,range(len(labels)))),"",family,force,qual]
+    descriptor = [row["id"],"g8",",".join(map(str,range(len(labels)))),join or "",family,force,qual]
     native = (row["member"],49,"f2",method,descriptor,parts)
     def prediction(term):
         return dict(row,profile="collection",skipped=None,
@@ -2119,7 +2119,7 @@ def _named_packet(lead, family, force, qual, method, resume):
                     reverse=dict(value=text,status="generated",input_sha256=p.sha(term.encode())),
                     reconstructed=True,checks=p._source_group_checks("collection",text,term))
     def bind(term=term,req=native):
-        return p._group_binding("reading",req,dict(row,profile="reading"),prediction(term),records,{})
+        return p._group_binding("reading",req,dict(row,profile="reading"),prediction(term),records,{},lists=join is not None)
     return row, native, term, bind
 
 
@@ -2185,6 +2185,62 @@ def test_named_reader_never_swaps_the_source_of_an_obligation_or_swallows_an_unk
     changed[5][-1][-2] = "the clerk may file"
     with pytest.raises(ValueError,match="shifted prediction"):
         bind(req=changed)
+
+
+@pytest.mark.parametrize("join,flag", [("and","conjunction"), ("or","disjunction")])
+def test_refused_list_requires_explicit_join_and_uses_list_alternatives(monkeypatch,join,flag):
+    from ipfs_datasets_py.logic.autoformal import corpus_index as ci
+
+    monkeypatch.setattr(ci,"_formula_selector",lambda key,t:t)
+    source, item, term, bind = _named_packet("The café shall—","modal","O","","intro","",join=join)
+    status, row = bind()
+    assert status == "reading" and row["term"] == term and row["words"][-3:] == ["intro","",""]
+    assert row["connector_options"] == [join] and row["mode"] == "O"
+    prelude = dict(module="USCodeUSLMRecovery",namespace="USLMRecovery")
+    unit = p._group_module("recovery",{},prelude,[row],1)
+    assert len(unit["paths"]) == 4 and "theorem explicitJoin" in unit["source"]
+    assert "connector h.join == packet.boundary" in unit["reader"]
+    assert "USCodeCoordination.identifiers" in unit["reader"] and "USCodeEnumerations" not in unit["reader"]
+    assert p._emitted_term("collection",unit["source"].splitlines()[6]) == term
+    assert term == p.collection_term(p.parse_collection_term(term)) and flag in term
+    # Wording can be completely reconstructed with the wrong connector.
+    other = "or" if join == "and" else "and"
+    changed = p.parse_collection_term(term)
+    changed[-1] = other
+    assert bind(p.collection_term(changed)) == ("fields",None)
+    for invalid in (other,""):
+        changed = list(item)
+        changed[4] = [*item[4][:3],invalid,*item[4][4:]]
+        with pytest.raises(ValueError,match="different named layout"):
+            bind(req=changed)
+    with pytest.raises(ValueError,match="expected a printed"):
+        p._reading_declaration(dict(row,connector_options=[other]),term,recipe="reuse",lists=True)
+
+
+def test_list_layout_does_not_treat_resumption_as_a_child():
+    source = _layout_source("The clerk shall—", "file; or", "review.")
+    flat = dict(source,profile="list")
+    assert p._reading_input(flat)["text"] == "The clerk shall—\n file; or\n review."
+    with pytest.raises(ValueError):
+        p._reading_input(dict(_layout_source("If—","one; and","two,","the clerk shall file.",
+                                            continuation=True),profile="list"))
+
+
+def test_list_followup_is_bound_to_the_original_refusals_and_split(tmp_path,monkeypatch):
+    prior = dict(id="usc01.xml:1", split="train", lead="intro", declaration={}, outcome="numbered")
+    refused = dict(prior,id="usc01.xml:4",declaration=None,outcome="fields")
+    monkeypatch.setattr(p,"_list_history",lambda root:iter([prior,refused]))
+    ordered = [(x["id"],x["split"]) for x in (prior,refused)]
+    with pytest.raises(ValueError,match="incomplete list"):
+        p._list_refusals(tmp_path,ordered)
+    for bad in (ordered[::-1],[ordered[0],(ordered[1][0],"holdout")]):
+        with pytest.raises(ValueError,match="shifted original"):
+            p._list_refusals(tmp_path,bad)
+    refused["outcome"] = "numbered"
+    with pytest.raises(ValueError,match="shifted original"):
+        p._list_refusals(tmp_path,ordered)
+    with pytest.raises(ValueError,match="separate forecast"):
+        next(p.published_group_modules(tmp_path,"recovery",evidence=tmp_path,alternatives=tmp_path))
 
 
 def test_named_forecast_cannot_reuse_the_anonymous_benchmark_receipt(tmp_path):
