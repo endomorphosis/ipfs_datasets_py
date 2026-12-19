@@ -13836,3 +13836,27 @@ both V2 and V3 accepting the untyped replay as sole process evidence.
 Both gates refused the typed export in that position and still accepted
 it alongside genuine fixture process evidence. The final JUnit SHA-256 is
 `8180d24e8d8119b1e573c2fd196d5e36b9702357828385fe761f023ecdfc62ec`.
+
+### Retain the checked corpus directly from live observation
+
+Use the [live archive option](guides/legal_corpus_definition_use_native_v2.md#retain-the-archive-from-the-live-corpus-observer)
+to carry a checked corpus into V4 replay. The observer packages the exact
+occurrence record, its two linked observations, and the full compiler
+packet it already checked. It returns the bytes and SHA-256 in the fields
+used by the training and held-out handoffs. The archive stays within the
+existing typed replay bounds.
+
+Retained replay still rechecks the source rows, selected review and compiled
+evidence. Conditional compiler evidence keeps its original hypotheses and
+scope. A live grouped physical V7 build requires a separately approved SDK
+resource binding and its original same-process parent.
+
+On Datasets `51a59800`, eight authored grouped checks passed. The grouped
+export retained four distinct occurrences sharing one corpus entry and all
+38 declaration links. Separately, the installed Lean whole-norm case
+verified three occurrences and 30 declarations, then passed V4 replay and
+the training and held-out handoff checks using the returned archive. On
+`94f682be`, the updated collector verified the actual case and retained its
+94-file packet. All 24 local collector cases passed, including refusal when
+a valid companion declaration was moved to a different occurrence. The
+approved grouped SDK binding remains unconfigured.

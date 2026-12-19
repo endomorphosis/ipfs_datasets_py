@@ -35,6 +35,28 @@ report from a failed, timed-out, or differently targeted build is refused.
 The original observation keeps its historical conditional scope and
 proof authority remains pending.
 
+### Retain the archive from the live corpus observer
+
+Set `retain_checked_corpus_archive=True` on
+`observe_reviewed_source_bound_native_corpus_v1` while the original handle
+is live in the same process and thread. The observer returns the exact
+typed archive as `retained_checked_corpus_archive_raw` and its SHA-256 as
+`expected_retained_checked_corpus_archive_sha256`. The archive holds the
+checked occurrences, both linked observations, and the complete original
+compiler packet selected during that observation.
+
+Keep the archive and digest with the independently selected physical request,
+graph, source bindings, and current review. Pass the bytes and digest to the
+existing training or held-out handoff. For V4 CLI replay, save the exact bytes
+and pass their path and digest with `--checked-occurrences-archive` and
+`--checked-occurrences-archive-sha256`. After the live handle closes, the
+reader rechecks the retained evidence and its current source and review joins.
+
+The optional archive uses the existing typed replay size and structure
+bounds. An archive beyond those bounds fails the opt-in call. Ordinary live
+observation remains available without the export. Grouped physical V7 build
+issuance still requires an admitted SDK parent.
+
 ## Signed physical applications inside a permission
 
 Use the [signed physical V4 component](legal_corpus_graph_exchange.md#physical-graph-and-law-identity)

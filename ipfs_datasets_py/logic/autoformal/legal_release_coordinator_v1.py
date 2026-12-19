@@ -4816,17 +4816,21 @@ def observe_reviewed_source_bound_native_corpus_v1(
         handle, packet_files, realization, preservation, graph, admission, *args,
         current_review, expected_reviewed_corpus_graph, expected_graph_sha256,
         physical_request_raw, expected_physical_request_sha256, bound_component_inputs,
-        expected_bound_component_inputs_sha256, **native_options):
+        expected_bound_component_inputs_sha256, retain_checked_corpus_archive=False, **native_options):
     """Join locally verified corpus occurrences to their original checked Lean files.
 
     The live observer authenticates the existing conditional build. The physical
     V4 replay independently selects the same signed component and corpus rows.
     Each row retains its own source occurrence and compiled declarations even
     when several occurrences share one physical corpus row.
+    The optional archive carries this observation and its exact compiler
+    packet into the existing retained replay interface.
     """
     from . import corpus_contracts as contracts, legal_corpus_definition_use_native_v2 as native
 
     _joined_release_guard()
+    _need(type(retain_checked_corpus_archive) is bool,
+          "checked corpus archive retention requires an explicit boolean")
     _need(type(expected_reviewed_corpus_graph) is tuple and len(expected_reviewed_corpus_graph) == 2,
           "independently selected checked corpus graph required")
     graph_sha256, graph_cid = expected_reviewed_corpus_graph
@@ -4891,6 +4895,27 @@ def observe_reviewed_source_bound_native_corpus_v1(
         "training_mask": 0, "evaluation_gold_mask": 0,
         "rows": rows,
     })
+    archive_fields = {}
+    if retain_checked_corpus_archive:
+        from .legal_corpus_definition_use_lake_v2 import encode_parent_replay_value_v1
+        from ...utils.cid_utils import canonical_dag_json_bytes
+
+        records = {
+            "occurrences_raw": canonical_dag_json_bytes(evidence),
+            "review_raw": canonical_dag_json_bytes(review),
+            "checked_project_raw": canonical_dag_json_bytes(checked),
+        }
+        _need(all(len(raw) <= contracts.MAX_RECORD_BYTES for raw in records.values()),
+              "checked corpus archive record exceeds its byte bound")
+        archive_raw = encode_parent_replay_value_v1({
+            **records,
+            "expected_occurrences_sha256": hashlib.sha256(records["occurrences_raw"]).hexdigest(),
+            "packet_files": [[name, raw] for name, raw in contents.items()],
+        })
+        archive_fields = {
+            "retained_checked_corpus_archive_raw": archive_raw,
+            "expected_retained_checked_corpus_archive_sha256": hashlib.sha256(archive_raw).hexdigest(),
+        }
     _need(_canonical(_physical_v4_current_review_selection(current_review, source_bound=True))
           == _canonical(selection), "checked corpus review selection changed during physical replay")
     _physical_bound_source_selection(bound_component_inputs, expected_bound_component_inputs_sha256)
@@ -4899,7 +4924,7 @@ def observe_reviewed_source_bound_native_corpus_v1(
         _need(native._live_handle_entry(handle, reviewed_version=7, **profiles) is entry,
               "original grouped Native handle changed during checked corpus observation")
     _joined_release_guard()
-    return {**original, "checked_corpus_occurrences": evidence}
+    return {**original, "checked_corpus_occurrences": evidence, **archive_fields}
 
 
 def qualify_retained_physical_type_capture_v4(

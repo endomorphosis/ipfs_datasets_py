@@ -6544,7 +6544,8 @@ def test_reviewed_source_bound_physical_installed_lean_binds_original_packet(
             expected_reviewed_corpus_graph=(options["expected_graph_sha256"], cid_for_dag_json({"different": "graph"})))
     result = release.observe_reviewed_source_bound_native_corpus_v1(
         handle, packet, *operands, **receipt_options, **options,
-        expected_reviewed_corpus_graph=(options["expected_graph_sha256"], graph["record_cid"]))
+        expected_reviewed_corpus_graph=(options["expected_graph_sha256"], graph["record_cid"]),
+        retain_checked_corpus_archive=True)
 
     checked = result["checked_whole_project_observation"]
     manifest = operands[0].to_dict()
@@ -6696,14 +6697,17 @@ def _check_retained_corpus_archive(result, packet, options, selection, graph, tm
     checked = result["checked_whole_project_observation"]
     corpus = result["checked_corpus_occurrences"]
     occurrence_raw = canonical(corpus)
-    archive = {
+    archive_raw = result["retained_checked_corpus_archive_raw"]
+    archive_sha256 = result["expected_retained_checked_corpus_archive_sha256"]
+    assert sha(archive_raw) == archive_sha256
+    archive = wire.decode_parent_replay_value_v1(archive_raw, expected_payload_sha256=archive_sha256)
+    assert archive == {
         "occurrences_raw": occurrence_raw,
         "expected_occurrences_sha256": sha(occurrence_raw),
         "review_raw": canonical(result["current_review_observation"]),
         "checked_project_raw": canonical(checked),
         "packet_files": [list(pair) for pair in packet],
     }
-    archive_raw = wire.encode_parent_replay_value_v1(archive)
     evidence_files = (
         ("request", options["physical_request_raw"]),
         ("current-review", canonical(selection)),
@@ -7274,7 +7278,7 @@ def _check_reviewed_physical_native_plan_and_live_handle(
     *[("8", change) for change in (
         "none", "missing-corpus-pin", "duplicate-corpus-pin", "changed-corpus", "symlink-corpus",
         "wrong-request", "wrong-occurrence", "wrong-artifact", "wrong-compiled-module",
-        "duplicate-declaration",
+        "duplicate-declaration", "swapped-companion-declarations",
     )],
 ])
 def test_physical_replay_export_requires_the_checked_receipt_per_case(tmp_path, shard, change):
@@ -7282,7 +7286,8 @@ def test_physical_replay_export_requires_the_checked_receipt_per_case(tmp_path, 
     import textwrap
     import xml.etree.ElementTree as ET
 
-    workflow = Path(__file__).resolve().parents[4] / ".github/workflows/legal-v2-reasoner-ci.yml"
+    checkout = Path(__file__).resolve().parents[4]
+    workflow = checkout / ".github/workflows/legal-v2-reasoner-ci.yml"
     _, section = workflow.read_text(encoding="utf-8").split("<<'PHYSICAL_REPLAY_JUNIT'\n")
     collector = textwrap.dedent(section.split("\n        PHYSICAL_REPLAY_JUNIT\n")[0])
     directories = (
@@ -7298,6 +7303,14 @@ def test_physical_replay_export_requires_the_checked_receipt_per_case(tmp_path, 
         modules = [f"Fixture{i}" for i in range(10)]
         sources = {module + ".lean": f"-- {label}: {module}\n".encode() for module in modules}
         sources["lean-toolchain"] = b"leanprover/lean4:v4.34.1\n"
+        if label == "whole":
+            sources["definition-realization-input-bindings.json"] = canonical({
+                "selection": {},
+                "theorem_bindings": [
+                    {"theorem": name, "binding": {"kind": "whole_norm_definition_expansion", "unit_id": f"unit-{i}"}}
+                    for i, name in enumerate(theorems[9::10])
+                ],
+            })
         source_pins = {name: sha(body) for name, body in sources.items()}
         artifact_paths = {f".lake/build/lib/lean/{module}.olean": f"compiled/{module}.olean"
                           for module in modules}
@@ -7330,12 +7343,13 @@ def test_physical_replay_export_requires_the_checked_receipt_per_case(tmp_path, 
             receipt.update(
                 schema="legal-reviewed-source-bound-physical-definition-realization-native-build/v3",
                 physical_context={"graph_sha256": "1" * 64, "physical_request_sha256": "2" * 64},
+                formal_assumptions=[],
                 units=[{
                     "kind": kind, "unit_id": f"unit-{i}", "source_occurrence_cid": f"occurrence-{i}",
                     "source_version_cid": "source-1", "document_revision": "revision-1",
                     "complete_ir_sha256": "3" * 64, "graph_ast_record_cid": f"ast-{i}",
                     "graph_unit_record_cid": f"graph-unit-{i}", "interpretation_record_cid": f"reading-{i}",
-                    "preservation_obligations": theorems[10*i:10*(i+1)],
+                    "preservation_obligations": theorems[10*i:10*i+9],
                 } for i, kind in enumerate(("definition", "norm", "norm"))],
             )
             manifest = canonical({"file_sha256": source_pins, "units": receipt["units"]})
@@ -7374,12 +7388,13 @@ def test_physical_replay_export_requires_the_checked_receipt_per_case(tmp_path, 
                         "compiled_artifact": {"path": artifact_paths[artifact_name],
                                               "sha256": receipt["artifact_sha256"][artifact_name],
                                               "bytes": receipt["artifact_bytes"][artifact_name]},
-                    } for theorem in unit["preservation_obligations"]],
+                    } for theorem in theorems[10*i:10*(i+1)]],
                 })
             corpus = {
                 "schema": "legal-source-bound-checked-corpus-occurrences/v1",
                 **receipt["physical_context"], "rows": rows, "fixture_only": True,
                 "source_definition_premise_required": True, "checked_under_explicit_hypotheses": True,
+                "formal_assumptions": [],
                 "admitted": False, "release_ready": False, "proof_authority": False,
                 "training_mask": 0, "evaluation_gold_mask": 0,
             }
@@ -7394,6 +7409,9 @@ def test_physical_replay_export_requires_the_checked_receipt_per_case(tmp_path, 
                 rows[0]["checked_declarations"][0]["compiled_artifact"] = other_proof["compiled_artifact"]
             elif change == "duplicate-declaration":
                 rows[0]["checked_declarations"].append(rows[0]["checked_declarations"][0])
+            elif change == "swapped-companion-declarations":
+                left, right = (row["checked_declarations"] for row in rows[1:])
+                left[-1], right[-1] = right[-1], left[-1]
             corpus_raw = canonical(corpus)
             corpus_path = output.parent / "checked-corpus-occurrences.json"
             if change == "symlink-corpus":
@@ -7435,9 +7453,15 @@ def test_physical_replay_export_requires_the_checked_receipt_per_case(tmp_path, 
             if change == "duplicate-corpus-pin":
                 ET.SubElement(props, "property", name="physical_checked_corpus_sha256", value=sha(corpus_raw))
     ET.ElementTree(xml).write(tmp_path / "physical-native-replay-junit.xml", encoding="utf-8")
+    environment = {"PHYSICAL_REPLAY_SHARD": shard}
+    python_options = ["-I", "-S", "-B"]
+    if shard == "8":
+        python_options = ["-B"]
+        environment.update(PYTHONPATH=str(checkout), IPFS_DATASETS_PY_MINIMAL_IMPORTS="1",
+                           HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1")
     result = subprocess.run(
-        [sys.executable, "-I", "-S", "-B", "-c", collector, *cases], cwd=tmp_path,
-        env={"PHYSICAL_REPLAY_SHARD": shard}, capture_output=True, text=True, timeout=20, check=False,
+        [sys.executable, *python_options, "-c", collector, *cases], cwd=tmp_path,
+        env=environment, capture_output=True, text=True, timeout=20, check=False,
     )
     official = tmp_path / "physical-native-replay-build-receipt.json"
     signed = tmp_path / "physical-native-direct-signed-build-receipt.json"
@@ -10210,6 +10234,7 @@ def _assert_source_bound_multi_use_release_scope(scope, manifest, direct_uses):
 
 def test_physical_multi_use_component_observer_routes_v7_and_retains_scope(tmp_path, monkeypatch):
     """Replay the signed physical fixture through the authored Native boundary."""
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_lake_v2 as wire
     from ipfs_datasets_py.logic.autoformal import legal_corpus_shared_lake as shared
     from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
     from tests.unit.logic.autoformal import test_corpus_release_cli as physical
@@ -10251,7 +10276,12 @@ def test_physical_multi_use_component_observer_routes_v7_and_retains_scope(tmp_p
         **dict.fromkeys(("axiom_observations_passed", "build_passed", "manifest_coverage_passed",
                         "executed_project_readback_passed"), True),
     })
-    packet = tuple(sorted({"build-receipt.json": receipt, **bodies}.items()))
+    inputs = {f"{prefix}/{name}": text.encode("utf-8")
+              for prefix in ("project", "executed-inputs") for name, text in project.files}
+    packet = tuple(sorted({"build-receipt.json": receipt,
+                           "project/corpus-manifest.json": project.manifest_json.encode("utf-8"),
+                           "stdout.txt": b"", "stderr.txt": b"", "runner-error.txt": b"",
+                           **inputs, **bodies}.items()))
     _, inventory = native._reviewed_physical_retained_packet_v2(packet)
     pins = {
         "expected_receipt_sha256": sha(receipt),
@@ -10278,6 +10308,11 @@ def test_physical_multi_use_component_observer_routes_v7_and_retains_scope(tmp_p
     def check_version(*, reviewed_version):
         assert reviewed_version == 7
 
+    def check_physical_context(_owners, *, reviewed_version):
+        # The V4 context guard closes over the actual Native owner. This
+        # authored test substitutes that boundary as well as the V7 opener.
+        assert reviewed_version == 3
+
     def check_handle(offered, *, reviewed_version, **observed_profiles):
         check_version(reviewed_version=reviewed_version)
         assert offered is handle and observed_profiles == profiles
@@ -10290,15 +10325,18 @@ def test_physical_multi_use_component_observer_routes_v7_and_retains_scope(tmp_p
         return opened
 
     monkeypatch.setattr(native, "_live_entry_guard", lambda version: check_version(reviewed_version=version))
+    monkeypatch.setattr(native, "_live_success_guard", check_physical_context)
     monkeypatch.setattr(native, "_live_handle_entry", check_handle)
     monkeypatch.setattr(native, "_live_integrity_checker", lambda owners, **kw: check_version(**kw))
     monkeypatch.setattr(native, "load_verified_reviewed_physical_definition_realization_native_v2", load)
     current_review = _source_bound_release_review_options(options)
     current_review["current_source_binding_trust"] = _lir02_current_source_trust(
         options["bound_component_inputs"], current_review["at_time_utc"], revoked=False)
-    result = release.observe_reviewed_source_bound_native_component_v1(
+    result = release.observe_reviewed_source_bound_native_corpus_v1(
         handle, packet, project, *operands, **options, **pins, current_review=current_review,
-        expected_compiled_artifact_sha256s={path: sha(raw) for path, raw in bodies.items()})
+        expected_compiled_artifact_sha256s={path: sha(raw) for path, raw in bodies.items()},
+        expected_reviewed_corpus_graph=(options["expected_graph_sha256"], graph["record_cid"]),
+        retain_checked_corpus_archive=True)
     assert loaded == [handle]
     review = result["current_review_observation"]
     checked = result["checked_whole_project_observation"]
@@ -10319,6 +10357,28 @@ def test_physical_multi_use_component_observer_routes_v7_and_retains_scope(tmp_p
     assert checked["proof_authority"] is checked["proof_receipt_issued"] is False
     assert result["release_ready"] is result["admitted"] is result["Lean_admitted"] is False
     assert result["training_mask"] == result["evaluation_gold_mask"] == 0
+    corpus = result["checked_corpus_occurrences"]
+    rows = corpus["rows"]
+    assert [row["corpus_row"]["source_occurrence_cid"] for row in rows] == [
+        unit["source_occurrence_cid"] for unit in manifest["units"]]
+    assert len({row["corpus_row"]["source_occurrence_cid"] for row in rows}) == 4
+    assert len({row["corpus_row"]["entry_cid"] for row in rows}) == 1
+    declarations = [item for row in rows for item in row["checked_declarations"]]
+    assert len(declarations) == 38
+    assert {item["declaration"] for item in declarations} == set(obligations)
+    assert all(item["compiled_artifact"]["sha256"] == sha(bodies[item["compiled_artifact"]["path"]])
+               for item in declarations)
+    record = wire.decode_parent_replay_value_v1(
+        result["retained_checked_corpus_archive_raw"],
+        expected_payload_sha256=result["expected_retained_checked_corpus_archive_sha256"])
+    occurrence_raw = canonical(corpus)
+    assert record == {
+        "occurrences_raw": occurrence_raw,
+        "expected_occurrences_sha256": sha(occurrence_raw),
+        "review_raw": canonical(review),
+        "checked_project_raw": canonical(checked),
+        "packet_files": [list(pair) for pair in packet],
+    }
 
 
 @pytest.mark.parametrize("reverse_duty_uses", [False, True], ids=["review-order", "reversed-review-order"])
