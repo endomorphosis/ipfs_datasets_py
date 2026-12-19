@@ -13479,6 +13479,10 @@ Typed alpha renaming preserves distinct IDs for repeated bound occurrences and r
 
 Saved benchmark reports score assignment-to-outcome evidence separately from formal evidence. Counterexample variable names contribute to their own scenario evidence only. A separate tokenizer-only check on three retained fictional training rows measured full target lengths of 1,355, 1,587, and 1,963 of 4,096 tokens, all with exact reconstruction. A bounded optimizer experiment still awaits resource admission.
 
+Saved physical held-out handoffs now compare the retained Lean assumption list with every exact reviewed typed target. The local regression rejects a changed summary and a different assumption in a later occurrence, even when the occurrence digests still match the offered rows. The source-definition premise remains explicit. This check covers saved fictional evidence.
+
+Source-contrast scoring preserves actor sorts for free variables and extension binders. It still recognizes a pure bound-name change as the same typed structure. Four focused controls reproduced the earlier omissions. All 20 focused cases, 80 related scorer cases, and 84 integrated evaluation cases passed in their respective local runs. Persisted identity and historical report schemas remain unchanged.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer

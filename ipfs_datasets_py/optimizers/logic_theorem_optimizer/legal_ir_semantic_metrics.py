@@ -4092,7 +4092,8 @@ def score_complete_norm_source_contrasts(examples, pairs, *,
         wire = payload["typed_expression"]
         expression = TypedExpression.from_dict(wire)
         try:
-            root = algebra.semantic_identity(expression.root)
+            # Persisted v1 identities omit free sorts and extension scope.
+            root = algebra._typed_alpha_key(expression.root)
         except AlgebraError:
             return None
         roles = {row["symbol"]: row["roles"] for row in payload["argument_roles"]}
@@ -4105,7 +4106,7 @@ def score_complete_norm_source_contrasts(examples, pairs, *,
             del symbol["metadata"]
         signature["symbols"].sort(key=_complete_norm_payload_wire)
         profiles = _complete_norm_payload_wire([payload["profile"], wire["family"], wire["profile"]])
-        structure = _complete_norm_payload_wire([root, roles])
+        structure = root, _complete_norm_payload_wire(roles)
         return profiles, structure, _complete_norm_payload_wire(signature)
 
     details = []

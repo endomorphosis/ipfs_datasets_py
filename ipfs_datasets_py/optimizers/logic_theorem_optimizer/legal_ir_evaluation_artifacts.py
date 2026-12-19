@@ -1564,6 +1564,7 @@ def _check_saved_physical_corpus_handoff(evidence, admission, references):
                      is retained["source_definition_premise_required"] is True
                  and type(retained["formal_assumptions"]) is list
                  and retained["fixture_only"] is (receipt["provenance_kind"] == "fictional_fixture"))
+            retained_assumptions = canonical_dag_json_bytes(retained["formal_assumptions"])
     except ValueError as error:
         raise InvalidEvaluationArtifactError(message) from error
     need(sha256(canonical_dag_json_bytes(receipt)).hexdigest() == evidence["sha256"])
@@ -1608,9 +1609,11 @@ def _check_saved_physical_corpus_handoff(evidence, admission, references):
                 graph_cids = ("graph_unit_record_cid", "graph_ast_record_cid", "interpretation_record_cid")
                 contracts.require_keys(checked, {"corpus_row", "kind", "complete_ir_sha256",
                     "checked_declarations", *graph_cids}, "physical corpus checked reference occurrence")
+                reference_ir = reference["canonical_ir"]
                 need(checked["corpus_row"] == physical and checked["kind"] in ("definition", "norm")
+                     and retained_assumptions == canonical_dag_json_bytes(reference_ir.get("assumptions"))
                      and checked["complete_ir_sha256"] == sha256(
-                         canonical_dag_json_bytes(reference["canonical_ir"])).hexdigest()
+                         canonical_dag_json_bytes(reference_ir)).hexdigest()
                      and type(checked["checked_declarations"]) is list
                      and len(checked["checked_declarations"]) >= 5)
                 for field in graph_cids:
