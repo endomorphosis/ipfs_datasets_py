@@ -253,6 +253,12 @@ reviewed rows. It checks the exact producer receipt fields, access flags,
 input commitments and token digest formats. It uses the recorded tokens
 without repeating tokenization, generation or training. Compare output
 limits only after checking that each trace stopped for the reported reason.
+For saved decoder traces, `generation_token_observations` reports the number
+of recorded emissions by generation outcome over the same held-out cohort.
+It excludes the opening BOS and counts any recorded terminal token, including
+EOS on an abstention. Failed invocations remain in the denominator with
+token counts unset. Generic callbacks have no decoder token observations.
+Inference compute, monetary cost and legal acceptance remain unmeasured.
 
 When both held-out artifacts select `canonical-typed-expression-wire/v1`,
 `compare_reviewed_source_span_retention` checks the evaluation cache keys

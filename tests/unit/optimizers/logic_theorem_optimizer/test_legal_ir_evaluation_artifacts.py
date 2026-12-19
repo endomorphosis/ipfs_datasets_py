@@ -1962,6 +1962,7 @@ def test_reviewed_retention_reports_observed_wall_clock_and_unmeasured_cost(revi
 
     assert report["denominator"] == 3
     assert report["before_outcome_counts"]["abstained"] == 3 and report["after_exact"] == 2
+    assert "generation_token_observations" not in report
     for side, artifact in (("before", abstained), ("after", after)):
         payload = artifact.to_dict()["compiler_artifact"]["reviewed_source_span_producer_evaluation"]
         observation = report["runtime_observations"][side]
@@ -2772,6 +2773,20 @@ def test_reviewed_mixed_retention_accepts_actual_v3_changed_checkpoint_pair(revi
         assert payload["admission_before"]["training_mask"] == payload["admission_after"]["evaluation_gold_mask"] == 0
     outcome = "abstained" if case == "complete" else "error"
     assert report["before_outcome_counts"][outcome] == report["after_outcome_counts"][outcome] == 3
+    token_observations = report.get("generation_token_observations")
+    expected = {
+        "trace_row_count": 3 if case == "complete" else 0,
+        "emitted_token_count": 3 if case == "complete" else None,
+        "emitted_token_counts_by_outcome": {"abstained": 3} if case == "complete" else None,
+    }
+    assert token_observations == {
+        "scope": "saved_emitted_token_ids_excluding_opening_bos",
+        "denominator": 3,
+        "before": expected,
+        "after": expected,
+    }
+    for observation in report["runtime_observations"].values():
+        assert observation["compute_and_cost"]["inference_tokens"] is None
     assert set(report["before_complete_norm_scores"]["metric_denominators"].values()) == {3}
     assert set(report["after_complete_norm_scores"]["metric_denominators"].values()) == {3}
     assert set(report["before_complete_norm_scores"]["metric_numerators"].values()) == {0}
@@ -2780,6 +2795,22 @@ def test_reviewed_mixed_retention_accepts_actual_v3_changed_checkpoint_pair(revi
         assert left["input_receipt"]["target_access_performed"] is False
     else:
         assert left["input_receipt"] is None
+
+
+def test_reviewed_mixed_retention_accepts_omitted_failed_token_trace(reviewed_mixed_normal_retention_artifacts):
+    before, after = reviewed_mixed_normal_retention_artifacts["errors"]
+    expected = _compare_reviewed_retention(before, after)
+    offered = after.to_dict()
+    call = offered["metadata"]["source_generation_observation"]["last_call"]
+    assert call["completed"] is False and call["raw_generation_outputs"] is None
+    del call["raw_generation_outputs"]
+    omitted = _reseal_reviewed_retention(after, offered)
+
+    report = _compare_reviewed_retention(before, omitted)
+    assert report["after_artifact_sha256"] != expected["after_artifact_sha256"]
+    assert report["generation_token_observations"] == expected["generation_token_observations"]
+    assert report["cases"] == expected["cases"]
+    assert report["denominator"] == report["after_outcome_counts"]["error"] == 3
 
 
 def _recommit_mixed_retention(artifact, offered, *, prefix="reviewed-decoder-source-producer/v2:"):
@@ -5619,14 +5650,22 @@ def test_reviewed_digest_omitted_retention_controlled_complete_replays_pure_asse
         assert report["counts"]["retained"] == 3
 
 
-@pytest.mark.parametrize("outcome", ("incomplete", "abstained", "invalid"))
+@pytest.mark.parametrize(("outcome", "emitted_tokens"), (
+    ("incomplete", 3), ("abstained", 3), ("invalid", 6),
+))
 def test_reviewed_digest_omitted_retention_controlled_noncomplete_preserves_nullable_text(
-        reviewed_digest_omitted_retention_artifacts, outcome):
+        reviewed_digest_omitted_retention_artifacts, outcome, emitted_tokens):
     panels = [_controlled_digest_omitted_retention_outputs(artifact, outcome=outcome)
         for artifact in reviewed_digest_omitted_retention_artifacts["normal"]]
     report = _compare_reviewed_retention(*panels)
     assert report["before_outcome_counts"][outcome] == report["after_outcome_counts"][outcome] == 3
     assert report["denominator"] == report["counts"]["still_incorrect"] == 3
+    for side in ("before", "after"):
+        assert report["generation_token_observations"][side] == {
+            "trace_row_count": 3,
+            "emitted_token_count": emitted_tokens,
+            "emitted_token_counts_by_outcome": {outcome: emitted_tokens},
+        }
     for artifact in panels:
         call = artifact.to_dict()["metadata"]["source_generation_observation"]["last_call"]
         assert all(row["assembled_full_target_sha256"] is None for row in call["output_derivation"])

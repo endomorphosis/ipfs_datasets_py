@@ -2327,6 +2327,9 @@ def compare_reviewed_source_span_retention(before, after, *, expected_before_sha
     observed input commitments: only checkpoint artifacts and their derived
     profile ID may vary. Generic callbacks require the same literal profile.
     Saved generation traces must fit the budget, including the initial BOS.
+    Token observations count recorded emitted IDs by generation outcome,
+    excluding the initial BOS and including recorded terminal IDs. Failed
+    invocations keep the cohort in the denominator with token counts unset.
     Completed full-wire observations must retain the candidate's exact
     canonical generated text. Digest-omitted observations replay strict
     saved-text assembly through the pure input owner. Both checks use the
@@ -3347,6 +3350,27 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
         "scope": "paired_full_nine_payload_exactness_on_one_declared_frozen_heldout_component",
         "current_admission_replayed": False, "loaded_checkpoint_identity_verified": False,
         "heldout_generalization_established": False, "proof_authority": False}
+
+    if prior_generation is not None:
+        def emitted_token_observation(panel):
+            call = panel["metadata"]["source_generation_observation"]["last_call"]
+            raw = call.get("raw_generation_outputs")
+            if raw is None:
+                return {"trace_row_count": 0, "emitted_token_count": None,
+                        "emitted_token_counts_by_outcome": None}
+            counts_by_outcome = Counter()
+            for item in raw:
+                counts_by_outcome[item["outcome"]] += len(item["generated_token_ids"]) - 1
+            return {"trace_row_count": len(raw), "emitted_token_count": sum(counts_by_outcome.values()),
+                    "emitted_token_counts_by_outcome": dict(counts_by_outcome)}
+
+        result["generation_token_observations"] = {
+            "scope": "saved_emitted_token_ids_excluding_opening_bos",
+            "denominator": len(cases),
+            "before": emitted_token_observation(previous),
+            "after": emitted_token_observation(current),
+        }
+
     def paired_audit_coverage(prior, current, status, count_field):
         counts = dict.fromkeys(match_labels.values(), 0)
         for left, right in zip(prior["cases"], current["cases"], strict=True):

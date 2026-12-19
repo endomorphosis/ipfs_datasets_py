@@ -12743,6 +12743,10 @@ Both reviewed relational lowering profiles require exact built-in Bool for the r
 
 Retention now replays both complete-candidate syntax audits with the same pinned source, governing context and selection facts. It reports paired syntax coverage separately from literal exactness over the same cohort, including unsupported and incomplete cases. The V3 audit can accompany typed-structure scoring.
 
+Installed Lean 4.34.1 on AArch64 compiled both retained mixed §7214 alternatives plus the identity and empty-carrier witnesses on Datasets `e85adf89`. Three offline Lake projects checked the two retained hypotheses and a signed fictional mixed graph. Each project matched its seven executed inputs and reported empty axiom dependencies for five named theorems. Their build receipt digests are in the mixed relational norm guide. The statutory alternatives still await review.
+
+Saved normal-source retention now counts recorded emitted tokens by generation outcome for the frozen cohort, excluding the opening BOS and including recorded terminal tokens. Failed invocations preserve every case with token counts unavailable, including older records that omit the trace field. Eighteen local tests replayed saved fictional and generic controls. Inference compute, monetary cost, and legal acceptance remain unmeasured.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer
