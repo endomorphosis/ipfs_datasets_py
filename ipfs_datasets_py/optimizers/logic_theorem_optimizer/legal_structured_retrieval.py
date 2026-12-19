@@ -659,7 +659,13 @@ def _screen_reviewed_heldout_context(value, *, heldout_evaluation, reference_row
                 _require(not any(alpha_equivalent(child, candidate) for candidate in candidates),
                          "alpha-equivalent query target subtree in rich producer context")
 
-    def screen(item, depth=0, *, signature_bound=False):
+    # Only fields consumed as logical children inherit the envelope's scope.
+    structural_child_roles = {
+        "node": {"arguments": "node", "extension": "extension"},
+        "extension": {"children": "node"},
+    }
+
+    def screen(item, depth=0, *, signature_role=None):
         nonlocal nodes, remaining
         nodes += 1
         _require(nodes <= bound.MAX_NODES and depth <= bound.MAX_DEPTH,
@@ -675,7 +681,7 @@ def _screen_reviewed_heldout_context(value, *, heldout_evaluation, reference_row
             _require(bound._guard(item).sha256 not in targets, "query target subtree in rich producer context")
             if type(item) is list:
                 for child in item:
-                    screen(child, depth + 1, signature_bound=signature_bound)
+                    screen(child, depth + 1, signature_role=signature_role)
                 return
             envelope_root = False
             if ((typed_targets or typed_structures) and "expression_id" in item
@@ -690,7 +696,7 @@ def _screen_reviewed_heldout_context(value, *, heldout_evaluation, reference_row
                     envelope_root = True
                     screen_expression(decoded)
             kind = item.get("kind")
-            if (not signature_bound and type(kind) is str and kind in detached_roots
+            if (signature_role is None and type(kind) is str and kind in detached_roots
                     and item.get("schema_version") == LOGIC_NODE_SCHEMA_VERSION):
                 # The root alone carries its closed binding structure, while
                 # a full expression retains the vocabulary check above.
@@ -706,10 +712,10 @@ def _screen_reviewed_heldout_context(value, *, heldout_evaluation, reference_row
                              "alpha-equivalent query target subtree in rich producer context")
             for key in item:
                 screen(key, depth + 1)
+            field_roles = structural_child_roles.get(signature_role, {})
             for key, child in item.items():
-                bound_child = (envelope_root and key == "root") or (
-                    signature_bound and key in ("arguments", "extension", "children"))
-                screen(child, depth + 1, signature_bound=bound_child)
+                child_role = "node" if envelope_root and key == "root" else field_roles.get(key)
+                screen(child, depth + 1, signature_role=child_role)
 
     screen(value)
 
