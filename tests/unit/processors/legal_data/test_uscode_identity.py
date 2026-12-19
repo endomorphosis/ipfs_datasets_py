@@ -33,6 +33,7 @@ from ipfs_datasets_py.processors.legal_data.uscode_identity import (
     identity_from_row,
     load_collision_fixture,
     load_collision_fixture_payload,
+    logical_occurrence_provision_id,
     naive_truncated_section_token,
     normalize_dash_chars,
     normalize_section_token,
@@ -130,6 +131,25 @@ def test_dash_pairs_collide_under_naive_truncation_but_not_repaired_ids(collisio
         assert len(repaired) == len(members)
         checked += 1
     assert checked >= 10
+
+
+@pytest.mark.parametrize("section", ["10001a-2", "10001a–2", "10001-2.1", "10001a-2-4"])
+def test_hyphenated_section_keeps_the_full_token_for_logical_comparison(section):
+    root = f"usc:us:99:{section}"
+    embedded = parse_legal_id(f"{root}(A)(1)", strict_qualifiers=True)
+    qualified = parse_legal_id(f"{root}(A);subsection=1", strict_qualifiers=True)
+    assert embedded.legal_id != qualified.legal_id
+    assert embedded.canonical_citation == qualified.canonical_citation
+    assert logical_occurrence_provision_id(embedded.legal_id) == qualified.legal_id
+
+
+@pytest.mark.parametrize("other", [
+    "10001a(A)(1)", "2(A)(1)", "10001a-3(A)(1)", "10001a-2(a)(1)",
+    "10001a-2(A);subsection=2", "10001a-2(A)(1);note=second",
+])
+def test_hyphenated_section_does_not_collapse_to_an_endpoint_or_sibling(other):
+    key = logical_occurrence_provision_id("usc:us:99:10001a-2(A)(1)")
+    assert key != logical_occurrence_provision_id("usc:us:99:" + other)
 
 
 def test_naive_truncation_drops_en_dash_range_tail():

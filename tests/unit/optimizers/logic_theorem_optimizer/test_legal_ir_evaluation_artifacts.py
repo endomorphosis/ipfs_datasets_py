@@ -3594,6 +3594,11 @@ def test_reviewed_rich_heldout_checks_logical_subsections_before_producer(same_i
 @pytest.mark.parametrize("version", ["v2", "v3"])
 @pytest.mark.parametrize(("train_provision", "holdout_provision", "overlap"), [
     pytest.param("9999(b)(2)", "9999(b);subsection=2", True, id="same-subsection"),
+    pytest.param("9999a-2(b)(2)", "9999a-2(b);subsection=2", True, id="hyphenated-alias"),
+    pytest.param("9999a-2(b)", "9999a-2(b);subsection=2", True, id="hyphenated-train-parent"),
+    pytest.param("9999a-2(b)(2)", "9999a-2;subsection=b", True, id="hyphenated-holdout-parent"),
+    pytest.param("9999a-2(b)(2)", "9999a-2(b);subsection=3", False, id="hyphenated-siblings"),
+    pytest.param("9999a-2(b)(2)", "9999a-3(b);subsection=2", False, id="hyphenated-other-section"),
     pytest.param("9999(b)(2)", "9999(b);subsection=3", False, id="distinct-siblings"),
     pytest.param("9999(b)(A)", "9999(b);subsection=a", False, id="case-distinct-siblings"),
     pytest.param("9999(b)", "9999(b);subsection=2", True, id="train-parent"),

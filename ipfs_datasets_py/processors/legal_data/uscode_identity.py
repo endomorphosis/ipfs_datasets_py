@@ -601,6 +601,19 @@ def parse_legal_id(legal_id: str, *, strict_qualifiers: bool = False) -> LegalId
     )
 
 
+def split_section_path(section: str) -> Optional[tuple[str, str]]:
+    """Split a normalized section into its full token and parenthesized path.
+
+    Keep dashed tokens intact. Comparing subdivisions of the same token
+    does not imply that a range is equivalent to either endpoint.
+    """
+    match = re.fullmatch(
+        r"([0-9][A-Za-z0-9]*(?:[.-][A-Za-z0-9]+)*)((?:\([A-Za-z0-9]+\))*)",
+        section,
+    )
+    return match.groups() if match else None
+
+
 def logical_occurrence_provision_id(provision_id):
     """Compare source occurrences while retaining the original signed identity."""
     if not provision_id.lower().startswith("usc:"):
@@ -609,12 +622,12 @@ def logical_occurrence_provision_id(provision_id):
         identity = parse_legal_id(provision_id, strict_qualifiers=True)
         # Move only the final lowercase label into the separate qualifier.
         # Keep any earlier components, including their case and repeated labels.
-        embedded = re.fullmatch(
-            r"([0-9][A-Za-z0-9]*(?:\.[A-Za-z0-9]+)*(?:\([A-Za-z0-9]+\))*)\(([a-z0-9]+)\)",
-            identity.section,
-        )
-        if embedded and identity.subsection in (None, embedded[2]):
-            identity = replace(identity, section=embedded[1], subsection=embedded[2])
+        section = split_section_path(identity.section)
+        if section:
+            base, path = section
+            last = re.search(r"\(([a-z0-9]+)\)\Z", path)
+            if last and identity.subsection in (None, last[1]):
+                identity = replace(identity, section=base + path[:last.start()], subsection=last[1])
         return identity.legal_id
     except ValueError as error:
         raise ValueError("invalid U.S. Code provision identity") from error

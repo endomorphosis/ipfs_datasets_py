@@ -390,6 +390,15 @@ requested year stays separate from any publication date. Annual GovInfo
 files retain their year. Mixed title or release rows fail before the
 exporter opens the destination file.
 
+Keep the entire normalized U.S. Code section when comparing reviewed
+uses and separating training from evaluation. For example, the fictional
+addresses `10001a-2(A)(1)` and `10001a-2(A);subsection=1` identify the
+same subdivision. Review compares occurrences in the same revision.
+The evaluation split also keeps a parent and its descendants together
+across releases. A different token such as `10001a-3` stays distinct.
+These checks preserve the original signed fields and never expand a
+range into its endpoints.
+
 LegalIR evaluation artifacts that include a graph carry the same
 compiler payload, embedding and graph identity as the corresponding
 nodes. The runner can supply separate scores, per-view results and extra
