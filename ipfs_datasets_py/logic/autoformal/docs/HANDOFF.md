@@ -15328,3 +15328,65 @@ The compact physical receipt has SHA-256 `45c172d3a34bb17ef76431d92e729efcab04d9
 The existing integration test passed on published `16774539569be9ba7a197683bd84d96af2305bf9` with Lean 4.34.1 and verifier v11. Its fictional formal obligation exercised version discovery, live declaration-bound compilation, normal receipt issuance, disk round-trip and cold exact-context reuse. The version command and both compiles completed. The elaborated reports list no axiom dependencies for the selected declaration. Reuse and the refusal controls issued zero native commands. Changed source, obligation, assumptions, declaration, proposition, toolchain, backend profile, interpretation and dependency were refused.
 
 The Source lease and all three native processes closed. The current cache evidence has SHA-256 `fa4019903d1a15d9545665a9a674b15c1f1667b6f86a4c9a01b1a0adec71effb`; the exact evidence package is staged through the existing Publicus publisher.
+
+### Preserve the proof record selected for migration
+
+The LegalIR migration adapter now takes one detached JSON copy before
+checking the record. Previously, reusing a nested artifact or theorem
+receipt could change a pending projection under its original key. A TTL
+callback could also change the legacy entry digest after validation. The store
+refused the altered proof, leaving the original import unusable.
+
+The migration tests reproduced ten failures. The final 252 local checks
+covered migration, cache, store and fixture loader behavior. They overlap
+151 of the 1,004 checks on the earlier base. One managed SQL case was
+deselected. A separate offline replay used a fictional Lean 4.34.1 record
+with and without its optional addresses. Before the repair, eight of
+twelve edits changed the queued entry and six changed its digest. After
+the repair, all twelve preserved the exact entry and digest through the
+in-memory store. The replay started no compiler or database service.
+The previous verification profile remains advisory. This change grants
+no statutory approval or new proof authority.
+
+### Carry retained official adjudications into candidate source application
+
+The assess-official-source-applications command accepts the retained official
+adjudication, its exact replay inputs, and separately selected application
+descriptor, policy, registry and group pins. It calls the existing application
+owner and writes candidate answer references for complete groups. Pending
+groups remain pending. Selection of a governing interpretation and admission
+remain independent decisions. The fictional file transition produced one
+candidate answer snapshot covering nine references. All 476 selected application
+and adjudication cases passed. The same five file controls passed with the
+snapshot change below installed. The real Title 10 pilot still awaits
+independent signed review and application decisions.
+
+### Refuse flat renderings that lose modal-perfect scope
+
+The compiler and both source-withheld renderer profiles now abstain when a
+flat action would lose the prior-completion meaning of constructions such as
+“may have filed.” Ordinary possession, quoted wording, prior completion expressed
+inside a separate condition, and an independent adjacent rule retain their
+covered behavior. All 1,522 selected cases passed, including 27 new cases and
+the 1,495 retained in order from the prior batch. These controls establish the
+supported syntax boundary on fictional language.
+
+### Preserve producer error reasons and reuse immutable scalar encodings
+
+Saved comparisons now report the ordered producer failure rows and their reasons
+even when token traces are unavailable. The existing error validation and
+denominators remain in force. Independent replay of the original compact
+standard callback failure preserved all three ResourceAdmissionDeadlineError
+rows and an unknown token count. The matched completed field-layout arm still
+replays 89 emitted tokens. The composed evaluator passed 28 selected controls,
+including the affected legacy numerical fixtures.
+
+The existing reviewed-input traversal now reuses the encoded frame for repeated
+bounded integers, booleans, and null within that traversal. It preserves exact
+typed framing, independent output copies and the original node, byte and nesting
+checks. All 436 snapshot and consumer cases passed with the traversal change.
+The same six consumer integration cases also passed with the combined
+application and evaluator files. An offline replay on the four pinned fictional admission operands
+preserved every earlier commitment. The largest operand took 53.44 ms median
+process CPU time per traversal before the change and 48.84 ms after it across
+alternating fixed repeats. The timing covers data traversal only.

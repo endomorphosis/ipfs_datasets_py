@@ -936,3 +936,100 @@ def test_bound_v2_legal_record_requires_the_canonical_record_validator() -> None
     with pytest.raises(ProofMigrationQuarantineError, match="bound legal proof"):
         normalize_legacy_record(RawLegacyRecord(record_index=2, line_number=0, payload=payload),
                                 family=ProofCacheFamily.LEGAL_IR)
+
+
+def _archived_legal_ir_record() -> dict:
+    # A genuine v2 wire on an older verification profile stays advisory.
+    path = (_REPO_ROOT / "tests/fixtures/legal_ir/proof_cache/verifier_v8"
+            / "fictional_bound_proof_record.json")
+    return json.loads(path.read_bytes())
+
+
+@pytest.mark.parametrize("factory", [_legal_record, _archived_legal_ir_record], ids=["v1", "v2"])
+@pytest.mark.parametrize("field", ["artifact", "theorem_receipts"])
+@pytest.mark.parametrize("during_ttl", [False, True], ids=["after_return", "during_ttl"])
+def test_legal_ir_migration_owns_the_input_it_validated(factory, field, during_ttl):
+    payload = factory()
+
+    def migrate(raw, ttl):
+        return normalize_legacy_record(RawLegacyRecord(1, 2, raw), family="legal_ir", family_ttl=ttl)
+
+    def reuse_input():
+        if field == "artifact":
+            payload["artifact"]["declaration_id"] = "unrelated declaration"
+        else:
+            payload["theorem_receipts"][0]["obligation_id"] = "other goal"
+
+    class FamilyTTL:
+        def __float__(self):
+            reuse_input()
+            return 60.0
+
+    reference = migrate(factory(), 60)
+    entry = migrate(payload, FamilyTTL() if during_ttl else 60)
+    if not during_ttl:
+        reuse_input()
+    assert payload != factory()
+    assert entry.status is reference.status is ResultStatus.CANDIDATE
+    assert entry.key == reference.key and entry.result_id == reference.result_id
+    assert entry.legacy_entry_digest == reference.legacy_entry_digest
+    assert entry.result_payload == reference.result_payload
+    assert entry.to_unified_entry(created_at=100) == reference.to_unified_entry(created_at=100)
+
+
+def test_legal_ir_migration_digests_the_original_binding_even_when_addresses_are_omitted():
+    from types import MappingProxyType
+
+    from ipfs_datasets_py.logic.common.duckdb_proof_store import proof_store_content_digest
+
+    raw = _archived_legal_ir_record()
+    complete = normalize_legacy_record(RawLegacyRecord(1, 2, raw), family="legal_ir")
+    for name in ("artifact_cid", "artifact_digest", "content_cid", "content_digest"):
+        del raw[name]
+    context = raw["proof_bindings"][0]["context"]
+    raw["proof_bindings"][0]["context"] = MappingProxyType(context)
+    raw["theorem_receipts"] = tuple(raw["theorem_receipts"])
+    original_digest = proof_store_content_digest(raw)
+
+    class FamilyTTL:
+        def __float__(self):
+            context["jurisdiction"] = "other jurisdiction"
+            return 60.0
+
+    entry = normalize_legacy_record(RawLegacyRecord(1, 2, raw), family="legal_ir", family_ttl=FamilyTTL())
+    assert proof_store_content_digest(raw) != original_digest != complete.legacy_entry_digest
+    assert entry.key == complete.key and entry.result_id == complete.result_id
+    assert entry.result_payload == complete.result_payload
+    assert entry.legacy_entry_digest == original_digest
+
+
+@pytest.mark.parametrize("name", ["proof_bindings", "theorem_receipts"])
+def test_legal_ir_migration_does_not_repair_wrong_array_types(name):
+    from collections import UserList
+
+    raw = _archived_legal_ir_record()
+    raw[name] = UserList(raw[name])
+    with pytest.raises(ProofMigrationQuarantineError, match="bound legal proof"):
+        normalize_legacy_record(RawLegacyRecord(1, 2, raw), family="legal_ir")
+
+
+def test_legal_ir_migration_keeps_current_evidence_through_store_conversion():
+    from ipfs_datasets_py.logic.common.duckdb_proof_store import DuckDBProofStore
+    from tests.unit.logic.legal_ir.test_proof_cache import _bound_record
+
+    record, *_ = _bound_record()
+    payload = record.to_dict()
+    entry = normalize_legacy_record(RawLegacyRecord(1, 2, payload), family="legal_ir")
+    assert entry.status is ResultStatus.PROVED
+    payload["artifact"]["proof_obligations"].clear()
+    payload["theorem_receipts"][0]["assumption_ids"].append("other-assumption")
+    store = DuckDBProofStore()
+    assert store.put(entry.to_unified_entry(created_at=100), now=100).usable
+    saved = store.get(entry.key, now=101)
+    assert saved is not None
+    assert saved.result_id == record.content_cid
+    evidence = saved.result_payload.to_dict()
+    expected = record.to_dict()
+    for key in ("artifact", "theorem_receipts", "proof_bindings"):
+        assert evidence[key] == expected[key]
+    assert evidence["legal_or_statutory_admission_claimed"] is False

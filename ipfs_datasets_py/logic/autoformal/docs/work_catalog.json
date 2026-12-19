@@ -42441,6 +42441,17 @@
       "required_for_catalog_check": false,
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY",
       "scope": "Source response readiness, counted-object fidelity, and matched compact decoder observations."
+    },
+    {
+      "evidence_ordinal": 764,
+      "id": "legalir-file-application-perfect-modals-and-observed-errors-20261219",
+      "path": "/home/barberb/codex-recovery/2026-12-16/reviewed-input-json-snapshot-throughput-G0tqqbN0/publication-rebound-LCmxAX/legalir-file-application-perfect-modals-and-observed-errors-20261219.json",
+      "observed_bytes": 9336,
+      "observed_sha256": "e6024f8ce9b213135e8ee66724d263433c1d23b62a1e69f4f333aa7db889f55f",
+      "root": "artifact_workspace",
+      "required_for_catalog_check": false,
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY",
+      "scope": "Candidate source application, modal-perfect fidelity, and exact saved decoder dispositions."
     }
   ]
 }

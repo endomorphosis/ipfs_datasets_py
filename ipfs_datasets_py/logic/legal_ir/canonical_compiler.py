@@ -973,9 +973,11 @@ def _project_legal_norms(
     from .canonical_source_guards import (
         SUBJECT_EXCEPTION_UNREPRESENTED,
         drops_alternative_clause,
+        UNREPRESENTED_PERFECT_MODAL_PREDICATE,
         has_deemed_predicate,
         has_unrepresented_actor_participation,
         has_unrepresented_condition_direction,
+        has_unrepresented_perfect_modal_predicate,
         separate_scope_provisos,
         subject_exception_spans,
     )
@@ -1085,6 +1087,13 @@ def _project_legal_norms(
                 unsupported.append(_UnsupportedProjection(
                     code="typed_deontic.unrepresented_condition_direction",
                     message="The flat condition list cannot preserve the relation expressed by this clause.",
+                    norm=norm,
+                    norm_index=norm_index,
+                ))
+            if has_unrepresented_perfect_modal_predicate(source_text, field_spans=field_spans):
+                unsupported.append(_UnsupportedProjection(
+                    code=f"typed_deontic.{UNREPRESENTED_PERFECT_MODAL_PREDICATE}",
+                    message="A modal over prior completion needs a separate interpretation.",
                     norm=norm,
                     norm_index=norm_index,
                 ))

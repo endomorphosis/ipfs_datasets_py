@@ -805,9 +805,13 @@ false. Three projections preserve different evidence.
   source, IR, toolchain, record and envelope digests and byte count to
   the property. Swapping records with identical obligations and context
   now fails even after recomputing the entry checksum.
-* [Migration](../../common/duckdb_proof_migration.py) retains the
-  bindings. On readback, reconstruct the bound record and recompute its
-  original migration key, status, identifier and complete result payload.
+* [Migration](../../common/duckdb_proof_migration.py) takes a detached
+  copy of the input before checking the record and converting its TTL.
+  The legacy digest identifies that input, including any omitted fields.
+  The store key uses the verified addresses. A caller can reuse its
+  input after normalization without changing the pending entry.
+  On readback, reconstruct the bound record and recompute its original
+  migration key, status, identifier and complete result payload.
 
 Keep earlier aggregates for inspection. Regenerate a current projection
 from the original proof record. Do not relabel a stored row. A coverage

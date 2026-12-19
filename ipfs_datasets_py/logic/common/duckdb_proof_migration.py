@@ -39,6 +39,7 @@ from ..backends.cache_protocol import (
 from ..backends.results import ResultAuthority, ResultStatus
 from ..families.models import EvidenceAuthority
 from ..ir_core.claims import FrozenMap
+from ..ir_core.schema_registry import canonical_payload_bytes
 from .proof_cache import decode_proof_cache_json
 from .duckdb_proof_store import (
     DuckDBProofStore,
@@ -1751,7 +1752,16 @@ def _normalize_legal_ir(
 ) -> NormalizedLegacyEntry:
     if not isinstance(record.payload, Mapping):
         raise ProofMigrationQuarantineError("legal_ir entry must be a mapping")
-    payload = dict(record.payload)
+    # Validate, project and digest the same detached input. Address inference
+    # must not change the original digest, even if a TTL callback reuses the
+    # source buffer before the store entry is built.
+    raw = dict(record.payload)
+    try:
+        payload = decode_proof_cache_json(canonical_payload_bytes(raw).decode("utf-8"))
+    except (TypeError, ValueError, RecursionError) as exc:
+        if raw.get("schema_version") == "legal-proof-record/v2":
+            raise ProofMigrationQuarantineError("invalid bound legal proof record") from exc
+        raise ProofMigrationQuarantineError("invalid legal_ir record") from exc
 
     # Index-only rows (CID strings) cannot form a full proof key — quarantine.
     if set(payload.keys()) <= {"value", "_collection", "cid"} or isinstance(
