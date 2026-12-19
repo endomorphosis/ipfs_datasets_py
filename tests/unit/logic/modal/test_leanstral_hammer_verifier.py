@@ -575,3 +575,177 @@ def test_hammer_audit_checks_selected_source_and_each_copy(case):
     if not expected:
         assert report.reasons
         assert not report.candidate_results
+
+
+@pytest.mark.parametrize('required', [True, False])
+@pytest.mark.parametrize('verified', [True, False])
+def test_hammer_proof_requirement_controls_acceptance_without_granting_trust(required, verified):
+    task = _task()
+    proposal = _proposal(task, "obligation(agency, provide_notice) unless exception(emergency)")
+    calls = []
+
+    def check(itp_system, proof_script, goal, selected_premises):
+        calls.append(goal.statement)
+        return HammerVerification(
+            verified=verified, checker="fixture-kernel", error="" if verified else "type mismatch"
+        )
+
+    report = verify_leanstral_hammer_candidates(
+        task, proposal,
+        config=LeanstralHammerVerifierConfig(
+            require_hammer_proof=required,
+            hammer_config=LegalIRHammerConfig(
+                max_premises=32, timeout_seconds=1,
+                verify_reconstruction=True, trusted_requires_reconstruction=True,
+            ),
+        ),
+        backends=[_proved_backend()], kernel_verifier=check,
+    )
+    candidate, = report.candidate_results
+    assert calls and candidate.hammer_report.trusted_count == int(verified)
+    assert report.accepted is candidate.accepted is (verified or not required)
+    assert report.trusted is candidate.trusted is verified
+    assert report.trusted_candidate_count == int(verified)
+    assert report.to_dict()["trusted"] is verified
+    assert bool(candidate.verified_guidance) is verified
+    if not verified:
+        assert "reconstruction_failed" in report.reasons
+
+
+def _two_hammer_obligations():
+    task = _task()
+    first = task.proof_obligations[0]
+    second = dict(first, obligation_id=first["obligation_id"] + "-second")
+    return replace(task, proof_obligations=(first, second))
+
+
+@pytest.mark.parametrize('required', [True, False])
+@pytest.mark.parametrize('limit', [0, 1, 2])
+def test_hammer_candidate_trust_requires_all_selected_goals(required, limit):
+    task = _two_hammer_obligations()
+    ids = [item["obligation_id"] for item in task.proof_obligations]
+    proposal = _proposal(
+        task, "obligation(agency, provide_notice) unless exception(emergency)",
+        proof_obligation_ids=ids,
+    )
+    calls = []
+    report = verify_leanstral_hammer_candidates(
+        task, proposal,
+        config=LeanstralHammerVerifierConfig(
+            require_hammer_proof=required,
+            hammer_config=LegalIRHammerConfig(
+                max_obligations=limit, max_premises=32, timeout_seconds=1,
+            ),
+        ),
+        backends=[_proved_backend(calls)],
+    )
+    result, = report.candidate_results
+    count = limit or len(ids)
+    assert len(calls) == result.hammer_report.trusted_count == count
+    assert [row["obligation_id"] for row in result.verified_guidance] == ids[:count]
+    assert report.trusted is result.trusted is (count == len(ids))
+    assert report.accepted is result.accepted is (count == len(ids) or not required)
+    assert report.trusted_candidate_count == int(count == len(ids))
+    if count < len(ids):
+        assert "incomplete_hammer_obligation_coverage" in report.reasons
+
+
+@pytest.mark.parametrize('required', [True, False])
+@pytest.mark.parametrize('problem', ['unresolved', 'ambiguous'])
+def test_hammer_candidate_requires_an_unambiguous_obligation_set(required, problem):
+    task = _two_hammer_obligations()
+    first, second = task.proof_obligations
+    ids = [first["obligation_id"]]
+    if problem == "unresolved":
+        ids.append("foreign-obligation")
+    else:
+        duplicate = dict(second, obligation_id=ids[0])
+        task = replace(task, proof_obligations=(first, duplicate))
+    proposal = _proposal(
+        task, "obligation(agency, provide_notice) unless exception(emergency)",
+        proof_obligation_ids=ids,
+    )
+    calls = []
+    report = verify_leanstral_hammer_candidates(
+        task, proposal,
+        config=LeanstralHammerVerifierConfig(require_hammer_proof=required),
+        backends=[_proved_backend(calls)],
+    )
+    assert not calls
+    assert not report.accepted and not report.trusted
+    assert report.candidate_results[0].hammer_report is None
+    assert "missing_matching_proof_obligation" in report.reasons
+
+
+@pytest.mark.parametrize(('attribute', 'wrong', 'reason'), [
+    ('schema_version', 'other', 'unexpected_schema_version'),
+    ('task_id', 'other', 'task_id_mismatch'),
+    ('target_modal_ir_hash', 'other', 'modal_ir_hash_mismatch'),
+    ('compiler_change_spec_id', 'other', 'compiler_change_spec_mismatch'),
+    ('forbidden_statement_keys', ('statement',), 'proposal_attempted_theorem_statement_override'),
+])
+def test_hammer_candidate_keeps_proposal_identity_checks(attribute, wrong, reason):
+    task = _task()
+    proposal = _proposal(task, "obligation(agency, provide_notice) unless exception(emergency)")
+    calls = []
+    report = verify_leanstral_hammer_candidates(
+        task, replace(proposal, **{attribute: wrong}),
+        config=LeanstralHammerVerifierConfig(require_hammer_proof=False),
+        backends=[_proved_backend(calls)],
+    )
+    assert not report.trusted and not report.accepted
+    assert not calls and not report.candidate_results and reason in report.reasons
+
+
+@pytest.mark.parametrize("change", ["statement", "selectors", "later_draft", "later_obligation"])
+def test_hammer_candidate_uses_the_selected_drafts_through_reconstruction(change):
+    task = _two_hammer_obligations()
+    original = "obligation(agency, provide_notice) unless exception(emergency)"
+    proposal = _proposal(task, original)
+    first, = proposal.drafted_logic_candidates
+    later, = _proposal(task, original, obligation_index=1).drafted_logic_candidates
+    proposal = replace(proposal, drafted_logic_candidates=(first, later))
+    expected = copy.deepcopy(proposal.drafted_logic_candidates)
+    calls = []
+
+    def check(itp_system, proof_script, goal, selected_premises):
+        if not calls:
+            if change == "statement":
+                first["candidate"] = "permission(agency, provide_notice)"
+            elif change == "selectors":
+                first["proof_obligation_ids"][0] = "unselected"
+            elif change == "later_draft":
+                later["candidate"] = "permission(agency, provide_notice)"
+            else:
+                task.proof_obligations[1]["obligation_id"] = "unselected"
+        calls.append(goal.statement)
+        return HammerVerification(verified=True, checker="fixture-kernel")
+
+    report = verify_leanstral_hammer_candidates(
+        task, proposal, backends=[_proved_backend()], kernel_verifier=check,
+        config=LeanstralHammerVerifierConfig(
+            hammer_config=LegalIRHammerConfig(
+                timeout_seconds=1, verify_reconstruction=True, trusted_requires_reconstruction=True,
+            ),
+        ),
+    )
+    assert calls == [original, original]
+    assert report.trusted and report.trusted_candidate_count == 2
+    for result, selected in zip(report.candidate_results, expected, strict=True):
+        assert result.candidate == selected
+        artifact, = result.verified_guidance
+        assert artifact["goal_statement_hash"] == hashlib.sha256(original.encode()).hexdigest()
+        assert artifact["proof_obligation_ids"] == selected["proof_obligation_ids"]
+
+
+@pytest.mark.parametrize("unrelated_id", [[], {"label": "other"}])
+def test_hammer_candidate_resolves_selected_goals_among_unrelated_rows(unrelated_id):
+    task = _two_hammer_obligations()
+    first, second = task.proof_obligations
+    task = replace(task, proof_obligations=(first, dict(second, obligation_id=unrelated_id)))
+    proposal = _proposal(task, "obligation(agency, provide_notice) unless exception(emergency)")
+    report = verify_leanstral_hammer_candidates(task, proposal, backends=[_proved_backend()])
+    assert report.trusted
+    result, = report.candidate_results
+    assert result.hammer_report.trusted_count == result.hammer_report.obligation_count == 1
+    assert result.verified_guidance[0]["obligation_id"] == first["obligation_id"]
