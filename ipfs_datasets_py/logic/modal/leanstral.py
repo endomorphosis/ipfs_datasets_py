@@ -16,6 +16,7 @@ import re
 import stat
 import subprocess
 import tempfile
+from copy import deepcopy
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Dict, Mapping, Optional, Sequence
@@ -311,12 +312,7 @@ class ProjectionEvidence:
         autoencoder_guidance: Mapping[str, Any],
         hint: Optional[Any] = None,
     ) -> "ProjectionEvidence":
-        source_span_hashes = {
-            formula.formula_id: _source_span_hash(
-                sample, formula.provenance.start_char, formula.provenance.end_char
-            )
-            for formula in sample.modal_ir.formulas
-        }
+        source_span_hashes = cls._span_hashes(sample)
         losses = _numeric_mapping(autoencoder_guidance.get("legal_ir_view_metrics"))
         gaps = _numeric_mapping(autoencoder_guidance.get("legal_ir_view_gap_distribution"))
         hint_evidence = getattr(hint, "evidence", {}) if hint is not None else {}
@@ -343,24 +339,30 @@ class ProjectionEvidence:
             "synthesis_focus": synthesis_focus,
             "target_component": str(getattr(hint, "target_component", "") or ""),
         }
-        evidence_id = (
-            "projection-"
-            + hashlib.sha256(
-                json.dumps(payload, ensure_ascii=True, sort_keys=True).encode("utf-8")
-            ).hexdigest()[:16]
-        )
-        return cls(
-            evidence_id=evidence_id,
-            sample_id=sample.sample_id,
-            modal_ir_hash=sample.modal_ir.canonical_hash(),
-            source_span_hashes=source_span_hashes,
-            losses=combined_losses,
-            legal_ir_view_gaps=gaps,
-            ranked_features=ranked_features,
-            synthesis_focus=synthesis_focus,
-            hint_id=str(getattr(hint, "hint_id", "") or ""),
-            action=action,
-            target_component=str(getattr(hint, "target_component", "") or ""),
+        return cls(evidence_id=cls._identity(payload), **payload)
+
+    @staticmethod
+    def _span_hashes(sample: LegalSample) -> Dict[str, str]:
+        return {
+            formula.formula_id: _source_span_hash(
+                sample, formula.provenance.start_char, formula.provenance.end_char
+            )
+            for formula in sample.modal_ir.formulas
+        }
+
+    @staticmethod
+    def _identity(payload: Mapping[str, Any]) -> str:
+        encoded = json.dumps(payload, ensure_ascii=True, sort_keys=True).encode("utf-8")
+        return "projection-" + hashlib.sha256(encoded).hexdigest()[:16]
+
+    def matches_sample(self, sample: LegalSample) -> bool:
+        payload = self.to_dict()
+        identity = payload.pop("evidence_id")
+        return (
+            identity == self._identity(payload)
+            and self.sample_id == sample.sample_id
+            and self.modal_ir_hash == sample.modal_ir.canonical_hash()
+            and self.source_span_hashes == self._span_hashes(sample)
         )
 
     def to_dict(self) -> Dict[str, Any]:
@@ -513,31 +515,8 @@ class LegalIRLeanTask:
             hint=synthesis_hint,
         )
         compiler_change_spec = CompilerChangeSpec.from_evidence(projection_evidence)
-        task_payload = {
-            "compiler_change_spec_id": compiler_change_spec.spec_id,
-            "formula_id": formula.formula_id,
-            "modal_ir_hash": modal_ir_hash,
-            "projection_evidence_id": projection_evidence.evidence_id,
-            "sample_id": sample.sample_id,
-            "target_statement": target_statement,
-            "theorem_registry_hash": theorem_registry.registry_hash,
-            "proof_obligation_hash": hashlib.sha256(
-                json.dumps(
-                    [obligation.to_dict() for obligation in proof_obligations],
-                    ensure_ascii=True,
-                    sort_keys=True,
-                    default=str,
-                ).encode("utf-8")
-            ).hexdigest()[:16],
-        }
-        task_id = (
-            "leanstral-"
-            + hashlib.sha256(
-                json.dumps(task_payload, ensure_ascii=True, sort_keys=True).encode("utf-8")
-            ).hexdigest()[:16]
-        )
-        return cls(
-            task_id=task_id,
+        task = cls(
+            task_id="",
             sample_id=sample.sample_id,
             formula_id=formula.formula_id,
             modal_ir_hash=modal_ir_hash,
@@ -550,6 +529,51 @@ class LegalIRLeanTask:
             compiler_change_spec=compiler_change_spec.to_dict(),
             theorem_registry=theorem_registry.to_dict(),
             proof_obligations=tuple(obligation.to_dict() for obligation in proof_obligations),
+        )
+        return replace(task, task_id=task._expected_id())
+
+    def _expected_id(self) -> str:
+        """Keep the original identity encoding for both new and restored tasks."""
+        task_payload = {
+            "compiler_change_spec_id": self.compiler_change_spec["spec_id"],
+            "formula_id": self.formula_id,
+            "modal_ir_hash": self.modal_ir_hash,
+            "projection_evidence_id": self.projection_evidence["evidence_id"],
+            "sample_id": self.sample_id,
+            "target_statement": self.target_statement,
+            "theorem_registry_hash": self.theorem_registry["registry_hash"],
+            "proof_obligation_hash": hashlib.sha256(
+                json.dumps(
+                    self.proof_obligations,
+                    ensure_ascii=True,
+                    sort_keys=True,
+                    default=str,
+                ).encode("utf-8")
+            ).hexdigest()[:16],
+        }
+        return (
+            "leanstral-"
+            + hashlib.sha256(
+                json.dumps(task_payload, ensure_ascii=True, sort_keys=True).encode("utf-8")
+            ).hexdigest()[:16]
+        )
+
+    def _matches_proof_inputs(self, sample: LegalSample) -> bool:
+        """Replay the full ordered obligation list separately from the short task ID."""
+        if not all(isinstance(item, Mapping) for item in (
+            self.projection_evidence, self.compiler_change_spec, self.theorem_registry,
+        )):
+            return False
+        projection = ProjectionEvidence(**self.projection_evidence)
+        if not projection.matches_sample(sample):
+            return False
+        expected_spec = CompilerChangeSpec.from_evidence(projection)
+        obligations = generate_legal_ir_proof_obligations(sample)
+        return (
+            stable_digest(self.compiler_change_spec) == stable_digest(expected_spec.to_dict())
+            and stable_digest({"rows": self.proof_obligations})
+            == stable_digest({"rows": [row.to_dict() for row in obligations]})
+            and self.task_id == self._expected_id()
         )
 
     @property
@@ -759,6 +783,10 @@ def _is_sha256(digest: object) -> bool:
     return isinstance(digest, str) and re.fullmatch(r"[0-9a-f]{64}", digest) is not None
 
 
+def _proposal_input_digest(task: LegalIRLeanTask, proposal: LeanstralProposal) -> str:
+    return stable_digest({"task": task.to_dict(), "proposal": proposal.to_dict()})
+
+
 @dataclass(frozen=True)
 class LeanstralProofValidation:
     """Validation outcome for one bounded Leanstral proposal."""
@@ -774,6 +802,12 @@ class LeanstralProofValidation:
     # Live training requires the observations from this invocation. The
     # diagnostic wire summary cannot authorize an update when loaded.
     native_proofs_observed: bool = field(default=False, kw_only=True)
+    # Only the original result can confer guidance trust. Keep the diagnostic
+    # wire format unchanged and cover mutable nested receipts on every use.
+    _guidance_binding: str = field(default="", kw_only=True, repr=False, compare=False)
+
+    def _guidance_digest(self, inputs: str) -> str:
+        return stable_digest({"inputs": inputs, "validation": self.to_dict()})
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -1230,6 +1264,26 @@ def _validate_leanstral_proposal(
     if stable_digest(task.theorem_registry) != stable_digest(registry_wire):
         return refuse("lean_proposal_registry_mismatch")
 
+    # The registry certifies the Lean templates. The ordered legal obligations
+    # and projection contract in the prompt are separate inputs to the task.
+    def current_source() -> str:
+        return stable_digest({
+            "sample_id": proof_sample.sample_id,
+            "modal_ir_hash": proof_sample.modal_ir.canonical_hash(),
+            "text": proof_sample.text,
+            "normalized_text": proof_sample.normalized_text,
+        })
+
+    try:
+        if not task._matches_proof_inputs(proof_sample):
+            return refuse("lean_proposal_task_binding_mismatch")
+        # The trainer snapshots the entire comparison and retains its individual
+        # observations on drift. Standalone checks must close their own snapshot.
+        selected_inputs = _proposal_input_digest(task, proposal)
+        selected_source = current_source() if kernel_run is None else None
+    except (AttributeError, KeyError, TypeError, ValueError, RecursionError):
+        return refuse("lean_proposal_task_binding_mismatch")
+
     proposition = _well_formed_target_statement(modal_formula, source_span=span, positional=True)
     source = replace(task, theorem_registry=registry_wire).render_lean_source(
         proposal.proof, theorem_proofs=proposal.theorem_proofs,
@@ -1284,6 +1338,15 @@ def _validate_leanstral_proposal(
             return refuse("lean_proposal_" + failure, receipts=receipts)
 
     patch_validation = validate_python_patch_proposal(task, proposal.python_patch, repo_root=repo_root)
+    try:
+        unchanged = (
+            _proposal_input_digest(task, proposal) == selected_inputs
+            and (selected_source is None or current_source() == selected_source)
+        )
+    except (AttributeError, KeyError, TypeError, ValueError, RecursionError):
+        unchanged = False
+    if not unchanged:
+        return refuse("lean_proposal_inputs_changed", receipts=receipts)
     reward = None
     if patch_validation.accepted:
         proof_bodies = (proposal.proof, *proposal.theorem_proofs.values())
@@ -1299,7 +1362,7 @@ def _validate_leanstral_proposal(
             checked_proof_body_count=len(receipts),
             proof_utf8_bytes=sum(len(body.strip().encode("utf-8")) for body in proof_bodies),
         )
-    return LeanstralProofValidation(
+    validation = LeanstralProofValidation(
         accepted=patch_validation.accepted,
         reasons=() if patch_validation.accepted else tuple(patch_validation.reasons),
         proof_sha256=proof_sha256,
@@ -1308,6 +1371,9 @@ def _validate_leanstral_proposal(
         proof_reward=reward,
         native_proofs_observed=native_proofs_observed,
     )
+    if not validation.accepted:
+        return validation
+    return replace(validation, _guidance_binding=validation._guidance_digest(selected_inputs))
 
 
 def train_leanstral_proof_policy(
@@ -1663,6 +1729,23 @@ def leanstral_draft_guidance(
     validation: LeanstralProofValidation,
 ) -> LeanstralDraftGuidance:
     """Distill one Leanstral result into guidance for autoencoder/Codex loops."""
+
+    if validation.accepted:
+        # The caller can reuse the checked result after changing its proof map.
+        # Derive all features from the same snapshot, even across observers.
+        task, proposal, validation = deepcopy((task, proposal, validation))
+        try:
+            bound = (
+                proposal is not None
+                and validation._guidance_binding
+                == validation._guidance_digest(_proposal_input_digest(task, proposal))
+            )
+        except (AttributeError, KeyError, TypeError, ValueError, RecursionError):
+            bound = False
+        if not bound:
+            validation = LeanstralProofValidation(
+                accepted=False, reasons=("lean_proposal_guidance_binding_mismatch",),
+            )
 
     change_spec = (
         task.compiler_change_spec if isinstance(task.compiler_change_spec, Mapping) else {}

@@ -350,6 +350,19 @@ use reflexivity for literal commitments. Both paths test string
 nonemptiness by UTF-8 byte count, which avoids reducing a list of
 characters in the kernel.
 
+Before dispatch, the verifier regenerates the ordered legal obligations
+from the sample. It checks the projection's sample, span hashes and
+evidence ID, rebuilds the compiler change specification, and checks the
+original task ID. The verifier keeps a copy of the proof map it submitted.
+Clearing the caller's copy leaves the original receipts intact.
+
+Guidance can use a successful validation only with the task, proposal
+and receipt contents that produced it. The verifier keeps this link in
+memory. A saved diagnostic remains readable but cannot grant trust on
+reload. Two accepted proofs of the same theorem have separate receipts.
+Neither acceptance establishes that the source text expresses the law
+correctly.
+
 ## Preserve source release and evaluation identity
 
 The U.S. Code scraper uses the [House catalog](https://uscode.house.gov/download.html)
