@@ -1399,6 +1399,8 @@ def _graph_score(left: _ReportedGraph, right: _ReportedGraph) -> float | None:
 
 def _temporal_window_signature(value: Any) -> frozenset[str]:
     windows: set[str] = set()
+    date_cue = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
+    duration_cue = re.compile(r"\bwithin\s+\d+\s+(?:day|days|month|months|year|years)\b", re.I)
 
     def visit(item: Any, key_hint: str = "") -> None:
         if isinstance(item, Mapping):
@@ -1437,27 +1439,30 @@ def _temporal_window_signature(value: Any) -> frozenset[str]:
                 parsed = _date_like(item) or _duration_like(item)
                 if parsed:
                     windows.add(parsed)
-            for match in re.finditer(r"\b\d{4}-\d{2}-\d{2}\b", item):
+            for match in date_cue.finditer(item):
                 windows.add(match.group(0))
-            for match in re.finditer(
-                r"\bwithin\s+\d+\s+(?:day|days|month|months|year|years)\b", item, re.I
-            ):
+            for match in duration_cue.finditer(item):
                 windows.add(_duration_like(match.group(0)) or _normalize_text(match.group(0)))
 
     visit(value)
 
-    # Bind each direct rule to its full reported window. Parsed dates alone
-    # lose field names, additional bounds and phrases such as "after filing".
-    # Use the existing normalization so renumbering or reordering rules is
-    # harmless. Distinguish repeated occurrences before taking the set.
+    # Parsed cues alone lose their rule, field roles and additional bounds.
+    # Preserve the complete surface when a direct rule reports a window or
+    # a recognized cue in its action or qualifier text.
     rules = value.get("rules") if isinstance(value, Mapping) else None
     if isinstance(rules, Sequence) and not isinstance(rules, (str, bytes, bytearray)):
+        temporal_text_fields = ("action", "predicate", "verb", "duty", "obligation",
+                                "condition", "unless", "if", "exception")
         counts: dict[str, int] = {}
         for rule in rules:
             if not isinstance(rule, Mapping):
                 continue
             window = rule.get("temporal_window")
-            if not isinstance(window, Mapping) or not window:
+            has_window = isinstance(window, Mapping) and bool(window)
+            if not has_window and not any(
+                type(clause) is str and (date_cue.search(clause) or duration_cue.search(clause))
+                for clause in (rule.get(field) for field in temporal_text_fields)
+            ):
                 continue
             signature = _reported_rule_signature(rule)
             counts[signature] = counts.get(signature, 0) + 1

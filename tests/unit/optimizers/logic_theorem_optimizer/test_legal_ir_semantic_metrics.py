@@ -2310,6 +2310,54 @@ def test_temporal_agreement_preserves_repeated_clause_windows():
     _assert_temporal_exchange_rejected(reference, candidate)
 
 
+@pytest.mark.parametrize(
+    ("field", "left", "right"),
+    [
+        ("action", "file the report by 2026-04-01", "file the report by 2026-05-01"),
+        ("condition", "after 2026-04-01", "after 2026-05-01"),
+        ("exception", "during the period before 2026-04-01", "during the period before 2026-05-01"),
+        ("predicate", "file within 30 days", "file within 60 days"),
+    ],
+    ids=["action-date", "condition-date", "exception-date", "predicate-period"],
+)
+def test_reported_temporal_prose_stays_with_its_rule(field, left, right):
+    reference = _paired_rule_window_fixture()
+    for rule, clause in zip(reference["rules"], (left, right), strict=True):
+        del rule["temporal_window"]
+        if field == "predicate":
+            del rule["action"]
+        rule[field] = clause
+    control = deepcopy(reference)
+    control["rules"].reverse()
+    for rule in control["rules"]:
+        rule["id"] = "renumbered-" + rule["id"]
+    unchanged = evaluate_legal_ir_semantic_equivalence(reference, control, family="deontic")
+    assert unchanged.complete
+    assert unchanged.scores[TEMPORAL_WINDOW_AGREEMENT] == 1.0
+
+    changed = deepcopy(reference)
+    changed["rules"][0][field], changed["rules"][1][field] = right, left
+    scored = semantic_equivalence_from_metrics(
+        {**_all_semantic_scores(), "reference_ir": reference, "candidate_ir": changed}, family="deontic",
+    )
+    assert scored.complete
+    assert scored.scores[TEMPORAL_WINDOW_AGREEMENT] < 1.0
+
+
+def test_reported_temporal_prose_keeps_condition_and_exception_roles():
+    reference = _reference_ir()
+    rule, = reference["rules"]
+    del rule["temporal_window"]
+    rule["condition"] = "from 2026-04-01"
+    rule["exception"] = "before 2026-05-01"
+    changed = deepcopy(reference)
+    offered, = changed["rules"]
+    offered["condition"], offered["exception"] = rule["exception"], rule["condition"]
+    scored = evaluate_legal_ir_semantic_equivalence(reference, changed, family="deontic")
+    assert scored.complete
+    assert scored.scores[TEMPORAL_WINDOW_AGREEMENT] < 1.0
+
+
 
 def _exception_scope_raw_pair(condition_field="condition", exception_field="exception"):
     return {

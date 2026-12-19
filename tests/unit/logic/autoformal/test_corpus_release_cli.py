@@ -1320,6 +1320,14 @@ def _physical_closure_request(material, *, map_damage=None, reviewed_version=2, 
                      if row["semantic_graph_node"]["node_type"] == "scope")
         assert scope["legal_id"] == case["declaration"]["governing_context"]["instrument_id"]
         scope["legal_id"] = "fixture:different-instrument"
+    elif packaged_graph_variant in ("non-scope-instrument-label", "edge-instrument-label"):
+        if packaged_graph_variant == "non-scope-instrument-label":
+            row = next(row for row in family_rows["graph_nodes"]
+                       if row["semantic_graph_node"]["node_type"] != "scope")
+        else:
+            row = family_rows["graph_edges"][0]
+        assert row["legal_id"] == case["declaration"]["governing_context"]["instrument_id"]
+        row["legal_id"] = "fixture:different-instrument"
     elif packaged_graph_variant == "blank-legal-id":
         scope = next(row for row in family_rows["graph_nodes"]
                      if row["semantic_graph_node"]["node_type"] == "scope")
@@ -6817,6 +6825,7 @@ def test_physical_replay_requires_the_reviewed_hf_graph_and_law(
 
 @pytest.mark.parametrize("damage", [
     "node-companion", "edge-identity", "flat-edge-endpoint", "scope-instrument-label",
+    "non-scope-instrument-label", "edge-instrument-label",
 ])
 def test_physical_v4_refuses_hf_graph_different_from_independently_reviewed_graph(
         physical_closure_material_v3, damage):

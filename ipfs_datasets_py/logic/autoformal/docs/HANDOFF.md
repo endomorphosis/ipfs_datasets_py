@@ -13587,6 +13587,12 @@ Keep the native proof-cache fixture digest synchronized with its owning file. Th
 
 Historical replay checks compiler schema, version commitments and exact obligation before classifying a worker result. Mismatched new results stay out of the cache. Earlier stored mismatches remain readable for inspection and supply no feedback. Three local regressions reproduced the failure and all 258 owning tests passed.
 
+Reviewed admission treats known-input receipts, identifier-only interpretation selections and candidate syntax reports as inputs to review. Fourteen signed fictional admission controls formerly treated these attachments as process evidence. Two downstream controls reported training and held-out evaluation batches ready. The current owner requires separate process evidence and allows the attachments to accompany it. All 767 admission cases, seven downstream consumer cases and three composed physical-release cases passed locally.
+
+Reported time cues in actions, conditions and exceptions stay attached to their rules. Five controls reproduced perfect temporal scores after exchanging dates, periods or qualifier roles. The 293 selected local cases passed and the five focused cases passed again after upstream reconciliation. The metric measures reported wording. Legal applicability remains a separate determination.
+
+Physical release validates each nonempty graph viewer instrument label against the independently reviewed governing instrument. Two controls formerly accepted unrelated labels on a node or edge despite the exact reviewed payload. Eight V4 and thirteen older-profile cases passed locally. Blank labels remain valid.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer

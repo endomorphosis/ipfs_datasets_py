@@ -29,6 +29,12 @@ records can accompany independent process evidence. V2 and V3 require that
 separate evidence for each review obligation and for the declared governing
 definition or cross-reference uses.
 
+Known-input receipts, identifier-only interpretation selections and candidate
+syntax validation reports V1 through V3 are also review inputs. A successful
+syntax check leaves the candidate unreviewed. Attach those records alongside
+independent process evidence. They cannot supply that evidence by themselves
+or justify the governing definition or cross-reference use.
+
 The original attachment bytes still determine each signed digest. Other
 opaque evidence keeps its existing validation rules. Its contents and the
 reviewer's actual independence still require substantive review.

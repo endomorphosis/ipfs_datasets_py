@@ -516,6 +516,15 @@ _SOURCE_REVIEW_COLLECTIONS = {
         "legal-corpus-source-binding-manifest/v1",),
 }
 
+# Unreviewed candidate reports and caller-declared inputs belong to the review input role.
+CANDIDATE_KNOWN_INPUT_SCHEMA = "legal-complete-norm-known-input/v1"
+CANDIDATE_KNOWN_INPUT_SCHEMA_V2 = "legal-complete-norm-known-input/v2"
+CANDIDATE_SELECTION_SCHEMA = "caller-known-interpretation-selection/v1"
+CANDIDATE_SYNTAX_SCHEMA = "legal-complete-norm-candidate-syntax/v1"
+CANDIDATE_SYNTAX_SCHEMA_V2 = "legal-complete-norm-candidate-syntax/v2"
+CANDIDATE_SYNTAX_SCHEMA_V3 = "legal-complete-norm-candidate-syntax/v3"
+
+
 # Source custody and source questions are inputs to the separate meaning review,
 # even if the source reviewer authenticated every answer.
 _REVIEW_INPUT_SCHEMAS = frozenset({
@@ -612,6 +621,12 @@ _REVIEW_INPUT_SCHEMAS = frozenset({
     "legal-reviewed-mixed-sort-norm-preparation/v3",
     "legal-bound-norm-component-preparation/v1",
     "legal-bound-norm-component-preparation/v2",
+    CANDIDATE_KNOWN_INPUT_SCHEMA,
+    CANDIDATE_KNOWN_INPUT_SCHEMA_V2,
+    CANDIDATE_SELECTION_SCHEMA,
+    CANDIDATE_SYNTAX_SCHEMA,
+    CANDIDATE_SYNTAX_SCHEMA_V2,
+    CANDIDATE_SYNTAX_SCHEMA_V3,
     "legal-olrc-uslm-source-review-custody/v1",
     "legal-olrc-uslm-source-review-inputs/v1",
     "legal-olrc-uslm-source-review-preparation/v1",
@@ -1339,9 +1354,7 @@ __all__ += ["prepare_reviewed_norm_admission_v2", "assess_reviewed_norm_admissio
 # A model may propose this complete envelope before any legal review exists.
 # These entry points neither authenticate the supplied known facts nor select
 # an interpretation, resolve a governing definition, or issue an admission.
-CANDIDATE_SYNTAX_SCHEMA = "legal-complete-norm-candidate-syntax/v1"
 CANDIDATE_SYNTAX_PROFILE = "unreviewed-complete-norm-candidate-syntax/v1"
-CANDIDATE_KNOWN_INPUT_SCHEMA = "legal-complete-norm-known-input/v1"
 _CANDIDATE_FIELDS = frozenset({"profile", "typed_expression", "argument_roles", "assumptions",
     "governing_context", "interpretation_id", "source_binding", "definition_uses", "cross_references"})
 _CANDIDATE_BINDING_FIELDS = frozenset({"source_version_cid", "occurrence_cid", "document_revision"})
@@ -1634,10 +1647,7 @@ __all__ += ["validate_complete_norm_known_input_v1", "validate_complete_norm_can
 # The identifier-bound route is an additive engineering contract. An opaque
 # interpretation identity distinguishes records; it does not explain which
 # competing legal meaning is selected or establish an interpretation policy.
-CANDIDATE_KNOWN_INPUT_SCHEMA_V2 = "legal-complete-norm-known-input/v2"
-CANDIDATE_SYNTAX_SCHEMA_V2 = "legal-complete-norm-candidate-syntax/v2"
 CANDIDATE_SYNTAX_PROFILE_V2 = "unreviewed-complete-norm-candidate-syntax/v2"
-CANDIDATE_SELECTION_SCHEMA = "caller-known-interpretation-selection/v1"
 
 
 def _candidate_selection_context(value):
@@ -1750,7 +1760,6 @@ __all__ += ["validate_complete_norm_known_input_v2", "validate_complete_norm_can
 
 
 # Additive syntax scope only. The v1/v2 routes keep their object-only refusals.
-CANDIDATE_SYNTAX_SCHEMA_V3 = "legal-complete-norm-candidate-syntax/v3"
 CANDIDATE_SYNTAX_PROFILE_V3 = "unreviewed-complete-norm-candidate-syntax/v3"
 
 

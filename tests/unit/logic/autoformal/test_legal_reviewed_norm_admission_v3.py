@@ -2037,6 +2037,56 @@ def _assess_review_attachment(sibling, case, domain, body, raw, placement, block
     assert report["fixture_only"] and report["training_mask"] == report["evaluation_gold_mask"] == 0
 
 
+@pytest.fixture(scope="module")
+def unreviewed_candidate_documents():
+    candidate = fixture.complete_candidate_fixture_v1()
+    known = {"known_source_binding": candidate["source_binding"],
+             "known_governing_context": candidate["governing_context"]}
+    selection = fixture.caller_selection_fixture_v2()
+    selected = dict(known, known_selection_context=selection)
+    request = mixed_request()
+    mixed = dict(candidate, profile=request["profile"], typed_expression=request["expression"],
+                 argument_roles=request["argument_roles"])
+    documents = {
+        "known-source-context": legacy.validate_complete_norm_known_input_v1(**known),
+        "known-source-context-and-selection": legacy.validate_complete_norm_known_input_v2(**selected),
+        "selection-only": selection,
+    }
+    syntax = {
+        "object-candidate-v1": legacy.validate_complete_norm_candidate_v1(candidate, **known),
+        "object-candidate-v2": legacy.validate_complete_norm_candidate_v2(candidate, **selected),
+        "mixed-candidate-v3": legacy.validate_complete_norm_candidate_v3(mixed, **selected),
+    }
+    for report in syntax.values():
+        assert report["status"] == "candidate_syntax_validated_unreviewed"
+        assert report["semantic_use_eligible"] is False
+        assert report["training_mask"] == report["evaluation_gold_mask"] == 0
+    return {**documents, **syntax}
+
+
+@pytest.mark.parametrize("domain", ("v2", "v3"))
+@pytest.mark.parametrize(("body", "placement"), [
+    *((name, "sole-review-attachment") for name in (
+        "known-source-context", "known-source-context-and-selection", "selection-only",
+        "object-candidate-v1", "object-candidate-v2", "mixed-candidate-v3",
+    )),
+    ("mixed-candidate-v3", "definition-use"),
+    ("mixed-candidate-v3", "supplemental"),
+])
+def test_unreviewed_candidate_documents_do_not_establish_review_process(
+        sibling, v2_saved, mixed_case, unreviewed_candidate_documents, domain, body, placement):
+    case = cloned(v2_saved[0]) if domain == "v2" else mixed_case
+    document = unreviewed_candidate_documents[body]
+    raw = norm._wire(document) if domain == "v2" else json.dumps(document, indent=1).encode("utf-8-sig")
+    if placement == "sole-review-attachment":
+        blocker = "whole_body_and_independent_process_evidence_required_for_each_review_obligation"
+    elif placement == "definition-use":
+        blocker = "definition_or_cross_reference_process_evidence_missing_or_changed"
+    else:
+        blocker = None
+    _assess_review_attachment(sibling, case, domain, body, raw, placement, blocker)
+
+
 def test_reviewed_v3_repackaged_view_across_source_ids_requires_alignment(sibling, mixed_case):
     original, alternate = fixture.reviewed_repeated_permission_source_v2(
         mixed_case, "different_unaligned_view_across_source_ids")

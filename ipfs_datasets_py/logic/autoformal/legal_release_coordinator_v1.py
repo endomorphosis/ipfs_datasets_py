@@ -432,8 +432,10 @@ def _require_hf_reviewed_graph_v4(release, descriptors, reviewed_graph, *, revie
                           and (legal_id or "") == row["legal_id"]
                           and body["entry_cid"] == entry_cid and body["family"] == family
                           and _canonical(body[companion]) == _canonical(expected), error)
-                    if family == "graph_nodes" and expected["node_type"] == "scope" and legal_id:
-                        _need(legal_id == reviewed_instrument_id, error + ": scope instrument label differs")
+                    # Every row belongs to the same reviewed instrument. The
+                    # optional label is also used outside the graph payload.
+                    if legal_id:
+                        _need(legal_id == reviewed_instrument_id, error + ": graph instrument label differs")
     _need(not any(remaining.values()), error)
 
 
