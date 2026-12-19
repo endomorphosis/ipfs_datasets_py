@@ -4136,3 +4136,196 @@ __all__ = [
     "require_legacy_warm_start",
     "validate_legal_ir_candidate",
 ]
+
+
+# The pretrained decoder uses this ASCII JSON envelope. Its vocabulary is
+# separate from LegalIRFrozenTokenizer and the typed production masks above.
+_REVIEWED_ENVELOPE_FIELDS = (
+    ("argument_roles", "array"),
+    ("assumptions", "array"),
+    ("cross_references", "array"),
+    ("definition_uses", "array"),
+    ("governing_context", "object"),
+    ("interpretation_id", "text"),
+    ("profile", "text"),
+    ("source_binding", "object"),
+    ("typed_expression", "object"),
+)
+_MAX_REVIEWED_ENVELOPE_PENDING = 512
+_REVIEWED_JSON_DIGITS = b"0123456789"
+_REVIEWED_JSON_HEX = b"0123456789abcdefABCDEF"
+_REVIEWED_NUMBER_FINAL = {"zero", "integer", "fraction", "exponent"}
+_REVIEWED_NUMBER_STATES = _REVIEWED_NUMBER_FINAL | {"minus", "point", "exponent-mark", "exponent-sign"}
+
+
+def _reviewed_envelope_initial():
+    """Pending grammar symbols for the existing canonical nine-field wire."""
+    symbols = []
+    for index, (key, kind) in enumerate(_REVIEWED_ENVELOPE_FIELDS):
+        punctuation = b"{" if index == 0 else b","
+        symbols.extend((punctuation + b'"' + key.encode("ascii") + b'":', kind))
+    return tuple(reversed([*symbols, b"}"]))
+
+
+def _reviewed_json_number_next(state, byte):
+    digit = byte in _REVIEWED_JSON_DIGITS
+    if state == "minus" and digit:
+        return "zero" if byte == ord("0") else "integer"
+    if state in {"zero", "integer"} and byte == ord("."):
+        return "point"
+    if state in {"zero", "integer", "fraction"} and byte in b"eE":
+        return "exponent-mark"
+    if state == "exponent-mark" and byte in b"+-":
+        return "exponent-sign"
+    if digit and state in {"integer", "point", "fraction", "exponent-mark", "exponent-sign", "exponent"}:
+        if state == "integer":
+            return "integer"
+        return "fraction" if state in {"point", "fraction"} else "exponent"
+    return None
+
+
+def _reviewed_envelope_advance(state, piece):
+    """Accept one whole token piece or refuse it without changing the cursor.
+
+    The envelope fixes public field names and outer value types. Nested values
+    follow compact ASCII JSON syntax. The existing final codec still checks
+    canonical serialization, typed content and other payload requirements.
+    """
+    pending = list(state)
+    for byte in piece:
+        while pending:
+            symbol = pending.pop()
+            if type(symbol) is bytes:
+                if byte != symbol[0]:
+                    return None
+                if len(symbol) > 1:
+                    pending.append(symbol[1:])
+            elif type(symbol) is int:
+                if byte not in _REVIEWED_JSON_HEX:
+                    return None
+                pending.append(symbol - 1 if symbol > 1 else "string")
+            elif symbol in {"object", "array", "text", "value"}:
+                if byte == ord("{") and symbol in {"object", "value"}:
+                    pending.append("object-first")
+                elif byte == ord("[") and symbol in {"array", "value"}:
+                    pending.append("array-first")
+                elif byte == ord('"') and symbol in {"text", "value"}:
+                    pending.append("string")
+                elif symbol == "value" and byte in b"tfn":
+                    pending.append({ord("t"): b"rue", ord("f"): b"alse", ord("n"): b"ull"}[byte])
+                elif symbol == "value" and byte == ord("-"):
+                    pending.append("minus")
+                elif symbol == "value" and byte in _REVIEWED_JSON_DIGITS:
+                    pending.append("zero" if byte == ord("0") else "integer")
+                else:
+                    return None
+            elif symbol in {"object-first", "object-key"}:
+                if byte == ord('"'):
+                    pending.extend(("object-tail", "value", b":", "string"))
+                elif symbol != "object-first" or byte != ord("}"):
+                    return None
+            elif symbol == "object-tail":
+                if byte == ord(","):
+                    pending.append("object-key")
+                elif byte != ord("}"):
+                    return None
+            elif symbol == "array-first":
+                if byte != ord("]"):
+                    pending.extend(("array-tail", "value"))
+                    continue
+            elif symbol == "array-tail":
+                if byte == ord(","):
+                    pending.extend(("array-tail", "value"))
+                elif byte != ord("]"):
+                    return None
+            elif symbol == "string":
+                if byte == ord("\\"):
+                    pending.append("escape")
+                elif byte != ord('"'):
+                    if not 32 <= byte < 127:
+                        return None
+                    pending.append("string")
+            elif symbol == "escape":
+                if byte == ord("u"):
+                    pending.append(4)
+                elif byte in b'"\\/bfnrt':
+                    pending.append("string")
+                else:
+                    return None
+            elif symbol in _REVIEWED_NUMBER_STATES:
+                successor = _reviewed_json_number_next(symbol, byte)
+                if successor is not None:
+                    pending.append(successor)
+                elif symbol in _REVIEWED_NUMBER_FINAL and byte in b",]}":
+                    # The delimiter belongs to the enclosing array/object.
+                    continue
+                else:
+                    return None
+            else:
+                raise ValueError("unknown reviewed envelope state")
+            break
+        else:
+            return None
+        if len(pending) > _MAX_REVIEWED_ENVELOPE_PENDING:
+            return None
+    return tuple(pending)
+
+
+def _reviewed_envelope_byte_pieces(serialization, vocab_size, bos, eos):
+    """Recover ordinary token bytes from an already verified ByteLevel BPE pipeline."""
+    if type(serialization) is not dict:
+        raise ValueError("complete ByteLevel BPE configuration required")
+    model = serialization.get("model")
+    decoder = serialization.get("decoder")
+    added = serialization.get("added_tokens")
+    if (type(model) is not dict or model.get("type") != "BPE"
+            or model.get("byte_fallback", False) is not False
+            or type(decoder) is not dict or decoder.get("type") != "ByteLevel"
+            or type(added) is not list or type(vocab_size) is not int or not 3 <= vocab_size <= 2**17):
+        raise ValueError("bounded ByteLevel BPE vocabulary required for the reviewed envelope")
+    inventory = model.get("vocab")
+    if type(inventory) is not dict or len(inventory) != vocab_size:
+        raise ValueError("complete ByteLevel model vocabulary required")
+    added_ids = set()
+    for row in added:
+        token_id = row.get("id") if type(row) is dict else None
+        if type(token_id) is not int or not 0 <= token_id < vocab_size or token_id in added_ids:
+            raise ValueError("unambiguous added tokenizer IDs required")
+        added_ids.add(token_id)
+    if bos == eos or not {bos, eos} <= added_ids:
+        raise ValueError("separate registered BOS and EOS required")
+
+    # ByteLevel represents the reversible byte alphabet as visible code points.
+    visible = tuple(range(33, 127)) + tuple(range(161, 173)) + tuple(range(174, 256))
+    alphabet = {chr(byte): byte for byte in visible}
+    alphabet.update({chr(256 + index): byte for index, byte in enumerate(
+        value for value in range(256) if chr(value) not in alphabet)})
+    pieces = [None] * vocab_size
+    seen = set()
+    singleton_bytes = set()
+    for token, token_id in inventory.items():
+        if (type(token) is not str or not 1 <= len(token) <= 256
+                or type(token_id) is not int or not 0 <= token_id < vocab_size or token_id in seen):
+            raise ValueError("unambiguous bounded ByteLevel token pieces required")
+        seen.add(token_id)
+        if token_id in added_ids:
+            continue
+        try:
+            piece = bytes(alphabet[character] for character in token)
+        except KeyError as error:
+            raise ValueError("ordinary reversible ByteLevel token pieces required") from error
+        pieces[token_id] = piece
+        if len(piece) == 1:
+            singleton_bytes.add(piece[0])
+    if any(byte not in singleton_bytes for byte in range(32, 127)):
+        raise ValueError("the reviewed envelope requires every printable ASCII byte")
+    return tuple(pieces)
+
+
+def _reviewed_envelope_token_state(state, pieces, eos, token):
+    if token == eos:
+        # The model may abstain before any body byte or close a full envelope.
+        return () if not state or state == _reviewed_envelope_initial() else None
+    if not 0 <= token < len(pieces) or not pieces[token]:
+        return None
+    return _reviewed_envelope_advance(state, pieces[token])

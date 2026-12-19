@@ -15283,3 +15283,68 @@ def test_reviewed_llama_field_layout_parent_callback_remains_bound_to_original_r
     offered["generation_policy"]["conditioning_profile"] = "chatml-complete-legal-ir/v1"
     with pytest.raises(ValueError, match="generation policy differs from the original request"):
         requests.inference._check_reviewed_generation_policy(request, offered)
+
+
+def test_reviewed_llama_envelope_policy_is_explicit_closed_data():
+    policy = {
+        **_reviewed_profiled_generation_policy(),
+        "generation_profile": "builtin-llama-json-envelope-kv/v1",
+    }
+    assert worker._reviewed_decoder_generation_policy(policy) == policy
+    policy.update(
+        schema="reviewed-decoder-generation-policy/v2",
+        conditioning_profile="qwen2-chatml-complete-legal-ir/v1",
+        context_budget_profile="qwen2-full-context-8192/v1",
+    )
+    with pytest.raises(worker.TrainingJobValidationError, match="generation policy"):
+        worker._reviewed_decoder_generation_policy(policy)
+
+
+@pytest.mark.parametrize("rich", [False, True], ids=("source-only", "context"))
+def test_reviewed_llama_envelope_policy_reaches_existing_request_and_callback(tmp_path, rich):
+    from tests.unit.optimizers.logic_theorem_optimizer import test_autoencoder_inference as requests
+
+    _, _, request, write = requests._reviewed_profiled_request_data(tmp_path, rich)
+    request["generation_policy"]["generation_profile"] = "builtin-llama-json-envelope-kv/v1"
+    _, _, observed = requests.inference._read_reviewed_evaluation_request(write())
+    assert observed == request
+    policy_path = tmp_path / "callback"
+    policy_path.mkdir()
+    _, callback, offered = requests._reviewed_profiled_parent_policy_data(policy_path, "producer")
+    callback["generation_policy"] = dict(request["generation_policy"])
+    offered["generation_policy"] = dict(request["generation_policy"])
+    requests.inference._check_reviewed_generation_policy(callback, offered)
+    offered["generation_policy"]["generation_profile"] = "builtin-llama-bounded-prefill-kv/v1"
+    with pytest.raises(ValueError, match="generation policy differs from the original request"):
+        requests.inference._check_reviewed_generation_policy(callback, offered)
+
+
+def test_reviewed_llama_envelope_argmax_masks_the_whole_piece_without_injection():
+    torch = pytest.importorskip("torch")
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_grammar_decoder as grammar
+
+    start = grammar._reviewed_envelope_initial()
+    pieces = (None, None, b'{"source_text":', b'{"arg', b'{"argument_roles":[', b'ument_roles":[')
+    select = worker._reviewed_envelope_argmax
+    scores = torch.tensor([9., 6., 8., 7., 7., 5.])
+    token, cursor = select(scores, start, pieces, 1)
+    assert token == 3
+    assert token == int(scores.argsort(descending=True, stable=True)[2])
+    token, cursor = select(scores, cursor, pieces, 1)
+    assert token == 5
+    assert cursor == grammar._reviewed_envelope_advance(start, b'{"argument_roles":[')
+    eos_wins = torch.tensor([9., 10., 8., 7., 7., 5.])
+    assert select(eos_wins, start, pieces, 1) == (1, ())
+    with pytest.raises(worker.TrainingJobValidationError, match="no viable model token"):
+        select(scores[:2], cursor, pieces[:2], 1)
+
+
+def test_reviewed_llama_envelope_does_not_promote_nested_noncanonical_json():
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_grammar_decoder as grammar
+
+    raw = (b'{"argument_roles":[],"assumptions":[],"cross_references":[],"definition_uses":[],'
+           b'"governing_context":{},"interpretation_id":"fictional","profile":"fixture",'
+           b'"source_binding":{},"typed_expression":{"root":{},"root":{}}}')
+    assert grammar._reviewed_envelope_advance(grammar._reviewed_envelope_initial(), raw) == ()
+    with pytest.raises(ValueError, match="duplicate reviewed artifact JSON key"):
+        worker._reviewed_decoder_complete_norm_output(raw.decode("ascii"))

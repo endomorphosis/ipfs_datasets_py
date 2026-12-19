@@ -3099,9 +3099,10 @@ REVIEWED_GENERATION_CONTEXT_MAX_BYTES = 16 * 1024
 REVIEWED_GENERATION_CONTEXT_MAX_TOKENS = 4096  # Includes its own BOS/EOS; no extra full-source allowance.
 REVIEWED_LLAMA_SHARED_PREFIX_GENERATION_PROFILE = "builtin-llama-shared-prefix-kv/v1"
 REVIEWED_LLAMA_BOUNDED_PREFILL_GENERATION_PROFILE = "builtin-llama-bounded-prefill-kv/v1"
+REVIEWED_LLAMA_JSON_ENVELOPE_GENERATION_PROFILE = "builtin-llama-json-envelope-kv/v1"
 _LLAMA_CACHE_GENERATION_PROFILES = {
     "builtin-llama-dynamic-kv/v1", REVIEWED_LLAMA_SHARED_PREFIX_GENERATION_PROFILE,
-    REVIEWED_LLAMA_BOUNDED_PREFILL_GENERATION_PROFILE,
+    REVIEWED_LLAMA_BOUNDED_PREFILL_GENERATION_PROFILE, REVIEWED_LLAMA_JSON_ENVELOPE_GENERATION_PROFILE,
 }
 _LLAMA_PREFILL_CHUNK_TOKENS = 256
 _SHARED_PREFIX_MIN_TOKENS = 1024
@@ -4308,7 +4309,10 @@ class TorchReviewedDecoderBackend:
         digest-omitted codec. This is constrained selection, not an observed
         unconstrained model argmax. It never adds EOS after a budget/time exit,
         repairs a body, or judges source faithfulness. None leaves greedy calls
-        and decoding traces unchanged.
+        and decoding traces unchanged. The separate opt-in Llama JSON envelope
+        constrains logit selection to compact ASCII JSON with the prescribed
+        top-level fields. The model still selects every emitted token. The
+        final typed codec remains the acceptance gate.
         """
         if not callable(execution_guard):
             raise TrainingJobValidationError("caller-owned generation execution guard required")
@@ -4349,7 +4353,10 @@ class TorchReviewedDecoderBackend:
         qwen2_chatml = conditioning_profile in (_REVIEWED_QWEN2_CHATML_PROFILES | {REVIEWED_DIGEST_OMITTED_CHATML_PROFILE})
         llama_chatml = conditioning_profile in _REVIEWED_LLAMA_CHATML_PROFILES
         chatml = qwen2_chatml or llama_chatml
-        bounded_prefill = generation_profile == REVIEWED_LLAMA_BOUNDED_PREFILL_GENERATION_PROFILE
+        json_envelope = generation_profile == REVIEWED_LLAMA_JSON_ENVELOPE_GENERATION_PROFILE
+        if json_envelope and (not llama_chatml or terminal_profile is not None):
+            raise TrainingJobValidationError("reviewed JSON envelope requires full-wire Llama ChatML")
+        bounded_prefill = json_envelope or generation_profile == REVIEWED_LLAMA_BOUNDED_PREFILL_GENERATION_PROFILE
         share_prefix = bounded_prefill or generation_profile == REVIEWED_LLAMA_SHARED_PREFIX_GENERATION_PROFILE
         if share_prefix and not llama_chatml:
             raise TrainingJobValidationError("shared prefix generation requires explicit Llama ChatML conditioning")
@@ -4555,6 +4562,21 @@ class TorchReviewedDecoderBackend:
                     # attention workspace. Its K/V stays in the owned cache.
                     del output
 
+            envelope_pieces = None
+            if json_envelope:
+                from .legal_ir_grammar_decoder import _reviewed_envelope_byte_pieces, _reviewed_envelope_initial
+
+                if self.tokenizer.allow_fictional_fixture:
+                    raise TrainingJobValidationError("reviewed JSON envelope requires the actual fast tokenizer")
+                _, serialization = self.tokenizer._fast_backend()
+                if type(serialization) is bytes:
+                    serialization = _parse_json(serialization)
+                try:
+                    envelope_pieces = _reviewed_envelope_byte_pieces(serialization, vocab, bos, eos)
+                except ValueError as error:
+                    raise TrainingJobValidationError(str(error)) from error
+                current()
+
             # All sources and full requested output budgets pass before the
             # first forward. No shorter prefix or early-EOS assumption admits
             # an otherwise oversized source/output pair.
@@ -4643,6 +4665,7 @@ class TorchReviewedDecoderBackend:
                 for row, outgoing_prefix in zip(owned, outgoing_prefixes, strict=True):
                     source = framed_sources[row["id"]] if chatml else row["source_token_ids"]
                     generated = [bos]
+                    envelope_state = _reviewed_envelope_initial() if envelope_pieces is not None else None
                     generation_started = time.monotonic() if max_generation_seconds is not None else None
                     waiting_prefix, waiting_tokens = sealed_prefix, sealed_tokens
                     sealed_prefix, sealed_tokens, seeded_tokens = None, 0, 0
@@ -4745,7 +4768,11 @@ class TorchReviewedDecoderBackend:
                         # The finite logits above belong to this actual forward.
                         # An explicit singleton EOS constraint is not its raw
                         # unconstrained argmax and is never a posthoc append.
-                        token = eos if terminal_eos else int(logits[0, -1].argmax().item())
+                        if envelope_pieces is not None:
+                            token, envelope_state = _reviewed_envelope_argmax(
+                                logits[0, -1], envelope_state, envelope_pieces, eos)
+                        else:
+                            token = eos if terminal_eos else int(logits[0, -1].argmax().item())
                         if qwen2_model and not 0 <= token < vocab:
                             raise TrainingJobValidationError("native Qwen2 argmax outside tokenizer token domain")
                         generated.append(token)
@@ -4784,6 +4811,23 @@ class TorchReviewedDecoderBackend:
 
 
 __all__ += ["ReviewedPretrainedTokenizer", "TorchReviewedDecoderBackend"]
+
+
+def _reviewed_envelope_argmax(scores, state, pieces, eos):
+    """Select the highest existing logit whose complete token fits the envelope."""
+    from .legal_ir_grammar_decoder import _reviewed_envelope_token_state
+
+    token = int(scores.argmax().item())
+    successor = _reviewed_envelope_token_state(state, pieces, eos, token)
+    if successor is not None:
+        return token, successor
+    # Stable ordering preserves the ordinary lowest-ID tie break. Do not
+    # sample, manufacture a token or offer an unconstrained fallback.
+    for token in scores.argsort(descending=True, stable=True).tolist():
+        successor = _reviewed_envelope_token_state(state, pieces, eos, token)
+        if successor is not None:
+            return token, successor
+    raise TrainingJobValidationError("reviewed JSON envelope has no viable model token")
 
 
 def _reviewed_decoder_complete_norm_output(text):

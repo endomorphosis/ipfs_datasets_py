@@ -42331,6 +42331,17 @@
       "required_for_catalog_check": false,
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY",
       "scope": "Strict success on a native proof receipt and fictional held-out decimal section overlap exclusions."
+    },
+    {
+      "evidence_ordinal": 754,
+      "id": "matched-opt-in-llama-json-envelope-20261219",
+      "root": "artifact_workspace",
+      "path": "/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/matched-opt-in-llama-json-envelope-20261219.json",
+      "observed_bytes": 2622,
+      "observed_sha256": "0973354bfdf4bc8b3738adc868d5babd7abcc4fd5ff43eeb440c5ed653844a9a",
+      "required_for_catalog_check": false,
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY",
+      "scope": "Opt-in fictional Llama JSON envelope, byte-level conformance, and measured scope stated in the receipt."
     }
   ]
 }

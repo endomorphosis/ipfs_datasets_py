@@ -7040,7 +7040,9 @@ def _observed_shared_rich_retention_pair(directory, tokenizer):
         options[role] = models.worker.CheckpointArtifact(
             path=str(path), bytes=len(raw), sha256=hashlib.sha256(raw).hexdigest())
     after = observed(options)
-    return before, after
+    selected_context, = {policy["context_record_population_sha256"] for policy in fixture.policies}
+    return SimpleNamespace(pair=(before, after), split_manifest=deepcopy(options["split_manifest"]),
+                           context_records_sha256=selected_context)
 
 
 @pytest.fixture(scope="module")
@@ -7050,11 +7052,11 @@ def observed_shared_rich_retention_pair(tmp_path_factory):
     return _observed_shared_rich_retention_pair(
         tmp_path_factory.mktemp("observed-shared-rich-retention"),
         models._aggregate_v4_existing_public_fast_tokenizer(),
-    )
+    ).pair
 
 
 @pytest.fixture(scope="module")
-def observed_rich_retention_with_current_tokenizer(tmp_path_factory):
+def observed_rich_retention_inputs_with_current_tokenizer(tmp_path_factory):
     from pathlib import Path
 
     from tokenizers import Tokenizer
@@ -7079,6 +7081,113 @@ def observed_rich_retention_with_current_tokenizer(tmp_path_factory):
         frontend, bos_token_id=257, eos_token_id=0, vocab_size=53549)
     return _observed_shared_rich_retention_pair(
         tmp_path_factory.mktemp("observed-rich-current-tokenizer"), tokenizer)
+
+
+@pytest.fixture(scope="module")
+def observed_rich_retention_with_current_tokenizer(observed_rich_retention_inputs_with_current_tokenizer):
+    return observed_rich_retention_inputs_with_current_tokenizer.pair
+
+
+@pytest.fixture(scope="module")
+def reviewed_llama_rich_layout_panels(observed_rich_retention_inputs_with_current_tokenizer):
+    observed = observed_rich_retention_inputs_with_current_tokenizer
+
+    def with_layout(artifact, conditioning_profile):
+        offered = artifact.to_dict()
+        observation = offered["metadata"]["source_generation_observation"]
+        observation["schema"] = "reviewed-decoder-source-producer-observation/v3"
+        observation["input_commitment"].update(
+            schema="reviewed-decoder-source-producer-policy/v3",
+            generation_policy={"schema": "reviewed-decoder-generation-policy/v1",
+                               "generation_profile": "builtin-llama-shared-prefix-kv/v1",
+                               "conditioning_profile": conditioning_profile, "max_generation_seconds": 20},
+        )
+        return _recommit_profiled_retention(artifact, offered)
+
+    before, changed_checkpoint = observed.pair
+    return SimpleNamespace(
+        standard=with_layout(before, "chatml-complete-legal-ir/v1"),
+        layouts=with_layout(before, "llama-chatml-field-layouts/v1"),
+        changed_checkpoint=with_layout(changed_checkpoint, "llama-chatml-field-layouts/v1"),
+        operands={"reviewed_context_split_manifest": observed.split_manifest,
+                  "expected_reviewed_context_records_sha256": observed.context_records_sha256},
+    )
+
+
+def _compare_llama_rich_layouts(standard, layouts, **operands):
+    return _producer_owner.compare_reviewed_llama_rich_conditioning_profiles(
+        standard, layouts, expected_standard_sha256=_producer_digest(standard.to_dict()),
+        expected_field_layouts_sha256=_producer_digest(layouts.to_dict()), **operands,
+    )
+
+
+def test_reviewed_llama_rich_layouts_compare_the_same_full_context(reviewed_llama_rich_layout_panels, monkeypatch):
+    import builtins
+
+    panels = reviewed_llama_rich_layout_panels
+    import_original = builtins.__import__
+
+    def metadata_only(name, *args, **kwargs):
+        if name.split(".", 1)[0] in {"torch", "transformers", "tokenizers"} or name.endswith("autoencoder_training_worker"):
+            pytest.fail("saved layout comparison loaded a model or tokenizer")
+        return import_original(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", metadata_only)
+    report = _compare_llama_rich_layouts(panels.standard, panels.layouts, **panels.operands)
+    assert report["schema"] == "reviewed-llama-rich-conditioning-comparison/v1"
+    assert report["producer_route"] == "normal_rich_context_producer"
+    assert report["compared_conditioning_profiles"] == {
+        "before": "chatml-complete-legal-ir/v1", "after": "llama-chatml-field-layouts/v1"}
+    assert report["denominator"] == report["paired_exactness_transitions"]["denominator"] == 3
+    assert report["before_outcome_counts"]["abstained"] == report["after_outcome_counts"]["abstained"] == 3
+    assert report["before_source_generation"]["input_receipt"] == report["after_source_generation"]["input_receipt"]
+    assert report["before_source_generation"]["input_receipt"]["context_mode"] == "rich_full_ast"
+    assert report["reviewed_context_records_sha256"] == panels.operands["expected_reviewed_context_records_sha256"]
+    assert report["split_manifest_sha256"] == _producer_digest(panels.operands["reviewed_context_split_manifest"])
+    assert "retention_rate" not in report
+    for field in ("current_admission_replayed", "current_training_admission_replayed",
+                  "training_review_signatures_reverified", "loaded_checkpoint_identity_verified",
+                  "heldout_generalization_established", "proof_authority"):
+        assert report[field] is False
+
+
+@pytest.mark.parametrize(("damage", "diagnostic"), [
+    ("checkpoint", "same checkpoint pair"),
+    ("wrong_split", "split replay refused"),
+    ("context_selection", "independently selected TRAIN records"),
+    ("expanded_context", "rich source wire or context row"),
+    ("deadline", "frozen producer inputs"),
+    ("generation_profile", "frozen producer inputs"),
+    ("reversed", "standard and field-layout observations in order"),
+])
+def test_reviewed_llama_rich_layouts_refuse_resealed_mismatch(
+        reviewed_llama_rich_layout_panels, damage, diagnostic, monkeypatch):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics
+
+    panels = reviewed_llama_rich_layout_panels
+    standard, layouts, operands = panels.standard, panels.layouts, deepcopy(panels.operands)
+    if damage == "checkpoint":
+        layouts = panels.changed_checkpoint
+    elif damage == "wrong_split":
+        operands["reviewed_context_split_manifest"]["metadata"]["layout_fixture_drift"] = True
+    elif damage == "context_selection":
+        operands["expected_reviewed_context_records_sha256"] = "d" * 64
+    elif damage == "reversed":
+        standard, layouts = layouts, standard
+    else:
+        offered = layouts.to_dict()
+        observation = offered["metadata"]["source_generation_observation"]
+        if damage == "expanded_context":
+            observation["last_call"]["input_receipt"]["row_commitments"][0]["context_sha256"] = "e" * 64
+        elif damage == "deadline":
+            observation["input_commitment"]["generation_policy"]["max_generation_seconds"] += 1
+        else:
+            observation["input_commitment"]["generation_policy"]["generation_profile"] = "builtin-llama-dynamic-kv/v1"
+        layouts = _recommit_profiled_retention(layouts, offered)
+    monkeypatch.setattr(legal_ir_semantic_metrics, "evaluate_complete_norm_payloads",
+                        lambda *_: pytest.fail("different rich layout inputs reached scoring"))
+    with pytest.raises(_producer_owner.InvalidEvaluationArtifactError, match=diagnostic):
+        _compare_llama_rich_layouts(standard, layouts, **operands)
 
 
 def test_reviewed_retention_replays_observed_shared_rich_decoder(observed_shared_rich_retention_pair, monkeypatch):
@@ -8896,7 +9005,7 @@ def test_reviewed_source_layout_comparator_preserves_public_profile_and_artifact
         assert options == {
             "expected_before_sha256": before_sha256, "expected_after_sha256": after_sha256,
             "cache_source_epoch_profile": None, "llama_cache_profiles": None,
-            "source_conditioning_family": family,
+            "source_conditioning_family": family, "rich_conditioning_inputs": None,
         }
         return {
             "before_source_generation": {"fixed_commitment": {"generation_policy": {"conditioning_profile": profiles[0]}}},
@@ -8911,3 +9020,36 @@ def test_reviewed_source_layout_comparator_preserves_public_profile_and_artifact
     assert report["schema"] == f"reviewed-{family.lower()}-source-conditioning-comparison/v1"
     assert report["compared_conditioning_profiles"] == {"before": profiles[0], "after": profiles[1]}
     assert report["denominator"] == 3 and "retention_rate" not in report
+
+
+@pytest.mark.parametrize("reviewed_profiled_retention_artifacts",
+                         ("builtin-llama-bounded-prefill-kv/v1",), indirect=True)
+@pytest.mark.parametrize("damage", [None, "reversed", "time", "checkpoint"])
+def test_reviewed_llama_envelope_comparator_preserves_same_checkpoint_and_limits(
+        reviewed_profiled_retention_artifacts, damage):
+    fixture = reviewed_profiled_retention_artifacts
+    standard = _reopen_profiled_retention_artifact(fixture, "before")
+    envelope = _reopen_profiled_retention_artifact(fixture, "after") if damage == "checkpoint" else standard
+    offered = envelope.to_dict()
+    policy = offered["metadata"]["source_generation_observation"]["input_commitment"]["generation_policy"]
+    policy["generation_profile"] = "builtin-llama-json-envelope-kv/v1"
+    if damage == "time":
+        policy["max_generation_seconds"] *= 2
+    envelope = _recommit_profiled_retention(envelope, offered)
+    if damage == "reversed":
+        standard, envelope = envelope, standard
+    compare = _producer_owner.compare_reviewed_llama_envelope_profiles
+    options = dict(expected_unconstrained_sha256=_producer_digest(standard.to_dict()),
+                   expected_envelope_sha256=_producer_digest(envelope.to_dict()))
+    if damage is not None:
+        with pytest.raises(_producer_owner.InvalidEvaluationArtifactError):
+            compare(standard, envelope, **options)
+    else:
+        report = compare(standard, envelope, **options)
+        assert report["schema"] == "reviewed-llama-json-envelope-token-comparison/v1"
+        assert report["generation_profiles"] == {
+            "baseline": "builtin-llama-bounded-prefill-kv/v1",
+            "json_envelope": "builtin-llama-json-envelope-kv/v1",
+        }
+        assert report["paired_trace_count"] == report["denominator"]
+        assert report["semantic_scoring_performed"] is report["proof_authority"] is False
