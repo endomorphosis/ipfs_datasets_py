@@ -574,12 +574,16 @@ def test_head_actual_cpu_runtime_guards_refuse_before_model_construction(ambient
         assert torch.get_default_dtype() == original
     elif ambient == "meta_default":
         original = torch.get_default_device()
-        try:
-            torch.set_default_device("meta")
-            with pytest.raises(ValueError): subject.create_compact_content_head_v1(config=SMALL_CONFIG)
-        finally:
-            torch.set_default_device(original)
+        witness = torch.empty(0, device="cpu")
+        dispatch_before = torch.overrides.has_torch_function((witness,))
+        # An explicit CPU default also installs a dispatch mode. Use a device
+        # context to restore the original mode as well as its device value.
+        with torch.device("meta"):
+            assert torch.get_default_device() == torch.device("meta")
+            with pytest.raises(ValueError, match="unchanged CPU float32 numerical defaults required"):
+                subject.create_compact_content_head_v1(config=SMALL_CONFIG)
         assert torch.get_default_device() == original
+        assert torch.overrides.has_torch_function((witness,)) == dispatch_before
     else:
         assert not torch.is_autocast_enabled("cpu")
         with torch.autocast("cpu",dtype=torch.bfloat16):

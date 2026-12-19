@@ -12836,6 +12836,18 @@ The V2 decoder comparison replays complete saved challenge and intervention scor
 
 Reviewed V3 and V4 ranked contexts preserve the original endpoint order through alias grouping. Each complete unit example appears once, in first-ranked order. Sixteen local tests covered the two interleaved-alias regressions and the existing context and evaluator controls.
 
+The exact-Bool mixed relational update now reaches its current compact decoder, catalog, and batch evaluation consumers. The current modules retain exact source checks and keep existing receipt generations separate. Local qualification covered counted forms, decoder transport, compact generation, ranked catalog operations, and saved decision observations. The broad suite exposed two shared-interpreter instrumentation failures. The training tests were also run in their own interpreter. The saved decisions ran against their original fixture inputs.
+
+The counted-quantity v4 owner now uses the exact current mixed relational lowerer. All 127 local threshold tests passed. Eight old-versus-current comparisons preserved complete typed structure, ordered roles, and rendered Lean text.
+
+The finite counted codec uses the qualified current typed factory. All 78 codec cases passed. The retained three forms preserved their token lengths, 525 prefix states and 14,700 inspected token edges. The new producer generation continues to distinguish archived codec identities.
+
+The counted numerical view binds the current finite codec and exact seeded head. All 46 tiny CPU controls passed. The historical and current generations produced identical logits and losses across the three fixture forms while retaining distinct view and observation identities.
+
+The source-context inventory, cache intake and candidate crosswalk use current exact source owners. The 49 inventory tests exercised source, partition and inference-view checks. Cache and crosswalk still detect older fixed-source mismatches, which are preserved in the qualification record.
+
+The head test restores the prior PyTorch device mode after exercising the meta-device refusal. The grouped local regression preserves the original call-count and loss assertions in the subsequent training controls.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer

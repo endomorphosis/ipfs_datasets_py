@@ -36,7 +36,7 @@ _SELF_SHA = hashlib.sha256(_SELF_PATH.read_bytes()).hexdigest()
 _SHA = re.compile(r'[0-9a-f]{64}\Z')
 _SPECS = (
     ('role_training','logic/formalization/autoencoder/legal_compact_content_role_training_v1.py',
-     'f3f7702ae560a1eae0ead14a13a13dea4fcb218b0b2dec382d3b0ce48ffb9955'),
+     '2428b1e19e56fdb4336e8c5af7456f2e1520b99e8d9d14eee21e11468195b6d6'),
 )
 _MECHANICS = ('config','codec','codec_sha256','runtime','runtime_sha256','parameter_order',
               'optimizer_config','adam_policy','update_policy')

@@ -348,6 +348,25 @@ edition, counting-unit, definition, purpose/anaphora and applicability questions
 remain open.
 
 
+## Authored positive quantities v4
+
+The existing threshold factory also prepares explicit `at_least` and `exactly`
+declarations through `authored_counted_quantity_request_v4` and
+`prepare_counted_quantity_v4`. A quantity applies to distinct objects in each
+declared event and time frame. Positive quantities use existential witnesses.
+An exact quantity additionally requires the witnesses to cover membership.
+The original request and whole report remain independently pinned for replay.
+
+The v4 factory now pins the mixed relational owner from `e85adf89` with
+exact built-in Bool handling for modal results. Eight finite controls on the
+prior factory reproduced the stale dependency refusal. The full threshold
+test file passed 127 local cases with the refreshed pin. Across both
+quantity kinds at thresholds 0, 1, 2 and 4, the prior owner and current owner
+produced identical typed expressions, roles, and generated Lean text.
+Producer commitments changed. This qualifies authored software preparation
+and replay. Native compilation, semantic review and corpus admission are
+outside that test scope.
+
 ## Retained §7214 full-sentence proposed compositions
 
 The [preparation record](../../../../../docs/autoformalization/evidence/legal-ir-title10-7214-pending-composition-preparation-20261024.json) and [exact saved data](../../../../../docs/autoformalization/evidence/legal-ir-title10-7214-pending-compositions-20261024.json) extend the retained 2024 paragraph beyond the old cap-only proposal. This is a fixed data preparation through existing `syntax_core` owners, not a new public API, counted profile, decoder target admission or legal interpretation. Start with this summary; load the full generated packet only when working on that target.

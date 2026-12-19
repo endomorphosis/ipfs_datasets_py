@@ -306,10 +306,10 @@ def test_unknown_lower_bound_is_kept_without_claiming_completability(codec, monk
     assert prefix(offered, ctx, codec, 0)["allowed_token_ids"] == []
 
 
-def test_original_qualified_owners_are_unchanged_and_separately_identified(codec):
-    expected = ((tokens, "e32ed5143f8bb4d388ba7bf0bddf4891bf886c5be5d02da3288d0bbcaa01448c"),
-                (selection, "976149576bede631115153b60a01951ce25f039c20ef4961f9a579cf3005dd83"),
-                (scope, "f2ca3f57d1da91ada0f33717ab682c6b68c1e8d935ca750b84105ac2fde30d9d"))
+def test_current_qualified_owners_are_exact_and_separately_identified(codec):
+    expected = ((tokens, "45bb71bac75086f01c59f6e0896a733b3864924da403f2c4c3464954861dd969"),
+                (selection, "b41c6d7761b6bee9d35ed7e1b7361ac774e09d5733f9b441f3204f59c05a1b96"),
+                (scope, "5f57b363e5a9c00e2e54ab143a799b604ed926cbff601142831717dd54a30360"))
     for owner, digest in expected:
         assert sha(Path(owner.__file__).read_bytes()) == digest
     report = prefix([1], context(), codec, 512)

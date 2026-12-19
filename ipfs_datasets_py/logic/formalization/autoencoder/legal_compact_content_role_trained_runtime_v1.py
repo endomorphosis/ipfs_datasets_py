@@ -28,11 +28,11 @@ _SELF_PATH = Path(__file__).absolute()
 _SELF_SHA = hashlib.sha256(_SELF_PATH.read_bytes()).hexdigest()
 _SPECS = (
     ('role','logic/formalization/autoencoder/legal_compact_content_role_training_v1.py',
-     'f3f7702ae560a1eae0ead14a13a13dea4fcb218b0b2dec382d3b0ce48ffb9955'),
+     '2428b1e19e56fdb4336e8c5af7456f2e1520b99e8d9d14eee21e11468195b6d6'),
     ('prepared','logic/formalization/autoencoder/legal_compact_content_prepared_runtime_v3.py',
-     'e5aab97ecd7326eb07422f5e31aa44199056cbc463c14819006dde4791831211'),
+     'd4532f30741df6dee4819173a5c68e19845e5fd487ccb8381c307a01693d70c5'),
     ('scope','logic/formalization/autoencoder/legal_compact_content_scope_filter_v1.py',
-     'f2ca3f57d1da91ada0f33717ab682c6b68c1e8d935ca750b84105ac2fde30d9d'),
+     '5f57b363e5a9c00e2e54ab143a799b604ed926cbff601142831717dd54a30360'),
 )
 _POLICY = 'lexically-bound-variable-predicate-arguments/v1'
 _MODEL_FIELDS = ('runtime','config','codec','codec_sha256','parameter_order','model_state','weights_sha256')
