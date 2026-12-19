@@ -1872,3 +1872,58 @@ def test_quantified_actor_ownership_keeps_plain_roles_and_quoted_titles(actor, o
     assert result.status is OperationStatus.SUCCESS
     assert result.text == spoken
     assert result.text_cid is not None and receipt is not None
+
+
+@pytest.mark.parametrize("calendar_profile", [False, True], ids=("frozen", "named-calendar"))
+@pytest.mark.parametrize(("action", "object_atom", "predicate", "mental_state"), [
+    pytest.param("knowingly_file", "report", "knowingly file report", "knowingly", id="adverb"),
+    pytest.param("knowingly", "and_intentionally_file_report", "knowingly and intentionally file report",
+                 "knowingly and intentionally", id="compound-across-atoms"),
+    pytest.param("with_knowledge", "that_records_exist,_file_report",
+                 "with knowledge that records exist, file report", "with knowledge that records exist",
+                 id="clause-across-atoms"),
+])
+def test_decompiler_withholds_opaque_predicates_with_an_unrepresented_mental_state(
+        calendar_profile, action, object_atom, predicate, mental_state):
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import analyze_normative_sentence
+    from ipfs_datasets_py.logic.legal_ir.canonical_compiler import TypedDeonticCanonicalCompiler
+
+    text = f"Agency must {predicate}."
+    norm, = analyze_normative_sentence(text, "general")
+    assert norm["mental_state"] == mental_state
+    vocabulary = CanonicalAtomVocabulary(("agency",), (action, "file"), (object_atom, "report"), ())
+    inverse = TypedDeonticCanonicalCompiler().compile(
+        CompilerRequest(text, "unrepresented-mental-state", atom_vocabulary=vocabulary)
+    )
+    assert inverse.status is OperationStatus.ABSTAINED
+    assert any(issue.code == "typed_deontic.unrepresented_mental_state" for issue in inverse.unsupported_semantics)
+
+    rule = CanonicalRule("O", "agency", action, object_atom)
+    request = _calendar_request(CanonicalRoundTripIR((rule,))) if calendar_profile else _request(rule)
+    result, receipt = SourceWithheldCanonicalDecompiler(profile=request.profile).decompile_with_receipt(request)
+    if result.status is OperationStatus.SUCCESS:
+        assert result.text == text
+    assert result.status is OperationStatus.ABSTAINED
+    assert result.error.code is CanonicalErrorCode.UNSUPPORTED_SEMANTICS
+    assert result.error.details == {"facet": "action", "delimiter": "mental_state"}
+    assert result.text is None and result.text_cid is None and receipt is None
+
+
+@pytest.mark.parametrize("calendar_profile", [False, True], ids=("frozen", "named-calendar"))
+@pytest.mark.parametrize("object_atom", ["report", 'report titled "Knowingly filed"'], ids=("plain", "quoted"))
+def test_decompiler_preserves_objects_without_an_operative_mental_state(calendar_profile, object_atom):
+    from ipfs_datasets_py.logic.legal_ir.canonical_compiler import TypedDeonticCanonicalCompiler
+
+    rule = CanonicalRule("O", "agency", "file", object_atom)
+    ir = CanonicalRoundTripIR((rule,))
+    request = _calendar_request(ir) if calendar_profile else _request(rule)
+    result, receipt = SourceWithheldCanonicalDecompiler(profile=request.profile).decompile_with_receipt(request)
+    assert result.status is OperationStatus.SUCCESS
+    assert result.text == f"Agency must file {object_atom}."
+    assert receipt["input_attribution"]["canonical_ir_cid"] == ir.ir_cid
+
+    vocabulary = CanonicalAtomVocabulary(("agency",), ("file",), (object_atom,), ())
+    inverse = TypedDeonticCanonicalCompiler().compile(
+        CompilerRequest(result.text, "literal-object-control", atom_vocabulary=vocabulary)
+    )
+    assert inverse.status is OperationStatus.SUCCESS and inverse.canonical_ir == ir

@@ -204,6 +204,7 @@ def _phrase_in_text(text: str, phrase: str) -> bool:
 def _require_unambiguous_clause_boundaries(sentence: str, parts: list[tuple[str, str]]) -> None:
     """Keep opaque surfaces and independently typed clause boundaries separate."""
     from ipfs_datasets_py.logic.deontic.utils.deontic_parser import (
+        _mental_state,
         analyze_normative_sentence,
         extract_condition_details,
         extract_exception_details,
@@ -303,6 +304,11 @@ def _require_unambiguous_clause_boundaries(sentence: str, parts: list[tuple[str,
     if has_deemed_predicate(sentence, field_spans=field_spans):
         raise _UnsupportedQualifierSurface(
             "action", "deemed", message="a deeming clause cannot be rendered as an ordinary action",
+        )
+    if _mental_state(predicate):
+        raise _UnsupportedQualifierSurface(
+            "action", "mental_state",
+            message="The flat canonical rule cannot preserve the predicate's mental-state qualifier.",
         )
 
 
