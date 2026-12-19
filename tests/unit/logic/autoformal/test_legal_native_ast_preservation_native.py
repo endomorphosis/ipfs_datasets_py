@@ -111,9 +111,12 @@ def reseal_manifest(preparation, manifest, files=None):
                    files=tuple(sorted(files.items())))
 
 
-def identity(pid=123, *, process_group_id=123, session_id=123, parent_pid=None):
+def identity(pid=123, *, process_group_id=123, session_id=123, parent_pid=None, birth_ticks=None):
+    if birth_ticks is None:
+        parent, _ = process._linux_owned_identity(os.getpid())
+        birth_ticks = parent.birth_ticks + 1
     return process.NativeProcessIdentity(
-        pid=pid, birth_ticks=1,
+        pid=pid, birth_ticks=birth_ticks,
         parent_pid=os.getpid() if parent_pid is None else parent_pid,
         process_group_id=process_group_id, session_id=session_id,
     )
@@ -2177,6 +2180,38 @@ def test_quantity_native_process_or_capture_failure_cannot_promote_proofs(
     executable, _ = synthetic_compiler(preparation, result_changes={field: value})
     receipt = build_quantity_native(captured, preparation, executable, tmp_path / "failed-quantity-process")
     assert_quantity_native_scope(receipt, passed=False)
+
+
+@pytest.mark.parametrize("profile", ["mixed", "quantity"])
+@pytest.mark.parametrize("damage", ["clean", "leader-before-parent", "descendant-before-leader", "duplicate-descendant"])
+def test_preservation_refuses_contradictory_native_process_history(
+        profile, damage, request, synthetic_compiler, tmp_path):
+    captured, preparation = request.getfixturevalue(f"{profile}_native_base")
+    observed = lifecycle()
+    child = identity(124, birth_ticks=observed.leader.birth_ticks + 1)
+    if damage == "leader-before-parent":
+        observed = replace(observed, leader=replace(observed.leader, birth_ticks=observed.parent_birth_ticks - 1))
+    elif damage == "descendant-before-leader":
+        observed = replace(observed, observed_descendants=(replace(child, birth_ticks=observed.leader.birth_ticks - 1),))
+    elif damage == "duplicate-descendant":
+        observed = replace(observed, observed_descendants=(child, child))
+    else:
+        observed = replace(observed, observed_descendants=(child,))
+
+    # All samples claim clean teardown. That cannot establish a consistent
+    # observation of which processes belonged to the build.
+    assert observed.cleanup_confirmed is True
+    executable, calls = synthetic_compiler(preparation, result_changes={"native_lifecycle": observed})
+    build_preservation, assert_scope = (
+        (build_mixed_native, assert_mixed_native_scope) if profile == "mixed"
+        else (build_quantity_native, assert_quantity_native_scope)
+    )
+    receipt = build_preservation(captured, preparation, executable, tmp_path / "process-history")
+    passed = damage == "clean"
+    assert len(calls) == 1
+    assert receipt["native_observations"]["cleanup_confirmed"] is True
+    assert receipt["native_observations"]["observed_process_scope_passed"] is passed
+    assert_scope(receipt, passed=passed)
 
 
 def test_quantity_native_cleanup_exception_keeps_original_handle_and_subject(

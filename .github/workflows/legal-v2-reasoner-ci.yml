@@ -1259,6 +1259,9 @@ jobs:
 
         preservation_names = {
             "test_installed_lean_legacy_unary_preservation",
+            "test_installed_lean_pointwise_relation_preservation",
+            "test_installed_lean_rejects_pointwise_witness_drift[ordered_roles-pointwiseSourceRoles]",
+            "test_installed_lean_rejects_pointwise_witness_drift[actor_binder-pointwiseSourceRoot]",
             "test_installed_lean_relational_preservation[O]",
             "test_installed_lean_relational_preservation[P]",
             "test_installed_lean_relational_preservation[F]",
@@ -1621,6 +1624,8 @@ jobs:
           legal-source-withheld-cycle-junit.xml
           legal-proof-feedback-trust-junit.xml
           native-preservation-cases/**/installed-legacy-unary/**
+          native-preservation-cases/**/original-pointwise-conditional/**
+          native-preservation-cases/**/pointwise-witness-refusal/**
           native-preservation-cases/**/installed-relational-*/**
           native-preservation-cases/**/installed-counted-three/**
           native-preservation-cases/**/installed-quantity-*/**
