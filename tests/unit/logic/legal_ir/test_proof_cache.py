@@ -2757,6 +2757,68 @@ def test_put_directory_sync_failure_preserves_valid_index(tmp_path, monkeypatch,
     assert cache.put(new).to_dict() == new.to_dict()
 
 
+@pytest.mark.parametrize("mode", ["promoted", "export-only"])
+@pytest.mark.parametrize("failure", [None, "new-record", "existing-record"])
+def test_cutover_put_syncs_exact_record_before_shadow_write(tmp_path, monkeypatch, mode, failure):
+    import os
+    import stat
+
+    if os.name != "posix":
+        pytest.skip("directory descriptor sync requires POSIX")
+    cache = LegalProofCache(root=tmp_path)
+    artifact = _legal_artifact()
+    prior = cache.put(artifact, profile="legal-strict")
+    record = LegalProofRecord.build(artifact, profile=prior.profile, jurisdiction="fictional-current")
+    if failure == "existing-record":
+        cache.put(record)
+    repository = _ShadowObservation()
+    repository.mode = mode
+    cache.bind_authority_repository(repository)
+
+    index = tmp_path / "index.json"
+    index_bytes = index.read_bytes()
+    records = tmp_path / "records"
+    payload = records / f"{record.content_cid}.json"
+    directories = {(path.stat().st_dev, path.stat().st_ino): path for path in (tmp_path, records)}
+    events = []
+    sync_fd, replace_file = os.fsync, os.replace
+
+    def fsync(descriptor):
+        info = os.fstat(descriptor)
+        if stat.S_ISDIR(info.st_mode):
+            directory = directories.get((info.st_dev, info.st_ino))
+            events.append(("sync", directory))
+            if failure is not None and directory == records:
+                raise OSError("record directory sync unavailable")
+        sync_fd(descriptor)
+
+    def replace(source, target, **kwargs):
+        replace_file(source, target, **kwargs)
+        events.append(("replace", target))
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "fsync", fsync)
+        patch.setattr(os, "replace", replace)
+        patch.setattr(cache, "_shadow_write", lambda value: events.append(("shadow", value.content_cid)))
+        if failure is None:
+            assert cache.put(record) == record
+        else:
+            with pytest.raises(OSError, match="record directory sync unavailable"):
+                cache.put(record)
+    assert events[:3] == [("sync", tmp_path), ("replace", payload), ("sync", records)]
+    assert index.read_bytes() == index_bytes
+    if failure is not None:
+        assert len(events) == 3
+        assert payload.is_file() is (failure == "existing-record")
+        assert cache.get_by_profile(prior.profile) == (record if payload.is_file() else prior)
+        assert LegalProofCache.read_exact(tmp_path, prior.content_cid) == prior
+        assert cache.put(record) == record
+    else:
+        assert events[3:] == [("shadow", record.content_cid)]
+    assert LegalProofCache.read_exact(tmp_path, record.content_cid) == record
+    assert index.read_bytes() == index_bytes
+
+
 def test_interrupted_first_put_does_not_create_a_proof_selection(tmp_path, monkeypatch):
     import os
 
