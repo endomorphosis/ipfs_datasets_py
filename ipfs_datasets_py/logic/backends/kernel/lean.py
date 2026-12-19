@@ -89,13 +89,13 @@ LEAN_KERNEL_RECEIPT_VERSION: Final = "lean-kernel-receipt/v3"
 # Version this token whenever trust-relevant source, obligation, dependency,
 # native-identity or diagnostic acceptance rules change. It names the verifier
 # rules, not an execution grant; never infer it when decoding old receipts.
-LEAN_KERNEL_VERIFICATION_PROFILE: Final = "lean-kernel-verification/v11"
+LEAN_KERNEL_VERIFICATION_PROFILE: Final = "lean-kernel-verification/v12"
 LEAN_KERNEL_ARCHIVED_VERIFICATION_PROFILE: Final = "lean-kernel-verification/v2"
 LEAN_KERNEL_ARCHIVED_VERIFICATION_PROFILES: Final = (
     LEAN_KERNEL_ARCHIVED_VERIFICATION_PROFILE, "lean-kernel-verification/v3",
     "lean-kernel-verification/v4", "lean-kernel-verification/v5", "lean-kernel-verification/v6",
     "lean-kernel-verification/v7", "lean-kernel-verification/v8", "lean-kernel-verification/v9",
-    "lean-kernel-verification/v10",
+    "lean-kernel-verification/v10", "lean-kernel-verification/v11",
 )
 LEAN_SOURCE_BINDING_VERSION: Final = "lean-source-binding/v1"
 LEAN_AXIOM_REPORT_VERSION: Final = "lean-axiom-report/v2"
@@ -1030,6 +1030,10 @@ def _mask_lean_comments_and_strings(
         elif (source[i] == "`" and i + 1 < length
                 and (id_first(source[i + 1]) or source[i + 1] == "«")):
             i = identifier_end(i + 1)
+            # A raw Name literal is data in the structural import and scope
+            # scans. Preserve its occupied slot, like other literal tokens.
+            if mark_tokens and (start == 0 or source[start - 1] != "`"):
+                mask(start, i, token=True)
             continue
         elif source[i] in decimal:
             i = number_end(i)

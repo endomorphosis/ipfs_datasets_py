@@ -15390,3 +15390,19 @@ application and evaluator files. An offline replay on the four pinned fictional 
 preserved every earlier commitment. The largest operand took 53.44 ms median
 process CPU time per traversal before the change and 48.84 ms after it across
 alternating fixed repeats. The timing covers data traversal only.
+
+### Retain the measured V4 fixed-embedding ranking panel
+
+The existing signed fictional V4 fixture fit its three-step CPU projection on TRAIN and evaluated one protected query using lexical, raw-vector and learned rankings. All three methods returned the same order. Two of the six TRAIN views were excluded by the shared source family, leaving four physical ranks and three distinct judgment roles. The existing scorer replayed eligibility, lexical ranking, the raw float32 scores and every eligible learned score. It refused a changed query source. The original selected-source attempts that stopped during import remain in custody.
+
+The frozen panel contains the actual rankings, detached reference and candidates, current index, eligibility evidence and fitted checkpoint. Its SHA-256 is `d787e4a700ecded569626bea649a6d16929f5052fe66d8e43e234565f2fa2813`. The independent replay recovered the same blank rank-blind packet. No relevance or applicability decisions have been supplied. This fixture uses authored embeddings. A real-encoder V4 comparison still needs an independently reviewed V4 context set and genuinely measured retained query and TRAIN embeddings.
+
+The fixture checkpoint and scope record were read back byte for byte from Publicus revision `b03ecc6a5df65b9574b06483f27c55571731d013`. The checkpoint contract records three optimizer steps and model state. Its optimizer state was not retained by the training owner.
+
+### Preserve Lean Name literals in reviewed source structure
+
+The strict Lean source scanner now distinguishes a raw Name literal in an ordinary declaration body from import or namespace syntax. The literal still occupies a token slot. This preserves refusal for malformed import headers, and an actual later import still fails. The verifier continues to require the selected proposition, declaration and dependency report from the installed compiler.
+
+The verifier profile is v12. Forty-seven focused Lean software tests and 344 proof-cache software tests passed. The installed Lean 4.34.1 test checked the exact namespaced theorem about a Name literal, with an axiom-free elaborated report. Both native processes closed. Its receipt has SHA-256 `f18aa02c494da10cc451c838de090cfc0d1faa2465d1a958c2ab4e3233f604dc`. A retained genuine v11 proof record remains byte-exact and readable for archival custody. Current reuse requires a v12 proof.
+
+The separate installed-Lean cache round trip also passed under v12. The live compile and version probe preceded disk issuance. Cold reuse and refusals for changes to source, obligation, assumptions, declaration, proposition, toolchain, backend profile, interpretation and dependency made no compiler calls. The v12 cache receipt has SHA-256 `19e7349e326679b69611b91569be10ee344a3f052bba26af6667985fab3bf0b6`.
