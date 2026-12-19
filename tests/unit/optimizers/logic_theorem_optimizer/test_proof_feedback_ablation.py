@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 from dataclasses import replace
+import json
 from typing import Any, Mapping, Sequence
 
 import pytest
 
 from ipfs_datasets_py.logic.integration.reasoning.legal_ir_proof_feedback import (
     ProofFeedbackVersions,
+    proof_feedback_content_digest,
 )
 from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_samples import (
     build_us_code_sample,
@@ -24,7 +26,13 @@ from ipfs_datasets_py.optimizers.logic_theorem_optimizer.proof_feedback_ablation
     PROOF_FEEDBACK_ABLATION_REPORT_SCHEMA_VERSION,
     SHUFFLED_LABEL_CONTROL_ARM,
     VERIFIED_LEANSTRAL_HAMMER_ARM,
+    ProofFeedbackAblationArmResult,
     ProofFeedbackAblationConfig,
+    _bound_cohort,
+    _cohort_input_digests,
+    _cohort_source_identity,
+    _replay_for_update,
+    _summarize_trial,
     run_proof_feedback_ablation,
 )
 from ipfs_datasets_py.optimizers.logic_theorem_optimizer.trusted_feedback_trainer import (
@@ -136,6 +144,73 @@ def _evaluator(
         "symbolic_validity_success_rate": 1.0,
         "view_family_metrics": family_metrics,
     }
+
+
+@pytest.mark.parametrize(("second_loss", "observed", "allowed"), [
+    pytest.param(1.12, True, False, id="one-repeat-compiler-family-regression"),
+    pytest.param(0.60, True, True, id="compiler-family-improves"),
+    pytest.param(0.865, True, True, id="within-existing-tolerance"),
+    pytest.param(1.12, False, True, id="unobserved-family-placeholder"),
+])
+def test_saved_ablation_applies_observed_compiler_family_guard(second_loss, observed, allowed):
+    train = {"sample_id": "training", "source_text": "An agency must file a notice."}
+    holdout = {"sample_id": "heldout", "source_text": "A clerk may retain a record."}
+    cfg = ProofFeedbackAblationConfig(holdout_id="family-guard", minimum_improvement=0.02,
+                                      repeat_count=2, metric_tolerance=0.01)
+    versions = _versions()
+    items = [_hammer(train["sample_id"], versions), _leanstral(train["sample_id"], versions)]
+    trial = {
+        "training_inputs": _bound_cohort(_cohort_source_identity((train,)), _cohort_input_digests((train,))),
+        "holdout_inputs": _bound_cohort(_cohort_source_identity((holdout,)), _cohort_input_digests((holdout,))),
+        "hammer_count": 1,
+        "verified_count": 2,
+        "feedback_sha256": proof_feedback_content_digest(items),
+        "version_fingerprint": versions.fingerprint,
+        "repeat_count": cfg.repeat_count,
+        "learning_rate": cfg.learning_rate,
+        "minimum_improvement": cfg.minimum_improvement,
+        "metric_tolerance": cfg.metric_tolerance,
+    }
+    results = []
+    for repeat in range(cfg.repeat_count):
+        for arm, count in zip(PROOF_FEEDBACK_ABLATION_ARMS, (0, 1, 2, 2), strict=True):
+            metrics = _evaluator(None, (), arm, repeat)
+            applied = {} if not count else {
+                "candidate_count": count, "accounted_count": count, "applied_count": count,
+                "applied_feedback_ids": [f"fictional-{index}" for index in range(count)],
+                "write_to_autoencoder_weights": True,
+            }
+            loss = 0.86
+            measured = True
+            if arm == VERIFIED_LEANSTRAL_HAMMER_ARM:
+                loss = second_loss if repeat else 0.55
+                measured = observed if repeat else True
+            results.append(ProofFeedbackAblationArmResult(
+                arm, repeat, ("training",), ("heldout",), {
+                    "legal_ir_view_cross_entropy_loss": metrics["legal_ir_view_cross_entropy_loss"],
+                    "source_copy_penalty": 0.0, "source_copy_guard_evidence_present": 1.0,
+                    "symbolic_validity_success_rate": 1.0, "symbolic_validity_guard_evidence_present": 1.0,
+                    "reconstruction_success_rate": 0.95,
+                }, {"deontic": {
+                    "ir_cross_entropy_loss": loss,
+                    "observed_metrics": ["ir_cross_entropy_loss"] if measured else [],
+                }}, applied,
+            ))
+
+    report = _summarize_trial(
+        results, cfg, cfg.holdout_id, ("training",), ("heldout",), "a" * 64, trial,
+        fixed_sample_set=True, holdout_overlap=False,
+    )
+    assert report.heldout_improvement > cfg.minimum_improvement
+    assert report.per_family_deltas[VERIFIED_LEANSTRAL_HAMMER_ARM]["deontic"]["compiler_ir"][
+        "metric_deltas"
+    ]["ir_cross_entropy_loss"] > 0.0
+    saved = json.loads(json.dumps(report.to_dict()))
+    replay_allowed = _replay_for_update(
+        saved, items, {"training": train}, learning_rate=cfg.learning_rate,
+        version_fingerprint=versions.fingerprint,
+    )
+    assert (report.metric_guardrails_passed, saved["production_writes_allowed"], replay_allowed) == (allowed,) * 3
 
 
 def test_ablation_runs_all_matched_arms_and_gates_trainer_writes() -> None:

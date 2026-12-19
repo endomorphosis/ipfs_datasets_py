@@ -12974,6 +12974,8 @@ The original V12 inference parent can now replay a held-out physical handoff aft
 
 The saved evaluator now accepts the live source-only Qwen field-layout policy. The prompt comparison checks independently pinned artifacts with the same reviewed rows, prepared source, declared checkpoint pair, and generation limits. The tiny local BF16 fixture used the same model for both prompts. Each arm made six observed forwards and ended with all three rows incomplete at its three-token limit. The 51 local checks include separate checkpoint, policy and retention refusals.
 
+Proof-feedback qualification now checks the observed compiler IR loss within each held-out family and repeat. One measured regression blocks a write under the existing tolerance even when the mean improves. Saved-report replay applies the same check. The exact local owning file passed all 75 tests, including within-tolerance and unobserved controls.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer
