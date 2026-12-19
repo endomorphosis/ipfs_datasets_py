@@ -13,6 +13,7 @@ import json
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable, Mapping, Sequence
 
+from .span_agreement import compilation_gap_reason
 from .supervisor_todo import (
     GOAL_PREFIX,
     agreement_from_spans,
@@ -2952,17 +2953,20 @@ def recensus_open_todos(
             )
             continue
         result = compile_one(text)
-        status = str(result.get("compiler_status") or result.get("status") or "")
-        agrees = status in {"compiled", "roundtrip_ok"}
+        reason = compilation_gap_reason(result)
+        agrees = not reason
         rows.append(
             {
                 "agrees": agrees,
                 "canonical_citation": str(task.get("canonical_citation") or ""),
                 "decompiled": str(result.get("decompiled") or ""),
-                "dropped": [str(item) for item in result.get("unsupported_fields") or [] if str(item)],
+                "dropped": [
+                    str(item) for item in result.get("unsupported_fields") or result.get("fields") or []
+                    if str(item)
+                ],
                 "id": str(task.get("id") or span_id),
                 "legal_id": legal_id,
-                "reason": "" if agrees else str(result.get("reason") or "compiler_abstain"),
+                "reason": reason,
                 "rule": dict(result["rule"]) if isinstance(result.get("rule"), Mapping) else {},
                 "skipped": False,
                 "source_span_id": span_id,

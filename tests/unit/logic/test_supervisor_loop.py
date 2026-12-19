@@ -1277,3 +1277,47 @@ def test_asset_inventory_0101_actual_cli_refuses_invalid_declared_inputs(tmp_pat
                      "--freeze-out", str(freeze)]) == 2
     assert not report.exists() and not freeze.exists()
 
+
+
+@pytest.mark.parametrize("payload,complete", [
+    ({"compilation_complete": True}, True),
+    ({}, True),  # Older callbacks supplied just the status and rendering.
+    ({"compilation_complete": False}, False),
+    ({"compilation_complete": 1}, False),
+    ({"compilation_complete": "true"}, False),
+    ({"compilation_complete": None}, False),
+    ({"fields": ["recipient"]}, False),
+    ({"unsupported_fields": ["temporal"]}, False),
+    ({"decompiled": "   "}, False),
+    ({"decompiled": 1}, False),
+    ({"components": []}, False),
+    ({"components": [None]}, False),
+    ({"components": [{"compilation_complete": 1}]}, False),
+    ({"components": [{"compilation_complete": True}]}, True),
+    ({"compilation_complete": True, "components": [
+        {"compilation_complete": True}, {"compilation_complete": False},
+    ]}, False),
+])
+def test_recensus_respects_compiler_coverage(payload, complete):
+    task = {"source_span_id": "keep", "source_text": "The clerk shall keep the record."}
+    result = {"compiler_status": "compiled", "decompiled": "Clerk must keep the record.", **payload}
+    report = recensus_open_todos({"population": {"tasks": [task]}}, lambda _: result)
+    [row] = report["agreement"]["rows"]
+    assert row["agrees"] is complete and row["decompiled"] == str(result["decompiled"])
+    assert bool(report["proofs"]) is complete
+    assert report["stop_reason"] == ("goals_resolved" if complete else "open_todos_remain")
+    assert row["reason"] == ("" if complete else "incomplete_compilation")
+    assert report["admitted"] is report["formalized"] is False
+
+
+def test_recensus_requires_the_whole_source_even_without_named_losses():
+    from ipfs_datasets_py.logic.autoformal import AutoformalSession, compile_span
+
+    text = "The agency shall file notice; but the clerk shall do so until further notice."
+    task = {"source_span_id": "notice", "source_text": text}
+    result = compile_span(AutoformalSession(), text, "notice")
+    assert result["compiler_status"] == "compiled" and result["decompiled"]
+    assert not result["fields"] and result["compilation_complete"] is False
+    report = recensus_open_todos({"population": {"tasks": [task]}}, lambda _: result)
+    assert not report["proofs"] and report["open_goals"]
+    assert report["agreement"]["rows"][0]["reason"] == "incomplete_compilation"

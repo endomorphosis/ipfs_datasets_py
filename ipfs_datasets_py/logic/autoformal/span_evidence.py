@@ -248,7 +248,7 @@ def generate_span_evidence(
     if compiler_input_mode not in {"decoded", "source"}:
         raise SpanEvidenceError("compiler_input_mode must be decoded or source")
     from .repair_report import formula_evidence, repair_report
-    from .span_agreement import annotate_compiled_batch, measured_decode
+    from .span_agreement import annotate_compiled_batch, compilation_gap_reason, measured_decode
 
     if capture is None:
         from .repair_report import codec_capture
@@ -287,10 +287,10 @@ def generate_span_evidence(
         else:
             compiled = {"compiler_status": "not_run_missing_decode", "reason": "missing_decoded_text"}
         status = str(compiled.get("compiler_status") or compiled.get("status") or "")
-        agrees = status in {"compiled", "roundtrip_ok"}
+        reason = compilation_gap_reason(compiled)
+        agrees = not reason
         rule = compiled.get("rule") if isinstance(compiled.get("rule"), Mapping) else {}
         fields = _strings(compiled.get("fields"), limit=8)
-        reason = "" if agrees else str(compiled.get("reason") or "compiler_abstain")
         raw_citations = [*list(captured.get("citations") or []), *bluebook_symbols(text)]
         citations = _strings(raw_citations, limit=len(raw_citations) or 1)
         formulas = _with_citations(formula_evidence(captured), citations)

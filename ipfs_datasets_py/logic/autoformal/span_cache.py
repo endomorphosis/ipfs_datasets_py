@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
+from .span_agreement import compilation_gap_reason
 from .supervisor_queue import EDIT_SCOPES, canonical_bytes
 
 SCHEMA = "uscode-autoformal-span-cache/v1"
@@ -2179,15 +2180,15 @@ class SpanCache:
                 skipped += 1
                 continue
             result = dict(compile_one(span["text"]) or {})
-            status = str(result.get("compiler_status") or result.get("status") or "")
-            agrees = status in {"compiled", "roundtrip_ok"}
+            reason = compilation_gap_reason(result)
+            agrees = not reason
             rows.append(
                 {
                     "agrees": agrees,
                     "decompiled": str(result.get("decompiled") or ""),
                     "id": span["source_span_id"],
                     "legal_id": span["legal_id"],
-                    "reason": "" if agrees else str(result.get("reason") or "compiler_abstain"),
+                    "reason": reason,
                     "rule": dict(result["rule"]) if isinstance(result.get("rule"), Mapping) else {},
                     "skipped": False,
                     "source_span_id": span["source_span_id"],
