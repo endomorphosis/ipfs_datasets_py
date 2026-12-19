@@ -236,6 +236,8 @@ def test_argument_import_proof_checks_and_rejects_changes(tmp_path, monkeypatch)
         observed = d._import_local(inputs, text, expected, executable=exe, binaries=check["binaries"],
                                    module="USCodeArguments", out=tmp_path)
         assert observed["passed"] and observed["axiom_reports"] == len(expected)
+        assert d._checked_module(tmp_path, observed, check["binaries"]) == {
+            "compiled/USCodeArguments.olean": (tmp_path/"USCodeArguments.olean").read_bytes()}
         prediction = tmp_path/"forecasts"
         prediction.mkdir()
         decoded = d._import_local(inputs, source, names, executable=exe, binaries=check["binaries"],
@@ -255,8 +257,11 @@ def test_argument_import_proof_checks_and_rejects_changes(tmp_path, monkeypatch)
         built = d._build_files(template, template_paths, lake_executable=exe.with_name("lake"),
                                 toolchain=toolchain, out=typed)
         assert built["passed"]
-        extra = u._stage_checked_files(typed/"compiled", {k.removeprefix(".lake/build/lib/lean/"): v
-                      for k, v in built["objects"].items()})
+        (typed/"theorems.json").write_bytes(u.wire(template_paths))
+        extra = d._checked_module(typed, built, check["binaries"], template=True)
+        assert set(extra) == {
+            "compiled/" + k.removeprefix(".lake/build/lib/lean/") for k in built["objects"]
+        }
         inputs["compiled/USCodeArguments.olean"] = (tmp_path/"USCodeArguments.olean").read_bytes()
         uses, calls, summary = d._modal_project(None, "a"*64, index, {rec["id"]: set(rec["readings"])},
                                                 details, "USCodeUnified")

@@ -1,5 +1,23 @@
 # Current handoff
 
+## Verify the cached native build before applying a proof reward
+
+The local USLM checked-module reader now verifies both the successful
+native process and its selected Lean or Lake command before checking
+the theorem table. Each command must use a pinned binary and match the
+saved module or the Lake build target. A zero exit code must be an
+integer, and the recorded completion, resource and cleanup fields must
+agree. The reader also requires typed build verdicts and counts before
+it can reuse a compiled object.
+
+Eighteen new proof-policy regressions first reproduced acceptance of
+invalid build observations and summaries, then passed with the guard.
+All 657 proof-feedback, definition and roundtrip tests passed, including
+installed Lean 4.34.1 direct and Lake template builds read back through
+the current checker. The positive compilation cases are fictional
+fixtures. Existing source and statutory review requirements still
+apply to the actual corpus.
+
 ## Two printed subjects
 
 Use `explicit_subjects=True` on the [paired source and Lean calls](guides/uscode_source_coordinates.md#two-printed-subjects) when each clause has a printed subject. A comma can disambiguate the boundary. The inverse skips an ambiguous alternative and retains the unambiguous forms. Caller-supplied section context still leaves five positions unresolved.

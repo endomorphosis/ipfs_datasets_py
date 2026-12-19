@@ -1022,24 +1022,7 @@ def test_numbered_proof_policy_requires_exact_native_readback(tmp_path):
 
 
 
-@pytest.mark.parametrize("invalid", [
-    pytest.param({}, id="None"),
-    pytest.param({"timed_out": True}, id="timed_out"),
-    pytest.param({"cancelled": True}, id="cancelled"),
-    pytest.param({"unavailable": True}, id="unavailable"),
-    pytest.param({"resource_exhausted": True}, id="resource_exhausted"),
-    pytest.param({"pid": True}, id="boolean-pid"),
-    pytest.param({"pid": -1}, id="negative-pid"),
-    pytest.param({"returncode": False}, id="boolean-returncode"),
-    pytest.param({"error": None}, id="null-error"),
-    pytest.param({"stderr": []}, id="nontext-stderr"),
-    pytest.param({"workspace_cleaned": "false"}, id="text-workspace-cleanup"),
-    pytest.param({"native_lifecycle": {"cleanup_confirmed": "false"}}, id="text-lifecycle-cleanup"),
-    pytest.param({"native_lifecycle": None}, id="missing-lifecycle"),
-    pytest.param({"output_truncated": 0}, id="integer-output-flag"),
-    pytest.param({"workspace_limit_exceeded": 0}, id="integer-workspace-flag"),
-])
-def test_numbered_proof_policy_requires_successful_saved_readback(tmp_path, invalid):
+def _numbered_proof_fixture(tmp_path, *, build_changes=None, summary_changes=None, replay_changes=None):
     # Authored evidence for the saved-policy consumer. No Lean process or model runs.
     def put(name, value):
         raw = value if isinstance(value, bytes) else pr.wire(value)
@@ -1064,26 +1047,53 @@ def test_numbered_proof_policy_requires_successful_saved_readback(tmp_path, inva
         return dict(runtime="native", pid=7, command=command, returncode=0, stdout=stdout, stderr="",
                     error="", workspace_cleaned=True, output_truncated=False, workspace_limit_exceeded=False,
                     timed_out=False, cancelled=False, unavailable=False, resource_exhausted=False,
-                    native_lifecycle={"cleanup_confirmed": True})
+                    process_tree_terminated=False, termination_reason="completed",
+                    elapsed_seconds=0.1, native_lifecycle={"cleanup_confirmed": True})
 
-    exe = "fictional-lean"
+    exe = "/fictional/lean"
     binaries = {exe: "d" * 64}
-    build = observation("'fixture' does not depend on any axioms\n", [exe, "./" + module + ".lean"])
+    build = observation("'fixture' does not depend on any axioms\n",
+                        [exe, "./" + module + ".lean", "-o", module + ".olean"])
+    build.update(build_changes or {})
     compiled_process = put("process.json", build)
     replay = observation("checked numbered roles\n", [exe, "--run", "Replay.lean"])
-    replay.update(invalid)
+    replay.update(replay_changes or {})
     expected = b"fictional case\tmarker\n"
     observed_sha256 = put("observed.tsv", expected)
     dispatch = dict(passed=True, match=True, rows=1, expected=1, observed_sha256=observed_sha256,
                     expected_sha256=observed_sha256, process_sha256=put("replay.json", replay),
                     source_sha256=put("Replay.lean", pr.pairs._list_replay_source().encode()))
-    pin = put("receipt.json", dict(
+    receipt = dict(
         module=module, passed=True, import_passed=True, binary_match=True, binaries=binaries,
         diagnostics=[], source_match=True, compiled=compiled, expected=1, axiom_reports=1,
         source_sha256=program, imported_objects=0, theorems_sha256=theorems,
-        process_sha256=compiled_process, design_sha256=design_sha256, dispatch=dispatch, **design))
+        process_sha256=compiled_process, design_sha256=design_sha256, dispatch=dispatch, **design)
+    receipt.update(summary_changes or {})
+    pin = put("receipt.json", receipt)
     data = ({}, exe, binaries, forecasts, code, paths, cases, expected, design)
     partition_pin = "7" * 64
+    return data, pin, partition_pin
+
+
+@pytest.mark.parametrize("invalid", [
+    pytest.param({}, id="None"),
+    pytest.param({"timed_out": True}, id="timed_out"),
+    pytest.param({"cancelled": True}, id="cancelled"),
+    pytest.param({"unavailable": True}, id="unavailable"),
+    pytest.param({"resource_exhausted": True}, id="resource_exhausted"),
+    pytest.param({"pid": True}, id="boolean-pid"),
+    pytest.param({"pid": -1}, id="negative-pid"),
+    pytest.param({"returncode": False}, id="boolean-returncode"),
+    pytest.param({"error": None}, id="null-error"),
+    pytest.param({"stderr": []}, id="nontext-stderr"),
+    pytest.param({"workspace_cleaned": "false"}, id="text-workspace-cleanup"),
+    pytest.param({"native_lifecycle": {"cleanup_confirmed": "false"}}, id="text-lifecycle-cleanup"),
+    pytest.param({"native_lifecycle": None}, id="missing-lifecycle"),
+    pytest.param({"output_truncated": 0}, id="integer-output-flag"),
+    pytest.param({"workspace_limit_exceeded": 0}, id="integer-workspace-flag"),
+])
+def test_numbered_proof_policy_requires_successful_saved_readback(tmp_path, invalid):
+    data, pin, partition_pin = _numbered_proof_fixture(tmp_path, replay_changes=invalid)
     if invalid:
         with pytest.raises(ValueError, match="different argument replay"):
             pr._cached_list_policy(data, tmp_path, pin, source_partitions_sha256=partition_pin)
@@ -1101,6 +1111,40 @@ def test_numbered_proof_policy_requires_successful_saved_readback(tmp_path, inva
         historical_pin = pr._saved_policy_partition(policy, partition_pin)
         archived = pr._cached_list_policy(data, tmp_path, pin, source_partitions_sha256=historical_pin)
         assert pr.wire(policy) == pr.wire(archived)
+
+
+@pytest.mark.parametrize("changes", [
+    {"runtime": "container"},
+    {"pid": False},
+    {"returncode": False},
+    {"command": ["/foreign/lean", "./USCodeNumbered.lean", "-o", "USCodeNumbered.olean"]},
+    {"command": ["/fictional/lean", "./Different.lean", "-o", "USCodeNumbered.olean"]},
+    {"timed_out": True},
+    {"cancelled": True},
+    {"resource_exhausted": True},
+    {"unavailable": True},
+    {"workspace_limit_exceeded": True},
+    {"process_tree_terminated": True},
+    {"termination_reason": "interrupted"},
+    {"workspace_cleaned": "false"},
+    {"native_lifecycle": {"cleanup_confirmed": "false"}},
+    {"error": None},
+])
+def test_numbered_policy_requires_completed_native_build(tmp_path, changes):
+    data, pin, partition_pin = _numbered_proof_fixture(tmp_path, build_changes=changes)
+    with pytest.raises(ValueError, match="different local build process"):
+        pr._cached_list_policy(data, tmp_path, pin, source_partitions_sha256=partition_pin)
+
+
+@pytest.mark.parametrize("changes", [
+    {"binary_match": "false"},
+    {"source_match": "false"},
+    {"expected": True, "axiom_reports": True},
+])
+def test_numbered_policy_requires_typed_build_summary(tmp_path, changes):
+    data, pin, partition_pin = _numbered_proof_fixture(tmp_path, summary_changes=changes)
+    with pytest.raises(ValueError):
+        pr._cached_list_policy(data, tmp_path, pin, source_partitions_sha256=partition_pin)
 
 
 @pytest.mark.parametrize("trees", [False, True], ids=["noun", "tree"])
