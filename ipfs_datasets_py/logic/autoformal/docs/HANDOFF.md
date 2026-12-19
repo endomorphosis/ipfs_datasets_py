@@ -1,5 +1,18 @@
 # Current handoff
 
+## Recheck the original readback before auditing a frozen evaluation
+
+The live frozen-evaluation reader checks the independently pinned
+Lean replay, including its native command, toolchain member, successful
+completion, elapsed time, and confirmation for the selected decoder.
+The later lexical and proof audit still checks its own fresh output.
+
+An installed Lean 4.34.1 classification fixture first reproduced five
+accepted malformed process observations and then refused all five.
+All 249 roundtrip checks passed on the integrated tree. The existing
+portable noun-evaluation reader also reopened its published 276 rows
+from the original summary-format archive.
+
 ## Verify native library imports and corpus readback before reuse
 
 The local argument and base library readers require a completed
