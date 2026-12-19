@@ -972,3 +972,141 @@ def test_draft_guidance_requires_the_exact_checked_submission(change):
     else:
         assert not guidance.trusted and not guidance.accepted
         assert "lean_proposal_guidance_binding_mismatch" in guidance.validation_reasons
+
+@pytest.mark.parametrize("when", ["unchanged", "during-response", "after-return"])
+@pytest.mark.parametrize("field", ["focus", "group", "signal"])
+def test_shadow_task_keeps_the_exact_prompt_evidence(tmp_path, when, field):
+    sample = _sample()
+    backend, inputs, _ = _bound_registry_backend()
+    encoder_result = {
+        "feature_groups": {"compiler_contract": ["modal:deontic"]},
+        "synthesis_focus": ["legal_ir_multiview"],
+    }
+    signal = owner.ProverCompilationSignal(
+        attempted_count=1, valid_count=0, details=[{"statuses": ["unknown"]}],
+    )
+    prompts = []
+
+    def change_evidence():
+        if field == "focus":
+            encoder_result["synthesis_focus"].append("other_worker")
+        elif field == "group":
+            encoder_result["feature_groups"]["compiler_contract"].clear()
+        else:
+            signal.details[0]["statuses"][0] = "proved"
+
+    def generate(prompt, **kwargs):
+        prompts.append(json.loads(prompt))
+        if when == "during-response":
+            change_evidence()
+        return json.dumps(_proposal(LegalIRLeanTask(**prompts[0]["task"])).to_dict())
+
+    runner = owner.LeanstralShadowRunner(
+        owner.LeanstralConfig(enabled=True, artifact_dir=str(tmp_path)),
+        llm_generate=generate, lean_kernel_backend=backend, lean_kernel_bounds=_BOUND_LIMITS,
+    )
+    encoder = SimpleNamespace(compiler_guidance_for_sample=lambda sample: encoder_result)
+    result = runner.run(sample, autoencoder=encoder, prover_signal=signal)
+    assert result.validation.accepted and result.guidance.trusted and len(inputs) == 1
+    if when == "after-return":
+        change_evidence()
+    retained = json.loads(Path(result.artifact_path).read_bytes())
+    prompt, = prompts
+    assert "other_worker" not in result.guidance.synthesis_focus
+    assert retained["task"] == json.loads(retained["prompt"])["task"] == prompt["task"]
+    assert json.loads(json.dumps(result.task.to_dict())) == prompt["task"]
+    assert leanstral_draft_guidance(result.task, result.proposal, result.validation).trusted
+
+
+@pytest.mark.parametrize("field", ["actor", "exception", "embedding", "late-original", "late-encoder"])
+def test_shadow_encoder_cannot_reselect_source_before_the_prompt(field):
+    sample = _sample()
+    backend, inputs, _ = _bound_registry_backend()
+    prompts = []
+
+    def encode(current):
+        if field.startswith("late-"):
+            class DelayedEvidence(dict):
+                def get(self, key, default=None):
+                    target = sample if field == "late-original" else current
+                    target.embedding_vector[0] += 0.5
+                    return super().get(key, default)
+            return DelayedEvidence(synthesis_focus=["legal_ir_multiview"])
+        if field == "actor":
+            current.modal_ir.formulas[0].predicate.arguments[0] = "someone_else"
+        elif field == "exception":
+            current.modal_ir.formulas[0].exceptions.clear()
+        else:
+            current.embedding_vector[0] += 0.5
+        return {}
+
+    def generate(prompt, **kwargs):
+        prompts.append(prompt)
+        return json.dumps(_proposal(LegalIRLeanTask(**json.loads(prompt)["task"])).to_dict())
+
+    runner = owner.LeanstralShadowRunner(
+        owner.LeanstralConfig(enabled=True), llm_generate=generate,
+        lean_kernel_backend=backend, lean_kernel_bounds=_BOUND_LIMITS,
+    )
+    with pytest.raises(ValueError, match="shadow sample changed"):
+        runner.run(sample, autoencoder=SimpleNamespace(compiler_guidance_for_sample=encode))
+    assert not prompts and not inputs
+
+
+@pytest.mark.parametrize("when", ["generation", "kernel"])
+@pytest.mark.parametrize("field", ["actor", "embedding", "unserializable"])
+def test_changed_shadow_sample_retains_only_started_checks(tmp_path, monkeypatch, when, field):
+    sample = _sample()
+    backend, inputs, _ = _bound_registry_backend()
+    check = backend.run
+
+    def change_sample():
+        if field == "actor":
+            sample.modal_ir.formulas[0].predicate.arguments[0] = "someone_else"
+        elif field == "unserializable":
+            sample.parser_trace["callback"] = object()
+        else:
+            sample.embedding_vector[0] += 0.5
+
+    def generate(prompt, **kwargs):
+        if when == "generation":
+            change_sample()
+        return json.dumps(_proposal(LegalIRLeanTask(**json.loads(prompt)["task"])).to_dict())
+
+    def observe(request):
+        result = check(request)
+        if when == "kernel":
+            change_sample()
+        return result
+
+    monkeypatch.setattr(backend, "run", observe)
+    runner = owner.LeanstralShadowRunner(
+        owner.LeanstralConfig(enabled=True, artifact_dir=str(tmp_path)),
+        llm_generate=generate, lean_kernel_backend=backend, lean_kernel_bounds=_BOUND_LIMITS,
+    )
+    result = runner.run(sample, autoencoder=SimpleNamespace(compiler_guidance_for_sample=lambda sample: {}))
+    assert result.llm_called and not result.validation.accepted and not result.guidance.trusted
+    assert len(inputs) == len(result.validation.kernel_receipts) == int(when == "kernel")
+    assert result.validation.proof_reward is None
+    retained = json.loads(Path(result.artifact_path).read_bytes())
+    assert retained["raw_response"] == result.raw_response
+    assert retained["task"] == json.loads(retained["prompt"])["task"]
+    assert not retained["guidance"]["trusted"] and not retained["validation"]["accepted"]
+
+
+def test_task_uses_one_encoder_observation_for_prompt_and_projection():
+    class Reused(dict):
+        reads = 0
+
+        def get(self, key, default=None):
+            if key == "synthesis_focus":
+                self.reads += 1
+                return ["legal_ir_multiview" if self.reads == 1 else "other_worker"]
+            return super().get(key, default)
+
+    inputs = Reused(synthesis_focus=["legal_ir_multiview"])
+    task = LegalIRLeanTask.from_sample(_sample(), autoencoder_guidance=inputs)
+    assert inputs.reads == 1
+    assert task.autoencoder_evidence["synthesis_focus"] == ["legal_ir_multiview"]
+    assert task.projection_evidence["synthesis_focus"] == ["legal_ir_multiview"]
+    assert task == LegalIRLeanTask.from_sample(_sample(), autoencoder_guidance=dict(inputs))

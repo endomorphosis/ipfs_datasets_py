@@ -509,9 +509,12 @@ class LegalIRLeanTask:
         theorem_registry = generate_legal_semantics_theorem_registry(sample)
         proof_obligations = generate_legal_ir_proof_obligations(sample)
         target_statement = _well_formed_target_statement(modal_formula, source_span=span)
+        # The encoder may reuse its mappings for subsequent calls. Project
+        # and prompt from the same selected fields, including nested values.
+        evidence = deepcopy(_leanstral_evidence(autoencoder_guidance))
         projection_evidence = ProjectionEvidence.from_sample(
             sample,
-            autoencoder_guidance=autoencoder_guidance,
+            autoencoder_guidance=evidence,
             hint=synthesis_hint,
         )
         compiler_change_spec = CompilerChangeSpec.from_evidence(projection_evidence)
@@ -522,9 +525,9 @@ class LegalIRLeanTask:
             modal_ir_hash=modal_ir_hash,
             target_statement=target_statement,
             source_span=span,
-            modal_formula=modal_formula,
-            autoencoder_evidence=_leanstral_evidence(autoencoder_guidance),
-            prover_signal=prover_signal.to_dict() if prover_signal else None,
+            modal_formula=deepcopy(modal_formula),
+            autoencoder_evidence=evidence,
+            prover_signal=deepcopy(prover_signal.to_dict()) if prover_signal else None,
             projection_evidence=projection_evidence.to_dict(),
             compiler_change_spec=compiler_change_spec.to_dict(),
             theorem_registry=theorem_registry.to_dict(),
@@ -1013,12 +1016,29 @@ class LeanstralShadowRunner:
         autoencoder: AdaptiveModalAutoencoder,
         prover_signal: Optional[ProverCompilationSignal] = None,
     ) -> LeanstralShadowResult:
-        guidance = autoencoder.compiler_guidance_for_sample(sample)
+        # Frozen samples still contain mutable formula and embedding lists.
+        # The encoder gets its own copy, separate from the proof input.
+        selected = sample.to_json()
+
+        def still_selected(current: LegalSample) -> bool:
+            try:
+                return current.to_json() == selected
+            except (AttributeError, TypeError, ValueError, RecursionError):
+                # Preserve an already-observed response or kernel receipt
+                # even when the changed input no longer serializes.
+                return False
+
+        proof_input = deepcopy(sample)
+        encoder_input = deepcopy(sample)
+        prover_signal = deepcopy(prover_signal)
+        guidance = autoencoder.compiler_guidance_for_sample(encoder_input)
         task = LegalIRLeanTask.from_sample(
-            sample,
+            proof_input,
             autoencoder_guidance=guidance,
             prover_signal=prover_signal,
         )
+        if not still_selected(encoder_input) or not still_selected(sample):
+            raise ValueError("Leanstral shadow sample changed during encoding")
         if not self.config.enabled:
             validation = LeanstralProofValidation(
                 accepted=False,
@@ -1054,16 +1074,28 @@ class LeanstralShadowRunner:
             timeout=float(self.config.timeout_seconds),
         )
         proposal = _proposal_from_response(raw_response)
-        validation = validate_leanstral_proposal(
-            task,
-            proposal,
-            lean_executable=self.lean_executable,
-            timeout_seconds=self.config.timeout_seconds,
-            repo_root=self.config.repo_root,
-            proof_sample=sample,
-            lean_kernel_backend=self._lean_kernel_backend,
-            lean_kernel_bounds=self._lean_kernel_bounds,
+        validation = LeanstralProofValidation(
+            accepted=False, reasons=("leanstral_shadow_sample_changed",),
         )
+        if still_selected(sample):
+            validation = validate_leanstral_proposal(
+                task,
+                proposal,
+                lean_executable=self.lean_executable,
+                timeout_seconds=self.config.timeout_seconds,
+                repo_root=self.config.repo_root,
+                proof_sample=proof_input,
+                lean_kernel_backend=self._lean_kernel_backend,
+                lean_kernel_bounds=self._lean_kernel_bounds,
+            )
+            # Keep observations already made, even if a callback changed
+            # encoder inputs outside the kernel's formal source projection.
+            if validation.accepted and not still_selected(sample):
+                validation = LeanstralProofValidation(
+                    accepted=False, reasons=("leanstral_shadow_sample_changed",),
+                    proof_sha256=validation.proof_sha256,
+                    kernel_receipts=validation.kernel_receipts,
+                )
         guidance = leanstral_draft_guidance(
             task,
             proposal,
