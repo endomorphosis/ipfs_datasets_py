@@ -3246,7 +3246,7 @@ def _assemble_snapshot_inputs(stage, manifest, index):
     import os
 
     role = index.get("component_set")
-    require(role in ("coordinates", "projections") and role == manifest.get("component_set")
+    require(role in ("coordinates", "projections", "forecasts") and role == manifest.get("component_set")
             and re.fullmatch("[0-9a-f]{64}", index["proof_manifest_sha256"])
             and manifest["proof_manifest_sha256"] == index["proof_manifest_sha256"],
             "unbound projection inputs")

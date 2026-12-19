@@ -2492,3 +2492,140 @@ def test_reservation_replay_rejects_disjoint_policy_or_missing_control():
         evaluate(dict(winner="matched"))
     with pytest.raises(ValueError,match="missing instrument controls"):
         evaluate(lock)
+
+
+def _frozen_split_fixture():
+    decisions, groups, files = [], {}, {}
+    for j, (split, operation) in enumerate(pr.pairs._OPERATIONS.items(), 1):
+        member = "usc02.xml"
+        key = member+":"+str(j)
+        link = dict(parent=key, block=j, result="unique_literal", split=split, char_span=[0, 7], utf8_span=[0, 8])
+        decision = dict(id=key, cluster="group"+str(j), split=split)
+        decisions.append(dict(decision, decision="selected"))
+        groups[split] = [dict(decision, source=key, member=member, parents=[link])]
+        files[split] = dict(rows=1, operation=operation)
+    cohort = dict(partitions={"id": 1}, schema="example", counts=dict(screened=len(decisions)), files=files,
+                  meaning_selected=False, near_duplicate_threshold=pr.pairs._NEAR,
+                  exposure_titles=["usc01.xml"], **pr.pairs._LIMITS)
+    return cohort, decisions, groups
+
+
+@pytest.mark.parametrize("fault", ["duplicate", "unbound", "overlap", "missing", "order", "exposed", "changed"])
+def test_archived_selection_binds_all_splits_and_every_block(fault):
+    cohort, decisions, groups = _frozen_split_fixture()
+    def check(targets):
+        return pr._paired_snapshot_group("list", "example", cohort, decisions, groups, {"id": 1}, targets)
+    links = {}
+    assert check(links) == len(links) == 4
+    prior, row = groups["train"][0], groups["holdout"][0]
+    if fault == "duplicate":
+        row["id"] = decisions[-1]["id"] = prior["id"]
+    elif fault == "unbound":
+        row["parents"].append(dict(result="ambiguous"))
+    elif fault == "overlap":
+        row["cluster"] = decisions[-1]["cluster"] = prior["cluster"]
+    elif fault == "missing":
+        groups["canary"] = []
+    elif fault == "order":
+        decisions[-1]["split"] = "canary"
+    elif fault == "exposed":
+        cohort["exposure_titles"].append(row["member"])
+    else:
+        links[("usc02.xml", 4)] = dict(row["parents"][0], char_span=[0, 6])
+    with pytest.raises(ValueError):
+        check(links)
+
+
+def test_paired_replay_allows_only_a_known_search_pin_transition():
+    from copy import deepcopy
+
+    old = "654b07e93fd2e16a90d0629d605ede7875a50a79be5ffa96a9182b9d0c8eed18"
+    new = "9a6cf1b924ad3702f69c18d05d6da8509ff7c6fcc233bfc53f262dab5a258aa9"
+    def record(backend, caller):
+        item = {k: dict(search=dict(reference_index_access=False, policy_sha256=caller,
+                                    log_probabilities=[-0.1, -0.2])) for k in ("encode", "decode")}
+        return dict(search_pins=dict(grammar_search_sha256=backend, kernel="a"*64), policy="x",
+                    arms=dict(rules_only=dict(predictions=[{}]), constrained=dict(predictions=[item])))
+    archive = record(old, "b"*64)
+    current = record(new, pr.file_sha(Path(pr.pairs.__file__)))
+    report = dict(search_pins=archive["search_pins"], producer="b"*64, search_policy="x")
+    assert pr._paired_snapshot_ranking(current, archive, report)
+    assert archive == record(old, "b"*64)
+    for key in ("kernel", "grammar_search_sha256", "log_probabilities", "rules_only"):
+        changed = deepcopy(current)
+        if key in changed["search_pins"]:
+            changed["search_pins"][key] = "c"*64
+        elif key == "rules_only":
+            changed["arms"][key]["predictions"].clear()
+        else:
+            changed["arms"]["constrained"]["predictions"][0]["encode"]["search"][key].reverse()
+        with pytest.raises(ValueError):
+            pr._paired_snapshot_ranking(changed, archive, report)
+
+
+def test_paired_replay_checks_the_selected_validation_entry_and_missing_ledger():
+    entry = dict(report="parent", selected=True, counts={"readings": 2}, loss={"encode": 0.7},
+                 arm=None, weights="state")
+    scores = {k: dict(counts=entry["counts"], teacher_forced=entry["loss"]) for k in
+              ("validation", "canary", "holdout")}
+    lock = dict(selected="parent", validation_replayed=True, splits=list(scores),
+                secondary=["constrained", "rules_only"], provider_calls=0, updates=0,
+                enrolled=["parent"], updates_enrolled=[], selected_arm=None, selected_checkpoint="weights",
+                weights="state", manifest="files", meaning_selected=False, **pr.pairs._LIMITS)
+    report = dict(lock, results=scores, replayed_sha256="p")
+    choice = dict(arm=None, checkpoint="weights", state="state", manifest_sha256="files")
+    row = dict(family="list", local_report_sha256="parent", sha256="weights", state_sha256="state")
+    pr._paired_snapshot_lock(report, lock, [entry], choice, row)
+    for invalid in (None, [], [entry, entry], [dict(entry, loss={})], [dict(entry, selected=False)]):
+        with pytest.raises(ValueError):
+            pr._paired_snapshot_lock(report, lock, invalid, choice, row)
+    with pytest.raises(ValueError):
+        pr._paired_snapshot_lock(report, dict(lock, manifest="other"), [entry], choice, row)
+    del report["replayed_sha256"]
+    pr._paired_snapshot_lock(report, lock, None, choice, dict(row, family="definition"))
+    with pytest.raises(ValueError):
+        pr._paired_snapshot_lock(report, lock, None, choice, row)
+
+
+def test_paired_supplement_uses_each_original_member_once(tmp_path):
+    raw = pr.wire({"id": 1}) + pr.wire({"id": 2})
+    name = "example/validation.jsonl"
+    (tmp_path/"example").mkdir()
+    (tmp_path/name).write_bytes(raw)
+    row = dict(sha256=pr.sha(raw), bytes=len(raw))
+    index = dict(components={name: dict(row, parent="example", members=[name])})
+    read, used = pr._paired_snapshot_data(tmp_path, index, {name: row})
+    with pytest.raises(ValueError):
+        read("example", "validation.jsonl", "0"*64)
+    assert not used
+    assert read("example", "validation.jsonl", pr.sha(raw)) == [{"id": 1}, {"id": 2}]
+    assert used == {name}
+    with pytest.raises(ValueError):
+        read("example", "validation.jsonl", pr.sha(raw))
+    (tmp_path/name).write_bytes(raw[::-1])
+    other, _ = pr._paired_snapshot_data(tmp_path, index, {name: row})
+    with pytest.raises(ValueError):
+        other("example", "validation.jsonl", pr.sha(raw))
+
+
+def test_check_paired_snapshots_uses_five_separate_release_pins(monkeypatch, tmp_path):
+    from contextlib import nullcontext
+    import torch
+    from scripts.ops.legal_ir import run_uscode_formal_logic as cli
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_source_lease as leases
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import resource_scheduler as scheduler
+
+    monkeypatch.setattr(leases, "source_lease", lambda *a, **kw: nullcontext())
+    monkeypatch.setattr(scheduler, "acquire_resource_lease", lambda *a, **kw: nullcontext())
+    monkeypatch.setattr(torch, "set_num_threads", lambda n: None)
+    actual, wanted = {}, {}
+    def capture(**kwargs):
+        actual.update(kwargs)
+        return {"native_rerun": False}
+    monkeypatch.setattr(pr, "replay_paired_snapshots", capture)
+    argv = ["check-paired-snapshots"]
+    for key in ("proof", "coordinates", "projections", "model", "forecasts"):
+        path, pin = tmp_path/key, pr.sha(key.encode())
+        argv.extend(["--"+key, str(path), "--"+key+"-sha256", pin])
+        wanted.update({key: path, key+"_sha256": pin})
+    assert cli.release_main(argv) == 0 and actual == wanted

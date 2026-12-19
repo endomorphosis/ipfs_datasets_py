@@ -330,6 +330,11 @@ def release_main(argv: list[str]) -> int:
     for kind in ("model","policy","proof","items","coordinates","training","weights","evaluation"):
         tree_check.add_argument("--"+kind,type=Path,required=True)
         tree_check.add_argument("--"+kind+"-sha256",required=True)
+    frozen = commands.add_parser("check-paired-snapshots",
+                                 help="replay eight original paired decoders and their proof inputs offline")
+    for key in ("proof", "coordinates", "projections", "model", "forecasts"):
+        frozen.add_argument("--"+key, type=Path, required=True)
+        frozen.add_argument("--"+key+"-sha256", required=True)
     reservation_check=commands.add_parser("check-reservation-snapshots",
                                             help="replay restored restriction forecasts and proof rewards offline")
     for key in ("proof","coordinates","projections","model","reservations","training","weights"):
@@ -1278,6 +1283,18 @@ def release_main(argv: list[str]) -> int:
                 result = uscode_definitions.package_corpus_replay(args.proof, manifest_sha256=args.proof_sha256,
                     rebuilt=args.rebuilt, rebuilt_sha256=args.rebuilt_sha256, lake_executable=args.lake,
                     source_milestone=args.source_milestone, release=args.release, out=args.out)
+                print(json.dumps(result, sort_keys=True))
+                return 0
+        if args.command == "check-paired-snapshots":
+            from ipfs_datasets_py.logic.autoformal import uscode_proof_feedback as feedback
+            with acquire_resource_lease(ResourceLane.VALIDATION, cpu_slots=1, memory_mb=4450,
+                                        child_process_slots=0, timeout=600):
+                import torch
+                torch.set_num_threads(1)
+                result = feedback.replay_paired_snapshots(**{
+                    key+suffix: getattr(args, key+suffix)
+                    for key in ("proof", "coordinates", "projections", "model", "forecasts")
+                    for suffix in ("", "_sha256")})
                 print(json.dumps(result, sort_keys=True))
                 return 0
         if args.command=="check-reservation-snapshots":

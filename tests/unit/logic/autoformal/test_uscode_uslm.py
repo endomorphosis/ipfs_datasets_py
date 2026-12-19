@@ -1109,3 +1109,21 @@ def test_nominal_relative_requires_one_local_predicate_and_keeps_negation(text):
     start,end=result["positions"]["complement"]
     assert text[start:end] == text[:-1].split(result["cue"]+" ",1)[1]
     assert not result["complete_clause"]
+
+
+def test_forecast_component_cannot_replace_a_projection(tmp_path):
+    raw = u.wire({"selected": "x"})
+    name = "eval/lock.json"
+    common = dict(component_set="forecasts", proof_manifest_sha256="a"*64)
+    record = dict(common, components={name: dict(_pin(raw), members=[name], parent="trial")},
+                  inputs={"trial": dict(path="eval/report.json")})
+    pin = _recovery_bundle(tmp_path/"data", kind="inputs", items={name: raw},
+                           index=record, manifest_extra=common)
+    receipt = u.restore_snapshot(tmp_path/"data", manifest_sha256=pin, out=tmp_path/"restored")
+    assert receipt["checks"]["component_set"] == "forecasts" and not receipt["training_authority"]
+    assert (tmp_path/"restored"/name).read_bytes() == raw
+    changed = dict(common, component_set="coordinates")
+    pin = _recovery_bundle(tmp_path/"other", kind="inputs", items={name: raw},
+                           index=record, manifest_extra=changed)
+    with pytest.raises(ValueError):
+        u.restore_snapshot(tmp_path/"other", manifest_sha256=pin, out=tmp_path/"bad")

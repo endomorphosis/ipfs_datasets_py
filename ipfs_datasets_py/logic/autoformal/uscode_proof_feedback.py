@@ -4190,6 +4190,11 @@ def _noun_replay_ranking(current,previous,producer,*,trees=False):
     """Keep caller provenance distinct while checking every option, order, probability and decision."""
     require(previous["policy"]==current["policy"]==(pairs._TREE_SEARCH if trees else pairs._NOUN_SEARCH)
             and previous["search_pins"]==current["search_pins"],"different ranking implementation")
+    _compare_pinned_rankings(current, previous, producer)
+
+
+def _compare_pinned_rankings(current, previous, producer):
+    """Call only after checking both grammar versions and the exact policy."""
     def normalized(result,digest):
         # Drop only the separately validated caller pin from a private copy.
         arms=json.loads(wire(result["arms"]))
@@ -4203,7 +4208,7 @@ def _noun_replay_ranking(current,previous,producer,*,trees=False):
                     del search["policy_sha256"]
         return wire(arms)
     require(normalized(current,file_sha(Path(pairs.__file__)))==normalized(previous,producer),
-            "changed ranked noun predictions")
+            "changed ranked predictions")
 
 
 def replay_noun_snapshots(proof,*,proof_sha256,model,model_sha256,policy,policy_sha256,nominals,nominals_sha256):
@@ -5516,3 +5521,365 @@ def replay_reservation_snapshots(proof, *, proof_sha256, coordinates, coordinate
                 selected_readbacks=test["by_arm"][winner],historical_axioms=checked["axiom_reports"]+test["axiom_reports"],
                 recorded_splits_only=True,training_authority=False,optimizer_run=False,pilots_replayed=False,
                 compiled_objects_loaded=False,current_proof_authority=False,**_RESERVATION_LIMITS)
+
+
+# The initial USLM release kept the final reports, objects and models
+# separately. This supplement contains only the missing cohort and score
+# files. Their digests come from the *original* reports and manifests.
+_FROZEN_PAIRS = {
+    "action": (pairs._ACTIONS, "action-eval-01", "action-pairs-01"),
+    "attribution": (pairs._ATTRIBUTIONS, "attribution-eval-01", "attribution-pairs-02"),
+    "chain": (pairs._CHAIN_COHORT, "chain-evaluation-01", "chain-pairs-01"),
+    "class": (pairs._CLASS_COHORT, "class-evaluation-01", "class-pairs-01"),
+    "clause": (pairs._QUALIFIER_PAIRS, "clause-eval-01", "clause-pairs-01"),
+    "definition": (pairs._DEFINITION_PAIRS, "definition-eval-01", "definition-pairs-01"),
+    "list": (pairs._LIST_PAIRS, "list-eval-01", "list-pairs-01"),
+    "quantity": (pairs._QUANTITY_COHORT, "quantity-eval-01", "quantity-pairs-01"),
+}
+
+
+def _paired_snapshot_group(name, schema, cohort, decisions, splits, partition, targets):
+    """Check the original enrollment and every contributor to each source occurrence."""
+    from . import uscode_definitions as defs
+    selected = {sp: [] for sp in pairs._OPERATIONS}
+    require(cohort["schema"] == schema and cohort["partitions"] == partition
+            and set(splits) == set(cohort["files"]) == set(selected)
+            and all(cohort[k] is False for k in (*pairs._LIMITS, "meaning_selected"))
+            and len(decisions) == cohort["counts"]["screened"]
+            and cohort["near_duplicate_threshold"] == pairs._NEAR, "different recorded cohort")
+    for row in decisions:
+        if row["reason" if name == "definition" else "decision"] == "selected":
+            selected[row["split"]].append((row["id"], row["cluster"]))
+    clusters, identities = {}, set()
+    for split, rows in splits.items():
+        meta = cohort["files"][split]
+        require(meta["operation"] == pairs._OPERATIONS[split] and meta["rows"] == len(rows) > 0
+                and selected[split] == [(r["id"], r["cluster"]) for r in rows],
+                "incomplete paired selection or reordered example")
+        for row in rows:
+            links = row["parents"] if "parents" in row else [row["link"]]
+            member = row["member"]
+            require(row["id"] not in identities and member == row["source"].split(":")[0]
+                    and (split == "train" or member not in cohort["exposure_titles"])
+                    and clusters.setdefault(row["cluster"], split) == split
+                    and defs._joint_section(links) and row["split"] == split == links[0]["split"],
+                    "changed source, overlapping cluster or split")
+            identities.add(row["id"])
+            for link in links:
+                key = member, link["block"]
+                require(targets.setdefault(key, link) == link, "conflicting source coordinates")
+    return len(clusters)
+
+
+def _paired_snapshot_lock(report, lock, ledger, selected, row):
+    """Recheck the recorded choice. Do not rerank or claim to repeat unselected fits."""
+    choice = report["selected"]
+    require(all(report[k] == v for k, v in lock.items())
+            and report["validation_replayed"] is True and report["splits"] == ["validation", "canary", "holdout"]
+            and set(report["results"]) == set(report["splits"])
+            and report["secondary"] == ["constrained", "rules_only"]
+            and report["updates"] == report["provider_calls"] == 0
+            and all(report[k] is False for k in (*pairs._LIMITS, "meaning_selected"))
+            and choice == row["local_report_sha256"] and choice in report["enrolled"] + report["updates_enrolled"]
+            and report["selected_arm"] == selected["arm"] == row.get("role")
+            and report["selected_checkpoint"] == selected["checkpoint"] == row["sha256"]
+            and report["weights"] == selected["state"] == row["state_sha256"]
+            and report["manifest"] == selected["manifest_sha256"], "different frozen choice")
+    if ledger is None:
+        require(row["family"] == "definition" and "replayed_sha256" not in report,
+                "missing validation ledger")
+        return
+    keep = [entry for entry in ledger if entry["selected"] is True]
+    require(len(keep) == 1 and {entry["report"] for entry in ledger} ==
+            set(report["enrolled"] + report["updates_enrolled"]), "different validation candidates")
+    one, = keep
+    validation = report["results"]["validation"]
+    require(one["report"] == choice and one["weights"] == report["weights"]
+            and one["arm"] == report["selected_arm"] and one["counts"] == validation["counts"]
+            and one["loss"] == validation["teacher_forced"], "different recorded validation score")
+
+
+def _paired_snapshot_ranking(current, previous, report):
+    """The three early runs predate the configurable search bound.
+
+    Only that recorded source transition may differ. Compare all actual
+    options, probabilities, ranks, abstentions and controls byte for byte.
+    Never describe the two implementations as byte-identical.
+    """
+    former = "654b07e93fd2e16a90d0629d605ede7875a50a79be5ffa96a9182b9d0c8eed18"
+    later = "9a6cf1b924ad3702f69c18d05d6da8509ff7c6fcc233bfc53f262dab5a258aa9"
+    old, live = previous["search_pins"], current["search_pins"]
+    require(previous["policy"] == current["policy"] == report["search_policy"]
+            and old == report["search_pins"] and (live == old or
+            (old["grammar_search_sha256"] == former and live == dict(old, grammar_search_sha256=later))),
+            "different archived pairing or search implementation")
+    _compare_pinned_rankings(current, previous, report["producer"])
+    return live != old
+
+
+def _paired_snapshot_score(rows, claims, greedy, saved, ranked, previous, report):
+    """Check the observed outputs first. Compilation counts follow from the proof check."""
+    require(pairs._noun_validation_pin(greedy) == pairs._noun_validation_pin(saved)
+            and saved["weights"] == report["weights"] and greedy["cycles_enabled"] is saved["cycles_enabled"] is True
+            and greedy["weight_ablation"] is saved["weight_ablation"] is None
+            and all(claims[k] == v for k, v in saved.items() if k != "predictions")
+            and claims["compiled"] == greedy["counts"]["bound"] and claims["grammar_seconds"] == previous["seconds"],
+            "different greedy prediction, loss or accounting")
+    changed = _paired_snapshot_ranking(ranked, previous, report)
+    arms = {"greedy": greedy, **ranked["arms"]}
+    result = {}
+    for key, arm in arms.items():
+        counts = arm["counts"]
+        predictions = arm["predictions"]
+        require(counts["readings"] == len(rows) == len(predictions)
+                and (key == "greedy" or claims[key] == dict(counts, compiled=counts["bound"])),
+                "different number of paired attempts")
+        for row, item in zip(rows, predictions, strict=True):
+            require(item["row_sha256"] == sha(wire(row)) and item["id"] == row["id"]
+                    and item["encode"]["target_access"] is item["decode"]["target_access"] is False,
+                    "foreign paired forecast or target access")
+        result[key] = {name: counts[name] for name in
+                       ("encode_exact", "decode_exact", "both_exact", "bound")}
+        require(result[key] == dict(
+            encode_exact=sum(int(x["encode_exact"]) for x in predictions),
+            decode_exact=sum(int(x["decode_exact"]) for x in predictions),
+            both_exact=sum(int(x["encode_exact"] and x["decode_exact"]) for x in predictions),
+            bound=sum(int(x["source_bound"]) for x in predictions)), "inconsistent paired scores")
+    return dict(rows=len(rows), arms=result, teacher_forced=greedy["teacher_forced"],
+                changed_search_source=changed)
+
+
+def _paired_snapshot_module(name, report, rows, arms, read):
+    """Use exactly the original declaration owners and source tables."""
+    recipe = report.get("proof_strategy")
+    if name == "definition":
+        program = pairs._share_prediction_check(rows, arms, read("definition-lake-01/index.json"))
+        return (*program, None), None
+    if name == "clause":
+        links = read("joint-qualifiers-01/links.json")
+        return pairs._clause_module(rows, arms, links, compact=report["grouped"]), pairs._CLAUSE_READBACK
+    if name == "list":
+        links = read("list-corpus-01/links.json")
+        templates = read("list-templates-01/formulas.jsonl")
+        records = {tuple(r["program"]): r for r in templates}
+        require(len(records) == len(templates), "duplicate numbered program")
+        return pairs._numbered_module(rows, arms, links, records, packed=report["packed"],
+                                      recipe=recipe), pairs._list_replay_source()
+    if name == "action":
+        links = {}
+        for row in read("modal-extensions-01/links.jsonl"):
+            if row["template_key"].startswith("pair/"):
+                require(row["source"] not in links and row["meaning_selected"] is False, "duplicate action")
+                links[row["source"]] = row
+        verified = (read("modal-extensions-01/formulas.json"), None,
+                    read("modal-extensions-01/comparisons.json"), links)
+        return pairs._action_module(rows, arms, verified, recipe=recipe,
+                                    context=report["context"]), pairs._action_replay_source()
+    if name == "attribution":
+        return pairs._attr_module(rows, arms, runs=report["runs"], recipe=recipe), pairs._attr_readback()
+    emit, reader = {
+        "chain": (pairs._chain_module, pairs._chain_decoder_readback),
+        "quantity": (pairs._quantity_module, pairs._quantity_decoder_readback),
+        "class": (pairs._class_module, pairs._class_decoder_readback),
+    }[name]
+    return emit(rows, arms, recipe=recipe), reader()
+
+
+def _paired_snapshot_build(folder, name, index, files, report, module, reader):
+    """Rebuild the expected bytes. No archived object is imported or run."""
+    source, paths, attempts, expected = module
+    prefix = name + "/"
+    build = index["builds"][name]
+    body = report["module"]
+    require(report["passed"] is report["source_match"] is report["binary_match"] is True
+            and report["binaries"] == {"@lean-bin@/"+k: v for k, v in index["binaries"].items()}
+            and report["expected"] == report["axiom_reports"] == build["axiom_reports"] == len(paths)
+            and report["theorems_sha256"] == sha(wire(paths)) == build["theorems_sha256"]
+            and report["source_sha256"] == sha(source.encode()) == files[prefix+body+".lean"]["sha256"]
+            and report["compiled"] == {body+".olean": files[prefix+body+".olean"]["sha256"]}
+            and report["attempts_sha256"] == sha(wire(attempts))
+            and build["receipt_sha256"] == _original_member(files, prefix+"report.json"),
+            "changed paired proof or source")
+    if reader is None:
+        require(body == "USCodePredictions" and expected is None and "dispatch" not in report
+                and "readbacks" not in build, "missing paired readback")
+        return None
+    read = report["dispatch"]
+    require(read["passed"] is read["match"] is report["import_passed"] is True
+            and read["rows"] == read["expected"] == build["readbacks"] == expected.count(b"\n") > 0
+            and read["observed_sha256"] == read["expected_sha256"] == sha(expected)
+            == files[prefix+"observed.tsv"]["sha256"]
+            and read["source_sha256"] == sha(reader.encode()) == files[prefix+"Replay.lean"]["sha256"]
+            and read["process_sha256"] == _original_member(files, prefix+"replay.json"),
+            "different paired Lean readback")
+    result = _pinned(folder/name/"replay.json", files[prefix+"replay.json"]["sha256"])
+    require(result["runtime"] == "native" and result["returncode"] == 0 and not result["error"]
+            and result["output_truncated"] is False and result["workspace_cleaned"] is True
+            and not result["stderr"] and result["elapsed_seconds"] == read["seconds"],
+            "incomplete original Lean readback")
+    return read["rows"]
+
+
+def _paired_snapshot_recipe(name, report, model, models, source_partition):
+    if name in ("clause", "definition"):
+        require("proof_policy" not in report and "proof_strategy" not in report, "foreign policy")
+        return None
+    choice = report["proof_policy"]
+    row = models["checkpoints"][choice["policy"]]
+    require(row["kind"] == "policy" and row["family"] == name, "foreign paired proof policy")
+    policy = json.loads(pairs.source._snapshot_read(model, row["path"], row))
+    bound = _saved_policy_partition(policy, source_partition)
+    bodies = {"list": pairs._LIST_BODIES, "action": pairs._LIST_BODIES, "attribution": pairs._ATTR_BODIES,
+              "chain": pairs._CHAIN_BODIES, "class": pairs._CLASS_BODIES, "quantity": pairs._QUANTITY_BODIES}
+    require(policy["preferred"] == report["proof_strategy"]
+            and report["proof_body_bytes"] == len(bodies[name][policy["preferred"]].encode())
+            and policy["manifest_sha256"] == report["manifest"]
+            and policy["evidence"] == choice["cache"] and policy["parent_sha256"] == choice["parent"]
+            and policy["updates"] == choice["updates"] and policy["canary_read"] is policy["holdout_read"] is False,
+            "different paired proof preference")
+    return dict(choice, preferred=policy["preferred"], saved_partition_bound=bound is not _LEGACY_POLICY_WIRE)
+
+
+def _paired_snapshot_inference(name, report, read, groups, loaded):
+    metrics, compare, options = {
+        "action": (pairs._action_metrics, pairs._compare_actions, {"context": report.get("context")}),
+        "attribution": (pairs._attr_metrics, pairs._compare_attributions, {"runs": report.get("runs")}),
+        "chain": (pairs._chain_metrics, pairs._compare_chains, {}),
+        "class": (pairs._class_metrics, pairs._compare_classes, {}),
+        "clause": (pairs._clause_metrics, pairs._compare_clause_languages, {"compact": report.get("grouped")}),
+        "definition": (pairs._definition_metrics, pairs._compare_definition_languages, {}),
+        "list": (pairs._list_metrics, pairs._compare_numbered, {"packed": report.get("packed")}),
+        "quantity": (pairs._quantity_metrics, pairs._compare_quantities, {}),
+    }[name]
+    scores, rows = {}, []
+    arms = {key: [] for key in ("greedy", *report["secondary"])}
+    for split in report["splits"]:
+        data = groups[split]
+        claims = report["results"][split]
+        greedy = metrics(loaded, data, **options)
+        ranked = compare(loaded, data, **options)
+        saved = read(split+".json", claims["sha256"])
+        previous = read(split+"-grammar.json", claims["grammar_sha256"])
+        scores[split] = _paired_snapshot_score(data, claims, greedy, saved, ranked, previous, report)
+        # Keep original caller metadata when recomputing historical attempt hashes.
+        rows.extend(data)
+        arms["greedy"].extend(saved["predictions"])
+        for key, arm in previous["arms"].items():
+            arms[key].extend(arm["predictions"])
+    return scores, rows, arms, ranked["search_pins"]
+
+
+def _paired_snapshot_data(folder, supplement, files):
+    """Single-use reader for the 119 missing files. Resolve no path from a model."""
+    used = set()
+    components = supplement["components"]
+    require(files.keys() == components.keys(), "multipart or untracked paired input")
+
+    def read(record, filename, expected):
+        name = record+"/"+filename
+        row = files[name]
+        require(name not in used and components[name] ==
+                dict(parent=record, members=[name], bytes=row["bytes"], sha256=expected)
+                and row["sha256"] == expected and "transformation" not in row,
+                "repeated or unbound original forecast")
+        raw = pairs.source._snapshot_read(folder, name, row)
+        used.add(name)
+        if name.endswith(".jsonl"):
+            return list(map(json.loads, raw.splitlines()))
+        return json.loads(raw)
+
+    return read, used
+
+
+def replay_paired_snapshots(proof, *, proof_sha256, model, model_sha256, coordinates,
+                            coordinates_sha256, projections, projections_sha256, forecasts, forecasts_sha256):
+    """Repeat inference and produce original Lean inputs for eight fixed, independently scored cohorts.
+
+    This checks selected weights only. No refitting, comparison across tasks,
+    model election, native execution or authorization of a historical object.
+    """
+    from functools import partial
+    import torch
+    from . import uscode_definitions as defs
+
+    source = pairs.source
+    require(torch.get_num_threads() == 1 and proof_sha256 == defs._USLM_PROOF_SOURCE,
+            "expected one CPU thread and the original corpus")
+    source.check_snapshot_inputs(proof, proof_sha256=proof_sha256, coordinates=coordinates,
+                                 coordinates_sha256=coordinates_sha256, projections=projections,
+                                 projections_sha256=projections_sha256)
+    base, header, index, pf = _feedback_snapshot(proof, proof_sha256, "proof")
+    weights, mh, models, _ = _feedback_snapshot(model, model_sha256, "model")
+    root, fh, supplement, files = source._snapshot_plan(forecasts, forecasts_sha256)
+    sources, _, tables, _ = source._snapshot_plan(projections, projections_sha256)
+    pins = dict(proof=proof_sha256, coordinates=coordinates_sha256,
+                projections=projections_sha256, model=model_sha256)
+    require(sha(wire(index)) == defs._USLM_PROOF_INDEX and fh["kind"] == "inputs"
+            and fh["component_set"] == supplement["component_set"] == "forecasts"
+            and supplement["proof_manifest_sha256"] == fh["proof_manifest_sha256"] == proof_sha256
+            and supplement["proof_index_sha256"] == defs._USLM_PROOF_INDEX
+            and supplement["dependencies"] == pins and header["source_milestone"] == mh["source_milestone"]
+            and header["archive_sha256"] == mh["archive_sha256"] == fh["archive_sha256"]
+            and set(_FROZEN_PAIRS) == models["selection"].keys() - {"ground"},
+            "unrelated paired proof, model or supplement")
+    walk = index["inputs"]["crosswalk"]
+    crosswalk = _pinned(coordinates/walk["path"], walk["sha256"])
+    partitions = crosswalk["splits"]
+    read, used = _paired_snapshot_data(root, supplement, files)
+
+    def projection(path):
+        raw = source._snapshot_read(sources, path, tables["components"][path])
+        return list(map(json.loads, raw.splitlines())) if path.endswith(".jsonl") else json.loads(raw)
+
+    inputs, bindings, runs = {}, {}, {}
+    for family, (schema, name, directory) in _FROZEN_PAIRS.items():
+        selected = models["selection"][family]
+        checkpoint = selected["checkpoint"]
+        row = models["checkpoints"][checkpoint]
+        key = name+"/report.json"
+        require(row["family"] == family and selected["evaluation_sha256"] == _original_member(pf, key),
+                "selection not bound to evaluation")
+        report = json.loads(source._snapshot_read(base, key, pf[key]))
+        lock = read(name, "lock.json", report["lock_sha256"])
+        ledger = read(name, "replayed.json", report["replayed_sha256"]) if family != "definition" else None
+        _paired_snapshot_lock(report, lock, ledger, selected, row)
+        recipe = _paired_snapshot_recipe(family, report, weights, models, partitions["source_partitions_sha256"])
+        inputs[name] = dict(path=key, sha256=selected["evaluation_sha256"], schema=report["schema"])
+        inputs[directory] = dict(path=directory+"/manifest.json", sha256=report["manifest"], schema=schema)
+        cohort = read(directory, "manifest.json", report["manifest"])
+        decisions = read(directory, "decisions.jsonl", cohort["decisions"])
+        groups = {sp: read(directory, sp+".jsonl", cohort["files"][sp]["sha256"]) for sp in pairs._OPERATIONS}
+        clusters = _paired_snapshot_group(family, schema, cohort, decisions, groups, partitions, bindings)
+        del groups["train"], decisions
+        runs[family] = dict(groups=groups, clusters=clusters, report=report, recipe=recipe, ledger=ledger is not None)
+    require(inputs == supplement["inputs"], "unrelated paired forecast inputs")
+    blocks = len(bindings)
+    for member, link in source._crosswalk_stream((coordinates/walk["path"]).parent, crosswalk):
+        require(bindings.pop((member, link["block"]), link) == link, "different source block")
+    require(not bindings, "missing source block")
+    results = {}
+    for family, run in runs.items():
+        _, name, _ = _FROZEN_PAIRS[family]
+        report = run["report"]
+        checkpoint = report["selected_checkpoint"]
+        loaded = pairs.load_snapshot_checkpoint(weights, manifest_sha256=model_sha256,
+                                                 checkpoint_sha256=checkpoint)
+        scores, rows, arms, search = _paired_snapshot_inference(
+            family, report, partial(read, name), run["groups"], loaded)
+        module, reader = _paired_snapshot_module(family, report, rows, arms, projection)
+        require(wire(module[2]) == wire(read(name, "attempts.json", report["attempts_sha256"])),
+                "changed paired attempt ledger")
+        readbacks = _paired_snapshot_build(base, name, index, pf, report, module, reader)
+        results[family] = dict(checkpoint_sha256=checkpoint, weights_sha256=report["weights"],
+            source_sha256=report["source_sha256"], report_sha256=inputs[name]["sha256"],
+            examples=len(rows), all_split_clusters=run["clusters"], observations=scores,
+            attempts_sha256=report["attempts_sha256"], theorem_entries=report["expected"],
+            original_readbacks=readbacks, proof_preference=run["recipe"], validation_ledger_present=run["ledger"],
+            original_search=report["search_pins"], current_search=search, original_caller=report["producer"])
+    require(used == files.keys(), "unused supplemental file")
+    return dict(schema="uslm-frozen-paired-comparison/v1", dependencies=pins, forecasts_sha256=forecasts_sha256,
+                recovered_files=len(used), distinct_source_blocks=blocks, families=results,
+                current_caller=file_sha(Path(pairs.__file__)), partition_sha256=partitions["source_partitions_sha256"],
+                source_archive_sha256=header["archive_sha256"], training_authority=False,
+                native_rerun=False, model_selection_repeated=False, provider_calls=0, updates=0,
+                current_proof_authority=False, independent_review_required=False, **pairs._LIMITS)
