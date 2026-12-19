@@ -42342,6 +42342,17 @@
       "required_for_catalog_check": false,
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY",
       "scope": "Opt-in fictional Llama JSON envelope, byte-level conformance, and measured scope stated in the receipt."
+    },
+    {
+      "evidence_ordinal": 755,
+      "id": "strict-translation-link-and-reviewed-json-trace-20261219",
+      "observed_bytes": 4398,
+      "observed_sha256": "d7d9d14af993e998d200d5a273cc30ff69ffc64355eee016c95ce432df511920",
+      "path": "/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/strict-translation-link-and-reviewed-json-trace-20261219.json",
+      "root": "artifact_workspace",
+      "required_for_catalog_check": false,
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY",
+      "scope": "Successful native-translation linkage and exact saved envelope grammar replay with scoped audit records."
     }
   ]
 }

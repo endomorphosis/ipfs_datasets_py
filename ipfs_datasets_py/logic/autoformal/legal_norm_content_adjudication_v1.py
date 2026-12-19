@@ -654,6 +654,10 @@ _REVIEW_INPUT_SCHEMAS = frozenset({
     # Release observations replay an already supplied review. They do not
     # document a separate examination of meaning.
     "legal-corpus-graph-cli-receipt/v1",
+    "legal-uscode-release-closure-report/v1",
+    "legal-uscode-release-closure-report/v2",
+    "legal-uscode-release-closure-report/v3",
+    "legal-uscode-release-closure-report/v4",
     "legal-corpus-physical-v4-current-review-observation/v1",
     "legal-corpus-source-bound-current-review-observation/v1",
     "legal-corpus-source-bound-physical-current-review-observation/v1",

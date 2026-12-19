@@ -7840,3 +7840,80 @@ def test_reviewed_inference_v12_frozen_fixture_reopens_selected_physical_roles()
     assert inference._replay_parent_physical_corpus(payload, provider(), data.live) == {
         "receipt": data.physical.handoff, "sha256": query["physical_handoff_artifact"]["sha256"],
     }
+
+
+@pytest.mark.parametrize("case", (
+    "exact", "unbound-grammar", "wrong-field", "whitespace", "added-token", "early-eos", "legacy",
+))
+def test_reviewed_inference_replays_selected_llama_envelope_tokens(tmp_path, case):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_semantic_metrics import (
+        evaluate_complete_norm_payloads,
+    )
+
+    worker, request, generation, evaluation, write = _reviewed_llama_saved_output_case(
+        tmp_path, rich=False, bounded=True)
+    policy = request["generation_policy"]
+    if case != "legacy":
+        policy["generation_profile"] = worker.REVIEWED_LLAMA_JSON_ENVELOPE_GENERATION_PROFILE
+    commitment = generation["input_commitment"]
+    commitment["generation_policy"] = policy
+    commitment_sha = worker._digest(worker._json_bytes(commitment))
+    generation["input_commitment_sha256"] = commitment_sha
+    generation["input_profile_id"] = "reviewed-decoder-profiled-producer/v1:" + commitment_sha
+    evaluation["metadata"]["source_generation_input_commitment_sha256"] = commitment_sha
+
+    call = generation["last_call"]
+    contract = call["input_receipt"]["tokenizer_contract"]
+    special = {key: contract[key] for key in ("vocab_size", "bos_token_id", "eos_token_id")}
+    decoder = inference._reviewed_generation_tokenizer(request["assets"], special, scope="v7")
+    bos, eos = special["bos_token_id"], special["eos_token_id"]
+    raw = call["raw_generation_outputs"][-1]
+    prefix = {
+        "wrong-field": '{"source_text"',
+        "whitespace": "{\n",
+        "legacy": "{\n",
+    }.get(case, "{")
+    tokens = [bos, *decoder.encode(prefix)]
+    if case == "added-token":
+        added_id, = decoder.encode("[UNK]")
+        assert added_id not in (bos, eos)
+        tokens.append(added_id)
+    elif case == "early-eos":
+        tokens.append(eos)
+        raw.update(outcome="invalid", generated_text=prefix, reason="invalid_complete_norm_json")
+        call["producer_outputs"][-1]["outcome"] = "invalid"
+        payload = evaluation["compiler_artifact"]["reviewed_source_span_producer_evaluation"]
+        result = evaluate_complete_norm_payloads([
+            dict(case_id=row["id"], reference=row["canonical_ir"], candidate=output["candidate"],
+                 outcome=output["outcome"])
+            for row, output in zip(payload["reference_population"], call["producer_outputs"], strict=True)
+        ])
+        payload["comparison"] = evaluation["metrics"]["complete_norm_payload"] = result
+    raw["generated_token_ids"] = tokens
+
+    # This is the exact normal persisted-artifact readback, with re-sealed
+    # internal summaries and a request-pinned local ByteLevel tokenizer.
+    request["lifecycle_source_sha256"] = inference._reviewed_evaluation_lifecycle_source_sha256(
+        **inference._reviewed_evaluation_lifecycle_options(request))
+    if case == "unbound-grammar":
+        request["lifecycle_source_sha256"] = {
+            path: digest for path, digest in request["lifecycle_source_sha256"].items()
+            if Path(path).name != "legal_ir_grammar_decoder.py"
+        }
+    request_raw = worker._json_bytes(request)
+    request_path = tmp_path / "envelope-request.json"
+    request_path.write_bytes(request_raw)
+    descriptor = {"path": str(request_path), "bytes": len(request_raw), "sha256": _sha(request_path)}
+    if case == "unbound-grammar":
+        with pytest.raises(ValueError, match="fixed reviewed evaluation lifecycle source changed"):
+            inference._read_reviewed_evaluation_request(descriptor)
+        return
+    _, _, selected = inference._read_reviewed_evaluation_request(descriptor)
+    assert selected == request
+    cycle = write()
+    if case in ("exact", "legacy"):
+        inference._check_reviewed_evaluation_outputs(cycle, selected)
+    else:
+        with pytest.raises(ValueError, match="saved token sequence violates the selected JSON envelope"):
+            inference._check_reviewed_evaluation_outputs(cycle, selected)
+    assert request_path.read_bytes() == request_raw

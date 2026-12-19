@@ -1418,7 +1418,11 @@ def _validate_obligation_evidence(
     if require_trusted_native:
         # Evidence bindings summarize all routes. A trusted kernel policy must
         # find its proof, trust and successful checked reconstruction outcome
-        # on one receipt.
+        # on one receipt, joined to a successful translation if required.
+        # Cross-reference validation separately rejects stale or foreign links.
+        successful_translations = {
+            record.translation_id for record in value.translation_records if record.success
+        }
         trusted_native_receipts = {
             (receipt.obligation_id, receipt.input_formula_id)
             for receipt in value.reconstruction_receipts
@@ -1430,6 +1434,10 @@ def _validate_obligation_evidence(
             and receipt.native_reconstruction
             and receipt.native_reconstruction_verified
             and not receipt.translation_failed
+            and (
+                not policy.require_translation_records
+                or not successful_translations.isdisjoint(receipt.translation_record_ids)
+            )
         }
     recomputed_bindings, source_backed_obligations = _build_evidence_bindings(
         obligations=value.proof_obligations,
@@ -1558,7 +1566,8 @@ def _validate_obligation_evidence(
             diagnostics.append(
                 _obligation_diagnostic(
                     "trusted_native_receipt_missing",
-                    "One receipt for this obligation and formula must carry a trusted proof and verified native reconstruction.",
+                    "One receipt for this obligation and formula must carry a trusted proof, verified native "
+                    "reconstruction, and any translation evidence required by the policy.",
                     obligation.obligation_id,
                     "reconstruction_receipts",
                 )

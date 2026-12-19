@@ -356,10 +356,29 @@ def _check_profiled_evaluation_outputs(cycle, request, evaluation, generation, c
         else:
             decoder = _replay_saved_rich_generation_inputs(last, request, payload["producer_arguments"],
                 generation["input_commitment"], expected_tokens, scope=scope)
-        time_limit_supported = profiled_qwen or request["generation_policy"]["max_generation_seconds"] is not None
+        policy = request["generation_policy"]
+        time_limit_supported = profiled_qwen or policy["max_generation_seconds"] is not None
+        envelope_pieces = None
+        if policy["generation_profile"] == worker.REVIEWED_LLAMA_JSON_ENVELOPE_GENERATION_PROFILE:
+            from .legal_ir_grammar_decoder import (
+                _reviewed_envelope_byte_pieces, _reviewed_envelope_initial, _reviewed_envelope_token_state,
+            )
+
+            _, serialization = decoder._fast_backend()
+            if type(serialization) is bytes:
+                serialization = worker._parse_json(serialization)
+            envelope_pieces = _reviewed_envelope_byte_pieces(serialization, vocab, bos, eos)
         for item in raw:
             _check_reviewed_generation_terminal(item, vocab=vocab, bos=bos, eos=eos,
                 max_output_tokens=request["max_output_tokens"], scope=scope, time_limit_supported=time_limit_supported)
+            if envelope_pieces is not None:
+                # No model is reopened: each token must have been eligible
+                # under the original request's pinned ByteLevel tokenizer.
+                state = _reviewed_envelope_initial()
+                for token in item["generated_token_ids"][1:]:
+                    state = _reviewed_envelope_token_state(state, envelope_pieces, eos, token)
+                    if state is None:
+                        raise ValueError(f"{scope} saved token sequence violates the selected JSON envelope")
             _replay_reviewed_generation_text(item, decoder, scope=scope)
             _check_reviewed_full_generation_body(item, scope=scope)
     elif last.get("producer_outputs") is not None:
@@ -489,7 +508,8 @@ def _build_parent_candidate_syntax_audit(cycle, request, cycle_reference, reques
 _REVIEWED_LIFECYCLE_FILE_LIMIT = 1024 * 1024
 
 
-def _reviewed_evaluation_lifecycle_source_paths(*, rich_context=False, source_bound=False, physical_corpus=False):
+def _reviewed_evaluation_lifecycle_source_paths(*, rich_context=False, source_bound=False,
+                                                physical_corpus=False, json_envelope=False):
     """Fixed lifecycle sources; no configurable importer or entry point."""
     root = Path(__file__).resolve().parents[3]
     relative = ("scripts/ops/legal_ir/run_incremental_autoencoders.py",
@@ -510,6 +530,8 @@ def _reviewed_evaluation_lifecycle_source_paths(*, rich_context=False, source_bo
     elif source_bound:
         optimizer = "ipfs_datasets_py/optimizers/logic_theorem_optimizer/"
         relative += (optimizer + "legal_structured_retrieval.py",)
+    if json_envelope and not rich_context:
+        relative += ("ipfs_datasets_py/optimizers/logic_theorem_optimizer/legal_ir_grammar_decoder.py",)
     if physical_corpus:
         relative += (
             "ipfs_datasets_py/logic/autoformal/legal_release_coordinator_v1.py",
@@ -519,17 +541,24 @@ def _reviewed_evaluation_lifecycle_source_paths(*, rich_context=False, source_bo
     return tuple(root / path for path in relative)
 
 
-def _reviewed_evaluation_lifecycle_source_sha256(*, rich_context=False, source_bound=False, physical_corpus=False):
+def _reviewed_evaluation_lifecycle_source_sha256(*, rich_context=False, source_bound=False,
+                                                 physical_corpus=False, json_envelope=False):
     from .autoencoder_daemon_invocation_contracts import describe
     paths = _reviewed_evaluation_lifecycle_source_paths(
-        rich_context=rich_context, source_bound=source_bound, physical_corpus=physical_corpus)
+        rich_context=rich_context, source_bound=source_bound, physical_corpus=physical_corpus,
+        json_envelope=json_envelope)
     return {str(path): describe(path, _REVIEWED_LIFECYCLE_FILE_LIMIT)["sha256"] for path in paths}
 
 
 def _reviewed_evaluation_lifecycle_options(request):
+    from .autoencoder_training_worker import REVIEWED_LLAMA_JSON_ENVELOPE_GENERATION_PROFILE
+
     replay = request.get("source_bound_replay")
+    policy = request.get("generation_policy")
     return {
         "rich_context": "training_context" in request,
+        "json_envelope": (type(policy) is dict and policy.get("generation_profile")
+                          == REVIEWED_LLAMA_JSON_ENVELOPE_GENERATION_PROFILE),
         "source_bound": request["schema"] == REVIEWED_SOURCE_BOUND_EVALUATION_REQUEST_SCHEMA,
         "physical_corpus": ("physical_corpus_handoff_sha256" in request
             or (type(replay) is dict and _CHECKPOINT_CUSTODY_PIN in replay)),

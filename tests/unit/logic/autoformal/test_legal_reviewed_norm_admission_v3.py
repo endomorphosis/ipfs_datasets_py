@@ -2991,3 +2991,51 @@ def test_reviewed_v3_document_revision_must_agree_only_within_one_exact_version(
                 for unit in prepared["units"][1:]} == {
             unit["unit_id"]: unit["document_revision"] for unit in (original, alternate)
         }
+
+
+@pytest.fixture(scope="module", params=(1, 2, 3, 4), ids=lambda version: f"closure-v{version}")
+def direct_release_closure_report(request, tmp_path_factory):
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+    from tests.unit.logic.autoformal import test_corpus_release_cli as release_fixture
+
+    version = request.param
+    if version == 1:
+        component = release_fixture.closure_component.__wrapped__(tmp_path_factory)
+        report = release_fixture.replay_closure(component)
+    elif version == 2:
+        material = release_fixture.physical_closure_material.__wrapped__(tmp_path_factory)
+        component = release_fixture._physical_closure_request(material)
+        report = release_fixture.replay_physical_closure(component)
+    else:
+        material = release_fixture.physical_closure_material_v3.__wrapped__(tmp_path_factory)
+        if version == 3:
+            component = release_fixture._physical_closure_request(material, reviewed_version=3)
+            report = release_fixture.replay_physical_closure_v3(component)
+        else:
+            selection = release_fixture.reviewed_physical_whole_norm_control_v2(
+                material, derive_realization=False)
+            report = release.validate_uscode_release_closure_v4(
+                selection["physical_request_raw"],
+                expected_request_sha256=selection["physical_request_sha256"],
+                include_declared_eligibility=True,
+            )
+    assert report["schema"] == f"legal-uscode-release-closure-report/v{version}"
+    assert report["local_replay_complete"] is report["fixture_only"] is True
+    assert report["release_ready"] is report["source_semantics_verified"] is False
+    return norm._wire(report)
+
+
+@pytest.mark.parametrize("domain", ("v2", "v3"))
+@pytest.mark.parametrize(("placement", "blocker"), [
+    ("sole-review-attachment",
+     "whole_body_and_independent_process_evidence_required_for_each_review_obligation"),
+    ("definition-use", "definition_or_cross_reference_process_evidence_missing_or_changed"),
+    ("supplemental", None),
+])
+def test_direct_release_closure_report_requires_independent_meaning_evidence(
+        sibling, v2_saved, mixed_case, direct_release_closure_report, domain, placement, blocker):
+    case = cloned(v2_saved[0]) if domain == "v2" else mixed_case
+    _assess_review_attachment(
+        sibling, case, domain, "direct-release-closure-report",
+        direct_release_closure_report, placement, blocker,
+    )

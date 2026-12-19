@@ -15049,3 +15049,13 @@ Offline replay accepted all 7,619 tokens across three reference wires under the 
 The saved Llama evaluator now compares standard and public field layouts with the same full reviewed TRAIN context. Supply the independent split manifest, the selected context record digest, and the expected digest of each saved evaluation. Both observations must carry equal full context records and expanded source wires, the same held-out targets and dependencies, and the same checkpoint, tokenizer, and generation limits. The evaluator checks the common TRAIN and held-out split before scoring. Source-only and JSON envelope comparisons retain their existing entry points.
 
 The three fictional rich inputs were rebuilt through the pinned tokenizer and existing ChatML framing. The standard prompt used 4,179, 4,190, and 3,099 positions. Field layouts used 4,471, 4,482, and 3,391. Every prompt fits the full 3,500-token output allowance within 8,192 positions. The scheduler's observed memory headroom was insufficient, so neither rich inference arm launched. This run measures the input frames only. The separately retained source-only pair still produces zero complete outputs on both layouts. The Title 10 pilot remains pending authentic returned reviews.
+
+### Verify the selected translation and saved JSON envelope tokens
+
+When strict-native validation requires a translation record, the same proof receipt must link a successful translation. Four controls previously passed validation or proof export with an absent or failed link. All 251 focused proof, export, source and translation cases passed. Historical structural loading and explicitly selected direct receipts retain their existing paths.
+
+The profiled inference verifier now replays every observed envelope token through its request-pinned ByteLevel tokenizer and grammar. It checks viable prefixes and EOS in addition to the existing complete LegalIR body checks. Source-only envelope requests now pin the grammar in their lifecycle. Wrong fields, noncanonical whitespace, added tokens and interior EOS reproduced false acceptance in saved readback. The exact, unbound-grammar and unchanged legacy controls are included among 92 passing saved-inference tests. The second managed comparison attempt stopped at the existing capacity gate before either model arm. These checks leave independently reviewed statutory evaluation open.
+
+### Keep generated release reports in the supplemental evidence role
+
+The existing review classifier treats direct corpus closure reports as downstream replay evidence. A generated closure alone cannot satisfy the independent process role for reviewed norms or definition uses. The local suite passed 80 cases with signed fictional controls.

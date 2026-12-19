@@ -1093,3 +1093,55 @@ def test_proof_traceability_requires_source_span_under_strict_policy(
         assert {item.code for item in result.diagnostics if item.error} == {
             "source_traceability_missing"
         }
+
+
+@pytest.mark.parametrize("consumer", ["validate", "proof-export"])
+@pytest.mark.parametrize(
+    ("selection", "accepted"),
+    [
+        ("linked-success", True),
+        ("unlinked-success", False),
+        ("linked-failure", False),
+        ("linked-failure-and-success", True),
+    ],
+)
+def test_strict_native_receipt_cites_its_successful_translation(consumer, selection, accepted):
+    success = _translation()
+    failure = dict(success, translation_id="translation-failed", success=False)
+    refs = {
+        "linked-success": [success["translation_id"]],
+        "unlinked-success": [],
+        "linked-failure": [failure["translation_id"]],
+        "linked-failure-and-success": [failure["translation_id"], success["translation_id"]],
+    }[selection]
+    artifact = _artifact_with_receipts(
+        dict(_receipt(), translation_record_ids=refs), translations=(success, failure),
+    )
+    # The historical envelope retains both records and the literal links.
+    assert validate_legal_ir_proof_carrying_artifact(
+        artifact.to_dict(), policy=LegalIRProofVerificationPolicy(),
+    ).valid
+    if consumer == "validate":
+        outcome = validate_legal_ir_proof_carrying_artifact(artifact.to_dict()).to_dict()
+    else:
+        outcome = export_legal_ir_interchange(artifact.canonical_json(), "proof").payload["evidence"]["validation"]
+    assert outcome["valid"] is accepted
+    if not accepted:
+        assert "trusted_native_receipt_missing" in {item["code"] for item in outcome["diagnostics"]}
+
+
+def test_strict_native_policy_can_explicitly_allow_no_translation() -> None:
+    existing = _artifact()
+    artifact = build_legal_ir_proof_carrying_artifact(
+        legal_ir_outputs=existing.legal_ir_outputs,
+        proof_obligations=existing.proof_obligations,
+        hammer_guidance_artifacts=existing.hammer_guidance_artifacts,
+        reconstruction_receipts=(dict(_receipt(), translation_record_ids=[], translation_succeeded=False),),
+        route_results=existing.route_results,
+        unsupported_diagnostics=existing.unsupported_diagnostics,
+        source_map=existing.source_map,
+        build_manifest=existing.build_manifest,
+        verification_policy=replace(existing.verification_policy, require_translation_records=False),
+    )
+    result = validate_legal_ir_proof_carrying_artifact(artifact.to_dict())
+    assert result.valid, result.diagnostics
