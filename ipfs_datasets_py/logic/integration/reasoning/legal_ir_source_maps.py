@@ -950,11 +950,14 @@ def validate_legal_ir_source_map(
                     f"{path}.normalized_text",
                 )
             )
-        if span.end_offset < span.start_offset:
+        offsets_valid = 0 <= span.start_offset <= span.end_offset and (
+            source is None or span.end_offset <= len(source.normalized_text)
+        )
+        if not offsets_valid:
             issues.append(
                 _issue(
                     "span_offsets_invalid",
-                    "Span end offset precedes start offset.",
+                    "Span offsets must be ordered and within the source document.",
                     f"{path}.offset",
                 )
             )
@@ -982,7 +985,7 @@ def validate_legal_ir_source_map(
                     f"{path}.decompiler_attribution",
                 )
             )
-        if source is not None and span.end_offset <= len(source.normalized_text):
+        if source is not None and offsets_valid:
             expected = source.normalized_text[span.start_offset : span.end_offset]
             if expected != span.normalized_text:
                 issues.append(

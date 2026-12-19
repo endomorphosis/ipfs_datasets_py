@@ -396,6 +396,9 @@ class TrustedFeedbackTrainer:
                     ):
                         block("guardrail_blocked_count", "ablation_sample_identity_mismatch")
                         continue
+                    if not _feedback_modal_ir_matches(sample, (item, *guard_layers)):
+                        block("guardrail_blocked_count", "feedback_modal_ir_mismatch")
+                        continue
                     snapshot = self.autoencoder.state.copy()
                     if proof_record is not None:
                         bound_sample_id = (target.sample_id if type(target) is ProofFeedbackTrainingTarget
@@ -899,6 +902,22 @@ def _feedback_sample_matches(
         for layer in layers
         for key in _FEEDBACK_SAMPLE_ID_FIELDS
     )
+
+
+def _feedback_modal_ir_matches(sample: Any, layers: Sequence[Mapping[str, Any]]) -> bool:
+    """Bind every explicit formula claim to the resolved training sample."""
+    claims = [
+        layer[key]
+        for layer in layers
+        for key in ("modal_ir_hash", "target_modal_ir_hash")
+        if key in layer
+    ]
+    if not claims:
+        return True
+    if not isinstance(sample, LegalSample):
+        return False
+    current_hash = sample.modal_ir.canonical_hash()
+    return all(type(claim) is str and claim == current_hash for claim in claims)
 
 
 def _sample_id(

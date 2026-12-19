@@ -3094,6 +3094,46 @@ def test_weight_writes_require_all_feedback_guards(samples, decision, wrapped):
         assert json.dumps(autoencoder.state.to_dict(), sort_keys=True) == initial
 
 
+@pytest.mark.parametrize("location", ["item", "envelope", "batch"])
+@pytest.mark.parametrize("hash_field", ["modal_ir_hash", "target_modal_ir_hash"])
+@pytest.mark.parametrize("matches", [True, False], ids=["current", "stale"])
+def test_legacy_feedback_binds_selected_modal_ir(samples, location, hash_field, matches):
+    train, holdout = samples
+    versions = _versions()
+    current_hash = train.modal_ir.canonical_hash()
+    other_hash = holdout.modal_ir.canonical_hash()
+    assert current_hash != other_hash
+    feedback = _leanstral(train.sample_id, "feedback-modal-ir", versions)
+    other_field = "target_modal_ir_hash" if hash_field == "modal_ir_hash" else "modal_ir_hash"
+    feedback[other_field] = current_hash
+    claim = {hash_field: current_hash if matches else other_hash}
+    if location == "envelope":
+        feedback = {"guidance": feedback, **claim}
+    elif location == "batch":
+        feedback = {"feedback_records": [feedback], **claim}
+    else:
+        feedback.update(claim)
+
+    autoencoder = AdaptiveModalAutoencoder(compute_device="python")
+    initial = autoencoder.state.state_identity()
+    report = TrustedFeedbackTrainer(autoencoder, expected_versions=versions).train(
+        feedback,
+        {train.sample_id: train, holdout.sample_id: holdout},
+        ablation_evidence=_ablation(train.sample_id, holdout.sample_id),
+        production_weight_writes_enabled=True,
+    )
+
+    assert report.accounted_count == report.candidate_count == 1
+    if matches:
+        assert report.applied_count == 1 and report.write_to_autoencoder_weights
+        assert autoencoder.state.state_identity() != initial
+    else:
+        assert report.applied_count == 0 and not report.write_to_autoencoder_weights
+        assert report.block_reasons == {"feedback_modal_ir_mismatch": 1}
+        assert autoencoder.state.state_identity() == initial
+        assert not autoencoder.state.applied_leanstral_guidance_ids
+
+
 @pytest.mark.parametrize("kind", ["legacy", "typed"])
 @pytest.mark.parametrize("case", [
     "matching", "plain", "outer-rejection", "inner-report", "copy", "penalty",

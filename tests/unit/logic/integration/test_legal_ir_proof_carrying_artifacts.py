@@ -29,6 +29,7 @@ from ipfs_datasets_py.logic.integration.reasoning import (
     legal_ir_proof_carrying_artifact,
     load_legal_ir_proof_carrying_artifact,
     save_legal_ir_proof_carrying_artifact,
+    validate_legal_ir,
     validate_legal_ir_proof_carrying_artifact,
 )
 
@@ -280,6 +281,43 @@ def test_artifact_packages_all_evidence_and_validates_for_consumers(tmp_path) ->
     save_legal_ir_proof_carrying_artifact(artifact, path)
     loaded = load_legal_ir_proof_carrying_artifact(path, validate=True)
     assert loaded.to_dict() == payload
+
+
+@pytest.mark.parametrize(
+    ("start", "end", "text", "valid"),
+    [
+        (0, len(SOURCE_TEXT), SOURCE_TEXT, True),
+        (-4, len(SOURCE_TEXT), SOURCE_TEXT[-4:], False),
+        (-4, -1, SOURCE_TEXT[-4:-1], False),
+        (0, len(SOURCE_TEXT) + 1, "Text absent from the retained source.", False),
+        (len(SOURCE_TEXT) + 1, len(SOURCE_TEXT) + 2, "Another absent span.", False),
+    ],
+    ids=["exact-end", "negative-start", "negative-end", "past-end", "outside-document"],
+)
+def test_proof_consumer_requires_bounded_source_spans(start, end, text, valid):
+    original = _artifact()
+    source_map = original.source_map
+    span = replace(source_map.spans[0], start_offset=start, end_offset=end, normalized_text=text)
+    payload = replace(
+        original,
+        source_map=replace(source_map, spans=(span,)),
+        source_map_sha256="",
+        package_sha256="",
+    ).to_dict()
+
+    result = validate_legal_ir_proof_carrying_artifact(
+        payload,
+        expected_build_manifest_sha256=original.build_manifest_sha256,
+        expected_legal_ir_output_sha256=original.legal_ir_output_sha256,
+    )
+    compiler = validate_legal_ir(payload)
+    assert (result.valid, compiler.payload["proof_artifact_validation"]["valid"]) == (valid, valid)
+    if not valid:
+        assert any(
+            diagnostic.code == "invalid_source_map"
+            and diagnostic.metadata["code"] == "span_offsets_invalid"
+            for diagnostic in result.diagnostics
+        )
 
 
 @pytest.mark.parametrize("consumer", ["validate", "load", "export"])
