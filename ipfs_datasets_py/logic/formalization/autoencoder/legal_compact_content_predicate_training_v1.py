@@ -38,9 +38,9 @@ _SHA = re.compile(r'[0-9a-f]{64}\Z')
 _PACKAGE = 'ipfs_datasets_py.logic.formalization.autoencoder'
 _SPECS = (
     ('legacy', 'legal_compact_content_role_warmstart_training_v1',
-     '9112836c63ec5141bb8b4905dee5c2504924a1887fe60d9470170b727c741172'),
+     'ee49b0310bc8681582462d51f91ba24af44d378f4303a2750af513d61a227035'),
     ('diagnostic', 'legal_compact_content_predicate_objective_v1',
-     '7bd655006c17cfae4d6b0d492945f7b9e4210934ce0861b66f999f9e7e69e28e'),
+     '48c39db9f667f0a1ec29d9ebfa35db0fc7e1a80d413de2909b79a0179446afc2'),
 )
 DIAGNOSTIC_POLICY_SHA256 = '39f58ccc3a51f193bee237e89e9b767979644c248e2d3dfa03b7eb19fe9906ae'
 _REFERENCES = {

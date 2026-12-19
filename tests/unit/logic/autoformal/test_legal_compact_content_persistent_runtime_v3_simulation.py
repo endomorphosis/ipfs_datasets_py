@@ -23,7 +23,7 @@ from ipfs_datasets_py.logic.formalization.autoencoder import legal_compact_conte
 from ipfs_datasets_py.logic.formalization.autoencoder import legal_compact_content_tokens_v1 as tokens
 
 _HELPER_PATH = Path(__file__).absolute().with_name("test_legal_compact_content_completion_budget_v1.py")
-_HELPER_SHA = "62a7c9b4ebd3df3a02cec30315a02f437137cbb6ac2fb8b0bd86a195d69e8b8f"
+_HELPER_SHA = "bdf5af8e1bbec89539341daad60bbd287cd5cf767c1b120017fadc6a4a81ae59"
 assert hashlib.sha256(_HELPER_PATH.read_bytes()).hexdigest() == _HELPER_SHA
 from tests.unit.logic.autoformal import test_legal_compact_content_completion_budget_v1 as authored
 assert Path(authored.__file__).absolute() == _HELPER_PATH
