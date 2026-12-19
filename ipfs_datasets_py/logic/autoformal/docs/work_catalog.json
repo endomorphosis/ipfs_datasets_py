@@ -42397,6 +42397,17 @@
       "required_for_catalog_check": false,
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY",
       "scope": "Paired retrieval judgments, recipient preservation and rollout evidence checks."
+    },
+    {
+      "evidence_ordinal": 760,
+      "id": "completed-managed-envelope-comparison-20261219",
+      "path": "/home/barberb/codex-recovery/2026-12-16/verified-managed-envelope-comparison-bOwc95KB/completed-managed-envelope-comparison-20261219.json",
+      "observed_bytes": 5299,
+      "observed_sha256": "0e47297e0cc352b2d853800b489758c0ba08f39dc121d8911df4509975cca067",
+      "root": "artifact_workspace",
+      "required_for_catalog_check": false,
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY",
+      "scope": "Completed managed source-only envelope and standard comparison on three fictional queries."
     }
   ]
 }
