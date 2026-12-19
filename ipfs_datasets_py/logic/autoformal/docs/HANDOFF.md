@@ -14696,3 +14696,20 @@ full population denominator.
 An inference owner can select a digest-pinned `reviewed-local-decoder-checkpoint-relocation-request/v1` with the original complete configuration, tokenizer pipeline, backend identity, six local assets and five Source pins. The owner supplies current admission and live execution and asset-policy guards. `relocate_reviewed_decoder_checkpoint_pair` verifies the same maintained worker at both origins and proves the tokenizer semantics match. The fresh private output contains the receiving pair, full configuration and tokenizer pipeline. The receipt points to assets accepted by the ordinary strict V3 loader under the receiving identity.
 
 All 62 selected local checks passed. The two tiny CPU BF16 Llama pairs retained their exact parameters, optimizer state and CPU RNG after strict reload. One fixture had zero optimizer steps and the other had one genuine fixture step. The local 135M SmolLM2 recovery separately reproduced the original configuration and proved the wrapper-origin move from the archived tokenizer bytes. Its model and optimizer remain the original pair. Full relocation and a fresh generation trace remain pending. The original archive is [pinned on Hugging Face](https://huggingface.co/Publicus/legal-ir-autoencoder/tree/c08619649c908ced2aa52d4e3f5a8fb9620f3c43/recovery/smollm2-135m-instruct-zero-step/81ec6fb0-9ea4ab88).
+
+### Verified 135M checkpoint relocation and matched fixture evaluation
+
+The existing managed validation runner relocated the full 135M SmolLM2 model and optimizer into the published `e9409852` checkout. The ordinary strict loader matched all 134,515,008 parameters, the zero-step optimizer, and CPU RNG. Peak sampled child RSS was 1329.4 MiB under the existing 1,536 MiB limit. The two receiving identity sidecars and original archive remain pinned in the recovery record. The run released its Source and resource leases.
+
+The inference comparison independently reselected the same three signed fictional holdouts and the permitted context from two training components. The fixture’s current admission and the relocation-only input commitment are independently authenticated. The earlier scheduler refusals preceded native child dispatch. The following rows summarize independently checked terminal runs through the existing source-conditioned producer.
+
+| Inference context | Complete | Incomplete | Invalid | Forward calls | Evaluation CPU seconds |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Source only | 0 | 2 | 1 | 254 | 49.85 |
+| Compact source examples | 0 | 3 | 0 | 81 | 90.41 |
+
+The full-context run stopped at the 3,072 MiB resident-memory limit during the first 4,179-token prefill, before a row returned. A full matched comparison requires a full-context run that completes within the existing resource profile. Review of actual statutory meaning and training quality remain open.
+
+### Preserve checked occurrence archive custody in release receipts
+
+A successful physical V4 closure receipt now pairs the exact checked occurrence archive SHA-256 with the regenerated occurrence CID. A selected canonical null archive fails before replay. The same 16 local checks passed on the isolated `e9409852` and `c1a78e3e` bases. The pinned historical replay preserved three conditional occurrences, 30 declarations, and zero training and gold masks. Current replay still refuses stale review evidence.

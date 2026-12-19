@@ -734,9 +734,12 @@ def main(argv=None):
                         decode_parent_replay_value_v1,
                     )
                     archive_raw = _read_regular_file(args.checked_occurrences_archive, maximum_bytes=request_limit)
-                    eligibility_options["retained_checked_corpus_archive"] = decode_parent_replay_value_v1(
+                    checked_archive = decode_parent_replay_value_v1(
                         archive_raw, expected_payload_sha256=args.checked_occurrences_archive_sha256,
                         max_bytes=request_limit)
+                    if type(checked_archive) is not dict:
+                        raise CLIError("checked occurrences archive must be a typed mapping")
+                    eligibility_options["retained_checked_corpus_archive"] = checked_archive
                 closure = validator(raw, expected_request_sha256=args.request_sha256,
                     **eligibility_options)
                 result = _receipt(status="success", command=command,
@@ -781,6 +784,11 @@ def main(argv=None):
                         "table_count": len(archive_files),
                         "custody": "new-local-replay-files",
                         "original_physical_custody_reestablished": False,
+                    }
+                if args.checked_occurrences_archive is not None:
+                    result["checked_occurrences_replay"] = {
+                        "archive_sha256": args.checked_occurrences_archive_sha256,
+                        "occurrences_cid": closure["retained_checked_corpus_occurrences"]["record"]["record_cid"],
                     }
                 sys.stdout.write(json.dumps(result, sort_keys=True, ensure_ascii=False, allow_nan=False) + "\n")
                 return 0

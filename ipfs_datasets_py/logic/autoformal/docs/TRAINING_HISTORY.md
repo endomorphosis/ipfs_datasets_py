@@ -5245,3 +5245,14 @@ procedure and a fresh generation trace remain open.
 ### Exact checkpoint origin relocation for local inference
 
 All 62 selected local checks passed. The two tiny CPU BF16 Llama pairs retained their exact parameters, optimizer state and CPU RNG after strict reload. One fixture had zero optimizer steps and the other had one genuine fixture step. Every original artifact remained byte-exact. A separate archived 135M metadata check authenticated the configuration, tokenizer pipeline, five wrapper methods and current Source. The software run did not perform a forward or fit or load the 135M weights. An older source-epoch continuation probe refused its stale training-input pin and remains separate from this origin-only path.
+
+### Managed 135M SmolLM2 checkpoint relocation
+
+The archived 8,192-position BF16 checkpoint reloaded under the receiving backend identity. Model storage, the empty optimizer, and CPU RNG matched the original pair. This relocation used zero forwards and zero optimizer steps. The subsequent managed runs held the same three fictional cases, source bytes, split inputs, and generation ceilings.
+
+| Inference context | Complete | Incomplete | Invalid | Forward calls | Evaluation CPU seconds |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Source only | 0 | 2 | 1 | 254 | 49.85 |
+| Compact source examples | 0 | 3 | 0 | 81 | 90.41 |
+
+The full-context run stopped at the 3,072 MiB resident-memory limit during the first 4,179-token prefill, before a row returned. A full matched comparison requires a full-context run that completes within the existing resource profile. Real reviewed training and held-out generalization remain unverified.
