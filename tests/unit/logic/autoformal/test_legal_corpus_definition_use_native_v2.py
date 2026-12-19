@@ -9276,15 +9276,20 @@ def test_portable_paired_source_bound_installed_lean_checks_both_uses(
     from tests.unit.logic.autoformal import test_corpus_source_bindings as sources
 
     fixture = sources.portable_complete_mixed_handoff_case.__wrapped__(tmp_path_factory)
+    profile = profiles.PACKAGE_RELATIVE_PRODUCER_PINS_V1
+    fixture["arguments"]["producer_pin_profile"] = profile
     case = _prepare_source_bound_realization(fixture, nested=False)
     (realization, preservation, graph, admission, *_), options = case
     history = options["bound_component_inputs"]["preparation_inputs"]["binding_report"]["manifest"]
-    for pins in (history["producer_pins"], admission["producer_pins"]):
-        assert profiles._producer_pin_profile(pins) == profiles.PACKAGE_RELATIVE_PRODUCER_PINS_V1
+    graph_pins = graph["admission_record"]["bound_component_identity"]["producer_pins"]
+    for pins in (history["producer_pins"], admission["producer_pins"], graph["producer_pins"], graph_pins):
+        assert profiles._producer_pin_profile(pins) == profile
     assert graph["counts"]["definitions"] == 1 and graph["counts"]["definition_uses"] == 2
     assert len({unit["occurrence_cid"] for unit in admission["units"]}) == 3
     assert len(preservation.to_dict()["preservation_obligations"]) == 15
     manifest = realization.to_dict()
+    for key in ("producer_pins", "native_producer_pins"):
+        assert manifest[key] and all(Path(path).is_absolute() for path in manifest[key])
     assert len(manifest["expected_modules"]) == 10
     assert len(manifest["preservation_obligations"]) == 30
     record_physical_build(_assert_source_bound_component_replay(

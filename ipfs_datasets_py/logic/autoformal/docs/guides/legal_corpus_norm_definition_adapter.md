@@ -359,6 +359,20 @@ The bound preparation refuses a resolution that supplies an unrelated
 occurrence or a whole source version under that role, even when the source
 context and typed review were each signed independently.
 
+To replay the same V4 graph on another installation, author the bound
+component with `prepare_bound_norm_component_v2(...,
+producer_pin_profile="package_relative/v1")`. Both the source binding and
+the reviewed meaning preparation must already use that profile. Validation
+selects the profile from the independently pinned bound report. The V4 graph
+inherits it and keeps the complete producer roster with the same SHA256 values.
+Omitting the option at authoring retains installation-specific producer pins.
+
+Replay still requires the exact signed inputs, independent commitments and
+selected physical source artifacts. Each installation verifies its loaded
+producer files and prepares preservation or realization with fresh local
+execution pins. Transporting the graph alone grants no compilation, review,
+or training authority.
+
 ## Read a reviewed provision in document order
 
 LIR-10 and LIR-11. Call `assemble_reviewed_provision_v1` with the V4

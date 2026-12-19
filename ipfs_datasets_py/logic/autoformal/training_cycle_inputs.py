@@ -3316,6 +3316,8 @@ def _reviewed_source_bound_ancestry_sources(consumer, splits):
 
 
 def _reviewed_source_bound_ancestry_transport(stage, rows, read_artifact, consumer, bound_implementation):
+    from . import corpus_parent_occurrence_adapter as producers
+
     need = _reviewed_decoder_need
     row_ids = [row["id"] for row in rows]
     need(all(type(row_id) is str for row_id in row_ids) and len(set(row_ids)) == len(rows),
@@ -3330,8 +3332,11 @@ def _reviewed_source_bound_ancestry_transport(stage, rows, read_artifact, consum
              == stage["split_manifest_artifact"]["sha256"],
              "source-bound continuation staged component row order or split commitment differs")
     bound_sha, components, _ = _reviewed_staged_bound_components(stage, read_artifact, consumer, require=need)
-    need(all(identity["producer_pins"] == bound_implementation for identity, _ in components.values()),
-         "source-bound continuation archived bound producer Source differs")
+    for identity, _ in components.values():
+        wire = identity["producer_pins"]
+        profile = producers._producer_pin_profile(wire, label="bound component producer")
+        need(wire == producers._scope_producer_pins(bound_implementation, profile, owner_file=__file__),
+             "source-bound continuation archived bound producer Source differs")
     return bound_sha, components
 
 

@@ -5751,6 +5751,27 @@ def test_source_bound_physical_context_replays_both_independent_inputs(source_bo
     assert context["release_ready"] is context["proof_verified"] is context["native_execution_performed"] is False
 
 
+def test_source_bound_physical_context_replays_package_relative_graph(tmp_path_factory):
+    from ipfs_datasets_py.logic.autoformal import (
+        corpus_parent_occurrence_adapter as producer_pins,
+        legal_release_coordinator_v1 as release,
+    )
+    from tests.unit.logic.autoformal import test_corpus_source_bindings as sources
+
+    history = sources.portable_complete_mixed_handoff_case.__wrapped__(tmp_path_factory)
+    profile = producer_pins.PACKAGE_RELATIVE_PRODUCER_PINS_V1
+    history["arguments"]["producer_pin_profile"] = profile
+    packet = _source_bound_physical_context_packet(
+        tmp_path_factory.mktemp("physical-portable-graph"), source_history_case=history)
+    graph = packet["control"]["graph"]
+    assert producer_pins._producer_pin_profile(graph["producer_pins"]) == profile
+    context = release.validate_reviewed_physical_realization_context_v2(
+        packet["raw"], expected_request_sha256=packet["request_sha256"], **packet["source_options"])
+    assert context["graph_sha256"] == packet["request"]["pins"]["graph"]
+    assert context["bound_component_inputs_sha256"] == packet["source_options"]["expected_bound_component_inputs_sha256"]
+    assert context["release_ready"] is context["proof_verified"] is context["native_execution_performed"] is False
+
+
 def test_source_bound_physical_context_refuses_law_replacement_after_detached_readback(
         source_bound_physical_context_packet, tmp_path):
     from ipfs_datasets_py.logic.autoformal import (
