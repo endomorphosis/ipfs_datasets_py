@@ -2836,6 +2836,7 @@ def test_typed_ablation_accepts_higher_is_better_and_rounded_gains(after, sample
 @pytest.mark.parametrize("decision", [
     "wide-ok", "before-limit", "after-limit", "late-failed-guard", "late-penalty",
     "late-reason", "deep", "report", "rejected", "pending", "unknown-trust",
+    "late-ineligible", "late-numeric-eligibility",
 ])
 def test_weight_writes_require_all_feedback_guards(samples, decision, wrapped):
     train, holdout = samples
@@ -2854,6 +2855,10 @@ def test_weight_writes_require_all_feedback_guards(samples, decision, wrapped):
         rows[-1]["source_copy_penalty"] = 1.0
     elif decision == "late-reason":
         rows[-1]["rejection_reason"] = "drafted_logic_candidate_copies_source"
+    elif decision == "late-ineligible":
+        rows[-1]["eligible_for_training"] = False
+    elif decision == "late-numeric-eligibility":
+        rows[-1]["eligible_for_training"] = 1
     elif decision == "deep":
         leaf = {"copy_source_span_rejected": True}
         for _ in range(7):

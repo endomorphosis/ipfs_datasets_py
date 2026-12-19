@@ -1756,6 +1756,14 @@ A refusal on a feedback item, its batch or an enclosing wrapper vetoes
 the update. Setting the flag to `true` leaves all checks on the selected
 sample, receipt, target and partition in force.
 
+The direct `apply_leanstral_guidance` path and the feedback trainer
+inspect the full decision before selecting a subset of features.
+If a report, candidate or nested observation supplies
+`eligible_for_training`, only the Boolean `true` allows the other
+checks to proceed. An item can veto its own update without blocking
+an eligible sibling. A shared refusal applies to the whole batch.
+These checks also apply when the caller allows global updates.
+
 Cold USLM proof feedback opens the selected persisted proof by its exact
 CID. It verifies the record and its generation under the cache lock.
 An unrelated damaged member cannot suppress an intact selected proof.
