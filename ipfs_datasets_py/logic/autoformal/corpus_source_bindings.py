@@ -933,10 +933,14 @@ def _prepare_bound_norm_component(binding_report, *, binding_replay_inputs,
                 for use in prepared_unit['canonical_ir']['definition_uses'] if use['use_unit_id'] == unit['unit_id']}
             if aligned_definitions and aligned_definitions != selected_definitions:
                 _fail('aligned definition context differs from selected typed definition occurrences')
-            # A newly closed definition requirement must cover every typed
-            # governing occurrence. Retained background stays independent.
+            # An official norm that explicitly names governing definitions
+            # must cover every typed governing occurrence, even if its source
+            # context was already declared complete. Generic background refs
+            # stay independent unless they close a missing definition slot.
+            complete_governing_context = resolves_official_definition or (
+                official and unit['kind'] == 'norm' and bool(declared_definitions))
             if not declared_definitions <= selected_definitions or (
-                    resolves_official_definition and declared_definitions != selected_definitions):
+                    complete_governing_context and declared_definitions != selected_definitions):
                 _fail('governing definition context differs from selected typed definition occurrences')
         context_catalog = catalog['records'] if official else component_records
         for reference in supplied['context_references']:

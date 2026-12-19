@@ -3956,3 +3956,58 @@ def test_perfect_predicate_partial_diagnostic_cannot_promote_or_remove_the_indep
     assert {source[entry.start:entry.end].rstrip(".") for entry in partial.source_map} == {
         unaffected.rstrip("."),
     }
+
+
+@pytest.mark.parametrize("restricted", [
+    "Save for reports involving juveniles, the agency must file notice.",
+    "Save for reports involving juveniles,\n  the agency must file notice.",
+    'Save for "juvenile reports",\n  the agency must file notice.',
+    "The agency must file notice save for reports involving juveniles.",
+    "The agency must file notice, save for reports involving juveniles.",
+    "The agency must file notice,\n  save for reports involving juveniles.",
+    "The agency must file notice\r\n  save for reports involving juveniles.",
+    "The agency must, save for reports involving juveniles, file notice.",
+])
+def test_save_for_exception_never_publishes_an_unqualified_flat_rule(restricted):
+    source = f"The clerk may retain record. {restricted} The director must send form."
+    vocabulary = _vocabulary(
+        actors=("agency", "clerk", "director"), actions=("file", "retain", "send"),
+        objects=("notice", "record", "form", "notice_save_for_reports_involving_juveniles",
+                 "notice,_save_for_reports_involving_juveniles"),
+    )
+    compiler = TypedDeonticCanonicalCompiler()
+
+    strict = compiler.compile(_request(source, vocabulary=vocabulary))
+    assert strict.status is OperationStatus.ABSTAINED
+    assert strict.canonical_ir is None
+    issue, = strict.unsupported_semantics
+    assert issue.code == "typed_deontic.unrepresented_condition_direction"
+    support = source[issue.start:issue.end].casefold()
+    assert "save for" in support and "agency" in support
+    assert "clerk" not in support and "director" not in support
+
+    partial = compiler.compile(_request(source, vocabulary=vocabulary, allow_explicit_partial=True))
+    assert partial.status is OperationStatus.SUCCESS
+    assert partial.canonical_ir.rules == (
+        CanonicalRule("O", "director", "send", "form"),
+        CanonicalRule("P", "clerk", "retain", "record"),
+    )
+    issue, = partial.unsupported_semantics
+    assert issue.disposition is UnsupportedDisposition.EXPLICIT_PARTIAL
+    assert source[issue.start:issue.end].casefold() == support
+
+
+@pytest.mark.parametrize(("modal", "operator", "action", "object_atom"), [
+    ("must", "O", "save", "for_retirement"),
+    ("must not", "F", "save", "for_retirement"),
+    ("must", "O", "elect", "to_save_for_retirement"),
+    ("must", "O", "notify", "providers_who_save_for_retirement"),
+    ("must", "O", "file", 'notice_titled_"save_for_later"'),
+])
+def test_save_for_exception_detection_preserves_verbs_and_titles(modal, operator, action, object_atom):
+    source = f"The agency {modal} {action} {object_atom.replace('_', ' ')}."
+    vocabulary = _vocabulary(actors=("agency",), actions=(action,), objects=(object_atom,))
+    result = TypedDeonticCanonicalCompiler().compile(_request(source, vocabulary=vocabulary))
+    assert result.status is OperationStatus.SUCCESS
+    assert result.unsupported_semantics == ()
+    assert result.canonical_ir.rules == (CanonicalRule(operator, "agency", action, object_atom),)

@@ -4151,6 +4151,36 @@ _REVIEWED_ENVELOPE_FIELDS = (
     ("source_binding", "object"),
     ("typed_expression", "object"),
 )
+_REVIEWED_TYPED_RECORD_FIELDS = {
+    "argument_roles": ("typed-array", "argument-role-record", True),
+    "cross_references": ("typed-array", "cross-reference-record", True),
+    "definition_uses": ("typed-array", "definition-use-record", True),
+}
+_REVIEWED_EVIDENCE_ARRAY = ("typed-array", "evidence-record", True)
+_REVIEWED_NESTED_RECORDS = {
+    "argument-role-record": (
+        ("roles", ("typed-array", "nonempty-text", True)),
+        ("symbol", "nonempty-text"),
+    ),
+    "cross-reference-record": (
+        ("dependency_artifact_id", "nonempty-text"),
+        ("dependency_sha256", "nonempty-text"),
+        ("evidence_refs", _REVIEWED_EVIDENCE_ARRAY),
+        ("from_unit_id", "nonempty-text"),
+        ("version", "nonempty-text"),
+    ),
+    "definition-use-record": (
+        ("applicability", "nonempty-text"),
+        ("defined_predicate", "nonempty-text"),
+        ("definition_unit_id", "nonempty-text"),
+        ("evidence_refs", _REVIEWED_EVIDENCE_ARRAY),
+        ("interpretation_id", "nonempty-text"),
+        ("target_typed_paths", ("typed-array", "nonempty-text", False)),
+        ("use_occurrence_cid", "nonempty-text"),
+        ("use_unit_id", "nonempty-text"),
+    ),
+    "evidence-record": (("artifact_id", "nonempty-text"), ("sha256", "nonempty-text")),
+}
 _MAX_REVIEWED_ENVELOPE_PENDING = 512
 _REVIEWED_JSON_DIGITS = b"0123456789"
 _REVIEWED_JSON_HEX = b"0123456789abcdefABCDEF"
@@ -4158,13 +4188,32 @@ _REVIEWED_NUMBER_FINAL = {"zero", "integer", "fraction", "exponent"}
 _REVIEWED_NUMBER_STATES = _REVIEWED_NUMBER_FINAL | {"minus", "point", "exponent-mark", "exponent-sign"}
 
 
-def _reviewed_envelope_initial():
-    """Pending grammar symbols for the existing canonical nine-field wire."""
+def _reviewed_envelope_object(fields, opening):
     symbols = []
-    for index, (key, kind) in enumerate(_REVIEWED_ENVELOPE_FIELDS):
-        punctuation = b"{" if index == 0 else b","
+    for index, (key, kind) in enumerate(fields):
+        punctuation = b"," if index else opening
         symbols.extend((punctuation + b'"' + key.encode("ascii") + b'":', kind))
     return tuple(reversed([*symbols, b"}"]))
+
+
+_REVIEWED_ENVELOPE_INITIAL = _reviewed_envelope_object(_REVIEWED_ENVELOPE_FIELDS, b"{")
+_REVIEWED_TYPED_RECORD_ENVELOPE_INITIAL = _reviewed_envelope_object(tuple(
+    (key, _REVIEWED_TYPED_RECORD_FIELDS.get(key, kind)) for key, kind in _REVIEWED_ENVELOPE_FIELDS
+), b"{")
+_REVIEWED_NESTED_RECORD_SYMBOLS = {
+    kind: _reviewed_envelope_object(fields, b"") for kind, fields in _REVIEWED_NESTED_RECORDS.items()
+}
+
+
+def _reviewed_envelope_initial(*, typed_records=False):
+    """Pending symbols for the selected canonical nine-field profile."""
+    if typed_records:
+        return _REVIEWED_TYPED_RECORD_ENVELOPE_INITIAL
+    return _REVIEWED_ENVELOPE_INITIAL
+
+
+def _reviewed_envelope_at_start(state):
+    return state in (_REVIEWED_ENVELOPE_INITIAL, _REVIEWED_TYPED_RECORD_ENVELOPE_INITIAL)
 
 
 def _reviewed_json_number_next(state, byte):
@@ -4187,9 +4236,9 @@ def _reviewed_json_number_next(state, byte):
 def _reviewed_envelope_advance(state, piece):
     """Accept one whole token piece or refuse it without changing the cursor.
 
-    The envelope fixes public field names and outer value types. Nested values
-    follow compact ASCII JSON syntax. The existing final codec still checks
-    canonical serialization, typed content and other payload requirements.
+    The typed-record profile additionally checks the fixed shapes of role,
+    dependency, and evidence records. The final codec still checks canonical
+    serialization and the full payload.
     """
     pending = list(state)
     for byte in piece:
@@ -4204,6 +4253,28 @@ def _reviewed_envelope_advance(state, piece):
                 if byte not in _REVIEWED_JSON_HEX:
                     return None
                 pending.append(symbol - 1 if symbol > 1 else "string")
+            elif type(symbol) is tuple:
+                phase, item, allow_empty = symbol
+                if phase == "typed-array":
+                    if byte != ord("["):
+                        return None
+                    pending.append(("typed-array-first", item, allow_empty))
+                elif phase == "typed-array-first":
+                    if byte != ord("]") or not allow_empty:
+                        pending.extend((("typed-array-tail", item, allow_empty), item))
+                        continue
+                elif byte == ord(","):
+                    pending.extend((symbol, item))
+                elif byte != ord("]"):
+                    return None
+            elif symbol in _REVIEWED_NESTED_RECORD_SYMBOLS:
+                if byte != ord("{"):
+                    return None
+                pending.extend(_REVIEWED_NESTED_RECORD_SYMBOLS[symbol])
+            elif symbol == "nonempty-text":
+                if byte != ord('"'):
+                    return None
+                pending.append("nonempty-string-first")
             elif symbol in {"object", "array", "text", "value"}:
                 if byte == ord("{") and symbol in {"object", "value"}:
                     pending.append("object-first")
@@ -4238,7 +4309,9 @@ def _reviewed_envelope_advance(state, piece):
                     pending.extend(("array-tail", "value"))
                 elif byte != ord("]"):
                     return None
-            elif symbol == "string":
+            elif symbol in {"string", "nonempty-string-first"}:
+                if symbol == "nonempty-string-first" and byte == ord('"'):
+                    return None
                 if byte == ord("\\"):
                     pending.append("escape")
                 elif byte != ord('"'):
@@ -4325,7 +4398,7 @@ def _reviewed_envelope_byte_pieces(serialization, vocab_size, bos, eos):
 def _reviewed_envelope_token_state(state, pieces, eos, token):
     if token == eos:
         # The model may abstain before any body byte or close a full envelope.
-        return () if not state or state == _reviewed_envelope_initial() else None
+        return () if not state or _reviewed_envelope_at_start(state) else None
     if not 0 <= token < len(pieces) or not pieces[token]:
         return None
     return _reviewed_envelope_advance(state, pieces[token])

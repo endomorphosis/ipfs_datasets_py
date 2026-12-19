@@ -15406,3 +15406,46 @@ The strict Lean source scanner now distinguishes a raw Name literal in an ordina
 The verifier profile is v12. Forty-seven focused Lean software tests and 344 proof-cache software tests passed. The installed Lean 4.34.1 test checked the exact namespaced theorem about a Name literal, with an axiom-free elaborated report. Both native processes closed. Its receipt has SHA-256 `f18aa02c494da10cc451c838de090cfc0d1faa2465d1a958c2ab4e3233f604dc`. A retained genuine v11 proof record remains byte-exact and readable for archival custody. Current reuse requires a v12 proof.
 
 The separate installed-Lean cache round trip also passed under v12. The live compile and version probe preceded disk issuance. Cold reuse and refusals for changes to source, obligation, assumptions, declaration, proposition, toolchain, backend profile, interpretation and dependency made no compiler calls. The v12 cache receipt has SHA-256 `19e7349e326679b69611b91569be10ee344a3f052bba26af6667985fab3bf0b6`.
+
+### Bound typed record prefixes and measure terminal EOS separately
+
+The opt-in builtin-llama-typed-record-envelope-kv/v1 generation profile
+constrains ordered argument role, cross-reference, definition-use and evidence
+records to their public JSON shapes. The model still selects every token and
+value. The existing completed-body codec checks the full payload, and the
+original envelope remains available for exact replay. The parent replays
+token admissibility under the selected profile and retains the original
+checkpoint, prompt and budget joins.
+
+The earlier managed envelope emitted 312 body tokens across three pinned
+fictional cases. All three produced an invalid argument-role field by the
+ninth body token. Offline replay refuses those exact prefixes under the new
+profile and preserves all 7,619 tokens of the three complete reference
+payloads. No fresh checkpoint forward was performed with the new profile.
+
+Paired comparisons now record observed terminal EOS independently of typed
+payload validity. The saved source-only layouts each reached EOS once, on
+different cases. The unconstrained and original envelope arms reached EOS
+once and zero times, respectively. An unavailable trace stays unknown.
+Seven retained comparisons reproduced all earlier result fields and the
+new EOS observations without running a model.
+
+### Preserve exception scope and the complete explicit definition population
+
+The source-withheld compiler and renderers now withhold affected flat rules
+when “save for” introduces an exception they cannot represent faithfully.
+Literal uses of “save,” quoted spans and independent rules retain their
+covered behavior. All 1,559 compiler and renderer cases passed in the
+combined candidate.
+
+An official context that explicitly identifies governing definitions now
+must cover the complete selected typed definition population. An incomplete
+explicit list could previously pass at preparation even though an incomplete
+resolved list would be refused. Generic definition references retain their
+background role. All 18 selected signed fictional source, graph and Lean
+project preparation controls passed. The existing Title 10 pilot still
+awaits independent signed meaning, governing-definition and use decisions.
+
+The combined decoder, evaluator and inference scope passed 63 distinct
+cases, including the original callback case after its pinned workspace
+dependency and temporal imports were restored to the test overlay.

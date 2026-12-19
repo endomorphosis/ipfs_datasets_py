@@ -9355,3 +9355,86 @@ def test_reviewed_llama_envelope_comparator_preserves_same_checkpoint_and_limits
         }
         assert report["paired_trace_count"] == report["denominator"]
         assert report["semantic_scoring_performed"] is report["proof_authority"] is False
+
+
+@pytest.mark.parametrize("reviewed_profiled_retention_artifacts",
+                         ("builtin-llama-bounded-prefill-kv/v1",), indirect=True)
+@pytest.mark.parametrize("damage", [None, "reversed", "time", "checkpoint"])
+def test_reviewed_llama_typed_record_envelope_comparator_preserves_checkpoint_and_limits(
+        reviewed_profiled_retention_artifacts, damage):
+    fixture = reviewed_profiled_retention_artifacts
+
+    def select_profile(artifact, profile, *, change_time=False):
+        offered = artifact.to_dict()
+        policy = offered["metadata"]["source_generation_observation"]["input_commitment"]["generation_policy"]
+        policy["generation_profile"] = profile
+        if change_time:
+            policy["max_generation_seconds"] *= 2
+        return _recommit_profiled_retention(artifact, offered)
+
+    baseline = _reopen_profiled_retention_artifact(fixture, "before")
+    candidate = _reopen_profiled_retention_artifact(fixture, "after") if damage == "checkpoint" else baseline
+    baseline = select_profile(baseline, "builtin-llama-json-envelope-kv/v1")
+    candidate = select_profile(candidate, "builtin-llama-typed-record-envelope-kv/v1", change_time=damage == "time")
+    if damage == "reversed":
+        baseline, candidate = candidate, baseline
+    compare = _producer_owner.compare_reviewed_llama_typed_record_envelope_profiles
+    options = dict(expected_envelope_sha256=_producer_digest(baseline.to_dict()),
+                   expected_typed_records_sha256=_producer_digest(candidate.to_dict()))
+    if damage is not None:
+        with pytest.raises(_producer_owner.InvalidEvaluationArtifactError):
+            compare(baseline, candidate, **options)
+    else:
+        report = compare(baseline, candidate, **options)
+        assert report["schema"] == "reviewed-llama-typed-record-envelope-token-comparison/v1"
+        assert report["generation_profiles"] == {
+            "baseline": "builtin-llama-json-envelope-kv/v1",
+            "typed_record_envelope": "builtin-llama-typed-record-envelope-kv/v1",
+        }
+        assert report["paired_trace_count"] == report["denominator"]
+        assert report["semantic_scoring_performed"] is report["proof_authority"] is False
+
+
+@pytest.mark.parametrize("comparison", ["retention", "envelope"])
+def test_reviewed_comparisons_distinguish_terminal_eos_from_complete_payloads(
+        reviewed_source_contrast_controls, comparison):
+    before = reviewed_source_contrast_controls["incomplete"]
+    after = reviewed_source_contrast_controls["invalid"]
+    ids = [row["id"] for row in _producer_payload(before)["reference_population"]]
+    if comparison == "retention":
+        report = _compare_reviewed_retention(before, after)
+        left, right = "before", "after"
+        assert report["baseline_exact"] == report["after_exact"] == 2
+        assert report["after_outcome_counts"]["invalid"] == 1
+    else:
+        before_wire, _ = _profile_saved_llama_row_phases(before)
+        after_wire, _ = _profile_saved_llama_row_phases(after, profile="builtin-llama-json-envelope-kv/v1")
+        before = _recommit_profiled_retention(before, before_wire)
+        after = _recommit_profiled_retention(after, after_wire)
+        report = _producer_owner.compare_reviewed_llama_envelope_profiles(
+            before, after, expected_unconstrained_sha256=_producer_digest(before.to_dict()),
+            expected_envelope_sha256=_producer_digest(after.to_dict()),
+        )
+        left, right = "baseline", "json_envelope"
+        assert report["cases"][1][right]["outcome"] == "invalid"
+        assert report["cases"][1]["complete_token_sequences_equal"] is None
+
+    observed = report["generation_terminal_eos_observations"]
+    assert observed["denominator"] == report["denominator"] == 3
+    assert observed["arm_counts"] == {
+        left: {"eos_reached": 2, "eos_not_reached": 1, "trace_unavailable": 0},
+        right: {"eos_reached": 3, "eos_not_reached": 0, "trace_unavailable": 0},
+    }
+    assert observed["cases"] == [
+        {"id": case_id, "eos_reached": {left: eos_before, right: True}}
+        for case_id, eos_before in zip(ids, (True, False, True), strict=True)
+    ]
+    assert observed["pairs"] == [{
+        "left": left, "right": right,
+        "counts": {"both": 2, "left_only": 0, "right_only": 1, "neither": 0, "trace_unavailable": 0},
+    }]
+
+
+def test_reviewed_callback_only_retention_has_no_terminal_eos_observation(reviewed_retention_artifacts):
+    report = _compare_reviewed_retention(*reviewed_retention_artifacts[:2])
+    assert "generation_terminal_eos_observations" not in report

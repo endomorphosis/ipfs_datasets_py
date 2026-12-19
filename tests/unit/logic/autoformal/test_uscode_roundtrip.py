@@ -89,6 +89,54 @@ def test_finite_feedback_arm_restores_the_parent_and_never_substitutes_developme
     assert p._finite_release(tmp_path,"balancedRemaining")==[parent]
 
 
+def test_finite_window_rechecks_role_and_uses_only_pinned_train_bytes(tmp_path,monkeypatch):
+    from ipfs_datasets_py.logic.formalization.autoencoder import checkpoint_hub as hub
+
+    text = "There may not be a hearing."
+    term = p.finite_rule(text)
+    row = dict(id="usc01.xml:30:0",wording=text,normalized=text,term=term,site=dict(id="x"),split="train",
+               parents=[dict(result="unique_literal")],member="usc01.xml")
+    raw = p.wire(dict(row,cluster="dev"))
+    manifest = dict(cohort="sample",training_only=True,meaning_selected=False,profile="finite",
+                    files=dict(development=dict(sha256=p.sha(raw),rows=1,bytes=len(raw))))
+    monkeypatch.setattr(hub,"_finite_manifest",lambda *args:manifest)
+    monkeypatch.setattr(hub,"_finite_index",lambda root:dict(cohort="sample"))
+    monkeypatch.setattr(p,"_scope_pair_record",lambda site,finite:row)
+    path = tmp_path/"finite/v1/pairs/development.jsonl"
+    path.parent.mkdir(parents=True)
+    path.write_bytes(raw)
+    read = lambda split:p.read_paired_examples(path,"finite",split=split,limit=1)
+    with pytest.raises(ValueError):
+        read("train")
+    rows,examples = read("validation")
+    assert rows[0]["split"]=="validation" and rows[0]["reconstruction"]==text
+    assert [v["direction"] for v in examples]==["encode","decode"]
+    wrong = term.replace(".leaveExistenceNegative",".leave")
+    assert wrong!=term and p.finite_prose(wrong)==text
+    with pytest.raises(ValueError):
+        p._release_pair(dict(rows[0],lean=wrong),"finite")
+    path.write_bytes(raw+raw)
+    with pytest.raises(ValueError):
+        read("validation")
+
+
+def test_finite_cli_compares_decoded_text_to_saved_hash_and_isolates_overlays(tmp_path,monkeypatch,capsys):
+    import json
+    pytest.importorskip("torch")
+    args = ["--model-dir",str(tmp_path),"--profile","finite"]
+    action = ["decode","--saved-finite","usc01.xml:30:0"]
+    overlay = ["--overlay","a.json","--overlay-sha256","a"*64]
+    for options in [overlay+action,overlay+["development"],overlay+["--finite-arm","w8","encode","--input","x"]]:
+        with pytest.raises(SystemExit):
+            p._paired_cli(args+options)
+    monkeypatch.setattr(p,"load_finite_checkpoint",lambda *a,**k:dict(descriptor=dict(sha256="b"*64)))
+    monkeypatch.setattr(p,"read_published_finite",lambda *a:dict(term="x",text_sha256=p.sha(b"right"),checkpoint_sha256="b"*64))
+    for answer,status in (("wrong",1),("right",0)):
+        monkeypatch.setattr(p,"predict_paired",lambda *a,**k:dict(generated=True,value=answer))
+        assert p._paired_cli(args+action)==status
+        assert json.loads(capsys.readouterr().out)["saved_wording_exact"]==(status==0)
+
+
 def test_finite_public_replay_cannot_switch_heads(tmp_path):
     with pytest.raises(ValueError,match="stage"):
         p.load_finite_checkpoint(tmp_path,arm="../w8")

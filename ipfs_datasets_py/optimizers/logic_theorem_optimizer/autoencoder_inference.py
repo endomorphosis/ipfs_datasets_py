@@ -359,7 +359,7 @@ def _check_profiled_evaluation_outputs(cycle, request, evaluation, generation, c
         policy = request["generation_policy"]
         time_limit_supported = profiled_qwen or policy["max_generation_seconds"] is not None
         envelope_pieces = None
-        if policy["generation_profile"] == worker.REVIEWED_LLAMA_JSON_ENVELOPE_GENERATION_PROFILE:
+        if policy["generation_profile"] in worker.REVIEWED_LLAMA_JSON_ENVELOPE_GENERATION_PROFILES:
             from .legal_ir_grammar_decoder import (
                 _reviewed_envelope_byte_pieces, _reviewed_envelope_initial, _reviewed_envelope_token_state,
             )
@@ -368,13 +368,15 @@ def _check_profiled_evaluation_outputs(cycle, request, evaluation, generation, c
             if type(serialization) is bytes:
                 serialization = worker._parse_json(serialization)
             envelope_pieces = _reviewed_envelope_byte_pieces(serialization, vocab, bos, eos)
+            envelope_initial_state = _reviewed_envelope_initial(typed_records=(
+                policy["generation_profile"] == worker.REVIEWED_LLAMA_TYPED_RECORD_ENVELOPE_GENERATION_PROFILE))
         for item in raw:
             _check_reviewed_generation_terminal(item, vocab=vocab, bos=bos, eos=eos,
                 max_output_tokens=request["max_output_tokens"], scope=scope, time_limit_supported=time_limit_supported)
             if envelope_pieces is not None:
                 # No model is reopened: each token must have been eligible
                 # under the original request's pinned ByteLevel tokenizer.
-                state = _reviewed_envelope_initial()
+                state = envelope_initial_state
                 for token in item["generated_token_ids"][1:]:
                     state = _reviewed_envelope_token_state(state, envelope_pieces, eos, token)
                     if state is None:
@@ -551,14 +553,14 @@ def _reviewed_evaluation_lifecycle_source_sha256(*, rich_context=False, source_b
 
 
 def _reviewed_evaluation_lifecycle_options(request):
-    from .autoencoder_training_worker import REVIEWED_LLAMA_JSON_ENVELOPE_GENERATION_PROFILE
+    from .autoencoder_training_worker import REVIEWED_LLAMA_JSON_ENVELOPE_GENERATION_PROFILES
 
     replay = request.get("source_bound_replay")
     policy = request.get("generation_policy")
+    profile = policy.get("generation_profile") if type(policy) is dict else None
     return {
         "rich_context": "training_context" in request,
-        "json_envelope": (type(policy) is dict and policy.get("generation_profile")
-                          == REVIEWED_LLAMA_JSON_ENVELOPE_GENERATION_PROFILE),
+        "json_envelope": type(profile) is str and profile in REVIEWED_LLAMA_JSON_ENVELOPE_GENERATION_PROFILES,
         "source_bound": request["schema"] == REVIEWED_SOURCE_BOUND_EVALUATION_REQUEST_SCHEMA,
         "physical_corpus": ("physical_corpus_handoff_sha256" in request
             or (type(replay) is dict and _CHECKPOINT_CUSTODY_PIN in replay)),

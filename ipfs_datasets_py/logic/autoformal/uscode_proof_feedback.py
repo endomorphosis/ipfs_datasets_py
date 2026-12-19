@@ -3386,8 +3386,11 @@ def _ground_snapshot_rows(base, *, source_entries, cohort, splits):
 
 _GROUND_PROFILE = "uslm-ground-verified-forecast/v1"
 # Keep each verifier's training observations and derived policy in separate
-# archives. A v10 receipt omits the rest of the compiler diagnostics.
-_GROUND_REFRESH_DIRECTORY = "feedback-v11-train-01"
+# archives. The v11 verifier predates the Lean Name literal change.
+# Bump only after checking the new verifier and cold-cache controls. Never
+# reuse an archived reward by changing the profile string in its receipt.
+_GROUND_REFRESH_VERIFIER = "v12"
+_GROUND_REFRESH_DIRECTORY = f"feedback-{_GROUND_REFRESH_VERIFIER}-train-01"
 
 
 def _ground_join(historical, *, model, proof, coordinates, projections, refresh, archive, policy):
@@ -3414,13 +3417,14 @@ def _ground_join(historical, *, model, proof, coordinates, projections, refresh,
             and wire(dict(original, **{k: binding[k] for k in changed})) == wire(binding)
             and wire(binding) == wire(checkpoint["training"])
             and fresh["proof_feedback_revision"] == binding["proof_source_revision"]
-            and binding["verifier"] == "lean-kernel-verification/v11" == lean.LEAN_KERNEL_VERIFICATION_PROFILE
+            and binding["verifier"] == "lean-kernel-verification/"+_GROUND_REFRESH_VERIFIER
+            == lean.LEAN_KERNEL_VERIFICATION_PROFILE
             and all(binding[k] != original[k] for k in changed)
             and original["verifier"] == "lean-kernel-verification/v8", "different training or verifier binding")
     require(set(data["builds"]) == {"ground"}
             and data["closure"] == {"compiled/USCodeGround.olean": "ground/USCodeGround.olean"},
             "unrelated compiled proof evidence")
-    path = "proof-policy-v11-01/policy.json"
+    path = f"proof-policy-{_GROUND_REFRESH_VERIFIER}-01/policy.json"
     require(set(records) == {path} and records[path]["sha256"] == binding["policy_sha256"]
             and records[path]["kind"] == "policy" and records[path]["family"] == "ground"
             and records[path]["evidence_sha256"] == binding["evidence_sha256"] and not checkpoint["selection"],

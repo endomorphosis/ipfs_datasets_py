@@ -13570,22 +13570,37 @@ def load_finite_checkpoint(directory, *, arm=None):
     return dict(_load_paired_records(root,records[0],records),profile="finite")
 
 
+def _finite_pair_file(root,label):
+    from ..formalization.autoencoder import checkpoint_hub as hub
+    base = root/hub._FINITE_BASE/"pairs"
+    doc = hub._finite_manifest(root,"pairs/index.json")
+    require(doc["training_only"] and not doc["meaning_selected"] and doc["profile"]=="finite"
+            and doc["cohort"]==hub._finite_index(root)["cohort"], "different finite population")
+    entry = doc["files"][label]
+    data = hub._group_bytes(base/(label+".jsonl"),entry["sha256"])
+    require(len(data)==entry["bytes"] and len(data.splitlines())==entry["rows"],"changed finite pairs")
+    return data
+
+
 def finite_training_data(directory):
     """Public fit / internal development pairs, both from TRAIN. No protected labels."""
-    from ..formalization.autoencoder import checkpoint_hub as hub
     root = Path(directory).absolute()
-    base = root/hub._FINITE_BASE/"pairs"
-    doc = json.loads(hub._group_bytes(base/"index.json",hub._FINITE_PAIRS))
-    require(doc["training_only"] and not doc["meaning_selected"] and doc["profile"]=="finite" and
-            doc["cohort"]==hub._finite_index(root)["cohort"], "different finite population")
     def read(label):
-        entry = doc["files"][label]
-        data = hub._group_bytes(base/(label+".jsonl"),entry["sha256"])
-        rows = list(map(json.loads,data.splitlines()))
-        require(len(data)==entry["bytes"] and len(rows)==entry["rows"] and
-                all(row["split"]=="train" for row in rows),"changed finite pairs")
+        rows = list(map(json.loads,_finite_pair_file(root,label).splitlines()))
+        require(all(row["split"]=="train" for row in rows),"changed finite pairs")
         return rows
     return read("train"),read("development")
+
+
+def _finite_dataset_row(row,split):
+    """Map an authenticated TRAIN window onto the same local overlay contract."""
+    from ..formalization.autoencoder import checkpoint_hub as hub
+    site = _scope_pair_record(row["site"],finite=True)
+    require(row==dict(site,cluster=row["cluster"]) and site["split"]=="train"
+            and site["parents"][0]["result"]=="unique_literal","different finite site or split")
+    return dict(profile="finite",split=split,id=row["id"],cluster=row["cluster"],text=row["wording"],
+                lean=row["term"],reconstruction=row["normalized"],reading=None,source_member=row["member"],
+                record_sha256=sha(wire(row)),cohort_sha256=hub._FINITE_PAIRS)
 
 
 def _scope_forecasts(model, rows, *, size=32, lexical=False, citations, tiled=False, finite=False):
@@ -13805,13 +13820,15 @@ def _citation_pair_file(root,label):
     return result
 
 
-def _citation_window(path,split):
+def _site_window(path,split,profile):
     from io import BytesIO
     label = {"train":"train","validation":"development"}[split]
+    folder, fetch = {"citation":("references",_citation_pair_file),
+                     "finite":("finite",_finite_pair_file)}[profile]
     require(path.name==label+".jsonl" and path.parent.name=="pairs" and
-            path.parent.parent.name=="v1" and path.parent.parent.parent.name=="references",
-            "choose train or TRAIN development for citation")
-    return BytesIO(_citation_pair_file(path.parents[3],label))
+            path.parent.parent.name=="v1" and path.parent.parent.parent.name==folder,
+            "choose train or TRAIN development for "+profile)
+    return BytesIO(fetch(path.parents[3],label))
 
 
 def _citation_responses(train,examples,marks,cases):
@@ -16054,11 +16071,12 @@ def _release_pair(row, profile, *, marked=False):
                 and (expr == "atom") == (hint == "opaque")
                 and target == definition_prose(term) == f"“{head}” {_DEF_CUES[op]} {m[3]}.",
                 "changed definition, reading or reconstruction")
-    elif profile=="citation":
-        require(text==target and inspect_citation_prediction(text,term)["supported"],
-                "changed reference wording, attachment, role or locator")
+    elif profile in ("citation","finite"):
+        check = inspect_finite_prediction if profile=="finite" else inspect_citation_prediction
+        require(text==target and check(text,term)["supported"],
+                "changed site wording, attachment, role or locator")
         item = dict(id=row["id"],wording=text,term=term,arity=len(fields[0]))
-        return [v for window in _citation_segments(item) for v in window]
+        return [v for window in _citation_segments(item,finite=profile=="finite") for v in window]
     elif profile == "negative":
         require(text==target and inspect_negative_prediction(text,term)["supported"],
                 "different negative wording, scope or cue")
@@ -16116,9 +16134,9 @@ def read_paired_examples(path, profile, *, split, limit, offset=0, marked=None):
             "bounded canonical JSONL path required")
     rows, examples, identities = [], [], set()
     compact = profile=="negative" and path.parent.parent.name=="v1" and path.parent.parent.parent.name=="negatives"
-    reference = (profile=="citation" and path.parent.parent.name=="v1" and
-                 path.parent.parent.parent.name=="references")
-    with (_citation_window(path,split) if reference else
+    site = (path.parent.parent.name=="v1" and (profile,path.parent.parent.parent.name)
+            in (("citation","references"),("finite","finite")))
+    with (_site_window(path,split,profile) if site else
           _negative_window(path,split) if compact else path.open("rb")) as stream:
         for _ in range(offset):
             skip = stream.readline(512 << 10)
@@ -16131,8 +16149,8 @@ def read_paired_examples(path, profile, *, split, limit, offset=0, marked=None):
             row = pointer._json(line)
             if compact:
                 row = _negative_window_row(row,split)
-            if reference:
-                row = _citation_dataset_row(row,split)
+            if site:
+                row = (_finite_dataset_row if profile=="finite" else _citation_dataset_row)(row,split)
             require(type(row) is dict and set(row) == {
                 "profile", "split", "id", "cluster", "text", "lean", "reconstruction",
                 "reading", "source_member", "record_sha256", "cohort_sha256"}
@@ -16480,8 +16498,11 @@ def _paired_cli(argv=None):
         require(args.finite_arm is None or profile=="finite","--finite-arm expects --profile finite")
         require(args.action!="development" or profile=="finite","development expects --profile finite")
         if profile=="finite":
-            require(args.action in ("files","retrain","development","encode","decode","roundtrip")
-                    and extra is None and all(getattr(args,k,None) is None for k in (
+            if extra is not None or args.action=="fit":
+                require(stage is None and args.action in ("fit","score","encode","decode","roundtrip"),
+                        "finite overlays require the default checkpoint and fit, score or inference")
+            require(args.action in ("files","retrain","development","encode","decode","roundtrip","fit","score")
+                    and all(getattr(args,k,None) is None for k in (
                         "block","group","saved_group","saved_reading","saved_recovery",
                         "enumeration_layout","list_layout","reading")),"use a plain finite input or its TRAIN replay")
         saved_effect = getattr(args,"saved_effect",None)
@@ -16539,7 +16560,7 @@ def _paired_cli(argv=None):
                 previous=extra, feedback_arm=arm, output=args.output, epochs=args.epochs, batch_size=args.batch_size,
                 learning_rate=args.learning_rate, seed=args.seed, scope=args.scope)
         else:
-            state = (load_finite_checkpoint(directory,arm=stage) if profile=="finite" else
+            state = (load_finite_checkpoint(directory,arm=stage) if profile=="finite" and extra is None else
                      load_paired_release(directory, profile, overlay=extra, feedback_arm=arm))
             if args.action.startswith("branch-"):
                 result = _branch_cli(args,state)
@@ -16623,13 +16644,13 @@ def _paired_cli(argv=None):
                             result["wording_exact"] = result["reverse"].get("value")==text
                             if profile in ("citation","finite"):
                                 result["roundtrip_and_cues"] = result["wording_exact"] and result["cue_check"]["supported"]
-                if saved_negative is not None or saved_citation is not None:
+                if saved_negative is not None or saved_citation is not None or saved_finite is not None:
                     result["saved_wording_exact"] = (result["generated"] and
                                                      sha(result["value"].encode())==origin["text_sha256"])
         sys.stdout.buffer.write(wire(result))
         return 0 if (result.get("generated",True) and result.get("reverse",{}).get("generated",True)
                      and result.get("all_matched",True) and result.get("roundtrip_and_cues",True)
-                     and (saved_citation is None or result.get("saved_wording_exact",False))
+                     and (saved_citation is saved_finite is None or result.get("saved_wording_exact",False))
                      and (profile not in ("citation","finite") or result.get("cue_check",{}).get("supported",True))) else 1
     except (ValueError, OSError, KeyError, TypeError) as exc:
         parser.error(str(exc))

@@ -42452,6 +42452,17 @@
       "required_for_catalog_check": false,
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY",
       "scope": "Candidate source application, modal-perfect fidelity, and exact saved decoder dispositions."
+    },
+    {
+      "evidence_ordinal": 765,
+      "id": "legalir-typed-records-terminal-eos-and-official-definitions-20261219",
+      "path": "/home/barberb/codex-recovery/2026-12-16/typed-record-envelope-goMEwS/legalir-typed-records-terminal-eos-and-official-definitions-20261219.json",
+      "observed_bytes": 6976,
+      "observed_sha256": "d0d3abf741271be1c5afe0d105d91d72d1b54f2f088ce9f3e8cdba378d06cf21",
+      "root": "artifact_workspace",
+      "required_for_catalog_check": false,
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY",
+      "scope": "Constrained typed output, observed EOS, and controlled governing-definition and exception replays."
     }
   ]
 }

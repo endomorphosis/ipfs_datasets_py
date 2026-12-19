@@ -28,6 +28,15 @@ _APPROVAL_REQUIREMENT = re.compile(
 
 _CONDITION_HEAD = r"(?:if|when(?:ever)?|where|provided\s+that)"
 _SCOPE_LIMIT_HEAD = r"(?:in\s+the\s+absence\s+of|insofar\s+as|to\s+the\s+extent)\b(?=\s+\S)"
+_SAVE_FOR_HEAD = r"save[^\S\r\n]+for\b(?=\s+\S)"
+_SAVE_FOR_VERB_MODIFIERS = r"(?:(?:not|also|only|then|instead|\w+ly)\s+)*"
+_SAVE_FOR_LEADING_VERB = re.compile(rf"\s*{_SAVE_FOR_VERB_MODIFIERS}", re.IGNORECASE)
+_SAVE_FOR_VERB_CONTEXT = re.compile(
+    r"\b(?:if|when(?:ever)?|where|unless|who(?:ever)?|whom|whose|which|whether)\b"
+    r"|\b(?:certify|determine|ensure|report|state|verify)\s+that\b"
+    rf"|\b(?:to|and|or|that|will|would|shall|should|must|might|may|can|could)\s+{_SAVE_FOR_VERB_MODIFIERS}\Z",
+    re.IGNORECASE,
+)
 _EXCLUSIVE_PREPOSITION = r"(?:during|in)"
 _EXCLUSIVE_PREFIX = rf"(?P<exclusive_prefix>only[^\S\r\n]+{_EXCLUSIVE_PREPOSITION})\b"
 _EXCLUSIVE_SUFFIX = (
@@ -56,12 +65,13 @@ _UNREPRESENTED_CONDITION = re.compile(
     # Other exception cues can be ordinary words outside a fronted clause.
     r"|\b(?P<fronted_restriction>whether\s+or\s+not|save\s+(?:if|when(?:ever)?|where)"
     r"|(?:barring|absent)(?=\s+\S))\b"
+    rf"|\b(?P<save_for>{_SAVE_FOR_HEAD})"
     r"|(?:\A|(?<=[.!?;]))[^\S\r\n]*otherwise(?=[^\S\r\n]*,)"
     rf"|(?P<necessity_tail>{_NECESSITY_TAIL})(?=[^\S\r\n]*(?:[,;.!?]|\Z))",
     re.IGNORECASE,
 )
 _WRAPPED_SCOPE_LIMIT = re.compile(
-    rf"[^\S\r\n]*(?:,[^\S\r\n]*)?(?:\r\n?|\n)[^\S\r\n]*{_SCOPE_LIMIT_HEAD}",
+    rf"[^\S\r\n]*(?:,[^\S\r\n]*)?(?:\r\n?|\n)[^\S\r\n]*(?:{_SCOPE_LIMIT_HEAD}|{_SAVE_FOR_HEAD})",
     re.IGNORECASE,
 )
 _DETACHED_NECESSITY_TAIL = re.compile(
@@ -70,7 +80,8 @@ _DETACHED_NECESSITY_TAIL = re.compile(
 )
 _WRAPPED_EXCLUSIVE_SCOPE = re.compile(
     r"(?:\A|(?<=[.!?;\r\n]))[^\S\r\n]*"
-    rf"(?P<scope>{_EXCLUSIVE_PREFIX}[^\S\r\n]+[^,;.!?\r\n]+|{_EXCLUSIVE_SUFFIX})"
+    rf"(?P<scope>{_EXCLUSIVE_PREFIX}[^\S\r\n]+[^,;.!?\r\n]+|{_EXCLUSIVE_SUFFIX}"
+    rf"|(?P<save_for>{_SAVE_FOR_HEAD})[^\S\r\n]+[^,;.!?\r\n]+)"
     r"[^\S\r\n]*,[^\S\r\n]*(?:\r\n?|\n)[^\S\r\n]*",
     re.IGNORECASE,
 )
@@ -650,6 +661,8 @@ def _condition_cue_is_quoted(match: re.Match, quoted: bytearray) -> bool:
         groups = ("exclusive_preposition", "exclusive_only")
     elif match["exclusive_prefix"] is not None:
         groups = ("exclusive_prefix",)
+    elif match["save_for"] is not None:
+        groups = ("save_for",)
     else:
         return any(quoted[match.start():match.end()])
     return any(any(quoted[match.start(group):match.end(group)]) for group in groups)
@@ -736,7 +749,7 @@ def has_unrepresented_condition_direction(
                 if (boundary is not None and (boundary.group() == "," or modified_proviso)
                         and not source_text[boundary.end():support[0]].strip()):
                     return True
-        if match["fronted_restriction"] is not None:
+        if match["fronted_restriction"] is not None or match["save_for"] is not None:
             # An opaque subject must not impersonate a fronted clause
             # followed by a different actor in controlled prose.
             if subject is not None and start == subject[0] and end < subject[1] and any(
@@ -745,6 +758,22 @@ def has_unrepresented_condition_direction(
                 for separator in _CLAUSE_BOUNDARY.finditer(source_text, end, subject[1])
             ):
                 return True
+            if match["save_for"] is not None and any(
+                lower <= start < upper for lower, upper in scopes
+            ):
+                # A preceding actor or predicate can bind this exception.
+                # Preserve "save" when it leads the act or an embedded verb phrase.
+                if subject is not None and subject[0] < start < subject[1]:
+                    leading_surface = source_text[subject[0]:start]
+                elif modal is not None and modal[1] <= start:
+                    leading_surface = source_text[modal[1]:start]
+                    if _SAVE_FOR_LEADING_VERB.fullmatch(leading_surface):
+                        continue
+                else:
+                    continue
+                leading_surface = _opaque_quoted_view(leading_surface)
+                if leading_surface.rstrip().endswith(",") or not _SAVE_FOR_VERB_CONTEXT.search(leading_surface):
+                    return True
         elif support is None or any(start < upper and end > lower for lower, upper in scopes):
             return True
 

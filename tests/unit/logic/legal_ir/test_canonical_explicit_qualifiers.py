@@ -59,6 +59,8 @@ def test_full_compound_qualifier_identity_and_modal_polarity(vocabulary, modal, 
     ("file notice in emergencies only", "file", "notice_in_emergencies_only", (), "condition_direction"),
     ("file notice only if approval is granted", "file", "notice_only", ("approval_granted",), "condition_direction"),
     ("only file notice if approval is granted", "only_file", "notice", ("approval_granted",), "condition_direction"),
+    ("file notice save for reports involving juveniles",
+     "file", "notice_save_for_reports_involving_juveniles", (), "condition_direction"),
 ])
 def test_complete_match_cannot_hide_facet_missing_from_flat_ir(profile, predicate, action, object_atom, qualifiers, facet):
     from ipfs_datasets_py.logic.deontic.utils.deontic_parser import analyze_normative_sentence

@@ -15347,16 +15347,20 @@ def test_reviewed_llama_envelope_policy_is_explicit_closed_data():
 
 
 @pytest.mark.parametrize("rich", [False, True], ids=("source-only", "context"))
-def test_reviewed_llama_envelope_policy_reaches_existing_request_and_callback(tmp_path, rich):
+@pytest.mark.parametrize("profile", [
+    "builtin-llama-json-envelope-kv/v1", "builtin-llama-typed-record-envelope-kv/v1",
+])
+def test_reviewed_llama_envelope_policy_reaches_existing_request_and_callback(tmp_path, rich, profile):
     from tests.unit.optimizers.logic_theorem_optimizer import test_autoencoder_inference as requests
 
     _, _, request, write = requests._reviewed_profiled_request_data(tmp_path, rich)
-    request["generation_policy"]["generation_profile"] = "builtin-llama-json-envelope-kv/v1"
+    request["generation_policy"]["generation_profile"] = profile
     request["lifecycle_source_sha256"] = requests.inference._reviewed_evaluation_lifecycle_source_sha256(
         **requests.inference._reviewed_evaluation_lifecycle_options(request)
     )
     _, _, observed = requests.inference._read_reviewed_evaluation_request(write())
     assert observed == request
+    assert any(path.endswith("legal_ir_grammar_decoder.py") for path in request["lifecycle_source_sha256"])
     policy_path = tmp_path / "callback"
     policy_path.mkdir()
     _, callback, offered = requests._reviewed_profiled_parent_policy_data(policy_path, "producer")
@@ -15397,6 +15401,76 @@ def test_reviewed_llama_envelope_does_not_promote_nested_noncanonical_json():
     assert grammar._reviewed_envelope_advance(grammar._reviewed_envelope_initial(), raw) == ()
     with pytest.raises(ValueError, match="duplicate reviewed artifact JSON key"):
         worker._reviewed_decoder_complete_norm_output(raw.decode("ascii"))
+
+
+@pytest.mark.parametrize(("field", "invalid"), [
+    ("argument_roles", [{"id": "fixture:report", "name": "argument_roles"}]),
+    ("argument_roles", [{"name": ["assistant"], "description": ["assistant"]}]),
+    ("argument_roles", [{"roles": ["surface", 7], "symbol": "File"}]),
+    ("argument_roles", [{"roles": [""], "symbol": "File"}]),
+    ("argument_roles", [{"roles": [], "symbol": ""}]),
+    ("cross_references", [{"name": ["assistant"], "description": ["assistant"]}]),
+    ("cross_references", [{"dependency_artifact_id": "artifact", "dependency_sha256": "digest",
+                           "evidence_refs": [{"artifact_id": "source"}], "from_unit_id": "unit", "version": "first"}]),
+    ("definition_uses", [{"applicability": "scope", "defined_predicate": "Qualified",
+                          "definition_unit_id": "definition", "evidence_refs": [], "interpretation_id": "reading",
+                          "target_typed_paths": [], "use_occurrence_cid": "use", "use_unit_id": "unit"}]),
+])
+def test_reviewed_llama_typed_envelope_refuses_records_incompatible_with_terminal_shape(field, invalid):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_grammar_decoder as grammar
+
+    prefix = {"argument_roles": b'{"argument_roles":', "cross_references": (
+        b'{"argument_roles":[],"assumptions":[],"cross_references":'),
+        "definition_uses": b'{"argument_roles":[],"assumptions":[],"cross_references":[],"definition_uses":'}[field]
+    offered = prefix + json.dumps(invalid, ensure_ascii=True, sort_keys=True, separators=(",", ":")).encode("ascii")
+    assert grammar._reviewed_envelope_advance(grammar._reviewed_envelope_initial(), offered) is not None
+    state = grammar._reviewed_envelope_initial(typed_records=True)
+    assert grammar._reviewed_envelope_advance(state, offered) is None
+
+
+def test_reviewed_llama_typed_envelope_retains_valid_records_and_selected_values():
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_grammar_decoder as grammar
+
+    payload = {
+        "argument_roles": [{"roles": ["référent", 'quoted "role"'], "symbol": "File"}, {"roles": [], "symbol": "Ready"}],
+        "assumptions": [{"unconstrained": [2, False, None]}],
+        "cross_references": [{"dependency_artifact_id": "artifact", "dependency_sha256": "digest",
+                              "evidence_refs": [{"artifact_id": "source", "sha256": "evidence"}],
+                              "from_unit_id": "unit", "version": "first"}],
+        "definition_uses": [{"applicability": "scope", "defined_predicate": "Qualified",
+                             "definition_unit_id": "definition", "evidence_refs": [], "interpretation_id": "reading",
+                             "target_typed_paths": ["/root"], "use_occurrence_cid": "use", "use_unit_id": "unit"}],
+        "governing_context": {"governing_edition": "edition", "instrument_id": "instrument", "jurisdiction": "fictional",
+                              "legal_as_of_utc": "2026-10-01T00:00:00Z", "valid_from_utc": "2026-10-01T00:00:00Z",
+                              "valid_until_utc": None},
+        "interpretation_id": "reading", "profile": "fixture",
+        "source_binding": {"document_revision": "revision", "occurrence_cid": "occurrence", "source_version_cid": "source"},
+        "typed_expression": {"root": {"kind": "predicate", "symbol": "File"}},
+    }
+    text = json.dumps(payload, ensure_ascii=True, sort_keys=True, separators=(",", ":"))
+    state = grammar._reviewed_envelope_initial(typed_records=True)
+    for offset in range(0, len(text), 13):
+        state = grammar._reviewed_envelope_advance(state, text[offset:offset + 13].encode("ascii"))
+        assert state is not None
+    assert state == ()
+    assert worker._reviewed_decoder_complete_norm_output(text) == payload
+
+
+def test_reviewed_llama_typed_envelope_rank_selects_only_viable_whole_tokens_and_abstention():
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_grammar_decoder as grammar
+
+    torch = pytest.importorskip("torch")
+    start = grammar._reviewed_envelope_initial(typed_records=True)
+    pieces = (None, None, b'{"argument_roles":[{', b'"name":', b'"roles":[],', b'"roles":[0', b'"symbol":"File"}]')
+    index = worker._reviewed_envelope_tokens_by_first_byte(pieces)
+    select = worker._reviewed_envelope_argmax
+    assert select(torch.tensor([10., 9., 8., 7., 6., 5., 4.]), start, pieces, 1, index) == (1, ())
+    token, state = select(torch.tensor([0., 0., 8., 7., 6., 5., 4.]), start, pieces, 1, index)
+    assert token == 2
+    token, state = select(torch.tensor([0., 10., 0., 9., 6., 8., 4.]), state, pieces, 1, index)
+    assert token == 4
+    token, state = select(torch.tensor([0., 7., 0., 6., 3., 5., 8.]), state, pieces, 1, index)
+    assert token == 6 and state and state[-1] == b',"assumptions":'
 
 
 @pytest.mark.parametrize("phase", ["start", "middle", "end", "value"])
@@ -15471,7 +15545,12 @@ def test_reviewed_llama_envelope_nested_fallback_preserves_complete_piece_and_ti
     assert widths == [3]
 
 
-def test_reviewed_llama_envelope_forward_uses_literal_index_without_injecting_tokens(monkeypatch):
+@pytest.mark.parametrize("profile", [
+    "builtin-llama-json-envelope-kv/v1", "builtin-llama-typed-record-envelope-kv/v1",
+])
+def test_reviewed_llama_envelope_forward_uses_literal_index_without_injecting_tokens(monkeypatch, profile):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_grammar_decoder as grammar
+
     fixture = _reviewed_chatml_llama_fixture()
     backend = fixture.backend
     row = _reviewed_local_loader_source_record(backend.tokenizer)
@@ -15484,6 +15563,9 @@ def test_reviewed_llama_envelope_forward_uses_literal_index_without_injecting_to
 
     def select(scores, state, pieces, eos, literal_index=None):
         assert literal_index is not None
+        if not selected:
+            assert state == grammar._reviewed_envelope_initial(typed_records=(
+                profile == worker.REVIEWED_LLAMA_TYPED_RECORD_ENVELOPE_GENERATION_PROFILE))
         selected.append(literal_index)
         return original_argmax(scores, state, pieces, eos, literal_index)
 
@@ -15500,7 +15582,7 @@ def test_reviewed_llama_envelope_forward_uses_literal_index_without_injecting_to
         actual, = backend.generate_batch(
             [row], max_output_tokens=len(token_ids) + 1, execution_guard=lambda: None,
             conditioning_profile="chatml-complete-legal-ir/v1",
-            generation_profile=worker.REVIEWED_LLAMA_JSON_ENVELOPE_GENERATION_PROFILE)
+            generation_profile=profile)
     finally:
         hook.remove()
     assert actual["outcome"] == "incomplete" and actual["reason"] == "output_limit_without_eos"

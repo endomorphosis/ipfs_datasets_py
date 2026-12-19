@@ -363,7 +363,8 @@ modal wording from the pinned index. It can also find multiple answers.
 
 ## Current Lean verifier profile
 
-New proof receipts and cache reuse require `lean-kernel-verification/v11`.
+New proof receipts and cache reuse require `lean-kernel-verification/v12`.
+The import and scope checks treat a raw Lean `Name` literal as data.
 The backend captures the runner and its CPU and child-process slot counts
 before callbacks. Admission reserves those counts even if a cancellation
 check changes the runner settings. A change observed during verification
@@ -390,7 +391,7 @@ A successful theorem receipt supports at most independently checkable
 evidence. A caller can retain a lower evidence ceiling.
 
 The receipt format remains `lean-kernel-receipt/v3` and the adapter remains
-`LeanKernelBackend@1`. Verifier v2 through v10 receipts remain readable as
+`LeanKernelBackend@1`. Verifier v2 through v11 receipts remain readable as
 history. Current aggregate proof coverage requires `bound-v2-coherent-coverage/v14`.
 The claim must cover the sources of the selected obligation and each
 premise it uses. When the artifact also maps one of those subjects to

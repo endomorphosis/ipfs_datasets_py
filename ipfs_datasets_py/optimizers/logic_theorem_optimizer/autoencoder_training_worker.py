@@ -3100,8 +3100,12 @@ REVIEWED_GENERATION_CONTEXT_MAX_TOKENS = 4096  # Includes its own BOS/EOS; no ex
 REVIEWED_LLAMA_SHARED_PREFIX_GENERATION_PROFILE = "builtin-llama-shared-prefix-kv/v1"
 REVIEWED_LLAMA_BOUNDED_PREFILL_GENERATION_PROFILE = "builtin-llama-bounded-prefill-kv/v1"
 REVIEWED_LLAMA_JSON_ENVELOPE_GENERATION_PROFILE = "builtin-llama-json-envelope-kv/v1"
+REVIEWED_LLAMA_TYPED_RECORD_ENVELOPE_GENERATION_PROFILE = "builtin-llama-typed-record-envelope-kv/v1"
+REVIEWED_LLAMA_JSON_ENVELOPE_GENERATION_PROFILES = frozenset({
+    REVIEWED_LLAMA_JSON_ENVELOPE_GENERATION_PROFILE, REVIEWED_LLAMA_TYPED_RECORD_ENVELOPE_GENERATION_PROFILE,
+})
 _LLAMA_BOUNDED_PREFILL_PROFILES = frozenset({
-    REVIEWED_LLAMA_BOUNDED_PREFILL_GENERATION_PROFILE, REVIEWED_LLAMA_JSON_ENVELOPE_GENERATION_PROFILE,
+    REVIEWED_LLAMA_BOUNDED_PREFILL_GENERATION_PROFILE, *REVIEWED_LLAMA_JSON_ENVELOPE_GENERATION_PROFILES,
 })
 _LLAMA_CACHE_GENERATION_PROFILES = {
     "builtin-llama-dynamic-kv/v1", REVIEWED_LLAMA_SHARED_PREFIX_GENERATION_PROFILE,
@@ -4367,7 +4371,7 @@ class TorchReviewedDecoderBackend:
         qwen2_chatml = conditioning_profile in (_REVIEWED_QWEN2_CHATML_PROFILES | {REVIEWED_DIGEST_OMITTED_CHATML_PROFILE})
         llama_chatml = conditioning_profile in _REVIEWED_LLAMA_CHATML_PROFILES
         chatml = qwen2_chatml or llama_chatml
-        json_envelope = generation_profile == REVIEWED_LLAMA_JSON_ENVELOPE_GENERATION_PROFILE
+        json_envelope = generation_profile in REVIEWED_LLAMA_JSON_ENVELOPE_GENERATION_PROFILES
         if json_envelope and (not llama_chatml or terminal_profile is not None):
             raise TrainingJobValidationError("reviewed JSON envelope requires full-wire Llama ChatML")
         bounded_prefill = generation_profile in _LLAMA_BOUNDED_PREFILL_PROFILES
@@ -4583,6 +4587,7 @@ class TorchReviewedDecoderBackend:
 
             envelope_pieces = None
             envelope_literal_index = None
+            envelope_initial_state = None
             if json_envelope:
                 from .legal_ir_grammar_decoder import _reviewed_envelope_byte_pieces, _reviewed_envelope_initial
 
@@ -4596,6 +4601,8 @@ class TorchReviewedDecoderBackend:
                 except ValueError as error:
                     raise TrainingJobValidationError(str(error)) from error
                 envelope_literal_index = _reviewed_envelope_tokens_by_first_byte(envelope_pieces)
+                envelope_initial_state = _reviewed_envelope_initial(typed_records=(
+                    generation_profile == REVIEWED_LLAMA_TYPED_RECORD_ENVELOPE_GENERATION_PROFILE))
                 current()
 
             # All sources and full requested output budgets pass before the
@@ -4687,7 +4694,7 @@ class TorchReviewedDecoderBackend:
                     source = framed_sources[row["id"]] if chatml else row["source_token_ids"]
                     generated = [bos]
                     prefill_tokens, decode_started = 0, False
-                    envelope_state = _reviewed_envelope_initial() if envelope_pieces is not None else None
+                    envelope_state = envelope_initial_state
                     generation_started = time.monotonic() if max_generation_seconds is not None else None
                     waiting_prefix, waiting_tokens = sealed_prefix, sealed_tokens
                     sealed_prefix, sealed_tokens, seeded_tokens = None, 0, 0
@@ -4862,7 +4869,7 @@ def _reviewed_envelope_argmax(scores, state, pieces, eos, first_byte_index=None)
     """Select the highest existing logit whose complete token fits the envelope."""
     from .legal_ir_grammar_decoder import (
         _reviewed_envelope_advance,
-        _reviewed_envelope_initial,
+        _reviewed_envelope_at_start,
         _reviewed_envelope_token_state,
     )
 
@@ -4881,7 +4888,7 @@ def _reviewed_envelope_argmax(scores, state, pieces, eos, first_byte_index=None)
         if type(symbol) is bytes:
             candidates = [token for token in first_byte_index[symbol[0]]
                           if symbol.startswith(pieces[token]) or pieces[token].startswith(symbol)]
-            if state == _reviewed_envelope_initial():
+            if _reviewed_envelope_at_start(state):
                 # EOS can also represent an abstention before the first body byte.
                 candidates = sorted([*candidates, eos])
         else:
