@@ -13509,6 +13509,12 @@ Hyperparameter selection now keeps every unit of the signed reviewed component i
 
 Saved retrieval comparisons now require consistent reported fields for the same frozen endpoint across methods and queries. Missing fields remain unknown. Conflicting source-unit or admission identities refuse before credit is awarded. The three fixes passed a combined run of 65 local tests. Substantive statutory review and matched decoder training and evaluation remain pending.
 
+Definition proof feedback reopens the exact local contrast build. It accepts the current Lean source argument and the older exact root-relative spelling while requiring typed completion and verified cleanup in both. Seven local cases reproduced the earlier replay errors. Lean 4.34.1 then checked and replayed ten empty-axiom reports on one fictional source-bound definition, including two separating controls. This is conditional proof evidence for the fixture. A 37-case local integration run passed with the numbered-list recovery changes. The [Publicus replay bundle](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/a632160428d950f60f759d20919432590068295a/experiments/20261219-definition-contrast-replay-d411ca8bd926) contains 22 independently verified files.
+
+Saved full-wire source contrast and retention comparisons replay the producer codec before counting an invalid-JSON outcome. Two controls reproduced the earlier acceptance of canonical complete text with an invalid label. Genuine noncanonical text retains its observed invalid disposition and its place in the denominator. All 40 related local cases passed.
+
+The existing V12 fixture reader restores the optional frozen TRAIN custody and physical held-out QUERY provider. Pristine and persisted fixture callers carry the restored roles into the same V12 request. The retained f0 fictional packet passed exact metadata-only physical replay and the existing four-role packet still opens. Three portable source-review producers changed at 0644 and that packet remains pinned to f0. A new fit still needs an operator resource binding.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer

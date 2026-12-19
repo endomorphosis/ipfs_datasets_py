@@ -265,6 +265,9 @@ def test_argument_import_proof_checks_and_rejects_changes(tmp_path, monkeypatch)
         checked_controls = d._import_local(inputs, controls, checked, executable=exe, binaries=check["binaries"],
                                     module="USCodeContrasts", out=definition_checks)
         assert checked_controls["passed"] and checked_controls["axiom_reports"] == len(checked)
+        assert _reopen_definition_contrast_fixture(
+            rows, index, library, check, definition_checks, contrasts, checked_controls
+        ) == {chosen["id"]: chosen}
         from ipfs_datasets_py.logic.autoformal import legal_relational_contrast as ct
         template, template_paths, forms = ct._modal_templates(toolchain)
         template["USCodeBody.lean"] = u._BOOK
@@ -291,9 +294,107 @@ def test_argument_import_proof_checks_and_rejects_changes(tmp_path, monkeypatch)
             "import USCode\nimport USCodeArguments\nimport USCodeBody\nimport USCodeModal\n"+proofs+uses,
             {**calls, **witnesses}, executable=exe, binaries=check["binaries"], module="USCodeUnified", out=unified)
         assert combined["passed"] and combined["axiom_reports"] == len(calls)+len(witnesses)
-        (library/"compiled/USCode.olean").write_bytes(b"changed")
-        with pytest.raises(ValueError, match="changed compiled"):
-            d._library_inputs(library, check, check["binaries"])
+        library_object = library / "compiled/USCode.olean"
+        original = library_object.read_bytes()
+        library_object.write_bytes(b"changed")
+        try:
+            with pytest.raises(ValueError, match="changed compiled"):
+                d._library_inputs(library, check, check["binaries"])
+        finally:
+            library_object.write_bytes(original)
+
+
+def _reopen_definition_contrast_fixture(rows, index, library, library_receipt, evidence, contrasts, build):
+    from ipfs_datasets_py.logic.autoformal import uscode_proof_feedback as feedback
+
+    def save(path, value):
+        path.write_bytes(u.wire(value))
+        return u.file_sha(path)
+
+    graphs = "a" * 64
+    lib = dict(library_receipt, graphs_sha256=graphs,
+               index_sha256=save(library / "index.json", index))
+    library_pin = save(library / "receipt.json", lib)
+    manifest = {"graphs_sha256": graphs, "library_sha256": library_pin}
+    manifest_pin = u.sha(u.wire(manifest))
+    receipt = dict(build, schema=feedback._DEFINITION_FEEDBACK, manifest=manifest_pin,
+                   library=library_pin, train_readings=len(rows), checked_rows=len(contrasts),
+                   controls=2 * len(contrasts),
+                   contrasts_sha256=save(evidence / "contrasts.json", contrasts),
+                   canary_read=False, validation_read=False, holdout_read=False, meaning_selected=False,
+                   **feedback.pairs._LIMITS)
+    evidence_pin = save(evidence / "receipt.json", receipt)
+    return feedback._replay_contrasts(rows, manifest, manifest_pin, library=library,
+                                      evidence=evidence, evidence_sha256=evidence_pin)
+
+
+@pytest.mark.parametrize(("source_arg", "process_change", "receipt_change"), [
+    pytest.param("./USCodeContrasts.lean", {}, {}, id="current-command"),
+    pytest.param("USCodeContrasts.lean", {}, {}, id="legacy-command"),
+    pytest.param("USCodeContrasts.lean", {"returncode": False}, {}, id="boolean-exit"),
+    pytest.param("USCodeContrasts.lean", {"pid": "1"}, {}, id="noninteger-pid"),
+    pytest.param("USCodeContrasts.lean", {"runtime": "container"}, {}, id="nonnative"),
+    pytest.param("USCodeContrasts.lean", {"native_lifecycle": {}}, {}, id="missing-cleanup"),
+    pytest.param("USCodeContrasts.lean", {"process_tree_terminated": True}, {}, id="terminated"),
+    pytest.param("USCodeContrasts.lean", {}, {"source_match": "true"}, id="untyped-source-match"),
+    pytest.param("Other.lean", {}, {}, id="other-source"),
+])
+def test_definition_contrast_replay_requires_the_bound_native_observation(
+        tmp_path, source_arg, process_change, receipt_change):
+    from ipfs_datasets_py.logic.autoformal import uscode_proof_feedback as feedback
+
+    context, manifest, record = example(tmp_path)
+    project = d._project_one(context, manifest, record)
+    _, _, index = d._prepare_project([project], "leanprover/lean4:v4.34.1")
+    rows = list(feedback.pairs._definition_rows(record, project, index["bindings"][0], index["instances"]))
+    source, paths, contrasts = feedback._contrast_module(rows, index)
+
+    def save(path, value):
+        data = value if type(value) is bytes else u.wire(value)
+        path.write_bytes(data)
+        return u.sha(data)
+
+    # These are authored inputs to the saved-observation verifier. No
+    # executable or compiled object from this case is run.
+    bins = tmp_path / "bin"
+    bins.mkdir()
+    lean, lake = str(bins / "lean"), str(bins / "lake")
+    binaries = {name: save(Path(name), b"fictional binary identity") for name in (lean, lake)}
+    library, evidence = tmp_path / "library", tmp_path / "contrasts"
+    for folder in (library / "project", library / "compiled", evidence):
+        folder.mkdir(parents=True)
+    lib_process = _new_replay_process([lake, "build", "legal"])
+    lib_source = b"theorem test : True := trivial\n"
+    lib_receipt = dict(
+        passed=True, binary_match=True, sources_unchanged=True, diagnostics=[], binaries=binaries,
+        expected=1, axiom_reports=1, modules=1,
+        process_sha256=save(library / "process.json", lib_process),
+        theorems_sha256=save(library / "theorems.json", {"test": "USCode.lean"}),
+        sources={"USCode.lean": save(library / "project/USCode.lean", lib_source)},
+        objects={".lake/build/lib/lean/USCode.olean":
+                 save(library / "compiled/USCode.olean", b"fictional library object")},
+    )
+    observed = _new_replay_process([lean, source_arg, "-o", "USCodeContrasts.olean"])
+    observed["stdout"] = "".join(f"'{name}' does not depend on any axioms\n" for name in paths)
+    observed.update(process_change)
+    receipt = dict(
+        module="USCodeContrasts", passed=True, binary_match=True, source_match=True,
+        diagnostics=[], expected=len(paths), axiom_reports=len(paths), imported_objects=1, binaries=binaries,
+        process_sha256=save(evidence / "process.json", observed),
+        source_sha256=save(evidence / "USCodeContrasts.lean", source.encode()),
+        compiled={"USCodeContrasts.olean": save(evidence / "USCodeContrasts.olean", b"fictional contrast object")},
+        theorems_sha256=save(evidence / "theorems.json", paths),
+    )
+    receipt.update(receipt_change)
+
+    def reopen():
+        return _reopen_definition_contrast_fixture(rows, index, library, lib_receipt, evidence, contrasts, receipt)
+
+    if process_change or receipt_change or source_arg == "Other.lean":
+        with pytest.raises(ValueError, match="failed native process|not a training contrast"):
+            reopen()
+    else:
+        assert reopen() == {item["id"]: item for item in contrasts}
 
 
 def _save_local_proof_evidence(directory, module, *, objects, imported_objects):

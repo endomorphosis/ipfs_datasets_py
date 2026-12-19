@@ -1168,8 +1168,9 @@ def _replay_contrasts(train, manifest, manifest_sha256, *, library, evidence, ev
     receipt = _pinned(evidence/"receipt.json", evidence_sha256)
     require(receipt["schema"] == _DEFINITION_FEEDBACK and receipt["manifest"] == manifest_sha256 and
             receipt["library"] == manifest["library_sha256"] and receipt["train_readings"] == len(train)
-            and receipt["module"] == "USCodeContrasts" and receipt["source_match"] and receipt["binary_match"]
-            and receipt["passed"] is True and not receipt["diagnostics"]
+            and receipt["module"] == "USCodeContrasts"
+            and receipt["passed"] is receipt["source_match"] is receipt["binary_match"] is True
+            and not receipt["diagnostics"]
             and all(receipt[k] is False for k in (*pairs._LIMITS, "canary_read", "validation_read",
                     "holdout_read", "meaning_selected")), "not a training contrast")
     lib = _pinned(library/"receipt.json", receipt["library"])
@@ -1186,15 +1187,19 @@ def _replay_contrasts(train, manifest, manifest_sha256, *, library, evidence, ev
             and receipt["checked_rows"] == len(checks) and receipt["controls"] == len(checks)*2,
             "changed contrast population or Lean module")
     observation = _pinned(evidence/"process.json", receipt["process_sha256"])
-    command = observation["command"]
-    require(command[0] in lib["binaries"] and Path(command[0]).name == "lean" and
-            command[1:] == ["USCodeContrasts.lean", "-o", "USCodeContrasts.olean"]
-            and observation["returncode"] == 0 and observation["pid"] and observation["workspace_cleaned"]
-            and not any(observation[key] for key in ("error", "timed_out", "workspace_limit_exceeded",
-                    "resource_exhausted", "unavailable", "output_truncated", "cancelled")), "failed native process")
+    message = "failed native process"
+    executable = defs._saved_native_tool(observation, lib["binaries"], "lean", message)
+    command = [executable, "./USCodeContrasts.lean", "-o", "USCodeContrasts.olean"]
+    # Retain the earlier exact root-relative spelling used before the
+    # include_str-compatible invocation.
+    legacy = [executable, "USCodeContrasts.lean", "-o", "USCodeContrasts.olean"]
+    if observation["command"] == legacy:
+        command = legacy
+    defs._require_clean_native_observation(observation, command, message)
     reports, errors, clean = corpus._empty_axiom_observations(observation["stdout"], observation["stderr"],
                                                              list(paths), source_overrides=paths)
-    require(clean and not errors and len(paths) == len(reports) == receipt["expected"] == receipt["axiom_reports"],
+    require(clean and not errors and type(receipt["expected"]) is type(receipt["axiom_reports"]) is int
+            and len(paths) == len(reports) == receipt["expected"] == receipt["axiom_reports"] > 0,
             "missing checked contrasts")
     return {c["id"]: c for c in checks}
 
