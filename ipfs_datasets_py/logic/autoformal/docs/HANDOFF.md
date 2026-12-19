@@ -13084,6 +13084,8 @@ Checkpoint-backed V4 retrieval evaluation now recomputes the exact float32 weigh
 
 The saved Qwen comparison pairs source-only inference and reviewed TRAIN-context inference on the same decoder checkpoint, source facts, tokenizer, and generation limits. It checks the exact held-out projection of the reviewed split and binds the supplied TRAIN records to a separate context-policy digest. All three fictional queries produced incomplete outputs in both arms of a tiny local Qwen2 run.
 
+The source-withheld round trip now refuses unquoted on condition that and in the event that clauses when the flat IR cannot carry the relation. Quoted titles remain literal. Explicit partial compilation keeps an independent supported rule and records the omitted clause. Eighteen baseline cases reproduced the defect, and all 24 focused cases passed locally. The deontic regression now checks that a conflicting retained obligation cannot promote a recovered prohibition, while a consistent retained prohibition keeps its existing readiness.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer

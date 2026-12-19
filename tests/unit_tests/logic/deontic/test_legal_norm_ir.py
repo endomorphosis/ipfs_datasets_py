@@ -409,7 +409,15 @@ def test_legal_norm_ir_recovers_unlawful_for_actor_action_and_modality() -> None
     assert ir.modality == "F"
     assert ir.actor == "any person, partnership, or corporation"
     assert ir.action == "disseminate any false advertisement"
-    assert ir.proof_ready is True
+    assert ir.quality.export_readiness["proof_ready"] is True
+    assert ir.proof_ready is False
+    assert ir.blockers == ["typed_modality_unresolved"]
+
+    consistent = LegalNormIR.from_parser_element({
+        **element, "norm_type": "prohibition", "deontic_operator": "F",
+    })
+    assert consistent.proof_ready is True
+    assert consistent.blockers == []
     assert audit["missing_slots"] == []
     assert audit["ungrounded_slots"] == []
     assert audit["slot_grounding"][0]["spans"] == [[25, 64]]
