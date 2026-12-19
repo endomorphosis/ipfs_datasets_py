@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
@@ -627,4 +628,13 @@ def execute_reviewed_evaluation_task(task: Mapping[str, Any], *, reviewed_parent
     if handoff_sha256 is not None:
         result.update(schema="supervisor-reviewed-source-evaluation-result/v3", parent_schema=parent["schema"],
                       physical_corpus_handoff_sha256=handoff_sha256)
+    if request["schema"] == inference.REVIEWED_SOURCE_BOUND_EVALUATION_REQUEST_SCHEMA and "elapsed_seconds" in parent:
+        elapsed = parent["elapsed_seconds"]
+        try:
+            valid_elapsed = type(elapsed) in (int, float) and elapsed >= 0 and math.isfinite(elapsed)
+        except OverflowError:
+            valid_elapsed = False
+        if not valid_elapsed:
+            raise SupervisorDispatchError("original V12 parent elapsed seconds must be a finite nonnegative number")
+        result["original_parent_elapsed_seconds"] = elapsed
     return result

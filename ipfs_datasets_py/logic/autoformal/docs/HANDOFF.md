@@ -80,6 +80,13 @@ counts establish the token capacity needed for a matched comparison. Runtime
 feasibility and decoder accuracy still need separate measurements. The audit
 reopens saved data and uses the tokenizer without restoring a model.
 
+For V12 dispatch, the supervisor returns `original_parent_elapsed_seconds`
+when the rechecked parent receipt contains it. The measurement includes
+child execution and the parent's final checks before receipt publication.
+Legacy receipts with no duration retain their existing result shape.
+Model CPU, billing and cost per correctly accepted formalization remain
+unmeasured.
+
 ## Retain sample identity when importing saved guidance
 
 The direct autoencoder and the daemon reader used to extract a trusted
