@@ -629,6 +629,13 @@ def test_reviewed_admission_guard_refuses_non_boolean_legacy_modal(v2_saved, mix
             signatures.LogicSort("Bool", kind="parametric", arguments=(relational_fixture.OBJECT,)))
     node["sort"] = sort.to_dict()
     original = relational_fixture._mixed_reseal_expression(request)["expression"]
+    if mixed:
+        # The surrounding implication now rejects an object-valued child.
+        # Use the exact mutated term alone to reach the independent guard.
+        with pytest.raises(relational_fixture.ast.AstError, match="implies arguments must be formulas"):
+            relational_fixture.ast.TypedExpression.from_dict(original)
+        original["root"] = node
+        original = relational_fixture._mixed_reseal_expression(request)["expression"]
     assert relational_fixture.ast.TypedExpression.from_dict(original).to_dict() == original
     # Check the shared admission guard independently of the earlier lowering refusal.
     with pytest.raises(ValueError, match="legacy modal result must be exact Bool"):
@@ -2169,6 +2176,7 @@ official_v2_pending_typed_data = source_responses.official_v2_pending_typed_data
 
 @pytest.fixture(scope="module")
 def pending_source_documents(official_v2_pending_typed_data):
+    from ipfs_datasets_py.logic.autoformal import corpus_source_review as source
     from ipfs_datasets_py.logic.autoformal import corpus_source_review_packets as packets
     from ipfs_datasets_py.logic.autoformal import corpus_source_review_responses as responses
 
@@ -2177,6 +2185,7 @@ def pending_source_documents(official_v2_pending_typed_data):
     assert assessment["manifest"]["counts"]["authenticated_evidence"] == 0
     packet = packets.prepare_source_review_packets(
         expected_preparation_manifest_sha256=fixture.sha(norm._wire(preparation["manifest"])),
+        producer_pin_profile=source._producer_pin_profile(preparation["manifest"]["producer_pins"]),
         **data["data"]["arguments"],
     )
     answers = source_responses.assess(responses, data)
@@ -2186,6 +2195,7 @@ def pending_source_documents(official_v2_pending_typed_data):
         "subject": preparation["subjects"][0], "manifest": preparation["manifest"],
         "assessment": assessment, "group": assessment["records"][0],
         "packet": packet, "unit": packet["unit_packets"][0],
+        "unsigned-return": {"schema": "legal-official-source-review-return/v1", "response": {}},
         "answers": answers, "unanswered": answers["adjudication_requests"][0],
         "independent_with_reference": {
             "schema": "fixture:independent-review-process/v1",
@@ -2199,7 +2209,7 @@ def pending_source_documents(official_v2_pending_typed_data):
 @pytest.mark.parametrize(("attachment", "placement"), [
     *((name, "sole-review-attachment") for name in (
         "preparation", "request", "subject", "manifest", "assessment", "group",
-        "packet", "unit", "answers", "unanswered", "independent_with_reference",
+        "packet", "unit", "unsigned-return", "answers", "unanswered", "independent_with_reference",
     )),
     ("preparation", "supplemental"),
     ("packet", "definition-use"),
