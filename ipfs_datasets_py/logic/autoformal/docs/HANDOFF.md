@@ -15407,6 +15407,12 @@ Lexical and learned retrieval placed `formal:a:2` third and `formal:b:2` fourth.
 
 The [three-step checkpoint and scope](https://huggingface.co/Publicus/legal-ir-autoencoder/tree/c9af9bfa6b995d0021b6efbc88ad791e5cedbf66/experiments/20261219-gte-v4-protected-fixture-72d05713-v1) passed anonymous byte and Git-blob readback. Its model state is retained under SHA-256 `fab0a864359daa3b8a53d1e75b44610dd16027f7e0145fdc231641fd0c69a5ab`. The checkpoint contract records that optimizer state was not retained.
 
+### Preserve the SmolLM2 V5 optimizer checkpoint
+
+The reviewed worker accepts an optimizer-only ceiling of 520 MiB for the exact pretrained CPU BF16 SmolLM2 135M V5 profile. Two BF16 AdamW moment arrays for that model occupy 538,060,032 bytes before serialization, beyond the ordinary 512 MiB checkpoint limit. The loader binds the pinned recipe, config, and tokenizer to the exact loaded V5 job and pair. A different job or continuation request fails before the expanded path reads an artifact. Initial reads, snapshots, and final readback apply the optimizer limit only to the optimizer. The model and other checkpoint roles use their existing limits.
+
+Local storage-free controls exercised both byte limits and profile refusal. The existing loader replay still restores its signed fixture and rejects a change from an ordinary loaded profile before artifact access. The tokenizer-only preflight kept all three complete fictional TRAIN records. Their combined source and target sequences require 2,346, 2,805, and 3,485 positions. The three held-out rows remain separate. The next managed fit still needs a current runtime binding and measured resource envelope. Held-out evaluation of a fitted Llama pair requires an explicit evaluator profile.
+
 ### Preserve Lean Name literals in reviewed source structure
 
 The strict Lean source scanner now distinguishes a raw Name literal in an ordinary declaration body from import or namespace syntax. The literal still occupies a token slot. This preserves refusal for malformed import headers, and an actual later import still fails. The verifier continues to require the selected proposition, declaration and dependency report from the installed compiler.

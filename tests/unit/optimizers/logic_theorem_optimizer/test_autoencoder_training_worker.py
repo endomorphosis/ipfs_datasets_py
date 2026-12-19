@@ -5651,6 +5651,61 @@ def test_reviewed_local_loader_v5_changed_stage_requires_training_intent(tmp_pat
     _assert_reviewed_local_v5_artifacts_unchanged(fixture)
 
 
+
+def test_reviewed_smollm2_optimizer_envelope_requires_pinned_v5_assets(tmp_path):
+    spec = object.__new__(worker.ReviewedSourceBoundMixedDecoderTrainingJobSpec)
+    object.__setattr__(spec, "continuation_profile", None)
+    identity = {"backend_id": worker._REVIEWED_SMOLLM2_135M_BACKEND_ID, "pretrained": True}
+    selected = tuple(
+        worker.CheckpointArtifact(str(tmp_path / role), digest, 1)
+        for role, digest in zip(("recipe", "config", "tokenizer"), worker._REVIEWED_SMOLLM2_135M_ASSET_DIGESTS, strict=True)
+    )
+    assert worker._require_reviewed_smollm2_optimizer_assets(spec, identity, *selected) is None
+
+    for index, artifact in enumerate(selected):
+        crossed = list(selected)
+        crossed[index] = replace(artifact, sha256="0" * 64)
+        with pytest.raises(worker.TrainingJobValidationError, match="exact V5 SmolLM2 assets"):
+            worker._require_reviewed_smollm2_optimizer_assets(spec, identity, *crossed)
+
+    with pytest.raises(worker.TrainingJobValidationError, match="exact V5 SmolLM2 assets"):
+        worker._require_reviewed_smollm2_optimizer_assets(spec, {**identity, "pretrained": False}, *selected)
+    object.__setattr__(spec, "continuation_profile", "another-stage")
+    with pytest.raises(worker.TrainingJobValidationError, match="exact V5 SmolLM2 assets"):
+        worker._require_reviewed_smollm2_optimizer_assets(spec, identity, *selected)
+
+
+def test_reviewed_smollm2_optimizer_state_ceiling_does_not_expand_model_ceiling():
+    from types import SimpleNamespace
+
+    class AdamW:
+        pass
+
+    # Match the declared built-in class identity without allocating model tensors.
+    model_type = type("LlamaForCausalLM", (), {"__module__": "transformers.models.llama.modeling_llama"})
+    param = SimpleNamespace(device=SimpleNamespace(type="cpu"), dtype="bf16", requires_grad=True)
+    param.numel = lambda: 134_515_008
+    backend = object.__new__(worker.TorchReviewedDecoderBackend)
+    backend.model = model_type()
+    backend.model.parameters = lambda: iter((param,))
+    backend.optimizer = AdamW()
+    backend._torch = lambda: SimpleNamespace(bfloat16="bf16", optim=SimpleNamespace(AdamW=AdamW))
+    backend.model_profile = None
+    backend.architecture = "causal_lm"
+    backend.max_sequence_tokens = 8192
+    backend.pretrained = True
+    model_limit = worker.MAX_REVIEWED_DECODER_STATE_BYTES
+    backend._optimizer_state_profile = None
+    assert backend._checkpoint_byte_limit(optimizer=True) == model_limit
+
+    backend._optimizer_state_profile = worker.REVIEWED_SMOLLM2_135M_OPTIMIZER_PROFILE
+    assert backend._checkpoint_byte_limit() == model_limit == 536_870_912
+    assert model_limit < 2 * 2 * param.numel() < backend._checkpoint_byte_limit(optimizer=True) == 545_259_520
+    param.dtype = "fp32"
+    with pytest.raises(worker.TrainingJobValidationError, match="exact pretrained SmolLM2 profile"):
+        backend._checkpoint_byte_limit(optimizer=True)
+
+
 def test_reviewed_local_loader_v5_restores_exact_builtin_pair_with_signed_source_bound_inputs(tmp_path, monkeypatch):
     from collections import Counter
 
@@ -5714,6 +5769,17 @@ def test_reviewed_local_loader_v5_restores_exact_builtin_pair_with_signed_source
     assert runtime._loaded_checkpoint_source_anchor == (
         (original_model.sha256, original_model.bytes), (original_optimizer.sha256, original_optimizer.bytes),
         fixture.spec.expected_admission_inputs_sha256, fixture.bound_sha)
+
+    assert runtime._loaded_optimizer_state_scope is None
+    with monkeypatch.context() as profile_patch:
+        profile_patch.setattr(runtime.backend, "_optimizer_state_profile", worker.REVIEWED_SMOLLM2_135M_OPTIMIZER_PROFILE)
+
+        def unexpected_read(*_args, **_options):
+            pytest.fail("ordinary V5 load reached an artifact read after changing its optimizer state profile")
+
+        profile_patch.setattr(worker, "_reviewed_decoder_artifact", unexpected_read)
+        with pytest.raises(worker.TrainingJobValidationError, match="approved loader"):
+            worker._execute_reviewed_decoder_job(fixture.spec, runtime, None)
 
     # Substitute both populations after the real loader returns, then offer
     # their correct new hashes as if they had been the source of this pair.
