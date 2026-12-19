@@ -873,6 +873,68 @@ def test_completed_flight_waiter_uses_current_proof_selection(cache_type, monkey
         assert result.entry.result_id == result_id
 
 
+@pytest.mark.parametrize(("same_key", "ceiling"), [
+    pytest.param(True, None, id="same-key"),
+    pytest.param(True, EvidenceAuthority.NONE, id="withheld-same-key"),
+    pytest.param(False, None, id="different-key"),
+])
+def test_exact_cache_preserves_a_direct_write_during_flight(same_key, ceiling):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    cache = ExactVerificationCache()
+    key = _unified_key().to_verification_cache_key()
+    direct_key = key if same_key else _unified_key(assumptions=("different",)).to_verification_cache_key()
+    producer_started, producer_release = Event(), Event()
+
+    def producer():
+        producer_started.set()
+        assert producer_release.wait(timeout=5)
+        return _theorem(result_id="result:older-flight")
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        leader = pool.submit(cache.get_or_compute, key, producer, max_evidence_authority=ceiling, now=100.0)
+        try:
+            assert producer_started.wait(timeout=5)
+            direct = cache.put_result(direct_key, _theorem(result_id="result:direct-commit"), now=101.0)
+            assert direct.usable
+        finally:
+            producer_release.set()
+        result = leader.result(timeout=5)
+
+    assert cache.get(direct_key, now=102.0) == direct.entry
+    if same_key:
+        assert result.entry == direct.entry
+        assert result.hit and result.usable is (ceiling is None)
+        assert result.reason is (CacheLookupReason.HIT if ceiling is None else CacheLookupReason.INSUFFICIENT_AUTHORITY)
+        assert cache.stats()["writes"] == 1
+    else:
+        assert result.usable and result.reason is CacheLookupReason.STORED
+        assert cache.get(key, now=102.0).result_id == "result:older-flight"
+        assert cache.stats()["writes"] == 2
+
+
+def test_exact_cache_flight_can_upgrade_a_newly_written_candidate():
+    cache = ExactVerificationCache()
+    unified = _unified_key()
+    key = unified.to_verification_cache_key()
+    candidate = UnifiedProofEntry(
+        key=unified, outcome=ProofOutcomeKind.UNKNOWN, trust_level=ProofTrustLevel.NONE,
+        status=ResultStatus.CANDIDATE, result_authority=ResultAuthority.CANDIDATE,
+        evidence_authority=EvidenceAuthority.NONE, result_payload={"candidate": True},
+        polarity=CachePolarity.NEGATIVE, created_at=101.0,
+    ).to_verification_cache_entry()
+
+    def producer():
+        assert cache.put(candidate, now=101.0).usable
+        return _theorem(result_id="result:checked-upgrade")
+
+    result = cache.get_or_compute(key, producer, require_result_authority=ResultAuthority.THEOREM, now=100.0)
+    assert result.reason is CacheLookupReason.STORED and result.usable
+    assert result.entry.result_id == "result:checked-upgrade"
+    assert cache.get(key, now=102.0) == result.entry
+
+
 @pytest.mark.parametrize("cache_type", [DuckDBProofStore, ExactVerificationCache])
 @pytest.mark.parametrize("producer_fails", [False, True], ids=["late-success", "late-error"])
 def test_clear_preserves_replacement_flight(cache_type, producer_fails, monkeypatch):

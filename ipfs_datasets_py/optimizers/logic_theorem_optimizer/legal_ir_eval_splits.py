@@ -728,6 +728,11 @@ class LegalIRSplitManifest:
         return _digest(self.to_dict(include_digest=False))
 
     @property
+    def effective_protected_splits(self) -> frozenset[str]:
+        """Keep standard evaluation protections when replaying a saved selection."""
+        return frozenset(PROTECTED_LEGAL_IR_SPLITS).union(self.protected_splits)
+
+    @property
     def samples_by_split(self) -> dict[str, list[str]]:
         result = {split: [] for split in self.partition_names}
         for sample_id, split in self.assignments.items():
@@ -1130,7 +1135,7 @@ def validate_legal_ir_eval_splits(
     violations: list[LegalIRLeakageViolation] = []
     examples = resolved.examples
     assignments = resolved.assignments
-    protected = frozenset(resolved.protected_splits)
+    protected = resolved.effective_protected_splits
 
     def add(kind: str, key: str, sample_ids: Sequence[str]) -> None:
         by_split: dict[str, list[str]] = defaultdict(list)
@@ -1333,6 +1338,7 @@ def authorize_legal_ir_split_use(
     disallowed: list[dict[str, Any]] = []
     by_id = {item.sample_id: item for item in resolved.examples}
     citation_policy = resolved.metadata.get("citation_grouping_policy")
+    protected = resolved.effective_protected_splits
     # Legacy examples lost the section in some U.S. Code keys. Their saved
     # assignments cannot recover it, but a citation-only lookup must not
     # authorize use across a protected row whose title might cover the citation.
@@ -1340,7 +1346,7 @@ def authorize_legal_ir_split_use(
         key
         for example in resolved.examples
         if citation_policy is None
-        and resolved.assignments[example.sample_id] in resolved.protected_splits
+        and resolved.assignments[example.sample_id] in protected
         and resolved.assignments[example.sample_id] not in allowed
         for key in example.citation_clusters
         if _LEGACY_USC_TITLE_CLUSTER.fullmatch(key)

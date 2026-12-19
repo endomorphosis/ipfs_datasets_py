@@ -13314,6 +13314,12 @@ The profiled Llama parent now joins the saved generation and evaluation to the s
 
 The finite modal comparison now retains witnessed applicability when both typed and projected observations establish the outer guard and the body exhausts its step budget. Truth stays unmeasured, while a disagreement between known observations still fails. Two baseline cases reproduced lost applicability or hidden disagreement. All 92 owning checks passed, and a separate fictional replay confirmed the unchanged 3,000,000-step limit.
 
+The split guard now applies standard evaluation protections even when a saved manifest lists a narrower protected subset. It preserves the original serialized manifest and refuses shared content or ambiguous legacy citation use across the protected boundary. Four baseline cases reproduced the incorrect allowance. All 572 local split, benchmark and promotion checks passed.
+
+The in-memory exact verification cache rechecks a newer same-key commit before an earlier computation can publish its result. The caller's evidence policy still decides usability, and a candidate can still be upgraded when the caller requires theorem authority. Two baseline cases reproduced a lost commit. All 281 owning local checks passed.
+
+Proof-feedback trials now distinguish directly reported compiler loss from loss summarized over observed families. Family-average comparisons require the same measured families and sample counts. Saved legacy trials retain their original representation, while current replay refuses compiler-primary approvals when retained evidence shows differing support. Three baseline cases reproduced incomparable scores being accepted. All 81 owning local checks passed.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer

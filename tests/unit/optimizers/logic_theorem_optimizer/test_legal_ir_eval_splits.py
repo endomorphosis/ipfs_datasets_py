@@ -533,6 +533,38 @@ def test_operation_authorizers_reject_protected_examples_for_wrong_use() -> None
         require_codex_todo_projection_split(clean, [{"sample_id": "missing"}])
 
 
+@pytest.mark.parametrize("protected", [HOLDOUT_SPLIT, EXTERNAL_TEST_SPLIT, VALIDATION_SPLIT])
+@pytest.mark.parametrize("shared_content", [False, True], ids=["independent", "shared-content"])
+def test_split_operations_preserve_standard_protection_when_manifest_omits_partition(
+    protected, shared_content,
+):
+    text = "The appointed officer shall record the vote."
+    other_text = text if shared_content else "Grants expire when the term ends."
+    rows = tuple(LegalIRSplitExample.from_sample({"sample_id": name, "text": value})
+                 for name, value in (("train-row", text), ("evaluation-row", other_text)))
+    manifest = LegalIRSplitManifest(
+        examples=rows,
+        assignments={"train-row": TRAIN_SPLIT, "evaluation-row": protected},
+        config_digest="fixture-policy",
+        protected_splits=(CANARY_SPLIT,),
+    )
+    payload = manifest.to_dict(include_digest=False)
+    assert payload["protected_splits"] == [CANARY_SPLIT]
+    restored = LegalIRSplitManifest.from_mapping(payload)
+    assert restored.digest == manifest.digest
+    report = {**payload, "legal_ir_split_guard": {"passed": True}}
+
+    if shared_content:
+        with pytest.raises(LegalIRSplitLeakageError) as exc:
+            require_training_split(restored, [{"sample_id": "train-row"}])
+        violation, = exc.value.result.violations
+        assert violation.kind == "content" and violation.protected_splits == (protected,)
+        assert split_guard_blocks_operation(report, REPRESENTATION_PROMOTION_OPERATION)
+    else:
+        assert require_training_split(restored, [{"sample_id": "train-row"}]).passed
+        assert not split_guard_blocks_operation(report, REPRESENTATION_PROMOTION_OPERATION)
+
+
 def _failed_guard() -> dict[str, object]:
     return {
         "blocked_operations": [
@@ -1011,9 +1043,11 @@ def test_versioned_citation_grouping_keeps_equivalent_provisions_together(profil
     assert [(item.kind, item.key) for item in violations] == [("citation_cluster", "usc:5:552a")]
 
 
-def test_legacy_citation_grouping_refuses_ambiguous_citation_only_lookup() -> None:
+@pytest.mark.parametrize("narrow_protection", [False, True], ids=["default-protection", "canary-only"])
+def test_legacy_citation_grouping_refuses_ambiguous_citation_only_lookup(narrow_protection) -> None:
     samples = _cross_format_citation_samples()
-    config = _citation_split_config()
+    options = {"protected_splits": (CANARY_SPLIT,)} if narrow_protection else {}
+    config = _citation_split_config(**options)
     old = build_legal_ir_eval_splits(samples, config)
     payload = old.to_dict()
     assert "citation_grouping_policy" not in config.to_dict()
