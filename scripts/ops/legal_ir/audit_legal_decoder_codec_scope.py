@@ -235,15 +235,18 @@ def audit(base):
         "statutory_semantic_accuracy": None}
 
 
-def audit_reviewed_v12(request_artifact, parent_artifact):
-    """Measure the canonical reference transport of a completed V12 run."""
-    from ipfs_datasets_py.logic.autoformal import supervisor_dispatch, training_cycle_inputs as inputs
+def _read_reviewed_v12_artifact(artifact, *, limit=None):
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_inference as inference
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_training_worker as worker
 
-    def read_saved(artifact, limit=inference.REVIEWED_EVALUATION_OUTPUT_LIMIT):
-        reference = worker.CheckpointArtifact.from_dict(artifact)
-        return worker._parse_json(worker._reviewed_decoder_artifact(reference, limit=limit))
+    reference = worker.CheckpointArtifact.from_dict(artifact)
+    return worker._parse_json(worker._reviewed_decoder_artifact(
+        reference, limit=inference.REVIEWED_EVALUATION_OUTPUT_LIMIT if limit is None else limit))
+
+
+def _read_completed_reviewed_v12(request_artifact, parent_artifact):
+    from ipfs_datasets_py.logic.autoformal import supervisor_dispatch
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_inference as inference
 
     reference, _, request = inference._read_reviewed_evaluation_request(request_artifact)
     require(request["schema"] == inference.REVIEWED_SOURCE_BOUND_EVALUATION_REQUEST_SCHEMA,
@@ -252,11 +255,11 @@ def audit_reviewed_v12(request_artifact, parent_artifact):
     parent_path, child_path = str(output / "parent-cycle.json"), str(output / "cycle.json")
     require(type(parent_artifact) is dict and parent_artifact.get("path") == parent_path,
             "fixed reviewed V12 parent receipt path required")
-    parent = read_saved(parent_artifact)
+    parent = _read_reviewed_v12_artifact(parent_artifact)
     child_artifact = parent.get("child_cycle_artifact") if type(parent) is dict else None
     require(type(child_artifact) is dict and child_artifact.get("path") == child_path,
             "fixed reviewed V12 child receipt path required")
-    child = read_saved(child_artifact, limit=1024**2)
+    child = _read_reviewed_v12_artifact(child_artifact, limit=1024**2)
     physical = "physical_corpus_handoff_sha256" in request
     callbacks = parent.get("parent_callbacks")
     operations = callbacks.get("operations") if type(callbacks) is dict else None
@@ -289,16 +292,25 @@ def audit_reviewed_v12(request_artifact, parent_artifact):
         parent, child, request, reference.sha256, child_artifact)
     if not physical:
         inference._check_reviewed_evaluation_outputs(child, request)
+    return request, child
+
+
+def audit_reviewed_v12(request_artifact, parent_artifact):
+    """Measure the canonical reference transport of a completed V12 run."""
+    from ipfs_datasets_py.logic.autoformal import training_cycle_inputs as inputs
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_inference as inference
+
+    request, child = _read_completed_reviewed_v12(request_artifact, parent_artifact)
 
     # References can enter this offline calculation only after the original
     # source-only generation and its saved measurements have been checked.
-    generation = read_saved(child["output_artifacts"]["generation"])
+    generation = _read_reviewed_v12_artifact(child["output_artifacts"]["generation"])
     contract = generation["last_call"]["input_receipt"]["tokenizer_contract"]
     expected_tokens = {field: contract[field] for field in ("vocab_size", "bos_token_id", "eos_token_id")}
     tokenizer = inference._reviewed_generation_tokenizer(request["assets"], expected_tokens, scope="v12 capacity")
     require(inputs._reviewed_decoder_tokenizer_contract(tokenizer) == contract,
             "reviewed V12 reference audit requires the exact generation tokenizer")
-    references = read_saved(request["rows_artifact"])
+    references = _read_reviewed_v12_artifact(request["rows_artifact"])
     budget = request["max_output_tokens"]
     measured = []
     for row in references:
@@ -319,6 +331,45 @@ def audit_reviewed_v12(request_artifact, parent_artifact):
     }
 
 
+def compare_reviewed_v12(before_request_artifact, before_parent_artifact,
+                         after_request_artifact, after_parent_artifact):
+    """Compare two closed parent observations on the same reviewed V12 panel."""
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_evaluation_artifacts import (
+        compare_reviewed_source_span_retention,
+    )
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_evaluation_cache import (
+        LegalIREvaluationArtifact, stable_digest,
+    )
+
+    before_request, before_child = _read_completed_reviewed_v12(before_request_artifact, before_parent_artifact)
+    after_request, after_child = _read_completed_reviewed_v12(after_request_artifact, after_parent_artifact)
+    require(before_parent_artifact["sha256"] != after_parent_artifact["sha256"],
+            "reviewed V12 comparison requires two distinct original parent receipts")
+    handoff_sha256 = before_request.get("physical_corpus_handoff_sha256")
+    require(handoff_sha256 == after_request.get("physical_corpus_handoff_sha256"),
+            "reviewed V12 comparison requires the same selected physical corpus handoff")
+
+    before_output = before_child["output_artifacts"]["evaluation"]
+    after_output = after_child["output_artifacts"]["evaluation"]
+    before = _read_reviewed_v12_artifact(before_output)
+    after = _read_reviewed_v12_artifact(after_output)
+    retention = compare_reviewed_source_span_retention(
+        LegalIREvaluationArtifact.from_dict(before), LegalIREvaluationArtifact.from_dict(after),
+        expected_before_sha256=stable_digest(before), expected_after_sha256=stable_digest(after),
+    )
+    return {
+        "schema": "reviewed-v12-parent-retention/v1",
+        "physical_corpus_handoff_sha256": handoff_sha256,
+        "before": {"request_artifact": before_request_artifact, "parent_artifact": before_parent_artifact,
+                   "evaluation_artifact": before_output},
+        "after": {"request_artifact": after_request_artifact, "parent_artifact": after_parent_artifact,
+                  "evaluation_artifact": after_output},
+        "retention": retention,
+        "model_execution_performed": False,
+        "training_executed": False,
+    }
+
+
 def main():
     parser = argparse.ArgumentParser()
     selection = parser.add_mutually_exclusive_group(required=True)
@@ -327,21 +378,33 @@ def main():
     parser.add_argument("--request-sha256")
     parser.add_argument("--parent-receipt", type=Path)
     parser.add_argument("--parent-sha256")
+    parser.add_argument("--after-reviewed-v12-request", type=Path)
+    parser.add_argument("--after-request-sha256")
+    parser.add_argument("--after-parent-receipt", type=Path)
+    parser.add_argument("--after-parent-sha256")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
-    if args.reviewed_v12_request is not None:
-        if (args.parent_receipt is None or
+
+    def pinned_pair(request, request_sha256, parent, parent_sha256):
+        if (request is None or parent is None or
                 not all(value and len(value) == 64 and all(c in "0123456789abcdef" for c in value)
-                        for value in (args.request_sha256, args.parent_sha256))):
+                        for value in (request_sha256, parent_sha256))):
             parser.error("reviewed V12 audit requires the parent receipt and both independent lowercase SHA-256 values")
-        request_path = args.reviewed_v12_request.absolute()
-        request_artifact = {"path": str(request_path), "sha256": args.request_sha256,
-                            "bytes": request_path.lstat().st_size}
-        parent_path = args.parent_receipt.absolute()
-        report = audit_reviewed_v12(request_artifact, {"path": str(parent_path), "sha256": args.parent_sha256,
-                                                      "bytes": parent_path.lstat().st_size})
+        return tuple({"path": str(path.absolute()), "sha256": sha, "bytes": path.lstat().st_size}
+                     for path, sha in ((request, request_sha256), (parent, parent_sha256)))
+
+    after = (args.after_reviewed_v12_request, args.after_request_sha256,
+             args.after_parent_receipt, args.after_parent_sha256)
+    paired = any(value is not None for value in after)
+    if args.reviewed_v12_request is not None:
+        before_pins = pinned_pair(args.reviewed_v12_request, args.request_sha256,
+                                  args.parent_receipt, args.parent_sha256)
+        if paired:
+            report = compare_reviewed_v12(*before_pins, *pinned_pair(*after))
+        else:
+            report = audit_reviewed_v12(*before_pins)
     else:
-        if any(value is not None for value in (args.parent_receipt, args.request_sha256, args.parent_sha256)):
+        if paired or any(value is not None for value in (args.parent_receipt, args.request_sha256, args.parent_sha256)):
             parser.error("receipt arguments apply only to the reviewed V12 audit")
         report = audit(args.base)
     args.output.parent.mkdir(parents=True, exist_ok=True)
@@ -349,9 +412,13 @@ def main():
         json.dump(report, stream, sort_keys=True, indent=2, ensure_ascii=False, allow_nan=False)
         stream.write("\n")
     if args.reviewed_v12_request is not None:
-        print(json.dumps({key: report[key] for key in ("max_output_tokens", "reference_count",
-            "reference_fits_output_budget_count", "max_reference_tokens_including_bos_eos")}
-            | {"artifact": file_ref(args.output)}, sort_keys=True))
+        if paired:
+            retention = report["retention"]
+            summary = {key: retention[key] for key in ("denominator", "baseline_exact", "after_exact")}
+        else:
+            summary = {key: report[key] for key in ("max_output_tokens", "reference_count",
+                "reference_fits_output_budget_count", "max_reference_tokens_including_bos_eos")}
+        print(json.dumps(summary | {"artifact": file_ref(args.output)}, sort_keys=True))
         return
     print(json.dumps({"artifact": file_ref(args.output), "primary384_exact_ceiling": report["primary384"]["challenge"]["exact_target_representable"],
         "legacy8_exact_ceiling": report["legacy8"]["challenge"]["exact_target_representable"],
