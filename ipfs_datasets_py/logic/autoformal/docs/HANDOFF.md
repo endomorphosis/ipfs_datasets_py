@@ -13695,3 +13695,31 @@ visible and refused changed evidence, duplicate bindings, paths outside
 custody and mismatched subjects. The preassembled wire route now honors
 the preparation's issued lower limits. The real Title 10 requests remain
 unsigned.
+
+### Collect checked whole-norm corpus evidence in pinned Lean CI
+
+The existing physical replay matrix now selects the installed Lean whole-norm
+corpus test as `physical-checked-corpus`. The case records the build receipt
+and checked-corpus file digests in its JUnit result after its archive and
+refusal checks complete. The collector reopens both files from that case,
+checks the original graph and request, and ties each declared occurrence and
+its checked declarations to the executed manifest and compiled modules.
+The checked-corpus JSON is retained alongside the fixture packet.
+
+This shard has a 40-minute job timeout. The retained local run of the
+same test took 1,424.544 seconds, including source-bound review and archive
+checks. The offline Lake invocation in that run took 4.087 seconds. Other
+lanes keep their existing job limit and the Lean subprocess keeps its
+60-second limit. The checked corpus has fictional occurrences and
+conditional theorems. Its proof authority, release, training and
+evaluation decisions remain pending.
+
+The local qualification on Datasets `d39a5cbf` passed all 23 collector
+controls and the exact installed Lean 4.34.1 case. The whole case took
+743.249 seconds and the Lake build took 7.589 seconds. The actual JUnit
+properties bound the 94-file retained packet to three fictional
+occurrences, including two uses of one corpus entry, and 30 declarations
+with empty axiom dependency lists. The earlier sparse-checkout fixture
+failure and negative collector results remain in the local qualification
+record (`sha256:a6db5598619c363b035e781cac18b57401d0cfe394bb6cdeff804a56c0123468`).
+Hosted execution remains unqualified.
