@@ -3622,6 +3622,7 @@ def _external_benchmark_failures(
     if "packet_results" in external or "benchmark_digest" in packet:
         from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_external_benchmark import (
             capture_external_benchmark_results,
+            external_benchmark_measurement_mismatches,
         )
         try:
             rows, rows_digest = capture_external_benchmark_results(external.get("packet_results"))
@@ -3657,6 +3658,10 @@ def _external_benchmark_failures(
                 failures.append("external_benchmark_scores:accepted_without_measured_reference")
             if inconsistent:
                 failures.append("external_benchmark_scores:inconsistent_accepted_packet")
+            failures.extend(
+                f"external_benchmark_scores:{name}_mismatch"
+                for name in external_benchmark_measurement_mismatches(rows, packet)
+            )
     hard_guardrail = str(packet.get("hard_guardrail") or "").strip()
     separate = packet.get("separate_from_internal_canary_metrics")
     if score is None:

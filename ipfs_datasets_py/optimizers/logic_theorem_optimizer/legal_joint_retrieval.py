@@ -652,7 +652,9 @@ def _restore(checkpoint, *, source_profile=None):
 
 
 def _require_distinguishable_reviewed_inputs(source, formal, positive, negative):
-    """Reject opposing supervision for the same inputs to both projections."""
+    """Require a separating signal and consistent labels on identical inputs."""
+    _require(any(map(any, negative)),
+             "reviewed contrastive training requires at least one reviewed incompatible pair")
     input_groups = []
     for vectors in (source, formal):
         groups = {}
@@ -712,8 +714,6 @@ def _train_reviewed_retriever(preparation, registry, policy, reviews, *,
     handoff = compile_masks(preparation, registry, policy, reviews, **replay)
     source_rows, formal_rows, positive_rows, negative_rows = _reviewed_arrays(handoff, _admission_version=_admission_version)
     if steps:
-        _require(any(map(any, negative_rows)),
-                 "reviewed contrastive training requires at least one reviewed incompatible pair")
         _require_distinguishable_reviewed_inputs(source_rows, formal_rows, positive_rows, negative_rows)
     pins = _reviewed_implementation(_admission_version)
     import torch

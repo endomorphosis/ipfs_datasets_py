@@ -1460,6 +1460,13 @@ def _classify_result(
         return ReplayFailureClass.UNSUPPORTED_TRANSLATION
     if translation not in _SUPPORTED_TRANSLATION_STATUSES:
         return ReplayFailureClass.UNSUPPORTED_TRANSLATION
+    # The outer theorem result can be unsuccessful because the kernel
+    # attempt was interrupted. Keep that distinct from a completed refusal.
+    if result.reconstruction_attempted and not result.reconstruction_verified:
+        if reconstruction_status == "cancelled":
+            return ReplayFailureClass.CANCELLED
+        if reconstruction_status in _TIMEOUT_STATUSES:
+            return ReplayFailureClass.TIMEOUT
     if status not in _PROVED_STATUSES or not result.backend_proved:
         return ReplayFailureClass.PROOF_NOT_PROVED
     if not result.proof_checked:

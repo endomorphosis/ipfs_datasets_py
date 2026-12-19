@@ -2891,7 +2891,7 @@ def test_reviewed_inference_Qwen2_context_transport_matches_explicit_budget(dama
 
 
 def _reviewed_Qwen2_saved_output_case(tmp_path, *, rich=False, failure=None, complete=False, recipe_version=2,
-                                      rich_transport="shared_json_v2", rich_expanded=False):
+                                      rich_transport="shared_json_v2", rich_expanded=False, compact=False):
     from tests.unit.optimizers.logic_theorem_optimizer import test_legal_ir_evaluation_artifacts as evaluator
     from ipfs_datasets_py.logic.autoformal import training_cycle_inputs as inputs
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics as metrics
@@ -2929,9 +2929,15 @@ def _reviewed_Qwen2_saved_output_case(tmp_path, *, rich=False, failure=None, com
     rows = [{"id": f"query-{i}", "unit_id": f"unit-{i}", "source_text": f"Fictional source {i}",
              "canonical_ir": evaluator._producer_complete_norm()} for i in range(3)]
     request["rows_artifact"] = save(tmp_path / "rows.json", rows)
+    example = {"fixture_note": "Fictional TRAIN example."}
+    if compact:
+        ir = evaluator._producer_complete_norm()
+        example = {"id": "fictional-train", "unit_id": "training-unit",
+                   "source_text": "Fictional TRAIN example.", "canonical_ir": ir,
+                   "source_link": ir["source_binding"], "selection_role": "retrieved_example"}
     arguments = [{"id": row["id"], "source_text": row["source_text"],
                   "context": {"permitted": [], "retrieved": [
-                      {"id": "fictional-train", "content": {"fixture_note": "Fictional TRAIN example."}}
+                      {"id": "fictional-train", "content": example}
                   ] if rich else []}} for row in rows]
     request["max_source_tokens"] = policy["max_source_tokens"] = 4096
     contexts = {"profile": inputs.REVIEWED_DECODER_SOURCE_PROFILE,
@@ -2960,7 +2966,23 @@ def _reviewed_Qwen2_saved_output_case(tmp_path, *, rich=False, failure=None, com
             "context_inputs_sha256": "e" * 64,
             "context_budget_profile": request["generation_policy"]["context_budget_profile"],
         }
+        if compact:
+            from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_structured_retrieval import (
+                AGGREGATE_CONTEXT_V4_PROFILE,
+            )
+
+            visible = {key: example[key] for key in ("source_text", "source_link", "selection_role")}
+            projected = [{"id": row["id"], "context": {"mode": "compact_profile", "permitted": [],
+                          "retrieved": [{"id": example["id"], "content": visible}]}} for row in rows]
+            selection = {"context_projection": "reviewed-source-exemplars/v1",
+                         "projected_context_records_sha256": worker._digest(inputs._reviewed_wire(projected))}
+            request["training_context"].update(profile=AGGREGATE_CONTEXT_V4_PROFILE,
+                components=[{"admission_id": "training-component", "admission_inputs_sha256": "6" * 64}],
+                **selection)
+            commitment.update(supplied_context_supported=inputs.REVIEWED_SOURCE_EXEMPLAR_CONTEXT_SCOPE, **selection)
         context_records = [{"id": item["id"], "context": item["context"]} for item in arguments]
+        if compact:
+            commitment["rich_payload_sha256"] = worker._digest(inputs._reviewed_wire({"rows": context_records}))
         commitment.update(context_profile=request["training_context"]["profile"],
             context_inputs_sha256=request["training_context"]["context_inputs_sha256"],
             context_records_sha256=worker._digest(inputs._reviewed_wire(context_records)),
@@ -2993,7 +3015,8 @@ def _reviewed_Qwen2_saved_output_case(tmp_path, *, rich=False, failure=None, com
             receipt = inputs.prepare_reviewed_decoder_context_generation_inputs(arguments, **replay_options,
                 expected_context_records_sha256=commitment["context_records_sha256"],
                 context_transport=request["training_context"]["transport"],
-                context_budget_profile=request["training_context"]["context_budget_profile"])["receipt"]
+                context_budget_profile=request["training_context"]["context_budget_profile"],
+                context_projection=request["training_context"].get("context_projection"))["receipt"]
         else:
             receipt = inputs.prepare_reviewed_decoder_generation_inputs(arguments, **replay_options)["receipt"]
     call = dict(completed=failure is None, entry_pair_match=failure != "setup", exit_pair_match=True,
@@ -3052,8 +3075,12 @@ def _reviewed_Qwen2_saved_output_case(tmp_path, *, rich=False, failure=None, com
     def write(*, loader_output=loader):
         descriptors = {name: save(output / (name + ".json"), value)
                        for name, value in (("evaluation", evaluation), ("loader", loader_output), ("generation", generation))}
-        return dict(input_count=len(rows), output_artifacts=descriptors,
+        cycle = dict(input_count=len(rows), output_artifacts=descriptors,
                     inference=dict(profile=request["schema"], **{name: ref["path"] for name, ref in descriptors.items()}))
+        if compact:
+            cycle["current_training_policy_admission_sha256"] = inference._reviewed_context_policy_admission_sha256(
+                request["training_context"])
+        return cycle
 
     return worker, request, generation, evaluation, write
 
@@ -3165,6 +3192,62 @@ def test_reviewed_inference_Qwen2_rich_replays_the_saved_input_receipt(tmp_path,
         with pytest.raises(ValueError, match="v10 saved rich generation input"):
             inference._check_reviewed_evaluation_outputs(cycle, request)
     assert all(_sha(Path(ref["path"])) == ref["sha256"] for ref in cycle["output_artifacts"].values())
+
+
+@pytest.mark.parametrize("changed", [None, "request", "receipt", "all-recorded-pins"])
+def test_reviewed_inference_Qwen2_replays_requested_compact_source_exemplars(tmp_path, changed):
+    worker, request, generation, evaluation, write = _reviewed_Qwen2_saved_output_case(
+        tmp_path, rich=True, complete=True, recipe_version=3, rich_transport="shared_json_v4", compact=True)
+    field = "projected_context_records_sha256"
+    context = request["training_context"]
+    receipt = generation["last_call"]["input_receipt"]
+    commitment = generation["input_commitment"]
+    assert context[field] == commitment[field] == receipt[field]
+    if changed == "request":
+        context[field] = "f" * 64
+    elif changed == "receipt":
+        receipt[field] = "f" * 64
+    elif changed == "all-recorded-pins":
+        context[field] = commitment[field] = receipt[field] = "f" * 64
+        digest = worker._digest(worker._json_bytes(commitment))
+        generation["input_commitment_sha256"] = digest
+        generation["input_profile_id"] = "reviewed-decoder-qwen2-profiled-producer/v1:" + digest
+        evaluation["metadata"]["source_generation_input_commitment_sha256"] = digest
+    cycle = write()
+    if changed is None:
+        inference._check_reviewed_evaluation_outputs(cycle, request)
+    else:
+        with pytest.raises(ValueError, match="saved aggregate TRAIN context commitments differ|v10 saved rich generation input"):
+            inference._check_reviewed_evaluation_outputs(cycle, request)
+
+
+@pytest.mark.parametrize("changed", [None, "context_record_population_sha256", "rich_payload_sha256"])
+def test_reviewed_inference_compact_receipt_binds_full_original_parent_selection(tmp_path, changed):
+    from ipfs_datasets_py.logic.autoformal import training_cycle_inputs as inputs
+
+    worker, request, generation, _, write = _reviewed_Qwen2_saved_output_case(
+        tmp_path, rich=True, complete=True, recipe_version=3, rich_transport="shared_json_v4", compact=True)
+    context, commitment = request["training_context"], generation["input_commitment"]
+    policy = {
+        "schema": "reviewed-decoder-rich-context-use-policy/v3",
+        "context_transport": context["transport"],
+        "context_budget_profile": context["context_budget_profile"],
+        "shared_context_schema": inputs.REVIEWED_SHARED_CONTEXT_SCHEMAS[context["transport"]],
+        "max_expanded_context_bytes": inputs.REVIEWED_SHARED_CONTEXT_MAX_EXPANDED_BYTES,
+        "max_context_bytes": worker.REVIEWED_GENERATION_CONTEXT_MAX_BYTES,
+        "max_context_tokens": worker.REVIEWED_QWEN2_CONTEXT_MAX_TOKENS,
+        "context_projection": context["context_projection"],
+        "projected_context_records_sha256": context["projected_context_records_sha256"],
+        "context_record_population_sha256": commitment["context_records_sha256"],
+        "rich_payload_sha256": commitment["rich_payload_sha256"],
+    }
+    cycle = write()
+    if changed:
+        policy[changed] = "f" * 64
+        with pytest.raises(ValueError, match="saved source-exemplar TRAIN selection differs"):
+            inference._check_reviewed_evaluation_outputs(cycle, request, approved_context_policy=policy)
+    else:
+        inference._check_reviewed_evaluation_outputs(cycle, request, approved_context_policy=policy)
 
 
 @pytest.mark.parametrize("damage", [None, "policy", "profile", "schema", "runtime"])
@@ -3781,6 +3864,28 @@ def test_reviewed_inference_Qwen2_aggregate_requires_exact_budget_and_roles(tmp_
     assert not Path(value["output_directory"]).exists()
 
 
+@pytest.mark.parametrize("budget", [None, 8192], ids=["llama-v8", "qwen-v10"])
+@pytest.mark.parametrize("change", [None, "missing-pin", "missing-projection", "wrong-projection", "wrong-pin"])
+def test_reviewed_inference_aggregate_request_pins_compact_source_exemplars(tmp_path, budget, change):
+    _, _, value, write = _reviewed_aggregate_request_data(tmp_path, qwen2_budget=budget)
+    context = value["training_context"]
+    context.update(context_projection="reviewed-source-exemplars/v1", projected_context_records_sha256="8" * 64)
+    if change == "missing-pin":
+        del context["projected_context_records_sha256"]
+    elif change == "missing-projection":
+        del context["context_projection"]
+    elif change == "wrong-projection":
+        context["context_projection"] = "unselected"
+    elif change == "wrong-pin":
+        context["projected_context_records_sha256"] = "short"
+    if change is None:
+        assert inference._read_reviewed_evaluation_request(write())[2] == value
+    else:
+        with pytest.raises(ValueError, match="source-exemplar projection"):
+            inference._read_reviewed_evaluation_request(write())
+    assert not Path(value["output_directory"]).exists()
+
+
 @pytest.mark.parametrize("damage", [None, "context-inputs", "context-profile", "context-transport", "policy-admission"])
 def test_reviewed_inference_v8_binds_saved_aggregate_context_to_request(tmp_path, damage):
     worker, request, policy = _reviewed_profiled_parent_policy_data(tmp_path, "producer")
@@ -3820,16 +3925,18 @@ def test_reviewed_inference_v8_binds_saved_aggregate_context_to_request(tmp_path
             inference._check_reviewed_evaluation_outputs(cycle, request)
 
 
-def test_reviewed_inference_v8_child_replays_both_signed_train_components(tmp_path, monkeypatch):
-    _assert_reviewed_aggregate_child_signed_replay(tmp_path, monkeypatch)
+@pytest.mark.parametrize("compact", [False, True], ids=["complete", "compact"])
+def test_reviewed_inference_v8_child_replays_both_signed_train_components(tmp_path, monkeypatch, compact):
+    _assert_reviewed_aggregate_child_signed_replay(tmp_path, monkeypatch, compact=compact)
 
 
 @pytest.mark.parametrize("budget", [8192, 16384])
-def test_reviewed_inference_Qwen2_aggregate_child_replays_both_signed_train_components(tmp_path, monkeypatch, budget):
-    _assert_reviewed_aggregate_child_signed_replay(tmp_path, monkeypatch, qwen2_budget=budget)
+@pytest.mark.parametrize("compact", [False, True], ids=["complete", "compact"])
+def test_reviewed_inference_Qwen2_aggregate_child_replays_both_signed_train_components(tmp_path, monkeypatch, budget, compact):
+    _assert_reviewed_aggregate_child_signed_replay(tmp_path, monkeypatch, qwen2_budget=budget, compact=compact)
 
 
-def _assert_reviewed_aggregate_child_signed_replay(tmp_path, monkeypatch, *, qwen2_budget=None):
+def _assert_reviewed_aggregate_child_signed_replay(tmp_path, monkeypatch, *, qwen2_budget=None, compact=False):
     from types import SimpleNamespace
     from ipfs_datasets_py.logic.autoformal import training_cycle_inputs as inputs
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_structured_retrieval as structured
@@ -3910,6 +4017,14 @@ def _assert_reviewed_aggregate_child_signed_replay(tmp_path, monkeypatch, *, qwe
     context.update(components=components, admission_inputs_sha256=digest(live_training),
         context_inputs_sha256=worker._digest(inputs._reviewed_wire(commitment)),
         retrieval_rows_artifact=put_json("aggregate-selection.json", aggregate["retrieval_rows"]))
+    projected_context = {}
+    if compact:
+        population = [{"id": row["id"], "context": {"permitted": [], "retrieved": [
+            {"id": example["id"], "content": example} for example in row["examples"]]}} for row in expected["rows"]]
+        projected_context = {"context_projection": inputs.REVIEWED_SOURCE_EXEMPLAR_PROJECTION,
+                             "projected_context_records_sha256": worker._digest(
+                                 inputs._reviewed_wire(inputs._project_reviewed_source_exemplars(population)))}
+        context.update(projected_context)
     assert inference._read_reviewed_evaluation_request(write())[2] == request
     policy_sha = inference._reviewed_context_policy_admission_sha256(context)
     assert policy_sha == commitment["admission_inputs_sha256"] != context["admission_inputs_sha256"]
@@ -3935,6 +4050,7 @@ def _assert_reviewed_aggregate_child_signed_replay(tmp_path, monkeypatch, *, qwe
     def make_producer(runtime, **kwargs):
         assert runtime is mock_runtime and kwargs["generation_policy"] == request["generation_policy"]
         assert kwargs["context_transport"] == "shared_json_v4" and kwargs["context_profile"] == context["profile"]
+        assert kwargs.get("context_projection") == context.get("context_projection")
         assert kwargs["source_contexts"] == contexts
         current = kwargs["current_context_inputs_provider"]()
         assert kwargs["expected_context_inputs_sha256"] == context["context_inputs_sha256"]
@@ -3947,6 +4063,8 @@ def _assert_reviewed_aggregate_child_signed_replay(tmp_path, monkeypatch, *, qwe
         assert [len(row["examples"]) for row in fresh["rows"]] == [4, 4, 2]
         if qwen2_budget is not None:
             _, policy = _reviewed_frontend_selected_shared_policy(qwen2_budget, kwargs["context_transport"])
+            if projected_context:
+                policy.update(projected_context, context_record_population_sha256="a" * 64, rich_payload_sha256="b" * 64)
             assert kwargs["context_policy_guard"](policy) is None
             for row in fresh["rows"]:
                 decoder_context = {"permitted": [], "retrieved": [

@@ -167,11 +167,24 @@ def _require_theorem_verdict_for_request(
     _require_qualified_theorem_verdict(status, payload)
     # These exact wire identities are reserved for prospective kernel plans,
     # including detached requests that omit or assert qualification flags.
+    planned_backends = (
+        "legal-corpus-v2-closed-kernel-theorem-native@1",
+        "legal-corpus-v4-physical-project-kernel@1",
+    )
     if (
-        "legal-corpus-v2-closed-kernel-theorem-native@1"
-        in (request.requested_backend_id, backend_id)
-        or payload.get("encoding") == "lean4-kernel-proposition-json/v1"
-        or payload.get("schema") == "legal-corpus-source-bound-physical-modal-kernel-request/v1"
+        request.requested_backend_id in planned_backends
+        or backend_id in planned_backends
+        or payload.get("encoding") in (
+            "lean4-kernel-proposition-json/v1",
+            "lean4-physical-project-proposition-source/v1",
+        )
+        or payload.get("profile") == "planned-closed-kernel-theorem-requests/v1"
+        or payload.get("schema") in (
+            "legal-corpus-v2-planned-kernel-theorem-request-payload/v1",
+            "legal-corpus-v4-planned-physical-whole-norm-request/v1",
+            "legal-corpus-v4-planned-physical-whole-norm-request/v2",
+            "legal-corpus-source-bound-physical-modal-kernel-request/v1",
+        )
     ):
         raise AuthorityMismatchError("prospective kernel request does not permit a theorem verdict")
 

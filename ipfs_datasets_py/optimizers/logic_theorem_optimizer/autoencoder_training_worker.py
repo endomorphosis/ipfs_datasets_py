@@ -3083,7 +3083,9 @@ def _reviewed_generation_context_wire(source, query_identifiers):
             expanded = unpack_context(context)
         except (ValueError, TypeError, UnicodeError, OverflowError, RecursionError) as error:
             raise TrainingJobValidationError("bounded canonical shared context DATA required") from error
-        if type(expanded) is not dict or set(expanded) != {"permitted", "retrieved"}:
+        if type(expanded) is not dict or not (
+                set(expanded) == {"permitted", "retrieved"} or
+                set(expanded) == {"mode", "permitted", "retrieved"} and expanded["mode"] == "compact_profile"):
             raise TrainingJobValidationError("closed shared permitted/retrieved context required")
         context = {"profile": REVIEWED_GENERATION_CONTEXT_PROFILE,
                    "mode": "rich_full_ast", **expanded}
@@ -4605,6 +4607,7 @@ class TorchReviewedDecoderBackend:
                             raise TrainingJobValidationError("finite last-position Llama logits with exact vocabulary required" if llama_model else
                                 "finite full-prefix generation logits with exact vocabulary required")
                         terminal_eos = False
+                        terminal_text = None
                         if terminal_profile is not None and len(generated) > 1:
                             try:
                                 terminal_text = self.tokenizer.decode(list(generated[1:]))
@@ -4630,7 +4633,9 @@ class TorchReviewedDecoderBackend:
                                 reason, outcome = "empty_output", "abstained"
                             else:
                                 try:
-                                    text = self.tokenizer.decode(list(generated[1:-1]))
+                                    # Constrained EOS already validated this exact decoded body.
+                                    text = (terminal_text if terminal_eos else
+                                            self.tokenizer.decode(list(generated[1:-1])))
                                 except (UnicodeError, KeyError):
                                     current()
                                     reason, outcome = "invalid_output_transport", "invalid"
@@ -4768,6 +4773,7 @@ def make_reviewed_decoder_source_producer_v3(runtime, *, binding, rows, split_ma
         allow_heldout_evaluation=False, context_profile=None,
         current_context_inputs_provider=None, expected_context_inputs_sha256=None,
         context_policy_guard=None, context_transport="plain_json_v1", generation_policy=None,
+        context_projection=None,
         current_query_admission_provider=None,
         current_query_bound_component_inputs_provider=None,
         expected_query_bound_component_inputs_sha256=None,
@@ -4788,6 +4794,7 @@ def make_reviewed_decoder_source_producer_v3(runtime, *, binding, rows, split_ma
         context_profile=context_profile, current_context_inputs_provider=current_context_inputs_provider,
         expected_context_inputs_sha256=expected_context_inputs_sha256,
         context_policy_guard=context_policy_guard, context_transport=context_transport, generation_policy=generation_policy,
+        context_projection=context_projection,
         current_query_admission_provider=current_query_admission_provider,
         current_query_bound_component_inputs_provider=current_query_bound_component_inputs_provider,
         expected_query_bound_component_inputs_sha256=expected_query_bound_component_inputs_sha256,
@@ -4803,6 +4810,7 @@ def _make_reviewed_decoder_source_producer(runtime, *, binding, rows, split_mani
         allow_heldout_evaluation=False, context_profile=None,
         current_context_inputs_provider=None, expected_context_inputs_sha256=None,
         context_policy_guard=None, context_transport="plain_json_v1", generation_policy=None,
+        context_projection=None,
         current_query_admission_provider=None,
         current_query_bound_component_inputs_provider=None,
         expected_query_bound_component_inputs_sha256=None,
@@ -4963,6 +4971,10 @@ def _make_reviewed_decoder_source_producer(runtime, *, binding, rows, split_mani
     logical_context_bytes = (inputs.REVIEWED_SHARED_CONTEXT_MAX_EXPANDED_BYTES if shared_context
                              else REVIEWED_GENERATION_CONTEXT_MAX_BYTES)
     rich_heldout = allow_heldout_evaluation and context_enabled
+    need(context_projection is None
+         or (_admission_version == "v3" and rich_heldout and type(context_projection) is str
+             and context_projection == inputs.REVIEWED_SOURCE_EXEMPLAR_PROJECTION),
+         "source-exemplar projection requires explicit reviewed V3 heldout TRAIN context")
     if context_enabled:
         expected_profile = (structured.AGGREGATE_CONTEXT_V4_PROFILE if aggregate_context else
                             (consumer.REVIEWED_V3_HELDOUT_CONTEXT_PROFILE if _admission_version == "v3"
@@ -5075,6 +5087,7 @@ def _make_reviewed_decoder_source_producer(runtime, *, binding, rows, split_mani
     context_state = {"payload": None, "payload_sha256": None, "retrieval": None,
                      "population_sha256": None, "full_replays": 0,
                      "provider_checks": 0, "policy_checks": 0}
+    projected_context_commitment = {}
 
     def context_inputs():
         value = current_context_inputs_provider()
@@ -5202,6 +5215,10 @@ def _make_reviewed_decoder_source_producer(runtime, *, binding, rows, split_mani
             if context_state["payload"] is None:
                 context_state.update(payload=copy_json(payload), payload_sha256=payload_sha,
                     retrieval=copy_json(retrieval), population_sha256=population_sha)
+                if context_projection is not None:
+                    projected_context_commitment.update(context_projection=context_projection,
+                        projected_context_records_sha256=_digest(wire(
+                            inputs._project_reviewed_source_exemplars(population))))
             else:
                 need(payload_sha == context_state["payload_sha256"]
                      and population_sha == context_state["population_sha256"],
@@ -5223,7 +5240,7 @@ def _make_reviewed_decoder_source_producer(runtime, *, binding, rows, split_mani
             "max_context_tokens": context_token_limit,
             "max_context_bytes": REVIEWED_GENERATION_CONTEXT_MAX_BYTES,
             "max_output_tokens": max_output_tokens,
-            "training_requested": False, "heldout_requested": rich_heldout}
+            "training_requested": False, "heldout_requested": rich_heldout, **projected_context_commitment}
         if shared_context:
             policy_commitment.update(schema="reviewed-decoder-rich-context-use-policy/v2",
                 context_transport=context_transport,
@@ -5387,7 +5404,10 @@ def _make_reviewed_decoder_source_producer(runtime, *, binding, rows, split_mani
             context_source_sha256=context_source_pins,
             max_context_tokens=context_token_limit,
             max_context_bytes=REVIEWED_GENERATION_CONTEXT_MAX_BYTES,
-            supplied_context_supported="complete_replayed_TRAIN_rich_examples")
+            supplied_context_supported=(
+                inputs.REVIEWED_SOURCE_EXEMPLAR_CONTEXT_SCOPE if context_projection is not None
+                else "complete_replayed_TRAIN_rich_examples"))
+        commitment.update(projected_context_commitment)
     if shared_context:
         commitment.update(context_transport=context_transport,
             max_expanded_context_bytes=logical_context_bytes,
@@ -5434,13 +5454,16 @@ def _make_reviewed_decoder_source_producer(runtime, *, binding, rows, split_mani
                     expected_context_records_sha256=context_state["population_sha256"],
                     tokenizer=tokenizer, max_source_tokens=max_source_tokens,
                     **({"context_transport": context_transport} if shared_context else {}),
-                    **({"context_budget_profile": generation_copy["context_budget_profile"]} if qwen2_generation else {}))
+                    **({"context_budget_profile": generation_copy["context_budget_profile"]} if qwen2_generation else {}),
+                    **({"context_projection": context_projection} if context_projection is not None else {}))
             else:
                 prepared = inputs.prepare_reviewed_decoder_generation_inputs(arguments,
                     source_contexts=copy_json(contexts_copy), expected_source_contexts_sha256=expected_source_contexts_sha256,
                     tokenizer=tokenizer, max_source_tokens=max_source_tokens)
             need(type(prepared) is dict and set(prepared) == {"records", "receipt"},
                  "explicit pure source-only input result required")
+            need(all(prepared["receipt"].get(key) == value for key, value in projected_context_commitment.items()),
+                 "prepared source-exemplar projection differs from authorized TRAIN context")
             records = prepared["records"]
             records_raw = wire(records)
             call["input_receipt"] = copy_json(prepared["receipt"])
@@ -5502,7 +5525,8 @@ def _make_reviewed_decoder_source_producer(runtime, *, binding, rows, split_mani
                 "provider_checks": context_state["provider_checks"],
                 "policy_checks": context_state["policy_checks"],
                 "context_permission_source": "trusted_caller_callback_only",
-                "heldout_context_supported": rich_heldout, "context_policy_certified": False}
+                "heldout_context_supported": rich_heldout, "context_policy_certified": False,
+                **projected_context_commitment}
         return copy_json(result)
 
     def evaluate(*, compiler_commit, checkpoint_declarations):

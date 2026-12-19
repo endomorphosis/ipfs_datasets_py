@@ -1201,6 +1201,66 @@ def test_reviewed_v3_public_full_nine_field_mixed_targets_reach_same_binding_cla
     helper.assert_signatures_valid(current)
 
 
+@pytest.mark.parametrize("version", ("v2", "v3"))
+@pytest.mark.parametrize("phase", ("entry", "exit", "new-binding"))
+def test_reviewed_consumer_replay_requires_the_bound_signed_review_population(version, phase):
+    if version == "v2":
+        helper, admission, case, rows, options = reviewed_public_consumer_case()
+        prepare = owner.prepare_reviewed_source_span_consumer_binding_v2
+        consume = owner.consume_reviewed_source_span_binding_v2
+        assess = admission.assess_reviewed_norm_admission_v2
+    else:
+        mixed, admission, case, rows, options = reviewed_public_mixed_consumer_case()
+        helper = mixed.fixture
+        prepare = owner.prepare_reviewed_source_span_consumer_binding_v3
+        consume = owner.consume_reviewed_source_span_binding_v3
+        assess = admission.assess_reviewed_norm_admission_v3
+
+    binding = prepare(rows, **options)
+    saved = binding.receipt()
+    assert saved["status"] == "ready"
+    original = options["admission_inputs"]
+
+    # Keep the signed subject, trust generation and all typed units fixed.
+    # The same authorized fictional reviewers sign a replacement population.
+    case["reviews"] = deepcopy(case["reviews"])
+    for claim in case["reviews"]:
+        claim["interpretation"]["rationale"] += " The reviewer recorded a separate examination."
+    helper.reviewed_resign_v2(case)
+    replacement = reviewed_public_admission_inputs(helper, admission, case)
+    assert {key for key in original if original[key] != replacement[key]} == {
+        "reviews", "expected_reviews_sha256",
+    }
+    assessed = assess(**replacement)
+    assert assessed["semantic_use_eligible"] and assessed["fixture_only"]
+    assert assessed["review_authority"]["authenticated_evidence_count"] == len(case["reviews"])
+
+    current = dict(original if phase == "exit" else replacement)
+    validation = {**reviewed_validation_inputs(options), "admission_inputs": current}
+    callbacks = []
+
+    def callback(detached):
+        callbacks.append(detached)
+        if phase == "exit":
+            current.update(replacement)
+        return "reviewed-result"
+
+    if phase == "new-binding":
+        fresh = prepare(rows, **{**options, "admission_inputs": replacement,
+            "expected_admission_inputs_sha256": owner.reviewed_admission_inputs_sha256(replacement)})
+        assert consume(fresh, rows, **validation, consumer=callback) == "reviewed-result"
+        assert callbacks == [rows]
+    else:
+        with pytest.raises(owner.SourceSpanConsumerBindingError, match="signed review population changed") as caught:
+            consume(binding, rows, **validation, consumer=callback)
+        assert callbacks == ([rows] if phase == "exit" else [])
+        refusal = caught.value.receipt
+        assert refusal["status"] == "blocked"
+        assert refusal["ready_row_count"] == refusal["training_mask"] == refusal["evaluation_gold_mask"] == 0
+        assert {"reason": "reviewed_admission_identity_changed"} in refusal["blockers"]
+    assert binding.receipt() == saved
+
+
 @pytest.mark.parametrize("offered", ["v2-to-v3", "v3-to-v2"])
 def test_reviewed_v3_explicit_apis_cannot_relabel_other_prepared_contract(offered):
     if offered == "v2-to-v3":

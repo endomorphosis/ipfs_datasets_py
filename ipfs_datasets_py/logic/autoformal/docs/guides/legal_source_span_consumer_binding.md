@@ -111,6 +111,12 @@ callback, the closing replay rejects the result and clears eligibility masks
 on the refusal receipt. The preparation receipt remains historical, and the
 caller remains responsible for callback side effects.
 
+The binding retains the exact signed review population. A later assessment
+can recheck that population under its current observations. Replacement
+signed claims require a fresh binding, including when the same reviewers
+and trust inputs support the same typed targets. If replacement occurs
+during a callback, the consumer withholds its returned result.
+
 For a bound-source handoff, the source binding claims must also be current
 under the pinned source registry and policy at the downstream review time.
 Replaying the historical source snapshot keeps its original evaluation time
@@ -326,6 +332,28 @@ The report keeps both encoder declarations and both split and dependency
 digests alongside the paired scores and emitted token counts. Each comparison
 requires its declared producer family and replays saved output without model
 execution or weight updates.
+
+For a compact context arm, select `reviewed-source-exemplars/v1` in the
+same reviewed TRAIN context preparation. The projection sends the selected
+records in retrieval order with their IDs, source text, source links and
+selection roles. Screening still inspects the complete reviewed records,
+including their typed annotations. The managed request and independent
+parent policy bind `projected_context_records_sha256` alongside the existing
+full selection and rich payload commitments. Plain and shared JSON transport
+use the same projection. The saved Qwen and Llama comparators reconstruct the
+visible context from the original full TRAIN records and report the projection
+and its digest.
+
+For a three-arm comparison, pass the full-context artifact as
+`reviewed_context` and the compact artifact and its independent digest as
+`compact_context` and `expected_compact_context_sha256`. The v2 report
+replays the source-only split projection and requires both retrieval arms to
+share the exact TRAIN selection, encoder, review and dependency commitments,
+checkpoint pair, tokenizer, context transport and generation limits. Only
+the source-exemplar projection varies. The outer `before` and `after`
+observations refer to source-only and full context. `compact_context` adds
+the compact observation and ordered pairwise transitions to and from it.
+The report measures saved outputs and carries no new runtime or review grant.
 
 For completed source-only preparations, a saved retention comparison
 reconstructs the interpretation context and source wire from the

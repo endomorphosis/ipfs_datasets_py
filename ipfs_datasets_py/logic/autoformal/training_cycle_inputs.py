@@ -2797,10 +2797,50 @@ def prepare_reviewed_decoder_generation_inputs(source_arguments, *, source_conte
     return {"records": records, "receipt": receipt}
 
 
+REVIEWED_SOURCE_EXEMPLAR_PROJECTION = "reviewed-source-exemplars/v1"
+REVIEWED_SOURCE_EXEMPLAR_CONTEXT_SCOPE = "source_exemplars_from_complete_replayed_TRAIN"
+
+
+def _project_reviewed_source_exemplars(population):
+    """Derive a compact view from complete TRAIN examples in selection order."""
+    projected = []
+    fields = {"id", "unit_id", "source_text", "canonical_ir", "source_link", "selection_role"}
+    for row in population:
+        context = row["context"]
+        _reviewed_decoder_need(context["permitted"] == [] and bool(context["retrieved"]),
+                               "compact context requires complete retrieved TRAIN examples")
+        examples = []
+        for record in context["retrieved"]:
+            _reviewed_decoder_need(type(record) is dict and set(record) == {"id", "content"}
+                                   and type(record["content"]) is dict,
+                                   "closed reviewed exemplar record required")
+            content = record["content"]
+            _reviewed_decoder_need(set(content) in (fields, fields | {"admission_id"})
+                                   and content["id"] == record["id"]
+                                   and type(content["source_text"]) is str and bool(content["source_text"])
+                                   and content["selection_role"] in (
+                                       "retrieved_example", "governing_definition_of_training_example"),
+                                   "complete reviewed exemplar source and role required")
+            link = content["source_link"]
+            ir = content["canonical_ir"]
+            _reviewed_decoder_need(type(link) is dict
+                                   and set(link) == {"source_version_cid", "occurrence_cid", "document_revision"}
+                                   and all(type(value) is str and bool(value) for value in link.values())
+                                   and type(ir) is dict and ir.get("source_binding") == link,
+                                   "reviewed exemplar source link differs from its complete example")
+            examples.append({"id": record["id"], "content": {
+                "source_text": content["source_text"], "source_link": dict(link),
+                "selection_role": content["selection_role"]}})
+        projected.append({"id": row["id"], "context": {
+            "mode": "compact_profile", "permitted": [], "retrieved": examples}})
+    return projected
+
+
 def prepare_reviewed_decoder_context_generation_inputs(source_arguments, *, source_contexts,
         expected_source_contexts_sha256, expected_context_records_sha256,
-        tokenizer, max_source_tokens, context_transport="plain_json_v1", context_budget_profile=None):
-    """Transport complete rich TRAIN examples; never authenticate permission.
+        tokenizer, max_source_tokens, context_transport="plain_json_v1", context_budget_profile=None,
+        context_projection=None):
+    """Transport independently bound TRAIN examples with an optional source view.
 
     The admitted caller owns all review, split, context-use and execution policy.
     This sibling accepts only detached source arguments and independently bound
@@ -2811,6 +2851,9 @@ def prepare_reviewed_decoder_context_generation_inputs(source_arguments, *, sour
     import re
     from ...optimizers.logic_theorem_optimizer import autoencoder_training_worker as worker
 
+    _reviewed_decoder_need(context_projection is None or (type(context_projection) is str
+                           and context_projection == REVIEWED_SOURCE_EXEMPLAR_PROJECTION),
+                           "supported reviewed context projection required")
     _reviewed_decoder_need(context_budget_profile is None or type(context_budget_profile) is str
         and context_budget_profile in {worker.REVIEWED_QWEN2_CONTEXT_BUDGET_PROFILE,
             worker.REVIEWED_QWEN2_EXPANDED_CONTEXT_BUDGET_PROFILE},
@@ -2859,8 +2902,14 @@ def prepare_reviewed_decoder_context_generation_inputs(source_arguments, *, sour
                           for argument in arguments]
     _reviewed_decoder_need(hashlib.sha256(_reviewed_wire(context_population)).hexdigest()
         == expected_context_records_sha256, "independently pinned rich context population differs")
-    # Explicit composition of source fields, never silent context dropping:
-    # the returned records below always serialize the original complete context.
+    projected_fields = {}
+    context_mode = "rich_full_ast"
+    if context_projection is not None:
+        context_population = _project_reviewed_source_exemplars(context_population)
+        context_mode = "compact_profile"
+        projected_fields = {"context_projection": context_projection,
+                            "projected_context_records_sha256": hashlib.sha256(
+                                _reviewed_wire(context_population)).hexdigest()}
     empty_arguments = [{"id": row["id"], "source_text": row["source_text"],
                         "context": {"permitted": [], "retrieved": []}} for row in arguments]
     base = prepare_reviewed_decoder_generation_inputs(empty_arguments,
@@ -2881,12 +2930,12 @@ def prepare_reviewed_decoder_context_generation_inputs(source_arguments, *, sour
         _reviewed_decoder_need(snapshot() == (arguments_raw, contexts_raw),
             "rich source/context inputs changed during tokenization")
 
-    for argument, original in zip(arguments, base["records"], strict=True):
+    for item, original in zip(context_population, base["records"], strict=True):
         source = _reviewed_json(original["source_wire"].encode("utf-8"))
         source["profile"] = source_profile
-        source["context"] = (pack_context(argument["context"]) if pack_context is not None else
+        source["context"] = (pack_context(item["context"]) if pack_context is not None else
             {"profile": worker.REVIEWED_GENERATION_CONTEXT_PROFILE,
-             "mode": "rich_full_ast", **argument["context"]})
+             "mode": context_mode, **item["context"]})
         try:
             context_text = worker._reviewed_generation_context_wire(source, query_ids)
         except worker.TrainingJobValidationError as error:
@@ -2915,7 +2964,7 @@ def prepare_reviewed_decoder_context_generation_inputs(source_arguments, *, sour
         **({"context_transport": context_transport,
             "max_expanded_context_bytes": REVIEWED_SHARED_CONTEXT_MAX_EXPANDED_BYTES} if pack_context is not None else {}),
         "context_profile": worker.REVIEWED_GENERATION_CONTEXT_PROFILE,
-        "context_mode": "rich_full_ast", "record_count": len(records),
+        "context_mode": context_mode, **projected_fields, "record_count": len(records),
         "source_arguments_sha256": hashlib.sha256(arguments_raw).hexdigest(),
         "source_contexts_sha256": expected_source_contexts_sha256,
         "context_records_sha256": expected_context_records_sha256,

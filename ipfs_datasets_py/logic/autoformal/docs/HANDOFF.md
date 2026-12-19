@@ -12843,11 +12843,19 @@ from the independently selected source repository and revision. Distinct
 uses of one law can share a row. The existing attachment still determines
 the V7 request, and the corpus row descriptors carry evidence only.
 
-The generic result and receipt protocol reserves the existing prospective
-kernel wire identities. Changing or omitting the qualification flags
-cannot confer theorem or disproof authority on requests with those
-identities. Native execution and release admission require their own
-qualified evidence.
+For LIR-14 and LIR-22, keep [proof plans separate from verdicts](ARCHITECTURE.md#from-proof-eligibility-to-dispatch).
+Both V4 whole-norm formats previously produced a proof receipt when a
+caller removed or replaced the qualification flags. The protocol now
+refuses those requests, including a detached result offered for either
+receipt type. The generic Lean backend checks the same restriction
+before probing and when reading an accepted outcome. It still permits
+replay of failed-proof diagnostics.
+
+The regression fixtures use signed fictional inputs and scripted
+compiler responses. They demonstrate refusal at the request boundary.
+Actual compiler checks exercise ordinary theorem requests separately.
+A plan, a verified build and an admitted legal meaning still require
+distinct evidence.
 
 ### Reuse source replay work and reopen the signed fixture in a clean CLI
 
@@ -13676,6 +13684,22 @@ The proof-cache hit counter records verified retrievals through content ID, prof
 
 Cycle throughput uses the selected summary's own elapsed time or a single whole-cycle span. Worker timing cannot contribute to the whole-cycle denominator. Mixed-cycle or repeated whole-cycle spans make the phase coverage incomplete. Metered cost per independently accepted formalization remains unmeasured.
 
+A release coordinator observation records replay of an earlier review. Signed V2 and V3 claims can retain that observation alongside independent process evidence. The observation cannot satisfy a meaning-review obligation or supply process evidence for a governing definition or cross-reference. Signed fictional controls exercise the existing release producer and both admission profiles.
+
+Hammer Lean reconstruction applies the existing stderr dependency check after binding the single stdout report. Duplicate or conflicting plain dependency reports on stderr now refuse reconstruction. Ordinary warnings and the recognized unused-variable diagnostic still pass. Two modeled refusals reproduced on the baseline. Native Lean and Coq execution were outside this local software qualification.
+
+External benchmark promotion replays supplied measured-validity and generation summaries from the same captured rows used for the independent result selection. A changed fixed-cohort count, accepted measurement count or generation disposition fails even when the packet digest agrees. Historical result rows with no prediction commitments keep their prior read path. The local held-out fixtures establish report consistency. Independent statutory acceptance and metered cost remain unmeasured.
+
+Reviewed checkpoint restoration applies the fit-time requirement for an explicitly reviewed incompatible pair whenever progress reports optimizer steps. The same signed fictional V2, V3 and V4 grids still restore as zero-step baselines, with unknown and analogy cells excluded. Three local cases reproduced the prior inconsistency.
+
+Reviewed V2 and V3 consumers now retain the exact signed review population at preparation. A replacement population needs a fresh binding, even when the same authority supports the same typed targets. Entry and closing replay enforce that commitment while allowing later checks of the same signed population. The saved receipt shape and existing digest recipes remain stable.
+
+Proof-feedback replay treats an explicitly timed-out or cancelled kernel reconstruction as an interruption even when the surrounding route reports theorem failure. Replay can continue under the same selected request and policy. The coordinator preserves prior cached interruption records and still caches completed kernel refusals. Four local fictional baseline failures reproduced the difference.
+
+Saved held-out retention recomputes the exact ordered exposure commitment from both admission observations before scoring. A changed or missing provenance reference now refuses replay even if both panels carry the same resealed observations. Matching saved inputs retain their full cohort and original metrics. This check preserves the supplied exposure declaration and does not independently establish the producer's actual exposure.
+
+Canonical-body EOS now reports the same decoded text that passed the existing codec check and selected the terminal token. A second tokenizer callback can no longer replace the body or invalidate it after EOS selection. Two scripted regressions reproduce both outcomes, and all 25 selected terminal, wire and time-budget controls pass locally.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer
@@ -14344,3 +14368,64 @@ The original signed fictional fixture reached the producer when its
 TRAIN text carried a renamed root or a renamed formula inside a typed
 wrapper. All 86 focused checks passed, including producer dispatch, saved rich-panel replay
 and a detached formula embedded in a parser-ignored annotation.
+
+### Compare compact reviewed source exemplars
+
+The managed Llama and Qwen workers can now send the same reviewed TRAIN
+selection as source exemplars. The compact projection keeps source text,
+source links and selection roles in retrieval order. The full examples still
+go through the review and held-out leakage checks. The parent and saved
+replay bind the visible projection to the independently approved full TRAIN
+selection. Full context remains the default.
+The 65 focused context checks exercise preparation, signed fixture replay,
+projected receipt validation and the original full-context contracts.
+
+The pinned SmolLM2 tokenizer reproduced both recorded input panels for the
+same three fictional reviewed queries. It measured the compact panel with the
+same selected exemplars and a 3,500-token output budget.
+
+| Input frame tokens | Query 1 | Query 2 | Query 3 |
+| --- | ---: | ---: | ---: |
+| Source only | 457 | 468 | 461 |
+| Compact exemplars | 1,256 | 1,267 | 965 |
+| Full TRAIN context | 4,179 | 4,190 | 3,099 |
+
+All three compact frames leave room for the full output budget within 8,192
+positions. The compact SmolLM2 arm has no saved generation outcomes. This
+is a tokenizer capacity measurement on a fictional fixture.
+
+The frozen decoder comparison compiler input also replays the checkpoint's
+recorded token trace against the saved source and hybrid predictions before
+preparing any versioned cases. The historical unversioned replay retains its
+original input contract. All 187 focused comparison and summary tests passed.
+
+### Match all three decoder context treatments
+
+The saved Qwen and Llama comparators accept a separately pinned compact
+source-exemplar artifact alongside source-only and full context. A shared
+source-only baseline alone allowed the two retrieval arms to differ. The
+three-arm check now compares their complete retrieved arguments, review and
+dependency commitments, encoder, checkpoint pair, tokenizer, transport and
+budgets before scoring. It reports pairwise outcomes for each frozen query
+using the rescored panels. Fictional Qwen controls independently changed the
+TRAIN input commitment, encoder and transport. Each pair with source-only
+replayed on its own. The combined comparison refused all three mismatches.
+All 42 focused comparison and retention cases passed, including the compact
+Llama replay and a check that the projection has an independent artifact pin.
+
+The saved SmolLM2 two-arm report still reproduces byte-for-byte. The original
+checkpoint pair is bound to an older worker source. A new matched generation
+experiment needs one current-source checkpoint pair and one fresh managed
+selection covering all three arms. The retained tokenizer measurements remain
+available for choosing the input and output budgets.
+
+### Preserve the predicate's mental-state qualification
+
+The canonical prose renderer checks the complete action and object with the
+same mental-state recognizer as the typed parser. Both rendering profiles
+abstain when the flat canonical rule cannot preserve the recognized facet.
+The real inverse previously identified that facet in prose the renderer still
+issued as a successful reconstruction. Ordinary predicates and quoted titles
+retain the same typed inverse.
+Six cases reproduced the defect before the fix. All 1,324 related compiler,
+decompiler and round-trip tests passed on the integrated source.

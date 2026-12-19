@@ -2432,6 +2432,43 @@ official_v2_pending_typed_data = source_responses.official_v2_pending_typed_data
 
 
 @pytest.fixture(scope="module")
+def prior_release_review_observation(sibling, mixed_base):
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+
+    args, options = fixture.reviewed_assessment_arguments_v2(sibling, mixed_base)
+    prior = sibling.assess_reviewed_norm_admission_v3(*args, **options)
+    assert prior["semantic_use_eligible"] is prior["fixture_only"] is True
+    admission_sha = sibling.norm_content_adjudication_sha256(prior)
+    selected = release._physical_v4_current_review_selection({
+        "registry_sha256": options["expected_registry_sha256"],
+        "policy_sha256": options["expected_policy_sha256"],
+        **{key: options[key] for key in (
+            "at_time_utc", "observed_artifact_sha256s", "observed_pins")},
+    })
+    observation = release._observe_physical_v4_current_review({
+        "args": args, "kwargs": options, "admission": prior,
+        "physical_request_sha256": fixture.sha(b"fictional release request"),
+        "pins": {"graph": fixture.sha(b"fictional graph"), "admission": admission_sha},
+    }, selected)
+    assert observation["current_assessment_sha256"] == admission_sha
+    return json.dumps(observation, indent=1).encode("utf-8-sig")
+
+
+@pytest.mark.parametrize("domain", ("v2", "v3"))
+@pytest.mark.parametrize("placement,blocker", [
+    ("sole-review-attachment",
+     "whole_body_and_independent_process_evidence_required_for_each_review_obligation"),
+    ("definition-use", "definition_or_cross_reference_process_evidence_missing_or_changed"),
+    ("supplemental", None),
+])
+def test_release_review_replay_cannot_replace_independent_meaning_evidence(
+        sibling, v2_saved, mixed_case, prior_release_review_observation, domain, placement, blocker):
+    case = cloned(v2_saved[0]) if domain == "v2" else mixed_case
+    _assess_review_attachment(sibling, case, domain, "prior-release-review-observation",
+                              prior_release_review_observation, placement, blocker)
+
+
+@pytest.fixture(scope="module")
 def pending_source_documents(official_v2_pending_typed_data):
     from ipfs_datasets_py.logic.autoformal import corpus_source_review as source
     from ipfs_datasets_py.logic.autoformal import corpus_source_review_packets as packets

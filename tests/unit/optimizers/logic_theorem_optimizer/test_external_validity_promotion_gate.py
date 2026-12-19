@@ -302,7 +302,9 @@ def test_external_validity_cli_writes_decision_and_report(tmp_path: Path) -> Non
     assert "Decision: `accepted`" in report_path.read_text(encoding="utf-8")
 
 
-def _actual_external_benchmark_report(selection="complete", *, return_producer=False, reading_suffix=""):
+def _actual_external_benchmark_report(
+    selection="complete", *, return_producer=False, reading_suffix="", omitted_prediction=False,
+):
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_external_benchmark import (
         evaluate_external_legal_expert_benchmark,
         load_external_expert_benchmark_packets,
@@ -330,6 +332,8 @@ def _actual_external_benchmark_report(selection="complete", *, return_producer=F
         }
         for packet in packets
     ]
+    if omitted_prediction:
+        predictions = predictions[1:]
     producer = evaluate_external_legal_expert_benchmark(packets, predictions)
     return producer if return_producer else producer.to_dict()
 
@@ -954,6 +958,70 @@ def test_benchmark_gate_keeps_equal_score_outputs_distinct_with_an_independent_s
     selected = external_validity_promotion_gate(evidence)
     assert not selected.accepted
     assert "external_benchmark_scores:selected_results_mismatch" in selected.failures
+
+
+@pytest.mark.parametrize(
+    ("summary", "field", "replacement", "matches"),
+    [
+        (None, None, None, True),
+        ("measured_validity", "packet_count", 1, False),
+        ("measured_validity", "consistent_accepted_measured_packet_count", 3, False),
+        ("measured_validity", "fixed_cohort_validity_score", True, False),
+        ("measured_validity", "semantic_pair_outcome_counts", {}, False),
+        ("generation_dispositions", "counts", {"complete": 2}, False),
+        ("generation_dispositions", None, None, False),
+        ("measured_validity", "fixed_cohort_validity_score", 1, True),
+    ],
+)
+def test_selected_benchmark_measurements_reconcile_with_the_original_rows(
+    summary, field, replacement, matches,
+):
+    producer = _actual_external_benchmark_report(return_producer=True)
+    evidence = _complete_evidence()
+    selection = producer.promotion_selection()
+    evidence["expected_external_benchmark"] = selection
+    report = producer.to_dict()
+    assert report["measured_validity"]["consistent_accepted_measured_packet_count"] == 2
+    if summary is not None:
+        if field is None:
+            report[summary] = replacement
+        else:
+            report[summary][field] = replacement
+    assert _result_pin(report) == selection["packet_results_digest"]
+    evidence["evidence"]["external_benchmark_scores"] = _bind(report)
+
+    result = external_validity_promotion_gate(evidence)
+
+    assert result.metrics["evidence_domains"]["external_benchmark_scores"][
+        "selected_results_reconciled"
+    ] is True
+    assert result.accepted is matches, result.failures
+    if not matches:
+        assert result.failures == [f"external_benchmark_scores:{summary}_mismatch"]
+
+
+@pytest.mark.parametrize("reclassify_missing", (False, True))
+def test_selected_benchmark_measurements_preserve_missing_predictions(reclassify_missing):
+    producer = _actual_external_benchmark_report(return_producer=True, omitted_prediction=True)
+    evidence = _complete_evidence()
+    evidence["expected_external_benchmark"] = producer.promotion_selection()
+    report = producer.to_dict()
+    counts = report["generation_dispositions"]["counts"]
+    assert counts["missing"] == counts["unreported"] == 1
+    if reclassify_missing:
+        counts.update(missing=0, unreported=2)
+        report["generation_dispositions"]["rates"].update(missing=0.0, unreported=1.0)
+    evidence["evidence"]["external_benchmark_scores"] = _bind(report)
+
+    result = external_validity_promotion_gate(evidence)
+
+    assert not result.accepted
+    assert result.metrics["evidence_domains"]["external_benchmark_scores"][
+        "selected_results_reconciled"
+    ]
+    assert not any(reason.endswith("measured_validity_mismatch") for reason in result.failures)
+    mismatch = "external_benchmark_scores:generation_dispositions_mismatch"
+    assert (mismatch in result.failures) is reclassify_missing
 
 
 @pytest.mark.parametrize("damage", [None, "labels", "swap", "anchor", "bool", "invalid", "foreign-pin"])

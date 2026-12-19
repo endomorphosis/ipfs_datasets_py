@@ -475,7 +475,11 @@ class TestReconstructorRegistry:
     ("empty_dependencies", True),
     ("named_dependencies", True),
     ("warning_on_stderr", True),
+    ("plain_warning_on_stderr", True),
+    ("unused_axioms_warning_on_stderr", True),
     ("error_on_stderr", False),
+    ("duplicate_dependency_on_stderr", False),
+    ("conflicting_dependency_on_stderr", False),
     ("malformed_stdout", False),
     ("duplicate_report", False),
     ("foreign_file", False),
@@ -501,6 +505,17 @@ def test_lean_reconstruction_requires_bound_diagnostic_evidence(monkeypatch, dia
             report["data"] = f"'{name}' depends on axioms: [propext, Classical.choice]"
         elif diagnostic_case in {"warning_on_stderr", "error_on_stderr"}:
             stderr = json.dumps({"severity": diagnostic_case.split("_")[0], "data": "fixture diagnostic"})
+        elif diagnostic_case == "plain_warning_on_stderr":
+            stderr = "warning: fixture diagnostic\n"
+        elif diagnostic_case == "unused_axioms_warning_on_stderr":
+            stderr = json.dumps({
+                "severity": "warning",
+                "data": "Variable name `axioms` is not explicitly referenced.",
+            }) + "\n"
+        elif diagnostic_case == "duplicate_dependency_on_stderr":
+            stderr = report["data"] + "\n"
+        elif diagnostic_case == "conflicting_dependency_on_stderr":
+            stderr = "'another' depends on axioms: [Classical.choice]\n"
         elif diagnostic_case == "foreign_file":
             report["fileName"] = "Other.lean"
         elif diagnostic_case == "wrong_line":
@@ -528,6 +543,9 @@ def test_lean_reconstruction_requires_bound_diagnostic_evidence(monkeypatch, dia
     assert record.kernel_accepted is accepted
     assert bool(record.failure_reason) is not accepted
     assert record.kernel_output_digest == evidence.raw_output_digest
+    if diagnostic_case in {"duplicate_dependency_on_stderr", "conflicting_dependency_on_stderr"}:
+        assert "stderr cannot establish or replace Lean dependency evidence" in record.failure_reason
+        assert evidence.stderr
 
 
 @pytest.mark.skipif(not LEAN_AVAILABLE, reason="lean executable not available in this environment")

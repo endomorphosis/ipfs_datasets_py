@@ -2258,6 +2258,33 @@ def test_reviewed_retention_refuses_resealed_runtime_or_cost_claims(
         _compare_reviewed_retention(before, after)
 
 
+@pytest.mark.parametrize("damage", ("unchanged", "changed_entry", "changed_exit", "omitted_reference"))
+def test_reviewed_retention_binds_ordered_exposures_to_the_heldout_pin(reviewed_retention_artifacts, damage):
+    before, after, _ = reviewed_retention_artifacts
+    receipt_key = "admission_before" if damage == "changed_entry" else "admission_after"
+    panels = []
+    for artifact in (before, after):
+        offered = artifact.to_dict()
+        payload = offered["compiler_artifact"]["reviewed_source_span_producer_evaluation"]
+        exposure = payload[receipt_key]["rows"][0]["exposure"]
+        expected = payload["configuration"]["input_sha256s"]["exposure"]
+        if damage == "omitted_reference":
+            del exposure["provenance_ref"]
+        elif damage != "unchanged":
+            exposure["provenance_ref"] = "fixture:other-exposure-witness"
+        offered_exposures = [row["exposure"] for row in payload[receipt_key]["rows"]]
+        assert (_producer_digest(offered_exposures) == expected) is (damage == "unchanged")
+        panels.append(_reseal_reviewed_retention(artifact, offered))
+
+    if damage == "unchanged":
+        result = _compare_reviewed_retention(*panels)
+        assert result["denominator"] == 3 and result["baseline_exact"] == result["after_exact"] == 2
+        assert result["current_admission_replayed"] is False
+    else:
+        with pytest.raises(ValueError, match="retention exposure records differ from the frozen holdout commitment"):
+            _compare_reviewed_retention(*panels)
+
+
 def test_reviewed_retention_joins_typed_expression_and_source_matches_on_each_frozen_case():
     _, _, _, _, rows, _, options = _producer_public_heldout_case()
     before_outputs = _producer_exact_outputs(rows)
@@ -7020,15 +7047,20 @@ def reviewed_Qwen2_context_comparison_panels(tmp_path_factory):
         context_policy_receipts.append(deepcopy(receipt))
         return result
 
-    rich, rich_forwards = observe(
-        {**rich_options, "context_transport": "shared_json_v3", "context_policy_guard": preserve_context_policy},
-        {"id": "fixture:reviewed-TRAIN-retrieval-encoder", "sha256": "2" * 64},
-    )
+    def observe_reviewed_context(**treatment):
+        return observe(
+            {**rich_options, "context_transport": "shared_json_v3",
+             "context_policy_guard": preserve_context_policy, **treatment},
+            {"id": "fixture:reviewed-TRAIN-retrieval-encoder", "sha256": "2" * 64},
+        )
+
+    rich, rich_forwards = observe_reviewed_context()
     assert _producer_payload(source)["reference_population"] == _producer_payload(rich)["reference_population"]
     assert _producer_payload(source)["empty_context_enforced_at_argument_boundary"] is True
     assert _producer_payload(rich)["empty_context_enforced_at_argument_boundary"] is False
     context_pin, = {receipt["context_record_population_sha256"] for receipt in context_policy_receipts}
-    return SimpleNamespace(source=source, rich=rich, context_policy_receipts=context_policy_receipts,
+    return SimpleNamespace(source=source, rich=rich, observe_reviewed_context=observe_reviewed_context,
+                           context_policy_receipts=context_policy_receipts,
                            native_forward_token_lengths={"before": source_forwards, "after": rich_forwards}, splits={
         "source_only_split_manifest": source_manifest, "reviewed_context_split_manifest": rich_manifest.to_dict(),
         "expected_reviewed_context_records_sha256": context_pin,
@@ -7092,9 +7124,129 @@ def test_reviewed_Qwen2_retention_still_rejects_changed_TRAIN_context(reviewed_Q
 
 
 @pytest.fixture(scope="module")
-def reviewed_llama_context_replay_panels(reviewed_Qwen2_context_comparison_panels):
-    panels = reviewed_Qwen2_context_comparison_panels
+def reviewed_Qwen2_compact_context_panel(reviewed_Qwen2_context_comparison_panels):
+    return reviewed_Qwen2_context_comparison_panels.observe_reviewed_context(
+        context_projection="reviewed-source-exemplars/v1")
 
+
+def test_reviewed_Qwen2_compact_source_examples_share_the_frozen_selection(
+        reviewed_Qwen2_context_comparison_panels, reviewed_Qwen2_compact_context_panel, tmp_path):
+    panels = reviewed_Qwen2_context_comparison_panels
+    mode = "reviewed-source-exemplars/v1"
+    compact, forwards = reviewed_Qwen2_compact_context_panel
+    observed = compact.metadata["source_generation_observation"]
+    rich_receipt = panels.rich.metadata["source_generation_observation"]["last_call"]["input_receipt"]
+    receipt = observed["last_call"]["input_receipt"]
+    assert _producer_payload(compact)["producer_arguments"] == _producer_payload(panels.rich)["producer_arguments"]
+    assert receipt["context_records_sha256"] == rich_receipt["context_records_sha256"]
+    assert receipt["context_mode"] == "compact_profile"
+    assert receipt["context_projection"] == mode
+    pin = receipt["projected_context_records_sha256"]
+    assert pin != receipt["context_records_sha256"]
+    assert observed["input_commitment"]["projected_context_records_sha256"] == pin
+    assert any(policy.get("projected_context_records_sha256") == pin for policy in panels.context_policy_receipts)
+    assert all(short["context_tokens_including_bos_eos"] < full["context_tokens_including_bos_eos"]
+               for short, full in zip(receipt["row_commitments"], rich_receipt["row_commitments"], strict=True))
+    assert forwards
+    report = _compare_qwen_context(panels.source, compact, **panels.splits)
+    assert report["denominator"] == 3
+    assert report["context_comparison"]["after"]["context_projection"] == mode
+    assert report["context_comparison"]["after"]["projected_context_records_sha256"] == pin
+    rich_report = _compare_qwen_context(panels.source, panels.rich, **panels.splits)
+    assert report["reference_population_sha256"] == rich_report["reference_population_sha256"]
+    assert report["before_source_generation"] == rich_report["before_source_generation"]
+    (tmp_path / "matched-source-compact-and-complete-observation.json").write_text(json.dumps({
+        "source_only_sha256": _producer_digest(panels.source.to_dict()),
+        "compact_sha256": _producer_digest(compact.to_dict()),
+        "complete_sha256": _producer_digest(panels.rich.to_dict()),
+        "source_vs_compact": report,
+        "source_vs_complete": rich_report,
+    }, sort_keys=True, indent=2) + "\n")
+
+
+def test_reviewed_Qwen2_compact_replay_refuses_a_resealed_projection_commitment(
+        reviewed_Qwen2_context_comparison_panels, reviewed_Qwen2_compact_context_panel, monkeypatch):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics
+
+    panels = reviewed_Qwen2_context_comparison_panels
+    compact, _ = reviewed_Qwen2_compact_context_panel
+    offered = compact.to_dict()
+    observation = offered["metadata"]["source_generation_observation"]
+    for part in (observation["input_commitment"], observation["context"], observation["last_call"]["input_receipt"]):
+        part["projected_context_records_sha256"] = "f" * 64
+    changed = _recommit_Qwen2_retention(compact, offered)
+    monkeypatch.setattr(legal_ir_semantic_metrics, "evaluate_complete_norm_payloads",
+                        lambda *_: pytest.fail("changed projection reached scoring"))
+    with pytest.raises(_producer_owner.InvalidEvaluationArtifactError, match="source-exemplar projection differs"):
+        _compare_qwen_context(panels.source, changed, **panels.splits)
+
+
+def _compare_context_triplet(compare, source, compact, full, split_manifests):
+    return compare(source, full, compact_context=compact,
+                   expected_compact_context_sha256=_producer_digest(compact.to_dict()), **split_manifests)
+
+
+def test_reviewed_Qwen2_context_triplet_reports_paired_observations(
+        reviewed_Qwen2_context_comparison_panels, reviewed_Qwen2_compact_context_panel, tmp_path):
+    panels = reviewed_Qwen2_context_comparison_panels
+    compact, forwards = reviewed_Qwen2_compact_context_panel
+    paired = _compare_qwen_context(panels.source, panels.rich, **panels.splits)
+    report = _compare_context_triplet(_compare_qwen_context, panels.source, compact, panels.rich, panels.splits)
+    assert report["schema"] == "reviewed-qwen-context-comparison/v2"
+    assert report["cases"] == paired["cases"]
+    compact_report = report["compact_context"]
+    assert compact_report["artifact_sha256"] == _producer_digest(compact.to_dict())
+    assert compact_report["context"]["encoder"] == report["context_comparison"]["after"]["encoder"]
+    assert compact_report["context"]["context_projection"] == "reviewed-source-exemplars/v1"
+    assert compact_report["generation_token_observation"]["emitted_token_count"] == len(forwards)
+    assert compact_report["complete_norm_scores"]["denominator"] == 3
+    before = compact_report["source_only_to_compact"]
+    after = compact_report["compact_to_full"]
+    assert [case["id"] for case in before["cases"]] == [case["id"] for case in after["cases"]] == [
+        case["id"] for case in report["cases"]]
+    for left, right in zip(before["cases"], after["cases"], strict=True):
+        assert left["after_outcome"] == right["before_outcome"]
+    for pair in (before, after):
+        assert pair["paired_exactness_transitions"]["denominator"] == 3
+        assert all(sum(counts.values()) == 3
+                   for counts in pair["paired_exactness_transitions"]["metric_counts"].values())
+    compact_tokens = report["supplied_context_token_observations"]["compact"]["rows"]
+    full_tokens = report["supplied_context_token_observations"]["after"]["rows"]
+    assert all(left["id"] == right["id"] and left["tokens_including_bos_eos"] < right["tokens_including_bos_eos"]
+               for left, right in zip(compact_tokens, full_tokens, strict=True))
+    (tmp_path / "matched-reviewed-context-triplet.json").write_text(json.dumps(report, sort_keys=True, indent=2) + "\n")
+
+
+@pytest.mark.parametrize("change", ["train-inputs", "encoder", "transport"])
+def test_reviewed_Qwen2_context_triplet_refuses_individually_valid_unmatched_arms(
+        reviewed_Qwen2_context_comparison_panels, reviewed_Qwen2_compact_context_panel, change, monkeypatch):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics
+
+    panels = reviewed_Qwen2_context_comparison_panels
+    compact, _ = reviewed_Qwen2_compact_context_panel
+    if change == "transport":
+        compact, _ = panels.observe_reviewed_context(context_projection="reviewed-source-exemplars/v1",
+                                                      context_transport="shared_json_v2")
+    else:
+        offered = compact.to_dict()
+        if change == "train-inputs":
+            observation = offered["metadata"]["source_generation_observation"]
+            observation["input_commitment"]["context_inputs_sha256"] = observation["context"]["inputs_sha256"] = "f" * 64
+            compact = _recommit_Qwen2_retention(compact, offered)
+        else:
+            config = offered["compiler_artifact"]["reviewed_source_span_producer_evaluation"]["configuration"]
+            config["checkpoint_declarations"]["encoder"]["sha256"] = "f" * 64
+            compact = _reseal_reviewed_retention(compact, offered)
+    assert _compare_qwen_context(panels.source, compact, **panels.splits)["denominator"] == 3
+    assert _compare_qwen_context(panels.source, panels.rich, **panels.splits)["denominator"] == 3
+    monkeypatch.setattr(legal_ir_semantic_metrics, "evaluate_complete_norm_payloads",
+                        lambda *_: pytest.fail("unmatched context treatments reached scoring"))
+    with pytest.raises(_producer_owner.InvalidEvaluationArtifactError, match="same frozen TRAIN inputs"):
+        _compare_context_triplet(_compare_qwen_context, panels.source, compact, panels.rich, panels.splits)
+
+
+@pytest.fixture(scope="module")
+def reviewed_llama_context_replay_adapter():
     def llama_wire(artifact):
         # Reuse the signed split and example bodies to author a Llama replay
         # fixture. Its token commitments and counts are synthetic test data.
@@ -7123,6 +7275,13 @@ def reviewed_llama_context_replay_panels(reviewed_Qwen2_context_comparison_panel
                 row["context_tokens_including_bos_eos"] = 3000 + 100 * index
         return _recommit_profiled_retention(artifact, offered)
 
+    return llama_wire
+
+
+@pytest.fixture(scope="module")
+def reviewed_llama_context_replay_panels(reviewed_Qwen2_context_comparison_panels, reviewed_llama_context_replay_adapter):
+    panels = reviewed_Qwen2_context_comparison_panels
+    llama_wire = reviewed_llama_context_replay_adapter
     return llama_wire(panels.source), llama_wire(panels.rich), panels.splits
 
 
@@ -7146,6 +7305,33 @@ def test_reviewed_llama_replays_matched_source_and_TRAIN_context(reviewed_llama_
         assert sum(report[arm + "_outcome_counts"].values()) == 3
     with pytest.raises(_producer_owner.InvalidEvaluationArtifactError, match="matched source preparation"):
         _compare_qwen_context(source, rich, **operands)
+
+
+def test_reviewed_llama_context_triplet_replays_the_same_three_rows(
+        reviewed_llama_context_replay_panels, reviewed_llama_context_replay_adapter, reviewed_Qwen2_compact_context_panel):
+    source, rich, operands = reviewed_llama_context_replay_panels
+    compact = reviewed_llama_context_replay_adapter(reviewed_Qwen2_compact_context_panel[0])
+    report = _compare_context_triplet(_compare_llama_context, source, compact, rich, operands)
+    assert report["schema"] == "reviewed-llama-context-comparison/v2"
+    assert report["denominator"] == report["compact_context"]["complete_norm_scores"]["denominator"] == 3
+    assert report["compact_context"]["source_generation"]["checkpoint_pair"] == report["after_source_generation"]["checkpoint_pair"]
+    assert report["compact_context"]["compact_to_full"]["cases"] == report["cases"]
+    assert report["current_admission_replayed"] is report["proof_authority"] is False
+
+
+@pytest.mark.parametrize("change", ["missing-digest", "wrong-digest", "swapped"])
+def test_reviewed_context_triplet_requires_the_independently_pinned_projection(
+        reviewed_Qwen2_context_comparison_panels, reviewed_Qwen2_compact_context_panel, change):
+    panels = reviewed_Qwen2_context_comparison_panels
+    compact, _ = reviewed_Qwen2_compact_context_panel
+    if change == "swapped":
+        with pytest.raises(_producer_owner.InvalidEvaluationArtifactError, match="source exemplars and full TRAIN context in order"):
+            _compare_context_triplet(_compare_qwen_context, panels.source, panels.rich, compact, panels.splits)
+        return
+    expected = None if change == "missing-digest" else "f" * 64
+    with pytest.raises(_producer_owner.InvalidEvaluationArtifactError, match="independent.*artifact"):
+        _compare_qwen_context(panels.source, panels.rich, compact_context=compact,
+                              expected_compact_context_sha256=expected, **panels.splits)
 
 
 @pytest.mark.parametrize("family", ("qwen", "llama"))

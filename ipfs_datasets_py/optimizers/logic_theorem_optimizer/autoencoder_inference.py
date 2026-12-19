@@ -347,7 +347,7 @@ def _check_profiled_evaluation_outputs(cycle, request, evaluation, generation, c
                 or not (0 <= bos < vocab and 0 <= eos < vocab) or bos == eos):
             raise ValueError(f"{scope} saved tokenizer vocabulary and BOS/EOS differ")
         expected_tokens = {"vocab_size": vocab, "bos_token_id": bos, "eos_token_id": eos}
-        if not profiled_qwen:
+        if not profiled_qwen and (scope != "v8" or not _reviewed_context_projection(request["training_context"])):
             decoder = _reviewed_generation_tokenizer(request["assets"], expected_tokens, scope=scope)
         elif scope == "v9":
             contexts = worker._parse_json(worker._reviewed_decoder_artifact(
@@ -357,7 +357,7 @@ def _check_profiled_evaluation_outputs(cycle, request, evaluation, generation, c
                 last, request, rows, contexts, contexts_sha256, expected_tokens, scope=scope)
         else:
             decoder = _replay_saved_rich_generation_inputs(last, request, payload["producer_arguments"],
-                generation["input_commitment"], expected_tokens)
+                generation["input_commitment"], expected_tokens, scope=scope)
         time_limit_supported = profiled_qwen or request["generation_policy"]["max_generation_seconds"] is not None
         for item in raw:
             _check_reviewed_generation_terminal(item, vocab=vocab, bos=bos, eos=eos,
@@ -1122,27 +1122,31 @@ def _replay_saved_source_inputs(call, request, rows, contexts, contexts_sha256, 
     return tokenizer
 
 
-def _replay_saved_rich_generation_inputs(call, request, arguments, commitment, expected_tokens):
+def _replay_saved_rich_generation_inputs(call, request, arguments, commitment, expected_tokens, *, scope):
     """Rebuild the exact rich source wires and tokens without reopening a model."""
     from ...logic.autoformal import training_cycle_inputs as inputs
     from . import autoencoder_training_worker as worker
 
     training = request.get("training_context")
     if type(training) is not dict or training.get("transport") not in ("shared_json_v2", "shared_json_v3", "shared_json_v4"):
-        raise ValueError("v10 saved rich generation input requires the requested lossless TRAIN context")
+        raise ValueError(f"{scope} saved rich generation input requires the requested lossless TRAIN context")
     transport = training["transport"]
-    budget = request["generation_policy"]["context_budget_profile"]
+    budget = request["generation_policy"].get("context_budget_profile")
+    projection = _reviewed_context_projection(training)
+    expected_context = (inputs.REVIEWED_SOURCE_EXEMPLAR_CONTEXT_SCOPE if projection
+                        else "complete_replayed_TRAIN_rich_examples")
     if (training.get("context_budget_profile") != budget
             or commitment.get("context_profile") != training.get("profile")
             or commitment.get("context_inputs_sha256") != training.get("context_inputs_sha256")
             or commitment.get("context_transport") != transport
             or commitment.get("shared_context_schema") != inputs.REVIEWED_SHARED_CONTEXT_SCHEMAS[transport]
-            or commitment.get("supplied_context_supported") != "complete_replayed_TRAIN_rich_examples"):
-        raise ValueError("v10 saved rich generation input differs from the request-pinned TRAIN context")
+            or commitment.get("supplied_context_supported") != expected_context
+            or _reviewed_context_projection(commitment) != projection):
+        raise ValueError(f"{scope} saved rich generation input differs from the request-pinned TRAIN context")
 
     contexts = worker._parse_json(worker._reviewed_decoder_artifact(
         worker.CheckpointArtifact.from_dict(request["source_contexts_artifact"]), limit=4 * 1024**2))
-    decoder = _reviewed_generation_tokenizer(request["assets"], expected_tokens, scope="v10")
+    decoder = _reviewed_generation_tokenizer(request["assets"], expected_tokens, scope=scope)
     # The original callback arguments already contain the ordered source text
     # and retrieved TRAIN records. The preparer receives no reference targets.
     try:
@@ -1151,15 +1155,17 @@ def _replay_saved_rich_generation_inputs(call, request, arguments, commitment, e
             expected_source_contexts_sha256=commitment["source_contexts_sha256"],
             expected_context_records_sha256=commitment.get("context_records_sha256"),
             tokenizer=decoder, max_source_tokens=request["max_source_tokens"],
-            context_transport=transport, context_budget_profile=budget)["receipt"]
+            context_transport=transport, context_budget_profile=budget,
+            context_projection=projection.get("context_projection"))["receipt"]
     except inputs.ReviewedDecoderInputValidationError as error:
-        raise ValueError("v10 saved rich generation input differs from the original source or TRAIN records") from error
+        raise ValueError(f"{scope} saved rich generation input differs from the original source or TRAIN records") from error
     if (inputs._reviewed_wire(call.get("input_receipt")) != inputs._reviewed_wire(replayed)
             or call.get("source_arguments_sha256") != replayed["source_arguments_sha256"]
             or call.get("source_records_sha256") != replayed["prepared_records_sha256"]
+            or _reviewed_context_projection(replayed) != projection
             or any(type(commitment.get(key)) is not int or commitment[key] != replayed[key]
                    for key in ("max_context_bytes", "max_context_tokens", "max_expanded_context_bytes"))):
-        raise ValueError("v10 saved rich generation input receipt differs from the replayed source and tokens")
+        raise ValueError(f"{scope} saved rich generation input receipt differs from the replayed source and tokens")
     return decoder
 
 
@@ -1618,7 +1624,8 @@ def _check_reviewed_generation_policy(request, policy):
         raise ValueError("generation policy differs from the original request")
 
 
-def _check_reviewed_evaluation_outputs(cycle, request, *, physical_corpus_handoff=None):
+def _check_reviewed_evaluation_outputs(cycle, request, *, physical_corpus_handoff=None,
+                                       approved_context_policy=None):
     """Check the closed output set against its original child byte descriptors.
 
     Call after caller-owned completion callbacks. This authenticates local
@@ -1675,9 +1682,15 @@ def _check_reviewed_evaluation_outputs(cycle, request, *, physical_corpus_handof
                 commitment.get("context_profile") != context["profile"]
                 or commitment.get("context_inputs_sha256") != context["context_inputs_sha256"]
                 or commitment.get("context_transport") != context["transport"]
+                or _reviewed_context_projection(commitment) != _reviewed_context_projection(context)
                 or cycle.get("current_training_policy_admission_sha256") !=
                    _reviewed_context_policy_admission_sha256(context)):
             raise ValueError("saved aggregate TRAIN context commitments differ from the original request")
+        if approved_context_policy is not None and context is not None and _reviewed_context_projection(context):
+            _check_reviewed_context_transport_policy(context, approved_context_policy)
+            if (commitment.get("context_records_sha256") != approved_context_policy["context_record_population_sha256"]
+                    or commitment.get("rich_payload_sha256") != approved_context_policy["rich_payload_sha256"]):
+                raise ValueError("saved source-exemplar TRAIN selection differs from the approved parent policy")
         if digest_omitted:
             from ...logic.autoformal import training_cycle_inputs as inputs
             if (set(commitment) != policy_keys | {"source_sha256", "exposure_sha256", "supplied_context_supported"}
@@ -1734,6 +1747,22 @@ def _reviewed_aggregate_training_context(context):
     return context.get("profile") == structured.AGGREGATE_CONTEXT_V4_PROFILE
 
 
+def _reviewed_context_projection(value):
+    """Read the complete opt-in commitment from a request or observation."""
+    import re
+    from ...logic.autoformal.training_cycle_inputs import REVIEWED_SOURCE_EXEMPLAR_PROJECTION
+
+    fields = ("context_projection", "projected_context_records_sha256")
+    projection = {key: value[key] for key in fields if key in value}
+    if projection:
+        mode = projection.get("context_projection")
+        pin = projection.get("projected_context_records_sha256")
+        if (type(mode) is not str or mode != REVIEWED_SOURCE_EXEMPLAR_PROJECTION
+                or type(pin) is not str or re.fullmatch(r"[0-9a-f]{64}", pin) is None):
+            raise ValueError("exact reviewed source-exemplar projection and digest required")
+    return projection
+
+
 def _check_reviewed_aggregate_training_context(request, context):
     """Validate the closed physical envelope before reading component bodies."""
     import re
@@ -1746,6 +1775,7 @@ def _check_reviewed_aggregate_training_context(request, context):
     schema = request["schema"]
     context_fields = {"profile", "transport", "components", "admission_inputs_sha256",
                       "context_inputs_sha256", "retrieval_rows_artifact"}
+    context_fields.update(_reviewed_context_projection(context))
     if schema == "reviewed-source-evaluation-request/v10":
         context_fields.add("context_budget_profile")
         if context.get("context_budget_profile") != request["generation_policy"]["context_budget_profile"]:
@@ -2167,6 +2197,8 @@ def _execute_reviewed_evaluation_request(request_artifact, *, parent_client):
         context_options = {"context_profile": context["profile"], "current_context_inputs_provider": current_context_inputs,
             "expected_context_inputs_sha256": context["context_inputs_sha256"],
             "context_policy_guard": parent_client.context_policy_guard, "context_transport": context["transport"]}
+        if "context_projection" in context:
+            context_options["context_projection"] = context["context_projection"]
     elif context is not None:
         training_registry = _ReviewedReadOnlyArtifacts()
 
@@ -2648,8 +2680,11 @@ def run_reviewed_source_inference_cycle(config, cli, *, owner, source_guard, ass
                     final_admission_provider()
                     server._guard_parent()
             # Every caller callback is finished before checking the final child bytes.
+            replay_options = {"physical_corpus_handoff": physical_handoff}
+            if context is not None and _reviewed_context_projection(context):
+                replay_options["approved_context_policy"] = json.loads(last_context_policy)
             evaluation_key = _check_reviewed_evaluation_outputs(cycle, request,
-                physical_corpus_handoff=physical_handoff)
+                                                                **replay_options)
             worker._reviewed_decoder_artifact(cycle_reference, limit=REVIEWED_EVALUATION_OUTPUT_LIMIT, load=False)
             audit_reference = candidate_audit_reference = None
             if audit_wire is not None or candidate_audit_wire is not None:
@@ -2758,6 +2793,15 @@ def _check_reviewed_context_transport_policy(context, policy):
     """
     if type(context) is not dict or type(policy) is not dict:
         raise ValueError("ordinary context transport policy mappings required")
+    projection = _reviewed_context_projection(context)
+    if projection != _reviewed_context_projection(policy):
+        raise ValueError("reviewed source-exemplar projection differs from the pinned request")
+    if projection:
+        import re
+
+        if not all(type(policy.get(key)) is str and re.fullmatch(r"[0-9a-f]{64}", policy[key]) is not None
+                   for key in ("context_record_population_sha256", "rich_payload_sha256")):
+            raise ValueError("source-exemplar policy requires complete reviewed TRAIN selection commitments")
     if "transport" in context:
         from ...logic.autoformal import training_cycle_inputs as inputs
         from . import autoencoder_training_worker as worker
