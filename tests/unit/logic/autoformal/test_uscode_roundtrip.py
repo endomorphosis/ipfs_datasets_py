@@ -128,6 +128,22 @@ def test_provision_scale_is_pinned_and_the_development_choice_is_not_a_fallback(
         p.load_effect_scale(tmp_path,key)
 
 
+
+def test_provision_finite_language_is_not_greedy_or_a_hardwired_modal_label(monkeypatch):
+    original = "Nothing in this section shall be construed to require filing."
+    stream,table,options,term = p._effect_language(original,"encode")
+    assert len(set(options)) == len(options) >= 8
+    assert term == p.effect_term(p._effect_fields(original,p.source.provision_effect(original)))
+    assert stream == p._effect_stream(original,"encode")[0]
+    candidates = [p._effect_output(o.split(),"encode",table) for o in options]
+    assert term in candidates and {p.parse_effect_term(x)[6] for x in candidates} == {"inclusion","exclusion"}
+    assert all(p.parse_effect_term(x)[4] == "filing" for x in candidates)
+    monkeypatch.setattr(p.source,"provision_effect",lambda *_:pytest.fail("decoder source access"))
+    _,table,options,control = p._effect_language(term,"decode")
+    assert control == original and len(options) >= 8
+    assert original in [p._effect_output(x.split(),"decode",table) for x in options]
+
+
 def test_effect_options_are_scoped_and_retain_conditions():
     t = "Nothing in this section shall preclude an appeal if a notice is filed."
     q = p.source.provision_effect(t)

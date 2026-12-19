@@ -7,6 +7,90 @@ import pytest
 from ipfs_datasets_py.logic.autoformal import uscode_proof_feedback as pr
 
 
+
+def test_provision_frame_links_do_not_select_a_meaning_or_fix_a_forecast():
+    p = pr.pairs
+    text = "Nothing in this section shall be construed to restrict access."
+    pin = p.sha(text.encode())
+    site = dict(member="usc02.xml",block=120,offset=0,stop=len(text),owner=91,node=113,flags=0,
+                id="usc02.xml:120:0",effect=p.source.provision_effect(text),kind="s",
+                text_sha256=pin,block_sha256=pin,prior="outside")
+    row = dict(p._effect_row(site,text,dict(block=120,sha256=pin,split="train")),
+               edges=dict(definitions=[],references=[],semantic_resolution=False))
+    frame,subject = pr._effect_frame(row)
+    assert frame.startswith((subject+"[").encode()) and frame.endswith(b"].\n")
+    assert len(frame.split(b" -> "))==7 and row["edges"]["semantic_resolution"] is False
+    assert pr._effect_frame(dict(row,edges=dict(references=[1])))[0]!=frame
+    decision = dict(split="train",decision="selected",id=row["id"])
+
+    def emit(source,value):
+        return dict(input_sha256=p.sha(source.encode()),generated=True,value=value,
+                    target_access=False,status="generated")
+
+    term = row["term"]
+    wrong = p.parse_effect_term(term)
+    wrong = list(wrong)
+    wrong[0],wrong[1] = "",wrong[0]+wrong[1]
+    wrong[6],wrong[7] = "inclusion","O"
+    alternate = p.effect_term(wrong)
+    forecasts = dict(encode=emit(text,alternate),decode=emit(term,text),through_lean=emit(alternate,text),
+                     through_prose=emit(text,alternate))
+    observation = pr._effect_results(row,decision,forecasts,None)
+    assert observation["through_lean_exact"] and not observation["encode_exact"] and observation["preserved_wrong_roles"]
+    assert observation["decode_exact"] and not observation["both_exact"]
+    table = pr._effect_census([row],[observation],{row["id"]:decision})
+    assert table["prior:outside"]["both_exact"]==0 and table["all"]["through_lean_exact"]==1
+    assert table["cohort:selected:train"]["encode_exact"]==0
+    with pytest.raises(ValueError,match="unbound provision"):
+        pr._effect_results(row,decision,dict(forecasts,through_lean=emit(term,text)),None)
+    with pytest.raises(ValueError,match="unbound provision"):
+        pr._effect_results(row,decision,dict(forecasts,decode=dict(forecasts["decode"],target_access=True)),None)
+    with pytest.raises(ValueError,match="mixed provision"):
+        pr._effect_infer_group(None,[row,dict(row,split="holdout")])
+    with pytest.raises(ValueError,match="missing sealed"):
+        pr._effect_infer([dict(row,split="canary")],{row["id"]:dict(decision,split="canary")},None,{},2)
+
+
+def test_provision_coverage_increments_only_unique_outside_sites():
+    prior = dict(parts=110,prior=50,open_checked=40,gap=20)
+    labels = dict(prior=4,direct=9,checked=3,outside=12)
+    graph = dict(prior=prior,inputs=dict(coverage="f"*64),survey={"parts":110,**{"candidate:"+k:v for k,v in labels.items()}})
+    counts = {"prior:"+k:dict(rows=n,encode_exact=n-1,both_exact=n-2) for k,n in labels.items()}
+    result = pr._effect_increase(graph,counts)
+    assert result["remaining"]==8 and result["starting_union"]==90
+    assert result["additional_exact_forward"]==11 and result["additional_rule_only"]==1
+    assert result["additional_exact_both"]==10 and not result["semantic_resolution"]
+    counts["prior:outside"]["rows"] += 1
+    with pytest.raises(ValueError,match="incomplete provision"):
+        pr._effect_increase(graph,counts)
+
+
+def test_effect_control_needs_one_active_separating_assignment_for_all_readings():
+    p = pr.pairs
+    positive = ["","this section","shall ","apply","to notices","direct","inclusion","O"]
+    negative = [*positive]
+    negative[2],negative[6],negative[7] = "shall not ","exclusion","ON"
+    case = dict(case="a",category=True,live=False,at_zero=True,
+                status=dict(inclusion=[False,True],exclusion=[True,False]),
+                modals=dict(required=True,forbidden=False,requiredOmission=False,noDuty=False))
+    frames = {"shared":{"cases":[case]},"independent":{"cases":[]}}
+    assert pr._effect_witness(frames,positive,negative) is None
+    case["live"] = True
+    witness = pr._effect_witness(frames,positive,negative)
+    assert witness["case"] == "a" and witness["active"]
+    assert set(witness["source"].values()) == {True} and set(witness["control"].values()) == {False}
+    case["modals"]["requiredOmission"] = True
+    assert pr._effect_witness(frames,positive,negative) is None
+    with pytest.raises(ValueError,match="changed provision"):
+        pr._effect_witness(frames,positive,[*negative[:4],"to applications",*negative[5:]])
+    assert all(r[6]=="exclusion" and r[3:6]==positive[3:6] for r in pr._effect_rivals(positive))
+    cases = pr._effect_contrasts({"shared":frames["shared"]})
+    record = cases["exclusion/ON"]
+    assert record["interpretations"] == ["exclusion","forbidden","requiredOmission"]
+    assert record["control"] == "control/inclusion" and record["meaning_selected"] is False
+    assert len(record["contexts"]["shared/separate"]["observations"]) == 2
+
+
 def _anonymous_example(*, details=False):
     from ipfs_datasets_py.logic.autoformal import uscode_roundtrip as p
     text = "Consider—\none;\ntwo;\nwhere applicable."

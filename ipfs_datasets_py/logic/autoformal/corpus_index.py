@@ -2690,6 +2690,222 @@ def published_provision_effects(directory, *, coverage, counts, crosswalk=None):
             "incomplete provision ledger")
 
 
+
+_EFFECT_APPLICATIONS = "6bb0817a70d445e0131d625e22784e2ae5c86048260c64c60f77156b823950a0"
+
+
+def _effect_role(site,lo,hi):
+    """Coordinates belong to a block. Identify whole roles and proper subspans separately."""
+    left,right = lo-site["offset"],hi-site["offset"]
+    positions = site["effect"]["positions"]
+    matches = [(name,"whole" if (a,b)==(left,right) else "inside")
+               for name,(a,b) in positions.items() if a<=left<right<=b]
+    from .uscode_uslm import require
+    require(len(matches)<=1 and lo<hi,"overlapping provision roles")
+    return matches[0] if matches else ("unassigned","boundary")
+
+
+def _effect_edges(site, text, block, queries, heads, labels, terms, groups, profiles, counts):
+    """Attach prior probes, including competing heads, by exact occurrence. Never choose an authority."""
+    from .uscode_uslm import sha, require, wire
+
+    start,stop = site["offset"],site["stop"]
+    require(sha(text.encode())==site["block_sha256"] and sha(text[start:stop].encode())==site["text_sha256"],
+            "different provision text")
+    if not block:
+        require(not queries,"query without an indexed occurrence")
+        return dict(definitions=[],references=[],mentions=0,semantic_resolution=False)
+    require(block["member"]==site["member"] and block["block"]==site["block"] and block["owner"]==site["owner"]
+            and block["node"]==site["node"] and not block["status_in_path"]
+            and not block["applicability_assessed"] and block["source_sha256"]==site["block_sha256"],
+            "different indexed provision")
+    def check(item):
+        a,b = item["range"]
+        require(0<=a<b<=len(text) and item["span_sha256"]==sha(text[a:b].encode()) and
+                item["utf8"]==[len(text[:k].encode()) for k in (a,b)],"different provision link range")
+        return a,b
+    mentions = {tuple(m["range"]):m for m in block["mentions"]
+                if m["range"][0]<stop and m["range"][1]>start}
+    links,refs = [],[]
+    for ref in block["references"]:
+        a,b = check(ref)
+        if a<stop and b>start:
+            role,match = _effect_role(site,a,b)
+            refs.append(dict(ref,role=role,match=match))
+            counts["reference:"+ref["status"]] += 1
+    for q in queries:
+        lo,hi = q["start"],q["stop"]
+        mention = mentions.get((lo,hi))
+        require(mention and check(mention)==(lo,hi) and start<=lo<hi<=stop,"misplaced definition use")
+        exact = {identity:lookup for lookup,identity,_ in
+                 _exact_definition_links(text[lo:hi],mention,block,heads,labels)}
+        group = groups[q["candidate_set"]]
+        profile = profiles[q["profile"]]
+        require(group["index"] == q["candidate_set"] and group["member"] == site["member"]
+                and group["profile"] == profile["index"] == q["profile"]
+                and not group["meaning_selected"] and not group["applicability_verified"]
+                and [j["sequence"] for j in group["heads"]] == q["heads"],
+                "changed provision query profile")
+        choices = []
+        for head in group["heads"]:
+            term = terms[head["sequence"]]
+            identity = term["id"]
+            require(identity in exact and term["frame"] == heads[identity]["frame"] and term["slot_values"]==head["slot"]
+                    and term["original_sha256"]==heads[identity]["hypothesis_sha256"]
+                    and term["head"]==heads[identity]["head"] and term["member"]==site["member"]
+                    and term["terminal"] is not None and not term["meaning_selected"],"changed provision definition")
+            choices.append(dict(id=identity,lookup=exact[identity],frame=term["frame"],reading=term["interpretation"],
+                                terminal=term["terminal"],chain=term["chain"],occurrence=head["sequence"],
+                                slot_values=head["slot"],roots=head["roots"],hypothesis_sha256=term["original_sha256"],
+                                frame_sha256=head["frame_sha256"],graphs=heads[identity]["readings"]))
+        role,match = _effect_role(site,lo,hi)
+        require(choices,"empty provision definition set")
+        links.append(dict(q,role=role,match=match,span_sha256=mention["span_sha256"],choices=choices,
+                          profile_sha256=sha(wire(profile)),applicability_verified=False))
+        counts["queries"] += 1
+        counts["competing"] += len(choices)>1
+        counts["choices"] += len(choices)
+        counts["term:"+role+":"+match] += 1
+        counts["unresolved_terms"] += q["direction_open"] or q["location_open"]
+        for name,c in profile["comparisons"].items():
+            counts["conditional_opposition:"+name] += bool(c["counts"].get("same") or c["counts"].get("bridge"))
+            counts["compatible:"+name] += bool(c["compatible"])
+    counts["references"] += len(refs)
+    counts["mentions"] += len(mentions)
+    counts["sites_with_terms"] += bool(links)
+    counts["sites_with_references"] += bool(refs)
+    return dict(definitions=links,references=refs,mentions=len(mentions),semantic_resolution=False)
+
+
+def provision_links(*, directory, manifest_sha256, books, bodies, applications, meanings, navigation,
+                    local_scopes, crosswalk, coverage, counts, out):
+    """Join the fixed effects census to the checked application and graph ledgers.
+
+    This descriptive pass requires neither a model nor a second term index.
+    It reads the full historical release, so it cannot provide training labels.
+    The earlier use mask precedes the current coverage ledger. Keep both.
+    """
+    import json
+    from collections import Counter
+    from itertools import groupby
+    from pathlib import Path
+    from . import uscode_definitions as d, uscode_roundtrip as pairs, uscode_uslm as u
+    from . import legal_relational_contrast as contrast
+    from .uscode_uslm import require,file_sha,wire,sha
+    from ...optimizers.logic_theorem_optimizer import uscode_archive_resume as custody
+
+    out = custody._canonical(out,existing=False)
+    require(not counts and not out.exists() and all(custody._canonical(p,directory=True) not in out.parents
+        for p in (directory,books,bodies,applications,meanings,navigation,local_scopes,crosswalk,coverage)),
+        "fresh provision index output required")
+    def read(path,pin):
+        return d._pinned_json(custody._canonical(path),pin)
+    m = read(directory/"manifest.json",manifest_sha256)
+    public = read(books/"corpus/books.json",u._PUBLIC_BOOKS_SHA256)
+    prior = read(coverage/"summary.json",_EFFECT_PRIOR)
+    app = read(applications/"receipt.json",_EFFECT_APPLICATIONS)
+    nav = read(navigation/"manifest.json",app["navigation_sha256"])
+    body = read(bodies/"receipt.json",app["bodies_sha256"])
+    require(app["schema"]==d._TERM_USE_SCHEMA and app["passed"] and app["import_passed"]
+            and not app["meaning_selected"] and not app["applicability_verified"] and not app["credited_as_complete_clause"]
+            and app["source_archive"]==public["archive_sha256"]==nav["archive"]==body["archive_sha256"]
+            and public["inventory_sha256"]==nav["inventory_sha256"]==app["inventory_sha256"]
+            and app["graphs_sha256"]==nav["graphs_sha256"] and app["definitions_sha256"]==nav["definitions_sha256"]
+            and app["source_sha256"]==file_sha(custody._canonical(books/"lean/library/USCodeApplications.lean"))
+            and public["members"]==body["members"] and public["lake"]["sources"]==body["lake"]["sources"]
+            and m["schema"]==pairs._EFFECT_SCHEMA and m["sites"]==file_sha(custody._canonical(directory/"sites.jsonl"))
+            and m["coverage_sha256"]==_EFFECT_PRIOR and m["books_sha256"]==prior["books_sha256"]==u._PUBLIC_BOOKS_SHA256
+            and m["crosswalk_sha256"]==public["crosswalk_sha256"]==app["crosswalk_sha256"],
+            "different provision or definition release")
+    for folder,names in ((navigation,("blocks.jsonl","definitions.jsonl","labels.jsonl")),
+                         (meanings,("terms.jsonl","receipt.json")),(local_scopes,("receipt.json","summary.json")),
+                         (applications,("summary.json","mentions.tsv.gz","sets.jsonl.gz","parts.tsv.gz","observed.tsv")),
+                         (crosswalk,("manifest.json","parents.jsonl",*(k+".jsonl" for k in u.member_names())))):
+        for name in names:
+            custody._canonical(folder/name)
+    local = dict(app,applications=applications,applications_sha256=_EFFECT_APPLICATIONS,local_scopes=local_scopes)
+    source = d._modal_sources(local)
+    summary = source.json("applications","summary.json")
+    controls = source.json("local_scopes","summary.json")["controls"]
+    profiles = summary["profiles"]
+    dispatch = app["dispatch"]
+    require(dispatch["passed"] and dispatch["match"] and dispatch["rows"]==app["counts"]["rows"]
+            and file_sha(applications/"observed.tsv")==dispatch["observed_sha256"]==dispatch["expected_sha256"]
+            and summary["counts"]==app["counts"] and len(profiles)==app["counts"]["patterns"],
+            "unbound term-application responses")
+    for j,profile in enumerate(profiles):
+        expected = contrast._application_models(profile["pattern"],controls)
+        for cell in expected.values():
+            cell.pop("probes")
+        require(profile["index"]==j and profile["comparisons"]==expected,"different term comparisons")
+    terms = list(d._meaning_records(meanings,app["meanings_sha256"],local=local))
+    groups = [json.loads(raw) for raw in d._part_compressed(local,source,"sets.jsonl.gz",ledger="applications")]
+    heads,labels,blocks = _linked_bodies(bodies,body,navigation,nav)
+    require(len(groups)==summary["counts"]["sets"] and len(terms)==len(heads), "changed application inputs")
+    cross = u.open_crosswalk(crosswalk,inventory_sha256=public["inventory_sha256"],crosswalk_sha256=m["crosswalk_sha256"])
+    parents = u._crosswalk_stream(crosswalk,cross)
+    query_counts = Counter()
+    roster = d._part_compressed(local,source,"parts.tsv.gz",ledger="applications")
+    queries = d._nominal_queries(local,source,query_counts)
+    survey, selected = Counter(), {}
+    def join():
+        for member,number,text,parts,block in blocks:
+            for part in parts:
+                if part[7] not in ("s","f"):
+                    continue
+                cells = next(roster,b"").decode().removesuffix("\n").split("\t")
+                key = member,number,part[5]
+                require(len(cells)==6 and cells[:3]==list(map(str,key)), "displaced provision term roster")
+                uses = []
+                for _ in range(int(cells[4])):
+                    index,item = next(queries,(None,None))
+                    require(index==key and item["prior_mask"]==int(cells[3]),"displaced provision query")
+                    uses.append(item)
+                selected[key] = (text,block,uses)
+            yield member,number,text,parts
+            for part in parts:
+                selected.pop((member,number,part[5]),None)
+
+    out.mkdir()
+    locations = groupby(join(),lambda row:row[0])
+    with (directory/"sites.jsonl").open("rb") as sites,(out/"rows.jsonl").open("xb") as handle:
+        for name in u.member_names():
+            if prior["titles"][name]["blocks"]:
+                key,stream = next(locations,(None,()))
+                require(key==name,"missing indexed book")
+            else:
+                stream = ()
+            path = custody._canonical(coverage/(name+".tsv"))
+            require(file_sha(path)==prior["files"][path.name],"changed provision history")
+            with path.open("rb") as ledger:
+                for site,wording,parent in _effect_sites(name,stream,ledger,parents,survey):
+                    require(wire(site)==next(sites,None),"different provision source occurrence")
+                    if wording is None:
+                        continue
+                    row = pairs._effect_row(site,wording,parent)
+                    text,block,uses = selected[(site["member"],site["block"],site["offset"])]
+                    edges = _effect_edges(site,text,block,uses,heads,labels,terms,groups,profiles,counts)
+                    handle.write(wire(dict(row,edges=edges)))
+                    counts["sites"] += 1
+            survey["books"] += 1
+        require(next(sites,None) is None,"unread provision occurrence")
+    require(next(locations,None) is None and not selected and next(parents,None) is None
+            and next(roster,None) is None and next(queries,None) is None and survey==m["survey"]
+            and counts["sites"]==survey["candidates"] and query_counts["mentions"]==summary["counts"]["mentions"]
+            and query_counts["queries"]==summary["counts"]["queries"], "incomplete provision graph")
+    inputs = dict(applications=_EFFECT_APPLICATIONS,meanings=app["meanings_sha256"],navigation=app["navigation_sha256"],
+                  graphs=app["graphs_sha256"],bodies=app["bodies_sha256"],books=u._PUBLIC_BOOKS_SHA256,
+                  cohort=manifest_sha256,coverage=_EFFECT_PRIOR,sites=m["sites"])
+    u._snapshot_write(out/"profiles.json",wire(profiles))
+    result = dict(schema="legal-uslm-provision-links/v1",inputs=inputs,prior=prior["counts"],survey=survey,
+                  counts=counts,query_census=query_counts,meaning_selected=False,applicability_verified=False,
+                  training_qualified=False,model_inference=False,independent_review_required=False,
+                  rows_sha256=file_sha(out/"rows.jsonl"),profiles_sha256=file_sha(out/"profiles.json"),
+                  producer_sha256=file_sha(Path(__file__)))
+    u._snapshot_write(out/"receipt.json",wire(result))
+    return result
+
+
 def _item_cases(shape, children, join):
     """An all-AND path is necessary, an all-OR path sufficient. Test both converses.
 

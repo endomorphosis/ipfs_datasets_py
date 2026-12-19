@@ -5,6 +5,31 @@ import pytest
 from ipfs_datasets_py.logic.autoformal import corpus_index as ci, uscode_uslm as u
 
 
+def test_provision_graph_keeps_byte_and_character_offsets_separate():
+    from collections import Counter
+    source = "§9. This section applies to filings."
+    a,b = source.index("This"),source.index("applies")-1
+    c,d = source.index("filings"),len(source)-1
+    pin = u.sha(source.encode())
+    site = dict(member="usc02.xml",node=92,owner=5,block=70,block_sha256=pin,offset=a,stop=len(source),
+                text_sha256=u.sha(source[a:].encode()),effect=u.provision_effect(source[a:]))
+    assert ci._effect_role(site,a,b)==("origin","whole")
+    assert ci._effect_role(site,c,d)==("target","inside")
+    assert ci._effect_role(site,a-1,b)==("unassigned","boundary")
+    ref = dict(range=[c,d],utf8=[c+1,d+1],span_sha256=u.sha(source[c:d].encode()),status="unique_address")
+    block = dict(member="usc02.xml",block=70,node=92,owner=5,source_sha256=pin,status_in_path=False,
+                 applicability_assessed=False,references=[ref],mentions=[])
+    counts = Counter()
+    def edges():
+        return ci._effect_edges(site,source,block,[],{},{},[],[],[],counts)
+    result = edges()
+    assert result["references"]==[dict(ref,role="target",match="inside")]
+    assert not result["semantic_resolution"] and counts["reference:unique_address"]==1
+    ref["utf8"] = ref["range"]
+    with pytest.raises(ValueError,match="link range"):
+        edges()
+
+
 def test_effect_census_verifies_even_empty_books(tmp_path,monkeypatch):
     from collections import Counter
     from ipfs_datasets_py.logic.autoformal import uscode_definitions as d

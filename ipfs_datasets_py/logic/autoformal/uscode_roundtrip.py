@@ -11070,6 +11070,64 @@ def replay_effect_scale(directory, *, out, from_scratch=False, hidden=32):
                 holdout_read=False, canary_read=False, model_promoted=False, **_LIMITS)
 
 
+
+_EFFECT_SEARCH = "legal-uslm-effect-spelling-options/v1"
+
+
+def _effect_language(value,direction):
+    """A source-grammar control with explicit intervention on the printed force.
+
+    The grammar supplies the head and token boundaries. Candidate production
+    sees only the supplied side. The neural scorer gets unmarked options.
+    """
+    stream,table = _effect_stream(value,direction)
+    if direction=="decode":
+        fields = parse_effect_term(value)
+    else:
+        proposal = source.provision_effect(value)
+        require(proposal and proposal["status"] == "hypothesis", "no visible provision operator")
+        fields = _effect_fields(value,proposal)
+    _,origin,_,verb,complement,_,_,_ = fields
+    # Preserve the verbal root. Offer both inclusion and exclusion even if
+    # every possible polarity was not seen in this training split.
+    root = source._EFFECT_VERBS[verb]
+    candidates = [fields]
+    for prefix,aux in (("","shall "),("","shall not "),("","does not "),("Nothing in ","shall "),
+                       ("","must "),("","must not "),("","shall be construed to "),
+                       ("","shall not be construed to "),("","is intended to "),
+                       ("","shall be interpreted to "),("","shall not be interpreted to "),
+                       ("Nothing in ","shall be construed to "),("Nothing in ","shall be interpreted to ")):
+        status,mode,via,_ = source._effect_options(prefix,aux,root)
+        candidates.append([prefix,origin,aux,root,complement,via,status,mode])
+    options = {}
+    inverse = "decode" if direction=="encode" else "encode"
+    for i,trial in enumerate(candidates):
+        output = effect_term(trial) if direction=="encode" else _effect_prose(trial)
+        try:
+            tokens,_ = _effect_stream(output,inverse,inputs={v:k for k,v in table.items()})
+            require(_effect_output(tokens.split(),direction,table)==output, "missing provision option")
+        except ValueError:
+            if not i:
+                raise
+            continue
+        if not i:
+            direct = output
+        options[tokens] = None
+    return stream,table,sorted(options,key=lambda k:sha(k.encode())),direct
+
+
+def compare_effect_languages(loaded,rows):
+    """Report deterministic spellings and neural ranking separately from free inference."""
+    value = _compare_local(loaded,rows,policy=_EFFECT_SEARCH,
+        generate=lambda v,d:_constrained_local(loaded,v,d,language=_effect_language,
+            stream_for=_effect_stream,emit=_effect_output,policy=_EFFECT_SEARCH,observable_only=True,maximum=192),
+        keys=lambda r:(r["choice"],r["channel"]))
+    value["scope"] = ("The control reuses the source grammar that creates the weak targets. "
+                      "Rank the printed force and channel on fixed source arguments, including EOS. "
+                      "A correct grammar replay is not independent evidence about source meaning.")
+    return value
+
+
 # Offline routes for the published USLM 119-102 paired evaluation checkpoints.
 # These hashes name the public catalog bytes. The files can be downloaded
 # independently without trusting a mutable Hub revision or unpickling data.

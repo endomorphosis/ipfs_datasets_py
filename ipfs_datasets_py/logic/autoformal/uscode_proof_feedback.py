@@ -7019,3 +7019,1017 @@ def check_published_groups(directory, profile, *, evidence, alternatives, proof,
                   seconds=sum(x["seconds"] + x.get("read_seconds",0) for x in reports))
     u._snapshot_write(out/"receipt.json", wire(result))
     return result
+
+
+# Explicit effects of a provision. Reuse the status and modal interpreters
+# under the same guards. No inference from a missing counterexample.
+def _effect_answers(sign, instructions, case, head):
+    require(sign in pairs._EFFECT_SIGNS and set(instructions) <= set(pairs._EFFECT_CASES)
+            and len(set(instructions)) == len(instructions) and type(head) is bool,
+            "unsupported effect readings")
+    return {sign:case["status"][sign][int(head)], **{k:case["modals"][k] for k in instructions}}
+
+
+def _effect_witness(frames, left, right):
+    """One active assignment must separate *all* source and all control readings.
+
+    This is a sensitivity test with common denotations and identified status
+    and conduct at zero. The pair does not rank interpretations of the source.
+    """
+    for side in (left,right):
+        pairs.effect_term(side)
+    require(left[1] == right[1] and left[3:6] == right[3:6], "changed provision referent or claim")
+    def answers(v,case):
+        options = pairs.source._effect_options(v[0],v[2],v[3])[-1]
+        return _effect_answers(v[6],options,case,case["at_zero"])
+    for profile in ("shared","independent"):
+        for case in frames[profile]["cases"]:
+            if not (case["category"] and case["live"]):
+                continue
+            a,b = answers(left,case),answers(right,case)
+            if set(a.values()).isdisjoint(b.values()):
+                return dict(profile=profile,case=case["case"],source=a,control=b,
+                            observed=sha(wire(case)),active=True,identified_status_and_conduct=True)
+    return None
+
+
+def _effect_contrasts(frames):
+    """Two independent assumptions about the status tested at the first world.
+
+    The opposite status is always a synthetic control. It is not a new
+    reading of unambiguous wording. This includes the nonmodal cases.
+    """
+    from . import legal_relational_contrast as contrast
+    result = {}
+    for sign,mode in (("inclusion","open"),("exclusion","open"),("inclusion","O"),
+                      ("exclusion","ON"),("exclusion","NShall"),("exclusion","NMust")):
+        opposite = "exclusion" if sign == "inclusion" else "inclusion"
+        instructions = contrast._CUE_READINGS[mode]
+        names = [sign,*instructions,"control/"+opposite]
+        entries = {}
+        for name,bank in frames.items():
+            require(name in ("shared","independent"), "unknown effect frames")
+            for tie in (False,True):
+                rows = []
+                for case in bank["cases"]:
+                    # Keep every inactive case once in the identified table.
+                    # Varying h adds no information when either guard fails.
+                    if not tie and not (case["category"] and case["live"]):
+                        continue
+                    for h in ([case["at_zero"]] if tie else [False,True]):
+                        values = _effect_answers(sign,instructions,case,h)
+                        rows.append(dict(case=case["case"]+"/"+str(int(h)),active=[
+                            case["category"] and case["live"]]*len(names),
+                            values=[*values.values(),case["status"][opposite][int(h)]]))
+                entry = contrast.compare_truths(rows,alternatives=names,assumptions=(
+                    "One source, claim and observation point. Both guards must be active. " +
+                    ("Identify status and conduct at zero." if tie else
+                     "Vary status independently of conduct on active assignments only.")))
+                control = next(p for p in entry["pairs"] if p["alternatives"] == [sign,names[-1]])
+                require(control["jointly_active"] > 0 and not control["coexistence_witnessed"]
+                        and control["disagreement"]["numerator"] == control["jointly_active"],"bad opposition test")
+                entries[name+("/identified" if tie else "/separate")] = entry
+        result[sign+"/"+mode] = dict(interpretations=names[:-1],control=names[-1],
+                                    contexts=entries,meaning_selected=False)
+    return result
+
+
+def _effect_rivals(fields):
+    """Change printed force, leaving origin, verb, complement and channel fixed.
+
+    Counterfactual strings serve as contrast controls. Do not conjugate the
+    embedded verb, change scope or introduce an unmarked auxiliary.
+    """
+    u = pairs.source
+    lead, origin, _, verb, target, channel, direction, _ = fields
+    if verb != u._EFFECT_VERBS[verb]:
+        return
+    for op,(cue,via) in sorted(u._EFFECT_OPERATOR.items()):
+        if via != channel or not cue:
+            continue
+        if cue == "do not ":
+            continue
+        for new in ([""] if direction=="exclusion" or cue.endswith("not ") else ["Nothing in "]):
+            status,mode,_,_ = u._effect_options(new,op,verb)
+            if status != direction:
+                yield [new,origin,op,verb,target,via,status,mode]
+
+
+def _effect_controls(rows,frames,vocab):
+    """Reuse a checked witness only for the same status and modal alternatives."""
+    from collections import Counter
+    certs, choices, cache, counts = {}, [], {}, Counter()
+    for r in rows:
+        key = r["id"]
+        fields = pairs.parse_effect_term(r["term"])
+        require(key == r["source"] and key not in certs and r["split"] == "train"
+                and pairs._effect_prose(fields) == r["wording"]
+                and sha(r["wording"].encode()) == r["source_sha256"]
+                and fields == pairs._effect_fields(r["wording"],r["site"]["effect"]),
+                "invalid provision training source")
+        samples = [pairs._effect_pair(r,k) for k in ("encode","decode")]
+        tables = [pairs._effect_stream(r[k],d)[1] for k,d in (("wording","encode"),("term","decode"))]
+        entry = certs[key] = dict(row_sha256=sha(wire(r)),comparisons=[])
+        counts["screened"] += 1
+        options = []
+        for rival in _effect_rivals(fields):
+            term = pairs.effect_term(rival)
+            signature = tuple(fields[5:]+rival[5:])
+            if signature not in cache:
+                cache[signature] = _effect_witness(frames,fields,rival)
+            witness = cache[signature]
+            if not witness:
+                counts["no_active_separation"] += 1
+                continue
+            # Reuse the original input's handles in both directions.
+            translations = [(term,"decode"),(pairs._effect_prose(rival),"encode")]
+            try:
+                words = [pairs._effect_stream(t,d,inputs={v:k for k,v in table.items()})[0]
+                         for (t,d),table in zip(translations,tables,strict=True)]
+            except ValueError:
+                counts["changed_literal_boundary"] += 1
+                continue
+            if any(set(s.split())-vocab for s in words):
+                counts["unavailable_token"] += 1
+                continue
+            require(all(pairs._effect_output(s.split(),sample["direction"],table) == t
+                        for s,sample,table,(t,_) in zip(words,samples,tables,translations,strict=True)),
+                    "different rival spelling")
+            options.append((dict(witness,term=term,mode=rival[-1]),words))
+        # A second spelling with the same mode is useful for spelling, but
+        # must not be counted as a second distinct semantic test.
+        options.sort(key=lambda x:(x[0]["profile"]!="shared",sha(wire([key,x[0]["term"]]))))
+        if len(options) < 2:
+            counts["insufficient_witnesses"] += 1
+            entry.update(status="insufficient_witnesses",available=len(options))
+            continue
+        first = options[0]
+        second = next((x for x in options[1:] if x[0]["mode"] != first[0]["mode"]),options[1])
+        selected = [first,second]
+        entry.update(status="used",comparisons=[x for x,_ in selected])
+        counts["used"] += 1
+        counts["two_modes"] += int(first[0]["mode"] != second[0]["mode"])
+        for option,_ in selected:
+            counts[option["profile"]] += 1
+        for i,sample in enumerate(samples):
+            rejected = [words[i] for _,words in selected]
+            require(len({sample["target"],*rejected}) == 3, "repeated provision reward")
+            choices.append(dict(id=sample["id"],target=sample["target"],rejected=rejected,reward=1.0))
+    require(len(choices) == counts["used"]*2 > 0 and counts["used"]+counts["insufficient_witnesses"] == len(rows),
+            "no checked provision alternatives")
+    return choices,certs,counts
+
+
+_EFFECT_CACHE = "legal-uslm-effect-frame-check/v1"
+_EFFECT_FIT = "legal-uslm-effect-feedback/v1"
+
+
+def _effect_local(local):
+    from . import uscode_definitions as d
+    require(local["proof_sha256"] == d._USLM_PROOF_SOURCE,"different proof input")
+    return d.local_rebuilt_corpus(local["proof"],manifest_sha256=local["proof_sha256"],
+        rebuilt=local["rebuilt"],rebuilt_sha256=local["rebuilt_sha256"],lake_executable=local["lake_executable"])
+
+
+def _effect_destination(out, *sources):
+    from ...optimizers.logic_theorem_optimizer import uscode_archive_resume as custody
+    out = custody._canonical(out,existing=False)
+    require(not out.exists() and all(custody._canonical(p,directory=True) not in out.parents for p in sources),
+            "fresh separate effect output required")
+    out.mkdir(exist_ok=False)
+    return out
+
+
+def check_effect_frames(reservations, *, local, out):
+    """Use an earlier input bank. Rebuild and evaluate before issuing a cache receipt."""
+    templates,frames = pairs._effect_templates(reservations)
+    checked = _effect_local(local)
+    out = _effect_destination(out,reservations,local["proof"],local["rebuilt"])
+    imports, reports = dict(checked["inputs"]), []
+    for unit in (pairs._effect_library(),pairs._effect_frame_unit(frames)):
+        result,compiled = _check_group_unit(checked,imports,unit,out/unit["module"])
+        reports.append(result)
+        imports.update(compiled)
+    files = {name+".json":_reservation_write(out,name,data) for name,data in (
+        ("templates",templates),("frames",frames),("contrasts",_effect_contrasts(frames)))}
+    require(all(file_sha(Path(k)) == v for k,v in checked["binaries"].items()),"changed provision binaries")
+    receipt = dict(schema=_EFFECT_CACHE,proof_sha256=local["proof_sha256"],rebuilt_sha256=local["rebuilt_sha256"],
+                   files=files,binaries_sha256=sha(wire(checked["binaries"])),reports=reports,
+                   parent=templates["source_receipt"],meaning_selected=False,passed=True)
+    _reservation_write(out,"receipt",receipt)
+    return receipt
+
+
+def _reopen_effect_unit(folder,record,unit,binaries):
+    """Recheck statements, capture, diagnostics and readback without loading a foreign object."""
+    from . import uscode_definitions as d
+    from ...optimizers.logic_theorem_optimizer import uscode_archive_resume as custody
+
+    module = unit["module"]
+    path = custody._canonical(folder/module,directory=True)
+    build = d._pinned_json(custody._canonical(path/"build.json"),record["build_sha256"])
+    require(record["module"] == module == build["module"]
+            and record["source_sha256"] == build["source_sha256"] == sha(unit["source"].encode())
+            and record["paths_sha256"] == build["theorems_sha256"] == sha(wire(unit["paths"]))
+            and record["axiom_reports"] == build["axiom_reports"] == len(unit["paths"]),
+            "different effect proof")
+    d._checked_module(path,build,binaries)
+    if "reader" not in unit:
+        require(record["rows"] == 0, "unrequested effect observations")
+        return
+    replay = d._pinned_json(custody._canonical(path/"dispatch.json"),record["dispatch_sha256"])
+    obs = d._pinned_json(custody._canonical(path/"replay.json"),replay["process_sha256"])
+    exe = d._saved_native_tool(obs,binaries,"lean","different effect reader")
+    d._require_clean_native_observation(obs,[exe,"--run","Replay.lean"],"unclean effect observation")
+    require(obs["stdout"] == unit["message"] and not obs["stderr"]
+            and replay["match"] is replay["passed"] is True
+            and record["rows"] == replay["expected"] == replay["rows"] == len(unit["locations"]) > 0
+            and record["reader_sha256"] == replay["source_sha256"] == sha(unit["reader"].encode())
+            == file_sha(custody._canonical(path/"Replay.lean"))
+            and record["readback_sha256"] == replay["observed_sha256"] == replay["expected_sha256"]
+            == sha(unit["expected"]) == file_sha(custody._canonical(path/"observed.tsv")),
+            "different effect replay")
+
+
+def reopen_effect_frames(reservations, *, local, cache_dir, cache_sha256):
+    from ...optimizers.logic_theorem_optimizer import uscode_archive_resume as custody
+
+    receipt = _pinned(custody._canonical(cache_dir/"receipt.json"),cache_sha256,canonical=True)
+    templates,frames = pairs._effect_templates(reservations)
+    checked = _effect_local(local)
+    require(receipt["schema"] == _EFFECT_CACHE and receipt["passed"] is True and receipt["meaning_selected"] is False
+            and receipt["parent"] == templates["source_receipt"] and
+            receipt["binaries_sha256"] == sha(wire(checked["binaries"]))
+            and all(receipt[k] == local[k] for k in ("proof_sha256","rebuilt_sha256")),
+            "different effect proof cache")
+    for name,data in (("templates.json",templates),("frames.json",frames),("contrasts.json",_effect_contrasts(frames))):
+        require(file_sha(custody._canonical(cache_dir/name)) == receipt["files"][name] == sha(wire(data)),
+                "changed effect interpretations")
+    for record,unit in zip(receipt["reports"],(pairs._effect_library(),pairs._effect_frame_unit(frames)),strict=True):
+        _reopen_effect_unit(cache_dir,record,unit,checked["binaries"])
+    return frames
+
+
+_EFFECT_RULE = ("Compare each arm to the frozen parent. Retain every correct validation direction and "
+                "exact cycle per example. Do not introduce a role error on preserved text. Rank by both "
+                "exact, then total correct directions, then lower sum of directional validation NLL. "
+                "Break ties by frozen, matched, checked, half. Never filter failures.")
+
+
+def _effect_selection(observations):
+    names = ("frozen","matched","checked","half")
+    require(set(observations) == set(names), "missing provision arm")
+    scores, retained = {}, {}
+    keep = ("encode_exact","decode_exact","through_lean","through_prose")
+    reference = observations["frozen"]["predictions"]
+    keys = [(v["id"],v["row_sha256"]) for v in reference]
+    require(len(keys) == len(set(keys)) > 0,"empty or duplicate provision validation")
+    def correct(v,k,ref):
+        if k in keep[:2]:
+            return v[k] is True
+        # The caller supplies actual references in a separate comparison.
+        return v.get(k,{}).get("value") == ref["term" if k=="through_prose" else "wording"]
+    for name in names:
+        value = observations[name]
+        rows, values = value["rows"],value["predictions"]
+        require(keys == [(v["id"],v["row_sha256"]) for v in values]
+                == [(r["id"],sha(wire(r))) for r in rows] and all(r["split"]=="validation" for r in rows),
+                "unmatched provision validation")
+        losses = []
+        for ref,base,pred in zip(rows,reference,values,strict=True):
+            dropped = [f for f in keep if correct(base,f,ref) and not correct(pred,f,ref)]
+            if pred["text_preserved"] and not pred["source_bound"] and not (
+                    base["text_preserved"] and not base["source_bound"]):
+                dropped.append("wrong_roles")
+            if dropped:
+                losses.append(dict(id=pred["id"],dropped=dropped))
+        retained[name] = dict(eligible=not losses,regressions=losses)
+        counts = value["counts"]
+        nll = sum(value["teacher_forced"][k]["nats_per_token"] for k in ("encode","decode"))
+        scores[name] = (counts["both_exact"],counts["encode_exact"]+counts["decode_exact"],-nll)
+    winner = max((n for n in names if retained[n]["eligible"]),key=scores.get)
+    return dict(rule=_EFFECT_RULE,retention=retained,winner=winner)
+
+
+def _effect_holdfree(directory,manifest_sha256,partitions):
+    """Read only development partitions. Keep the exact training order of the published checkpoint."""
+    train, validation = [pairs.read_effect_pairs(directory,manifest_sha256=manifest_sha256,partitions=partitions,
+        split=s,operation=pairs._OPERATIONS[s]) for s in ("train","validation")]
+    stage, = pairs._definition_batches(train)
+    return stage,validation
+
+
+def train_effect_feedback(directory, *, manifest_sha256, partitions, release, reservations, local,
+                          cache_dir, cache_sha256, out):
+    """Two fixed, schedule-matched updates and one half delta. Seal the choice on validation."""
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_feedback as learner
+    import torch
+
+    require(torch.get_num_threads()==1,"single thread for provision updates")
+    frames = reopen_effect_frames(reservations,local=local,cache_dir=cache_dir,cache_sha256=cache_sha256)
+    train, valid = _effect_holdfree(directory,manifest_sha256,partitions)
+    index = pairs._effect_catalog(release)
+    require(index["manifest_sha256"] == manifest_sha256,"changed effect source partition")
+    published = pairs._effect_training_files(release)
+    inputs = pairs._effect_examples(train)
+    model = pairs.load_effect_scale(release,pairs._EFFECT_SCALE)
+    parent = model["descriptor"]
+    require(inputs == published["train"][1] and pairs._effect_examples(valid) == published["validation"][1]
+            and sha(learner.raw(inputs)) == model["training"]["training_pairs_sha256"],
+            "changed example schedule")
+    for split,records in (("train",train),("validation",valid)):
+        require(all(p["record_sha256"]==sha(wire(r)) for p,r in zip(published[split][0],records,strict=True)),
+                "unbound provision row")
+    out = _effect_destination(out,directory,release,reservations,cache_dir,local["proof"],local["rebuilt"])
+    config = dict(schema=_EFFECT_FIT,manifest_sha256=manifest_sha256,scale_index=pairs._EFFECT_SCALE_INDEX,
+                  checkpoint=parent["sha256"],cache_sha256=cache_sha256,epochs=2,seed=1729,
+                  update_rate=0.00075,reward_weight=0.5,selection=_EFFECT_RULE,train=len(train),
+                  validation=len(valid),canary_read=False,holdout_read=False,meaning_selected=False)
+    design = _reservation_write(out,"design",config)
+    choices,certs,counts = _effect_controls(train,frames,set(model["config"]["vocabulary"]))
+    proof = dict(design_sha256=design,cache_sha256=cache_sha256,cases=certs,counts=dict(counts),
+                 choices=choices,choices_sha256=sha(learner.raw(choices)),meaning_selected=False)
+    pin = _reservation_write(out,"certificates",proof)
+    options = dict(parent_descriptor=parent,evidence_sha256=pin)
+    steps = _matched_candidates(inputs,choices,options,out,config["update_rate"],config["epochs"],
+                                config["reward_weight"],config["seed"])
+    models = dict(frozen=model,**{k:learner.load_update(v,**options) for k,v in steps.items()})
+    require(models["matched"]["training"]["schedule_sha256"] == models["checked"]["training"]["schedule_sha256"]
+            and all(models[k]["training"]["choices_sha256"]==proof["choices_sha256"] for k in ("matched","checked"))
+            and models["half"]["training"]["coefficient"] == 0.5,"changed matched treatments")
+    arms, observed = {}, {}
+    for name,loaded in models.items():
+        arm = arms[name] = _reservation_profile(name,loaded)
+        result = pairs._effect_metrics(loaded,valid)
+        _effect_forecasts(valid,result)
+        digest = _reservation_write(out,name+"-validation",result)
+        arm["validation"] = {k:v for k,v in result.items() if k!="predictions"} | {"sha256":digest}
+        observed[name] = dict(result,rows=valid)
+    reference = index["checkpoints"][pairs._EFFECT_SCALE]["arms"]["validation"]
+    require(all(reference[k]==observed["frozen"][k] for k in ("counts","teacher_forced","weights")),
+            "frozen provision results changed")
+    selection = dict(design_sha256=design,evidence_sha256=pin,cache_sha256=cache_sha256,
+                     arms=arms,comparisons=dict(counts),manifest_sha256=manifest_sha256,canary_read=False,
+                     holdout_read=False,meaning_selected=False,**_effect_selection(observed))
+    _reservation_write(out,"selection",selection)
+    return selection
+
+
+def _effect_forecasts(rows,result):
+    require(len(rows) == len(result["predictions"]) == result["counts"]["readings"] > 0
+            and all(v["row_sha256"] == sha(wire(r)) and v["id"] == r["id"]
+                    and v["encode_exact"] == (v["encode"].get("value") == r["term"])
+                    and v["decode_exact"] == (v["decode"].get("value") == r["wording"])
+                    and v["both_exact"] == (v["encode_exact"] and v["decode_exact"])
+                    and all(v[k].get("target_access") is False for k in ("encode","decode"))
+                    for r,v in zip(rows,result["predictions"],strict=True)),
+            "incomplete or assisted provision prediction")
+
+
+def _effect_models(folder, selection, release):
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_feedback as learner
+
+    models = {"frozen":pairs.load_effect_scale(release,pairs._EFFECT_SCALE)}
+    parent = models["frozen"]["descriptor"]
+    for name in ("matched","checked","half"):
+        arm = selection["arms"][name]
+        descriptor = dict(schema=learner.SCHEMA,path=str(folder/name/"candidate.json"),
+                          sha256=arm["checkpoint_sha256"])
+        state = learner.load_update(descriptor,parent_descriptor=parent,evidence_sha256=selection["evidence_sha256"])
+        models[name] = dict(state,profile="effect")
+    for name,model in models.items():
+        require(_reservation_profile(name,model)=={k:v for k,v in selection["arms"][name].items() if k!="validation"},
+                "unbound effect checkpoint")
+    a,b,c = [models[n]["training"] for n in ("matched","checked","half")]
+    require(a["schedule_sha256"] == b["schedule_sha256"] and a["choices_sha256"] == b["choices_sha256"]
+            and c["control"] == models["matched"]["descriptor"]["sha256"]
+            and c["treatment"] == models["checked"]["descriptor"]["sha256"]
+            and c["coefficient"] == 0.5 and c["updates"] == 0,"unmatched effect blend")
+    return models
+
+
+def reopen_effect_selection(directory, *, manifest_sha256, partitions, release, reservations, local, cache_dir,
+                            cache_sha256, folder, selection_sha256):
+    """Reconstruct controls, training lineage and validation decisions before applying the lock."""
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_feedback as learner
+    import torch
+
+    require(torch.get_num_threads()==1,"one CPU thread for effect replay")
+    selection = _pinned(folder/"selection.json",selection_sha256,canonical=True)
+    config = _pinned(folder/"design.json",selection["design_sha256"],canonical=True)
+    require(config["schema"] == _EFFECT_FIT and selection["manifest_sha256"] == config["manifest_sha256"]
+            == manifest_sha256 == pairs._effect_catalog(release)["manifest_sha256"]
+            and selection["cache_sha256"] == config["cache_sha256"] == cache_sha256
+            and selection["rule"] == config["selection"] == _EFFECT_RULE
+            and config["scale_index"] == pairs._EFFECT_SCALE_INDEX
+            and set(selection["arms"]) == {"frozen","matched","checked","half"}
+            and all(x[k] is False for x in (selection,config) for k in ("canary_read","holdout_read","meaning_selected")),
+            "changed provision development scope")
+    frames = reopen_effect_frames(reservations,local=local,cache_dir=cache_dir,cache_sha256=cache_sha256)
+    models = _effect_models(folder,selection,release)
+    train,valid = _effect_holdfree(directory,manifest_sha256,partitions)
+    frozen = models["frozen"]
+    require(len(train) == config["train"] and len(valid) == config["validation"]
+            and frozen["descriptor"]["sha256"] == config["checkpoint"]
+            and sha(learner.raw(pairs._effect_examples(train))) == frozen["training"]["training_pairs_sha256"]
+            and sha(learner.raw(pairs._effect_examples(valid)[:16])) == frozen["training"]["tuning_pairs_sha256"],
+            "different effect split or model")
+    choices,certs,counts = _effect_controls(train,frames,set(frozen["config"]["vocabulary"]))
+    proof = dict(design_sha256=selection["design_sha256"],cache_sha256=cache_sha256,cases=certs,counts=dict(counts),
+                 choices=choices,choices_sha256=sha(learner.raw(choices)),meaning_selected=False)
+    require(sha(wire(proof)) == selection["evidence_sha256"] == file_sha(folder/"certificates.json")
+            and selection["comparisons"] == counts, "different provision proof choices")
+    results = {}
+    for name,model in models.items():
+        arm = selection["arms"][name]
+        if name in ("matched","checked"):
+            t = model["training"]
+            require(t["epochs"] == config["epochs"] and t["choices_sha256"] == proof["choices_sha256"]
+                    and t["seed"] == config["seed"] and t["learning_rate"] == config["update_rate"]
+                    and t["reward_weight"] == (0.0 if name=="matched" else config["reward_weight"]),
+                    "different provision treatment")
+        digest = arm["validation"]["sha256"]
+        saved = _pinned(folder/(name+"-validation.json"),digest,canonical=True)
+        current = pairs._effect_metrics(model,valid)
+        _effect_forecasts(valid,current)
+        require(all(current[k] == saved[k] for k in current if k!="seconds")
+                and {k:v for k,v in saved.items() if k!="predictions"} | {"sha256":digest} == arm["validation"],
+                "changed provision validation")
+        results[name] = dict(current,rows=valid)
+    ranked = _effect_selection(results)
+    require(all(selection[k] == v for k,v in ranked.items()), "changed provision ranking")
+    return selection,models,train
+
+
+def _effect_sample(train):
+    """Fix the proof sample before decoding. Keep every miss and abstention."""
+    from collections import Counter
+    counts,seen,examples = Counter(),set(),[]
+    for row in sorted(train,key=lambda r:sha(r["id"].encode())):
+        require(row["split"] == "train" and row["source"] == row["id"],"unavailable provision source")
+        direction = row["site"]["effect"]["direction"]
+        signature = direction,row["choice"]
+        if row["source_sha256"] in seen or counts[signature] >= 8:
+            continue
+        counts[signature] += 1
+        examples.append(row)
+        seen.add(row["source_sha256"])
+    require(0 < len(examples) <= 48 and len(set(x["wording"] for x in examples)) == len(examples),
+            "invalid provision strategy sample")
+    return examples
+
+
+def _effect_attempts(rows, observations):
+    """Bind the same proposition, source, emitted term and compilation to every length comparison."""
+    _effect_forecasts(rows,observations)
+    forecasts = observations["predictions"]
+    eligible = [dict(row,term=obs["encode"]["value"]) for row,obs in zip(rows,forecasts,strict=True)
+                if obs["both_exact"]]
+    require(eligible,"no exact provision proof candidates")
+    unit = pairs._effect_unit(eligible,1,strategies=True)
+    locs = iter(unit["locations"])
+    attempts = []
+    for row,obs in zip(rows,forecasts,strict=True):
+        item = dict(id=row["id"],source=row["source_sha256"],row_sha256=obs["row_sha256"],
+                    observation=sha(wire(obs)),both_exact=obs["both_exact"],duplicate=False,bindings={})
+        attempts.append(item)
+        if not obs["both_exact"]:
+            continue
+        loc = next(locs)
+        ns = loc["namespace"]
+        require(row["id"] == loc["id"] and row["source_sha256"] == loc["source_sha256"]
+                and loc["term_sha256"] == sha(obs["encode"]["value"].encode())
+                and obs["source_bound"] and obs["text_preserved"], "changed proof target")
+        start = unit["source"].index("namespace "+ns+"\n")
+        stop = unit["source"].index("\nend "+ns+"\n",start)
+        program = unit["source"][start:stop]
+        item["comparison"] = sha(wire([row["id"],item["row_sha256"],loc,pairs._EFFECT_GOAL]))
+        for recipe,body in pairs._EFFECT_BODIES.items():
+            name = unit["module"]+"."+ns+"."+recipe
+            statement = "theorem "+recipe+" "+pairs._EFFECT_GOAL+" :=\n  "+body
+            require(name in unit["paths"] and ("\n"+program+"\n").count("\n"+statement+"\n")==1,
+                    "unbound provision proof body")
+            item["bindings"][recipe] = dict(theorem=name,submitted=sha(wire([name,statement])),
+                                             proof_utf8_bytes=len(body.encode()))
+    require(next(locs,None) is None, "orphaned provision proof")
+    return attempts,unit
+
+
+def _effect_design(attempts, observations, selection_sha256, model, unit):
+    return dict(schema="legal-uslm-provision-strategies/v1",selection_sha256=selection_sha256,
+                checkpoint_sha256=model["descriptor"]["sha256"],weights=model["training"]["final_state_sha256"],
+                attempts_sha256=sha(wire(attempts)),observations_sha256=sha(wire(observations)),
+                sample="training ID digest order, up to eight different texts per direction and mode",
+                enrolled=len(attempts),eligible=sum(a["both_exact"] for a in attempts),
+                strategies=list(pairs._EFFECT_BODIES),goal_sha256=sha(pairs._EFFECT_GOAL.encode()),
+                readback_sha256=sha(unit["expected"]),holdout_read=False,canary_read=False,
+                independent_review_required=False,meaning_selected=False,semantic_updates=0)
+
+
+def _effect_policy_data(train, model, selection_sha256):
+    sample = _effect_sample(train)
+    observations = pairs._effect_metrics(model,sample,cycles=False)
+    observations.pop("seconds")
+    attempts,unit = _effect_attempts(sample,observations)
+    design = _effect_design(attempts,observations,selection_sha256,model,unit)
+    return design,observations,attempts,unit
+
+
+def _cached_effect_policy(out, proof_pin, checked, partition_pin, data):
+    design,obs,attempts,unit = data
+    proof = _pinned(out/"receipt.json",proof_pin,canonical=True)
+    require(proof["passed"] is True and proof["design_sha256"] == sha(wire(design)) == file_sha(out/"design.json")
+            and proof["binaries_sha256"] == sha(wire(checked["binaries"]))
+            and design["attempts_sha256"] == file_sha(out/"attempts.json")
+            and design["observations_sha256"] == file_sha(out/"predictions.json"),
+            "wrong provision training replay")
+    for record,part in zip(proof["reports"],(pairs._effect_library(),unit),strict=True):
+        _reopen_effect_unit(out,record,part,checked["binaries"])
+    policy = _strategy_policy(attempts,proof_pin=proof_pin,binary_pin=proof["binaries_sha256"],design=design,
+                              source_partitions_sha256=partition_pin,bodies=pairs._EFFECT_BODIES)
+    policy["preferred"] = max(policy["after"],key=policy["after"].get)
+    return policy
+
+
+def _effect_lock(selection,policy,options):
+    winner = selection["winner"]
+    arm = selection["arms"][winner]
+    require(policy["selection_sha256"] == options["selection_sha256"] and selection["retention"][winner]["eligible"]
+            and arm["weights"] == policy["weights"] and arm["checkpoint_sha256"] == policy["checkpoint_sha256"]
+            and policy["preferred"] in pairs._EFFECT_BODIES and policy["updates"] == policy["eligible"] > 0
+            and policy["policy"]["partition_policy_sha256"] == options["partitions"].sha256,
+            "different provision treatment")
+    return dict(schema="legal-uslm-effect-lock/v1",winner=winner,selection_sha256=options["selection_sha256"],
+                checkpoint_sha256=arm["checkpoint_sha256"],weights=arm["weights"],
+                recipe=policy["preferred"],policy_sha256=sha(wire(policy)),cohort_sha256=options["manifest_sha256"],
+                cache_sha256=options["cache_sha256"],source_partitions_sha256=options["partitions"].sha256,
+                protected_inference=False,meaning_selected=False,independent_review_required=False,
+                comparison="Frozen, matched, checked and half delta. Retain all sites, failures and cycles.",
+                arms=["frozen","matched","checked","half"])
+
+
+def learn_effect_strategies(directory, *, out, **options):
+    """Freeze training-only checked strategies. Do not read any protected outcomes."""
+    selection,models,train = reopen_effect_selection(directory,**options)
+    chosen = models[selection["winner"]]
+    local = options["local"]
+    out = _effect_destination(out,directory,options["folder"],options["cache_dir"],local["proof"],local["rebuilt"])
+    checked = _effect_local(local)
+    data = _effect_policy_data(train,chosen,options["selection_sha256"])
+    design,obs,attempts,unit = data
+    proofs = out/"train"
+    proofs.mkdir()
+    for name,content in (("design",design),("predictions",obs),("attempts",attempts)):
+        _reservation_write(proofs,name,content)
+    imports, reports = dict(checked["inputs"]), []
+    for part in (pairs._effect_library(),unit):
+        report,compiled = _check_group_unit(checked,imports,part,proofs/part["module"])
+        reports.append(report)
+        imports.update(compiled)
+    proof_pin = _reservation_write(proofs,"receipt",dict(design_sha256=sha(wire(design)),reports=reports,
+        binaries_sha256=sha(wire(checked["binaries"])),passed=True))
+    replay = _effect_policy_data(train,chosen,options["selection_sha256"])
+    policy = _cached_effect_policy(proofs,proof_pin,checked,options["partitions"].sha256,replay)
+    _reservation_write(out,"policy",policy)
+    lock = _effect_lock(selection,policy,options)
+    _reservation_write(out,"lock",lock)
+    return lock,policy
+
+
+def reopen_effect_lock(directory, *, policy_dir, lock_sha256, **options):
+    selection,models,train = reopen_effect_selection(directory,**options)
+    lock = _pinned(policy_dir/"lock.json",lock_sha256,canonical=True)
+    policy = _pinned(policy_dir/"policy.json",lock["policy_sha256"],canonical=True)
+    chosen = models[selection["winner"]]
+    checked = _effect_local(options["local"])
+    data = _effect_policy_data(train,chosen,options["selection_sha256"])
+    expected = _cached_effect_policy(policy_dir/"train",policy["evidence"],checked,options["partitions"].sha256,data)
+    require(wire(policy)==wire(expected) and _effect_lock(selection,policy,options)==lock,"different effect proof lock")
+    return lock,models,checked
+
+
+def _effect_join(rows,observations):
+    """Collect distinct exact emissions. Retain every unsuccessful direction in its own arm."""
+    enrolled, origins, table = [], {}, []
+    for j,row in enumerate(rows):
+        agents, reverse, both = [], [], []
+        for key,states in observations.items():
+            obs = states[j]
+            require(obs["id"] == row["id"] and obs["row_sha256"] == sha(wire(row)),
+                    "misaligned effect result")
+            exact = obs["encode"].get("value")==row["term"]
+            inverse = obs["decode"].get("value")==row["wording"]
+            require(obs["encode_exact"] == exact and obs["decode_exact"] == inverse,
+                    "different effect outcome")
+            if exact:
+                require(obs["encode"]["generated"] and obs["encode"]["target_access"] is False,
+                        "missing effect emission")
+                agents.append(key)
+                origins[row["id"]] = obs["encode"]["value"]
+            if inverse:
+                reverse.append(key)
+                if exact:
+                    both.append(key)
+        table.append(dict(id=row["id"],split=row["split"],row_sha256=sha(wire(row)),
+                          encode=agents,decode=reverse,both=both))
+        if agents:
+            enrolled.append(dict(row,term=origins[row["id"]]))
+    return enrolled,table
+
+
+def evaluate_effect_lock(directory, *, out, **options):
+    """Apply the frozen recipe once, including the failed treatment in the fixed denominator.
+
+    Comparisons with a finite grammar or deterministic rule are supplemental.
+    A common exact term shared by several arms is checked once. A different
+    prediction gets no proof credit even when it happens to parse.
+    """
+    from collections import Counter
+    lock,models,checked = reopen_effect_lock(directory,**options)
+    local = options["local"]
+    out = _effect_destination(out,directory,options["folder"],options["cache_dir"],options["policy_dir"],
+                              local["proof"],local["rebuilt"])
+    design = dict(schema="legal-uslm-effect-evaluation/v1",lock_sha256=options["lock_sha256"],
+        policy=lock["recipe"],selected=lock["winner"],cohort=options["manifest_sha256"],splits=["canary","holdout"],
+        greedy=lock["arms"],ranked=lock["arms"],rules_only="reuses labeling grammar",native="unique exact terms",
+        new_fit=False,selection_changed=False,unsupported_is_failure=True,source_semantics_verified=False,
+        actor_authority_inferred=False,meaning_selected=False,independent_review_required=False,
+        producer=file_sha(Path(__file__)),codec=file_sha(Path(pairs.__file__)))
+    _reservation_write(out,"design",design)
+    shared = pairs._effect_library()
+    library,compiled = _check_group_unit(checked,checked["inputs"],shared,out/shared["module"])
+    imports = {**checked["inputs"],**compiled}
+    splits = {}
+    for number,split in enumerate(design["splits"],1):
+        rows = pairs.read_effect_pairs(directory,manifest_sha256=options["manifest_sha256"],
+            split=split,operation=pairs._OPERATIONS[split],partitions=options["partitions"])
+        observed,summary = {}, {}
+        for arm in lock["arms"]:
+            model = models[arm]
+            require(model["descriptor"]["sha256"] == _pinned(options["folder"]/"selection.json",
+                options["selection_sha256"])["arms"][arm]["checkpoint_sha256"],"different evaluation checkpoint")
+            result = pairs._effect_metrics(model,rows)
+            _effect_forecasts(rows,result)
+            pin = _reservation_write(out,split+"-"+arm,result)
+            observed[arm] = result["predictions"]
+            summary[arm] = dict(counts=dict(result["counts"]),teacher_forced=result["teacher_forced"],
+                                weights=result["weights"],seconds=result["seconds"],predictions_sha256=pin)
+            ranked = pairs.compare_effect_languages(model,rows)
+            pin = _reservation_write(out,split+"-"+arm+"-options",ranked)
+            name = arm+"-ranked"
+            observed[name] = ranked["arms"]["constrained"]["predictions"]
+            summary[name] = dict(counts=dict(ranked["arms"]["constrained"]["counts"]),predictions_sha256=pin)
+            control = ranked["arms"]["rules_only"]
+            if "rules" in observed:
+                require(observed["rules"]==control["predictions"],"rule control changed across weights")
+            else:
+                observed["rules"] = control["predictions"]
+                summary["rules"] = dict(counts=dict(control["counts"]),predictions_sha256=pin)
+        require(all(len(v) == len(rows) for v in observed.values()), "missing provision outcome")
+        unique,table = _effect_join(rows,observed)
+        unit = pairs._effect_unit(unique,number+1,recipe=lock["recipe"])
+        target = out/unit["module"]
+        receipt,_ = _check_group_unit(checked,imports,unit,target)
+        _reopen_effect_unit(out,receipt,unit,checked["binaries"])
+        lookup = {v["id"]:v for v in unit["locations"]}
+        efforts = Counter()
+        for entry in table:
+            key = entry["id"]
+            entry["declaration"] = lookup.get(key)
+            require(bool(entry["encode"]) == (key in lookup),"unmatched provision proof")
+            efforts.update(entry["encode"])
+        for key,record in summary.items():
+            c = record["counts"]
+            require(c["encode_exact"] == efforts[key] and c["readings"] == len(rows)
+                    and c["both_exact"]==sum(key in item["both"] for item in table),
+                    "unaccounted provision predictions")
+            record["checked_forward"] = efforts[key]
+        payload = b"".join(map(wire,table))
+        pairs.source._snapshot_write(out/(split+"-index.jsonl"),payload)
+        splits[split] = dict(arms=summary,n=len(rows),readback=receipt,index_sha256=sha(payload))
+    require(file_sha(options["policy_dir"]/"lock.json") == design["lock_sha256"]
+            and file_sha(Path(pairs.__file__)) == design["codec"] and file_sha(Path(__file__)) == design["producer"]
+            and all(file_sha(Path(k))==v for k,v in checked["binaries"].items()),"changed provision evaluation")
+    result = dict(design,results=splits,shared=library,passed=True,design_sha256=sha(wire(design)))
+    _reservation_write(out,"receipt",result)
+    return result
+
+
+def _effect_population(directory,links,links_sha256,design):
+    """Bind every observation to one source occurrence and its original exposure decision."""
+    from ...optimizers.logic_theorem_optimizer import uscode_archive_resume as custody
+    from . import corpus_index as index
+
+    def read(folder,name,digest):
+        path = custody._canonical(folder/name)
+        require(file_sha(path)==digest,"different provision file")
+        with path.open("rb") as stream:
+            for line in stream:
+                value = json.loads(line)
+                require(wire(value)==line,"noncanonical provision row")
+                yield value
+        require(file_sha(path)==digest,"changed provision file")
+
+    source = _pinned(custody._canonical(directory/"manifest.json"),design["cohort_sha256"],canonical=True)
+    graph = _pinned(custody._canonical(links/"receipt.json"),links_sha256,canonical=True)
+    census = graph["survey"]
+    require(graph["schema"]=="legal-uslm-provision-links/v1" and graph["meaning_selected"] is False
+            and graph["inputs"]["cohort"]==design["cohort_sha256"] and graph["inputs"]["sites"]==source["sites"]
+            and graph["inputs"]["applications"]==index._EFFECT_APPLICATIONS
+            and graph["inputs"]["coverage"]==index._EFFECT_PRIOR and census==source["survey"]
+            and graph["counts"]["sites"]==census["candidates"]
+            and census["parts"]==census["open"]+census["no_head"]+census["candidates"],"different provision graph")
+    profiles = _pinned(custody._canonical(links/"profiles.json"),graph["profiles_sha256"],canonical=True)
+    rows = list(read(links,"rows.jsonl",graph["rows_sha256"]))
+    decisions = list(read(directory,"decisions.jsonl",source["decisions"]))
+    lookup = {d["id"]:d for d in decisions}
+    require(len(rows)==len(decisions)==len(lookup)==len({r["id"] for r in rows})==census["candidates"]
+            and set(lookup)=={r["id"] for r in rows},"missing provision decision")
+    enrolled = {}
+    for row in rows:
+        key = row["id"]
+        decision = lookup[key]
+        item = pairs._effect_row(row["site"],row["wording"],row["parents"][0])
+        edges = row["edges"]
+        require(row==dict(item,edges=edges) and decision["split"]==row["split"]
+                and not edges["semantic_resolution"]
+                and all(sha(wire(profiles[q["profile"]]))==q["profile_sha256"] and not q["applicability_verified"]
+                        for q in edges["definitions"]),"changed linked provision")
+        if decision["decision"]=="selected":
+            enrolled[key] = dict(item,cluster=decision["cluster"])
+    require(set(source["files"])=={"train","validation","canary","holdout"},"unknown enrollment policy")
+    groups = {}
+    for split,file in source["files"].items():
+        group = list(read(directory,split+".jsonl",file["sha256"]))
+        require(len(group)==file["rows"] and all(v["split"]==split and enrolled.pop(v["id"],None)==v for v in group),
+                "different protected provision")
+        groups[split] = group
+    require(not enrolled,"missing enrolled provision")
+    return graph,rows,lookup,groups
+
+
+def _effect_saved(groups,selection,folder,tests,test_sha256,design):
+    """Never rescore the validation, canary or holdout splits to fill a result table."""
+    from ...optimizers.logic_theorem_optimizer import uscode_archive_resume as custody
+    report = _pinned(custody._canonical(tests/"receipt.json"),test_sha256,canonical=True)
+    name = design["winner"]
+    require(report["passed"] and report["selected"]==name==selection["winner"]
+            and report["lock_sha256"]==sha(wire(design)) and report["cohort"]==design["cohort_sha256"]
+            and report["policy"]==design["recipe"] and report["selection_changed"] is False
+            and report["splits"]==["canary","holdout"],"different sealed evaluation")
+    validation = selection["arms"][name]["validation"]
+    files = {"validation":(folder/(name+"-validation.json"),validation["sha256"])}
+    for split in report["splits"]:
+        key = report["results"][split]["arms"][name]["predictions_sha256"]
+        files[split] = (tests/(split+"-"+name+".json"),key)
+    answers = {}
+    for split,(path,digest) in files.items():
+        data = _pinned(custody._canonical(path),digest,canonical=True)
+        _effect_forecasts(groups[split],data)
+        require(data["weights"]==design["weights"] and data["cycles_enabled"] and not data["weight_ablation"],
+                "different sealed provision weights")
+        for item in data["predictions"]:
+            require(item["id"] not in answers,"repeated protected prediction")
+            answers[item["id"]] = (item,digest)
+    return answers
+
+
+def _effect_infer_group(model,items):
+    """Free decode in each direction. Reuse an observation only on identical input."""
+    def generate(values,direction):
+        if not values:
+            return []
+        results = pairs.predict_paired_batch(model,"effect",values,direction)
+        require(len(results)==len(values) and all(v["profile"]=="effect" and v["direction"]==direction
+                and v["state_sha256"]==model["training"]["final_state_sha256"]
+                and v["artifact_sha256"]==model["descriptor"]["sha256"]
+                and v["target_access"] is v["teacher_forcing"] is v["fallback_used"] is False
+                and v["input_sha256"]==sha(x.encode()) for x,v in zip(values,results,strict=True)),
+                "changed provision inference")
+        return results
+    require(len({row["split"] for row in items})==1 and 1<=len(items)<=64,"mixed provision batch")
+    encoded = generate([r["wording"] for r in items],"encode")
+    decoded = generate([r["term"] for r in items],"decode")
+    forecasts = [dict(encode=f,decode=g) for f,g in zip(encoded,decoded,strict=True)]
+    for cycle,first,other,reference in (("through_lean","encode","decode","term"),
+                                         ("through_prose","decode","encode","wording")):
+        pending = []
+        for row,obs in zip(items,forecasts,strict=True):
+            if obs[first]["generated"]:
+                if obs[first]["value"]==row[reference]:
+                    obs[cycle] = obs[other]
+                else:
+                    pending.append(obs)
+        results = generate([o[first]["value"] for o in pending],other)
+        for obs,v in zip(pending,results,strict=True):
+            obs[cycle] = v
+    return forecasts
+
+
+def _effect_results(row,decision,observation,digest):
+    """Compare the proposed term itself. A successful round trip alone cannot certify role binding."""
+    data = {}
+    def admit(key,value):
+        answer = observation[key]
+        result = answer.get("value")
+        require(answer["generated"]==(answer["status"]=="generated")==bool(result)
+                and answer.get("target_access") is False and not answer.get("teacher_forcing",False)
+                and not answer.get("fallback_used",False) and answer["input_sha256"]==sha(value.encode()),
+                "unbound provision prediction")
+        data[key] = {k:answer[k] for k in ("input_sha256","status","value","generated",
+                              "target_access","batch_size","scalar_recheck","scalar_changed") if k in answer}
+        return result
+    text,term = row["wording"],row["term"]
+    forward,reverse = admit("encode",text),admit("decode",term)
+    returned_text = admit("through_lean",forward) if forward else None
+    returned_term = admit("through_prose",reverse) if reverse else None
+    right,back = forward==term,reverse==text
+    preserved = bool(forward and pairs.effect_prose(forward)==text)
+    require(not right or preserved,"changed wording in exact provision")
+    return dict(id=row["id"],split=decision["split"],cohort=decision["decision"],
+                saved_sha256=digest,encode_exact=right,decode_exact=back,both_exact=right and back,
+                through_lean_exact=returned_text==text,through_prose_exact=returned_term==term,
+                text_preserved=preserved,preserved_wrong_roles=preserved and not right,**data)
+
+
+def _effect_infer(rows,decisions,model,sealed,batch_size):
+    from collections import defaultdict
+    require(type(batch_size) is int and 1<=batch_size<=64,"invalid provision batch")
+    results = {}
+    queues = defaultdict(list)
+    for row in rows:
+        key = row["id"]
+        decision = decisions[key]
+        if decision["decision"]=="selected" and row["split"] in ("validation","canary","holdout"):
+            require(key in sealed,"missing sealed provision")
+            data,digest = sealed[key]
+            results[key] = _effect_results(row,decision,data,digest)
+        else:
+            queues[(decision["decision"],row["split"])].append(row)
+    require(set(results)==set(sealed),"extra sealed prediction")
+    for pending in queues.values():
+        for i in range(0,len(pending),batch_size):
+            chunk = pending[i:i+batch_size]
+            for row,obs in zip(chunk,_effect_infer_group(model,chunk),strict=True):
+                key = row["id"]
+                results[key] = _effect_results(row,decisions[key],obs,None)
+    require(len(results)==len(rows),"missing provision prediction")
+    return [results[row["id"]] for row in rows]
+
+
+def _effect_frame(row):
+    """Ground scalar roles for navigation. Keep homonymy and applicability open."""
+    from . import legal_relational_contrast as contrast
+
+    lead,origin,cue,verb,target,via,sign,mode = pairs.parse_effect_term(row["term"])
+    site,edges = row["site"],row["edges"]
+    values = dict(body=[lead,cue,site["effect"]["annotations"]],
+                  context=[row["id"],site["node"],site["owner"],site["effect"]["assumptions"],sha(wire(edges))],
+                  head=[via,verb,target],origin=[site["member"],site["owner"],origin],
+                  reading=[sign,mode,row["views"]],target=[target])
+    require(tuple(values)==contrast._TERM_SLOTS,"changed provision frame template")
+    slots = {k:k[0]+sha(wire(v)) for k,v in values.items()}
+    subject = "p"+sha(wire([row["id"],row["context_sha256"],row["term"]]))
+    frame,_ = contrast._slot_frame(subject,slots)
+    return (frame+"\n").encode(),subject
+
+
+def _effect_census(rows,forecasts,decisions):
+    from collections import defaultdict,Counter
+    table = defaultdict(Counter)
+    for row,obs in zip(rows,forecasts,strict=True):
+        key = row["id"]
+        decision = decisions[key]
+        require(key==obs["id"] and decision["decision"]==obs["cohort"]
+                and decision["split"]==obs["split"]==row["split"],"mismatched provision forecast")
+        values = Counter(rows=1,saved=int(obs["saved_sha256"] is not None))
+        for tag in ("encode_exact","decode_exact","both_exact","through_lean_exact","through_prose_exact",
+                    "text_preserved","preserved_wrong_roles"):
+            values[tag] += int(obs[tag])
+        for tag in ("encode","decode","through_lean","through_prose"):
+            values[tag+":"+obs.get(tag,{}).get("status","no_input")] += 1
+        for label in ("all","title:"+row["member"],"prior:"+row["site"]["prior"],
+                      "mode:"+row["choice"],"channel:"+row["channel"],
+                      "cohort:"+decision["decision"]+":"+str(decision["split"])):
+            table[label].update(values)
+    return dict(table)
+
+
+def _effect_verified_group(batch,forecast,number,chosen,checked,imports,out,links):
+    """Use a network term only when identical to the source-bound rule. Keep mismatches in the ledger."""
+    actual = []
+    for row,answer in zip(batch,forecast,strict=True):
+        require(answer["id"]==row["id"] and answer["encode_exact"]==(answer["encode"].get("value")==row["term"]),
+                "different provision declaration")
+        if answer["encode_exact"]:
+            actual.append(dict(row,term=answer["encode"]["value"]))
+        else:
+            actual.append(row)
+    unit = pairs._effect_unit(actual,number,recipe=chosen)
+    report,_ = _check_group_unit(checked,imports,unit,out/unit["module"])
+    _reopen_effect_unit(out,report,unit,checked["binaries"])
+    lines = unit["source"].split("\n")
+    templates,contrasts = links
+    index,facts = [],[]
+    for row,obs,loc in zip(actual,forecast,unit["locations"],strict=True):
+        site = row["site"]
+        signature = site["effect"]["direction"]+"/"+row["choice"]
+        require(loc["id"]==row["id"] and pairs._emitted_term("effect",lines[loc["line"]-1])==row["term"]
+                and contrasts[signature]["interpretations"]==row["views"]
+                and all(k in templates["directives"] or k in templates["selectors"] for k in row["views"]),
+                "unbound provision reading")
+        frame,subject = _effect_frame(row)
+        loc["text_sha256"] = loc.pop("source_sha256")
+        index.append(dict(**loc,source_sha256=report["source_sha256"],row_sha256=sha(wire(row)),
+            prior=site["prior"],frame_sha256=sha(frame),subject=subject,contrasts=signature,
+            prediction_sha256=sha(wire(obs)),proof=chosen,model_exact=obs["encode_exact"],
+            both_exact=obs["both_exact"],declaration_origin="exact_prediction" if obs["encode_exact"] else "rule",
+            semantic_resolution=False))
+        facts.append(frame)
+    return report,index,facts
+
+
+def _effect_increase(graph,counts):
+    """Count new coordinates, separate from new readings at a previously covered coordinate."""
+    prior = graph["prior"]
+    outside = counts["prior:outside"]
+    n,baseline = prior["parts"],prior["prior"]+prior["open_checked"]
+    require(n==graph["survey"]["parts"]==baseline+prior["gap"] and 0<=outside["rows"]<=prior["gap"]
+            and 0<=outside["both_exact"]<=outside["encode_exact"]<=outside["rows"]
+            and all(counts["prior:"+k]["rows"]==graph["survey"]["candidate:"+k]
+                    for k in ("direct","prior","outside","checked")), "incomplete provision coverage")
+    return dict(parts=n,starting_union=baseline,additional_exact_forward=outside["encode_exact"],
+                additional_exact_both=outside["both_exact"],additional_rule_only=outside["rows"]-outside["encode_exact"],
+                union_with_rules=baseline+outside["rows"],remaining=n-baseline-outside["rows"],
+                prior_sha256=graph["inputs"]["coverage"],semantic_resolution=False)
+
+
+def check_effect_corpus(directory, *, links, links_sha256, tests, tests_sha256, out, batch_size=32,
+                        shard_size=192, **options):
+    """Check the whole linked candidate inventory. This is a descriptive census after model lock."""
+    import time
+    import torch
+    from ...optimizers.logic_theorem_optimizer import uscode_archive_resume as custody
+
+    require(type(shard_size) is int and 1<=shard_size<=192 and torch.get_num_threads()==1,
+            "bounded single thread for provision inventory")
+    lock,models,checked = reopen_effect_lock(directory,**options)
+    model = models[lock["winner"]]
+    require(lock["weights"]==model["training"]["final_state_sha256"]
+            and lock["checkpoint_sha256"]==model["descriptor"]["sha256"],"changed locked provision head")
+    graph,rows,decisions,groups = _effect_population(directory,links,links_sha256,lock)
+    folder,local = options["folder"],options["local"]
+    selection = _pinned(folder/"selection.json",lock["selection_sha256"],canonical=True)
+    sealed = _effect_saved(groups,selection,folder,tests,tests_sha256,lock)
+    bank = options["cache_dir"]
+    history = _pinned(bank/"receipt.json",lock["cache_sha256"],canonical=True)
+    formulas = [_pinned(custody._canonical(bank/k),history["files"][k],canonical=True)
+                for k in ("templates.json","contrasts.json")]
+    out = _effect_destination(out,directory,links,tests,folder,bank,options["policy_dir"],
+                              local["proof"],local["rebuilt"],options["release"])
+    plan = dict(schema="legal-uslm-effect-census/v1",links_sha256=links_sha256,tests_sha256=tests_sha256,
+                lock_sha256=options["lock_sha256"],checkpoint_sha256=lock["checkpoint_sha256"],weights=lock["weights"],
+                recipe=lock["recipe"],batch_size=batch_size,shard_size=shard_size,
+                model=lock["winner"],selection_changed=False,new_fit=False,cohort_sha256=lock["cohort_sha256"],
+                inputs=graph["inputs"],producer=file_sha(Path(__file__)),codec=file_sha(Path(pairs.__file__)),
+                proof_sha256=local["proof_sha256"],rebuilt_sha256=local["rebuilt_sha256"],
+                binaries_sha256=sha(wire(checked["binaries"])),templates=history["files"],
+                source_semantics_verified=False,meaning_selected=False,independent_review_required=False,
+                scope="all candidates including training data and exclusions",applicability_verified=False)
+    _reservation_write(out,"design",plan)
+    start = time.monotonic()
+    forecasts = _effect_infer(rows,decisions,model,sealed,batch_size)
+    elapsed = time.monotonic()-start
+    counts = _effect_census(rows,forecasts,decisions)
+    increase = _effect_increase(graph,counts)
+    payload = b"".join(map(wire,forecasts))
+    pairs.source._snapshot_write(out/"predictions.jsonl",payload)
+    shared = pairs._effect_library()
+    library,compiled = _check_group_unit(checked,checked["inputs"],shared,out/shared["module"])
+    _reopen_effect_unit(out,library,shared,checked["binaries"])
+    imports = {**checked["inputs"],**compiled}
+    ledger,facts,reports = [],[],[]
+    for j,i in enumerate(range(0,len(rows),shard_size),100):
+        result,locations,frames = _effect_verified_group(rows[i:i+shard_size],forecasts[i:i+shard_size],
+                                  j,lock["recipe"],checked,imports,out,formulas)
+        reports.append(result)
+        ledger.extend(locations)
+        facts.extend(frames)
+        _reservation_write(out,result["module"]+"/checked",result)
+    require(len(rows)==len(facts)==len(set(facts))==len(ledger)==sum(r["rows"] for r in reports)
+            ==counts["all"]["rows"] and sum(v["model_exact"] for v in ledger)==counts["all"]["encode_exact"]
+            and sum(r["axiom_reports"] for r in reports)==2*len(ledger) and counts["all"]["saved"]==len(sealed),
+            "missing provision checks")
+    files = {"predictions.jsonl":sha(payload)}
+    for name,data in [("frames.flr",b"".join(facts)),("index.jsonl",b"".join(map(wire,ledger)))]:
+        pairs.source._snapshot_write(out/name,data)
+        files[name] = sha(data)
+    require(all(file_sha(out/name)==pin for name,pin in files.items())
+            and file_sha(links/"receipt.json")==links_sha256 and file_sha(links/"rows.jsonl")==graph["rows_sha256"]
+            and file_sha(tests/"receipt.json")==tests_sha256 and file_sha(options["policy_dir"]/"lock.json")==plan["lock_sha256"]
+            and file_sha(Path(__file__))==plan["producer"] and file_sha(Path(pairs.__file__))==plan["codec"]
+            and all(file_sha(Path(k))==v for k,v in checked["binaries"].items()),"changed provision inventory")
+    result = dict(plan,design_sha256=sha(wire(plan)),files=files,library=library,reports=reports,counts=counts,
+                  increase=increase,inference_seconds=elapsed,passed=True)
+    _reservation_write(out,"receipt",result)
+    return result
