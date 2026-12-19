@@ -28,8 +28,15 @@ _APPROVAL_REQUIREMENT = re.compile(
 
 _CONDITION_HEAD = r"(?:if|when(?:ever)?|where|provided\s+that)"
 _SCOPE_LIMIT_HEAD = r"(?:in\s+the\s+absence\s+of|insofar\s+as|to\s+the\s+extent)\b(?=\s+\S)"
+_EXCLUSIVE_PREPOSITION = r"(?:during|in)"
+_EXCLUSIVE_PREFIX = rf"(?P<exclusive_prefix>only[^\S\r\n]+{_EXCLUSIVE_PREPOSITION})\b"
+_EXCLUSIVE_SUFFIX = (
+    rf"(?P<exclusive_preposition>{_EXCLUSIVE_PREPOSITION})[^\S\r\n]+[^,;.!?\r\n]+?"
+    r"[^\S\r\n]+(?P<exclusive_only>only)\b(?=[^\S\r\n]*,)"
+)
 _UNREPRESENTED_CONDITION = re.compile(
-    rf"\b(?:(?P<additive>not)\s+)?only\s+{_CONDITION_HEAD}\b"
+    rf"\b(?:(?P<additive>not)\s+)?(?:only\s+{_CONDITION_HEAD}\b|{_EXCLUSIVE_PREFIX})"
+    rf"|(?:\A|(?<=;))[^\S\r\n]*{_EXCLUSIVE_SUFFIX}"
     r"|\b(?:even\s+if|(?:as|so)\s+long\s+as|irrespective\s+of)\b"
     r"|\b(?:(?:on\s+(?:the\s+)?|upon\s+)condition\s+that|in\s+the\s+event\s+that)\b"
     r"|\bas\s+a\s+condition\s+of\b"
@@ -46,6 +53,12 @@ _UNREPRESENTED_CONDITION = re.compile(
 )
 _WRAPPED_SCOPE_LIMIT = re.compile(
     rf"[^\S\r\n]*(?:,[^\S\r\n]*)?(?:\r\n?|\n)[^\S\r\n]*{_SCOPE_LIMIT_HEAD}",
+    re.IGNORECASE,
+)
+_WRAPPED_EXCLUSIVE_SCOPE = re.compile(
+    r"(?:\A|(?<=[.!?;\r\n]))[^\S\r\n]*"
+    rf"(?P<scope>{_EXCLUSIVE_PREFIX}[^\S\r\n]+[^,;.!?\r\n]+|{_EXCLUSIVE_SUFFIX})"
+    r"[^\S\r\n]*,[^\S\r\n]*(?:\r\n?|\n)[^\S\r\n]*",
     re.IGNORECASE,
 )
 _SUBJECT_TO = re.compile(r"subject\s+to\b", re.IGNORECASE)
@@ -600,6 +613,18 @@ def separate_scope_provisos(
     return retained, unrepresented
 
 
+def _condition_cue_is_quoted(match: re.Match, quoted: bytearray) -> bool:
+    # In a fronted clause such as 'During "Emergency" only, ...', the
+    # scope value can be quoted without quoting either operative word.
+    if match["exclusive_preposition"] is not None:
+        groups = ("exclusive_preposition", "exclusive_only")
+    elif match["exclusive_prefix"] is not None:
+        groups = ("exclusive_prefix",)
+    else:
+        return any(quoted[match.start():match.end()])
+    return any(any(quoted[match.start(group):match.end(group)]) for group in groups)
+
+
 def has_unrepresented_condition_direction(
     source_text: object, *, support_span: object, field_spans: object, conditions: object,
 ) -> bool:
@@ -623,7 +648,7 @@ def has_unrepresented_condition_direction(
     scopes = [support, *condition_spans] if support is not None else condition_spans
     for match in matches:
         start, end = match.span()
-        if match["additive"] is not None or any(quoted[start:end]):
+        if match["additive"] is not None or _condition_cue_is_quoted(match, quoted):
             continue
         if (match["punctuated_biconditional"] is not None
                 and support is not None and support[1] <= start
@@ -687,6 +712,18 @@ def wrapped_scope_limit_end(source: str, position: int, *, quoted: bytearray) ->
     if match is not None and not any(quoted[match.start():match.end()]):
         return match.end()
     return None
+
+
+def wrapped_exclusive_scope_starts(source: str, *, quoted: bytearray) -> dict[int, int] | None:
+    """Map the first character of the following clause to its exact scope prefix."""
+    scopes = {}
+    for match in _WRAPPED_EXCLUSIVE_SCOPE.finditer(source):
+        if _condition_cue_is_quoted(match, quoted):
+            continue
+        if len(scopes) == MAX_DIAGNOSTICS:
+            return None
+        scopes[match.end()] = match.start("scope")
+    return scopes
 
 
 def drops_alternative_clause(observed: str, projected: str) -> bool:

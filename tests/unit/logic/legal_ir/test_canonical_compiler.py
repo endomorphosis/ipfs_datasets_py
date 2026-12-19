@@ -3553,6 +3553,37 @@ def test_fronted_scope_limit_cannot_become_an_unconditional_duty(clause, partial
     assert clause in source[issue.start:issue.end]
 
 
+@pytest.mark.parametrize("scope", [
+    "Only during emergency",
+    "Only in emergency",
+    "In emergency only",
+    "During an emergency only",
+    'During "Emergency" only',
+])
+@pytest.mark.parametrize("separator", [", ", ",\r\n  "], ids=["ordinary", "wrapped"])
+def test_fronted_exclusive_scope_cannot_become_an_unconditional_permission(scope, separator):
+    restricted = f"{scope}{separator}the agency may file notice."
+    adjacent = "The clerk must retain record."
+    source = f"{adjacent} {restricted}"
+    vocabulary = _vocabulary(
+        actors=("agency", "clerk"), actions=("file", "retain"), objects=("notice", "record"),
+    )
+    compiler = TypedDeonticCanonicalCompiler()
+    strict = compiler.compile(_request(source, vocabulary=vocabulary))
+    assert strict.status is OperationStatus.ABSTAINED
+    assert strict.canonical_ir is None
+    issue, = strict.unsupported_semantics
+    assert issue.code == "typed_deontic.unrepresented_condition_direction"
+    assert scope in source[issue.start:issue.end]
+
+    partial = compiler.compile(_request(source, vocabulary=vocabulary, allow_explicit_partial=True))
+    assert partial.status is OperationStatus.SUCCESS
+    assert partial.canonical_ir.rules == (CanonicalRule("O", "clerk", "retain", "record"),)
+    issue, = partial.unsupported_semantics
+    assert issue.disposition is UnsupportedDisposition.EXPLICIT_PARTIAL
+    assert scope in source[issue.start:issue.end]
+
+
 @pytest.mark.parametrize("clause", [
     "On the condition that the clerk consents",
     "Absent a quorum",
@@ -3582,6 +3613,8 @@ def test_fronted_scope_limit_preserves_adjacent_independent_rules(clause):
      "agency", 'notice_titled_"to_the_extent_practicable"'),
     ('The agency must file notice titled "Absent a quorum, delay notice".',
      "agency", 'notice_titled_"absent_a_quorum,_delay_notice"'),
+    ('The agency must file notice titled "Only during emergency".',
+     "agency", 'notice_titled_"only_during_emergency"'),
     ("The absent clerk must file notice.", "absent_clerk", "notice"),
 ])
 def test_fronted_scope_limit_leaves_literal_titles_and_actors_opaque(source, actor, object_atom):
@@ -3598,6 +3631,8 @@ def test_fronted_scope_limit_leaves_literal_titles_and_actors_opaque(source, act
     "to the extent practicable",
     "insofar as the charter allows",
     "in the absence of a quorum",
+    "only during an emergency",
+    "only in an emergency",
 ])
 @pytest.mark.parametrize("separator", [" ", ", "], ids=["internal", "trailing"])
 def test_attached_scope_limit_cannot_become_an_opaque_object(limit, separator):

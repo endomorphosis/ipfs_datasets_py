@@ -1875,6 +1875,50 @@ def test_quantified_actor_ownership_keeps_plain_roles_and_quoted_titles(actor, o
 
 
 @pytest.mark.parametrize("calendar_profile", [False, True], ids=("frozen", "named-calendar"))
+@pytest.mark.parametrize("object_atom", [
+    "notice_or_agency_may_send_a_copy",
+    "notice,_or_the_agency_shall_send_a_copy",
+    "notice;_or_the_agency_must_not_send_a_copy",
+], ids=("permission-tail", "comma-duty-tail", "semicolon-prohibition-tail"))
+def test_flat_decompiler_refuses_an_unrepresented_modal_disjunction(calendar_profile, object_atom):
+    from ipfs_datasets_py.logic.legal_ir.canonical_source_guards import (
+        _quoted_mask,
+        unresolved_modal_disjunction_spans,
+    )
+
+    rule = CanonicalRule("O", "clerk", "file", object_atom)
+    request = _calendar_request(CanonicalRoundTripIR((rule,))) if calendar_profile else _request(rule)
+    surface = f"Clerk must file {object_atom.replace('_', ' ')}."
+    assert unresolved_modal_disjunction_spans(surface, quoted=_quoted_mask(surface))
+
+    result, receipt = SourceWithheldCanonicalDecompiler(profile=request.profile).decompile_with_receipt(request)
+    if result.status is OperationStatus.SUCCESS:
+        assert result.text == surface and receipt is not None
+    assert result.status is OperationStatus.ABSTAINED
+    assert result.error.code is CanonicalErrorCode.UNSUPPORTED_SEMANTICS
+    assert result.error.details == {"facet": "rule", "delimiter": "modal_disjunction"}
+    assert result.request_cid == request.request_cid
+    assert result.text is None and result.text_cid is None
+    assert result.component_trace == () and receipt is None
+
+
+@pytest.mark.parametrize("calendar_profile", [False, True], ids=("frozen", "named-calendar"))
+@pytest.mark.parametrize("object_atom", [
+    'notice_titled_"Notice_or_Agency_may_send_a_copy"',
+    "notice_or_copy",
+], ids=("quoted-title", "ordinary-object-alternative"))
+def test_flat_decompiler_keeps_literal_text_without_a_second_operative_modal(calendar_profile, object_atom):
+    rule = CanonicalRule("O", "clerk", "file", object_atom)
+    ir = CanonicalRoundTripIR((rule,))
+    request = _calendar_request(ir) if calendar_profile else _request(rule)
+    result, receipt = SourceWithheldCanonicalDecompiler(profile=request.profile).decompile_with_receipt(request)
+    assert result.status is OperationStatus.SUCCESS
+    assert result.text == f"Clerk must file {object_atom.replace('_', ' ')}."
+    assert result.text_cid is not None and receipt is not None
+    assert receipt["input_attribution"]["canonical_ir_cid"] == ir.ir_cid
+
+
+@pytest.mark.parametrize("calendar_profile", [False, True], ids=("frozen", "named-calendar"))
 @pytest.mark.parametrize(("action", "object_atom", "surface", "supported"), [
     pytest.param("file", "notice_and_then_mail_a_copy", "file notice and then mail a copy", False,
                  id="ordered-action-in-object"),

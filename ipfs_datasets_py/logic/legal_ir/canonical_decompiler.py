@@ -51,9 +51,11 @@ from ipfs_datasets_py.logic.legal_ir.canonical_contracts import (
 from ipfs_datasets_py.logic.legal_ir.canonical_source_guards import (
     DAY_COUNT_MODIFIER_UNREPRESENTED,
     _opaque_quoted_view,
+    _quoted_mask,
     _unrepresented_actor_coordination,
     punctuated_exception_head_spans,
     unresolved_duration_spans,
+    unresolved_modal_disjunction_spans,
 )
 from ipfs_datasets_py.utils.cid_utils import cid_for_bytes, cid_for_dag_json
 
@@ -357,7 +359,6 @@ def _temporal_not_already_in_object(rule: CanonicalRule) -> tuple[str, ...]:
         _TEMPORAL_PATTERNS,
         extract_temporal_constraint_details,
     )
-    from .canonical_source_guards import _quoted_mask
 
     comparative_deadlines = {
         "no_later_than": "opaque_later_than_deadline",
@@ -520,6 +521,13 @@ def _require_operative_clause(text: str, actor: str, modality: str) -> None:
         raise _UnsupportedQualifierSurface(
             "actor", "negated_subject",
             message="canonical actor begins with a subject negation",
+        )
+    # The parser can retain a whole modal disjunction under one operative
+    # clause. A successful one-clause surface still cannot represent it.
+    if unresolved_modal_disjunction_spans(text, quoted=_quoted_mask(text)) != ():
+        raise _UnsupportedQualifierSurface(
+            "rule", "modal_disjunction",
+            message="one canonical rule cannot preserve unresolved modal alternatives",
         )
     modal_start = len(actor) + 1
     # Only parse sentences with a possible competing modal. The parser may
