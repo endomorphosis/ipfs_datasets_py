@@ -342,8 +342,18 @@ parent policy bind `projected_context_records_sha256` alongside the existing
 full selection and rich payload commitments. Plain and shared JSON transport
 use the same projection. The saved Qwen and Llama comparators reconstruct the
 visible context from the original full TRAIN records and report the projection
-and its digest. For a three-arm experiment, use the same source-only panel
-for the compact and full-context comparisons.
+and its digest.
+
+For a three-arm comparison, pass the full-context artifact as
+`reviewed_context` and the compact artifact and its independent digest as
+`compact_context` and `expected_compact_context_sha256`. The v2 report
+replays the source-only split projection and requires both retrieval arms to
+share the exact TRAIN selection, encoder, review and dependency commitments,
+checkpoint pair, tokenizer, context transport and generation limits. Only
+the source-exemplar projection varies. The outer `before` and `after`
+observations refer to source-only and full context. `compact_context` adds
+the compact observation and ordered pairwise transitions to and from it.
+The report measures saved outputs and carries no new runtime or review grant.
 
 For completed source-only preparations, a saved retention comparison
 reconstructs the interpretation context and source wire from the

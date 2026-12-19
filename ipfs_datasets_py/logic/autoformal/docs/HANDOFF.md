@@ -14393,3 +14393,34 @@ The frozen decoder comparison compiler input also replays the checkpoint's
 recorded token trace against the saved source and hybrid predictions before
 preparing any versioned cases. The historical unversioned replay retains its
 original input contract. All 187 focused comparison and summary tests passed.
+
+### Match all three decoder context treatments
+
+The saved Qwen and Llama comparators accept a separately pinned compact
+source-exemplar artifact alongside source-only and full context. A shared
+source-only baseline alone allowed the two retrieval arms to differ. The
+three-arm check now compares their complete retrieved arguments, review and
+dependency commitments, encoder, checkpoint pair, tokenizer, transport and
+budgets before scoring. It reports pairwise outcomes for each frozen query
+using the rescored panels. Fictional Qwen controls independently changed the
+TRAIN input commitment, encoder and transport. Each pair with source-only
+replayed on its own. The combined comparison refused all three mismatches.
+All 42 focused comparison and retention cases passed, including the compact
+Llama replay and a check that the projection has an independent artifact pin.
+
+The saved SmolLM2 two-arm report still reproduces byte-for-byte. The original
+checkpoint pair is bound to an older worker source. A new matched generation
+experiment needs one current-source checkpoint pair and one fresh managed
+selection covering all three arms. The retained tokenizer measurements remain
+available for choosing the input and output budgets.
+
+### Preserve the predicate's mental-state qualification
+
+The canonical prose renderer checks the complete action and object with the
+same mental-state recognizer as the typed parser. Both rendering profiles
+abstain when the flat canonical rule cannot preserve the recognized facet.
+The real inverse previously identified that facet in prose the renderer still
+issued as a successful reconstruction. Ordinary predicates and quoted titles
+retain the same typed inverse.
+Six cases reproduced the defect before the fix. All 1,324 related compiler,
+decompiler and round-trip tests passed on the integrated source.
