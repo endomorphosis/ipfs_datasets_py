@@ -1,5 +1,16 @@
 # Current handoff
 
+## Traverse the verified decoder roles with less copying
+
+The exact comparison now checks offered dictionary keys while walking the live values. The detached comparison keeps strict types, list order, bytes and signed zero. Unmatched inputs still go to the existing full verifier, and the parent still asks the live provider for every acknowledgement. After the child exits, the parent still performs the full current replay.
+
+The child now copies ordinary dictionaries and lists directly from the verified transport, sharing only immutable leaves. It still acknowledges the live parent and reopens every pinned transport and byte artifact before returning a fresh detached role. Mutating one returned role cannot alter the retained source or a later return.
+
+On the saved four-role fixture, median comparison CPU time fell from 70.37 to 51.65 milliseconds. Detached copy time fell from 192.92 to 92.30 milliseconds. All 29 focused decoder and source custody cases passed.
+
+The original-parent physical run reached 259 acknowledgements, including FINISH. The child exited successfully after scoring all three fictional rows, with zero optimizer steps. The parent reached its independent post-wait custody fence at the original deadline and did not write its final receipt. The scheduler released the original lease.
+
+
 ## Keep USLM proof-strategy updates on verified training partitions
 
 The USLM proof-strategy learners now pass the verified source partition

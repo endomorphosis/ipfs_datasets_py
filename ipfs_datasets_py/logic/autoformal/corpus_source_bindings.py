@@ -1559,22 +1559,31 @@ def _source_opening_projection(checked):
             'records': [{key: row[key] for key in fields} for row in checked['records']]}
 
 
+_MISSING_BOUND_SNAPSHOT_VALUE = object()
+
+
 def _same_bound_component_snapshot(current, retained):
     """Compare against a canonically verified ordinary review snapshot."""
     kind = type(retained)
     if type(current) is not kind:
         return False
     if kind is dict:
-        if len(current) != len(retained) or any(type(key) is not str for key in current):
+        if len(current) != len(retained):
             return False
-        for key, value in retained.items():
-            if key not in current or not _same_bound_component_snapshot(current[key], value):
+        for key, value in current.items():
+            if type(key) is not str:
+                return False
+            saved = retained.get(key, _MISSING_BOUND_SNAPSHOT_VALUE)
+            if saved is _MISSING_BOUND_SNAPSHOT_VALUE or not _same_bound_component_snapshot(value, saved):
                 return False
         return len(current) == len(retained)
     if kind is list:
-        return len(current) == len(retained) and all(
-            _same_bound_component_snapshot(value, saved)
-            for value, saved in zip(current, retained, strict=True))
+        if len(current) != len(retained):
+            return False
+        for value, saved in zip(current, retained, strict=True):
+            if not _same_bound_component_snapshot(value, saved):
+                return False
+        return True
     if kind is float:
         return current == retained and (current != 0 or copysign(1, current) == copysign(1, retained))
     return current == retained
