@@ -984,13 +984,13 @@ def _feedback_is_trusted(
     *,
     guard_layers: Iterable[Mapping[str, Any]] = (),
 ) -> bool:
-    if any(
-        _truth(layer[key]) is not True
-        for layer in (item, *guard_layers)
-        for key in ("accepted", "trusted")
-        if key in layer
-    ):
-        return False
+    for layer in (item, *guard_layers):
+        # An envelope can restrict the child. Even an explicit True here
+        # cannot replace that child's independent verification.
+        if layer.get("eligible_for_training", True) is not True:
+            return False
+        if any(_truth(layer[key]) is not True for key in ("accepted", "trusted") if key in layer):
+            return False
     if record is not None:
         # A trusted receipt cannot override an explicit rejection on the
         # guidance envelope to which it is bound.

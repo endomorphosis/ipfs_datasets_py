@@ -29,6 +29,14 @@ distinct receipts with the same display ID. A separate replay of a
 saved Lean proof kept the held-out sample out of both the eligible set
 and the update count.
 
+If a stored feedback record fails replay, compare its trust flag, hash
+and version fingerprint with the original checked record. Preserve any
+counterexample or failed contract for inspection. A refusal on an outer
+batch also blocks the update. The local regression cases cover both
+training paths. Offline replay of a saved fictional Lean result kept
+its record ID, selected it only for HOLDOUT and rejected six altered
+copies through the mapping, JSON and JSONL readers.
+
 ## Check restored proofs before resuming cache writes
 
 If a cache write reports a changed file, keep both backups. Reopen the

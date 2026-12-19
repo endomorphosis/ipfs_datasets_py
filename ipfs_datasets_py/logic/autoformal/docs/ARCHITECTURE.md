@@ -1732,6 +1732,17 @@ sample cannot confer its status on a separate definition or premise.
 Sources outside the selected claim do not affect this decision. The
 partition check still excludes held-out examples from weight updates.
 
+On replay, `eligible_for_training` describes the trust derived from the
+proof record. A trusted HOLDOUT record can carry `true` and still be
+excluded from TRAIN. Older records can omit this flag, the content hash
+and the version fingerprint. When supplied, each must match the checked
+record. Route availability requires Boolean values. A damaged
+counterexample or failing contract must stop replay.
+
+A refusal on a feedback item, its batch or an enclosing wrapper vetoes
+the update. Setting the flag to `true` leaves all checks on the selected
+sample, receipt, target and partition in force.
+
 Cold USLM proof feedback opens the selected persisted proof by its exact
 CID. It verifies the record and its generation under the cache lock.
 An unrelated damaged member cannot suppress an intact selected proof.

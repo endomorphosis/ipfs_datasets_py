@@ -2894,6 +2894,7 @@ def test_weight_writes_require_all_feedback_guards(samples, decision, wrapped):
 @pytest.mark.parametrize("case", [
     "matching", "plain", "outer-rejection", "inner-report", "copy", "penalty",
     "holdout", "stale", "foreign", "untested-version", "unknown-partition",
+    "outer-ineligible", "inner-ineligible", "ineligible-item", "numeric-eligibility",
 ])
 def test_batch_feedback_retains_each_selection_boundary(samples, kind, case):
     train, holdout = samples
@@ -2904,12 +2905,24 @@ def test_batch_feedback_retains_each_selection_boundary(samples, kind, case):
         targets[target.obligation_id] = target
     else:
         item = {"guidance": _hammer(train.sample_id, "batch-guards", versions)}
+    if case == "ineligible-item":
+        if kind == "typed":
+            item = {"proof_feedback_record": item}
+        item["eligible_for_training"] = False
     parent = {"trusted_feedback": [item]}
     batch = {"feedback_records": [parent]}
     if case != "plain":
         batch.update(sample_id=train.sample_id, version_fingerprint=versions.fingerprint,
                      accepted=True, partition="train")
-    if case == "outer-rejection":
+    if case == "matching":
+        batch["eligible_for_training"] = True
+    elif case == "outer-ineligible":
+        batch["eligible_for_training"] = False
+    elif case == "inner-ineligible":
+        parent["eligible_for_training"] = False
+    elif case == "numeric-eligibility":
+        parent["eligible_for_training"] = 1
+    elif case == "outer-rejection":
         batch["accepted"] = False
     elif case == "inner-report":
         parent["report_only"] = True
@@ -2955,6 +2968,7 @@ def test_batch_restrictions_cannot_become_child_approvals(samples, case):
     if case == "no-approval":
         second.pop("trusted")
         second.pop("accepted")
+        second["eligible_for_training"] = True
     elif case == "no-version":
         second.pop("proof_feedback_version_fingerprint")
     elif case == "no-split":
@@ -3162,3 +3176,52 @@ def test_checked_feedback_uses_claim_on_selected_receipt_only(samples, reverse):
     assert select(ok).receipt_ids == ("protocol-proof-sha256:" + ok.digest,)
     with pytest.raises(ProofFeedbackTrustError, match="reviewed"):
         select(bad)
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("eligible_for_training", False),
+        ("eligible_for_training", "false"),
+        ("eligible_for_training", 1),
+        ("eligible_for_training", None),
+        ("content_hash", ""),
+        ("version_fingerprint", False),
+        ("minimal_failing_contract", ["failed"]),
+        ("counterexample", [{"verified": True}]),
+        (None, None),
+        ("omitted", None),
+    ],
+)
+def test_checked_feedback_readback_before_either_weight_update(samples, field, value):
+    train, holdout = samples
+    versions = _versions()
+    record, target = _current_feedback_fixture(train, versions)
+    assert record.positive and record.eligible_for_training and target.matches(record)
+    wire = json.loads(record.to_json())
+    if field == "omitted":
+        for key in ("eligible_for_training", "version_fingerprint", "content_hash"):
+            del wire[key]
+    elif field is not None:
+        wire[field] = value
+    assert wire["record_id"] == target.expected_feedback_record_id
+
+    targets = {target.obligation_id: target}
+    primary = AdaptiveModalAutoencoder(compute_device="python")
+    auxiliary = AdaptiveModalAutoencoder(compute_device="python")
+    before = primary.state.to_dict(), auxiliary.state.to_dict()
+    report = apply_trusted_feedback_weight_updates(
+        primary, [wire], {train.sample_id: train}, current_proof_targets=targets,
+        expected_versions=versions, ablation_evidence=_ablation(train.sample_id, holdout.sample_id),
+    )
+    direct = auxiliary.train_proof_auxiliary_heads(
+        [wire], expected_versions=versions, current_proof_targets=targets, learning_rate=0.01,
+    )
+    if field in (None, "omitted"):
+        assert report.applied_count == direct["applied_count"] == 1
+        assert report.update_norms_by_head["proof_auxiliary_head_logits"] > 0
+        assert auxiliary.state.proof_auxiliary_head_logits
+    else:
+        assert (report.applied_count, direct["applied_count"]) == (0, 0)
+        assert direct["skipped_invalid_count"] == 1
+        assert (primary.state.to_dict(), auxiliary.state.to_dict()) == before
