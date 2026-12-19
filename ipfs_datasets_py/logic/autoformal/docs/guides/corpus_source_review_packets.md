@@ -139,6 +139,38 @@ The reviewer checks this claim and signs that CID with their existing signer.
 Keep the exact response body and the other referenced evidence for the
 independent assessor. The custodian command takes no signing key.
 
+### Assess signed official response files
+
+Use `check_legal_review_admission.py assess-official-source-response-files`
+to assess signed returns without manually assembling a replay wire file.
+Pass `--preparation`, `--source-inputs` and `--selection` and their existing
+raw SHA-256 pins. Supply the independently selected `--registry` and
+`--policy` JSON files with their own raw SHA-256 pins, and the selected
+`--at-time-utc` in `YYYY-MM-DDTHH:MM:SSZ` form. Use a new `--output` path.
+
+Supply `--returns-manifest` and its raw `--returns-manifest-sha256`. This
+custodian-owned JSON object has schema
+`legal-official-source-response-custody/v1` and a `groups` list. A group
+specifies the exact `queue_ordinal` and `request_cid`, with these fields:
+
+- `observed_artifact_sha256s` and `observed_pins` are independent current
+  dependency observations. Use null for unavailable artifacts and include
+  every dependency pin category.
+- `returns` contains the signed-claim file references in assessment order.
+  Each row has a `signed_claim` object with `path` and `sha256`, plus the
+  corresponding `response_artifact_id`.
+- `evidence` contains each referenced body, including the typed response.
+  Each row has `artifact_id`, `path` and `sha256`. Include a shared evidence
+  body once per group. Use paths relative to the custody manifest directory
+  and hash the exact file bytes.
+
+The command includes every prepared request in its original order. Omitted
+groups have no reviews and unavailable dependency observations. The ordinary
+assessor checks signatures, the selected trust and the typed evidence and
+keeps pending requests and rejected returns in the report. Structural custody
+errors prevent output. The existing `assess-official-source-responses` command
+continues to accept preassembled wire files.
+
 Official packets retain the full extracted view of each supplied document and
 the original version, raw-input and extracted-view pins. Each unit retains the
 exact character and UTF-8 quotation, original context declaration, original

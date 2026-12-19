@@ -13654,3 +13654,19 @@ artifact exactly. Open and unresolved variants also passed the ordinary
 detached-signature and typed-response assessor. The issued Title 10
 packets and preparation pins remain unchanged. Actual decisions, signer
 selection, signatures and independent trust remain pending.
+
+### Assess signed review files in preparation order
+
+The existing review CLI now assesses
+[custody-pinned signed return files](guides/corpus_source_review_packets.md#assess-signed-official-response-files).
+Its file route checks the raw evidence pins and binds each return to the
+selected subject. It keeps every original request in the report. An omitted
+group stays pending with unavailable dependency observations. Registry,
+policy and evaluation time are separately selected by the operator.
+
+Fictional returns on a non-first occurrence matched the existing assessor
+report exactly. The tests kept rejected signatures and pending requests
+visible and refused changed evidence, duplicate bindings, paths outside
+custody and mismatched subjects. The preassembled wire route now honors
+the preparation's issued lower limits. The real Title 10 requests remain
+unsigned.
