@@ -445,10 +445,13 @@ and separate evaluation runs. Keep the 239 corpus objects apart from the
 
 ### Replaying ground predictions after the verifier change
 
-The four original snapshots used verification profile v8. A v9 checker
-refuses those rewards. Keep all four parents, then download the separate
+The four original snapshots used verification profile v8. Keep all
+four parents. The following links preserve the historical
 [v9 feedback](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/07ee0c711c95b19e338a7f2af199f4c3512dd215/releases/20261218-uslm-119-102-ground-4d97e347)
 and [proof policy](https://huggingface.co/Publicus/legal-ir-autoencoder/tree/b8dc044c0d69e101ca29d12dce637d364fc48e14/releases/20261218-uslm-119-102-ground-4d97e347).
+The v10 checker requires new reward evidence. Use the
+[v10 feedback](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/7690b1e5af6f45a15896f7459568e54a524df622/releases/20261218-uslm-119-102-ground10-8884e7f2)
+and [v10 proof policy](https://huggingface.co/Publicus/legal-ir-autoencoder/tree/9a54b3eb552c2ea1c9cbd2c94a3cc10c9a7b6ec8/releases/20261218-uslm-119-102-ground10-8884e7f2).
 Use the same `WORK` and Python environment as above. Each release has its
 own immutable revision even when the directory names coincide.
 
@@ -461,7 +464,7 @@ base = Path(os.environ["WORK"])
 pins = json.loads(Path("docs/autoformalization/evidence/legal-ir-uslm-119-102.json").read_bytes())
 cmd = [sys.executable, "-B", "scripts/ops/legal_ir/run_uscode_formal_logic.py", "release"]
 for name, kind in [("refresh", "dataset"), ("policy", "model")]:
-    row = pins["recovery_catalog_v2"]["releases"][kind]["ground-4d97e347"]
+    row = pins["recovery_catalog_v2"]["releases"][kind]["ground10-8884e7f2"]
     dest = base / (name + "-download")
     snapshot_download(row["repository"], repo_type=row["repo_type"], revision=row["revision"],
                       allow_patterns=[row["directory"] + "/*"], local_dir=dest)
@@ -485,7 +488,7 @@ args = [sys.executable, "-B", "scripts/ops/legal_ir/run_uscode_formal_logic.py",
         "release", "check-snapshot-feedback"]
 rows = dict(pins["recovery_v1"]["releases"])
 for name, kind in [("refresh", "dataset"), ("policy", "model")]:
-    rows[name] = pins["recovery_catalog_v2"]["releases"][kind]["ground-4d97e347"]
+    rows[name] = pins["recovery_catalog_v2"]["releases"][kind]["ground10-8884e7f2"]
 for name, row in rows.items():
     args.extend(["--" + name, base / name, "--" + name + "-sha256", row["manifest_sha256"]])
 # args.extend(["--lake", Path.home()/".elan/toolchains/leanprover--lean4---v4.34.1/bin/lake",
@@ -540,11 +543,19 @@ choice between proofs of the same statement. No semantic weights or
 acceptance criteria changed. There is no requirement for an independent
 reviewer to record these alternatives.
 
+The v10 replay rebuilt the 152 positive and 152 negative training
+checks. A fresh restore from both repositories reproduced all 64
+policy updates, including the length penalty, and the same 0.869282
+probability. The original translation weights were fixed. Rebuilding
+the ground library from those downloads matched its recorded object
+bytes and all 129 axiom reports. Both translation failures remain in
+the 98 forecasts. The other splits provided no policy rewards.
+
 ### Sharing a release between agents
 
 Use `recovery_catalog_v2.releases` in the same evidence file for the
-28 pinned model and dataset releases checked together on 18 December.
-The inventory covers 276 files and 446 distinct checkpoints or policies.
+31 pinned model and dataset releases checked together on 19 December.
+The inventory covers 292 files and 447 distinct checkpoints or policies.
 Archived policies and trained tensors have separate restoration checks.
 Select by repository type and directory, then verify the manifest pin.
 Two agents can read the same immutable download and write to separate
@@ -5423,6 +5434,99 @@ Among those, 22,020 have multiple parents and 14,606 vary in direction
 across parents or readings. The latter two sets overlap. Even matching
 directions can describe different rules. No direct reading is added
 to the 352,937 previously counted.
+
+### Shared or separate objects in a whole list
+
+Run after `group-forces` with all parents built locally. This step uses
+the existing two-place relation proofs from `list-relations` and the
+exact ordered trees from `group-items`. A single applicant can have
+two qualifications. One meets condition A, the other meets condition B.
+If the list requires A and B together, asking for one qualification
+that meets both can give a different answer from checking each
+condition separately.
+
+```bash
+"${usc[@]}" group-witnesses "${ground[@]}" \
+  --nominals "$WORK/nominals" --nominals-sha256 "$(file_pin "$WORK/nominals/receipt.json")" \
+  --items "$WORK/group-items" --items-sha256 "$(file_pin "$WORK/group-items/receipt.json")" \
+  --forces "$WORK/forces" --forces-sha256 "$(file_pin "$WORK/forces/receipt.json")" \
+  --out "$WORK/witnesses"
+```
+
+For any positive AND/OR tree, one related object satisfying the
+whole body supplies an object at every required leaf. The converse
+holds for a pure disjunction or if at most one object can be related
+to the bearer. For the latter option the property must hold at the
+bearers and times used in the proof. Neither existence nor uniqueness
+is assumed. For a mixed tree, partition the first conjunction between
+two objects and turn off the other branches of its OR ancestors. Each
+object fails the original body and their itemwise union satisfies it.
+This is a countermodel when the predicates are independent. Additional
+facts about the objects can prevent that model.
+
+In `observed.tsv` the S rows give the two assignments in leaf order,
+their classification and the five results for the two objects, their
+union, no predicates and all predicates. The last two fields serialize
+the universally closed relational formulas. `Ab` binds the bearer and
+`Ex` binds a related object. The C rows give the whole-rule comparison
+and the results of every finite choice in `profiles.json`. The printed
+root controls the G rows. A missing connector retains both alternatives.
+The two bit positions mean common implies separate, then separate
+implies common. For a definition these compare two entire rules with
+one head. A missing implication can coexist with many jointly true
+instances.
+
+| Candidate scope | Common implies separate only | Converse only | Both | Neither |
+|---|---:|---:|---:|---:|
+| Entire modal conduct | 31,606 | 3,417 | 15,323 | 0 |
+| External condition or exception | 703 | 2,034 | 1,164 | 0 |
+| Definition rule | 0 | 1,026 | 4,153 | 6,247 |
+
+The 65,673 alternatives refer to 54,210 group occurrences. The
+other 47,760 groups have no named rule here. No rule is assigned
+from a placeholder or from the spelling of a shared term. Look up
+`bindings.tsv.gz` by book, base and lane. These three fields also
+identify the F-logic frame. Byte positions for the actor or definition
+head and cue belong to the indicated head block. The condition marker
+belongs to the lead, including in a reversed continuation. Join
+`slots.tsv.gz` for the parent positions, connector, node, owner and
+source commitments for 478,654 segments. Resolve the body and suffix
+against the recorded B rows for that lane. A G row keeps the predicate
+names distinct at each leaf. The whole-group hypothesis uses one
+shared ideal relation and varies only the proposed binding. Legal
+applicability, the bearer mapping, the object relation and the
+interpretation of the prefix and predicates remain open.
+
+Use `parts.tsv.gz` to count unique source parts. Its prior field
+refers to the force pass. The subsequent restriction pass does not
+change the set of 195,464 open whole items. Of these, 68,663 have
+anonymous parents only. Among the 126,801 with a named parent,
+21,568 have only pure OR readings, 91,002 only readings with a
+separating assignment, and 14,231 have both classes. The set of
+14,733 whose whole-rule direction changes is a different measure
+from the earlier 14,606 varying item consequences. No direct reading
+is added to the coverage ledger.
+
+The native replay matched 5,764 layout cases, 48 rule profiles and
+101,970 source rows across all 58 book views. Compilation took
+0.85 seconds and readback 73.74 seconds, excluding parent validation
+and graph generation. All 30 declarations had empty axiom reports.
+The first two proof probes failed on application arguments and
+an axiom dependency. The first full comparison put streams before
+books. Restoring book order matched all 42,709,647 bytes. The first
+part join consumed an edge on the first subpart. The corrected join
+retains it for the remaining subparts and requires every block to be
+visited. For widths above 48 the description-logic projection now
+reconstructs two smaller class definitions and a checked parent.
+The widest actual node had 42 children. Synthetic cases test up to 64.
+
+
+The [witness snapshot](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/f7a15fdf07927faa9af0ca964916d201a9e7caae/releases/20261218-uslm-119-102-witness-88bf0bac)
+is pinned as `witness-88bf0bac` under the dataset releases in
+`recovery_catalog_v2`. Restore into a new directory as described
+below. Inspect the tables offline. To use the compiled module locally,
+build the parents and run `group-witnesses` as above. The local
+reader checks the parent chain, sources and readback again.
 
 ### Recovering source restrictions and open definition readings
 

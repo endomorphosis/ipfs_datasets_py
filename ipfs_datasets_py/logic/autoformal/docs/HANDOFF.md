@@ -38,9 +38,11 @@ cases and reopened three distinct new checked records. The archive reader
 reopened 79 observations of 40 older records with no current proof credit.
 These checks confer no source, legal or corpus approval.
 
-For a new proof reward, recheck the selected training statement under
-v10, keep the historical checkpoint fixed and verify the resulting cache
-and policy together. No prior trained model or statutory label changed.
+The [USLM 119-102 v10 replay](guides/uscode_source_coordinates.md#replaying-ground-predictions-after-the-verifier-change)
+rechecked 76 training statements with two proof styles and 152 altered
+controls. The restored cache reproduced all 64 policy updates. Neither
+the historical translation weights nor the statutory labels changed.
+Both failed translations remain in the original 98 forecasts.
 
 ## Two modal clauses under one proposed subject
 
@@ -992,6 +994,14 @@ with `group-forces`. Of 126,801 previously unanchored whole items with
 a named parent, 14,606 varied in direction by reading or parent.
 The 27 Lean declarations require the stated common context. Keep the
 72 model checks apart from the 101,970 list occurrences.
+
+[Compare shared and separate objects](guides/uscode_source_coordinates.md#shared-or-separate-objects-in-a-whole-list)
+with `group-witnesses` after `group-forces`. The 65,673 alternatives
+cover 54,210 named groups. Of 126,801 open items under named groups,
+14,733 change implication direction across readings. Countermodels
+and proofs describe the consequences of assumptions. No independent
+review is needed to compare them. Keep all 195,464 whole items open
+until the conduct or definition is grounded.
 
 [Check previously skipped cues](guides/uscode_source_coordinates.md#recovering-source-restrictions-and-open-definition-readings)
 with `reservations` after `group-items`. The 1,915 expressions add
