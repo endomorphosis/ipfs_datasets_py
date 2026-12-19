@@ -1,5 +1,16 @@
 # Current handoff
 
+## Keep lifecycle source reads live in the V12 parent
+
+The original parent now captures its fixed lifecycle files after the caller-owned source guard and verifies their complete digest map against the request. Each later guard reopens every file through the same bounded reader and compares the exact bytes. The path set, request profile, callback ordering and before-and-after custody checks remain independently verified. Daemon artifact descriptions also reuse the bounded reader's path validation.
+
+All 156 focused software cases passed. The current tests check that same-size edits, a symlinked ancestor, and a changed profile or digest map are refused. A mutation inside an actual policy callback gets no acknowledgement. The startup tests preserve the original callback and its failure precedence.
+
+Across seven paired batches of guarded reads over the thirteen lifecycle files, median guard CPU time fell from 3.65 to 1.81 milliseconds. Both arms reopened all thirteen files at every check.
+
+On the qualification base, the corrected physical fixture reached 244 acknowledgements under the unchanged 120-second work limit. The original child was reaped and the scheduler released the lease. Full physical qualification remains open.
+
+
 ## Sharing the GitHub writer across agents
 
 The existing [publication outbox](OPERATIONS.md#share-a-qualified-checkpoint-across-worktrees)
