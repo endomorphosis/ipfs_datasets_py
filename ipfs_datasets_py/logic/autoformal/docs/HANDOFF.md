@@ -13866,3 +13866,24 @@ the training and held-out handoff checks using the returned archive. On
 94-file packet. All 24 local collector cases passed, including refusal when
 a valid companion declaration was moved to a different occurrence. The
 approved grouped SDK binding remains unconfigured.
+
+### Checked corpus review and viewer provenance
+
+The live and retained corpus joins now compare the request, review registry
+and policy, freshness and clock flags, and exact source-component
+commitments alongside the existing dependency observations. A selected
+versioned V4 Parquet row must declare verified source provenance. The
+fictional test cohorts exercise both failed and conflicting declarations
+and changes to the saved review labels.
+
+Local qualification passed 16 grouped replay cases across both signed
+review orders and 15 viewer cases. All 14 inconsistent-review regressions
+reproduced before the fix. Both non-verified viewer declarations also
+reproduced before the fix.
+
+The saved whole-norm fixture still reproduces its original three-occurrence,
+30-declaration observation at the producer checkout path. Full replay from
+a relocated checkout refuses at the earlier occurrence-corpus regeneration
+step because the legacy manifest keys producer hashes by resolved absolute
+path. The archived packet and review join can still be checked independently
+in the new checkout. Preserve the original provenance for historic receipts.

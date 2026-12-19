@@ -52,6 +52,14 @@ and pass their path and digest with `--checked-occurrences-archive` and
 `--checked-occurrences-archive-sha256`. After the live handle closes, the
 reader rechecks the retained evidence and its current source and review joins.
 
+Both the live and retained joins require the same physical request, review
+registry and policy, dependency observations, and source-component identity.
+Clock and registry-freshness flags must agree exactly, including their
+types. When either observation includes current source-binding trust, both
+must contain the same trust summary. For the V4 viewer, a selected row
+using the published corpus schema must report verified source provenance
+as well as match the independently reviewed source checksum.
+
 The optional archive uses the existing typed replay size and structure
 bounds. An archive beyond those bounds fails the opt-in call. Ordinary live
 observation remains available without the export. Grouped physical V7 build
