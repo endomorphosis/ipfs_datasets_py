@@ -375,7 +375,7 @@ def _response_guide(unit, request, subject, manifest, catalog):
 
 def _prepare_legacy_packets(*, expected_preparation_manifest_sha256, alignment_corpus_bytes,
         expected_alignment_corpus_pins, alignment_replay_inputs, source_report_bytes,
-        expected_source_report_pins, source_review_limits=None, limits=None):
+        expected_source_report_pins, source_review_limits=None, limits=None, producer_pin_profile=None):
     """Replay original sources once and retain every exact review request."""
     bounds = _limits(limits)
     source_bounds = reviews._limits(source_review_limits)
@@ -385,10 +385,14 @@ def _prepare_legacy_packets(*, expected_preparation_manifest_sha256, alignment_c
     arguments = {"alignment_corpus_bytes": transport, "expected_alignment_corpus_pins": corpus_pins,
         "alignment_replay_inputs": replay, "source_report_bytes": report_raw, "expected_source_report_pins": report_pins,
         "limits": source_review_limits}
-    producer_pins = _pins()
+    original_pins = _pins()
     preparation = reviews.prepare_source_review_requests(**arguments)
     if _digest(preparation['manifest']) != expected_preparation_manifest_sha256:
         _fail("independent complete source preparation root differs")
+    profile = base._producer_pin_profile(preparation['manifest']['producer_pins'])
+    if producer_pin_profile is not None and producer_pin_profile != profile:
+        _fail("selected producer pin profile differs from the source preparation")
+    producer_pins = base._scope_producer_pins(original_pins, profile, owner_file=__file__)
     if len(preparation['requests']) > bounds['max_units']:
         _fail("complete original review request population exceeds packet bound")
     aligned = base._load(replay['alignment_report_bytes'], 16 * 1024**2)
@@ -510,7 +514,7 @@ def _prepare_legacy_packets(*, expected_preparation_manifest_sha256, alignment_c
         population_complete=True, presentation_scope='all_original_requests_full_source_views_and_blank_evidence_guides_only')
     if reviews._aggregate_size(result) > bounds['max_collection_bytes']:
         _fail("complete source review packet collection exceeds byte bound")
-    if _pins() != producer_pins:
+    if _pins() != original_pins:
         _fail("source packet or inherited producers changed during preparation")
     return result
 
@@ -613,10 +617,8 @@ def prepare_source_review_packets(*, expected_preparation_manifest_sha256, sourc
     if _packet_uses_official_replay(inputs.keys()):
         return _prepare_official_packets(expected_preparation_manifest_sha256, inputs,
             source_review_limits=source_review_limits, limits=limits, producer_pin_profile=producer_pin_profile)
-    if producer_pin_profile is not None:
-        _fail("official producer pin profile requires official source review packets")
     return _prepare_legacy_packets(expected_preparation_manifest_sha256=expected_preparation_manifest_sha256,
-        source_review_limits=source_review_limits, limits=limits, **inputs)
+        source_review_limits=source_review_limits, limits=limits, producer_pin_profile=producer_pin_profile, **inputs)
 
 
 def _require_reissue_body_match(retained, current, lineage_fields, label):
@@ -653,13 +655,15 @@ def _require_retained_review_inventory(retained, bounds):
 
 def prepare_reissued_legacy_source_review_packets(retained_preparation, *, expected_retained_preparation_sha256,
         expected_current_preparation_manifest_sha256, alignment_corpus_bytes, expected_alignment_corpus_pins,
-        alignment_replay_inputs, source_report_bytes, expected_source_report_pins, limits=None):
+        alignment_replay_inputs, source_report_bytes, expected_source_report_pins, limits=None,
+        producer_pin_profile=None):
     """Reissue pinned legacy review material after exact current source replay.
 
     Select the complete retained preparation and the expected current manifest
     independently. Return the fresh preparation, its replay inputs and packets,
     and a separate lineage record. Signed decisions stay with their original
-    subject and dependency manifests.
+    subject and dependency manifests. The optional profile applies only to
+    the fresh producer pins.
     """
     contracts.require_sha256(expected_retained_preparation_sha256, "independent retained preparation SHA256")
     contracts.require_sha256(expected_current_preparation_manifest_sha256, "independent current source preparation SHA256")
@@ -701,7 +705,7 @@ def prepare_reissued_legacy_source_review_packets(retained_preparation, *, expec
     base_limits = base._limits(old_base["limits"])
     current_base = base.build_parent_occurrence_corpus(replay["base_report_bytes"],
         expected_report_pins=replay["expected_base_report_pins"], replay_inputs=replay["base_replay_inputs"],
-        limits=base_limits)
+        limits=base_limits, producer_pin_profile=producer_pin_profile)
     _require_reissue_body_match(old_base, current_base["manifest"], {"producer_pins", "record_cid"},
                                      "parent occurrence manifest")
     try:
@@ -746,7 +750,7 @@ def prepare_reissued_legacy_source_review_packets(retained_preparation, *, expec
 
     packet = prepare_source_review_packets(**current_inputs,
         expected_preparation_manifest_sha256=expected_current_preparation_manifest_sha256,
-        source_review_limits=source_bounds, limits=packet_bounds)
+        source_review_limits=source_bounds, limits=packet_bounds, producer_pin_profile=producer_pin_profile)
     lineage = _candidate("legal-corpus-legacy-source-review-reissue/v1",
         retained_preparation_sha256=expected_retained_preparation_sha256,
         retained_preparation_ref=_ref(old_root), current_preparation_ref=_ref(current["manifest"]),
@@ -794,13 +798,16 @@ def validate_source_review_packets(bundle, **inputs):
     official = _packet_uses_official_replay(inputs.keys() -
         {'expected_preparation_manifest_sha256', 'source_review_limits', 'limits', 'producer_pin_profile'})
     detached = _detach(bundle, _limits(inputs.get('limits')), official=official)
-    profile = reviews._producer_pin_profile(detached['manifest']['producer_pins']) if official else None
+    offered_pins = detached['manifest']['producer_pins']
+    profile = (reviews._producer_pin_profile(offered_pins) if official
+               else base._producer_pin_profile(offered_pins))
     if inputs.setdefault('producer_pin_profile', profile) != profile:
         _fail("selected producer pin profile differs from the review packets")
     expected = prepare_source_review_packets(**inputs)
     reviews._equal_components(detached, expected)
-    current_pins = _pins(official=True) if official else _pins()
-    if reviews._scope_producer_pins(current_pins, profile) != expected['manifest']['producer_pins']:
+    current_pins = (reviews._scope_producer_pins(_pins(official=True), profile) if official
+                    else base._scope_producer_pins(_pins(), profile, owner_file=__file__))
+    if current_pins != expected['manifest']['producer_pins']:
         _fail("packet or inherited producers changed during final comparison")
     return detached
 

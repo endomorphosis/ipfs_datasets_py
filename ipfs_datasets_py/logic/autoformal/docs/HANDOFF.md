@@ -13503,6 +13503,12 @@ Saved physical held-out handoffs now compare the retained Lean assumption list w
 
 Source-contrast scoring preserves actor sorts for free variables and extension binders. It still recognizes a pure bound-name change as the same typed structure. Four focused controls reproduced the earlier omissions. All 20 focused cases, 80 related scorer cases, and 84 integrated evaluation cases passed in their respective local runs. Persisted identity and historical report schemas remain unchanged.
 
+Saved V12 evaluation checks now use the live worker's step and cursor rule for exact-resume and continued V5 checkpoints. The trained receipt's record count must also match the exact staged TRAIN population. Four fictional cases reproduced invalid progress. All 30 focused cases passed, including pristine and continued controls. A broader local attempt timed out during physical preparation and is retained separately.
+
+Hyperparameter selection now keeps every unit of the signed reviewed component in the validation split, including units absent from the callback batch. The fictional signed controls refuse a linked held-out unit and an omitted linked unit. An unrelated held-out component does not prevent dispatch for a complete validation component.
+
+Saved retrieval comparisons now require consistent reported fields for the same frozen endpoint across methods and queries. Missing fields remain unknown. Conflicting source-unit or admission identities refuse before credit is awarded. The three fixes passed a combined run of 65 local tests. Substantive statutory review and matched decoder training and evaluation remain pending.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer
@@ -13911,3 +13917,25 @@ a relocated checkout refuses at the earlier occurrence-corpus regeneration
 step because the legacy manifest keys producer hashes by resolved absolute
 path. The archived packet and review join can still be checked independently
 in the new checkout. Preserve the original provenance for historic receipts.
+
+### Portable paired source-review material
+
+New parent corpora can select `package_relative/v1`. The alignment,
+source-review and packet owners propagate the profile only through complete
+regeneration. Producer SHA-256 checks and the in-process producer-path
+fences still apply. The existing reissue owner can create freshly pinned
+portable requests from a legacy archive while preserving its original
+source records and keeping earlier decisions attached to their old subjects.
+
+Two physical package installations replayed the same nine-request fictional
+preparation and assessment byte for byte, with two valid fixture signatures.
+The source asset paths and bytes stayed fixed. A separate reissue from the
+saved whole-norm fixture produced six blank guides and preserved the ordered
+parent records, alignment pages and records, and source reports. The second
+installation independently validated that exact packet under its recorded
+limits. Historical compiler evidence kept its original scope.
+
+All 562 owning tests passed on the frozen checkout, covering 100 parent
+occurrence, 108 alignment, 170 source review and 184 review packet cases.
+The earlier packet run detected producer changes during execution. Its
+failure report remains separate from the frozen run.

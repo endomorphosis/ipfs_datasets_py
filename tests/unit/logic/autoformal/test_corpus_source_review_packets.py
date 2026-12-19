@@ -77,37 +77,41 @@ def validate(owner, bundle, data, **options):
     return owner.validate_source_review_packets(bundle, **data["arguments"], **options)
 
 
-@pytest.fixture(scope="module")
-def legacy_reissue_case(fixture_data):
+def _legacy_reissue_preparation(fixture_data, *, historical=False, producer_pin_profile=None):
     from ipfs_datasets_py.logic.autoformal import corpus_parent_alignment_adapter as alignment
     from ipfs_datasets_py.logic.autoformal import corpus_parent_occurrence_adapter as parent
 
-    def prepare_with_pins(*, historical):
-        inputs = {key: value for key, value in fixture_data["arguments"].items()
-                  if key != "expected_preparation_manifest_sha256"}
-        replay = dict(inputs["alignment_replay_inputs"])
-        rebuilt = parent.build_parent_occurrence_corpus(
-            replay["base_report_bytes"], expected_report_pins=replay["expected_base_report_pins"],
-            replay_inputs=replay["base_replay_inputs"],
-        )
-        parent_manifest = pretty(rebuilt["manifest"]) if historical else canonical_dag_json_bytes(rebuilt["manifest"])
-        original_parent_records = replay["base_corpus_bytes"]["records"]
-        assert rebuilt["records"] == [json.loads(raw) for raw in original_parent_records.splitlines()]
-        replay["base_corpus_bytes"] = {"manifest": parent_manifest, "records": original_parent_records}
-        replay["expected_base_corpus_pins"] = {
-            key: sha(raw) for key, raw in replay["base_corpus_bytes"].items()
-        }
+    inputs = {key: value for key, value in fixture_data["arguments"].items()
+              if key != "expected_preparation_manifest_sha256"}
+    replay = dict(inputs["alignment_replay_inputs"])
+    rebuilt = parent.build_parent_occurrence_corpus(
+        replay["base_report_bytes"], expected_report_pins=replay["expected_base_report_pins"],
+        replay_inputs=replay["base_replay_inputs"], producer_pin_profile=producer_pin_profile,
+    )
+    manifest_bytes = pretty if historical else canonical_dag_json_bytes
+    original_parent_records = replay["base_corpus_bytes"]["records"]
+    assert rebuilt["records"] == [json.loads(raw) for raw in original_parent_records.splitlines()]
+    replay["base_corpus_bytes"] = {
+        "manifest": manifest_bytes(rebuilt["manifest"]), "records": original_parent_records,
+    }
+    replay["expected_base_corpus_pins"] = {
+        key: sha(raw) for key, raw in replay["base_corpus_bytes"].items()
+    }
 
-        rebuilt = alignment.build_parent_alignment_corpus(**replay)
-        original_alignment = inputs["alignment_corpus_bytes"]
-        for key in ("pages", "records"):
-            assert rebuilt[key] == [json.loads(raw) for raw in original_alignment[key].splitlines()]
-        alignment_manifest = pretty(rebuilt["manifest"]) if historical else canonical_dag_json_bytes(rebuilt["manifest"])
-        corpus_bytes = {**original_alignment, "manifest": alignment_manifest}
-        inputs.update(alignment_corpus_bytes=corpus_bytes,
-                      expected_alignment_corpus_pins={key: sha(raw) for key, raw in corpus_bytes.items()},
-                      alignment_replay_inputs=replay)
-        return source_review.prepare_source_review_requests(**inputs), inputs
+    rebuilt = alignment.build_parent_alignment_corpus(**replay)
+    original_alignment = inputs["alignment_corpus_bytes"]
+    for key in ("pages", "records"):
+        assert rebuilt[key] == [json.loads(raw) for raw in original_alignment[key].splitlines()]
+    corpus_bytes = {**original_alignment, "manifest": manifest_bytes(rebuilt["manifest"])}
+    inputs.update(alignment_corpus_bytes=corpus_bytes,
+                  expected_alignment_corpus_pins={key: sha(raw) for key, raw in corpus_bytes.items()},
+                  alignment_replay_inputs=replay)
+    return source_review.prepare_source_review_requests(**inputs), inputs
+
+
+@pytest.fixture(scope="module")
+def legacy_reissue_case(fixture_data):
+    from ipfs_datasets_py.logic.autoformal import corpus_parent_occurrence_adapter as parent
 
     live_pins = parent._pins
     producer_path = str(Path(parent.__file__).resolve())
@@ -119,8 +123,8 @@ def legacy_reissue_case(fixture_data):
 
     with pytest.MonkeyPatch.context() as historical:
         historical.setattr(parent, "_pins", authored_historical_pins)
-        retained, retained_inputs = prepare_with_pins(historical=True)
-    current, current_inputs = prepare_with_pins(historical=False)
+        retained, retained_inputs = _legacy_reissue_preparation(fixture_data, historical=True)
+    current, current_inputs = _legacy_reissue_preparation(fixture_data)
     assert retained["manifest"]["record_cid"] != current["manifest"]["record_cid"]
     return retained, retained_inputs, current, current_inputs
 
@@ -176,6 +180,49 @@ def test_legacy_reissue_preserves_review_material_under_fresh_producer_bindings(
     assert lineage["current_packet_ref"] == ref(packet["manifest"])
     assert lineage["preserved_request_count"] == len(retained["requests"])
     assert lineage["recorded_reviews"] == 0
+
+
+def test_legacy_reissue_replays_portable_packets_from_another_package_root(
+        owner, legacy_reissue_case, fixture_data, tmp_path, monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import corpus_parent_alignment_adapter as alignment
+    from ipfs_datasets_py.logic.autoformal import corpus_parent_occurrence_adapter as parent
+
+    retained, retained_inputs, _, _ = legacy_reissue_case
+    retained_raw = canonical_dag_json_bytes(retained)
+    profile = parent.PACKAGE_RELATIVE_PRODUCER_PINS_V1
+    current, current_inputs = _legacy_reissue_preparation(fixture_data, producer_pin_profile=profile)
+    output = _reissue_legacy(owner, retained, retained_inputs, current, producer_pin_profile=profile,
+                             limits={"max_units_per_page": 2})
+    packet = output["packet"]
+    manifest = packet["manifest"]
+    assert output["preparation"] == current
+    assert output["source_review_inputs"] == current_inputs
+    assert canonical_dag_json_bytes(retained) == retained_raw
+    assert parent._producer_pin_profile(manifest["producer_pins"]) == profile
+    assert manifest["limits"]["max_units_per_page"] == 2
+    assert manifest["counts"]["recorded_reviews"] == 0
+    assert output["lineage"]["current_preparation_ref"] == ref(current["manifest"])
+    assert [unit["source_review_request"] for unit in packet["unit_packets"]] == current["requests"]
+    inputs = dict(current_inputs, expected_preparation_manifest_sha256=ref(current["manifest"])["sha256"],
+                  limits=manifest["limits"], source_review_limits=manifest["source_review_limits"])
+    assert owner.validate_source_review_packets(packet, **inputs) == packet
+    with pytest.raises(contracts.CorpusContractError, match="selected producer pin profile differs"):
+        owner.validate_source_review_packets(packet, producer_pin_profile=None, **inputs)
+
+    # Simulate importing identical producer bytes from a different package root.
+    package = Path(owner.__file__).resolve().parents[2]
+    alternate = tmp_path / "alternate" / package.name
+    pin_maps = ((parent, parent._pins(parent._owners())),
+                (alignment, alignment._pins(alignment._owners())),
+                (source_review, source_review._pins(source_review._owners())),
+                (owner, owner._pins()))
+    for module, pins in pin_maps:
+        relocated = {str(alternate / Path(path).relative_to(package)): digest
+                     for path, digest in pins.items()}
+        module_file = alternate / Path(module.__file__).resolve().relative_to(package)
+        monkeypatch.setattr(module, "__file__", str(module_file))
+        monkeypatch.setattr(module, "_pins", lambda *_, pins=relocated: pins.copy())
+    assert owner.validate_source_review_packets(packet, **inputs) == packet
 
 
 @pytest.mark.parametrize(("pin", "message"), [

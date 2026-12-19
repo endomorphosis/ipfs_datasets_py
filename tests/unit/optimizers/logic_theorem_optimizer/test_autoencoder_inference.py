@@ -5061,7 +5061,7 @@ def _source_bound_v12_request_data(tmp_path, live=None, *, backend=None):
 
 @pytest.mark.parametrize("damage", [None, "plain-v1", "pending", "binding-stage", "binding-sha",
     "typed-loader-step", "typed-parent-step", "different-step", "no-stage-update",
-    "different-offset", "typed-loader-offset", "typed-parent-offset"])
+    "different-offset", "typed-loader-offset", "typed-parent-offset", "wrong-epoch"])
 def test_reviewed_inference_v12_saved_continuation_requires_trained_stage(tmp_path, damage):
     fixture = _source_bound_v12_request_data(tmp_path)
     worker, request = fixture.worker, fixture.request
@@ -5069,11 +5069,12 @@ def test_reviewed_inference_v12_saved_continuation_requires_trained_stage(tmp_pa
     plain = damage == "plain-v1"
     offset = 0 if plain or damage in ("typed-loader-step", "typed-parent-step") else 1
     steps = offset if damage == "no-stage-update" else offset + 1
-    binding = {"stage_artifact_sha256": "0" * 64 if damage == "binding-stage" else fixture.spec.stage_artifact.sha256}
+    binding = {"stage_artifact_sha256": "0" * 64 if damage == "binding-stage" else fixture.spec.stage_artifact.sha256,
+        "record_count": 2}
     checkpoint = {"schema": (worker.REVIEWED_SOURCE_BOUND_MIXED_DECODER_CHECKPOINT_SCHEMA if plain
                              else worker.REVIEWED_SOURCE_BOUND_MIXED_DECODER_CONTINUATION_CHECKPOINT_SCHEMA),
         "training_binding": binding,
-        "progress": {"epochs_completed": 0, "row_cursor": 1,
+        "progress": {"epochs_completed": 1 if damage == "wrong-epoch" else 0, "row_cursor": 1,
                      "optimizer_steps": True if damage == "typed-parent-step" else steps}}
     if not plain:
         checkpoint["optimizer_step_offset"] = True if damage == "typed-parent-offset" else offset
@@ -5104,6 +5105,7 @@ def test_reviewed_inference_v12_saved_continuation_requires_trained_stage(tmp_pa
     # Valid stage metadata passes this guard and reaches the independent check
     # of the intentionally empty generation result.
     message = ("saved generation differs from independent source-bound replay roles" if damage in (None, "plain-v1")
+               else "reviewed decoder step/cursor identity differs" if damage == "wrong-epoch"
                else "saved V5 evaluation checkpoint did not train the selected stage")
     with pytest.raises(ValueError, match=message):
         inference._check_source_bound_evaluation_outputs(cycle, request, {"loader": loader, "generation": {}, "evaluation": {}})
@@ -5537,24 +5539,31 @@ def test_reviewed_inference_v12_saved_emitted_text_matches_decoded_ids(tmp_path,
             inference._check_source_bound_generation_rows({"last_call": call}, request, [source_row], scope)
 
 
-@pytest.mark.parametrize(("checkpoint_steps", "receipt_change"), [
-    pytest.param(0, {}, id="pristine"),
-    pytest.param(1, {}, id="resumed"),
-    pytest.param(0, {"optimizer_steps": 1}, id="pristine-other-count"),
-    pytest.param(0, {"optimizer_steps": False}, id="pristine-boolean"),
-    pytest.param(1, {"optimizer_steps": 0}, id="resumed-other-count"),
-    pytest.param(1, {"training_input_receipt_sha256": "0" * 64}, id="resumed-other-training-receipt"),
+@pytest.mark.parametrize(("checkpoint_steps", "receipt_change", "progress_change"), [
+    pytest.param(0, {}, {}, id="pristine"),
+    pytest.param(1, {}, {}, id="resumed"),
+    pytest.param(0, {"optimizer_steps": 1}, {}, id="pristine-other-count"),
+    pytest.param(0, {"optimizer_steps": False}, {}, id="pristine-boolean"),
+    pytest.param(1, {"optimizer_steps": 0}, {}, id="resumed-other-count"),
+    pytest.param(1, {"training_input_receipt_sha256": "0" * 64}, {}, id="resumed-other-training-receipt"),
+    pytest.param(1, {}, {"epochs_completed": 0}, id="resumed-wrong-epoch"),
+    pytest.param(1, {}, {"row_cursor": 1}, id="resumed-outside-row-cursor"),
+    pytest.param(1, {}, {"row_cursor": False}, id="resumed-boolean-cursor"),
 ])
-def test_reviewed_inference_v12_saved_exact_resume_binds_checkpoint(tmp_path, checkpoint_steps, receipt_change):
+def test_reviewed_inference_v12_saved_exact_resume_binds_checkpoint(
+        tmp_path, checkpoint_steps, receipt_change, progress_change):
     from dataclasses import replace
 
     fixture = _source_bound_v12_request_data(tmp_path)
     request, worker = fixture.request, fixture.worker
-    binding = {"stage_artifact_sha256": fixture.spec.stage_artifact.sha256} if checkpoint_steps else None
+    binding = ({"stage_artifact_sha256": fixture.spec.stage_artifact.sha256, "record_count": 1}
+               if checkpoint_steps else None)
+    progress = {"epochs_completed": checkpoint_steps, "row_cursor": 0, "optimizer_steps": checkpoint_steps}
+    progress.update(progress_change)
     parent = fixture.put("exact-resume-parent.json", worker._json_bytes({
         "schema": worker.REVIEWED_SOURCE_BOUND_MIXED_DECODER_CHECKPOINT_SCHEMA,
         "training_binding": binding,
-        "progress": {"epochs_completed": checkpoint_steps, "row_cursor": 0, "optimizer_steps": checkpoint_steps},
+        "progress": progress,
     }))
     spec = replace(fixture.spec, parent_checkpoint_artifact=worker.CheckpointArtifact.from_dict(parent))
     request["source_bound_replay"]["checkpoint_job_artifact"] = fixture.put(
@@ -5579,6 +5588,7 @@ def test_reviewed_inference_v12_saved_exact_resume_binds_checkpoint(tmp_path, ch
 
     # Matching checkpoint metadata reaches the separate generation check.
     message = ("saved V5 exact-resume checkpoint progress or binding differs" if receipt_change
+               else "reviewed decoder step/cursor identity differs" if progress_change
                else "saved generation differs from independent source-bound replay roles")
     with pytest.raises(ValueError, match=message):
         inference._check_source_bound_evaluation_outputs(cycle, request, {
@@ -6443,7 +6453,7 @@ def test_reviewed_inference_v12_reopens_only_the_checkpoint_stage_history(tmp_pa
 
 
 @pytest.mark.parametrize("difference", [None, "request-bytes", "declared-request", "reviewed-graph", "graph-cid",
-                                        "duplicate-stage-component"])
+                                        "duplicate-stage-component", "stage-row-count", "boolean-stage-row-count"])
 def test_reviewed_inference_v12_joins_checkpoint_custody_to_the_selected_train_stage(tmp_path, difference):
     from dataclasses import replace
 
@@ -6460,7 +6470,8 @@ def test_reviewed_inference_v12_joins_checkpoint_custody_to_the_selected_train_s
         "request_sha256": selection["expected_request_sha256"],
         "reviewed_corpus_graph": {"graph_sha256": graph_sha, "graph_cid": graph_cid},
     }}}
-    stage["consumer_receipt"] = {"components": [component]}
+    stage["consumer_receipt"] = {"components": [component],
+        "row_count": {"stage-row-count": 2, "boolean-stage-row-count": True}.get(difference, 1)}
     if difference == "duplicate-stage-component":
         stage["consumer_receipt"]["components"].append(component)
     reference = fixture.put("pinned-stage.json", inputs._reviewed_wire(stage))
@@ -6481,12 +6492,12 @@ def test_reviewed_inference_v12_joins_checkpoint_custody_to_the_selected_train_s
 
     def check():
         inference._check_source_bound_checkpoint_history(fixture.request, spec, [query], manifest,
-                                                        checkpoint_custody=custody)
+            checkpoint_custody=custody, expected_training_row_count=1)
 
     if difference is None:
         check()
     else:
-        with pytest.raises(ValueError, match="checkpoint TRAIN stage (physical custody|roster)"):
+        with pytest.raises(ValueError, match="checkpoint TRAIN stage (physical custody|roster|row count)"):
             check()
 
 

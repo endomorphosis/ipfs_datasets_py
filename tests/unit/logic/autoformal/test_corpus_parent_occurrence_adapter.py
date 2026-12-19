@@ -790,6 +790,68 @@ def test_all_source_producer_pins_and_record_inventory_bind_actual_current_bytes
     assert_population(bundle, data)
 
 
+def test_package_relative_parent_corpus_replays_under_a_different_producer_root(owner, tmp_path, monkeypatch):
+    import sys
+
+    data = case(tmp_path)
+    legacy = build(owner, data)
+    portable = build(owner, data, producer_pin_profile="package_relative/v1")
+    package = Path(owner.__file__).resolve().parents[2]
+    alternate = tmp_path / "fresh-checkout" / package.name
+    originals = legacy["manifest"]["producer_pins"]
+    assert portable["manifest"]["producer_pins"] == {
+        "package_relative/v1:" + Path(path).relative_to(package).as_posix(): digest
+        for path, digest in originals.items()
+    }
+    assert portable["records"] == legacy["records"]
+    assert portable["manifest"]["record_refs"] == legacy["manifest"]["record_refs"]
+    assert portable["manifest"]["record_cid"] != legacy["manifest"]["record_cid"]
+
+    relocated = {}
+    for original in originals:
+        target = alternate / Path(original).relative_to(package)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(Path(original).read_bytes())
+        relocated[original] = target
+    for module in tuple(sys.modules.values()):
+        path = getattr(module, "__file__", None)
+        if type(path) is str and path in relocated:
+            monkeypatch.setattr(module, "__file__", str(relocated[path]))
+
+    assert validate(owner, portable, data) == portable
+    assert build(owner, data, producer_pin_profile="package_relative/v1") == portable
+    with pytest.raises(contracts.CorpusContractError, match="independent regeneration"):
+        validate(owner, legacy, data)
+    moved_source = Path(owner.__file__)
+    moved_source.write_bytes(moved_source.read_bytes() + b"\n")
+    with pytest.raises(contracts.CorpusContractError, match="independent regeneration"):
+        validate(owner, portable, data)
+
+
+def test_portable_parent_corpus_refuses_a_producer_root_change_during_replay(owner, tmp_path, monkeypatch):
+    data = case(tmp_path)
+    package = Path(owner.__file__).resolve().parents[2]
+    alternate = tmp_path / "rebound-checkout" / package.name
+    owner_path = Path(owner.__file__).relative_to(package)
+    original_pins = owner._pins(owner._owners())
+    moved_pins = {str(alternate / Path(path).relative_to(package)): digest
+                  for path, digest in original_pins.items()}
+    calls = 0
+
+    def pins_after_owner_move(_owners):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return original_pins
+        monkeypatch.setattr(owner, "__file__", str(alternate / owner_path))
+        return moved_pins
+
+    monkeypatch.setattr(owner, "_pins", pins_after_owner_move)
+    with pytest.raises(contracts.CorpusContractError, match="producers changed during original report regeneration"):
+        build(owner, data, producer_pin_profile="package_relative/v1")
+    assert calls == 2
+
+
 @pytest.mark.parametrize(
     "damage", ["manifest_authority", "producer_pin", "record_order", "binding_value"]
 )

@@ -30,6 +30,21 @@ input is checked before operation-owner imports. The public packet import itself
 performs no source decoding, crypto verification, model, network or clock work.
 Producer file pins are checked before preparation and after final comparison.
 
+### Prepare paired packets for another worktree
+
+Pass `producer_pin_profile="package_relative/v1"` to
+`build_parent_occurrence_corpus` for a new portable parent corpus. Alignment,
+source-review preparation, and the paired packet builder inherit the profile
+through complete regeneration of their inputs. They check the same ordered
+records and the exact producer SHA-256 values. Pin and retain each complete
+manifest and its original source inputs as usual. A second worktree with the
+same producer bytes can regenerate the packet and revalidate a raw signed
+source-review assessment against the same preparation.
+
+The default parent profile still records absolute producer paths. A portable
+preparation has its own manifest and review identity. Use that preparation's
+exact subject and dependency pins when asking reviewers to sign.
+
 ## Official V2 review packets
 
 Use the same `document_inputs`, `occurrence_inputs` and
@@ -228,6 +243,12 @@ corpora from the original reports, preserve the original ordered JSONL when the
 records match, and run `prepare_source_review_requests` on the rebuilt manifests
 with the same pinned context and handoff reports.
 
+To issue portable material from an absolute-path archive, select
+`producer_pin_profile="package_relative/v1"` on both the newly built parent
+corpus and the reissue call. The independent current preparation pin must
+identify that portable preparation. The original archive still identifies its
+own producer paths and exact report bytes.
+
 Reissue checks the complete parent records, alignment pages and records, and all
 review requests in order. It allows producer lineage to change in those
 manifests. A change to a source record, question, occurrence or other review
@@ -235,8 +256,10 @@ request content requires a separate preparation. The result returns a lineage
 record with both manifest generations, the current preparation, the current
 replay inputs and blank review packets. Use that replay input mapping with
 `validate_source_review_packets` and the current manifest pin for independent
-readback. The new subjects and dependencies are the identities for future
-review. Earlier signed decisions retain their original subjects and dependencies.
+readback. When using lowered limits, pass the packet manifest's
+`source_review_limits` and `limits` to match the selected packet. The new
+subjects and dependencies are the identities for future review. Earlier signed
+decisions retain their original subjects and dependencies.
 
 ## Complete legacy evidence and request identities
 

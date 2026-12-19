@@ -955,7 +955,8 @@ def _read_source_bound_checkpoint_job(request):
     return spec
 
 
-def _check_source_bound_checkpoint_history(request, spec, rows, query_manifest, *, checkpoint_custody=None):
+def _check_source_bound_checkpoint_history(request, spec, rows, query_manifest, *, checkpoint_custody=None,
+                                           expected_training_row_count=None):
     from . import autoencoder_training_worker as worker
     from ...logic.autoformal import training_cycle_inputs as inputs
 
@@ -973,6 +974,10 @@ def _check_source_bound_checkpoint_history(request, spec, rows, query_manifest, 
             or type(component.get("component_id")) is not str
             or type(component.get("component_split_guard")) is not dict for component in components):
         raise ValueError("closed source-bound checkpoint TRAIN component receipts required")
+    if expected_training_row_count is not None:
+        stage_count = aggregate.get("row_count")
+        if type(stage_count) is not int or stage_count != expected_training_row_count:
+            raise ValueError("checkpoint TRAIN stage row count differs from saved training binding")
     custody_components = {}
     for component in components:
         guard = component["component_split_guard"]
@@ -1393,6 +1398,7 @@ def _check_source_bound_evaluation_outputs(cycle, request, outputs, *, physical_
     binding = parent.get("training_binding") if type(parent) is dict else None
     progress = parent.get("progress") if type(parent) is dict else None
     schema = parent.get("schema") if type(parent) is dict else None
+    offset = 0
     if spec.continuation_profile is None:
         if (schema != worker.REVIEWED_SOURCE_BOUND_MIXED_DECODER_CHECKPOINT_SCHEMA
                 or "training_binding" not in parent
@@ -1421,6 +1427,13 @@ def _check_source_bound_evaluation_outputs(cycle, request, outputs, *, physical_
                 or loader["optimizer_steps"] != progress["optimizer_steps"]
                 or loader["training_input_receipt_sha256"] != worker._digest(worker._json_bytes(binding))):
             raise ValueError("saved V5 evaluation checkpoint did not train the selected stage")
+
+    training_row_count = None
+    if binding is not None:
+        training_row_count = binding.get("record_count")
+        if type(training_row_count) is not int or not 1 <= training_row_count <= inputs.MAX_REVIEWED_CYCLE_ROWS:
+            raise ValueError("saved V5 training binding requires a bounded training record count")
+        worker._reviewed_validate_resume_progress(progress, training_row_count, spec.batch_size, offset)
 
     commitment = generation.get("input_commitment")
     policy_keys = {"schema", "backend_identity", "assets", "model_checkpoint", "optimizer_checkpoint",
@@ -1457,7 +1470,8 @@ def _check_source_bound_evaluation_outputs(cycle, request, outputs, *, physical_
 
     rows = worker._parse_json(read(request["rows_artifact"]))
     manifest = worker._parse_json(read(request["split_manifest_artifact"]))
-    _check_source_bound_checkpoint_history(request, spec, rows, manifest, checkpoint_custody=checkpoint_custody)
+    _check_source_bound_checkpoint_history(request, spec, rows, manifest,
+        checkpoint_custody=checkpoint_custody, expected_training_row_count=training_row_count)
     _check_source_bound_generation_rows(generation, request, rows, commitment["source_contexts_sha256"])
     _reviewed_evaluation_measurement_cases(
         rows, evaluation, generation, request["checkpoint_declarations"], source_only=True)
