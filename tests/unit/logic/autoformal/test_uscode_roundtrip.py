@@ -8,6 +8,47 @@ from ipfs_datasets_py.logic.autoformal import legal_source_family_lake as lake
 from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_paired_copy as pointer
 
 
+@pytest.mark.parametrize("words",[
+    "Subject to section 45Q(a), notice is required pursuant to paragraph (1).",
+    "Notwithstanding the provisions of such chapter, “§ 20” is not a heading.",
+    "for purposes of this section",
+    'Under subsection (a)(1), a document marked "O" \\ is held by title 6.',
+    "section 55 applies in accordance with this chapter.",
+    "Nothing in the preceding section shall be construed as permitting entry.",
+])
+def test_citation_encoded_and_reconstructed_without_loading_an_answer(monkeypatch,words):
+    term = p.citation_rule(words)
+    assert p.read_paired_term("citation",p.standalone_lean("citation",term)) == term
+    assert p.citation_prose(term)==words
+    assert p.inspect_citation_prediction(words,term)["supported"]
+    pair = dict(id="e",wording=words,term=term)
+    monkeypatch.setattr(p.source,"citation_sites",lambda *a,**k:pytest.fail("looked up the target analysis"))
+    f,r = [p._citation_pair(pair,d) for d in ("encode","decode")]
+    assert f["source"]==r["target"] and r["source"]==f["target"]
+    assert "role" not in f["source"] and "place" not in f["source"]
+    assert "place" in f["target"] and "role" in f["target"]
+    _,table = p._citation_stream(words,"encode")
+    with pytest.raises(ValueError):
+        p._citation_output((f["target"]+" phrase w123456").split(),"encode",table)
+
+
+def test_citation_orientation_checks_reject_equally_fluent_candidates():
+    x = "Except as provided in this section, notice is required."
+    term = p.citation_rule(x)
+    for other in (term.replace(".exception",".condition"),term.replace(".present",".previous")):
+        assert p.citation_prose(other)==x
+        check = p.inspect_citation_prediction(x,other)
+        assert not check["supported"] and check["status"]=="different_relation_or_locator"
+    shifted = term.replace('"" "Except ', '"Except " "')
+    assert p.citation_prose(shifted)==x
+    assert p.inspect_citation_prediction(x,shifted)["status"]=="different_attachment"
+    assert p.inspect_citation_prediction(x+"s",term)["status"]=="different_text"
+    for invalid in (term+" ",term+"\n#check True",term.replace(".exception",".valid"),
+                    term.replace("[cite","["),term.replace("this section","")):
+        with pytest.raises(ValueError):
+            p.parse_citation_term(invalid)
+
+
 def test_negative_predictions_must_preserve_scope_and_force():
     text = "None of the documents in the office may be copied."
     term = p.negative_subject_term(text)

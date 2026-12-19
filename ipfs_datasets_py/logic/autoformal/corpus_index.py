@@ -3045,6 +3045,10 @@ _NEGATIVE_PRIOR = "ff19dfdf743cefcd842b467f05c25047f989a4370500ef6d62b46a69d8d39
 
 
 def _negative_part(row, part, words, parent, counters):
+    return _scope_part(row,part,words,parent,counters,citations=False)
+
+
+def _scope_part(row, part, words, parent, counters, *, citations):
     from . import uscode_uslm as u, uscode_definitions as d
     from .uscode_uslm import require, sha
 
@@ -3054,12 +3058,12 @@ def _negative_part(row, part, words, parent, counters):
     end = start + len(text)
     require(start >= 0 and (str(part[0]), str(start)) == (block, location) and
             part[5:8] == (start, flags, kind) and words[start:end] == text and
-            sha(text.encode()) == pin, "changed negative source position")
+            sha(text.encode()) == pin, "changed scope source position")
     counters["remaining"] += 1
     if not part[2] or flags & (8 | 16 | 128 | 256):
         counters["excluded"] += 1
         return
-    reading = u.negative_subject(text, kind=kind, flags=flags)
+    reading = (u.citation_sites if citations else u.negative_subject)(text, kind=kind, flags=flags)
     if reading is None:
         counters["other"] += 1
         return
@@ -3071,14 +3075,21 @@ def _negative_part(row, part, words, parent, counters):
         counters["open"] += 1
         counters["gap:"+reading["gap"]] += 1
         return dict(result, gap=reading["gap"])
-    require(len(part) != 12 or part[-1] == reading["original_mode"], "different original mode")
+    if not citations:
+        require(len(part) != 12 or part[-1] == reading["original_mode"], "different original mode")
     split = None
     if parent is not None and d._joint_section([parent]):
         split = parent["split"]
     counters["hypothesis"] += 1
-    for k,v in (("split", split), ("mode", reading["mode"]), ("old", reading["original_mode"]),
-                ("determiner", reading["determiner"])):
-        counters[k+":"+str(v)] += 1
+    counters["split:"+str(split)] += 1
+    if citations:
+        counters["links"] += len(reading["sites"])
+        for entry in reading["sites"]:
+            for k in ("role","scope"):
+                counters[k+":"+entry[k]] += 1
+    else:
+        for k in ("mode","original_mode","determiner"):
+            counters[("old" if k=="original_mode" else k)+":"+str(reading[k])] += 1
     return dict(result, text=text, analysis=reading, split=split, parent=parent)
 
 
@@ -3088,6 +3099,15 @@ def negative_sources(directory, *, coverage, counts, crosswalk=None):
     A public reload uses no training metadata. A training producer must pass
     the pinned physical crosswalk and independently enforce split restrictions.
     """
+    yield from _scope_sources(directory,coverage,counts,crosswalk,citations=False)
+
+
+def citation_sources(directory, *, coverage, counts, crosswalk=None):
+    """Exhaust the v6 remainder. Never turn an XML destination into a split."""
+    yield from _scope_sources(directory,coverage,counts,crosswalk,citations=True)
+
+
+def _scope_sources(directory,coverage,counts,crosswalk,*,citations):
     from pathlib import Path
     from . import uscode_uslm as u, uscode_definitions as d
     from .uscode_uslm import require, sha
@@ -3095,9 +3115,9 @@ def negative_sources(directory, *, coverage, counts, crosswalk=None):
     root, folder = (Path(v).absolute() for v in (directory,coverage))
     require(all(p.is_dir() and p.resolve()==p for p in (root,folder)) and
             (folder/"summary.json").resolve()==folder/"summary.json" and (folder/"summary.json").is_file(),
-            "canonical negative source and coverage required")
-    report = d._pinned_json(folder/"summary.json", _NEGATIVE_PRIOR)
-    require(not counts and report["books_sha256"] == u._PUBLIC_BOOKS_SHA256, "wrong negative history")
+            "canonical scope source and coverage required")
+    report = d._pinned_json(folder/"summary.json", _PASSAGE_PRIOR if citations else _NEGATIVE_PRIOR)
+    require(not counts and report["books_sha256"] == u._PUBLIC_BOOKS_SHA256, "wrong scope history")
     gaps = _branch_gaps(folder/"remaining.tsv", report)
     links = None
     if crosswalk is not None:
@@ -3115,21 +3135,21 @@ def negative_sources(directory, *, coverage, counts, crosswalk=None):
         if links is not None:
             member, parent = next(links, (None, {}))
             require(member == name and parent["block"] == number and parent["sha256"] == sha(words.encode()),
-                    "changed negative parent")
+                    "changed scope parent")
         if name not in gaps or number not in gaps[name]:
             continue
         positions = {p[5]:p for p in parts if p[7] in ("s","f")}
         for row in gaps[name].pop(number):
             part = positions.pop(row[1], None)
-            require(part and part[0] == number, "missing negative gap")
-            record = _negative_part(row, part, words, parent, counts)
+            require(part and part[0] == number, "missing scope gap")
+            record = _scope_part(row, part, words, parent, counts, citations=citations)
             if record:
                 yield record
     require((links is None or next(links,None) is None) and not any(gaps.values()) and
             counts["blocks"] == report["counts"]["blocks"] and
             counts["remaining"] == report["counts"]["remaining"] ==
             sum(counts[k] for k in ("other", "excluded", "hypothesis", "open")),
-            "incomplete negative source ledger")
+            "incomplete scope source ledger")
 
 
 def _negative_public_targets(root, prior):

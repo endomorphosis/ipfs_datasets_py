@@ -1244,6 +1244,9 @@ def _fit_copy(train, valid, batches, tuning, *, manifest_sha256, out, hidden, ep
                 "meaning_selected": False, "provider_calls": 0, **_LIMITS}
     if alphabet_check is not None:
         settings.update(alphabet_check=alphabet_check, slot_policy="1024 digest handles for non-control runs")
+    if schema == _CITATION_FIT:
+        settings.update(development_within_train=True, validation_partition_read=False,
+                        slot_policy="1024 input-local handles, printed connector and locator spelling")
     if schema in (_COLLECTION_FIT,_COLLECTION_MARKED):
         settings["slot_policy"]+=" with child indentation, a visible continuation and no supplied join"
         if schema == _COLLECTION_MARKED:
@@ -11807,27 +11810,276 @@ _NEGATIVE_SCHEMA = "legal-uslm-negative-subjects/v1"
 _NEGATIVE_EXPOSURE = _NOUN_EXPOSURE | {"usc30.xml","usc32.xml","usc43.xml","usc47.xml","usc48.xml"}
 
 
+
+_CITATION_SCHEMA = "legal-uslm-reference-scope/v1"
+_CITATION_MODES = tuple(sorted(set(source._CITE_LINKS.values())))
+_CITATION_SCOPES = ("present", "anaphor", "previous", "nested", "numbered")
+_CITATION_CUES = {v+" ":"ink"+str(i) for i,v in enumerate(sorted(source._CITE_LINKS))}
+_CITATION_CLAUSE = re.compile("cite " + ("("+_LIST_STR+") ")*3 + r"\.([A-Za-z]+) \.([A-Za-z]+)")
+_CITATION_TAIL = re.compile(r"\] (" + _LIST_STR + ")")
+
+
+def _citation_prose(fields):
+    return "".join("".join(x[:3]) for x in fields[0]) + fields[1]
+
+
+def citation_term(fields):
+    """Render closed data. Accept competing tags. A lexical check is separate."""
+    from ..formalization.autoencoder.native_family_lean_emitters import string
+
+    require(type(fields) in (list, tuple) and len(fields)==2 and type(fields[0]) in (list, tuple)
+            and 1 <= len(fields[0]) <= source._CITE_MAX and type(fields[1]) is str, "invalid citation fields")
+    rows = []
+    for site in fields[0]:
+        require(type(site) in (list, tuple) and len(site)==5 and all(type(a) is str for a in site)
+                and site[2].strip() and site[3] in _CITATION_MODES and site[4] in _CITATION_SCOPES,
+                "invalid citation atom")
+        rows.append("cite " + " ".join(map(string,site[:3])) + " ."+site[3]+" ."+site[4])
+    text = _citation_prose(fields)
+    term = "citations [" + ", ".join(rows) + "] " + string(fields[1])
+    require(not re.search(r"[\x00-\x1f]",text) and len(text.encode()) <= 40000
+            and len(term.encode()) <= 65536, "unsupported citation text")
+    return term
+
+
+def parse_citation_term(value):
+    require(type(value) is str and len(value.encode()) <= 65536 and value.startswith("citations ["),
+            "expected one citations constructor")
+    at, rows = len("citations ["), []
+    while True:
+        hit = _CITATION_CLAUSE.match(value,at)
+        require(hit and len(rows)<source._CITE_MAX, "invalid citation entry")
+        rows.append([*map(json.loads,hit.groups()[:3]), hit[4], hit[5]])
+        at = hit.end()
+        if not value.startswith(", ",at):
+            break
+        at += 2
+    tail = _CITATION_TAIL.fullmatch(value,at)
+    require(tail, "missing citation tail")
+    fields = [rows, json.loads(tail[1])]
+    require(citation_term(fields)==value,"noncanonical citation term")
+    return fields
+
+
+def citation_prose(value):
+    return _citation_prose(parse_citation_term(value))
+
+
+def _citation_fields(text, analysis):
+    rows, last = [], 0
+    for s in analysis["sites"]:
+        a,b = s["marker"]
+        start,stop = s["locator"]
+        require(0 <= last <= a <= b == start < stop <= len(text), "misordered citation sites")
+        rows.append([text[last:a],text[a:b],text[b:stop],s["role"],s["scope"]])
+        last = stop
+    return [rows,text[last:]]
+
+
+def citation_rule(text):
+    h = source.citation_sites(text)
+    require(h and h["status"]=="hypothesis","outside reference grammar")
+    return citation_term(_citation_fields(text,h))
+
+
+def inspect_citation_prediction(text,term):
+    """Exact reconstruction does not establish a faithful interpretation."""
+    actual = parse_citation_term(term)
+    observed = _citation_prose(actual)
+    h = source.citation_sites(text)
+    if text != observed:
+        outcome = "different_text"
+    elif not h or h["status"] != "hypothesis":
+        outcome = "unsupported_source"
+    else:
+        expected = _citation_fields(text,h)
+        if ([v[:3] for v in expected[0]], expected[1]) != ([v[:3] for v in actual[0]], actual[1]):
+            outcome = "different_attachment"
+        elif actual != expected:
+            outcome = "different_relation_or_locator"
+        else:
+            outcome = "open_binding"
+    return dict(status=outcome, supported=outcome=="open_binding", recovered=text==observed,
+                sites=len(actual[0]), binding_resolved=False, meaning_selected=False, **_LIMITS)
+
+
+def _citation_lex(text):
+    """Observed cue spellings and locator heads only, no predicted role/scope."""
+    bounds, issue = source._citation_lexemes(text)
+    require(bounds and not issue, "unsupported citation lexemes")
+    last = 0
+    for a,b,c in bounds:
+        if a > last:
+            yield last, "phrase", text[last:a]
+        if a < b:
+            yield a, _CITATION_CUES[text[a:b-1].lower()+" "], text[a:b]
+        yield b, "name"+text[b:c].split()[0].lower(), text[b:c]
+        last = c
+    if last < len(text):
+        yield last, "phrase", text[last:]
+
+
+def _citation_stream(value,direction,*,inputs=None):
+    require(direction in ("encode","decode"), "unknown citation direction")
+    fields = parse_citation_term(value) if direction=="decode" else None
+    text = _citation_prose(fields) if fields else value
+    chunks = list(_citation_lex(text))
+    if inputs is None:
+        inputs,table = _literal_map([s for _,_,s in chunks],reserved=(),run_handle=True)
+    else:
+        table = {v:k for k,v in inputs.items()}
+    markers = defaultdict(list)
+    if fields:
+        at = 0
+        for lead, spelling, locator, role, scope in fields[0]:
+            at += len(lead)
+            markers[at].append("role"+role)
+            at += len(spelling)
+            markers[at].append("place"+scope)
+            at += len(locator)
+    tokens = []
+    for start,tag,literal in chunks:
+        tokens.extend(markers.pop(start,()))
+        require(literal in inputs, "unavailable citation literal")
+        tokens.extend((tag, inputs[literal]))
+    require(not markers and 0 < len(tokens) < 192, "citation token budget")
+    return " ".join(tokens),table
+
+
+def _citation_output(tokens,direction,table):
+    require(direction in ("encode","decode") and 0 < len(tokens) < 192, "invalid citation emission")
+    forward = direction=="encode"
+    raw, entries, lead, total = list(tokens), [], "", 0
+    def take(tag):
+        nonlocal total
+        require(len(raw)>=2 and raw.pop(0).startswith(tag) and raw[0] in table, "invalid citation pointer")
+        item = table[raw.pop(0)]
+        total += len(item)
+        require(total <= 40000, "oversize citation prediction")
+        return item
+    while raw:
+        if not forward:
+            lead += take("")
+            continue
+        if raw[0]=="phrase":
+            lead += take("phrase")
+            continue
+        require(raw[0].startswith("role"),"missing reference relation")
+        role = raw.pop(0)[4:]
+        spelling = take("ink") if raw and raw[0].startswith("ink") else ""
+        require(raw and raw[0].startswith("place"),"missing locator kind")
+        scope = raw.pop(0)[5:]
+        entries.append([lead,spelling,take("name"),role,scope])
+        lead = ""
+    result = citation_term([entries,lead]) if forward else lead
+    check,_ = _citation_stream(result, "decode" if forward else "encode", inputs={v:k for k,v in table.items()})
+    require(check.split()==list(tokens), "noncanonical citation sequence")
+    return result
+
+
+def _citation_pair(row,direction):
+    return _literal_pair(row,direction,_citation_stream,_citation_output)
+
+
+_CITATION_LEAN = """inductive Role where
+  | """ + " | ".join(_CITATION_MODES) + """
+  deriving DecidableEq, Repr
+
+inductive Locator where
+  | """ + " | ".join(_CITATION_SCOPES) + """
+  deriving DecidableEq, Repr
+
+structure Link where
+  before : String
+  spelling : String
+  label : String
+  role : Role
+  loc : Locator
+
+abbrev cite := Link.mk
+
+structure Packet where
+  links : List Link
+  ending : String
+
+abbrev citations := Packet.mk
+
+def Link.words (l : Link) := l.before ++ l.spelling ++ l.label
+
+def Packet.words (p : Packet) := String.join (p.links.map Link.words) ++ p.ending
+"""
+
+
+_CITATION_FIT = "legal-uslm-citation-development/v1"
+
+
+def _citation_examples(rows):
+    return [_citation_pair(row,d) for row in rows for d in ("encode","decode")]
+
+
+def _citation_metrics(loaded, rows, *, ablation=None, cycles=True):
+    def generate(value,direction):
+        return _copy_generate(loaded,value,direction,ablation=ablation,stream_for=_citation_stream,
+                              emit=_citation_output,maximum=192)
+    return _copy_metrics(loaded,rows,ablation=ablation,cycles=cycles,examples=_citation_examples(rows),
+                         generate=generate,parse=parse_citation_term,prose=citation_prose,roles=("links","end"),
+                         keys=lambda r:(r["kind"],"arity"+str(r["arity"]),*sorted(set(r["modes"]))))
+
+
+def train_citation_model(directory, *, manifest_sha256, partitions, out, hidden=8, epochs=4, seed=1729,
+                         parent_report=None, parent_sha256=None):
+    """Fit on the TRAIN partition alone. Even the 'validation' arm of the
+    shared trainer is a physical-parent development slice within TRAIN.
+    """
+    rows = read_citation_pairs(directory,manifest_sha256=manifest_sha256,partitions=partitions,
+                               split="train",operation="training")
+    train,dev = citation_development_split(rows)
+    return _fit_copy(train,dev,[_citation_examples(batch) for batch in _definition_batches(train)],
+                     _citation_examples(dev),manifest_sha256=manifest_sha256,out=out,hidden=hidden,epochs=epochs,
+                     seed=seed,parent_report=parent_report,parent_sha256=parent_sha256,schedule="once",
+                     schema=_CITATION_FIT,evaluate=_citation_metrics,alphabet_check=manifest_sha256)
+
+
 def _negative_pair_record(site):
+    return _scope_pair_record(site, citations=False)
+
+
+def _scope_pair_record(site, *, citations):
     from . import uscode_definitions as d
     text, origin = site["text"], site["parent"]
-    reading = source.negative_subject(text,kind=site["kind"],flags=site["flags"])
+    reading = (source.citation_sites if citations else source.negative_subject)(text,kind=site["kind"],flags=site["flags"])
     require(sha(text.encode()) == site["text_sha256"] and site["status"] == "hypothesis"
             and site["owner"] and reading and reading == site["analysis"]
             and site["block"] == origin["block"] and site["block_sha256"] == origin["sha256"]
             and site["stop"] == site["offset"] + len(text)
             and site["id"] == f'{site["member"]}:{site["block"]}:{site["offset"]}'
             and site["split"] == (origin["split"] if d._joint_section([origin]) else None),
-            "different negative source or origin")
-    term = negative_subject_term(text)
-    require(inspect_negative_prediction(text,term)["supported"] and chain_prose(term)==text,
-            "nonreversible negative hypothesis")
+            "different scope source or origin")
+    if citations:
+        term = citation_rule(text)
+        require(inspect_citation_prediction(text,term)["supported"] and citation_prose(term)==text,
+                "nonreversible citation hypothesis")
+        extra = dict(modes=[v["role"] for v in reading["sites"]], arity=len(reading["sites"]), ambiguous=True)
+    else:
+        term = negative_subject_term(text)
+        require(inspect_negative_prediction(text,term)["supported"] and chain_prose(term)==text,
+                "nonreversible negative hypothesis")
+        extra = dict(modes=[reading["mode"]], choices=[reading["readings"]], arity=1,
+                     ambiguous=len(reading["readings"])>1)
     return dict(id=site["id"], source=site["id"], wording=text, normalized=text, term=term, site=site,
                 source_sha256=site["text_sha256"], member=site["member"], parents=[origin], split=site["split"],
-                modes=[reading["mode"]], choices=[reading["readings"]], arity=1, windows=[],
-                kind=site["kind"], ambiguous=len(reading["readings"])>1)
+                windows=[], kind=site["kind"], **extra)
 
 
 def prepare_negative_pairs(directory, *, coverage, crosswalk, partitions, out):
+    return _prepare_scope_pairs(directory,coverage,crosswalk,partitions,out,citations=False)
+
+
+def prepare_citation_pairs(directory, *, coverage, crosswalk, partitions, out):
+    return _prepare_scope_pairs(directory,coverage,crosswalk,partitions,out,citations=True)
+
+
+def _prepare_scope_pairs(directory,coverage,crosswalk,partitions,out,*,citations):
     """Freeze before fitting. Reuse the modal-series exclusion and authorization checks."""
     from . import corpus_index as index, uscode_definitions as d
     from . import legal_relational_contrast as contrast, legal_flat_scope_dependencies_v3 as flat
@@ -11836,62 +12088,83 @@ def prepare_negative_pairs(directory, *, coverage, crosswalk, partitions, out):
 
     out = custody._canonical(out, existing=False)
     locations = [custody._canonical(p,directory=True) for p in (directory, coverage, crosswalk)]
-    require(not out.exists() and all(p not in out.parents for p in locations), "new negative output required")
+    require(not out.exists() and all(p not in out.parents for p in locations), "new scope output required")
     books = d._pinned_json(custody._canonical(directory/"corpus/books.json"), source._PUBLIC_BOOKS_SHA256)
     original = d._pinned_json(custody._canonical(crosswalk/"manifest.json"), books["crosswalk_sha256"])
-    require(partitions.verification_summary() == original["splits"], "different negative partitions")
+    require(partitions.verification_summary() == original["splits"], "different scope partitions")
     pool, audit, survey, counts = [], [], Counter(), Counter()
-    for site in index.negative_sources(directory,coverage=coverage,crosswalk=crosswalk,counts=survey):
+    pair = _citation_pair if citations else _chain_pair
+    sites = index.citation_sources if citations else index.negative_sources
+    for site in sites(directory,coverage=coverage,crosswalk=crosswalk,counts=survey):
         audit.append(wire(site))
         if site["status"] == "hypothesis":
-            row = _negative_pair_record(site)
-            _screen_modal_pair(row,counts,_chain_pair,"chain token budget")
+            row = _scope_pair_record(site,citations=citations)
+            _screen_modal_pair(row,counts,pair,"citation token budget" if citations else "chain token budget")
             pool.append(row)
-    files = _save_modal_pairs(out,partitions,pool,counts,defaultdict(list),_chain_pair,exposure=_NEGATIVE_EXPOSURE)
+    files = _save_modal_pairs(out,partitions,pool,counts,defaultdict(list),pair,exposure=_NEGATIVE_EXPOSURE)
     require(counts["screened"] == survey["hypothesis"] and len(audit) == survey["hypothesis"]+survey["open"],
-            "missing negative sites")
+            "missing scope sites")
     source._snapshot_write(out/"sites.jsonl",b"".join(audit))
-    result = dict(schema=_NEGATIVE_SCHEMA,books_sha256=source._PUBLIC_BOOKS_SHA256,
-                  coverage_sha256=index._NEGATIVE_PRIOR,crosswalk_sha256=books["crosswalk_sha256"],
+    result = dict(schema=_CITATION_SCHEMA if citations else _NEGATIVE_SCHEMA,books_sha256=source._PUBLIC_BOOKS_SHA256,
+                  coverage_sha256=index._PASSAGE_PRIOR if citations else index._NEGATIVE_PRIOR,crosswalk_sha256=books["crosswalk_sha256"],
                   partitions=partitions.verification_summary(),files=files,counts=dict(counts),survey=dict(survey),
                   sites=file_sha(out/"sites.jsonl"),decisions=file_sha(out/"decisions.jsonl"),
                   near_duplicate_threshold=_NEAR,exposure_titles=sorted(_NEGATIVE_EXPOSURE),
                   producers={m.__name__:file_sha(Path(m.__file__)) for m in (source,index,d,contrast,flat,routing)},
                   producer=file_sha(Path(__file__)), independent_review_required=False, meaning_selected=False,
-                  target="One candidate subject restriction with all negative readings.", **_LIMITS)
+                  target="Reference attachments without selecting meanings or bindings." if citations else
+                  "One candidate subject restriction with all negative readings.", **_LIMITS)
     source._snapshot_write(out/"manifest.json",wire(result))
     return result
 
 
 def read_negative_pairs(directory, *, manifest_sha256, partitions, split, operation):
+    return _read_scope_pairs(directory,manifest_sha256,partitions,split,operation,citations=False)
+
+
+def read_citation_pairs(directory, *, manifest_sha256, partitions, split, operation):
+    return _read_scope_pairs(directory,manifest_sha256,partitions,split,operation,citations=True)
+
+
+def _read_scope_pairs(directory,manifest_sha256,partitions,split,operation,*,citations):
     from . import corpus_index as index, uscode_definitions as d
 
     m = d._pinned_json(directory/"manifest.json",manifest_sha256)
-    require(m["books_sha256"] == source._PUBLIC_BOOKS_SHA256 and m["coverage_sha256"] == index._NEGATIVE_PRIOR
+    require(m["books_sha256"] == source._PUBLIC_BOOKS_SHA256 and m["coverage_sha256"] ==
+            (index._PASSAGE_PRIOR if citations else index._NEGATIVE_PRIOR)
             and m["near_duplicate_threshold"] == _NEAR and m["exposure_titles"] == sorted(_NEGATIVE_EXPOSURE)
             and file_sha(directory/"sites.jsonl") == m["sites"]
-            and file_sha(directory/"decisions.jsonl") == m["decisions"], "different negative filters")
-    rows = _read_modal_pairs(directory,manifest_sha256,partitions,split,operation,_NEGATIVE_SCHEMA)
+            and file_sha(directory/"decisions.jsonl") == m["decisions"], "different scope filters")
+    rows = _read_modal_pairs(directory,manifest_sha256,partitions,split,operation,
+                             _CITATION_SCHEMA if citations else _NEGATIVE_SCHEMA)
     selected = {r["id"]:r["cluster"] for r in map(json.loads,(directory/"decisions.jsonl").read_bytes().splitlines())
                 if r["split"] == split and r["decision"] == "selected"}
-    require(selected == {r["id"]:r["cluster"] for r in rows}, "different negative selection")
+    require(selected == {r["id"]:r["cluster"] for r in rows}, "different scope selection")
     bound = {r["id"]:sha(wire(r["site"])) for r in rows}
     with (directory/"sites.jsonl").open("rb") as stream:
         for raw in stream:
             site = json.loads(raw)
             if site["id"] in selected:
-                require(bound.pop(site["id"],None) == sha(raw), "changed negative source")
-    require(not bound, "missing negative source")
+                require(bound.pop(site["id"],None) == sha(raw), "changed scope source")
+    require(not bound, "missing scope source")
     for row in rows:
         parent, = row["parents"]
         require(row["split"] == split == parent["split"] == partitions.binding_for(parent["parent"])["split"]
                 and (split=="train" or row["member"] not in _NEGATIVE_EXPOSURE)
-                and row == dict(_negative_pair_record(row["site"]),cluster=selected[row["id"]]),
-                "different negative example")
+                and row == dict(_scope_pair_record(row["site"],citations=citations),cluster=selected[row["id"]]),
+                "different scope example")
     return rows
 
 
 def negative_development_split(rows):
+    return _scope_development_split(rows,_chain_pair,"negative-subject-development-v1")
+
+
+def citation_development_split(rows):
+    return _scope_development_split(rows,_citation_pair,"citation-scope-development-v1")
+
+
+def _scope_development_split(rows,pair,salt):
     """Within TRAIN only. Keep the whole physical section and repeated encoded inputs together."""
     require(rows and len({r["id"] for r in rows})==len(rows)==len({r["cluster"] for r in rows}) and
             all(r["split"]=="train" and len(r["parents"])==1 and r["parents"][0]["split"]=="train"
@@ -11899,7 +12172,7 @@ def negative_development_split(rows):
     groups = {}
     for r in rows:
         parent = r["parents"][0]["parent"]
-        keys = [("parent",parent)] + [(d,k,_chain_pair(r,d)[k]) for d in ("encode","decode")
+        keys = [("parent",parent)] + [(d,k,pair(r,d)[k]) for d in ("encode","decode")
                                        for k in ("source","target")]
         prior = [groups[k] for k in keys if k in groups]
         merged = set(keys).union(*prior)
@@ -11908,7 +12181,7 @@ def negative_development_split(rows):
     train, development = [], []
     for row in rows:
         ids = sorted(k[1] for k in groups["parent",row["parents"][0]["parent"]] if k[0]=="parent")
-        digest = sha(wire(["negative-subject-development-v1",ids]))
+        digest = sha(wire([salt,ids]))
         (development if int(digest,16)%5==0 else train).append(row)
     require(train and development, "empty training or development population")
     return train, development
@@ -12727,7 +13000,7 @@ def load_paired_release(directory, profile, *, overlay=None, feedback_arm=None):
 def _paired_codec(profile):
     """Share the profile-specific reversible spellings with the scoring adapters."""
     from functools import partial
-    require(profile in (*_FILES_PROFILES, "collection", "effect", "negative"), "unknown USLM profile")
+    require(profile in (*_FILES_PROFILES, "collection", "effect", "negative", "citation"), "unknown USLM profile")
     pack = "enumeration" if profile == "enumeration" else "context"
     return {
         "ground": (parse_lean_term, None),
@@ -12743,6 +13016,7 @@ def _paired_codec(profile):
         "negative": (parse_chain_term, partial(_chain_pair,negative_cue=True)),
         "class": (parse_class_term, _class_pair),
         "effect": (parse_effect_term, _effect_pair),
+        "citation": (parse_citation_term, _citation_pair),
         "noun": (parse_noun_term, _noun_pair),
         "tree": (parse_tree_term, partial(_tree_pair, adjacent=True)),
         "collection": (parse_collection_term, _collection_pair),
@@ -12787,6 +13061,8 @@ def _standalone_constructors(profile):
                 + between(_NOUN_LEAN, "structure Packet", "def Packet.words"))
     if profile == "effect":
         return mode + _EFFECT_LEAN
+    if profile == "citation":
+        return _CITATION_LEAN
     if profile == "collection":
         return _COLLECTION_LEAN
     require(profile == "tree", "unknown USLM profile")
@@ -12823,7 +13099,7 @@ def read_paired_term(profile, value):
 
 def _emitted_term(profile, line):
     """Undo *only* literal escapes used by our proof writers and check the round trip."""
-    require(profile in (*_FILES_PROFILES, "collection", "effect", "branch","negative") and profile != "ground", "expected emitted data profile")
+    require(profile in (*_FILES_PROFILES, "collection", "effect", "branch","negative","citation") and profile != "ground", "expected emitted data profile")
     kind = {"branch": "Branch", "definition": "Definition", "clause": "Clause",
             "action": "Ordered", "list": "Ordered", "enumeration": "Ordered"}.get(profile, "Packet")
     prefix = "def emitted : " + kind + " := "
@@ -13002,6 +13278,7 @@ def _inference_codec(profile, reading):
         "negative": (partial(_chain_stream,negative_cue=True), partial(_chain_output,negative_cue=True), 192),
         "class": (_class_stream, _class_output, 192),
         "effect": (_effect_stream, _effect_output, 192),
+        "citation": (_citation_stream, _citation_output, 192),
         "noun": (_noun_stream, _noun_output, 191),
         "tree": (*_tree_codec(True), 191),
         "collection": (_collection_stream, _collection_output, 191),
@@ -13065,12 +13342,13 @@ def _paired_inference(loaded, profile, values, direction, reading, *, batch, neg
             row.update(status="invalid_prediction")
         else:
             row.update(generated=True, value=value)
-    if profile=="negative":
+    if profile in ("negative","citation"):
         for src,row in zip(values,results,strict=True):
             if row["generated"]:
                 term = row["value"] if direction=="encode" else read_paired_term(profile,src)
                 text = src if direction=="encode" else row["value"]
-                row["cue_check"] = inspect_negative_prediction(text,term)
+                check = inspect_citation_prediction if profile=="citation" else inspect_negative_prediction
+                row["cue_check"] = check(text,term)
     return results
 
 

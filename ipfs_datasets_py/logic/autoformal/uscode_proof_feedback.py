@@ -8604,7 +8604,7 @@ def _paired_cycles(model,items,*,profile,lexical=False):
     def generate(values,direction):
         if not values:
             return []
-        require(profile in ("effect","chain") and (not lexical or profile=="chain"), "unknown paired cycle profile")
+        require(profile in ("effect","chain","citation") and (not lexical or profile=="chain"), "unknown paired cycle profile")
         results = (pairs.predict_negative_subjects(model,values,direction) if lexical else
                    pairs.predict_paired_batch(model,profile,values,direction))
         require(len(results)==len(values) and all(v["profile"]==profile and v["direction"]==direction

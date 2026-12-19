@@ -4151,3 +4151,140 @@ def nominal_segment(text, *, kind, flags, container):
     return dict(status="hypothesis", determiner=det, relation=category, cue=cue, positions=positions,
                 readings=_quantifier_readings(det,False),
                 assumptions=sorted(warnings), complete_clause=False)
+
+
+# Reference phrases have an intension even if the destination is absent,
+# ambiguous or foreign to this edition. The *spelling* of the attachment is
+# observable. No link, binding, modal force or priority follows from it.
+_CITE_LINKS = {
+    **{word: label for word, label in _LIST_SCOPE_MARKS.items()
+       if label in ("domain", "application", "priority", "exception", "necessary", "topic")
+       or word == "subject to"},
+    **{k:"exception" for k in ("except as otherwise provided in", "except as otherwise provided by",
+                              "except as provided under", "except as otherwise provided under",
+                              "except as specified in", "except as specified by", "except under")},
+    **{k:"priority" for k in ("notwithstanding the provisions of", "notwithstanding any provision of",
+                             "notwithstanding any other provision of", "notwithstanding the requirements of")},
+    **{k:"condition" for k in ("subject to the provisions of", "subject to the requirements of",
+                              "subject to the limitations of")},
+    **{k:"governing" for k in ("under", "pursuant to", "in accordance with",
+                              "under the provisions of", "as provided under", "as provided by",
+                              "as provided in", "in conformity with", "in compliance with")},
+    **{k:"referenceMeaning" for k in ("as defined in", "as defined by", "as defined under", "defined in",
+                                     "defined under", "defined by", "within the meaning of",
+                                     "has the meaning given in", "has the meaning given by",
+                                     "has the meaning given such term in", "has the meaning given that term in")},
+    **{k:"restriction" for k in ("described in", "as described in", "specified in", "as specified in",
+                                 "determined under", "as determined under", "referred to in",
+                                 "provided in", "set forth in", "authorized under", "authorized by",
+                                 "provided for in", "imposed by", "provided by")},
+    **{k:"requirement" for k in ("required under", "as required under", "required by", "as required by",
+                                "required pursuant to", "the requirements of", "requirements of")},
+    **{k:"saving" for k in ("nothing in", "nothing contained in", "nothing provided in",
+                           "no provision of", "no part of")},
+    **{k:"breach" for k in ("in violation of", "a violation of", "violates", "violating")},
+    **{k:"pointer" for k in ("see", "see also", "the provisions of", "any provision of",
+                             "provisions of", "the provision of", "in", "of", "by", "from", "to")},
+}
+_CITE_PREFIX = re.compile(r"(?<!\w)(?:" + "|".join(map(re.escape, sorted(_CITE_LINKS, key=len, reverse=True)))
+                          + r") \Z", re.I | re.ASCII)
+_CITE_EXTENDED = re.compile(
+    r"\b(?:section|title|chapter|subchapter|part|subpart|article) "
+    r"[0-9]+[A-Za-z]*(?:[‐‑–-][0-9A-Za-z]+)*(?:\([0-9A-Za-z]+\))*"
+    r"|\b(?:subclause|item|subitem|division|subdivision) (?:\([0-9A-Za-z]+\))+"
+    r"|\b(?:this|such|the preceding) (?:clause|subclause|subtitle|part|subpart|article|division)\b",
+    re.ASCII | re.I)
+_CITE_LAND = re.compile(r"\b(?:townships?|meridian|surveyed|northwest|northeast|southwest|southeast|"
+                        r"quarter|quartersection|corner|lots?|acres?|east half|west half|north half|south half|"
+                        r"princip[ae]l base|range \d+|tract(?:s)? of land)\b", re.ASCII | re.I)
+_CITE_SUFFIX = re.compile(r"(?:[\w(‐‑–-]|[./,:]\d| +\([A-Za-z0-9]+\))")
+_CITE_COORD = re.compile(r"(?:,? (?:and|or|through|to) |, )(?=[0-9]|\([A-Za-z0-9]+\))", re.I | re.ASCII)
+_CITE_MAX = 12
+
+
+def _citation_lexemes(text):
+    """Disjoint full locator lexemes. Keep weak hits for copy and abstention.
+
+    A reference atom ends before its parent (e.g. 'of title 5') or an
+    unparsed continuation. Never silently shorten a number or sublabel.
+    """
+    from . import legal_statutory_routing as routing, legal_flat_scope_dependencies_v3 as flat
+
+    require(isinstance(text, str) and text.strip() and not re.search(r"[\x00-\x1f]", text),
+            "invalid citation source")
+    if len(text.encode()) > flat.MAX_SOURCE_BYTES:
+        return [], "oversize"
+    patterns = (routing._LOCAL_REFERENCE, routing._SELF_REFERENCE,
+                routing._EXTERNAL_REFERENCE, _CITE_EXTENDED)
+    if not any(p.search(text) for p in patterns):
+        return [], None
+    spans, issues = flat._protect(text)
+    if issues:
+        return [], "uncertain_literal"
+    # The general mask hides decimals, including the first number in
+    # "section 6.29". Detect that unsupported suffix *before* using any
+    # other hit, even when there is an unrelated valid locator.
+    mask = flat._mask(text, [s for s in spans if s["kind"] != "decimal"])
+    ranges = sorted({(m.start(), -m.end()) for p in patterns for m in p.finditer(mask)})
+    found, last = [], 0
+    for start, back in ranges:
+        stop = -back
+        if start < last:
+            continue
+        spelling = text[start:stop]
+        if spelling != mask[start:stop]:
+            return [], "masked_locator"
+        if _CITE_SUFFIX.match(text, stop) or (start and text[start-1] in "‐‑–-"):
+            return [], "locator_extension"
+        if spelling.lower().startswith(("sections ", "titles ")) or _CITE_COORD.match(text, stop):
+            return [], "unexpanded_series"
+        head = spelling.lower().split()[0]
+        if head == "section" and _CITE_LAND.search(mask):
+            return [], "possible_land_description"
+        marker = _CITE_PREFIX.search(mask, last, start)
+        cue = marker.start() if marker else start
+        if cue < start and (text[cue:start] != mask[cue:start] or (cue and text[cue-1].isalnum())):
+            return [], "masked_connector"
+        found.append((cue, start, stop))
+        last = stop
+        if len(found) > _CITE_MAX:
+            return [], "citation_count"
+    return found, None
+
+
+def _citation_tags(marker, label):
+    first = label.lower().split()[0]
+    scope = {"this":"present", "such":"anaphor", "the":"previous"}.get(first)
+    if not scope:
+        scope = "nested" if label.split()[1].startswith("(") else "numbered"
+    return (_CITE_LINKS[marker[:-1].lower()] if marker else "pointer"), scope
+
+
+def citation_sites(text, *, kind="s", flags=0):
+    """Candidate reference scopes, for source-bound conditional projections.
+
+    All locators are retained in source order. Parent references, repeated
+    names and the surrounding predicate are *not* silently identified.
+    """
+    require(kind in ("f", "s") and type(flags) is int and 0 <= flags < 1 << len(_BODY_FLAGS),
+            "invalid citation part")
+    if flags & (8 | 16 | 128 | 256):
+        return dict(status="open", gap="owner_or_boundary")
+    raw, gap = _citation_lexemes(text)
+    if gap:
+        return dict(status="open", gap=gap)
+    if not raw:
+        return None
+    pending = {"binding", "attachment", "interpretation", "applicability", "other_predicates"}
+    if kind == "f":
+        pending.add("fragment")
+    pending.update(v for j, v in enumerate(_BODY_FLAGS) if flags >> j & 1)
+    sites = []
+    for a, b, c in raw:
+        role, scope = _citation_tags(text[a:b], text[b:c])
+        sites.append(dict(marker=[a, b], locator=[b, c], role=role, scope=scope))
+    if all(s["role"] == "pointer" for s in sites):
+        return dict(status="open", gap="pointer_only")
+    if len(sites) > 1:
+        pending.add("composition")
+    return dict(status="hypothesis", sites=sites, assumptions=sorted(pending), complete_clause=False)

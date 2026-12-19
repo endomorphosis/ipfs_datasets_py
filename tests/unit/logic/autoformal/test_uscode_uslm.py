@@ -19,6 +19,37 @@ DOC = """<uscDoc xmlns="http://xml.house.gov/schemas/uslm/1.0" identifier="/us/u
 </title></main></uscDoc>""".encode()
 
 
+def test_reference_sites_follow_visible_words_and_preserve_unknowns():
+    text = ('“Under section 6” is a label. Except as otherwise provided in section 45Q(b)(3)(C) '
+            'of this title, a record as defined in paragraph (2) is pending.')
+    h = u.citation_sites(text, kind="f",flags=4)
+    assert h["status"]=="hypothesis" and not h["complete_clause"]
+    assert {"fragment","binding","composition","attachment","markup_or_references"} <= set(h["assumptions"])
+    assert [(text[slice(*s["marker"])],text[slice(*s["locator"])],s["role"],s["scope"])
+            for s in h["sites"]] == [
+        ("Except as otherwise provided in ","section 45Q(b)(3)(C)","exception","numbered"),
+        ("of ","this title","pointer","present"), ("as defined in ","paragraph (2)","referenceMeaning","nested")]
+    assert u.citation_sites("under section 45-2(a).")["sites"][0]["locator"] == [6,21]
+    assert u.citation_sites("under section 45-2(a).",flags=16)["gap"] == "owner_or_boundary"
+    assert u.citation_sites('“Under section 7”') is None
+
+
+@pytest.mark.parametrize("wording,gap",[
+    ("The corner of section 31 under this division.","possible_land_description"),
+    ("An area under section 31, township 4, range 7.","possible_land_description"),
+    ("subject to section 6.29.","locator_extension"),
+    ("subject to section 6-","locator_extension"),
+    ("under section 6 (a)","locator_extension"),
+    ("under sections 12 and 13","unexpanded_series"),
+    ("under paragraph (1) or (2)","unexpanded_series"),
+    ("in this section","pointer_only"),
+    ('under “section 1; subject to this section','uncertain_literal'),
+    ('under “such” section 12','pointer_only'),
+])
+def test_references_never_certify_local_or_overlapping_anchors(wording,gap):
+    assert u.citation_sites(wording)=={"status":"open","gap":gap}
+
+
 @pytest.mark.parametrize("text,det,mode", [
     ("No officer designated under paragraph (3) may be replaced.", "No", "NMay"),
     ("None of the cases on this list shall be delayed.", "None of", "NShall"),
