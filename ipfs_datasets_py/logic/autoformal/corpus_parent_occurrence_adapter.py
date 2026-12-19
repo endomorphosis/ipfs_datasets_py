@@ -14,7 +14,7 @@ import json
 import math
 import re
 from collections import Counter
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from ipfs_datasets_py.utils import cid_utils
 from ipfs_datasets_py.utils.cid_utils import canonical_dag_json_bytes, cid_for_bytes
@@ -28,6 +28,8 @@ CACHE_ROW_SCHEMA = "legal-corpus-parent-cache-row/v1"
 MATCH_SCHEMA = "legal-corpus-parent-cache-match/v1"
 ROLE_SCHEMA = "legal-corpus-parent-source-role/v1"
 PROFILE = "exact-decoded-parent-field-candidate-records/v1"
+PACKAGE_RELATIVE_PRODUCER_PINS_V1 = "package_relative/v1"
+_PACKAGE_PIN_PREFIX = PACKAGE_RELATIVE_PRODUCER_PINS_V1 + ":"
 UNDECLARED_EDITION = "not_declared_in_source_artifact"
 REPORT_KEYS = ("parent_text_views", "cache_parent_occurrences", "parent_sentence_candidates")
 REPLAY_FIELDS = {
@@ -308,6 +310,40 @@ def _pins(owners):
     return {str(path): _sha(path.read_bytes()) for path in paths}
 
 
+def _producer_pin_profile(pins, *, label="producer"):
+    if type(pins) is not dict or not pins or any(type(path) is not str for path in pins):
+        _fail(f"complete {label} pins required")
+    relative = [path.startswith(_PACKAGE_PIN_PREFIX) for path in pins]
+    if any(relative) and not all(relative):
+        _fail(f"mixed {label} pin profiles")
+    portable = relative[0]
+    for key, digest in pins.items():
+        contracts.require_sha256(digest, f"{label} SHA256")
+        name = key[len(_PACKAGE_PIN_PREFIX):] if portable else key
+        path = PurePosixPath(name) if portable else Path(name)
+        if (path.is_absolute() == portable or path.as_posix() != name
+                or ".." in path.parts or path.suffix != ".py" or any(ord(char) < 32 for char in name)
+                or portable and "\\" in name):
+            _fail(f"invalid {label} path for its pin profile")
+    return PACKAGE_RELATIVE_PRODUCER_PINS_V1 if portable else None
+
+
+def _scope_producer_pins(pins, profile, *, label="producer", owner_file=None):
+    if profile is None:
+        return pins
+    if type(profile) is not str or profile != PACKAGE_RELATIVE_PRODUCER_PINS_V1:
+        _fail(f"unsupported {label} pin profile")
+    package = Path(__file__ if owner_file is None else owner_file).resolve().parents[2]
+    scoped = {}
+    for path, digest in pins.items():
+        try:
+            relative = Path(path).relative_to(package)
+        except ValueError as error:
+            raise contracts.CorpusContractError(f"{label}s must share the same package root") from error
+        scoped[_PACKAGE_PIN_PREFIX + relative.as_posix()] = digest
+    return scoped
+
+
 def _inputs(report_bytes, expected_report_pins, replay_inputs, bounds):
     contracts.require_keys(report_bytes, REPORT_KEYS, "original report byte population")
     pins = contracts.clone_json(expected_report_pins)
@@ -400,9 +436,10 @@ def _identity(physical, descriptor):
     }
 
 
-def _build_parent_occurrence_bytes(report_bytes, *, expected_report_pins, replay_inputs, bounds):
+def _build_parent_occurrence_bytes(report_bytes, *, expected_report_pins, replay_inputs, bounds, producer_pin_profile):
     reports, replay, report_bindings, owners, producer_pins = _inputs(
         report_bytes, expected_report_pins, replay_inputs, bounds)
+    scoped_pins = _scope_producer_pins(producer_pins, producer_pin_profile)
     records, refs, seen, count, retained = [], [], set(), Counter(), 0
     populations = {"parents": [], "cache_rows": [], "cache_matches": [], "roles": {role: [] for role in ROLES}}
 
@@ -587,7 +624,7 @@ def _build_parent_occurrence_bytes(report_bytes, *, expected_report_pins, replay
             **{field: parent_inputs[field] for field in ("expected_selected_rows_report_sha256",
                 "expected_parent_descriptor_sha256", "expected_preflight_sha256", "row_ordinals", "expected_row_sha256s")},
         },
-        "producer_pins": producer_pins, "record_refs": refs, "populations": populations,
+        "producer_pins": scoped_pins, "record_refs": refs, "populations": populations,
         "counts": {
             "records": len(records), "record_kinds": dict(count), "physical_parent_rows": len(parents),
             "physical_cache_rows": len(populations["cache_rows"]),
@@ -610,7 +647,8 @@ def _build_parent_occurrence_bytes(report_bytes, *, expected_report_pins, replay
     return raw
 
 
-def build_parent_occurrence_corpus(report_bytes, *, expected_report_pins, replay_inputs, limits=None):
+def build_parent_occurrence_corpus(report_bytes, *, expected_report_pins, replay_inputs,
+        limits=None, producer_pin_profile=None):
     """Replay complete parent/cache/sentence populations and project every role.
 
     ``report_bytes`` and ``expected_report_pins`` have exactly ``REPORT_KEYS``;
@@ -618,9 +656,11 @@ def build_parent_occurrence_corpus(report_bytes, *, expected_report_pins, replay
     ``REPLAY_FIELDS`` and delegate to the existing fixed owners. Each record and
     the root manifest retain common 1MiB limits. The detached collection has a
     separate finite aggregate bound; its source originals remain external.
+    Select ``package_relative/v1`` to bind producers by package-relative path
+    and exact byte digest across installations of the same source.
     """
     return json.loads(_build_parent_occurrence_bytes(report_bytes, expected_report_pins=expected_report_pins,
-        replay_inputs=replay_inputs, bounds=_limits(limits)))
+        replay_inputs=replay_inputs, bounds=_limits(limits), producer_pin_profile=producer_pin_profile))
 
 
 def validate_parent_occurrence_corpus(bundle, *, report_bytes, expected_report_pins, replay_inputs, limits=None):
@@ -632,6 +672,7 @@ def validate_parent_occurrence_corpus(bundle, *, report_bytes, expected_report_p
     raw = _plain(bundle, bounds["max_collection_bytes"])
     detached = json.loads(raw)
     manifest = contracts.validate_record(detached["manifest"], schema=SCHEMA, fields=MANIFEST_FIELDS)
+    producer_pin_profile = _producer_pin_profile(manifest["producer_pins"])
     schemas = {
         PARENT_SCHEMA: PARENT_FIELDS, CACHE_ROW_SCHEMA: CACHE_ROW_FIELDS,
         MATCH_SCHEMA: MATCH_FIELDS, ROLE_SCHEMA: ROLE_FIELDS,
@@ -653,7 +694,7 @@ def validate_parent_occurrence_corpus(bundle, *, report_bytes, expected_report_p
     if manifest["record_refs"] != refs:
         _fail("root record population differs in membership, order, or complete record hashes")
     expected = _build_parent_occurrence_bytes(report_bytes, expected_report_pins=expected_report_pins,
-        replay_inputs=replay_inputs, bounds=bounds)
+        replay_inputs=replay_inputs, bounds=bounds, producer_pin_profile=producer_pin_profile)
     if raw != expected:
         _fail("parent occurrence corpus differs from complete independent regeneration")
     return detached

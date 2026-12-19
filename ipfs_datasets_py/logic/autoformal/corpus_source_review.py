@@ -15,7 +15,7 @@ import re
 from collections import Counter
 from contextlib import contextmanager
 from functools import partial
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from threading import Lock
 
 from ipfs_datasets_py.utils.cid_utils import canonical_dag_json_bytes, cid_for_bytes
@@ -306,11 +306,13 @@ def prepare_source_review_requests(*, alignment_corpus_bytes, expected_alignment
     transport, corpus_pins, replay, report_raw, report_pins = _snapshot(alignment_corpus_bytes,
         expected_alignment_corpus_pins, alignment_replay_inputs, source_report_bytes, expected_source_report_pins, bounds)
     owners = _owners()
-    producer_pins = _pins(owners)
     context_owner, handoff_owner, dependencies, review_owner = owners
     supplement = {"manifest": base._load(transport["manifest"], contracts.MAX_RECORD_BYTES),
                   "pages": _jsonl(transport["pages"], alignment.DEFAULT_LIMITS["max_pages"]),
                   "records": _jsonl(transport["records"], alignment.DEFAULT_LIMITS["max_records"])}
+    pin_profile = base._producer_pin_profile(supplement["manifest"].get("producer_pins"))
+    original_pins = _pins(owners)
+    producer_pins = base._scope_producer_pins(original_pins, pin_profile)
     try:
         supplement = alignment.validate_parent_alignment_corpus(supplement, **replay, limits=supplement["manifest"]["limits"])
         reports = {key: base._load(report_raw[key], bounds["max_source_report_bytes"]) for key in REPORT_KEYS}
@@ -461,7 +463,7 @@ def prepare_source_review_requests(*, alignment_corpus_bytes, expected_alignment
     result = {"manifest": root, "pages": pages, "requests": requests, "subjects": subjects, "dependency_manifests": manifests}
     if _aggregate_size(result) > bounds["max_collection_bytes"]:
         _fail("complete source-review preparation exceeds collection byte bound")
-    if _pins(owners) != producer_pins:
+    if _pins(owners) != original_pins:
         _fail("source-review producers changed during preparation")
     return result
 
@@ -571,8 +573,11 @@ def validate_source_review_requests(preparation, *, alignment_corpus_bytes, expe
     expected = prepare_source_review_requests(alignment_corpus_bytes=alignment_corpus_bytes,
         expected_alignment_corpus_pins=expected_alignment_corpus_pins, alignment_replay_inputs=alignment_replay_inputs,
         source_report_bytes=source_report_bytes, expected_source_report_pins=expected_source_report_pins, limits=limits)
+    original_pins = _pins(_owners())
+    producer_pins = expected["manifest"]["producer_pins"]
     _equal_components(detached, expected)
-    if _pins(_owners()) != expected["manifest"]["producer_pins"]:
+    if (_pins(_owners()) != original_pins
+            or base._scope_producer_pins(original_pins, base._producer_pin_profile(producer_pins)) != producer_pins):
         _fail("source-review producers changed during final preparation validation")
     return detached
 
@@ -649,6 +654,10 @@ def assess_source_review_groups(preparation, registry, policy, review_groups, *,
         expected_alignment_corpus_pins=expected_alignment_corpus_pins, alignment_replay_inputs=alignment_replay_inputs,
         source_report_bytes=source_report_bytes, expected_source_report_pins=expected_source_report_pins, limits=limits)
     producer_pins = checked["manifest"]["producer_pins"]
+    pin_profile = base._producer_pin_profile(producer_pins)
+    original_pins = _pins(owners)
+    if base._scope_producer_pins(original_pins, pin_profile) != producer_pins:
+        _fail("source-review producers changed before grouped authentication")
     domain = review_owner._ReviewDomain(SUBJECT_SCHEMA, CLAIM_SCHEMA, ACTION, AUDIENCE, ASSESSMENT_SCHEMA, _subject, ACTIVE_SLOT_COUNT)
     records, inventory, retained = [], [], 0
     for ordinal, (request, subject, manifest, group, pin) in enumerate(zip(checked["requests"], checked["subjects"],
@@ -686,7 +695,7 @@ def assess_source_review_groups(preparation, registry, policy, review_groups, *,
     result = {"manifest": root, "pages": pages, "records": records}
     if _aggregate_size(result) > bounds["max_collection_bytes"]:
         _fail("complete source-review assessment collection exceeds byte bound")
-    if _pins(owners) != producer_pins:
+    if _pins(owners) != original_pins:
         _fail("source-review/signature producers changed during grouped authentication")
     return result
 
@@ -720,8 +729,11 @@ def validate_source_review_assessment(report, *args, **kwargs):
     """Regenerate every complete batch assessment under its independent inputs."""
     detached = _detach_assessment(report, _limits(kwargs.get("limits")))
     expected = assess_source_review_groups(*args, **kwargs)
+    original_pins = _pins(_owners())
+    producer_pins = expected["manifest"]["producer_pins"]
     _equal_components(detached, expected)
-    if _pins(_owners()) != expected["manifest"]["producer_pins"]:
+    if (_pins(_owners()) != original_pins
+            or base._scope_producer_pins(original_pins, base._producer_pin_profile(producer_pins)) != producer_pins):
         _fail("source-review producers changed during final assessment comparison")
     return expected
 
@@ -729,8 +741,7 @@ def validate_source_review_assessment(report, *args, **kwargs):
 # Explicit sibling intake: original official occurrences have no Parquet parent.
 # These are source/context review subjects, never native-AST or meaning reviews.
 OFFICIAL_PROFILE = "official-source-occurrence-context-evidence-review/v2"
-PACKAGE_RELATIVE_PRODUCER_PINS_V1 = "package_relative/v1"
-_PACKAGE_PIN_PREFIX = PACKAGE_RELATIVE_PRODUCER_PINS_V1 + ":"
+PACKAGE_RELATIVE_PRODUCER_PINS_V1 = base.PACKAGE_RELATIVE_PRODUCER_PINS_V1
 OFFICIAL_MANIFEST_SCHEMA = "legal-corpus-official-source-review-manifest/v2"
 OFFICIAL_REQUEST_SCHEMA = "legal-corpus-official-source-review-request/v2"
 OFFICIAL_SUBJECT_SCHEMA = "legal-corpus-official-source-review-subject/v2"
@@ -756,36 +767,11 @@ def _official_pins(owners):
 
 
 def _producer_pin_profile(pins):
-    if type(pins) is not dict or not pins or any(type(path) is not str for path in pins):
-        _fail("complete official producer pins required")
-    relative = [path.startswith(_PACKAGE_PIN_PREFIX) for path in pins]
-    if any(relative) and not all(relative):
-        _fail("mixed official producer pin profiles")
-    for key, digest in pins.items():
-        contracts.require_sha256(digest, "official producer SHA256")
-        name = key[len(_PACKAGE_PIN_PREFIX):] if relative[0] else key
-        path = PurePosixPath(name) if relative[0] else Path(name)
-        if (path.is_absolute() == relative[0] or path.as_posix() != name
-                or ".." in path.parts or path.suffix != ".py" or any(ord(char) < 32 for char in name)
-                or relative[0] and "\\" in name):
-            _fail("invalid official producer path for its pin profile")
-    return PACKAGE_RELATIVE_PRODUCER_PINS_V1 if relative[0] else None
+    return base._producer_pin_profile(pins, label="official producer")
 
 
 def _scope_producer_pins(pins, profile):
-    if profile is None:
-        return pins
-    if type(profile) is not str or profile != PACKAGE_RELATIVE_PRODUCER_PINS_V1:
-        _fail("unsupported official producer pin profile")
-    package = Path(__file__).resolve().parents[2]
-    scoped = {}
-    for path, digest in pins.items():
-        try:
-            relative = Path(path).relative_to(package)
-        except ValueError as error:
-            raise contracts.CorpusContractError("official review producers must share the same package root") from error
-        scoped[_PACKAGE_PIN_PREFIX + relative.as_posix()] = digest
-    return scoped
+    return base._scope_producer_pins(pins, profile, label="official producer", owner_file=__file__)
 
 
 def _official_inputs(document_inputs, occurrence_inputs, pending_interpretations, bounds,

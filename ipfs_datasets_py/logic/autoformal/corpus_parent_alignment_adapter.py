@@ -263,11 +263,15 @@ def build_parent_alignment_corpus(*, base_corpus_bytes, expected_base_corpus_pin
         base_report_bytes, expected_base_report_pins, base_replay_inputs,
         alignment_report_bytes, expected_alignment_report_pins, document_inputs,
         expected_document_population_sha256, limits=None):
-    """Build a complete new-only supplement; every envelope remains <=1 MiB."""
+    """Build a complete supplement using the revalidated parent's producer pin profile."""
     bounds = _limits(limits)
     arguments = {key: value for key, value in locals().items() if key not in {"limits", "bounds"}}
     (baseline, report, documents, base_binding, alignment_binding,
      replay_bindings, owners, producer_pins) = _inputs(arguments, bounds)
+    producer_pin_profile = base._producer_pin_profile(
+        baseline["manifest"]["producer_pins"], label="parent occurrence producer")
+    scoped_producer_pins = base._scope_producer_pins(
+        producer_pins, producer_pin_profile, label="alignment producer")
     records, inventory, seen, counts = [], [], set(), Counter()
     retained = 0
     external_bindings = {}
@@ -530,7 +534,8 @@ def build_parent_alignment_corpus(*, base_corpus_bytes, expected_base_corpus_pin
         _fail("source producers changed during complete supplement projection")
     manifest = contracts.seal_record({
         "schema": SCHEMA, "profile": PROFILE, "limits": bounds, "base_binding": base_binding,
-        "alignment_binding": alignment_binding, "replay_bindings": replay_bindings, "producer_pins": producer_pins,
+        "alignment_binding": alignment_binding, "replay_bindings": replay_bindings,
+        "producer_pins": scoped_producer_pins,
         "page_refs": page_refs, "counts": {
             "records": len(records), "pages": len(pages), "kinds": {key: counts[key] for key in KINDS},
             "base_records": len(baseline["records"]), "parents": len(parents), "documents": len(documents),
@@ -616,13 +621,18 @@ def validate_parent_alignment_corpus(bundle, *, base_corpus_bytes, expected_base
         expected_base_report_pins=expected_base_report_pins, base_replay_inputs=base_replay_inputs,
         alignment_report_bytes=alignment_report_bytes, expected_alignment_report_pins=expected_alignment_report_pins,
         document_inputs=document_inputs, expected_document_population_sha256=expected_document_population_sha256, limits=limits)
+    producer_pins = _pins(_owners())
+    expected_pins = expected["manifest"]["producer_pins"]
+    producer_pin_profile = base._producer_pin_profile(expected_pins, label="alignment producer")
     for group in ("manifest", "pages", "records"):
         actual_items = [detached[group]] if group == "manifest" else detached[group]
         expected_items = [expected[group]] if group == "manifest" else expected[group]
         if len(actual_items) != len(expected_items) or any(canonical_dag_json_bytes(a) != canonical_dag_json_bytes(b)
                 for a, b in zip(actual_items, expected_items, strict=True)):
             _fail("alignment supplement differs from complete independent original regeneration")
-    if _pins(_owners()) != expected["manifest"]["producer_pins"]:
+    if (_pins(_owners()) != producer_pins
+            or base._scope_producer_pins(producer_pins, producer_pin_profile,
+                                         label="alignment producer") != expected_pins):
         _fail("source producers changed during final supplement validation")
     return detached
 

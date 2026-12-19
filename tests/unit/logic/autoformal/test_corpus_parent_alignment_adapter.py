@@ -95,11 +95,12 @@ def redocument(item, raw):
     return item
 
 
-def case(tmp_path, *, docs=None, **base_options):
+def case(tmp_path, *, docs=None, producer_pin_profile=None, **base_options):
     data = helper(
         "test_corpus_parent_occurrence_adapter.py", "authored_complete_base_corpus_fixture"
     ).case(tmp_path, **base_options)
-    base = base_owner.build_parent_occurrence_corpus(**data["arguments"])
+    base = base_owner.build_parent_occurrence_corpus(
+        **data["arguments"], producer_pin_profile=producer_pin_profile)
     docs = [document(1), document(2)] if docs is None else docs
     alignment_arguments = {
         "expected_parent_text_views_report_sha256": data["arguments"]["expected_report_pins"][
@@ -689,6 +690,58 @@ def test_repeated_acquisitions_share_physical_origins_and_keep_every_custody_wra
     assert documents[0]["related_records"] == documents[1]["related_records"]
     assert len(records_of_kind(bundle, "source_version")) == 2
     assert validate(owner, bundle, data) == bundle
+
+
+def test_alignment_replays_in_another_package_root_only_with_a_portable_parent(owner, tmp_path, monkeypatch):
+    legacy = case(tmp_path)
+    legacy_bundle = build(owner, legacy)
+    profile = "package_relative/v1"
+    portable_base = base_owner.build_parent_occurrence_corpus(
+        **legacy["base_data"]["arguments"], producer_pin_profile=profile)
+    base_bytes = {
+        **legacy["arguments"]["base_corpus_bytes"],
+        "manifest": canonical(portable_base["manifest"]),
+    }
+    portable = {"arguments": {
+        **legacy["arguments"],
+        "base_corpus_bytes": base_bytes,
+        "expected_base_corpus_pins": {key: sha(raw) for key, raw in base_bytes.items()},
+    }}
+    portable_bundle = build(owner, portable)
+    assert portable_bundle["pages"] == legacy_bundle["pages"]
+    assert portable_bundle["records"] == legacy_bundle["records"]
+
+    base_file = Path(base_owner.__file__).resolve()
+    package = base_file.parents[2]
+    raw_pins = legacy_bundle["manifest"]["producer_pins"]
+    assert portable_bundle["manifest"]["producer_pins"] == {
+        f"{profile}:{Path(path).relative_to(package).as_posix()}": digest
+        for path, digest in raw_pins.items()
+    }
+    assert portable_bundle["manifest"]["base_binding"]["manifest_record_cid"] == (
+        portable_base["manifest"]["record_cid"])
+    forged = deepcopy(legacy_bundle)
+    forged["manifest"]["producer_pins"] = portable_bundle["manifest"]["producer_pins"]
+    forged["manifest"] = reseal(forged["manifest"])
+    with pytest.raises(contracts.CorpusContractError, match="complete independent original regeneration"):
+        validate(owner, forged, legacy)
+
+    alternate = tmp_path / "relocated" / package.name
+    relocated_base_pins = {
+        str(alternate / Path(path).relative_to(package)): digest
+        for path, digest in legacy["base"]["manifest"]["producer_pins"].items()
+    }
+    relocated_alignment_pins = {
+        str(alternate / Path(path).relative_to(package)): digest
+        for path, digest in raw_pins.items()
+    }
+    monkeypatch.setattr(base_owner, "__file__", str(alternate / base_file.relative_to(package)))
+    monkeypatch.setattr(base_owner, "_pins", lambda _owners: relocated_base_pins.copy())
+    monkeypatch.setattr(owner, "_pins", lambda _owners: relocated_alignment_pins.copy())
+    assert build(owner, portable) == portable_bundle
+    assert validate(owner, portable_bundle, portable) == portable_bundle
+    with pytest.raises(contracts.CorpusContractError, match="complete independent original-source regeneration"):
+        validate(owner, legacy_bundle, legacy)
 
 
 def test_source_pin_drift_after_manifest_sealing_refuses_complete_projection(owner, tmp_path, monkeypatch):

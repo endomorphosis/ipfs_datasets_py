@@ -13917,3 +13917,25 @@ a relocated checkout refuses at the earlier occurrence-corpus regeneration
 step because the legacy manifest keys producer hashes by resolved absolute
 path. The archived packet and review join can still be checked independently
 in the new checkout. Preserve the original provenance for historic receipts.
+
+### Portable paired source-review material
+
+New parent corpora can select `package_relative/v1`. The alignment,
+source-review and packet owners propagate the profile only through complete
+regeneration. Producer SHA-256 checks and the in-process producer-path
+fences still apply. The existing reissue owner can create freshly pinned
+portable requests from a legacy archive while preserving its original
+source records and keeping earlier decisions attached to their old subjects.
+
+Two physical package installations replayed the same nine-request fictional
+preparation and assessment byte for byte, with two valid fixture signatures.
+The source asset paths and bytes stayed fixed. A separate reissue from the
+saved whole-norm fixture produced six blank guides and preserved the ordered
+parent records, alignment pages and records, and source reports. The second
+installation independently validated that exact packet under its recorded
+limits. Historical compiler evidence kept its original scope.
+
+All 562 owning tests passed on the frozen checkout, covering 100 parent
+occurrence, 108 alignment, 170 source review and 184 review packet cases.
+The earlier packet run detected producer changes during execution. Its
+failure report remains separate from the frozen run.

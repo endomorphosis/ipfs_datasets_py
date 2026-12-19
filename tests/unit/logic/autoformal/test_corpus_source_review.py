@@ -362,6 +362,41 @@ def test_real_synthetic_source_signatures_authenticate_only_selected_declaration
     assert owner.validate_source_review_assessment(result, data["preparation"], data["registry"], data["policy"], data["groups"], **args) == result
 
 
+def test_portable_parent_review_revalidates_existing_fixture_signatures_after_relocation(owner, tmp_path, monkeypatch):
+    data = signed_case(owner, tmp_path, producer_pin_profile="package_relative/v1")
+    preparation = data["preparation"]
+    result = assess(owner, data)
+    pins = owner._pins(owner._owners())
+    package = Path(owner.__file__).resolve().parents[2]
+    alternate_package = tmp_path / "alternate-checkout" / package.name
+    expected = {
+        "package_relative/v1:" + Path(path).relative_to(package).as_posix(): digest
+        for path, digest in pins.items()
+    }
+    assert preparation["manifest"]["producer_pins"] == result["manifest"]["producer_pins"] == expected
+    assert result["manifest"]["counts"]["authenticated_evidence"] == 2
+    assert_no_authority(owner, result)
+
+    relocated = {}
+    for path, digest in pins.items():
+        source = Path(path)
+        target = alternate_package / source.relative_to(package)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        payload = source.read_bytes()
+        assert sha(payload) == digest
+        target.write_bytes(payload)
+        relocated[path] = str(target)
+    for module in tuple(sys.modules.values()):
+        path = getattr(module, "__file__", None)
+        if type(path) is str and path in relocated:
+            monkeypatch.setattr(module, "__file__", relocated[path])
+
+    assert owner.validate_source_review_requests(preparation, **data["data"]["arguments"]) == preparation
+    assert owner.validate_source_review_assessment(
+        result, preparation, data["registry"], data["policy"], data["groups"], **assess_arguments(data),
+    ) == result
+
+
 def test_external_shaped_fixture_can_satisfy_nine_source_declarations_while_seven_questions_remain_pending(owner, tmp_path):
     data = signed_case(owner, tmp_path, trust_mode="external_pinned_trust", sign_all=True)
     result = assess(owner, data)
