@@ -176,6 +176,40 @@ def test_graph_materializes_every_required_node_once_and_reuses_across_consumers
     assert counters["compile"] == 1
 
 
+@pytest.mark.parametrize(("duration_us", "expected_seconds"), [(400, 0.001), (600, 0.002), (1000, 0.003)])
+def test_graph_store_rounds_total_computation_time_after_aggregation(
+    monkeypatch, duration_us, expected_seconds,
+) -> None:
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_evaluation_artifacts as owner
+
+    clock_us = 0
+    monkeypatch.setattr(owner, "time", SimpleNamespace(monotonic=lambda: clock_us / 1_000_000))
+    counters: dict[str, int] = {}
+    original_plan = _counted_plan(counters)
+
+    def compile_result():
+        nonlocal clock_us
+        clock_us += duration_us
+        return original_plan.compile()
+
+    plan = dataclasses.replace(original_plan, compile=compile_result)
+    store = LegalIRArtifactGraphStore()
+    keys = [_key(state_hash=f"wall-clock-{index}") for index in range(3)]
+    for key in keys:
+        store.get_or_materialize(key, plan)
+
+    summary = store.summary()
+    assert summary["computations"] == counters["compile"] == 3
+    assert summary["computed_wall_time_seconds"] == expected_seconds
+
+    store.get_or_materialize(keys[0], plan)
+    summary = store.summary()
+    assert summary["computations"] == counters["compile"] == 3
+    assert summary["memory_hits"] == 1
+    assert summary["computed_wall_time_seconds"] == expected_seconds
+    assert summary["saved_wall_time_seconds"] == pytest.approx(duration_us / 1_000_000)
+
+
 def test_concurrent_misses_are_single_flighted(tmp_path) -> None:
     store = LegalIRArtifactGraphStore(LegalIREvaluationCache(tmp_path / "cache"))
     counters: dict[str, int] = {}
