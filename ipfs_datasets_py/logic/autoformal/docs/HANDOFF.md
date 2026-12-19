@@ -12483,6 +12483,8 @@ table matches.
 
 Retained checked-corpus reuse now rechecks the native producer receipt binding against its archived preparation manifest before assembling any declaration. Four saved-record controls reject changed reviewed admission, context evidence, context ownership, and theorem-to-unit assignment. Compact campaign split manifests now carry their saved leakage refusals and must agree with nested membership. The successor split suite passed 115 local cases. The archive and split checks preserve the separate review and admission requirements.
 
+Reviewed multi-component training now joins a signed cross-reference to a unique ready row in another current TRAIN component. Staging and decoder preparation check the same raw IR request hash, source revision, row and occurrence. A historical-only target stays ineligible. Rich held-out context screening also rejects an extracted-view digest that points to a held-out source, even when decoding changed its digest from the physical source. The local signed fictional controls preserve unrelated archive locators and leave the statutory review state pending.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer

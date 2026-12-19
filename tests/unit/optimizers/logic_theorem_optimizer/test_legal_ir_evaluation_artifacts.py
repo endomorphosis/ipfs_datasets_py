@@ -2858,7 +2858,8 @@ def _fixture_reprofile_unicode_split(splits, manifest, rows):
 
 
 def _rich_heldout_provision_alias_bindings(texts, prefix, provision_id, *,
-        selected_release="fixture:shared-release", selected_edition="fictional-edition-1"):
+        selected_release="fixture:shared-release", selected_edition="fictional-edition-1",
+        permission_bom=False):
     from ipfs_datasets_py.logic.autoformal import corpus_source
 
     instrument = "fixture:rich-mixed-" + prefix.lower()
@@ -2866,20 +2867,24 @@ def _rich_heldout_provision_alias_bindings(texts, prefix, provision_id, *,
     for index, text in enumerate(texts):
         unit_id = f"{instrument}/unit-{index + 1}"
         selected = index == 2
-        raw = text.encode("utf-8")
-        sha256 = hashlib.sha256(raw).hexdigest()
+        extracted_bytes = text.encode("utf-8")
+        has_bom = selected and permission_bom
+        raw = text.encode("utf-8-sig") if has_bom else extracted_bytes
+        raw_sha256 = hashlib.sha256(raw).hexdigest()
+        extracted_sha256 = hashlib.sha256(extracted_bytes).hexdigest()
         source = corpus_source.build_source_version(
             source_id="fixture:shared-permission" if selected else unit_id,
             release_id=selected_release if selected else instrument,
             edition=selected_edition if selected else "fictional-edition-1",
             provision_id=provision_id if selected else unit_id,
-            raw_bytes=raw, expected_raw_sha256=sha256, extracted_text=text,
-            expected_extracted_sha256=sha256, extraction_profile="identity/v1",
+            raw_bytes=raw, expected_raw_sha256=raw_sha256, extracted_text=text,
+            expected_extracted_sha256=extracted_sha256,
+            extraction_profile="fixture:utf8-sig/v1" if has_bom else "identity/v1",
             normalization_profile="identity/v1", media_type="text/plain",
         )
         occurrence = corpus_source.build_source_occurrence(source,
-            expected_raw_sha256=sha256, extracted_text=text, expected_extracted_sha256=sha256,
-            start_char=0, end_char=len(text), start_utf8=0, end_utf8=len(raw))
+            expected_raw_sha256=raw_sha256, extracted_text=text, expected_extracted_sha256=extracted_sha256,
+            start_char=0, end_char=len(text), start_utf8=0, end_utf8=len(extracted_bytes))
         source_bindings[unit_id] = dict(source_version=source, occurrence=occurrence,
             raw_bytes=raw, extracted_text=text)
     return source_bindings
@@ -6845,6 +6850,52 @@ def test_reviewed_rich_heldout_screens_JSON_text_before_producer(monkeypatch, en
             _, options, _, _, _ = _rich_v3_heldout_case()
             _producer_evaluate(options, producer)
         assert calls == []
+
+
+@pytest.mark.parametrize("heldout_locator", [True, False], ids=["heldout-extracted-view", "unrelated-locator"])
+def test_reviewed_rich_heldout_screens_extracted_source_locator_before_producer(monkeypatch, heldout_locator):
+    from tests.unit.logic.autoformal import test_legal_reviewed_norm_admission_v3 as mixed
+
+    actual_fixture = mixed.fixture.reviewed_norm_fixture_v2
+    annotation = ""
+
+    def signed_source_fixture(*args, **kwargs):
+        namespace = kwargs["fixture_namespace"]
+        texts = list(kwargs["source_texts"])
+        if namespace == "rich-mixed-q":
+            kwargs["source_bindings"] = _rich_heldout_provision_alias_bindings(
+                texts, "Q", "fixture:independent-holdout/permission", permission_bom=True)
+        elif namespace == "rich-mixed-t":
+            texts[2] += annotation
+            kwargs["source_texts"] = texts
+        return actual_fixture(*args, **kwargs)
+
+    monkeypatch.setattr(mixed.fixture, "reviewed_norm_fixture_v2", signed_source_fixture)
+    _, original, _, _, _ = _rich_v3_heldout_case()
+    group = original["binding"].receipt()["heldout_evaluation"]["dependency_group"]
+    target = next(unit for unit in group["source_units"] if unit["id"] == original["rows"][2]["id"])
+    extracted = target["source_extracted_sha256"]
+    assert extracted != target["source_raw_sha256"]
+    assert extracted not in {artifact["artifact_sha256"] for artifact in group["dependencies"]}
+    locator = extracted if heldout_locator else hashlib.sha256(b"separate archived rendition").hexdigest()
+    annotation = " See the archived rendition [sha256:" + locator.upper() + "]."
+    _, options, _, _, _ = _rich_v3_heldout_case()
+    calls = []
+
+    def producer(arguments):
+        calls.append(arguments)
+        assert all(any(annotation in entry["content"]["source_text"]
+                       for entry in row["context"]["retrieved"]) for row in arguments)
+        return [dict(id=row["id"], outcome="abstained", candidate=None) for row in arguments]
+
+    if heldout_locator:
+        with pytest.raises(ValueError, match="heldout reference identity in rich producer context"):
+            _producer_evaluate(options, producer)
+        assert calls == []
+    else:
+        result = _producer_evaluate(options, producer)
+        assert len(calls) == 1
+        assert result.to_dict()["metrics"]["complete_norm_payload"]["outcome_counts"]["abstained"] == 3
 
 
 @pytest.fixture(scope="module")

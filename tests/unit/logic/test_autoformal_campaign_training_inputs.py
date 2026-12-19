@@ -2834,15 +2834,54 @@ def test_source_only_generation_preparation_invalid_digest_uses_decoder_error_be
         inputs.prepare_reviewed_decoder_generation_inputs(arguments, **kwargs)
 
 
-def _reviewed_component_decoder_fixture(tmp_path):
+def _reviewed_component_decoder_fixture(tmp_path, *, reference_revision=None, retire_reference_target=False):
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_consumer_binding as consumer
 
     data, registry, parent, kwargs = _reviewed_decoder_fixture(tmp_path)
-    options = _reviewed_component_successor_options(data, registry, parent, tmp_path / "component-stage")
+    other = _reviewed_harbor_component(data)
+    if reference_revision is not None:
+        source = other["declaration"]["units"][1]
+        target = data.case["declaration"]["units"][1]
+        artifact_id = target["ir_artifact_id"]
+        other["evidence"][artifact_id] = data.case["relational_inputs"][target["unit_id"]]["request_raw"]
+        process_id = data.helper.REVIEWED_PROCESS_ID
+        revision = target["document_revision"] if reference_revision == "current" else reference_revision
+        other["declaration"]["cross_references"] = [{
+            "from_unit_id": source["unit_id"],
+            "dependency_artifact_id": artifact_id,
+            "dependency_sha256": target["relational_request_sha256"],
+            "version": revision,
+            "evidence_refs": [{"artifact_id": process_id, "sha256": data.helper.sha(other["evidence"][process_id])}],
+        }]
+        _reviewed_reseal_fixture(data, other)
+    options = _reviewed_component_successor_options(data, registry, parent, tmp_path / "component-stage",
+                                                   other_case=other)
     # Interleave the two components while retaining the original order in each.
     order = [index for pair in zip(range(3), range(3, 6), strict=True) for index in pair]
     for field in ("successor_rows", "exposure_records"):
         options[field] = [options[field][index] for index in order]
+    if retire_reference_target:
+        first = options["successor_components"][0]
+        key = first["component_id"]
+        target_id = next(row["id"] for row in options["successor_rows"] if row["unit_id"] == target["unit_id"])
+        first["row_ids"].remove(target_id)
+        options["transition"]["retained"].remove(target_id)
+        options["transition"]["revoked"] = [
+            {"parent_id": target_id, "reason_ref": _reviewed_reason(registry, tmp_path)}]
+        options["expected_transition_sha256"] = data.fixtures.digest(options["transition"])
+        options["expected_successor_components_sha256"] = data.fixtures.digest(options["successor_components"])
+        for field in ("successor_rows", "exposure_records"):
+            options[field] = [row for row in options[field] if row["id"] != target_id]
+        selected = [row for row in options["successor_rows"] if row["id"] in first["row_ids"]]
+        exposure = [row for row in options["exposure_records"] if row["id"] in first["row_ids"]]
+        options["successor_binding"][key] = consumer.prepare_reviewed_source_span_consumer_binding_v2(
+            selected, expected_rows_sha256=data.fixtures.digest(selected),
+            split_manifest=options["split_manifest"], expected_split_manifest_sha256=data.fixtures.digest(options["split_manifest"]),
+            admission_inputs=options["admission_inputs"][key],
+            expected_admission_inputs_sha256=first["admission_inputs_sha256"],
+            exposure_records=exposure, expected_exposure_sha256=data.fixtures.digest(exposure),
+            operation="training", allow_fictional_fixture=True)
+        assert next(row for row in options["history"]["records"] if row["id"] == target_id)["assignment"] == "train"
     rows = options["successor_rows"]
     options["expected_successor_rows_sha256"] = data.fixtures.digest(rows)
     stage = inputs.stage_reviewed_cycle_inputs(registry, **options)
@@ -2892,6 +2931,50 @@ def test_reviewed_component_decoder_prepares_exact_order_and_separate_custody(tm
         assert wire["source_text"] == row["source_text"]
         assert json.loads(record["target_json"]) == row["canonical_ir"]
     assert Path(stage["path"]).read_bytes() == original and registry.stage_calls == stage_calls
+
+
+def test_reviewed_component_decoder_replays_cross_reference_to_current_training_row(tmp_path):
+    data, registry, rows, kwargs, known = _reviewed_component_decoder_fixture(tmp_path, reference_revision="current")
+    result = inputs.prepare_reviewed_decoder_training_inputs(registry, **kwargs)
+    origin, dependent = known
+    stage = _reviewed_doc(registry, kwargs["stage_artifact"])
+    source_row, = [row for row in rows if row["canonical_ir"]["cross_references"]]
+    reference, = source_row["canonical_ir"]["cross_references"]
+    target = data.case["declaration"]["units"][1]
+    target_row, = [row for row in rows if row["unit_id"] == target["unit_id"]]
+    guards = result["receipt"]["component_split_guard"]
+    assert guards[origin]["external_cross_reference_count"] == 0
+    guard = guards[dependent]
+    assert guard == stage["consumer_receipt"]["components"][1]["component_split_guard"]
+    assert guard["external_cross_reference_count"] == 1
+    assert guard["external_cross_reference_mapping_supported"] is True
+    assert guard["external_cross_reference_links"] == [{
+        "from_unit_id": source_row["unit_id"],
+        "dependency_artifact_id": reference["dependency_artifact_id"],
+        "dependency_sha256": reference["dependency_sha256"],
+        "version": reference["version"],
+        "resolved_component_id": origin,
+        "resolved_unit_id": target["unit_id"],
+        "resolved_row_id": target_row["id"],
+        "resolved_source_version_cid": target_row["canonical_ir"]["source_binding"]["source_version_cid"],
+        "resolved_occurrence_cid": target_row["canonical_ir"]["source_binding"]["occurrence_cid"],
+    }]
+    tokens, = [row for row in result["records"] if row["id"] == source_row["id"]]
+    assert json.loads(tokens["target_json"]) == source_row["canonical_ir"]
+    assert "cross_references" not in json.loads(tokens["source_wire"])
+    assert result["receipt"]["training_mask"] == 0
+    assert result["receipt"]["training_executed"] is False
+
+
+def test_reviewed_component_decoder_rejects_mismatched_signed_cross_reference_revision(tmp_path):
+    with pytest.raises(ValueError, match="external cross-reference target revision differs"):
+        _reviewed_component_decoder_fixture(tmp_path, reference_revision="fixture:previous-revision")
+
+
+def test_reviewed_component_decoder_rejects_historical_only_cross_reference_target(tmp_path):
+    with pytest.raises(ValueError, match="external cross-reference target is absent from active frozen training rows"):
+        _reviewed_component_decoder_fixture(tmp_path, reference_revision="current", retire_reference_target=True)
+    assert not (tmp_path / "component-stage").exists()
 
 
 @pytest.mark.parametrize("damage, diagnostic", [

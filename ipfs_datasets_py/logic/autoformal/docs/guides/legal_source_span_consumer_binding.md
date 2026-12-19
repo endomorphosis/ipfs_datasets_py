@@ -176,6 +176,23 @@ digest must match. Decoder preparation checks both the saved stage's
 lineage and the fresh trust replay. A component without an archived trust
 package keeps its existing path.
 
+## Cross-references within reviewed training batches
+
+When several independently reviewed components share a training batch, staging
+and decoder preparation can resolve a signed cross-reference to a current row in
+another component. The referenced artifact ID must name one reviewed unit
+across the complete replay. Its raw relational request digest and signed
+document revision must match the reference. The unit must have a ready row in
+the batch's frozen TRAIN partition. The split guard records the resolved
+component, unit, row, source version and occurrence and checks the same link
+again during preparation.
+
+A historical, missing, ambiguous or non-training target stops preparation.
+The complete typed target retains the reference. The source wire still uses
+the separately supplied source facts and caller-known interpretation. The new
+join covers the current reviewed batch. The wider dependency population still
+requires its own split evidence.
+
 ## Held-out evaluation with reviewed TRAIN examples
 
 The reviewed retrieval profiles have a separate contract from the
@@ -222,7 +239,8 @@ checks it against the held-out references. When comparing saved reports,
 `compare_reviewed_source_span_retention` checks the recorded examples again
 before scoring. Both use `_screen_reviewed_heldout_context` in
 `legal_structured_retrieval`. The check covers exact reference identities,
-digests, complete canonical IR and typed expression subtrees.
+raw and extracted-view digests, complete canonical IR and typed expression
+subtrees.
 It also checks the exact typed expression with its computed
 `content_digest` omitted, matching the supported decoder codec.
 The screen rejects that exact subtree and its SHA256 with or without the
