@@ -654,6 +654,25 @@ def test_existing_equality_variable_named_if_does_not_become_a_prose_conditional
     assert left == right and reconstructed_roles == roles
 
 
+
+def test_relational_prose_refuses_an_unmodeled_modal_operand():
+    from dataclasses import replace
+
+    tree = _ProseTree()
+    declarations = [("Relates", [("actor", "Object"), ("recipient", "Object")])]
+    binders = [("actor", "forall", "Object"), ("recipient", "exists", "Object")]
+    obligation = tree.modal("O", tree.atom("Relates", "actor", "recipient"))
+    separate_operand = prose_ast.mk_not(tree.nid(), tree.atom("Relates", "recipient", "actor"))
+    authored_modal = replace(obligation, arguments=(separate_operand,))
+
+    control, roles = tree.expression(tree.quantify(obligation, binders), declarations)
+    assert decompile_relational(control, argument_roles=roles,
+                                profile=RELATIONAL_PROSE_PROFILE) == _PROSE_OBLIGATION
+    candidate, candidate_roles = tree.expression(tree.quantify(authored_modal, binders), declarations)
+    with pytest.raises(ValueError, match="exact unannotated O/P/F extension"):
+        decompile_relational(candidate, argument_roles=candidate_roles, profile=RELATIONAL_PROSE_PROFILE)
+
+
 def test_relational_prose_refuses_deontic_extension_whose_child_is_a_term():
     # Syntax-core extensions can have term children for other families. This
     # profile's legacy deontic O/P/F operators require a complete formula child.

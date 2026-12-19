@@ -13352,6 +13352,14 @@ The local replay qualifier now checks the actual detached candidate's HEAD and G
 
 The reviewed lexical baseline now ranks verified query text when its embedding is unavailable, using the same eligible TRAIN formal index and exclusions. Vector-based arms record their own abstention and keep the same enrolled query denominator. The saved scorer independently replays that distinction. The baseline reproduced a false lexical abstention, and all 573 selected local retrieval and metric checks passed.
 
+The split guard now retains every sample ID that participates in a shared interval violation. Both exact-span and shared-intersection regressions reproduced dropped witnesses. The owning split suite passed 138 local tests.
+
+The paired benchmark producer now requires each selected run to report the code, compiler, model, hardware and seed identities before declaring reproducibility. Measured timings remain available when an identity is missing. Five authored regressions reproduced the gap and 36 local tests passed.
+
+The feedback-cycle runner limits each wait to the remaining phase budget and classifies a terminal observation after the deadline as stopped, retaining the actual exit code and log. Two local regressions reproduced late-success acceptance and 51 owning tests passed.
+
+Typed elaboration retains ordinary extension operands alongside payload children in both registered and unregistered paths. The controlled prose renderer can then refuse an O/P/F shape it cannot express. Three authored regressions reproduced the lost operands and 376 local syntax and prose tests passed.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer

@@ -162,6 +162,49 @@ def test_wall_timeout_terminates_only_the_owned_child(tmp_path):
     assert result["stop_reason"] == "phase_wall_timeout"
 
 
+def test_poll_interval_cannot_extend_phase_budget(tmp_path):
+    log = tmp_path / "phase.log"
+    result = run_phase(
+        [sys.executable, "-c", "import time; time.sleep(0.5); print('late success')"],
+        cwd=tmp_path, log=log, runtime=tmp_path, storage_limit=50_000_000_000,
+        wall_timeout=0.1, poll_seconds=2,
+    )
+    assert result["stop_reason"] == "phase_wall_timeout"
+    assert result["returncode"] is not None and result["returncode"] != 0
+    assert "late success" not in log.read_text()
+
+
+def test_success_observed_after_phase_deadline_is_still_stopped(tmp_path, monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import feedback_cycle
+
+    elapsed = 0.0
+
+    class Child:
+        returncode = None
+
+        def poll(self):
+            return self.returncode
+
+        def wait(self, *, timeout):
+            nonlocal elapsed
+            # The parent resumes after its deadline and sees that the child
+            # exited normally. Preserve that return code without admitting it.
+            elapsed = 0.25
+            self.returncode = 0
+            return self.returncode
+
+    monkeypatch.setattr(feedback_cycle, "time", SimpleNamespace(monotonic=lambda: elapsed))
+    monkeypatch.setattr(feedback_cycle, "subprocess", SimpleNamespace(Popen=lambda *a, **k: Child(), STDOUT=-2))
+    monkeypatch.setattr(feedback_cycle, "check_storage", lambda *a, **k: None)
+    result = run_phase(
+        ["fictional-worker"], cwd=tmp_path, log=tmp_path / "phase.log", runtime=tmp_path,
+        storage_limit=50_000_000_000, wall_timeout=0.125, poll_seconds=1,
+    )
+    assert result["returncode"] == 0
+    assert result["elapsed_seconds"] == 0.25
+    assert result["stop_reason"] == "phase_wall_timeout"
+
+
 def test_stop_marker_does_not_start_a_child(tmp_path):
     (tmp_path / "STOP").touch()
     result = run_phase(["intentionally-absent-executable"], cwd=tmp_path, log=tmp_path / "phase.log",

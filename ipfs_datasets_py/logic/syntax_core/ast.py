@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from types import MappingProxyType
 from typing import Any, ClassVar, Final, Iterator
@@ -642,7 +642,7 @@ class LogicNode:
                 raise AstError("extension node takes no symbol")
             # Binders are admitted when a schema-governed extension declares
             # binder positions (validated by ExtensionSchemaRegistry@1).
-            # Children live on the extension payload; arguments optional sugar.
+            # Payload children and ordinary arguments are stored separately.
             if self.sort is None:
                 object.__setattr__(self, "sort", BOOL_SORT)
             elif self.sort.is_bool is False and self.sort is not None:
@@ -1290,6 +1290,9 @@ def elaborate_node(
             elaborate_node(child, child_context)
             for child in node.extension.children
         )
+        elaborated_arguments = tuple(
+            elaborate_node(arg, child_context) for arg in node.arguments
+        )
         # Schema-governed path: validate payload/children/binders and apply
         # registered sort + payload codec when a registry is bound.
         registry = context.extension_registry
@@ -1299,9 +1302,10 @@ def elaborate_node(
                 raise AstError(
                     "extension_registry must provide elaborate_extension"
                 )
+            registered_node = replace(node, arguments=elaborated_arguments) if node.arguments else node
             try:
                 return elaborate_extension(
-                    node, elaborated_children=elaborated_children
+                    registered_node, elaborated_children=elaborated_children
                 )
             except Exception as error:
                 # Preserve AstError identity for callers; wrap others.
@@ -1324,6 +1328,7 @@ def elaborate_node(
         return LogicNode(
             node_id=node.node_id,
             kind=NodeKind.EXTENSION,
+            arguments=elaborated_arguments,
             extension=extension,
             binders=node.binders,
             sort=result_sort,

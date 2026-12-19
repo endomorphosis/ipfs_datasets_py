@@ -234,6 +234,46 @@ def test_registered_extension_elaborates_with_registry() -> None:
     assert typed.extension.children[0].kind is NodeKind.PREDICATE
 
 
+def test_unregistered_elaboration_preserves_ordinary_extension_arguments() -> None:
+    registry = _registry()
+    body = mk_predicate("n:p", "P")
+    additional = mk_predicate("n:q", "Q")
+    base = registry.build_node(
+        "n:box", "modal.box/v1", {"kind": "box", "schema_version": "1"}, children=(body,),
+    )
+    detached = replace(base, arguments=(additional,))
+    signature = _prop_signature()
+    expression = TypedExpression("expr:operands", detached, signature)
+    assert expression.root.arguments == (additional,)
+    assert expression.root.extension.children == (body,)
+    assert TypedExpression.from_dict(expression.to_dict()).to_dict() == expression.to_dict()
+    assert expression.content_digest != TypedExpression("expr:operands", base, signature).content_digest
+
+    unknown = replace(base, arguments=(mk_predicate("n:unknown", "Undeclared"),))
+    with pytest.raises(ValueError, match="Undeclared"):
+        TypedExpression("expr:untyped-operand", unknown, signature)
+
+
+def test_registered_elaboration_preserves_ordinary_extension_arguments() -> None:
+    registry = _registry()
+    base = registry.build_node(
+        "n:box", "modal.box/v1", {"kind": "box", "schema_version": "1"},
+        children=(mk_predicate("n:p", "P"),),
+    )
+    candidate = replace(base, arguments=(mk_predicate("n:q", "Q"),))
+    assert registry.validate_extension(candidate).ok
+    direct = registry.elaborate_extension(candidate)
+    assert direct.arguments == candidate.arguments
+    assert direct.extension.children == base.extension.children
+
+    signature = _prop_signature()
+    typed = elaborate(candidate, signature, extension_registry=registry)
+    assert typed.to_dict() == direct.to_dict()
+    unknown = replace(base, arguments=(mk_predicate("n:unknown", "Undeclared"),))
+    with pytest.raises(ValueError, match="Undeclared"):
+        elaborate(unknown, signature, extension_registry=registry)
+
+
 def test_elaborator_rejects_unknown_extension_with_stable_code() -> None:
     registry = _registry()
     node = mk_extension(

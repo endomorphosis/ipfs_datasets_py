@@ -19,6 +19,7 @@ for _name in list(sys.modules):
         sys.modules.pop(_name, None)
 
 from benchmarks.bench_legal_ir_optimizer_pipeline import (
+    PER_FAMILY_QUALITY_METRICS,
     aggregate_pipeline_summaries,
     benchmark_document,
     dry_run_trials,
@@ -32,6 +33,9 @@ from scripts.ops.legal_ir.hammer_leanstral_rollout_gate import (
 )
 from scripts.ops.legal_ir.tune_hammer_leanstral_parallelism import (
     tune_benchmark_trials,
+)
+from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_family_evaluator import (
+    LEGAL_IR_EVALUATION_FAMILIES,
 )
 from ipfs_datasets_py.optimizers.logic_theorem_optimizer.parallelism_autotuner import (
     BenchmarkTrial,
@@ -122,6 +126,94 @@ def _summary(cache_state: str, *, profile_name: str = "fixed_baseline") -> dict[
             "batch_sizes": [8],
         },
     }
+
+
+@pytest.mark.parametrize(
+    ("dimension", "replacement"),
+    [
+        (None, None),
+        ("code_revision", None),
+        ("compiler_artifact_digest", None),
+        ("model_and_context_digest", None),
+        ("hardware_identity", " "),
+        ("random_seeds", None),
+        ("code_revision", "different-revision"),
+    ],
+)
+def test_matched_benchmark_requires_every_run_identity(dimension, replacement) -> None:
+    metrics = dict.fromkeys(PER_FAMILY_QUALITY_METRICS, 0.5)
+    sample_digest = canonical_digest(["fictional-sample"])
+    trials = []
+    summaries = []
+    for role, scale in (("fixed_baseline", 1), ("candidate", 2)):
+        observations = []
+        for cache_state in ("cold", "warm"):
+            observation = _summary(cache_state, profile_name=role)
+            observation.update(
+                canonical_sample_digest=sample_digest,
+                code_revision="fictional-revision",
+                compiler_artifact_digest="fictional-compiler",
+                model_and_context_digest="fictional-model-context",
+                hardware_identity={"device": "fictional-device"},
+                random_seeds=[9, 12],
+                benchmark_completed_cycles=scale,
+                benchmark_processed_sample_count=30 * scale,
+                benchmark_completed_units=30 * scale,
+                state_to_accepted_patch_lag_p95_seconds=2.0 / scale,
+                benchmark_family_metrics=dict.fromkeys(LEGAL_IR_EVALUATION_FAMILIES, metrics),
+                autoencoder_training_device="cuda:0",
+                autoencoder_cpu_fallback=False,
+                autoencoder_forward_count=1,
+                autoencoder_loss_count=1,
+                autoencoder_backward_count=1,
+                autoencoder_optimizer_step_count=1,
+                leanstral_device="cuda:0",
+                leanstral_service_id=f"{role}-fictional-service",
+                leanstral_reuse_count=1,
+                leanstral_weight_reload_count=0,
+                hammer_healthy=True,
+                hammer_attempt_count=1,
+                hammer_proved_count=1,
+                hammer_reconstruction_success_count=1,
+                codex_healthy=True,
+                codex_attempt_count=1,
+                codex_accepted_or_safely_rejected_count=1,
+                orphaned_child_count=0,
+                checkpoint_bytes=1,
+                checkpoint_bytes_max=2,
+                summary_bytes=1,
+                summary_bytes_max=2,
+                ablation_evidence={"complete": True, "observations": [
+                    {"component": component, "warm_cycles_per_hour": 1, "samples_per_second": 1,
+                     "state_to_accepted_patch_lag_p95_seconds": 1}
+                    for component in (
+                        "cuda_autoencoder_training", "persistent_leanstral_reuse",
+                        "hammer_and_reconstruction_parallelism", "codex_bundle_and_validation_rescue",
+                        "resource_aware_pipeline_scheduling",
+                    )
+                ]},
+            )
+            observations.append(observation)
+        trials.append(aggregate_pipeline_summaries(observations, ParallelismProfile(name=role)))
+        summaries.extend(observations)
+    if dimension is not None:
+        if replacement is None:
+            del summaries[-1][dimension]
+        else:
+            summaries[-1][dimension] = replacement
+
+    document = benchmark_document(trials, source_summaries=summaries)
+    assert document["matched_benchmark"]["performance_passed"] is True
+    assert document["reproducibility"]["canonical_sample_digest"] == sample_digest
+    assert document["reproducibility"]["matched"] is (dimension is None)
+    completeness = document["evidence_completeness"]
+    assert completeness["production_evidence_complete"] is (dimension is None)
+    assert completeness["promotion_eligible"] is (dimension is None)
+    if dimension is None:
+        assert completeness["missing_production_evidence"] == []
+    else:
+        assert document["reproducibility"]["matching_dimensions"][dimension] is None
+        assert completeness["missing_production_evidence"] == [f"matched_identity:{dimension}"]
 
 
 def _family_metrics() -> dict[str, dict[str, Any]]:
