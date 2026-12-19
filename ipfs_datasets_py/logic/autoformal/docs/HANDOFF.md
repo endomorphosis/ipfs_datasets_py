@@ -13671,6 +13671,14 @@ The proof-cache hit counter records verified retrievals through content ID, prof
 
 Cycle throughput uses the selected summary's own elapsed time or a single whole-cycle span. Worker timing cannot contribute to the whole-cycle denominator. Mixed-cycle or repeated whole-cycle spans make the phase coverage incomplete. Metered cost per independently accepted formalization remains unmeasured.
 
+A release coordinator observation records replay of an earlier review. Signed V2 and V3 claims can retain that observation alongside independent process evidence. The observation cannot satisfy a meaning-review obligation or supply process evidence for a governing definition or cross-reference. Signed fictional controls exercise the existing release producer and both admission profiles.
+
+Hammer Lean reconstruction applies the existing stderr dependency check after binding the single stdout report. Duplicate or conflicting plain dependency reports on stderr now refuse reconstruction. Ordinary warnings and the recognized unused-variable diagnostic still pass. Two modeled refusals reproduced on the baseline. Native Lean and Coq execution were outside this local software qualification.
+
+External benchmark promotion replays supplied measured-validity and generation summaries from the same captured rows used for the independent result selection. A changed fixed-cohort count, accepted measurement count or generation disposition fails even when the packet digest agrees. Historical result rows with no prediction commitments keep their prior read path. The local held-out fixtures establish report consistency. Independent statutory acceptance and metered cost remain unmeasured.
+
+Reviewed checkpoint restoration applies the fit-time requirement for an explicitly reviewed incompatible pair whenever progress reports optimizer steps. The same signed fictional V2, V3 and V4 grids still restore as zero-step baselines, with unknown and analogy cells excluded. Three local cases reproduced the prior inconsistency.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer

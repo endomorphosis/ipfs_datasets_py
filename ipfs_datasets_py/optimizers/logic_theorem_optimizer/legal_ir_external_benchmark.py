@@ -1575,6 +1575,47 @@ def _measured_validity(
     }
 
 
+def _same_measurement_summary(observed: Any, expected: Any) -> bool:
+    if isinstance(expected, dict):
+        return (
+            isinstance(observed, dict)
+            and observed.keys() == expected.keys()
+            and all(_same_measurement_summary(observed[key], value) for key, value in expected.items())
+        )
+    if type(expected) is float:
+        # A JSON encoder may write a whole-valued rate as an integer.
+        return type(observed) in (int, float) and observed == expected
+    return type(observed) is type(expected) and observed == expected
+
+
+def external_benchmark_measurement_mismatches(
+    rows: Sequence[Mapping[str, Any]], report: Mapping[str, Any],
+) -> tuple[str, ...]:
+    """Replay supplied measurement summaries from the gate's captured result rows."""
+    if not any("prediction_digest" in row for row in rows):
+        # Historical rows do not distinguish an omitted prediction from an
+        # explicitly supplied empty prediction. Keep their existing read path.
+        return ()
+    complete_commitments = all("prediction_digest" in row for row in rows)
+    missing = frozenset(row["packet_id"] for row in rows if row.get("prediction_digest") is None)
+    mismatches = []
+    for name, summarize in (
+        ("measured_validity", _measured_validity),
+        ("generation_dispositions", _generation_dispositions),
+    ):
+        if name not in report:
+            continue
+        if complete_commitments:
+            try:
+                observed = _snapshot_prediction(report[name], persisted=True)
+                if _same_measurement_summary(observed, summarize(rows, missing)):
+                    continue
+            except (KeyError, TypeError, ValueError, RecursionError, OverflowError):
+                pass
+        mismatches.append(name)
+    return tuple(mismatches)
+
+
 __all__ = [
     "EXTERNAL_BENCHMARK_HARD_GUARDRAIL",
     "EXTERNAL_EVALUATION_OPERATION",
@@ -1592,6 +1633,7 @@ __all__ = [
     "capture_external_benchmark_results",
     "evaluate_external_legal_expert_benchmark",
     "external_benchmark_acceptance_consistent",
+    "external_benchmark_measurement_mismatches",
     "external_benchmark_split_manifest",
     "load_external_expert_benchmark_packets",
     "require_external_benchmark_evaluation_only",

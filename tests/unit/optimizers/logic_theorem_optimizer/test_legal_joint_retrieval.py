@@ -280,6 +280,39 @@ def test_reviewed_contrastive_fit_requires_separation_but_keeps_zero_step_baseli
     assert not any(map(any, baseline["checkpoint"]["training_handoff"]["objective_permitted_negative_mask"]))
 
 
+@pytest.mark.parametrize("version", ["v2", "v3", "v4"])
+def test_reviewed_restore_requires_separation_for_claimed_optimizer_steps(
+        reviewed_fixture_owner, version):
+    owner = reviewed_fixture_owner
+    case = getattr(owner.fixtures, f"reviewed_pair_fixture_{version}")()
+    pairs = case["preparation_inputs"]["body"]["pairs"]
+    assert any(pair["relation"] == "incompatible" for pair in pairs)
+    for pair in pairs:
+        if pair["relation"] == "incompatible":
+            pair.update(relation="unknown", evidence_refs=[])
+    owner._refresh_reviewed_pair_ledger(case, version)
+    args, inputs = _reviewed_case_arguments(owner, case)
+    train = {
+        "v2": retrieval.train_reviewed_retriever,
+        "v3": retrieval.train_reviewed_retriever_v3,
+        "v4": retrieval.train_reviewed_retriever_v4,
+    }[version]
+
+    initial = train(*args, **inputs, steps=0, joint_dimension=8)["checkpoint"]
+    handoff = initial["training_handoff"]
+    assert handoff["reviewed_objective_mask_ready"] is True
+    assert handoff["objective_positive_pair_count"] > 0
+    assert handoff["objective_permitted_negative_pair_count"] == 0
+    assert handoff["unknown_pair_count"] > 0
+    retrieval.validate_checkpoint(initial)
+
+    bad_progress = copy.deepcopy(initial)
+    bad_progress["progress"]["optimizer_steps"] = 1
+    with pytest.raises(ValueError, match="requires at least one reviewed incompatible pair"):
+        retrieval.validate_checkpoint(bad_progress)
+    assert initial["progress"]["optimizer_steps"] == 0
+
+
 def test_reviewed_real_parameter_updates_and_restore_are_numerical_not_semantic_claims(reviewed_trained):
     report = reviewed_trained["report"]
     assert len(report["losses"]) == report["optimizer_steps"] == 20

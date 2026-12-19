@@ -647,6 +647,11 @@ _REVIEW_INPUT_SCHEMAS = frozenset({
     "legal-corpus-legacy-qualification-adapter/v1",
     "legal-corpus-legacy-processing-observation/v1",
     "legal-source-bound-checked-corpus-occurrences/v1",
+    # Release observations replay an already supplied review. They do not
+    # document a separate examination of meaning.
+    "legal-corpus-physical-v4-current-review-observation/v1",
+    "legal-corpus-source-bound-current-review-observation/v1",
+    "legal-corpus-source-bound-physical-current-review-observation/v1",
     "legal-reviewed-corpus-training-handoff/v1",
     "legal-reviewed-corpus-evaluation-handoff/v1",
     "legal-corpus-source-review-blank-response-guide/v1",

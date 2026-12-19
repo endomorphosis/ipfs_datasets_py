@@ -50,7 +50,11 @@ import re
 from pathlib import Path
 from typing import List, Optional, Tuple
 
-from ...backends.kernel.lean import _lean_error_diagnostics, parse_lean_axiom_report
+from ...backends.kernel.lean import (
+    _has_lean_stderr_dependency_marker,
+    _lean_error_diagnostics,
+    parse_lean_axiom_report,
+)
 from ..corpus import compute_content_digest
 from ..frontends.base import CapabilityEvidence, GoalSnapshot
 from ..frontends.lean import LeanFrontend
@@ -296,6 +300,8 @@ def _evaluate_lean_outcome(
             f"lean produced no unambiguous bound `#print axioms {decl_name}` result; cannot "
             "confirm the reconstruction is free of `sorry`"
         )
+    if _has_lean_stderr_dependency_marker(outcome.stderr):
+        return False, "stderr cannot establish or replace Lean dependency evidence"
     if report.contains_sorry_ax:
         return False, (
             f"`#print axioms {decl_name}` reports sorryAx: {report.report_text!r}; the "
