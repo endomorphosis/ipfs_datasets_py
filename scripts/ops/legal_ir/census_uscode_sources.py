@@ -1104,6 +1104,7 @@ def _official_xml_review_packets(argv):
             raise ValueError("independently pinned current source preparation manifest differs")
         if canonical_dag_json_bytes(retained["requests"]) != canonical_dag_json_bytes(current["requests"]):
             raise ValueError("current preparation changed the retained request population or bodies")
+        preparation = current
         lineage = {
             "schema": "legal-olrc-uslm-source-review-packet-current-lineage/v1",
             "retained_source_preparation_file_sha256": retained_file_sha,
@@ -1115,6 +1116,17 @@ def _official_xml_review_packets(argv):
         producer_pin_profile=producer_pin_profile, **inputs)
     output = args.output_directory
     output.mkdir(exist_ok=False)
+    _sync_olrc_directory(output.resolve().parent)
+    # Requests may contain unselected candidate interpretations that the
+    # source packet deliberately withholds from reviewers.
+    if not inputs["pending_interpretations"]:
+        if current_sha is not None:
+            preparation_raw = canonical_dag_json_bytes({
+                "schema": "legal-olrc-uslm-source-review-preparation/v1",
+                "preparation": preparation,
+            })
+        _publish_olrc_batch_record(output / "review-preparation.json", preparation_raw)
+    # The packet is the delivery marker. Publish it after its companion.
     _durable_json(output / "review-packets.json", {
         **lineage,
         "review_inputs_sha256": input_sha,
