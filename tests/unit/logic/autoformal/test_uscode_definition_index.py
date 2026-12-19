@@ -5,6 +5,33 @@ import pytest
 from ipfs_datasets_py.logic.autoformal import corpus_index as ci, uscode_uslm as u
 
 
+def test_finite_scope_frames_preserve_distinct_verbs_utf8_and_overlapping_candidates():
+    from collections import Counter
+    from types import SimpleNamespace
+    text = "No clerk may vote if notice is absent."
+    body = "§ “"+text+"”"
+    row = dict(node=4,block=11,owner=3,text=body,sha256=u.sha(body.encode()),status_in_path=False,char=1,utf8=2)
+    ctx = SimpleNamespace(row=row,member="usc01.xml")
+    site = dict(id="usc01.xml:11:3",text=text,text_sha256=u.sha(text.encode()),member=ctx.member,offset=3,
+                stop=3+len(text),block=11,kind="s",flags=0,position=[4,2+len(body[:3].encode())],
+                owner=3,node=4,block_sha256=row["sha256"],analysis=u.finite_sites(text))
+    span = [body.index("clerk"),body.index("clerk")+5]
+    edges = dict(mention_candidates=[dict(range=span,candidates=[dict(definition_id=k) for k in ("a","b")])],
+                 references=[dict(range=[body.index("vote"),body.index("vote")+4])])
+    counts = Counter()
+    a,b = ci._finite_scope_links(site,ctx,edges,counts)
+    assert a["definitions"]==["a","b"] and a["references"]["following"]==[0]
+    assert a["spans"]["operator"]["text"]=="may" and a["spans"]["marker"]["utf8_start"]==6
+    assert a["alternatives"]==["forbidden","noPermission"] and not a["argument_assigned"]
+    assert a["subject"]!=b["subject"] and b["spans"]["marker"] is None and b["definitions"]==[]
+    assert counts["predicate_sites"]==2 and counts["site_with_definitions"]==1
+    bad = deepcopy(site)
+    bad["analysis"]["sites"][0]["role"]="leave"
+    for wrong in (bad,dict(site,text_sha256="0"*64),dict(site,position=[4,5])):
+        with pytest.raises(ValueError):
+            ci._finite_scope_links(wrong,ctx,edges,Counter())
+
+
 def test_reference_index_requires_matching_source_and_actual_origin():
     from ipfs_datasets_py.logic.autoformal import uscode_roundtrip as rt
     x = "Except as provided in this section, notice is required."

@@ -4327,6 +4327,67 @@ def _compound_addresses(site,ctx,edges,counts):
     return result
 
 
+def _scope_location(site,ctx):
+    from .uscode_uslm import require
+    start = site["offset"]
+    body = ctx.row
+    require(ctx.member==site["member"] and body["block"]==site["block"] and body["node"]==site["node"]
+            and body["sha256"]==site["block_sha256"] and body["owner"]==site["owner"]
+            and [body["char"]+start,body["utf8"]+len(body["text"][:start].encode())]==site["position"]
+            and body["text"][start:site["stop"]]==site["text"]
+            and not body["status_in_path"], "foreign printed scope")
+    text = body["text"]
+
+    return text,start,body
+
+
+def _finite_scope_links(site,ctx,edges,totals):
+    """Bind every printed operator without selecting its actor or semantic argument.
+
+    Offsets in the output are relative to the whole printed block. A
+    contained mention nominates a definition but cannot establish that it
+    applies. The region following a verb is only a possible complement.
+    """
+    from . import legal_relational_contrast as contrast, uscode_definitions as d, uscode_uslm as u
+    from .uscode_uslm import require, wire, sha
+
+    text,start,body = _scope_location(site,ctx)
+    require(site["analysis"]==u.finite_sites(site["text"],kind=site["kind"],flags=site["flags"])
+            and site["analysis"]["status"]=="hypothesis" and site["text_sha256"]==sha(site["text"].encode())
+            and sha(text.encode())==body["sha256"], "different verb analysis")
+    result = []
+    for j,spec in enumerate(site["analysis"]["sites"]):
+        ranges,spans,mentions,refs = {},{},{},{}
+        for k in ("marker","operator","following"):
+            a,b = (start+i for i in spec[k])
+            require(start<=a<=b<=site["stop"] and (a<b or k=="marker"),"different verb boundaries")
+            ranges[k] = [a,b]
+            spans[k] = d._span(text,a,b) if a<b else None
+            mentions[k] = [i for i,m in enumerate(edges["mention_candidates"]) if a<=m["range"][0]<m["range"][1]<=b]
+            refs[k] = [i for i,r in enumerate(edges["references"]) if a<=r["range"][0]<r["range"][1]<=b]
+        role,form = spec["role"],spec["form"]
+        linked = {i for hits in mentions.values() for i in hits}
+        evidence = {r["definition_id"] for i in linked for r in edges["mention_candidates"][i]["candidates"]}
+        totals.update(dict(predicate_sites=1,subject_slot=int(spans["marker"] is not None),
+                           site_with_mentions=int(bool(linked)),site_with_definitions=int(bool(evidence)),
+                           site_with_address=int(any(refs.values()))))
+        subject = "verb"+sha(wire([site["id"],j,site["text_sha256"]]))
+        anchor = dict(position=site["position"],node=body["node"],member=ctx.member,owner=body["owner"],site=j)
+        slots = dict(anchor="a"+sha(wire(anchor)),block="b"+body["sha256"],
+                     complement="p"+sha(wire(spans["following"])),
+                     context="c"+sha(wire([site["id"],ranges,mentions,refs,sorted(evidence)])),
+                     form="f"+form,operator="o"+sha(wire(spans["operator"])),role="r"+role,
+                     subject="s"+sha(wire([ranges["marker"],spans["marker"]])))
+        require(sorted(slots)==list(contrast._FINITE_SLOTS),"different finite slots")
+        frame,_ = contrast._slot_frame(subject,slots)
+        result.append(dict(site=j,role=role,form=form,spans=spans,ranges=ranges,mentions=mentions,
+                           references=refs,definitions=sorted(evidence),anchor=anchor,
+                           alternatives=list(contrast._FINITE_CHOICES[role]),frame=frame,
+                           assignment=slots,subject=subject,assumptions=site["analysis"]["assumptions"],
+                           argument_assigned=False,meaning_selected=False,applicability_assessed=False))
+    return result
+
+
 def _citation_scope_links(site, ctx, edges, totals):
     """Preserve XML addresses, containment and lexical proposals separately.
 
@@ -4337,14 +4398,7 @@ def _citation_scope_links(site, ctx, edges, totals):
     from .uscode_uslm import require, wire, sha
 
     key = site["id"]
-    start = site["offset"]
-    body = ctx.row
-    require(ctx.member==site["member"] and body["block"]==site["block"] and body["node"]==site["node"]
-            and body["sha256"]==site["block_sha256"] and body["owner"]==site["owner"]
-            and [body["char"]+start,body["utf8"]+len(body["text"][:start].encode())]==site["position"]
-            and body["text"][start:site["stop"]]==site["text"]
-            and not body["status_in_path"], "foreign citation scope")
-    text = body["text"]
+    text,start,body = _scope_location(site,ctx)
     result = []
     addresses = _compound_addresses(site,ctx,edges,totals)
     edges["compounds"] = list(addresses.values())
@@ -4389,8 +4443,8 @@ def _citation_scope_links(site, ctx, edges, totals):
     return result
 
 
-def _citation_graph(root, directory, coverage, prior, app, profiles, terms,
-                    heads, labels, groups, parents, survey, selected, stream, counts, out):
+def _scope_graph(root, directory, coverage, prior, app, profiles, terms,
+                    heads, labels, groups, parents, survey, selected, stream, counts, out, *, finite):
     from . import uscode_uslm as u, uscode_roundtrip as rt
     from .uscode_uslm import require,file_sha,sha,wire
     from ...optimizers.logic_theorem_optimizer import uscode_archive_resume as custody
@@ -4413,7 +4467,7 @@ def _citation_graph(root, directory, coverage, prior, app, profiles, terms,
             for gap in gaps[member].pop(number):
                 part = positions.pop(gap[1],None)
                 require(part is not None,"missing citation part")
-                site = _scope_part(gap,part,text,parent,survey,citations=True)
+                site = _scope_part(gap,part,text,parent,survey,citations=not finite,finite=finite)
                 if not site:
                     continue
                 require(wire(site)==next(sites,None),"different citation occurrence")
@@ -4436,21 +4490,21 @@ def _citation_graph(root, directory, coverage, prior, app, profiles, terms,
                     counts["exact_mentions"] += bool(refs)
                     counts["definition_candidates"] += len(refs)
                     edges["mention_candidates"].append(dict(h,candidates=refs))
-                links = _citation_scope_links(site,ctx,edges,counts)
-                term = rt.citation_rule(site["text"])
+                links = (_finite_scope_links if finite else _citation_scope_links)(site,ctx,edges,counts)
+                term = (rt.finite_rule if finite else rt.citation_rule)(site["text"])
                 for r in links:
                     frames.write((r["frame"]+"\n").encode())
                 rows.write(wire(dict(id=site["id"],site_sha256=sha(wire(site)),text_sha256=site["text_sha256"],
                                      term_sha256=sha(term.encode()),edges=edges,links=links)))
                 counts["sites"] += 1
         require(next(sites,None) is next(roster,None) is None and not any(gaps.values())
-                and counts["reference_sites"]==survey["links"],"incomplete reference index")
+                and counts["predicate_sites" if finite else "reference_sites"]==survey["links"],"incomplete reference index")
     return file_sha(out/"occurrences.flr")
 
 
 def provision_links(*, directory, manifest_sha256, books, bodies, applications, meanings, navigation,
-                    local_scopes, crosswalk, coverage, counts, out, citation_inventory=None):
-    """Join the fixed effects or reference census to the checked application and graph ledgers.
+                    local_scopes, crosswalk, coverage, counts, out, citation_inventory=None, finite_inventory=None):
+    """Join the fixed effects, finite or reference census to the checked application and graph ledgers.
 
     This descriptive pass requires neither a model nor a second term index.
     It reads the full historical release, so it cannot provide training labels.
@@ -4473,8 +4527,8 @@ def provision_links(*, directory, manifest_sha256, books, bodies, applications, 
         return d._pinned_json(custody._canonical(path),pin)
     m = read(directory/"manifest.json",manifest_sha256)
     public = read(books/"corpus/books.json",u._PUBLIC_BOOKS_SHA256)
-    citations = citation_inventory is not None
-    prior_pin = _PASSAGE_PRIOR if citations else _EFFECT_PRIOR
+    citations,finite = citation_inventory is not None,finite_inventory is not None
+    prior_pin = _scope_prior(citations=citations,finite=finite) if citations or finite else _EFFECT_PRIOR
     prior = read(coverage/"summary.json",prior_pin)
     app = read(applications/"receipt.json",_EFFECT_APPLICATIONS)
     nav = read(navigation/"manifest.json",app["navigation_sha256"])
@@ -4486,7 +4540,7 @@ def provision_links(*, directory, manifest_sha256, books, bodies, applications, 
             and app["graphs_sha256"]==nav["graphs_sha256"] and app["definitions_sha256"]==nav["definitions_sha256"]
             and app["source_sha256"]==file_sha(custody._canonical(books/"lean/library/USCodeApplications.lean"))
             and public["members"]==body["members"] and public["lake"]["sources"]==body["lake"]["sources"]
-            and m["schema"]==(pairs._CITATION_SCHEMA if citations else pairs._EFFECT_SCHEMA) and m["sites"]==file_sha(custody._canonical(directory/"sites.jsonl"))
+            and m["schema"]==(pairs._FINITE_SCHEMA if finite else pairs._CITATION_SCHEMA if citations else pairs._EFFECT_SCHEMA) and m["sites"]==file_sha(custody._canonical(directory/"sites.jsonl"))
             and m["coverage_sha256"]==prior_pin and m["books_sha256"]==prior["books_sha256"]==u._PUBLIC_BOOKS_SHA256
             and m["crosswalk_sha256"]==public["crosswalk_sha256"]==app["crosswalk_sha256"],
             "different provision or definition release")
@@ -4540,11 +4594,11 @@ def provision_links(*, directory, manifest_sha256, books, bodies, applications, 
                 selected.pop((member,number,part[5]),None)
 
     out.mkdir()
-    if citations:
-        frames = _citation_graph(citation_inventory,directory,coverage,prior,app,profiles,terms,heads,labels,
-                                 groups,parents,survey,selected,join(),counts,out)
+    if citations or finite:
+        frames = _scope_graph(finite_inventory if finite else citation_inventory,directory,coverage,prior,app,profiles,terms,heads,labels,
+                                 groups,parents,survey,selected,join(),counts,out,finite=finite)
         target = "hypothesis"
-        schema = "legal-uslm-citation-links/v1"
+        schema = "legal-uslm-finite-links/v1" if finite else "legal-uslm-citation-links/v1"
     else:
         target = "candidates"
         schema = "legal-uslm-provision-links/v1"
@@ -4578,7 +4632,7 @@ def provision_links(*, directory, manifest_sha256, books, bodies, applications, 
     inputs = dict(applications=_EFFECT_APPLICATIONS,meanings=app["meanings_sha256"],navigation=app["navigation_sha256"],
                   graphs=app["graphs_sha256"],bodies=app["bodies_sha256"],books=u._PUBLIC_BOOKS_SHA256,
                   cohort=manifest_sha256,coverage=prior_pin,sites=m["sites"])
-    if citations:
+    if citations or finite:
         inputs.update(inventory=app["inventory_sha256"],frames_sha256=frames)
     u._snapshot_write(out/"profiles.json",wire(profiles))
     result = dict(schema=schema,inputs=inputs,prior=prior["counts"],survey=survey,
