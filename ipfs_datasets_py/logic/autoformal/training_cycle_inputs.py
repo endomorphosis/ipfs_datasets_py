@@ -6,6 +6,7 @@ the owner and worker still perform their independent verification.
 """
 from __future__ import annotations
 
+from contextlib import nullcontext
 from dataclasses import asdict, dataclass
 
 from ...optimizers.logic_theorem_optimizer.autoencoder_training_worker import (
@@ -2238,10 +2239,15 @@ def _prepare_reviewed_decoder_training_inputs(registry, *, stage_artifact, expec
                        "explicit fictional smoke scope or eligible statutory training mask required")
         return binding, receipt, assessment
 
+    bound_population_matcher = None
+
+    def bound_matches(value):
+        return ((bound_population_matcher is not None and bound_population_matcher(value))
+                or consumer.reviewed_admission_inputs_sha256(value) == bound_sha)
+
     def check_current(bindings, phase):
         def check_complete_current_inputs():
-            _reviewed_decoder_need(consumer.reviewed_admission_inputs_sha256(current_bound_component_inputs) == bound_sha
-                                   and consumer.reviewed_admission_inputs_sha256(bound_copy) == bound_sha
+            _reviewed_decoder_need(bound_matches(current_bound_component_inputs) and bound_matches(bound_copy)
                                    and consumer.reviewed_admission_inputs_sha256(current_admission_inputs) == admission_sha
                                    and consumer.reviewed_admission_inputs_sha256(admission_copy) == admission_sha,
                                    "complete current admission or bound component inputs changed " + phase)
@@ -2433,8 +2439,10 @@ def _prepare_reviewed_decoder_training_inputs(registry, *, stage_artifact, expec
         return result
 
     if component_cycle:
-        check_current(bindings, "before tokenization")
-        return prepare(rows)
+        comparison = source_openings.compare_bound_population(bound_copy, bound_sha) if _source_bound else nullcontext()
+        with comparison as bound_population_matcher:
+            check_current(bindings, "before tokenization")
+            return prepare(rows)
     return admission_contract["consume"](binding, rows, split_manifest=manifest,
         admission_inputs=admission_copy, exposure_records=exposure, consumer=prepare)
 

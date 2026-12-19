@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date
 from math import copysign
@@ -1504,6 +1505,50 @@ class _BoundSourceOpeningReuse:
             self._entries[commitment] = _RetainedSourceOpening(projection, readback, backends, fingerprint)
             self._remaining = remaining
 
+    @contextmanager
+    def compare_bound_population(self, working, commitment):
+        """Temporarily compare against an independent, canonically pinned population."""
+        from sys import getsizeof
+        from . import legal_norm_interpretation_review_v1 as norm
+
+        if self._remaining <= 0:
+            yield None
+            return
+        try:
+            reference, canonical_commitment = norm._copy_parent_review_snapshot(working, self._remaining)
+        except (ValueError, TypeError, KeyError, OverflowError, RecursionError):
+            reference = canonical_commitment = None
+
+        def container_bytes(value):
+            if type(value) is dict:
+                return getsizeof(value) + sum(map(container_bytes, value.values()))
+            if type(value) is list:
+                return getsizeof(value) + sum(map(container_bytes, value))
+            return 0
+
+        # The copier shares immutable leaves. Account for the actual copied
+        # containers, whose allocated capacities may differ from the originals.
+        charge = container_bytes(reference) if canonical_commitment == commitment else 0
+        if not 0 < charge <= self._remaining:
+            reference = None
+            yield None
+            return
+        self._remaining -= charge
+
+        def matches(value):
+            if reference is None:
+                return False
+            try:
+                return _same_bound_component_snapshot(value, reference)
+            except (ValueError, KeyError, RuntimeError):
+                return False
+
+        try:
+            yield matches
+        finally:
+            reference = None
+            # Live replays may have retained their own openings in this scope.
+            self._remaining += charge
 
 def _source_opening_projection(checked):
     # Norm preparation needs only the manifest and these accepted binding rows.

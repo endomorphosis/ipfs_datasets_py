@@ -1,5 +1,14 @@
 # Current handoff
 
+## Compare complete V5 source populations against their original snapshot
+
+V5 preparation creates one private reference before tokenization. The bounded canonical copier checks it against the originally pinned bound-population digest. The caller and detached working populations are compared independently against this reference before and after each live admission check. The preparation keeps canonical digests for unsupported values and exhausted scratch capacity. Cleanup releases the reference and refunds its container charge while preserving independent charges for source openings.
+
+The signed fixture removed twelve redundant population digests. It rejected a detached-only change during tokenization and identical changes to both populations after the last live review. All 25 focused software cases passed across the tested bases. In three paired warm preparations, median CPU time fell from 18.62 to 15.59 seconds with identical output. Both arms kept five current reviews, five intermediate checks and ten source readback passes per preparation.
+
+The unchanged original-parent fixture reached 230 acknowledgements before the deadline. The child was reaped and the lease released. Full physical qualification remains open.
+
+
 ## LIR-22 proof strategy updates use a fixed training split
 
 Choose a `ProofFeedbackPartitionPolicy` before proposing proofs. Pass it
