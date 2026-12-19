@@ -427,6 +427,24 @@ Older callers may omit those fields. The serialized diagnostic keeps its
 existing shape. Passing a saved mapping to the compiler merge records it
 as report-only and leaves the compiler's ranking and focus unchanged.
 
+### Trust for a drafted Hammer candidate
+
+The [draft verifier](../../modal/leanstral_verifier.py) checks the
+proposal schema, task ID, modal IR hash and compiler change specification.
+It refuses attempts to replace the theorem statement. Before calling a
+prover it takes a copy of the task and all drafts, including nested
+obligations. Each distinct obligation ID requested by a draft must
+identify exactly one row in that task.
+
+A draft earns `trusted=True` only when Hammer checks **every selected
+goal** and returns trusted evidence for each. For example, if a draft
+names two goals and the configured limit permits one, a proof of the
+first can supply guidance for that goal. The draft reports
+`incomplete_hammer_obligation_coverage`. With `require_hammer_proof=False`
+a draft that passes the local checks can still have `accepted=True`
+for diagnostic use. Consult `trusted` before counting any draft as proved.
+Neither flag establishes legal source correspondence.
+
 ## Preserve source release and evaluation identity
 
 The U.S. Code scraper uses the [House catalog](https://uscode.house.gov/download.html)

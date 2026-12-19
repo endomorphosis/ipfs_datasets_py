@@ -1998,7 +1998,7 @@ def merge_leanstral_guidance_into_compiler_guidance(
     return base
 
 
-def _proposal_rejection_reasons(
+def _proposal_binding_rejection_reasons(
     task: LegalIRLeanTask,
     proposal: LeanstralProposal,
 ) -> list[str]:
@@ -2015,6 +2015,15 @@ def _proposal_rejection_reasons(
         reasons.append("compiler_change_spec_mismatch")
     if proposal.forbidden_statement_keys:
         reasons.append("proposal_attempted_theorem_statement_override")
+    return reasons
+
+
+def _proposal_rejection_reasons(
+    task: LegalIRLeanTask,
+    proposal: LeanstralProposal,
+) -> list[str]:
+    reasons = _proposal_binding_rejection_reasons(task, proposal)
+    change_spec = task.compiler_change_spec or {}
     if not proposal.proof.startswith("by"):
         reasons.append("proof_must_start_with_by")
     if len(proposal.proof.encode("utf-8")) > 12000:

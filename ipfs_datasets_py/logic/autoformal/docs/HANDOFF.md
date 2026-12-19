@@ -11,6 +11,16 @@ the exact file and refused the changed one. The remote comparison used
 an anonymous read-only client. Existing receipts and release names stay
 unchanged.
 
+## Check each goal selected by a draft
+
+For LIR-14 and LIR-22, use the [draft trust check](ARCHITECTURE.md#trust-for-a-drafted-hammer-candidate)
+when interpreting a Hammer report. The old verifier could mark a whole
+draft trusted after proving only the first of two goals or after a failed
+reconstruction with proof optional. Keep the individual receipts and
+recheck the full selection before crediting the draft. The local
+regressions use test backends and cover inconsistent task identities,
+missing and ambiguous goals, and caller edits during reconstruction.
+
 ## Recover the request behind a Lean registry receipt
 
 For LIR-14 and LIR-22, follow the [per-theorem replay procedure](ARCHITECTURE.md#reconstructing-a-registry-request).
