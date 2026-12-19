@@ -87,6 +87,21 @@ review remain pending.
 
 ## Verify Lean process evidence before using the output
 
+The generic Lean backend checks supplied resource observations for
+both the version probe and compiler. A contradictory version result
+cannot populate the executable identity cache. A contradictory compiler
+result cannot establish a proof. The original code accepted 44 altered
+command records and nine inconsistent standalone outputs. All 66 focused
+checks now pass, including 13 controls. The wider software run passed
+1,410 with nine optional cases skipped. On refreshed support, 175
+overlapping checks passed with identical kernel and test files.
+
+The updated installed Lean 4.34.1 test checked the resource observations
+on both commands. It accepted a valid proof and a harmless warning,
+and rejected a wrong type and an unapproved dependency. That single
+fixture does not establish statutory correctness. The earlier registry
+timeout below remains unresolved. Existing receipt formats are unchanged.
+
 The version probe and compiler now reject internally inconsistent process
 observations, missing pipe readers, conflicting completion flags and
 disagreements with the reported byte counts. A clean-looking version banner

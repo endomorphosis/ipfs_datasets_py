@@ -1738,6 +1738,17 @@ native byte count must match the complete UTF-8 output on each stream.
 Neither command requests output files. A failed version observation leaves
 the identity cache empty.
 
+When the runner supplies a resource observation, both commands must
+report dispatch and a known, signal-free completion at process exit.
+The backend compares the requested limits with the selected command
+and checks the effective limits using the runner's own rounding rules.
+Admission can shorten wall time. An ambient proof operation can also
+shorten CPU time. An inherited file limit can be tighter. The current
+resident memory sample must fit within the sampled peak and the selected
+cap. A quick exit can leave both samples absent. Neither a sample nor the
+cap proves the true peak. Checking an output without the original request
+can establish only internal consistency.
+
 These checks apply at the runner boundary. A managed runner that observes
 native processes must return that observation. Injected runners that omit
 optional observations retain their previous scope. A saved v3 proof receipt

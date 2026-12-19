@@ -613,6 +613,41 @@ def test_lean_rejects_unbound_ambiguous_or_unapproved_compiler_reports(stdout):
     assert accepted is False
 
 
+@pytest.mark.parametrize("case", [
+    "clean", "no-rss-cap", "duplicate-field", "missing-field", "signal", "numeric-flag",
+    "over-cap", "unmeasured-limit", "wrong-rounding", "truncated", "admission-only",
+])
+def test_lean_output_reconciles_supplied_process_observation(case):
+    """Even without the original request, a successful result must be self-consistent."""
+    from dataclasses import replace
+    from ipfs_datasets_py.logic.backends import process
+
+    output = _lean_output(_axiom_message("'wanted' does not depend on any axioms"))
+    cap = None if case in ("no-rss-cap", "unmeasured-limit") else 80
+    limits = process.ToolRunLimits(timeout_seconds=2, cpu_seconds=1.5, resident_memory_bytes=cap)
+    observation = process._tool_resource_observation(limits, dispatched=True, returncode=0)
+    envelope = observation.effective_limits
+    updates = {
+        "clean": {}, "no-rss-cap": {},
+        "duplicate-field": {"effective_limits": envelope + envelope[:1]},
+        "missing-field": {"effective_limits": envelope[:-1]},
+        "signal": {"signal_number": 9},
+        "numeric-flag": {"effective_limits": tuple(
+            (key, int(value) if key == "rlimit_cpu_enabled" else value) for key, value in envelope)},
+        "over-cap": {"rss_current_bytes": 80, "rss_peak_sampled_bytes": 81},
+        "unmeasured-limit": {"rss_current_bytes": 10, "rss_peak_sampled_bytes": 10},
+        "wrong-rounding": {"effective_limits": tuple(
+            (key, 1 if key == "cpu_hard_seconds" else value) for key, value in envelope)},
+        "truncated": {"effective_limits": process._tool_resource_limit_envelope(
+            replace(limits, max_output_bytes=len(output.stdout.encode()) - 1))},
+        "admission-only": {"admission_deadline_monotonic": 1.0},
+    }
+    result = replace(output, resource_observation=replace(observation, **updates[case]))
+    accepted, report, _ = evaluate_lean_kernel_output(result, declaration="wanted")
+    assert accepted is (case in ("clean", "no-rss-cap"))
+    assert (report is not None) is accepted
+
+
 def test_lean_approved_policy_is_explicit_and_sorry_cannot_be_approved():
     stdout = _axiom_message("'wanted' depends on axioms: [Classical.choice]")
     assert evaluate_lean_kernel_output(_lean_output(stdout), declaration="wanted")[0] is False
@@ -777,10 +812,22 @@ def test_lean_native_v2_expected_type_and_dependency_policy(tmp_path, monkeypatc
     assert re.search(r"\bversion\s+"+re.escape(version)+r"\b",probe.stdout)
 
     compile_observations = []
+    completed_commands = set()
     run_tool = runner.run
 
     def observe_compilation(request, **kwargs):
         observed = run_tool(request, **kwargs)
+        if observed.ok:
+            resources = observed.resource_observation
+            assert resources.dispatched is resources.cause_known is True
+            assert (resources.observed_trigger, resources.trigger_stage) == ("completed", "process_exit")
+            assert resources.signal_number is None
+            requested = dict(resources.admission_requested_limits)
+            effective = dict(resources.effective_limits)
+            assert requested["wall_seconds"] == request.limits.timeout_seconds
+            assert 0 < effective["wall_seconds"] <= requested["wall_seconds"]
+            assert effective["resident_memory_bytes"] == request.limits.resident_memory_bytes
+            completed_commands.add(request.argv[-1])
         if request.argv[-1] == "Main.lean":
             compile_observations.append(observed)
         return observed
@@ -816,6 +863,7 @@ def test_lean_native_v2_expected_type_and_dependency_policy(tmp_path, monkeypatc
                 for message in diagnostics
             )
             rows[-1]["compiler_observation"] = observed.to_dict()
+    assert completed_commands == {"--version", "Main.lean"}
     # Both bodies prove True. Only one of them was submitted for this receipt.
     from dataclasses import replace
 
@@ -3700,10 +3748,7 @@ def test_lean_compiler_requires_clean_final_custody(monkeypatch, process_changes
     assert (outcome.receipt.axiom_report is None) is bool(reason)
 
 
-@pytest.mark.skipif(not sys.platform.startswith("linux"),
-                    reason="owned native lifecycle observations are Linux-specific")
-@pytest.mark.parametrize("missing", [None, "version", "compile"])
-def test_lean_managed_native_requires_returned_lifecycle(tmp_path, monkeypatch, missing):
+def _run_modeled_lean_commands(tmp_path, monkeypatch, observe, *, injected=False):
     """Exercise the managed runner's result contract without executing Lean."""
     from ipfs_datasets_py.logic.backends.resource_admission import ResourceAdmittedToolRunner
 
@@ -3711,7 +3756,7 @@ def test_lean_managed_native_requires_returned_lifecycle(tmp_path, monkeypatch, 
     executable.write_bytes(b"fictional executable identity fixture")
     executable.chmod(0o700)
     modeled, _ = _process_runner(_axiom_message("'wanted' does not depend on any axioms"))
-    runner = ResourceAdmittedToolRunner()
+    runner = ResourceAdmittedToolRunner(executor=modeled if injected else None)
     stages = []
 
     def capture(tool_request, **kwargs):
@@ -3720,10 +3765,11 @@ def test_lean_managed_native_requires_returned_lifecycle(tmp_path, monkeypatch, 
         result = (_lean_output("Lean (version test)\n") if stage == "version"
                   else modeled.run(tool_request, **kwargs))
         lifecycle = _modeled_native_lifecycle()
-        return _with_observation_changes(
+        result = _with_observation_changes(
             result, command=tool_request.argv, pid=lifecycle.leader.pid,
-            native_lifecycle=None if stage == missing else lifecycle, native_output_observation={},
+            native_lifecycle=lifecycle, native_output_observation={},
         )
+        return observe(stage, tool_request, result)
 
     monkeypatch.setattr(runner, "run", capture)
     backend = LeanKernelBackend(runner=runner, executable=str(executable),
@@ -3732,7 +3778,19 @@ def test_lean_managed_native_requires_returned_lifecycle(tmp_path, monkeypatch, 
         family="lean4", encoding="lean4", source="theorem wanted : True := by trivial\n",
         expected_declaration="wanted", expected_proposition="True",
     ))
+    return backend, stages, outcome
 
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"),
+                    reason="owned native lifecycle observations are Linux-specific")
+@pytest.mark.parametrize("missing", [None, "version", "compile"])
+def test_lean_managed_native_requires_returned_lifecycle(tmp_path, monkeypatch, missing):
+    from dataclasses import replace
+
+    def observe(stage, request, result):
+        return replace(result, native_lifecycle=None) if stage == missing else result
+
+    _, stages, outcome = _run_modeled_lean_commands(tmp_path, monkeypatch, observe)
     if missing == "version":
         assert stages == ["version"]
         assert outcome.result.status is ResultStatus.UNAVAILABLE
@@ -3750,6 +3808,99 @@ def test_lean_managed_native_requires_returned_lifecycle(tmp_path, monkeypatch, 
 
     assert outcome.receipt.accepted is (missing is None)
     assert outcome.receipt.expected_proposition_checked is (missing is None)
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"),
+                    reason="owned native lifecycle observations are Linux-specific")
+@pytest.mark.parametrize("command", ["version", "compile"])
+@pytest.mark.parametrize("case", [
+    "clean", "ambient", "inherited-file-limit", "sample-at-cap",
+    "no-dispatch", "not-boolean", "unknown-cause", "signal", "trigger", "stage", "malformed",
+    "over-cap", "inverted-peak", "partial-sample", "boolean-sample",
+    "foreign-request", "extra-limit", "changed-output", "extended-wall", "wrong-cpu",
+    "larger-file-limit", "unknown-ambient", "no-deadline", "no-admission",
+    "injected-no-admission", "foreign-pair",
+])
+def test_lean_managed_success_checks_resource_observation(tmp_path, monkeypatch, command, case):
+    """Keep the command, output, exit code and cleanup healthy in both stages."""
+    from dataclasses import replace
+    from ipfs_datasets_py.logic.backends import process
+    from ipfs_datasets_py.logic.backends.resource_admission import ResourceAdmittedToolRunner
+
+    def observe(stage, request, result):
+        active = case if command == stage else "clean"
+        limits = request.limits
+        cap = limits.resident_memory_bytes
+        assert cap and limits.cpu_seconds == limits.timeout_seconds
+        # Admission consumes half the wall time. Only an ambient operation
+        # also shortens the configured CPU limit.
+        ambient = active in ("ambient", "wrong-cpu")
+        wall = limits.timeout_seconds / 2
+        effective = replace(limits, timeout_seconds=wall,
+                            cpu_seconds=wall if active == "ambient" else limits.cpu_seconds)
+        observation = process._tool_resource_observation(effective, dispatched=True, returncode=0)
+        result = ResourceAdmittedToolRunner._observe_resource_admission(
+            replace(result, resource_observation=observation), request, ambient, 100.0,
+        )
+        observed = result.resource_observation
+        if active in ("no-admission", "injected-no-admission"):
+            # Return the original limits intact, but lose the admission evidence.
+            return replace(result, resource_observation=process._tool_resource_observation(
+                limits, dispatched=True, returncode=0))
+        envelope = dict(observed.effective_limits)
+        updates = {
+            "clean": {}, "ambient": {},
+            "inherited-file-limit": {"effective_limits": process._tool_resource_limit_envelope(
+                effective, file_size_limit=1024)},
+            "sample-at-cap": {"rss_current_bytes": cap, "rss_peak_sampled_bytes": cap},
+            "no-dispatch": {"dispatched": False},
+            "not-boolean": {"dispatched": 1},
+            "unknown-cause": {"cause_known": False},
+            "signal": {"signal_number": 9},
+            "trigger": {"observed_trigger": "resident_memory_limit"},
+            "stage": {"trigger_stage": "execution"},
+            "over-cap": {"rss_current_bytes": cap, "rss_peak_sampled_bytes": cap + 1},
+            "inverted-peak": {"rss_current_bytes": 10, "rss_peak_sampled_bytes": 9},
+            "partial-sample": {"rss_peak_sampled_bytes": 10},
+            "boolean-sample": {"rss_current_bytes": True, "rss_peak_sampled_bytes": 1},
+            "foreign-request": {"admission_requested_limits": process._tool_resource_limit_envelope(
+                replace(limits, resident_memory_bytes=cap + 1))},
+            "extra-limit": {"effective_limits": observed.effective_limits + (("output_bytes", 1),)},
+            "changed-output": {"effective_limits": process._tool_resource_limit_envelope(
+                replace(effective, max_output_bytes=limits.max_output_bytes + 1))},
+            "extended-wall": {"effective_limits": process._tool_resource_limit_envelope(
+                replace(effective, timeout_seconds=limits.timeout_seconds + 1))},
+            "wrong-cpu": {},
+            "larger-file-limit": {"effective_limits": process._tool_resource_limit_envelope(
+                effective, file_size_limit=envelope["file_bytes"] + 1)},
+            "unknown-ambient": {"ambient_operation_present": 0},
+            "no-deadline": {"admission_deadline_monotonic": None},
+            "foreign-pair": {
+                "admission_requested_limits": process._tool_resource_limit_envelope(
+                    replace(limits, resident_memory_bytes=cap + 1)),
+                "effective_limits": process._tool_resource_limit_envelope(
+                    replace(effective, resident_memory_bytes=cap + 1)),
+            },
+        }
+        changed = {} if active == "malformed" else replace(observed, **updates[active])
+        return replace(result, resource_observation=changed)
+
+    backend, stages, outcome = _run_modeled_lean_commands(
+        tmp_path, monkeypatch, observe, injected=case == "injected-no-admission",
+    )
+    accepted = case in ("clean", "ambient", "inherited-file-limit", "sample-at-cap")
+    assert outcome.receipt.accepted is outcome.receipt.expected_proposition_checked is accepted
+    if accepted:
+        assert stages == ["version", "compile"]
+        assert outcome.result.status is ResultStatus.PROVED
+    elif command == "version":
+        assert stages == ["version"]
+        assert outcome.result.status is ResultStatus.UNAVAILABLE
+        assert backend._native_identity_cache is outcome.receipt.native_identity is None
+    else:
+        assert stages == ["version", "compile"]
+        assert outcome.result.status is ResultStatus.ERROR
+        assert outcome.receipt.axiom_report is None
 
 
 @pytest.mark.parametrize(
