@@ -5951,7 +5951,7 @@ def _enumeration_binding(row, link, blocks, records):
     return "\n".join(texts)
 
 
-def _enumeration_readings(sources, coordinates, projections, header, report, bindings):
+def _enumeration_readings(sources, coordinates, projections, header, report, bindings, *, collections=False):
     """Retain the old dispatch including groups and unsupported continuation constructions."""
     from . import corpus_index as ci
     from collections import Counter
@@ -5993,17 +5993,20 @@ def _enumeration_readings(sources, coordinates, projections, header, report, bin
                     "different enumeration occurrence")
             counts["bindings"] += 1
             counts["pieces"] += len(blocks)
-            if method != "intro" or row["status"] != "hypothesis" or row["continuation"]:
+            selected = (method == row["status"] == "group" if collections else
+                        method == "intro" and row["status"] == "hypothesis" and not row["continuation"])
+            if not selected:
                 counts["other:"+("continuation" if row["continuation"] else method)] += 1
                 continue
             text = _enumeration_binding(row,link,blocks,records)
-            item = pairs._list_row(row,link,text,enumeration=True)
+            item = (pairs._collection_row(row,link,text) if collections else
+                    pairs._list_row(row,link,text,enumeration=True))
             for parent, piece in zip(item["parents"],row["pieces"],strict=True):
                 site = member, parent["block"]
                 require(site[1] == piece["block"] and bindings.setdefault(site,parent) == parent,
                         "overlapping enumeration source drift")
-            counts["intro"] += 1
-            counts["explicit" if item["join"] else "silent"] += 1
+            counts[method] += 1
+            counts["explicit" if row["connective"] else "silent"] += 1
             rows.append(item)
         require(next(groups,None) is None and not links.read(1) and rows
                 and len(records) == report["counts"]["templates"]
@@ -6012,6 +6015,59 @@ def _enumeration_readings(sources, coordinates, projections, header, report, bin
                 and comparisons["counts"]["observations"] == report["counts"]["evaluations"],
                 "different enumeration population")
     return rows, comparisons, records, dict(counts)
+
+
+def prepare_collection_pairs(*, coordinates, coordinates_sha256, projections, projections_sha256,
+                             crosswalk, crosswalk_sha256, partitions, out):
+    """Recover all anonymous groups from the pinned, previously compiled enumeration table.
+
+    Recompute source bindings before screening. The historical readback
+    attests to the lexical layout and template options only. This step
+    executes no archived objects and consumes no prediction or test result.
+    """
+    from collections import Counter, defaultdict
+    from . import uscode_uslm as source, uscode_definitions as defs
+    header = _pinned(coordinates/"manifest.json", coordinates_sha256)
+    receipt = _pinned(projections/"receipt.json", projections_sha256)
+    cross = source.open_crosswalk(crosswalk,inventory_sha256=header["inventory_sha256"],
+                                  crosswalk_sha256=crosswalk_sha256)
+    require(header["schema"] == defs._ENUM_SCHEMA and receipt["schema"] == defs._ENUM_CORPUS
+            and receipt["passed"] and receipt["import_passed"] and receipt["source_match"]
+            and receipt["axiom_reports"] == receipt["expected"] > 0
+            and header["inventory_sha256"] == receipt["inventory_sha256"]
+            and receipt["enumerations_sha256"] == coordinates_sha256
+            and receipt["crosswalk_sha256"] == header["crosswalk_sha256"] == crosswalk_sha256
+            and partitions.verification_summary() == cross["splits"]
+            and all(header[k] is receipt[k] is False for k in defs._LIMITS),
+            "different enumeration corpus or partition")
+    sources = {"E": (projections/"enumerations.tsv", projections/"observed.tsv")}
+    bindings, groups, counts = {}, defaultdict(list), Counter()
+    rows, _, _, summary = _enumeration_readings(sources, coordinates, projections, header, receipt,
+                                               bindings, collections=True)
+    # The coordinate owner counts parent continuations in blocks:tail,
+    # shared by three mappings. Recover only this mapping's tails here.
+    require(len(rows) == len({r["id"] for r in rows}) == header["counts"]["group"]
+            and sum(r["arity"] for r in rows) == header["counts"]["group:items"]
+            and len(bindings) == header["counts"]["blocks:group"] + sum(r["continuation"] for r in rows)
+            and summary["silent"] == header["counts"]["group:unstated"],
+            "incomplete anonymous population")
+    for member, link in source._crosswalk_stream(crosswalk, cross):
+        require(bindings.pop((member,link["block"]),link) == link, "different group crosswalk")
+    require(not bindings, "missing group crosswalk")
+    files = pairs._save_modal_pairs(out, partitions, rows, counts, groups, pairs._collection_pair,
+                                    exposure=pairs._NOUN_EXPOSURE)
+    result = dict(schema=pairs._COLLECTION_PAIRS, partitions=cross["splits"], files=files, counts=counts,
+                  parents=dict(coordinates_sha256=coordinates_sha256, projections_sha256=projections_sha256,
+                               crosswalk_sha256=crosswalk_sha256), observed_sha256=receipt["dispatch"]["observed_sha256"],
+                  source_archive_sha256=receipt["source_archive"], inventory_sha256=header["inventory_sha256"],
+                  producer=file_sha(Path(__file__)), codec=file_sha(Path(pairs.__file__)),
+                  decisions=file_sha(out/"decisions.jsonl"), exposure_titles=sorted(pairs._NOUN_EXPOSURE),
+                  near_duplicate_threshold=pairs._NEAR, enumeration_counts=summary,
+                  target="Uninterpreted opening, ordered child blocks, visible connector or silence, resumed parent",
+                  meaning_selected=False, governing_scope_selected=False, independent_review_required=False,
+                  **pairs._LIMITS)
+    _reservation_write(out, "manifest", result)
+    return result
 
 
 def _enumeration_parent(original, lineage, parent):

@@ -588,6 +588,7 @@
         "nested_root",
         "modal_segment",
         "enumeration_boundaries",
+        "enumeration_continuation",
         "construction_segment",
         "statement_segment",
         "reported_scope",
@@ -712,6 +713,11 @@
         "package_tree_models",
         "recover_tree_parent",
         "evaluate_tree_models",
+        "collection_term",
+        "parse_collection_term",
+        "collection_prose",
+        "read_collection_pairs",
+        "train_collection_model",
         "paired_release_files",
         "load_paired_release",
         "predict_paired",
@@ -794,6 +800,7 @@
         "replay_tree_snapshots",
         "train_reservations",
         "replay_reservation_snapshots",
+        "prepare_collection_pairs",
         "check_published_groups"
       ],
       "owning_tests": [

@@ -1856,12 +1856,10 @@ def list_structure(ctx, outline, material, *, enumeration=False):
         return gap(join)
     if tail:
         all_rows.append(tail.row)
-        text = tail.row["text"]
-        stop = _ENUM_END.search(text)
-        stem = text[:stop.start()].rstrip() if stop else text
-        if not stem or stem.endswith((",", ";", "—")):
+        resume = enumeration_continuation(tail.row["text"])
+        if not resume:
             return gap("open_continuation")
-        parsed.append((stem, text[len(stem):]))
+        parsed.append(resume)
     parts = [{"block": r["block"], "node": r["node"], "sha256": r["sha256"],
               "begin": [r["char"],r["utf8"]], "stop": [len(stem),len(stem.encode())], "suffix":suffix}
              for r,(stem,suffix) in zip(all_rows,parsed,strict=True)]
@@ -2132,6 +2130,15 @@ def modal_segment(text, *, key, flags, kind, container, labels=()):
 
 _ENUM_MIDDLE = re.compile(r"([,;.]?)(?: (and|or))?$")
 _ENUM_END = re.compile(r"(?:[;,.](?: (?:and|or|but|plus|minus))?| (?:and|or|but|plus|minus))$")
+
+
+def enumeration_continuation(text):
+    """Segment resumed parent text without adding an operand or a connective."""
+    stop = _ENUM_END.search(text)
+    stem = text[:stop.start()].rstrip() if stop else text
+    if not stem or stem.endswith((",", ";", "—")):
+        return None
+    return stem, text[len(stem):]
 
 
 def enumeration_boundaries(texts):

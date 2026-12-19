@@ -825,6 +825,43 @@ text with boundaries supplied. The checked theorem relates a template to
 its interpretation given the supplied slots. Neither that theorem nor
 reverse reconstruction determines which reading governs.
 
+### Anonymous enumerations with no inferred outer rule
+
+Use this profile only for occurrences marked `group` in
+`enumerations-01`. An anonymous opening does not supply a named class
+or an obligation. Preserve every literal. A single ASCII space marks
+each direct child. An unindented last line resumes the parent. Its text
+is never counted as another item. The connector on the final child can
+belong outside the group. A silent inner boundary retains both choices.
+These are structural conditions supplied by the source layout.
+
+```python
+from ipfs_datasets_py.logic.autoformal import uscode_roundtrip as rt
+
+term = 'collectionOf .unspecified ("Consider", "—") [("one", ";"), ("two", "; or")] (some ("when available", "."))'
+text = rt.collection_prose(term)
+assert text == "Consider—\n one;\n two; or\nwhen available."
+document = rt.standalone_lean("collection", term)
+assert rt.read_paired_term("collection", document) == term
+```
+
+This example demonstrates the reversible grammar. A decoder can emit a
+different connector and still recover the same text. Compare all fields
+against the occurrence before counting an exact forward translation.
+The three historical class templates remain conditional alternatives.
+No human decision is required to preserve or compare them.
+
+For the source-linked experiment, `uscode_proof_feedback.prepare_collection_pairs`
+takes the pinned enumeration inventory, the prior native readback, the
+crosswalk and the frozen physical partitions. It verifies every pair of
+source and response rows, down to character and byte boundaries. It
+applies the existing title and near-duplicate screens across partitions.
+A continuation must bind to the same parent as the opening and every
+child. `read_collection_pairs` verifies the split and its permitted
+operation. `train_collection_model` uses the paired copy backend in
+both directions. Width here is the recurrent hidden size. It does not
+denote an 8D, 384D, 768D or 4096D embedding release.
+
 ## Restoring the U.S. Code proof and model snapshots
 
 The [release record](../../../../../docs/autoformalization/evidence/legal-ir-uslm-119-102.json)

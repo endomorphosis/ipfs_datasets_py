@@ -7,6 +7,44 @@ import pytest
 from ipfs_datasets_py.logic.autoformal import uscode_proof_feedback as pr
 
 
+def test_group_assignment_requires_the_actual_continuation_and_single_section():
+    from copy import deepcopy
+    from ipfs_datasets_py.logic.autoformal import uscode_roundtrip as p
+    text = "Consider—\none;\ntwo;\nwhere applicable."
+    parts = p._collection_parts("Consider—\n one;\n two;\nwhere applicable.")
+    segments = []
+    for i,(stem,ending) in enumerate(zip(parts[1],parts[2],strict=True)):
+        word = p.sha((stem+ending).encode())
+        offset = [i*100,i*100+len(stem)]
+        segments.append(dict(node=[11,12,13,11][i], block=50+i, sha256=word, suffix=ending,
+            source_join=dict(result="unique_literal", parent="section-a", block=50+i,
+                             char_span=offset, utf8_span=offset, sha256=word, split="train")))
+    programs = [["definition",n,v,"equivalence","",""]
+                for n,v in ((0,"collective"),(2,"union"),(2,"intersection"))]
+    row = dict(member="usc01.xml", id="usc01.xml:50", status="group", mapping="group", continuation=53,
+               split="train", literal_parent="section-a", connective=None, connector_options=["and","or"],
+               warnings=["no_outer_rule"], children=[12,13], pieces=segments, programs=programs,
+               program=dict(family="definition",mode="equivalence",readings=["equivalence"],
+                            variants=["collective","union","intersection"]))
+    link = dict(id=row["id"],indices=[1,4,6],outer_hypothesis=False,meaning_selected=False)
+    item = p._collection_row(row,link,text)
+    assert item["arity"]==2 and item["continuation"] and len(item["parents"])==4
+    assert p._collection_binding(item) == parts
+    for field,value in [("parent","elsewhere"),("split","validation"),("block",8),("sha256","wrong")]:
+        other = deepcopy(row)
+        other["pieces"][-1]["source_join"][field] = value
+        with pytest.raises(ValueError):
+            p._collection_row(other,link,text)
+    with pytest.raises(ValueError):
+        p._collection_row(row,dict(link,meaning_selected=True),text)
+    with pytest.raises(ValueError):
+        p._collection_row(dict(row,continuation=52),link,text)
+    with pytest.raises(ValueError):
+        p._collection_row(row,link,text.replace("one;","another;"))
+    with pytest.raises(ValueError):
+        p._collection_row(dict(row,connector_options=["or"]),link,text)
+
+
 def test_group_index_requires_the_exact_native_result_and_includes_refusals():
     from collections import Counter
     from copy import deepcopy

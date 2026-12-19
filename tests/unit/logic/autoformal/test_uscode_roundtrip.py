@@ -2039,6 +2039,79 @@ def test_nested_literal_pair_preserves_inner_punctuation_and_levels(monkeypatch)
         p._tree_output(tokens, "decode", table)
 
 
+@pytest.mark.parametrize("cue,join", [
+    ("; and","and"), (", or","or"), (";",None), ("",None), (" and","and"), (" . or","or")])
+@pytest.mark.parametrize("tail", ["", "\nif notice is given; and"])
+def test_collection_keeps_child_endings_separate_from_parent_and_external_join(cue, join, tail):
+    words = 'Any of the following—\n a “tomato”'+cue+'\n a fruit; or'+tail
+    fields = p._collection_parts(words)
+    assert fields[0] == [0,1,1]+([0] if tail else [])
+    assert fields[2] == ["—",cue,"; or"]+(["; and"] if tail else [])
+    assert fields[-1] == join
+    term = p.collection_term(fields)
+    assert p.parse_collection_term(term) == fields and p.collection_prose(term) == words
+    assert p.read_paired_term("collection", p.standalone_lean("collection", term)) == term
+    ex = p._release_pair(dict(id="a",text=words, lean=term,reconstruction=words,reading=None), "collection")
+    assert ex[0]["target"] == ex[1]["source"] and ex[1]["target"] == ex[0]["source"]
+    assert not any(k.startswith("use") for k in ex[0]["source"].split())
+    assert ex[0]["target"].split()[6] == "use"+p._ENUM_JOIN[join]
+    for item, value, dest in zip(ex, (words,term), (term,words), strict=True):
+        text, table = p._collection_stream(value, item["direction"])
+        assert text == item["source"]
+        assert p._collection_output(item["target"].split(), item["direction"], table) == dest
+
+
+def test_group_exact_words_cannot_hide_a_predicted_connector_change():
+    text = 'Choose:\n one "term";\n a second \\ term.'
+    fields = p._collection_parts(text)
+    assert fields[-1] is None
+    value = p.collection_term([*fields[:-1],"and"])
+    assert p.collection_prose(value) == text
+    prediction, slots = p._collection_stream(value, "decode")
+    assert p._collection_output(prediction.split(), "encode", slots) == value
+    assert p._source_group_checks("collection",text,value) == dict(
+        printed=True, comparable=True, aligned=False, operators_equal=False)
+    with pytest.raises(ValueError,match="changed connector"):
+        p._release_pair(dict(id="1",text=text,lean=value,reconstruction=text,reading=None), "collection")
+    with pytest.raises(ValueError):
+        p._collection_output(prediction.split()[:-1], "encode", slots)
+    wrong = prediction.split()
+    wrong.append(wrong.pop(6))
+    with pytest.raises(ValueError,match="shifted"):
+        p._collection_output(wrong, "encode", slots)
+    with pytest.raises(ValueError):
+        p._collection_output(prediction.split(), "decode", slots)
+    with pytest.raises(ValueError):
+        p.parse_collection_term(value + "\n#eval 1")
+    with pytest.raises(ValueError):
+        p.parse_collection_term(value.replace("none", "none --"))
+    with pytest.raises(ValueError):
+        p.read_paired_term("collection", p.standalone_lean("collection",value)+"\nunsafe def x := 1\n")
+    with pytest.raises(ValueError):
+        p.read_paired_term("tree", value)
+
+
+@pytest.mark.parametrize("text", [
+    "lead\none;\ntwo.", "lead\n one\n  two.", "lead\n one\nback", "lead\n one\n two\nback\nagain",
+    "lead\n one; and\n two; or\n three.", "lead\n ;\n two.", "lead\n one; nor\n two.",
+    "lead\n one; and\n two;\n;", "lead\n one;\n two.\n", "lead\n one\n two\t.",
+    " lead\n one\n two", "lead\n"+" item;\n"*61+" final."])
+def test_unsupported_collection_layout_abstains(text):
+    with pytest.raises(ValueError):
+        p._collection_stream(text, "encode")
+
+
+def test_group_extent_handles_long_and_repeated_quoted_literals():
+    text = 'Possible names:\n'+' “same”;\n'*59+' “same”; or\n “same”.\nsubject to a limit.'
+    value = p.collection_term(p._collection_parts(text))
+    pair = p._collection_pair(dict(id='i',term=value,wording=text),'encode')
+    assert len(pointer.tokenize(pair["target"])) == 190
+    seq, aliases = p._collection_stream(text, "encode")
+    assert len(aliases) == 3 and p.collection_prose(value) == text
+    assert len(seq.split()) == 189
+    assert p._source_group_checks("collection",text,value)["aligned"]
+
+
 def test_even_a_reversible_tree_may_invert_the_parent():
     fields = _nested_sample()
     expected = p.tree_term(fields)

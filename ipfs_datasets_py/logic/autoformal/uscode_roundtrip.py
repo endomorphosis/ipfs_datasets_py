@@ -1244,6 +1244,8 @@ def _fit_copy(train, valid, batches, tuning, *, manifest_sha256, out, hidden, ep
                 "meaning_selected": False, "provider_calls": 0, **_LIMITS}
     if alphabet_check is not None:
         settings.update(alphabet_check=alphabet_check, slot_policy="1024 digest handles for non-control runs")
+    if schema==_COLLECTION_FIT:
+        settings["slot_policy"]+=" with child indentation, a visible continuation and no supplied join"
     if schema==_TREE_ADJACENT:
         settings["slot_policy"]+=" with ordinal indentation and operators beside the printed cue"
     if schema==_TREE_FIT:
@@ -4846,7 +4848,12 @@ def _save_modal_pairs(out,partitions,pool,counts,groups,pair,*,exposure=_EXPOSUR
                 groups[split].append(row)
                 continue
             counts[split+":ambiguous"]+=int(row["ambiguous"] if "windows" in row else len(row["readings"])>1)
-            if "windows" in row:
+            if "connector_options" in row and "continuation" in row:
+                counts[split+":arity:"+str(row["arity"])]+=1
+                counts[split+":continuation"]+=int(row["continuation"])
+                counts[split+":silent"]+=int(len(row["connector_options"])==2)
+                counts[split+":blocks"]+=len(row["parents"])
+            elif "windows" in row:
                 counts[split+":sites"]+=row["arity"]
                 counts[split+":edges"]+=len(row["windows"])
                 counts[split+":formula_uses"]+=sum(map(len,row["windows"]))
@@ -9529,45 +9536,57 @@ def _tree_stream(value, direction, *, inputs=None, adjacent=False):
     require(direction in ("encode", "decode"), "bad nested direction")
     decode = direction == "decode"
     levels, stems, tails, labels = parse_tree_term(value) if decode else (*_tree_parts(value), None)
+    edges = [(edge, _LIST_JOIN[labels[slot]]) for edge,slot in _tree_positions(levels,adjacent=adjacent)] if decode else []
+    return _outline_stream((levels,stems,tails), inputs, adjacent, _TREE_END, edges)
+
+
+def _outline_stream(fields, inputs, adjacent, endings, edges):
+    levels, stems, tails = fields
     if inputs is None:
         inputs, table = _literal_map(stems, reserved=(), run_handle=True)
     else:
         table = {v:k for k,v in inputs.items()}
     tokens = []
-    pending = iter(_tree_positions(levels,adjacent=adjacent) if decode else ())
-    edge, source_slot = next(pending, (None,None))
+    pending = iter(edges)
+    edge, operator = next(pending, (None,None))
     for k, depth in enumerate(levels):
         require(stems[k] in inputs, "unknown nested literal")
         position = "level"+str(depth)
         if adjacent:
             position += "at"+str(k)
-        tokens.extend((position, inputs[stems[k]], _TREE_END[tails[k]]))
+        tokens.extend((position, inputs[stems[k]], endings[tails[k]]))
         while edge==k+1:
-            tokens.append("use" + _LIST_JOIN[labels[source_slot]])
-            edge, source_slot = next(pending,(None,None))
+            tokens.append("use" + operator)
+            edge, operator = next(pending,(None,None))
     require(edge is None and 0 < len(tokens) < 192, "nested token budget")
     return " ".join(tokens), table
 
 
-def _tree_output(tokens, direction, table, *, adjacent=False):
+def _outline_tokens(tokens, direction, table, adjacent, endings, operators):
+    labels = {"use" + v:k for k,v in operators.items()}
     require(direction in ("encode", "decode") and 0 < len(tokens) < 192, "invalid nested emission")
     levels, stems, tails, supplied = [], [], [], []
     i = 0
     while i < len(tokens):
         word = tokens[i]
-        if word in ("useconjunction", "usedisjunction"):
+        if word in labels:
             require(direction == "encode", "unexpected prose operator")
-            supplied.append((len(levels), _TREE_WORDS[word[3:]]))
+            supplied.append((len(levels), labels[word]))
             i += 1
             continue
         suffix = "at"+str(len(levels)) if adjacent else ""
         m = re.fullmatch(r"level(0|[1-9][0-9]?)"+suffix, word)
-        require(m and i+2 < len(tokens) and tokens[i+1] in table and tokens[i+2] in _TREE_SUFFIX,
+        require(m and i+2 < len(tokens) and tokens[i+1] in table and tokens[i+2] in endings,
                 "invalid nested sequence")
         levels.append(int(m[1]))
         stems.append(table[tokens[i+1]])
-        tails.append(_TREE_SUFFIX[tokens[i+2]])
+        tails.append(endings[tokens[i+2]])
         i += 3
+    return levels, stems, tails, supplied
+
+
+def _tree_output(tokens, direction, table, *, adjacent=False):
+    levels, stems, tails, supplied = _outline_tokens(tokens, direction, table, adjacent, _TREE_SUFFIX, _LIST_JOIN)
     edges = _tree_positions(levels,adjacent=adjacent)
     labels = [""]*len(levels)
     fields = [levels, stems, tails, labels]
@@ -9974,6 +9993,238 @@ def _compare_trees(loaded,rows,*,adjacent=False):
     return result
 
 
+# An anonymous enumeration licenses no subject, force or named class. As
+# with nested USLM, one space means a direct child. A return to column
+# zero identifies the optional continuation, never an extra conjunct.
+_COLLECTION_TAIL = re.compile(r" (?:none|\(some " + _LIST_ITEM.pattern + r"\))\Z")
+_COLLECTION_HEAD = re.compile(r"collectionOf \.([a-z]+) " + _LIST_ITEM.pattern + r" \[")
+_COLLECTION_LEAN = """inductive Boundary where
+  | conjunction | disjunction | unspecified
+  deriving DecidableEq, Repr
+
+abbrev Fragment := String × String
+structure Packet where
+  boundary : Boundary
+  opening : Fragment
+  items : List Fragment
+  continuation : Option Fragment
+  deriving DecidableEq, Repr
+
+def collectionOf (op : Boundary) (start : Fragment) (items : List Fragment)
+    (resume : Option Fragment) : Packet := ⟨op, start, items, resume⟩
+
+def Packet.wording (p : Packet) : List String :=
+  let words := fun t : Fragment => t.1 ++ t.2
+  words p.opening :: (p.items.map fun t => " " ++ words t) ++ p.continuation.toList.map words
+
+def Packet.connectors (p : Packet) : List Boundary :=
+  match p.boundary with
+  | .unspecified => [.conjunction, .disjunction]
+  | op => [op]
+"""
+
+
+def _collection_edge(levels):
+    """Only the supplied levels determine the label position."""
+    require(3 <= len(levels) <= 63 and all(type(d) is int for d in levels), "bad group extent")
+    n = len(levels) - 1 - int(levels[-1] == 0)
+    require(2 <= n <= 61 and levels in ([0]+[1]*n, [0]+[1]*n+[0]), "bad group indentation")
+    return n
+
+
+def _collection_parts(text):
+    require(type(text) is str and 0 < len(text.encode()) <= 65536, "bounded group input required")
+    lines = text.split("\n")
+    require(3 <= len(lines) <= 63 and all(s.strip() and s.rstrip() == s and
+            not re.search(r"[\x00-\x1f]", s) for s in lines), "invalid group line")
+    levels = [len(s)-len(s.lstrip(" ")) for s in lines]
+    n = _collection_edge(levels)
+    join, pieces = source.enumeration_boundaries([s.lstrip(" ") for s in lines[:n+1]])
+    require(pieces, "unsupported group surface")
+    if levels[-1] == 0:
+        tail = source.enumeration_continuation(lines[-1])
+        require(tail, "open group continuation")
+        pieces.append(tail)
+    require(all(t in _ENUM_END and len(s) <= 16384 for s,t in pieces), "unsupported group literal")
+    return [levels, [s for s,_ in pieces], [t for _,t in pieces], join]
+
+
+def collection_term(fields):
+    """Encode an ordered *possible* grouping. Retain even an incorrect predicted connector."""
+    from ..formalization.autoencoder.native_family_lean_emitters import string
+    levels, stems, tails, label = fields
+    n = _collection_edge(levels)
+    require(label in _ENUM_JOIN and len(stems) == len(tails) == len(levels)
+            and all(type(s) is str and not re.search(r"[\x00-\x1f]", s) for seq in (stems,tails) for s in seq)
+            and _collection_parts(_tree_text(fields))[:3] == [levels,stems,tails],
+            "ambiguous group quotation")
+    def part(i):
+        return "(" + string(stems[i]) + ", " + string(tails[i]) + ")"
+    resume = "(some " + part(n+1) + ")" if levels[-1] == 0 else "none"
+    term = ("collectionOf ." + _ENUM_JOIN[label] + " " + part(0) + " [" +
+            ", ".join(part(i) for i in range(1,n+1)) + "] " + resume)
+    require(len(term.encode()) <= 65536, "long group term")
+    return term
+
+
+def parse_collection_term(value):
+    """Read the single constructor as data. Canonical punctuation is mandatory."""
+    require(type(value) is str and 0 < len(value.encode()) <= 65536, "bounded group term required")
+    head = _COLLECTION_HEAD.match(value)
+    require(head, "malformed group opening")
+    levels, stems, tails = [0], [json.loads(head[2])], [json.loads(head[3])]
+    pos = head.end()
+    while True:
+        item = _LIST_ITEM.match(value, pos)
+        require(item and len(levels) <= 61, "malformed group item")
+        levels.append(1)
+        stems.append(json.loads(item[1]))
+        tails.append(json.loads(item[2]))
+        pos = item.end()
+        if not value.startswith(", ",pos):
+            break
+        pos += 2
+    tail = _COLLECTION_TAIL.match(value, pos+1)
+    require(value.startswith("]",pos) and tail, "malformed group conclusion")
+    if tail[1] is not None:
+        levels.append(0)
+        stems.append(json.loads(tail[1]))
+        tails.append(json.loads(tail[2]))
+    fields = [levels,stems,tails,_list_connector(head[1], True)]
+    require(collection_term(fields) == value, "different group spelling")
+    return fields
+
+
+def collection_prose(term):
+    return _tree_text(parse_collection_term(term))
+
+
+def _collection_stream(value, direction, *, inputs=None):
+    require(direction in ("encode", "decode"), "unknown group direction")
+    decode = direction == "decode"
+    fields = parse_collection_term(value) if decode else _collection_parts(value)
+    # Do not put a computed connector into the encoder input. Reuse
+    # the tree model's labelled edge immediately before the last item.
+    edges = [(_collection_edge(fields[0]), _ENUM_JOIN[fields[-1]])] if decode else []
+    return _outline_stream(fields[:3], inputs, True, _ENUM_END, edges)
+
+
+def _collection_output(tokens, direction, table):
+    levels, stems, tails, labels = _outline_tokens(tokens, direction, table, True, _ENUM_TAGS, _ENUM_JOIN)
+    n = _collection_edge(levels)
+    if direction == "encode":
+        require(len(labels) == 1 and labels[0][0] == n, "missing or shifted group connector")
+        result = collection_term([levels, stems, tails, labels[0][1]])
+    else:
+        result = _tree_text([levels, stems, tails])
+    reverse, _ = _collection_stream(result, "decode" if direction == "encode" else "encode",
+                                    inputs={s:k for k,s in table.items()})
+    require(reverse.split() == list(tokens), "noncanonical group sequence")
+    return result
+
+
+def _collection_pair(row, direction):
+    return _literal_pair(row, direction, _collection_stream, _collection_output)
+
+
+_COLLECTION_PAIRS = "legal-uslm-collection-pairs/v1"
+_COLLECTION_FIT = "legal-uslm-collection-copy/v1"
+
+
+def _collection_binding(row):
+    """Keep terminal parent text distinct and check each original unindented block."""
+    from . import uscode_definitions as defs
+    parents = row["parents"]
+    fields = parse_collection_term(row["term"])
+    n = _collection_edge(fields[0])
+    text = row["wording"]
+    same = defs._joint_section(parents)
+    require((row["split"] is not None) == same and
+            (not same or row["split"] == parents[0]["split"]) and
+            row["id"] == row["source"] == row["member"]+":"+str(parents[0]["block"]) and
+            row["normalized"] == text == _tree_text(fields) and fields == _collection_parts(text)
+            and row["arity"] == n and row["continuation"] is (fields[0][-1] == 0)
+            and row["connector_options"] == ([fields[-1]] if fields[-1] else ["and","or"])
+            and row["readings"] == [["definition", 0 if v == "collective" else n, v, "equivalence","",""]
+                                    for v in ("collective","union","intersection")],
+            "unbound collection or different reading")
+    for i, (link,s,t,digest) in enumerate(zip(parents,fields[1],fields[2],row["sha256"],strict=True)):
+        require(link["block"] == parents[0]["block"]+i and link["sha256"] == digest == sha((s+t).encode()),
+                "changed collection position or quotation")
+    return fields
+
+
+def _collection_row(row, link, text):
+    from . import legal_relational_contrast as contrast
+    n = len(row["children"])
+    segments = row["pieces"]
+    require(row["status"] == row["mapping"] == "group" and "no_outer_rule" in row["warnings"]
+            and row["programs"] == list(map(list,contrast.enumeration_programs(row)))
+            and row["id"] == link["id"] and len(link["indices"]) == len(row["programs"])
+            and not link["outer_hypothesis"] and not link["meaning_selected"]
+            and row["continuation"] == (segments[-1]["block"] if len(segments)>n+1 else None)
+            and (not row["continuation"] or segments[-1]["node"] == segments[0]["node"])
+            and [p["node"] for p in segments[1:n+1]] == row["children"],
+            "unbound anonymous group")
+    words = "\n".join((" " if 0<i<=n else "")+s for i,s in enumerate(text.split("\n")))
+    fields = _collection_parts(words)
+    require(fields[-1] == row["connective"] and fields[2] == [p["suffix"] for p in segments]
+            and (row["split"] is None or row["literal_parent"] == segments[0]["source_join"]["parent"]),
+            "different group boundary or parent")
+    item = dict(id=row["id"], source=row["id"], member=row["member"], wording=words, normalized=words,
+                term=collection_term(fields), arity=n, continuation=bool(row["continuation"]),
+                connector_options=row["connector_options"], readings=row["programs"], warnings=row["warnings"],
+                parents=[p["source_join"] for p in segments], sha256=[p["sha256"] for p in segments],
+                split=row["split"], slots_sha256=sha(wire(link)), slots=link["indices"])
+    _collection_binding(item)
+    return item
+
+
+def read_collection_pairs(directory, *, manifest_sha256, partitions, split, operation):
+    """Read the immutable anonymous cohort using the existing physical-split authorization."""
+    from . import uscode_definitions as defs
+    header = defs._pinned_json(directory/"manifest.json", manifest_sha256)
+    require(header["independent_review_required"] is False and header["near_duplicate_threshold"] == _NEAR
+            and header["exposure_titles"] == sorted(_NOUN_EXPOSURE)
+            and header["decisions"] == file_sha(directory/"decisions.jsonl"), "different collection screen")
+    rows = _read_modal_pairs(directory, manifest_sha256, partitions, split, operation, _COLLECTION_PAIRS)
+    for row in rows:
+        _collection_binding(row)
+        require(row["split"] == split and (split == "train" or row["member"] not in _NOUN_EXPOSURE)
+                and partitions.binding_for(row["parents"][0]["parent"])["split"] == split,
+                "different collection split")
+    return rows
+
+
+def _collection_examples(rows):
+    return [_collection_pair(row,d) for row in rows for d in ("encode","decode")]
+
+
+def _collection_metrics(loaded, rows, *, ablation=None, cycles=True):
+    def generate(value,direction):
+        return _copy_generate(loaded, value, direction, ablation=ablation, stream_for=_collection_stream,
+                              emit=_collection_output, maximum=191)
+    def strata(row):
+        return ("resumed" if row["continuation"] else "closed",
+                "silent" if len(row["connector_options"]) == 2 else row["connector_options"][0],
+                "arity:"+str(row["arity"]))
+    return _copy_metrics(loaded, rows, ablation=ablation, cycles=cycles, examples=_collection_examples(rows),
+                         generate=generate, parse=parse_collection_term, prose=collection_prose,
+                         roles=("depths","stems","endings","connector"), keys=strata)
+
+
+def train_collection_model(directory, *, manifest_sha256, partitions, out, hidden=8, epochs=1, seed=1729,
+                           parent_report=None, parent_sha256=None):
+    """Fit both directions on checked, source-segmented groupings without a learned outer norm."""
+    train, valid = [read_collection_pairs(directory, manifest_sha256=manifest_sha256, partitions=partitions,
+                                         split=s, operation=_OPERATIONS[s]) for s in ("train","validation")]
+    batches = [_collection_examples(rows) for rows in _definition_batches(train)]
+    return _fit_copy(train, valid, batches, _collection_examples(valid), manifest_sha256=manifest_sha256,
+                     out=out, hidden=hidden, epochs=epochs, seed=seed, parent_report=parent_report,
+                     parent_sha256=parent_sha256, schedule="once", schema=_COLLECTION_FIT,
+                     evaluate=_collection_metrics, alphabet_check=manifest_sha256)
+
+
 # Offline routes for the published USLM 119-102 paired evaluation checkpoints.
 # These hashes name the public catalog bytes. The files can be downloaded
 # independently without trusting a mutable Hub revision or unpickling data.
@@ -10031,7 +10282,7 @@ def load_paired_release(directory, profile, *, overlay=None):
 def _paired_codec(profile):
     """Share the profile-specific reversible spellings with the scoring adapters."""
     from functools import partial
-    require(profile in _FILES_PROFILES, "unknown USLM profile")
+    require(profile in (*_FILES_PROFILES, "collection"), "unknown USLM profile")
     pack = "enumeration" if profile == "enumeration" else "context"
     return {
         "ground": (parse_lean_term, None),
@@ -10047,6 +10298,7 @@ def _paired_codec(profile):
         "class": (parse_class_term, _class_pair),
         "noun": (parse_noun_term, _noun_pair),
         "tree": (parse_tree_term, partial(_tree_pair, adjacent=True)),
+        "collection": (parse_collection_term, _collection_pair),
     }[profile]
 
 
@@ -10086,6 +10338,8 @@ def _standalone_constructors(profile):
         return (between(_NOUN_LEAN, "inductive ReadingSet", "inductive Reading where")
                 + between(_NOUN_LEAN, "inductive Relation", "inductive View")
                 + between(_NOUN_LEAN, "structure Packet", "def Packet.words"))
+    if profile == "collection":
+        return _COLLECTION_LEAN
     require(profile == "tree", "unknown USLM profile")
     return between(_TREE_LEAN, "inductive Role", "def Role.word")
 
@@ -10120,7 +10374,7 @@ def read_paired_term(profile, value):
 
 def _emitted_term(profile, line):
     """Undo *only* literal escapes used by our proof writers and check the round trip."""
-    require(profile in _FILES_PROFILES and profile != "ground", "expected emitted data profile")
+    require(profile in (*_FILES_PROFILES, "collection") and profile != "ground", "expected emitted data profile")
     kind = {"definition": "Definition", "clause": "Clause",
             "action": "Ordered", "list": "Ordered", "enumeration": "Ordered"}.get(profile, "Packet")
     prefix = "def emitted : " + kind + " := "
@@ -10205,6 +10459,7 @@ def _inference_codec(profile, reading):
         "class": (_class_stream, _class_output, 192),
         "noun": (_noun_stream, _noun_output, 191),
         "tree": (*_tree_codec(True), 191),
+        "collection": (_collection_stream, _collection_output, 191),
     }[profile]
 
 
@@ -10285,13 +10540,16 @@ def _source_group_checks(profile, source_text, term):
     a tree verbalizes to the same text after a conjunction/disjunction flip.
     No control term is returned or substituted for an unsuccessful prediction.
     """
-    require(profile in ("list", "enumeration", "tree"), "expected a grouped decoder")
+    require(profile in ("list", "enumeration", "tree", "collection"), "expected a grouped decoder")
     same = match = False
     if term is not None:
         fields = _paired_codec(profile)[0](term)
-        same = (_tree_text(fields) if profile == "tree" else _list_words(fields)) == source_text
+        same = (_tree_text(fields) if profile in ("tree","collection") else _list_words(fields)) == source_text
     try:
-        if profile == "tree":
+        if profile == "collection":
+            reference = _collection_parts(source_text)
+            collection_term(reference)
+        elif profile == "tree":
             reference = list(_tree_parts(source_text))
             reference.append(_tree_controls(reference))
             tree_term(reference)
@@ -10305,7 +10563,7 @@ def _source_group_checks(profile, source_text, term):
     operators = None
     if term is not None:
         match = same and reference == fields
-        if profile == "tree":
+        if profile in ("tree","collection"):
             operators = reference[-1] == fields[-1] and reference[0] == fields[0]
         else:
             operators = all(reference[i] == fields[i] for i in (0, 3, 4, 6, 9))
@@ -10721,6 +10979,9 @@ def _release_pair(row, profile):
                 and (expr == "atom") == (hint == "opaque")
                 and target == definition_prose(term) == f"“{head}” {_DEF_CUES[op]} {m[3]}.",
                 "changed definition, reading or reconstruction")
+    elif profile == "collection":
+        require(text == target == collection_prose(term) and fields == _collection_parts(text),
+                "unbound group or changed connector")
     else:
         prose = {"clause": clause_prose, "list": list_prose, "enumeration": list_prose,
                  "action": action_prose, "instrument": attribution_prose, "attribution": attribution_prose,
