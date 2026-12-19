@@ -4493,6 +4493,9 @@ def observe_reviewed_source_bound_native_component_v1(
           and native._live_handle_entry(handle, reviewed_version=reviewed_version, **profiles) is entry,
           "source-bound component or original handle changed during release observation")
     _joined_release_guard()
+    closing_review = _physical_v4_current_review_selection(current_review, source_bound=True)
+    _need(hashlib.sha256(_canonical(closing_review)).hexdigest() == assessed["caller_observation_sha256"],
+          "current review selection changed during component observation")
     return {
         **extra,
         "current_review_observation": review,

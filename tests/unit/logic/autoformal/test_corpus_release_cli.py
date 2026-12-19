@@ -10246,3 +10246,112 @@ def test_retained_type_cli_preserves_other_role_byte_bounds(tmp_path, capsys, ro
         assert destination.read_bytes() == damaged
     else:
         assert not destination.exists()
+
+
+@pytest.mark.parametrize("late_dependency_change", [False, True])
+def test_source_bound_component_checks_current_review_after_native_observation(monkeypatch, late_dependency_change):
+    from ipfs_datasets_py.logic.autoformal import (
+        legal_corpus_definition_use_native_v2 as native,
+        legal_release_coordinator_v1 as release,
+    )
+
+    toolchain = "leanprover/lean4:v4.34.1"
+    digests = {
+        name: hashlib.sha256(name.encode()).hexdigest()
+        for name in ("registry", "policy", "dependency", "binary", "packet",
+                     "realization", "preservation", "graph", "admission", "source")
+    }
+    current_review = {
+        "registry_sha256": digests["registry"],
+        "policy_sha256": digests["policy"],
+        "at_time_utc": "2026-01-01T00:00:00Z",
+        "observed_artifact_sha256s": {"governing-definition": digests["dependency"]},
+        "observed_pins": {},
+    }
+    identity = {"source": digests["source"]}
+    graph = {"record_cid": cid("authored graph"), "admission_record": {"bound_component_identity": identity}}
+    admission = {"fixture_only": True, "formal_assumptions": []}
+    binary_pins = {"/fixture/lean": digests["binary"]}
+    receipt = canonical_dag_json_bytes({"binary_sha256": binary_pins, "formal_assumptions": []})
+    compiled = b"authored artifact bytes"
+    artifact_path = "compiled/Fixture.olean"
+    artifact_pins = {artifact_path: hashlib.sha256(compiled).hexdigest()}
+    handle, entry = object(), object()
+    project = {"expected_modules": ["Fixture"], "module_imports": {"Fixture": []}, "toolchain": toolchain}
+    document = {"manifest_json": canonical_dag_json_bytes(project).decode(), "files": []}
+    observed = []
+
+    def assess(_args, _kwargs, _admission, selection, **_):
+        assert selection is not current_review and selection == current_review
+        assert selection["observed_artifact_sha256s"]["governing-definition"] == digests["dependency"]
+        observed.append("reviewed")
+        return {"caller_observation_sha256": hashlib.sha256(release._canonical(selection)).hexdigest()}
+
+    def load(selected_handle, packet, *_args, **_kwargs):
+        assert selected_handle is handle and observed == ["reviewed"]
+        assert dict(packet)[artifact_path] == compiled
+        observed.append("opened")
+        if late_dependency_change:
+            current_review["observed_artifact_sha256s"]["governing-definition"] = None
+        return {
+            "schema": native.REVIEWED_SOURCE_BOUND_DEFINITION_REALIZATION_NATIVE_LIVE_SUCCESS_SCHEMA,
+            **dict.fromkeys(("live_native_success_authenticated", "native_execution_authenticated",
+                             "retained_observations_consistent", "current_complete_semantics_replayed"), True),
+            **dict.fromkeys(("original_success_authenticated", "original_admitted_parent_custody_authenticated",
+                             "native_execution_performed", "release_ready", "Lean_admitted"), False),
+            "retained_receipt_sha256": hashlib.sha256(receipt).hexdigest(),
+            "retained_packet_sha256": digests["packet"],
+            "preparation_sha256": digests["realization"],
+            "reviewed_preservation_sha256": digests["preservation"],
+            "graph_sha256": digests["graph"],
+            "admission_sha256": digests["admission"],
+            "bound_component_inputs_sha256": digests["source"],
+            "bound_component_identity": identity,
+            "support_profile": {"source_definition_premise_required": True},
+            "authority": dict.fromkeys(native.AUTHORITY, False),
+            "training_mask": 0,
+            "evaluation_gold_mask": 0,
+            "units": [{"unit_id": "authored-unit"}],
+            "definition_application_obligations": [],
+            "record_cid": cid("authored opening"),
+        }
+
+    # Isolate the coordinator's closing logic from live owner issuance and the
+    # compiler. The packet reader, selection, callback fences and seals are real.
+    monkeypatch.setattr(release, "_joined_release_guard", lambda: None)
+    monkeypatch.setattr(release, "_assess_release_source_bound_current_review", assess)
+    monkeypatch.setattr(release, "_reviewed_native_whole_project_coverage",
+                        lambda *_: {"toolchain": toolchain})
+    monkeypatch.setattr(native, "_live_entry_guard", lambda *_: None)
+    monkeypatch.setattr(native, "_live_handle_entry", lambda *_args, **_kwargs: entry)
+    monkeypatch.setattr(native, "_owners", lambda: ())
+    monkeypatch.setattr(native, "_live_integrity_checker", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(native, "_reviewed_preservation_native_document", lambda _: document)
+    monkeypatch.setattr(native, "load_verified_reviewed_source_bound_definition_realization_native_v2", load)
+
+    def observe():
+        return release.observe_reviewed_source_bound_native_component_v1(
+            handle, (("build-receipt.json", receipt), (artifact_path, compiled)), object(), object(),
+            graph, admission, current_review=current_review, expected_compiled_artifact_sha256s=artifact_pins,
+            expected_receipt_sha256=hashlib.sha256(receipt).hexdigest(),
+            expected_packet_sha256=digests["packet"], expected_binary_sha256=binary_pins,
+            expected_realization_sha256=digests["realization"], expected_preservation_sha256=digests["preservation"],
+            expected_graph_sha256=digests["graph"], expected_admission_sha256=digests["admission"],
+            toolchain=toolchain, bound_component_inputs={"fixture": "only"},
+            expected_bound_component_inputs_sha256=digests["source"],
+            instance_identity_profile="reviewed-source-use/v1",
+            definition_application_profile="whole-norm-definition-expansion/v1",
+        )
+
+    if late_dependency_change:
+        with pytest.raises(release.ReleaseCoordinatorError, match="current review selection changed"):
+            observe()
+        assert current_review["observed_artifact_sha256s"]["governing-definition"] is None
+    else:
+        report = observe()
+        assert report["fixture_only"] is True
+        assert report["admitted"] is False
+        assert report["current_review_observation"]["caller_observation_sha256"] == hashlib.sha256(
+            release._canonical(current_review)
+        ).hexdigest()
+    assert observed == ["reviewed", "opened"]

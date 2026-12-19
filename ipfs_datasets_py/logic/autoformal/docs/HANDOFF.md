@@ -13011,6 +13011,11 @@ receipt and archived paired tables at the closing boundary. This keeps
 the returned observation tied to the current caller selection when file
 close or a viewer verifier changes the supplied evidence during replay.
 
+The direct source-bound Lean component observer also checks the current
+review selection when it closes. It compares the caller's dependency and
+trust observations with the digest used for the signed assessment. A
+dependency change during Lean result readback aborts the observation.
+
 Retained checked corpus replay recomputes the full preparation digest
 from the manifest and executed files. The compiler toolchain and ordered
 obligations must agree with the original preparation and build receipt.
