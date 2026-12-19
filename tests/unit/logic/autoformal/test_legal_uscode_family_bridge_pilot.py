@@ -4619,3 +4619,144 @@ def test_enumerated_modal_no_index_access_on_malformed_view(monkeypatch, tmp_pat
         pilot.recover_enumerated_indexed_wording(
             views, section_node_cids=section, release_root=tmp_path, revision="b"*40, partitions=object())
     assert not list(tmp_path.iterdir())
+
+
+def _intro_list(prefix="If a request arrives", join="and", cue="shall", title="(a) Café 𝄞\n", tag="(1) "):
+    items = [("retain", "records"), ("send", "copies")]
+    body = f"{prefix}, the agency {cue}—\n(1) retain records; {join}\n(2) send copies."
+    text = title + tag + body
+    return (dict(id="intro-1", source_text=text, source_sha256=hashlib.sha256(text.encode()).hexdigest()),
+            [_literal_prediction("the agency", cue, *item)[1] for item in items], body)
+
+
+def _intro_terms(source, predictions):
+    result = pilot.enumerated_modal_requests_for_predictions(source, predictions, "a"*64, prefaced=True)
+    req = result["requests"]
+    groups = [result["group"]]
+    report = pilot.gate.prepare_prefaced_enumerated_ground_comparison(
+        req, groups=groups, toolchain="leanprover/lean4:v4.34.1")
+    one, = report["lists"]
+    terms = [pilot.gate.recover_shared_ground_terms(**item) for item in one["inverse"]]
+    return result, dict(triples=terms, **one["preface_term"])
+
+
+@pytest.mark.parametrize("prefix,kind", [
+    ("If a request arrives", "condition"), ("Unless a notice arrives", "exception"),
+    ("In the café 𝄞", "opaque"), ("Not later than 30 days after receipt", "opaque"),
+    ("Subject to subsection (a)", "opaque"), ("After filing the form", "opaque"),
+])
+@pytest.mark.parametrize("join,cue", [("and", "must"), ("or", "may"), ("and", "shall not")])
+def test_prefaced_list_binds_only_original_pieces_and_recovers_full_body(prefix, kind, join, cue):
+    src, pred, body = _intro_list(prefix, join, cue)
+    old = deepcopy((src, pred))
+    with pytest.raises(pilot.Refusal):
+        pilot.enumerated_modal_positions(src["source_text"])
+    batch, view = _intro_terms(src, pred)
+    assert old == (src, pred)
+    assert batch["schema"] == "legal-source-prefaced-enumerated-modal-requests/v1"
+    assert batch["group"]["preface"] == prefix
+    assert batch["group"]["connective"] == join
+    assert not any(batch[k] for k in ("source_semantics_verified", "formalized", "admitted", "actor_attachment_verified",
+                                      "operator_distribution_assumed", "source_binding_verified"))
+    layout = batch["layout"]
+    assert layout["schema"] == "legal-source-prefaced-enumerated-modal-positions/v1"
+    assert layout["preface_kind"] == kind and layout["modal_scope"] is None
+    take = lambda k: src["source_text"][slice(*layout[k])]
+    assert take("prefix") == "(a) Café 𝄞\n(1) " and take("preface") == prefix
+    assert take("actor") == "the agency" and take("modality") == cue
+    assert take("prefix") + body == src["source_text"]
+    assert layout["prefix"][1] == layout["preface"][0] and layout["preface"][1]+2 == layout["actor"][0]
+    for row in layout["views"]:
+        assert row["source_text"].startswith("the agency ") and prefix not in row["source_text"]
+        for part in row["pieces"]:
+            a, b, h, k = part["source"]
+            i, j, u, v = part["projection"]
+            assert a >= layout["actor"][0]
+            assert (row["source_text"][i:j] == src["source_text"][a:b]
+                    == src["source_text"].encode()[h:k].decode() == row["source_text"].encode()[u:v].decode())
+    assert set(view) == {"triples", "expression", "symbol_table"}
+    assert prefix not in view["expression"] and kind in view["expression"]
+    variants = pilot.prefaced_enumerated_wording_options(**view)
+    assert body in variants and len(variants) == len(set(variants)) <= 18
+    assert all(v.startswith(prefix+", the agency ") and ("; "+join+"\n") in v for v in variants)
+
+
+@pytest.mark.parametrize("old,new", [
+    ("If ", ""), ("If ", "if "), ("If ", "If  "), ("If ", "If, "), ("If ", "Whenever, "),
+    ("arrives,", "arrives, then,"), ("arrives,", "arrives ,"), ("arrives,", "arrives;"),
+    ("arrives, ", "arrives,  "), ("the agency", "The agency"), ("the agency", "the agency or us"),
+    ("the agency", "the agency that"), ("the agency", "the agency,"), ("If a request", "If a request may"),
+    ("If a request arrives", "In"), ("If ", "While—"), ("arrives", "arrives\n"),
+    ("retain", "not retain"), ("copies.", "copies;"), ("; and", "; and/or"), ("(1) retain", "(2) retain"),
+])
+def test_prefaced_list_rejects_ambiguous_boundaries_and_malformed_items(old, new):
+    src, _, _ = _intro_list()
+    text = src["source_text"]
+    assert text.count(old) == 1
+    with pytest.raises(pilot.Refusal):
+        pilot.enumerated_modal_positions(text.replace(old, new), prefaced=True)
+
+
+@pytest.mark.parametrize("flag", [None, 0, 1, "false", [], {}])
+def test_prefaced_list_refuses_mistyped_profile_before_lookup(flag, tmp_path):
+    src, pred, _ = _intro_list()
+    with pytest.raises(pilot.Refusal):
+        pilot.enumerated_modal_requests_for_predictions(src, pred, "a"*64, prefaced=flag)
+    with pytest.raises(pilot.Refusal):
+        pilot.recover_enumerated_indexed_wording([], release_root=tmp_path, revision="x", partitions=None,
+                                                 prefaced=flag)
+    assert not list(tmp_path.iterdir())
+
+
+def test_prefaced_list_prefix_edits_change_the_occurrence_even_with_equal_projections():
+    a, pred, _ = _intro_list()
+    b, alt, _ = _intro_list("Unless a request arrives")
+    assert pred == alt and a["source_sha256"] != b["source_sha256"]
+    x, u = _intro_terms(a, pred)
+    y, v = _intro_terms(b, alt)
+    assert u["triples"] == v["triples"] and u["expression"] != v["expression"]
+    assert not set(x["group"]["keys"]) & set(y["group"]["keys"])
+    assert u["symbol_table"] != v["symbol_table"]
+    with pytest.raises(pilot.Refusal):
+        pilot.prefaced_enumerated_wording_options(**{**u, "symbol_table": v["symbol_table"]})
+    with pytest.raises(pilot.Refusal):
+        pilot.enumerated_modal_requests_for_predictions(b, pred[::-1], "a"*64, prefaced=True)
+    with pytest.raises(pilot.Refusal):
+        pilot.enumerated_modal_requests_for_predictions(dict(b, source_sha256=a["source_sha256"]),
+                                                        pred, "a"*64, prefaced=True)
+
+
+def test_prefaced_list_body_and_position_both_matter_in_the_graph(tmp_path, monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
+
+    args = _wording_graph(tmp_path, monkeypatch, scenario="prefaced_numbered_list")
+    first, second, other = [f"sha256:{k:064x}" for k in (4, 5, 77)]
+    src, pred, body = _intro_list(tag="")
+    _, one = _intro_terms(src, pred)
+    views = [one, one, one]
+    answer = pilot.recover_enumerated_indexed_wording(
+        views, prefaced=True, section_node_cids=[first, second, other], **args)
+    assert answer["schema"] == "legal-uscode-indexed-prefaced-enumerated-wording/v1"
+    assert answer["unique_queries"] == 12
+    assert all(x["status"] == "multiple_alignments" and x["text"] is None for x in answer["rows"])
+    a, b, c = answer["section_rows"]
+    assert [r["status"] for r in (a, b, c)] == ["unique_span", "unique_fragment", "no_match"]
+    assert a["text"] == b["text"] == body and b["containment"]["relative"]["byte_start"] == len("(a) Café 𝄞\n".encode())
+    m, originals = _read_fragment_hosts(args, ingest, ["usc:us:5:552", "usc:us:5:553"], body)
+    origin = dict(terms=views, originals=[originals[second]]*3, hosts=m["hosts"], release_id=m["release"],
+                  partitions=args["partitions"], answer_sha256=pilot._digest(answer))
+    score = pilot.compare_enumerated_wording_origins(answer, prefaced=True, **origin)
+    assert score["schema"] == "legal-uscode-prefaced-enumerated-wording-origin-comparison/v1"
+    assert [v["status"] for v in score["section_rows"]] == ["different_occurrence", "same_occurrence", "withheld"]
+    assert [v["position_loss"] for v in score["section_rows"]] == [len(body), 0, len(body)]
+    with pytest.raises(pilot.Refusal):
+        pilot.compare_enumerated_wording_origins(answer, **origin)
+    wrong = deepcopy(origin)
+    wrong["originals"][0]["char_start"] += len("If a request arrives, ")
+    with pytest.raises(pilot.Refusal):
+        pilot.compare_enumerated_wording_origins(answer, prefaced=True, **wrong)
+    assert not score["formalized"] and not score["legal_authority"] and not score["semantic_acceptance"]
+    for changed in (dict(one, connective="and"), dict(one, expression=False), dict(one, goal="r"),
+                    _list_view("and"), dict(one, symbol_table=[])):
+        with pytest.raises(pilot.Refusal):
+            pilot.recover_enumerated_indexed_wording([changed], prefaced=True, **args)

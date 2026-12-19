@@ -1,5 +1,19 @@
 # Current handoff
 
+## Preserve a modifier before a numbered list
+
+Use the [prefaced list comparison](guides/uscode_source_coordinates.md#keeping-an-introductory-phrase-with-an-ordered-list)
+when a supported introductory phrase ends just before the actor.
+Start the measured wording at the modifier. Keep the connective proof
+and the scoped theorem attached to the exact source occurrence.
+
+Lean compared 364 TRAIN lists on declared readings. Eight ambiguous
+global lookups needed separate section context. A direct proof choice
+and a frequent spelling outperformed the selected learned head on
+the 54 reserved TRAIN examples. The guide links the frozen proofs,
+positions and checkpoints. Preserve the source wording and leave legal
+interpretation open.
+
 ## Reuse the checked ordered-list comparison
 
 For two to eight numbered items sharing one printed modal, follow the
