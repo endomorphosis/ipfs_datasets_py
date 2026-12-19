@@ -1,5 +1,11 @@
 # Current handoff
 
+## Two printed subjects
+
+Use `explicit_subjects=True` on the [paired source and Lean calls](guides/uscode_source_coordinates.md#two-printed-subjects) when each clause has a printed subject. A comma can disambiguate the boundary. The inverse skips an ambiguous alternative and retains the unambiguous forms. Caller-supplied section context still leaves five positions unresolved.
+
+Across 57,204 multiple-cue TRAIN spans, the profile selected 118. The frozen decoder preserved 117 pairs. One output missed a numeral and was refused. The [cache and reader](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/2a6114386470e905c6144ec7f82e7559b04a3663/experiments/20261219-ipfs-uscode-explicit-v1) preserve the original predictions, the corrected inverse and the Lean checks. Keep the 34 fictional reports separate from the 711 reports on projected clauses. The internal slices have prior exposure. No external evaluation, legal approval or change to model weights occurred.
+
 ## LIR-22 ties proof guidance to the checked proposal
 
 Leanstral now rejects a changed legal obligation, projection or compiler

@@ -881,6 +881,81 @@ theorem distributionCanFail :
 """
 _PAIRED_NAMESPACE = "LegalSourceFamily.Indexed.Paired."
 
+# Add just the second printed actor to the existing three-key table.
+# Coherence checks all four lookups, including actor/object aliases.
+_PRINTED_GROUND = """def actorTable (l r : Frame) (k : String) : Option String :=
+  if k = r.fnActor then some r.actor else lookup l r k
+
+abbrev Covers (l r x : Frame) : Prop :=
+  actorTable l r x.fnActor = some x.actor ∧ actorTable l r x.fnObj = some x.obj
+
+def jointMap {E A : Type} (l r : Frame) (i : Interpretation E A) : Interpretation E A :=
+  { i with function := fun k args => match args with
+    | [] => ((actorTable l r k).map i.constant).getD (i.function k [])
+    | _ :: _ => i.function k args }
+
+theorem printedValue {E A : Type} {l r : Frame} (i : Interpretation E A) {k v : String}
+    (h : actorTable l r k = some v) : (jointMap l r i).function k [] = i.constant v :=
+  congrArg (fun n : Option String => (n.map i.constant).getD (i.function k [])) h
+
+theorem printedBody {E A : Type} {l r x : Frame} (i : Interpretation E A) (h : Covers l r x) :
+    deontic x i = dcec x (jointMap l r i) :=
+  let wrap := fun (a b : E) => i.modal x.force [] none (fun t => i.atom x.pred [a, b] t)
+  let first := (jointMap l r i).function x.fnActor []
+  Eq.trans (congrArg (fun a => wrap a (i.constant x.obj)) (printedValue i h.1).symm)
+           (congrArg (wrap first) (printedValue i h.2).symm)
+
+def PrintedJoint (l r : Frame) : Prop :=
+  (Covers l r l ∧ Covers l r r) ∧ Preserves l ∧ Preserves r ∧
+  ∀ {E A : Type} (i : Interpretation E A),
+    both (fol l i) (fol r i) = both (temporal l i) (temporal r i) ∧
+    both (deontic l i) (deontic r i) = both (temporalNorm l i) (temporalNorm r i) ∧
+    both (deontic l i) (deontic r i) =
+      both (dcec l (jointMap l r i)) (dcec r (jointMap l r i))
+
+theorem combinePrinted {l r : Frame} (h : Covers l r l ∧ Covers l r r)
+    (a : Preserves l) (b : Preserves r) : PrintedJoint l r :=
+  ⟨h, a, b, fun {_ _} i =>
+    ⟨rfl, rfl, Eq.trans (congrArg (fun p => both p (deontic r i)) (printedBody i h.1))
+      (congrArg (both (dcec l (jointMap l r i))) (printedBody i h.2))⟩⟩
+
+def substituteActor {E A : Type} (l r : Frame) (i : Interpretation E A) : Nat → Prop :=
+  i.modal r.force [] none (fun t => i.atom r.pred [i.constant l.actor, i.constant r.obj] t)
+
+def ActorReusable (l r : Frame) : Prop :=
+  ∀ {E A : Type} (i : Interpretation E A), deontic r i = substituteActor l r i
+
+def ActorWitness (l r : Frame) : Prop :=
+  ∃ i : Interpretation String Unit, deontic r i 0 ∧ ¬ substituteActor l r i 0
+
+def ActorChoice (l r : Frame) : Prop := ActorReusable l r ∨ ActorWitness l r
+
+theorem retainActor {l r : Frame} (h : l.actor = r.actor) : ActorChoice l r :=
+  Or.inl (fun {_ _} i =>
+    congrArg (fun k => i.modal r.force [] none (fun t => i.atom r.pred [i.constant k, i.constant r.obj] t))
+      h.symm)
+
+def watchActor (r : Frame) : Interpretation String Unit where
+  agent := fun _ => ()
+  cognitive := fun _ _ _ _ => False
+  constant := id
+  function := fun _ _ => ""
+  atom := fun _ xs _ => xs = [r.actor, r.obj]
+  modal := fun _ _ _ p t => p t
+  frame := fun _ _ _ => False
+  frameScalar := fun _ _ => ""
+  member := fun _ _ => False
+  subclass := fun _ _ => False
+
+theorem distinguishActor {l r : Frame} (h : l.actor ≠ r.actor) : ActorChoice l r :=
+  Or.inr ⟨watchActor r, rfl, fun e => h (congrArg (fun xs : List String => xs.headD "") e)⟩
+
+theorem actorExclusive {l r : Frame} (h : ActorReusable l r) (w : ActorWitness l r) : False :=
+  let ⟨i, yes, no⟩ := w
+  no ((congrArg (fun p => p 0) (h i)).mp yes)
+"""
+
+
 
 def _paired_inverse(frame, request):
     rule, = request["candidate"]["canonical_ir"]["rules"]
@@ -895,8 +970,14 @@ def _paired_inverse(frame, request):
     return view
 
 
-def prepare_paired_ground_comparison(requests, *, toolchain):
-    """Check two ordered ground triples under a declared common actor.
+def prepare_paired_ground_comparison(requests, *, toolchain, explicit_subjects=False):
+    """Compare two ordered ground triples with one interpretation.
+
+    By default the actor must be shared. With explicit_subjects=True,
+    use both supplied addresses, check every actor/object alias and
+    prove that replacing the second subject either preserves the norm
+    for all interpretations or admits a counterexample. Spelling alone
+    does not establish the identity of people or institutions.
 
     Each six entries describe two separate statements. Joint preservation
     uses one interpretation for both DCEC views. It also checks whether
@@ -905,6 +986,8 @@ def prepare_paired_ground_comparison(requests, *, toolchain):
     or legal attachment follows. Check these declarations with Lean before
     reusing a result. The caller separately validates the source views.
     """
+    if type(explicit_subjects) is not bool:
+        raise ValueError("explicit_subjects must be boolean")
     requests = _inputs(requests)
     if len(requests) % 6:
         raise ValueError("expected pairs of complete ground triples")
@@ -914,44 +997,66 @@ def prepare_paired_ground_comparison(requests, *, toolchain):
     extra = [_PAIRED_NAMESPACE + name for name in
              ("value", "underOne", "combine", "reuse", "separate", "exclusive", "decideChoice", "distributionCanFail")]
     parts = [shared_report["lean_source"].rstrip(), _PAIRED_GROUND.rstrip()]
+    joint, combine = "Joint", "combine"
+    if explicit_subjects:
+        joint, combine = "PrintedJoint", "combinePrinted"
+        parts.append(_PRINTED_GROUND.rstrip())
+        extra.extend(_PAIRED_NAMESPACE + name for name in (
+            "printedValue", "printedBody", "combinePrinted", "retainActor", "distinguishActor", "actorExclusive"))
+    common_count = len(extra)
     pairs = []
     for index in range(0, len(rows), 2):
         first, second = rows[index:index+2]
         a, b = first["frame"], second["frame"]
-        if a["actor"] != b["actor"] or a["fnActor"] != b["fnActor"]:
+        same_actor = a["actor"] == b["actor"] and a["fnActor"] == b["fnActor"]
+        if not (same_actor or explicit_subjects):
             raise ValueError("paired ground frames require a common actor")
         left, right = a["request"], b["request"]
         key = _sha(_json([left, right]))
-        name, choice = "join_" + key, "force_" + key
+        name = ("printed_" if explicit_subjects else "join_") + key
+        choice = "force_" + key
         same = a["force"] == b["force"]
         proof = "reuse rfl" if same else "decideChoice _ _"
-        parts.append(f"theorem {name} : Joint row_{left} row_{right} :=\n"
-                     f"  combine (by decide) (preserved_{left}) (preserved_{right})")
+        parts.append(f"theorem {name} : {joint} row_{left} row_{right} :=\n"
+                     f"  {combine} (by decide) (preserved_{left}) (preserved_{right})")
         parts.append(f"theorem {choice} : Choice row_{left} row_{right} :=\n  {proof}")
         extra.extend((_PAIRED_NAMESPACE + name, _PAIRED_NAMESPACE + choice))
         pairs.append({"keys": [left, right], "joint_goal": extra[-2], "force_goal": extra[-1],
                       "same_force": same, "force_proof": proof, "force_bytes": len(proof.encode()),
                       "inverse": [_paired_inverse(rows[i], requests[3*i]) for i in (index, index+1)]})
+        if explicit_subjects:
+            name = "actor_" + key
+            proof = "retainActor rfl" if same_actor else "distinguishActor (by decide)"
+            parts.append(f"theorem {name} : ActorChoice row_{left} row_{right} :=\n  {proof}")
+            extra.append(_PAIRED_NAMESPACE + name)
+            pairs[-1].update(same_actor_symbol=same_actor, actor_goal=extra[-1],
+                             actor_proof=proof, actor_bytes=len(proof.encode()))
     parts.append("end LegalSourceFamily.Indexed.Paired")
     parts.extend("#print axioms " + name for name in extra)
     goals.extend(extra)
     code = "\n\n".join(parts) + "\n"
     if (len(code.encode()) > MAX_PROJECT_BYTES or shared._REFUSED.search(code)
-            or len(goals) != len(set(goals)) or len(goals) != 8 + 4*len(pairs)
+            or len(goals) != len(set(goals)) or len(goals) != common_count + (5 if explicit_subjects else 4)*len(pairs)
             or [s[14:] for s in code.splitlines() if s.startswith("#print axioms ")] != goals
             or _pins() != _IMPORTED_PINS):
         raise ValueError("inconsistent paired ground comparison")
-    return {**shared_report, "schema": "legal-source-paired-ground-comparison/v1",
-            "shared_lean_sha256": shared_report["lean_sha256"], "lean_source": code, "lean_sha256": _sha(code),
-            "pairs": pairs, "goals": goals, "operator_distribution_assumed": False,
-            "actor_attachment_verified": False, "legal_authority": False,
-            "scope": ("Two separate ground modalities under one declared actor and one DCEC interpretation. "
-                      "FOL and temporal FOL represent only content. No statutory attachment or norm truth.")}
+    report = {**shared_report, "schema": "legal-source-paired-ground-comparison/v1",
+              "shared_lean_sha256": shared_report["lean_sha256"], "lean_source": code, "lean_sha256": _sha(code),
+              "pairs": pairs, "goals": goals, "operator_distribution_assumed": False,
+              "actor_attachment_verified": False, "legal_authority": False,
+              "scope": ("Two separate ground modalities under one declared actor and one DCEC interpretation. "
+                        "FOL and temporal FOL represent only content. No statutory attachment or norm truth.")}
+    if explicit_subjects:
+        report.update(schema="legal-source-paired-explicit-ground-comparison/v1", source_coreference_verified=False,
+                      scope=("Two separate ground modalities with both subject addresses and one DCEC interpretation. "
+                             "FOL and temporal FOL represent only content. No identity, attachment or norm truth."))
+    return report
 
 
-def validate_paired_ground_comparison(report, requests, *, toolchain):
+def validate_paired_ground_comparison(report, requests, *, toolchain, explicit_subjects=False):
     """Rebuild all five views per branch and the ordered joint declarations."""
-    expected = prepare_paired_ground_comparison(requests, toolchain=toolchain)
+    expected = prepare_paired_ground_comparison(requests, toolchain=toolchain,
+                                                explicit_subjects=explicit_subjects)
     if type(report) is not dict or _json(report) != _json(expected):
         raise ValueError("paired comparison differs from authoritative regeneration")
     return True

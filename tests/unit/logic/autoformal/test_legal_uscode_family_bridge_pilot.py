@@ -3375,3 +3375,220 @@ def test_paired_modal_inverse_refuses_two_readable_but_different_actors():
     assert pilot.ground_wording_options(terms) == ["Another agency may send copies."]
     with pytest.raises(pilot.Refusal, match="paired_actor_disagreement"):
         pilot.paired_modal_wording_options([_ground_terms(), terms])
+
+
+def _printed_pair(left="The agency", right="the clerk", link=", but ", *, first="shall", second="may",
+                  x="records", y="copies", heading=""):
+    text = f"{heading}{left} {first} retain {x}{link}{right} {second} send {y}."
+    src = dict(id="both", source_text=text, source_sha256=hashlib.sha256(text.encode()).hexdigest())
+    rows = [_literal_prediction(left, first, "retain", x)[1], _literal_prediction(right, second, "send", y)[1]]
+    return src, rows
+
+
+@pytest.mark.parametrize("link", [" and ", ", and ", "; and ", " but ", ", but ", "; but "])
+def test_paired_explicit_subjects_keep_each_actor_and_source_byte(link):
+    heading = "(d) Précis 𝄞\n(I) (iv) "
+    s, preds = _printed_pair(link=link, x="a résumé", y="𝄞 records", first="shall not", heading=heading)
+    original = deepcopy([s, preds])
+    t = s["source_text"]
+    opts = {"explicit_subjects": True}
+    with pytest.raises(pilot.Refusal):
+        pilot.paired_modal_positions(t)
+    m = pilot.paired_modal_positions(t, **opts)
+    assert m["schema"] == "legal-source-paired-explicit-modal-positions/v1"
+    assert m["scope"] == "two_printed_subject_hypothesis" and m["tier"] == "simple"
+    assert m["prefix"] == [0, len(heading)] and "actor" not in m
+    assert [t[slice(*p)] for p in m["actors"]] == ["The agency", "the clerk"]
+    assert [t[slice(*p)] for p in m["modals"]] == ["shall not", "may"]
+    assert t[slice(*m["connector"])] == link and m["source_sha256"] == s["source_sha256"]
+    left, right = m["views"]
+    assert heading + left["source_text"][:-1] + link + right["source_text"] == t
+    assert [len(v["pieces"]) for v in m["views"]] == [2, 1]
+    for v, pred in zip(m["views"], preds, strict=True):
+        part = v["source_text"]
+        assert pred["source_sha256"] == v["source_sha256"] == hashlib.sha256(part.encode()).hexdigest()
+        for piece in v["pieces"]:
+            a, b, c, d = piece["source"]
+            i, j, k, l = piece["projection"]
+            assert t[a:b] == part[i:j]
+            assert t[a:b].encode() == t.encode()[c:d] == part.encode()[k:l]
+            assert len(t[:a].encode()) == c and len(part[:i].encode()) == k
+    result = pilot.paired_modal_requests_for_predictions(s, preds, "0"*64, **opts)
+    assert result["layout"] == m and result["schema"] == "legal-source-paired-explicit-modal-requests/v1"
+    assert [s, preds] == original
+    assert not any(result[k] for k in ("actor_attachment_verified", "source_semantics_verified", "formalized",
+                                        "admitted", "source_binding_verified", "checkpoint_authenticated"))
+    for i, req in enumerate(result["requests"]):
+        assert req["candidate"]["canonical_ir"] == preds[i//3]["canonical_ir"]
+        assert req["occurrence_bindings"][0]["facets"]["actor"]["source_text"] == t[slice(*m["actors"][i//3])]
+    assert [q["family"] for q in result["requests"]] == list(pilot.FAMILIES)*2
+    proof = pilot.gate.prepare_paired_ground_comparison(result["requests"], toolchain="leanprover/lean4:v4.34.1", **opts)
+    terms = [pilot.gate.recover_shared_ground_terms(**v) for v in proof["pairs"][0]["inverse"]]
+    choices = pilot.paired_modal_wording_options(terms, **opts)
+    assert len(set(choices)) == len(choices) == 18
+    assert t[len(heading):] in choices
+    assert all(x.startswith("The agency ") and "the clerk may send 𝄞 records." in x for x in choices)
+    with pytest.raises(pilot.Refusal):
+        pilot.paired_modal_wording_options(terms)
+
+
+@pytest.mark.parametrize("text", [
+    "The agency may issue copies and must file notices.",
+    "The agency may issue copies or the clerk must file notices.",
+    "The agency may issue copies and it must file notices.",
+    "The agency may issue copies and the clerk or the board must file notices.",
+    "The agency may issue copies and the clerk and the board must file notices.",
+    "The agency may issue copies and the Secretary under must file notices.",
+    "The agency may issue copies and any other persons it must file notices.",
+    "The agency may issue copies and the clerk must file notices if approved.",
+    "The agency may issue copies if requested and the clerk must file notices.",
+    "The agency may issue copies, but the clerk must never file notices.",
+    "The agency may issue copies and the clerk may only file notices.",
+    "The agency may issue copies and the clerk must file or send notices.",
+    "The agency may issue copies and the clerk must file notices or a copy.",
+    "The agency may issue copies and the clerk must file notices and may seal records.",
+    "The agency may issue copies and the clerk must file.",
+    "The agency may issue copies and the clerk must file records",
+    "The agency may issue copies and the clerk must file notices..\n",
+    "The agency may issue copies\nand the clerk must file records.",
+    "The agency may issue copies and the clerk  must file records.",
+    "The agency may issue copies and the clerk May file records.",
+    "The agency may, but the clerk shall file notices.",
+    "The agency may issue copies and the board which oversees it shall file notices.",
+])
+def test_paired_explicit_subjects_decline_unsupported_attachments(text):
+    with pytest.raises(pilot.Refusal):
+        pilot.paired_modal_positions(text, explicit_subjects=True)
+
+
+@pytest.mark.parametrize("change", ["swap", "actor", "reuse", "missing", "source", "date", "action", "force"])
+def test_paired_explicit_subjects_no_decoded_edits(change):
+    s, preds = _printed_pair()
+    q = preds[1]
+    if change == "swap":
+        preds.reverse()
+    elif change == "actor":
+        q["canonical_ir"]["rules"][0]["actor"] = "The agency"
+    elif change == "reuse":
+        preds[1] = deepcopy(preds[0])
+    elif change == "missing":
+        preds.pop()
+    elif change == "source":
+        s["source_sha256"] = "1"*64
+    elif change == "date":
+        q["canonical_ir"]["rules"][0]["temporal"] = ["today"]
+    elif change == "action":
+        q["span_diagnostics"]["facets"]["action"]["char_end"] += 1
+    else:
+        q["canonical_ir"]["rules"][0]["modality"] = "O"
+    with pytest.raises(pilot.Refusal):
+        pilot.paired_modal_requests_for_predictions(s, preds, "0"*64, explicit_subjects=True)
+
+
+@pytest.mark.parametrize("invalid", [0, 1, "yes", None, []])
+def test_paired_explicit_subjects_opt_in_only(invalid, tmp_path):
+    s, preds = _paired_modal_case()
+    opts = {"explicit_subjects": invalid}
+    with pytest.raises(pilot.Refusal):
+        pilot.paired_modal_positions(s["source_text"], **opts)
+    with pytest.raises(pilot.Refusal):
+        pilot.paired_modal_requests_for_predictions(s, preds, "0"*64, **opts)
+    with pytest.raises(pilot.Refusal):
+        pilot.paired_modal_wording_options([_ground_terms(), _ground_terms("may")], **opts)
+    with pytest.raises(pilot.Refusal):
+        pilot.recover_paired_indexed_wording([], release_root=tmp_path, revision="0"*40, partitions=object(), **opts)
+    assert not list(tmp_path.iterdir())
+
+
+def test_paired_explicit_subjects_duplicate_actor_does_not_erase_second_mention():
+    s, preds = _printed_pair(right="The agency", x="records and copies")
+    args = dict(explicit_subjects=True)
+    request = pilot.paired_modal_requests_for_predictions(s, preds, "f"*64, **args)
+    layout = request["layout"]
+    assert layout["tier"] == "nested" and layout["actors"][0] != layout["actors"][1]
+    assert layout["views"][1]["source_text"] == "The agency may send copies."
+    assert len(layout["views"][1]["pieces"]) == 1
+    assert all("The agency" in v["source_text"] for v in layout["views"])
+    with pytest.raises(pilot.Refusal):
+        pilot.paired_modal_positions(s["source_text"])
+
+
+def test_paired_explicit_subjects_graph_disambiguates_only_with_correct_context(tmp_path, monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
+
+    args = _wording_graph(tmp_path, monkeypatch, scenario="paired_explicit")
+    src, preds = _printed_pair()
+    explicit = dict(explicit_subjects=True)
+    binding = pilot.paired_modal_requests_for_predictions(src, preds, "a"*64, **explicit)
+    report = pilot.gate.prepare_paired_ground_comparison(binding["requests"], toolchain="leanprover/lean4:v4.34.1",
+                                                        **explicit)
+    terms = [pilot.gate.recover_shared_ground_terms(**v) for v in report["pairs"][0]["inverse"]]
+    first, second, other = [f"sha256:{k:064x}" for k in (4, 5, 77)]
+    items = [terms]*3
+    answer = pilot.recover_paired_indexed_wording(items, section_node_cids=[first, second, other], **args, **explicit)
+    assert answer["schema"] == "legal-uscode-indexed-paired-explicit-wording/v1" and answer["unique_queries"] == 12
+    assert all(row["status"] == "multiple_alignments" for row in answer["rows"])
+    one, two, three = answer["section_rows"]
+    assert [v["status"] for v in [one, two, three]] == ["unique_span", "unique_fragment", "no_match"]
+    assert one["text"] == two["text"] == src["source_text"]
+    assert two["containment"]["relative"]["byte_start"] == len("(a) Café 𝄞\n".encode())
+    meta, refs = _read_fragment_hosts(args, ingest, ["usc:us:5:552", "usc:us:5:553"], src["source_text"])
+    checks = dict(terms=items, originals=[refs[second]]*3, hosts=meta["hosts"], release_id=meta["release"],
+                  partitions=args["partitions"])
+    check = pilot.compare_paired_wording_origins
+    pin = pilot._digest(answer)
+    with pytest.raises(pilot.Refusal):
+        check(answer, answer_sha256=pin, **checks)
+    result = check(answer, answer_sha256=pin, **checks, **explicit)
+    assert result["schema"] == "legal-uscode-paired-explicit-wording-origin-comparison/v1"
+    assert [v["status"] for v in result["section_rows"]] == ["different_occurrence", "same_occurrence", "withheld"]
+    assert [v["position_loss"] for v in result["section_rows"]] == [len(src["source_text"]), 0, len(src["source_text"])]
+    assert not any(result[k] for k in ("source_semantics_verified", "formalized", "admitted", "training_qualified"))
+    for fault in ("byte", "key", "scope", "schema", "term"):
+        altered = deepcopy(answer)
+        if fault == "byte":
+            altered["section_rows"][1]["containment"]["relative"]["byte_start"] += 1
+        elif fault == "key":
+            altered["section_rows"][1]["containment"]["selector"]["source_span_id"] = "wrong"
+        elif fault == "scope":
+            altered["scope"] = pilot._PAIRED_WORDING_SCOPE
+        elif fault == "schema":
+            altered["schema"] = "legal-uscode-indexed-paired-wording/v1"
+        else:
+            altered["section_rows"][1]["terms_sha256"] = "4"*64
+        with pytest.raises(pilot.Refusal):
+            check(altered, answer_sha256=pilot._digest(altered), **checks, **explicit)
+    with pytest.raises(pilot.Refusal):
+        check(answer, answer_sha256=pin, **dict(checks, terms=[terms[::-1]]*3), **explicit)
+
+
+@pytest.mark.parametrize("link", [", and ", "; and ", ", but ", "; but "])
+@pytest.mark.parametrize("suffix", ["notices and the records", "notices and a register"])
+def test_paired_explicit_subjects_skip_only_ambiguous_inverse_joins(link, suffix):
+    src, rows = _printed_pair(link=link, x=suffix)
+    opts = {"explicit_subjects": True}
+    reqs = pilot.paired_modal_requests_for_predictions(src, rows, "1"*64, **opts)["requests"]
+    q = pilot.gate.prepare_paired_ground_comparison(reqs, toolchain="leanprover/lean4:v4.34.1", **opts)
+    terms = [pilot.gate.recover_shared_ground_terms(**x) for x in q["pairs"][0]["inverse"]]
+    saved = deepcopy(terms)
+    expected = []
+    for cue in ("must", "shall"):
+        for join in (" and ", " but "):
+            left, right = f"The agency {cue} retain {suffix}", "the clerk may send copies."
+            with pytest.raises(pilot.Refusal, match="one_printed_subject_split_required"):
+                pilot.paired_modal_positions(left + join + right, **opts)
+            for punct in (",", ";"):
+                line = left + punct + join + right
+                layout = pilot.paired_modal_positions(line, **opts)
+                assert [v["source_text"] for v in layout["views"]] == [left + ".", right]
+                expected.append(line)
+    assert len(expected) == 8 and src["source_text"] in expected
+    assert pilot.paired_modal_wording_options(terms, **opts) == expected
+    assert terms == saved
+
+
+def test_paired_explicit_subjects_do_not_skip_disallowed_action():
+    bad = [_ground_terms(suffix="notices or copies"),
+           _ground_terms("may", "send", suffix="copies")]
+    with pytest.raises(pilot.Refusal, match="printed_action_needs_context"):
+        pilot.paired_modal_wording_options(bad, explicit_subjects=True)
