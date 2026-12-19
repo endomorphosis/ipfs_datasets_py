@@ -907,6 +907,44 @@ def test_benchmark_packet_intake_refuses_inconsistent_declared_digest(mutation) 
         ExternalLegalExpertBenchmarkPacket.from_mapping(payload)
 
 
+@pytest.mark.parametrize("pinned", [False, True], ids=["legacy", "pinned"])
+@pytest.mark.parametrize(("scope", "alias", "conflict"), [
+    pytest.param("packet", "id", "another-fictional-packet", id="packet-id"),
+    pytest.param("packet", "text", "An alternate fictional source provision.", id="source-text"),
+    pytest.param("citation", "text", "Fictional Procedure Act 99", id="citation-text"),
+    pytest.param("citation", "source_document_id", "another-fictional-source", id="source-id"),
+    pytest.param("citation", "source_url", "https://example.invalid/other-edition", id="source-url"),
+    pytest.param("citation", "source_span", {"start": False, "end": 151}, id="span-offset-type"),
+])
+def test_benchmark_packet_intake_refuses_conflicting_reference_aliases(pinned, scope, alias, conflict):
+    packet = _packets()[0]
+    payload = packet.to_dict(include_digest=pinned)
+    fields = payload if scope == "packet" else payload["citations"][0]
+    fields[alias] = conflict
+
+    with pytest.raises(LegalIRExternalBenchmarkError, match=rf"conflicting.*\b{alias}\b"):
+        ExternalLegalExpertBenchmarkPacket.from_mapping(payload)
+
+
+@pytest.mark.parametrize("alias_only", [False, True], ids=["agreeing", "alias-only"])
+def test_benchmark_packet_reference_aliases_preserve_the_canonical_digest(alias_only):
+    packet = _packets()[0]
+    payload = packet.to_dict()
+    pairs = [(payload, "packet_id", "id"), (payload, "source_text", "text")]
+    citation = payload["citations"][0]
+    pairs.extend((citation, name, alias) for name, alias in (
+        ("citation", "text"), ("source_id", "source_document_id"),
+        ("url", "source_url"), ("span", "source_span"),
+    ))
+    for fields, primary, alias in pairs:
+        fields[alias] = fields.pop(primary) if alias_only else fields[primary]
+    if not alias_only:
+        citation["text"] = "5 USC § 552a (e)(4)"
+        citation["source_span"] = dict(reversed(tuple(citation["source_span"].items())))
+
+    assert ExternalLegalExpertBenchmarkPacket.from_mapping(payload).to_dict() == packet.to_dict()
+
+
 @pytest.mark.parametrize("field", ["citations", "proof_obligations"])
 @pytest.mark.parametrize("pinned", [False, True], ids=["legacy", "pinned"])
 @pytest.mark.parametrize("invalid_row", [None, "unparsed requirement"], ids=["null", "text"])

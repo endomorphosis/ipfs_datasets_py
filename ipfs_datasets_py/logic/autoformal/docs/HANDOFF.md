@@ -13306,6 +13306,14 @@ Training-cycle receipts now record the registered candidate's base checkpoint. T
 
 Reviewed normative admission now treats a separately exported complete typed AST root or signature as review input. An exact copy, including a reformatted copy, cannot serve as independent review or definition-use process evidence. A separate process record can still cite those inputs. Twelve baseline cases reproduced the eligibility gap and all 92 selected local checks passed on signed fictional fixtures. The fixtures retain their zero production and gold masks.
 
+Rich retrieval and saved retention comparison now screen the exact standalone root of each held-out typed formula before the producer or scorer runs. A copied root in otherwise signed TRAIN material exposed the answer even when its expression envelope was absent. An unrelated formula and a shared signature remain usable. Three baseline cases reproduced the gap and all 75 selected local checks passed on fictional reviewed inputs.
+
+External benchmark packets now check conflicting explicit aliases for source text, packet identity and citation provenance before verifying the canonical digest. Matching aliases and historical alias-only inputs retain their canonical identities. Twelve baseline cases reproduced the acceptance of contradictory metadata. All 436 selected local benchmark and promotion checks passed.
+
+The profiled Llama parent now joins the saved generation and evaluation to the selected ordered source rows and checkpoint declarations. It checks recorded terminal evidence and recomputes full-target scores before accepting closeout. Ten baseline cases reproduced acceptance of inconsistent or missing evidence. All 42 local Llama and Qwen saved-output checks passed. This qualification used authored software fixtures.
+
+The finite modal comparison now retains witnessed applicability when both typed and projected observations establish the outer guard and the body exhausts its step budget. Truth stays unmeasured, while a disagreement between known observations still fails. Two baseline cases reproduced lost applicability or hidden disagreement. All 92 owning checks passed, and a separate fictional replay confirmed the unchanged 3,000,000-step limit.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer

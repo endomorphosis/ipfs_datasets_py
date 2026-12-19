@@ -293,26 +293,29 @@ def _check_profiled_qwen_loader_output(loader, request):
         raise ValueError("Qwen2 saved loader identity, checkpoint pair or scope differs")
 
 
-def _check_profiled_qwen_evaluation_outputs(cycle, request, evaluation, generation, commitment_sha256):
-    """Join Qwen v9/v10 saved dispositions to their original request and scorer."""
+def _check_profiled_evaluation_outputs(cycle, request, evaluation, generation, commitment_sha256):
+    """Join explicitly profiled saved dispositions to the original request and scorer."""
     from ...logic.autoformal import training_cycle_inputs as inputs
     from . import autoencoder_training_worker as worker
     from .legal_ir_evaluation_artifacts import _check_reviewed_generation_terminal
 
+    scope = request["schema"].rsplit("/", 1)[1]
+    profiled_qwen = scope in ("v9", "v10")
+    family = "Qwen2" if profiled_qwen else "Llama"
     metadata = evaluation.get("metadata") if type(evaluation) is dict else None
     if (type(metadata) is not dict or evaluation.get("schema_version") != "legal-ir-evaluation-artifact-v1"
             or type(generation.get("calls")) is not int or generation["calls"] != 1
             or generation.get("input_commitment_sha256") != commitment_sha256
             or metadata.get("source_generation_input_commitment_sha256") != commitment_sha256
             or worker._json_bytes(metadata.get("source_generation_observation")) != worker._json_bytes(generation)):
-        raise ValueError("Qwen2 evaluation must bind the original generation observation")
+        raise ValueError(f"{family} evaluation must bind the original generation observation")
 
     rows = worker._parse_json(worker._reviewed_decoder_artifact(
         worker.CheckpointArtifact.from_dict(request["rows_artifact"]), limit=REVIEWED_EVALUATION_OUTPUT_LIMIT))
     if type(rows) is not list or type(cycle.get("input_count")) is not int or cycle["input_count"] != len(rows):
-        raise ValueError("Qwen2 evaluation population differs from the original request")
+        raise ValueError(f"{family} evaluation population differs from the original request")
     _reviewed_evaluation_measurement_cases(rows, evaluation, generation, request["checkpoint_declarations"],
-        source_only=request["schema"] == "reviewed-source-evaluation-request/v9", allow_pre_generation_error=True)
+        source_only=scope in ("v7", "v9"), allow_pre_generation_error=True)
 
     payload = evaluation["compiler_artifact"]["reviewed_source_span_producer_evaluation"]
     last = generation["last_call"]
@@ -320,7 +323,7 @@ def _check_profiled_qwen_evaluation_outputs(cycle, request, evaluation, generati
     if (payload.get("declared_compiler_identity") != request["compiler_commit"] or
             (last["completed"] is True or arguments_sha256 is not None) and
             worker._digest(inputs._reviewed_wire(payload["producer_arguments"])) != arguments_sha256):
-        raise ValueError("Qwen2 evaluation compiler or producer arguments differ from the saved call")
+        raise ValueError(f"{family} evaluation compiler or producer arguments differ from the saved call")
     if last["completed"] is True:
         raw = last["raw_generation_outputs"]
         fields = {"id", "unit_id", "outcome", "candidate", "generated_token_ids", "generated_text", "reason"}
@@ -333,8 +336,7 @@ def _check_profiled_qwen_evaluation_outputs(cycle, request, evaluation, generati
                        or item["outcome"] not in ("complete", "abstained", "incomplete", "invalid")
                        or (item["outcome"] != "complete" and item["candidate"] is not None)
                        for row, item in zip(rows, raw, strict=True))):
-            raise ValueError("Qwen2 evaluation dispositions differ from the ordered generation evidence")
-        scope = request["schema"].rsplit("/", 1)[1]
+            raise ValueError(f"{family} evaluation dispositions differ from the ordered generation evidence")
         receipt = last.get("input_receipt")
         tokenizer = receipt.get("tokenizer_contract") if type(receipt) is dict else None
         if type(tokenizer) is not dict or tokenizer.get("schema") != "reviewed-decoder-tokenizer-contract/v2":
@@ -344,23 +346,27 @@ def _check_profiled_qwen_evaluation_outputs(cycle, request, evaluation, generati
                 or type(bos) is not int or type(eos) is not int
                 or not (0 <= bos < vocab and 0 <= eos < vocab) or bos == eos):
             raise ValueError(f"{scope} saved tokenizer vocabulary and BOS/EOS differ")
-        expected_tokens = {"vocab_size": vocab, "bos_token_id": bos, "eos_token_id": eos}
-        if scope == "v9":
-            contexts = worker._parse_json(worker._reviewed_decoder_artifact(
-                worker.CheckpointArtifact.from_dict(request["source_contexts_artifact"]), limit=4 * 1024**2))
-            contexts_sha256 = worker._digest(inputs._reviewed_wire(contexts))
-            decoder = _replay_saved_source_inputs(
-                last, request, rows, contexts, contexts_sha256, expected_tokens, scope=scope)
-        else:
-            decoder = _replay_saved_rich_generation_inputs(last, request, payload["producer_arguments"],
-                generation["input_commitment"], expected_tokens)
+        decoder = None
+        if profiled_qwen:
+            expected_tokens = {"vocab_size": vocab, "bos_token_id": bos, "eos_token_id": eos}
+            if scope == "v9":
+                contexts = worker._parse_json(worker._reviewed_decoder_artifact(
+                    worker.CheckpointArtifact.from_dict(request["source_contexts_artifact"]), limit=4 * 1024**2))
+                contexts_sha256 = worker._digest(inputs._reviewed_wire(contexts))
+                decoder = _replay_saved_source_inputs(
+                    last, request, rows, contexts, contexts_sha256, expected_tokens, scope=scope)
+            else:
+                decoder = _replay_saved_rich_generation_inputs(last, request, payload["producer_arguments"],
+                    generation["input_commitment"], expected_tokens)
+        time_limit_supported = profiled_qwen or request["generation_policy"]["max_generation_seconds"] is not None
         for item in raw:
             _check_reviewed_generation_terminal(item, vocab=vocab, bos=bos, eos=eos,
-                max_output_tokens=request["max_output_tokens"], scope=scope, time_limit_supported=True)
-            _replay_reviewed_generation_text(item, decoder, scope=scope)
+                max_output_tokens=request["max_output_tokens"], scope=scope, time_limit_supported=time_limit_supported)
+            if decoder is not None:
+                _replay_reviewed_generation_text(item, decoder, scope=scope)
             _check_reviewed_full_generation_body(item, scope=scope)
     elif last.get("producer_outputs") is not None:
-        raise ValueError("Qwen2 failed generation cannot contain successful producer outputs")
+        raise ValueError(f"{family} failed generation cannot contain successful producer outputs")
 
 
 def _build_parent_typed_structure_audit(cycle, request, cycle_reference, request_sha256, source_pins):
@@ -1611,13 +1617,14 @@ def _check_reviewed_evaluation_outputs(cycle, request, *, physical_corpus_handof
     digest_omitted = request["schema"] == REVIEWED_DIGEST_OMITTED_EVALUATION_REQUEST_SCHEMA
     source_bound = request["schema"] == REVIEWED_SOURCE_BOUND_EVALUATION_REQUEST_SCHEMA
     profiled_qwen = request["schema"] in ("reviewed-source-evaluation-request/v9", "reviewed-source-evaluation-request/v10")
+    profiled_llama = request["schema"] in ("reviewed-source-evaluation-request/v7", "reviewed-source-evaluation-request/v8")
     evaluation_bytes = None
     source_bound_outputs = {}
     for name, path in paths.items():
         reference = worker.CheckpointArtifact.from_dict(descriptors[name])
         if reference.path != path:
             raise ValueError("reviewed output artifact path differs from original request")
-        load_evaluation = (digest_omitted or profiled_qwen) and name == "evaluation"
+        load_evaluation = (digest_omitted or profiled_qwen or profiled_llama) and name == "evaluation"
         check_qwen_loader = profiled_qwen and name == "loader"
         body = worker._reviewed_decoder_artifact(reference, limit=REVIEWED_EVALUATION_OUTPUT_LIMIT,
                                                  load=load_evaluation or check_qwen_loader or source_bound)
@@ -1673,9 +1680,9 @@ def _check_reviewed_evaluation_outputs(cycle, request, *, physical_corpus_handof
             expected = ("reviewed-decoder-qwen2-profiled-producer/v1:" if qwen2 else "reviewed-decoder-profiled-producer/v1:") + commitment_sha256
         if generation.get("input_profile_id") != expected:
             raise ValueError("generation output profile identity differs from its full commitment")
-        if profiled_qwen:
-            _check_profiled_qwen_evaluation_outputs(cycle, request, worker._parse_json(evaluation_bytes), generation,
-                                                    commitment_sha256)
+        if profiled_qwen or profiled_llama:
+            _check_profiled_evaluation_outputs(cycle, request, worker._parse_json(evaluation_bytes), generation,
+                                               commitment_sha256)
         if digest_omitted:
             loader = worker._parse_json(worker._reviewed_decoder_artifact(
                 worker.CheckpointArtifact.from_dict(descriptors["loader"]), limit=REVIEWED_EVALUATION_OUTPUT_LIMIT))

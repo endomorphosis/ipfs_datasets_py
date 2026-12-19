@@ -2286,10 +2286,10 @@ def test_reviewed_inference_profiled_generation_original_parent_policy_matches_r
         with pytest.raises(ValueError):inference._check_reviewed_generation_policy(request,policy)
 
 
-@pytest.mark.parametrize('damage',[None,'generation','profile_id','schema'])
+@pytest.mark.parametrize('damage',['missing-measurement','generation','profile_id','schema'])
 def test_reviewed_inference_profiled_generation_output_commitment_checked_after_bytes(tmp_path,damage):
     worker,request,policy=_reviewed_profiled_parent_policy_data(tmp_path,'producer');output=Path(request['output_directory']);output.mkdir()
-    commitment={**policy,'source_sha256':request['source_sha256'],'fixture':'opaque evaluator joins stay separate'}
+    commitment={**policy,'source_sha256':request['source_sha256'],'fixture':'policy-only commitment'}
     generation={'schema':'reviewed-decoder-source-producer-observation/v3','input_commitment':commitment,
         'input_profile_id':'reviewed-decoder-profiled-producer/v1:'+worker._digest(worker._json_bytes(commitment))}
     if damage=='generation':generation['input_commitment']['generation_policy']['max_generation_seconds']=2.0
@@ -2299,9 +2299,9 @@ def test_reviewed_inference_profiled_generation_output_commitment_checked_after_
     for name,value in (('evaluation',{}),('loader',{}),('generation',generation)):
         path=output/(name+'.json');path.write_bytes(worker._json_bytes(value));paths[name]=str(path);descriptors[name]={'path':str(path),'sha256':_sha(path),'bytes':path.stat().st_size}
     cycle={'output_artifacts':descriptors,'inference':{'profile':request['schema'],**paths}}
-    if damage is None:inference._check_reviewed_evaluation_outputs(cycle,request)
-    else:
-        with pytest.raises(ValueError):inference._check_reviewed_evaluation_outputs(cycle,request)
+    diagnostic = "original generation observation" if damage == "missing-measurement" else None
+    with pytest.raises(ValueError, match=diagnostic):
+        inference._check_reviewed_evaluation_outputs(cycle, request)
 
 
 
@@ -7337,3 +7337,51 @@ def test_reviewed_inference_v12_replays_live_train_custody_without_exposing_targ
         "training_input_receipt_sha256": worker._digest(worker._json_bytes(prepared)),
     }
     assert not Path(spec.output_directory).exists()
+
+
+@pytest.mark.parametrize("rich", [False, True], ids=["source-v7", "rich-v8"])
+@pytest.mark.parametrize(("damage", "diagnostic"), [
+    (None, None),
+    ("missing-evaluation", "original generation observation"),
+    ("source", "source/output join"),
+    ("unit", "ordered generation evidence"),
+    ("terminal", "incomplete output contradicts"),
+    ("score", "original metric observation"),
+])
+def test_reviewed_inference_llama_joins_saved_generation_measurement(tmp_path, rich, damage, diagnostic):
+    worker, request, generation, evaluation, write = _reviewed_Qwen2_saved_output_case(
+        tmp_path, rich=rich, complete=True)
+    request["schema"] = "reviewed-source-evaluation-request/v8" if rich else "reviewed-source-evaluation-request/v7"
+    request["runtime_profile"] = "builtin-llama-bfloat16/v1"
+    request["generation_policy"] = {
+        "schema": "reviewed-decoder-generation-policy/v1",
+        "generation_profile": "builtin-llama-shared-prefix-kv/v1",
+        "conditioning_profile": "chatml-complete-legal-ir/v1",
+        "max_generation_seconds": 20.0,
+    }
+    commitment = generation["input_commitment"]
+    commitment.pop("runtime_profile")
+    commitment.update(schema="reviewed-decoder-source-producer-policy/v3",
+                      generation_policy=request["generation_policy"])
+    commitment_sha = worker._digest(worker._json_bytes(commitment))
+    generation.update(schema="reviewed-decoder-source-producer-observation/v3",
+        input_commitment_sha256=commitment_sha,
+        input_profile_id="reviewed-decoder-profiled-producer/v1:" + commitment_sha)
+    evaluation["metadata"]["source_generation_input_commitment_sha256"] = commitment_sha
+    payload = evaluation["compiler_artifact"]["reviewed_source_span_producer_evaluation"]
+    if damage == "missing-evaluation":
+        evaluation.clear()
+    elif damage == "source":
+        payload["producer_arguments"][0]["source_text"] += " changed"
+    elif damage == "unit":
+        generation["last_call"]["raw_generation_outputs"][0]["unit_id"] = "other-unit"
+    elif damage == "terminal":
+        generation["last_call"]["raw_generation_outputs"][-1]["reason"] = "output_limit_without_eos"
+    elif damage == "score":
+        evaluation["metrics"]["complete_norm_payload"] = {}
+    cycle = write()
+    if diagnostic is None:
+        inference._check_reviewed_evaluation_outputs(cycle, request)
+    else:
+        with pytest.raises(ValueError, match=diagnostic):
+            inference._check_reviewed_evaluation_outputs(cycle, request)

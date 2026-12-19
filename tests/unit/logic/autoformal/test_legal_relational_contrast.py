@@ -60,6 +60,82 @@ def test_partial_joint_truth_or_unknown_activation_does_not_establish_a_contrast
     assert not result["coexistence_witnessed"] and not result["both_active_separation_witnessed"]
 
 
+@pytest.mark.parametrize(
+    ("expensive_part", "activation", "count", "alter_projection"),
+    [
+        ("consequent", True, "only_left_active", False),
+        ("antecedent", None, "unknown", False),
+        (None, True, "only_left_active", False),
+        ("consequent", True, "only_left_active", True),
+    ],
+)
+def test_bounded_modal_comparison_tracks_witnessed_activation(
+    monkeypatch, expensive_part, activation, count, alter_projection
+):
+    from tests.unit.logic.autoformal.test_legal_relational_norm_v1 import Builder, request_for, wire
+
+    monkeypatch.setattr(c, "_MAX_STEPS", 40)
+
+    def authored(guard, expensive):
+        builder = Builder()
+        condition = builder.atom(guard, "actor")
+        action = builder.atom("FileReport", "actor")
+        binders = [(f"item{i}", "forall") for i in range(3)]
+        if expensive == "antecedent":
+            condition = builder.quantify(condition, binders)
+        if expensive == "consequent":
+            action = builder.quantify(action, binders)
+        rule = builder.binary("implies", condition, builder.modal("O", action))
+        raw = wire(request_for(builder, rule,
+                               [(guard, ("actor",)), ("FileReport", ("actor",))],
+                               [("actor", "forall")]))
+        return raw, c.sha(raw)
+
+    model = {
+        "case": "one licensed actor",
+        "domains": {"Object": 3},
+        "worlds": 1,
+        "at": 0,
+        "atoms": {"Licensed": [[0, 0]], "Notified": [],
+                  "FileReport": [[0, actor] for actor in range(3)]},
+        "modal": {"O": [2]},
+    }
+    requests = {"licensed": authored("Licensed", expensive_part),
+                "notified": authored("Notified", None)}
+    parameters = {
+        "subject_sha256": "a"*64,
+        "assumptions": "Fictional finite valuation with one licensed actor and no notified actors.",
+    }
+    if alter_projection:
+        prepare = c.bridge.prepare_relational_norm_v1
+
+        def wrong_projection(raw, *, expected_request_sha256):
+            report = prepare(raw, expected_request_sha256=expected_request_sha256)
+            projected_condition = report["native_ast"]["formula"]["left"]
+            if projected_condition["name"] == "Licensed":
+                projected_condition["name"] = "Notified"
+            return report
+
+        monkeypatch.setattr(c.bridge, "prepare_relational_norm_v1", wrong_projection)
+        with pytest.raises(ValueError, match="projection changes truth or activation"):
+            c.compare_alternatives(requests, [model], **parameters)
+        return
+
+    result = c.compare_alternatives(requests, [model], **parameters)
+    assert result["comparison"]["observations"] == [
+        observation(model["case"], True if expensive_part is None else None, True, activation, False),
+    ]
+    pair, = result["comparison"]["pairs"]
+    assert pair["counts"] == {count: 1}
+    assert pair["activation_differs"] is (activation is True)
+    assert pair["disagreement"] == {"numerator": 0, "denominator": 0, "rate": None}
+    expected_errors = [
+        {"case": model["case"], "alternative": "licensed", "error": "evaluation_budget"},
+    ] if expensive_part is not None else []
+    assert result["errors"] == expected_errors
+    assert not pair["all_equivalent_proved"] and not pair["unconditional_contradiction_proved"]
+
+
 def test_repeated_rows_nonbool_unknown_context():
     row = observation("case", True, False)
     for bad in ([row, row], [observation("case", 1, False)], [], [row | {"active": [True]}]):
