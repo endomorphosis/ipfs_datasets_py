@@ -625,3 +625,38 @@ def test_single_example_cannot_displace_request_evidence(wrong):
     assert result.audit_validation.accepted
     assert result.accepted is (wrong == "none")
     assert bool(inputs) is (wrong == "none")
+
+
+@pytest.mark.parametrize("change", ["modal", "span", "invalid-spans", "matching", "unbound"])
+@pytest.mark.parametrize("companion", ["repeat", "distinct"])
+def test_audit_multiple_examples_keep_request_commitments(change, companion):
+    sample, _, response = _audit(_ONE_FORMULA_TEXT)
+    other, _, _ = _audit("The board shall retain records.")
+    assert other.modal_ir.canonical_hash() != sample.modal_ir.canonical_hash()
+    spans = owner._source_span_hashes_for_sample(sample)
+    if change == "span":
+        spans[next(iter(spans))] = "0" * 64
+    evidence = {
+        "modal_ir_hash": other.modal_ir.canonical_hash() if change == "modal" else sample.modal_ir.canonical_hash(),
+        "source_span_hashes": ["invalid"] if change == "invalid-spans" else spans,
+    }
+    if change == "unbound":
+        evidence = {}
+    request = LeanstralAuditRequest.build(
+        evidence=evidence, prompt="audit", model="Leanstral", proof_obligation_ids=response.proof_obligation_ids,
+    )
+    backend, inputs, _ = _bound_registry_backend()
+    report = owner.verify_leanstral_audit(
+        request, replace(response, request_id=request.request_id),
+        examples=[sample, sample if companion == "repeat" else other],
+        config=owner.LeanstralVerifierConfig(canonical_recompile_backend="legal", run_modal_bridge=False),
+        lean_kernel_backend=backend, lean_kernel_bounds=replace(_BOUND_LIMITS, timeout_ms=15_000),
+    )
+    assert report.audit_validation.accepted
+    assert len(report.compiler_checks) == 2
+    expected = change == "unbound" or (change == "matching" and companion == "repeat")
+    assert report.accepted is expected
+    assert ("lean" in report.verified_by) is expected
+    assert bool(inputs) is expected
+    if not expected:
+        assert any(not check.accepted for check in report.compiler_checks)

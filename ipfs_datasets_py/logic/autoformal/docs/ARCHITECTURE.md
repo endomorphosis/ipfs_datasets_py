@@ -342,6 +342,20 @@ modal prover cannot claim Lean attribution. When the request and witness
 use different span encodings, the verifier checks both the raw text hash
 and the offset-bearing attestation against the recompiled sample.
 
+A modal hash or span map at the top of a request constrains **every**
+supplied example. Repeating a witness cannot remove a constraint. For a
+cluster of different samples, keep their separate hashes with each
+example. The supported span encodings are `raw_span_v1` and
+`introspection_packet_v1`.
+
+The direct [Hammer candidate check](../../modal/leanstral_verifier.py)
+validates the response against the request before constructing its task.
+It checks all supplied copies for compiler and span failures. When the
+semantic context names a sample, that ID must match the recompiled
+sample. Its expected and observed text and modal hashes, when supplied,
+must match that sample too. A different sample in the cluster cannot
+replace a missing target.
+
 The [proposal verifier](../../modal/leanstral.py) reconstructs the task
 from the original sample. It checks the actual submitted bodies for the
 main theorem and every supplied registry theorem, using the same source
