@@ -968,10 +968,26 @@ def _check_source_bound_checkpoint_history(request, spec, rows, query_manifest, 
             or type(component.get("component_id")) is not str
             or type(component.get("component_split_guard")) is not dict for component in components):
         raise ValueError("closed source-bound checkpoint TRAIN component receipts required")
-    custody_components = {component["component_id"] for component in components
-                          if "physical_custody" in component["component_split_guard"]}
-    if custody_components != (set(checkpoint_custody) if checkpoint_custody is not None else set()):
+    custody_components = {}
+    for component in components:
+        guard = component["component_split_guard"]
+        if "physical_custody" in guard:
+            component_id = component["component_id"]
+            if component_id in custody_components:
+                raise ValueError("checkpoint TRAIN stage roster repeats a physical custody component")
+            custody_components[component_id] = guard["physical_custody"]
+    if custody_components.keys() != (set(checkpoint_custody) if checkpoint_custody is not None else set()):
         raise ValueError("selected source-bound physical custody must cover the checkpoint TRAIN stage roster")
+    for component_id, staged in custody_components.items():
+        selection = checkpoint_custody[component_id]
+        raw = selection.get("request_raw") if type(selection) is dict else None
+        graph = staged.get("reviewed_corpus_graph") if type(staged) is dict else None
+        if (type(raw) is not bytes or not raw or type(graph) is not dict
+                or type(graph.get("graph_sha256")) is not str or type(graph.get("graph_cid")) is not str
+                or worker._digest(raw) != staged.get("request_sha256")
+                or selection.get("expected_request_sha256") != staged["request_sha256"]
+                or selection.get("expected_reviewed_corpus_graph") != [graph["graph_sha256"], graph["graph_cid"]]):
+            raise ValueError("checkpoint TRAIN stage physical custody differs from selected request or graph")
     history_reference = stage.get("history_artifact")
     if history_reference not in request["source_bound_replay"]["checkpoint_stage_artifacts"]:
         raise ValueError("checkpoint split history must belong to the selected TRAIN stage")
