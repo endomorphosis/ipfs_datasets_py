@@ -100,7 +100,7 @@ def _validate_literal_cue(source, start, end, modality, *, printed_month=None):
     _require(not _calendar_may(source, start, end), "calendar_month_not_modal_permission")
 
 
-def _trigger(source, prediction, modality, *, printed_month=None):
+def _trigger(source, prediction, modality, *, printed_month=None, embedded=False):
     diagnostics = prediction.get("grounding_diagnostics")
     _require(type(diagnostics) is dict and diagnostics.get("trigger_residual_enabled") is True,
              "no_enabled_learned_trigger_diagnostic")
@@ -112,7 +112,13 @@ def _trigger(source, prediction, modality, *, printed_month=None):
     text = source[start:end]
     _require(text == trigger.get("text") and diagnostics.get("trigger_span") == [start, end]
              and diagnostics.get("trigger_text") == text, "trigger_diagnostic_span_disagreement")
-    _validate_literal_cue(source, start, end, modality, printed_month=printed_month)
+    if embedded:
+        layout = embedded_cue_positions(source)
+        _require(printed_month is None and layout["main"] == [start, end] and layout["modality"] == modality
+                 and type(diagnostics["trigger_span"]) is list
+                 and all(type(i) is int for i in diagnostics["trigger_span"]), "embedded_trigger_disagrees")
+    else:
+        _validate_literal_cue(source, start, end, modality, printed_month=printed_month)
     return {"start_char": start, "end_char": end, "source_text": text, "canonical_value": modality}
 
 
@@ -121,7 +127,7 @@ def request_for_prediction(source, prediction, model_name):
     return _bind_prediction(source, prediction, model_name, positions=None)
 
 
-def _candidate_and_occurrence(source, prediction, model_name, *, positions, printed_day=None):
+def _candidate_and_occurrence(source, prediction, model_name, *, positions, printed_day=None, embedded=False):
     text = source["source_text"]
     _require(hashlib.sha256(text.encode()).hexdigest() == source["source_sha256"] == prediction.get("source_sha256"),
              "source_prediction_hash_disagreement")
@@ -165,7 +171,7 @@ def _candidate_and_occurrence(source, prediction, model_name, *, positions, prin
             _require(clock["time_source"]["source_span"] == {
                 "char_start": timing["start_char"], "char_end": timing["end_char"]
             }, "printed_month_timing_occurrence_disagrees")
-    facets["modality"] = _trigger(text, prediction, rule["modality"], printed_month=month)
+    facets["modality"] = _trigger(text, prediction, rule["modality"], printed_month=month, embedded=embedded)
     if positions:
         for key in ("actor", "modality", "action", "object", "guard"):
             binding = facets[positions["field"]][0] if key == "guard" else facets[key]
@@ -185,8 +191,9 @@ def _candidate_and_occurrence(source, prediction, model_name, *, positions, prin
     return candidate, occurrence
 
 
-def _bind_prediction(source, prediction, model_name, *, positions):
-    candidate, occurrence = _candidate_and_occurrence(source, prediction, model_name, positions=positions)
+def _bind_prediction(source, prediction, model_name, *, positions, embedded=False):
+    candidate, occurrence = _candidate_and_occurrence(
+        source, prediction, model_name, positions=positions, embedded=embedded)
     interpretation = bridge.interpretation_skeleton(candidate)
     interpretation.update(activation_scope=bridge.ACTIVATION_SCOPE, exception_scope=bridge.EXCEPTION_SCOPE)
     if positions:
@@ -562,6 +569,75 @@ def indexed_request_for_prediction(source, prediction, checkpoint_sha256):
     return request
 
 
+_EMBEDDED_PHRASES = {"case": "as the case may be", "necessary": "as may be necessary"}
+
+
+def embedded_cue_positions(text):
+    """Describe a literal layout with one proposed cue inside an opaque argument.
+
+    Keep the entire argument, including its possible qualifications. The
+    spans are half-open Python character offsets. Risk markers do not settle
+    attachment, negation, exceptions, timing, or the scope of a permission.
+    """
+    _require(type(text) is str and 0 < len(text) <= 1200 and text.endswith(".")
+             and text == text.strip() and not re.search(r"[\r\t\ud800-\udfff]", text),
+             "bounded_embedded_sentence_required")
+    phrases = [(name, m) for name, literal in _EMBEDDED_PHRASES.items()
+               for m in re.finditer(r"\b" + literal + r"\b", text)]
+    _require(len(phrases) == 1, "one_opaque_phrase_required")
+    kind, match = phrases[0]
+    left, right = match.span()
+    inside = text.index("may", left, right)
+    cues = list(_CUE_PATTERN.finditer(text))
+    rest = [m for m in cues if m.span() != (inside, inside+3)]
+    _require(len(cues) == 2 and len(rest) == 1 and rest[0][0] in CUES,
+             "one_other_lowercase_modal_required")
+    start, end = rest[0].span()
+    _require(1 < start and end+3 < len(text) and text[start-1] == text[end] == " ",
+             "embedded_cue_boundaries_required")
+    stop = text.find(" ", end+1)
+    head = text[end+1:stop]
+    _require(stop >= 0 and re.fullmatch(r"[a-z]{2,25}", head)
+             and head not in ("not", "never", "neither", "nor", "no"), "embedded_action_word_required")
+    cuts = [[0, start-1], [start, end], [end+1, stop], [stop+1, len(text)-1]]
+    words = [text[a:b] for a, b in cuts]
+    _require(all(w and w == w.strip() and len(w.encode()) <= 4096 for w in words)
+             and " ".join(words)+"." == text, "complete_embedded_layout_required")
+    _require(right <= start-1 or stop < left < right < len(text), "phrase_must_be_in_one_argument")
+    _validate_indexed_context(text, start, end)
+    _require(not _calendar_may(text, start, end), "calendar_month_not_modal_permission")
+    flags = []
+    if re.search(r"\b(?:no|not|neither|never|none|nothing|nor)\b", words[0], re.I):
+        flags.append("subject_negation")
+    if re.search(r"[\n,;]", words[0]):
+        flags.append("opaque_subject")
+    if _GUARD_MARKER.search(text):
+        flags.append("guard")
+    if _CLOCK_WORD.search(text):
+        flags.append("clock")
+    return dict(schema="legal-source-embedded-cue/v1", scope="opaque_argument_hypothesis",
+                source_sha256=hashlib.sha256(text.encode()).hexdigest(),
+                phrase=kind, side="actor" if right <= start-1 else "object", insert=[left, right],
+                inner=[inside, inside+3], main=[start, end], cuts=cuts, modality=CUES[words[1]], flags=flags,
+                admitted=False, formalized=False, source_semantics_verified=False)
+
+
+def indexed_embedded_request_for_prediction(source, prediction, checkpoint_sha256):
+    """Bind a proposed layout. Require exact copies even for a repeated 'may'."""
+    _literal_views(source, False)
+    _require(type(checkpoint_sha256) is str and re.fullmatch("[0-9a-f]{64}", checkpoint_sha256),
+             "checkpoint_digest_required")
+    _require(type(prediction) is dict and type(prediction.get("span_diagnostics")) is dict,
+             "embedded_prediction_required")
+    request = _bind_prediction(source, prediction, checkpoint_sha256, positions=None, embedded=True)
+    facets = request["occurrence_bindings"][0]["facets"]
+    layout = embedded_cue_positions(source["source_text"])
+    for field, span in zip(("actor", "modality", "action", "object"), layout["cuts"], strict=True):
+        value = facets[field]
+        _require(value and [value["start_char"], value["end_char"]] == span, "embedded_field_disagrees:" + field)
+    return request
+
+
 _PAIRED_ACTOR = re.compile(
     r"(?:The|Each|An?|Every|Any|Such|That|This|These|Those) [A-Za-z][A-Za-z’'\-]*"
     r"(?: [A-Za-z][A-Za-z’'\-]*){0,11}")
@@ -734,7 +810,7 @@ def _literal_views(source, explicit_subjects):
     return [source]
 
 
-def _literal_attempt(source, views, proposal, explicit_subjects):
+def _literal_attempt(source, views, proposal, explicit_subjects, *, embedded=False):
     _require(type(proposal) in (list, tuple) and len(proposal) == 2, "one_digest_and_literal_rows_required")
     pin, rows = proposal
     _require(type(pin) is str and re.fullmatch(r"[0-9a-f]{64}", pin)
@@ -768,7 +844,8 @@ def _literal_attempt(source, views, proposal, explicit_subjects):
         if explicit_subjects:
             pair = paired_modal_requests_for_predictions(source, rows, pin, explicit_subjects=True)
             return slot, pair["requests"]
-        request = indexed_request_for_prediction(source, rows[0], pin)
+        bind = indexed_embedded_request_for_prediction if embedded else indexed_request_for_prediction
+        request = bind(source, rows[0], pin)
         return slot, [dict(deepcopy(request), family=f) for f in FAMILIES]
     except Refusal as error:
         slot["reason"] = str(error)
@@ -877,6 +954,65 @@ def decode_indexed_with_printed_fallback(sources, *, checkpoint, checkpoint_sha2
                 printed_sha256=printed_sha256, intervention=intervention, retried=pending, results=results,
                 target_access=False, training_executed=False, admitted=False, formalized=False, proof_authority=False,
                 source_semantics_verified=False, checkpoint_promoted=False)
+
+
+def decode_indexed_with_embedded_fallback(sources, *, checkpoint, checkpoint_sha256, program_bytes,
+                                          program_sha256, allow_rule=True):
+    """Keep the first complete proposal from the parent, policy and optional local rule.
+
+    Each retry must independently preserve the entire physical text and all
+    four intervals. The returned requests describe hypothetical readings for
+    review. No proof or truth of the source has been checked here.
+    """
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_grounding as ground
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_printed_readout as printed
+
+    _require(type(sources) in (list, tuple) and 1 <= len(sources) <= 64 and type(allow_rule) is bool,
+             "bounded_embedded_batch_required")
+    sources = deepcopy(list(sources))
+    groups = [_literal_views(s, False) for s in sources]
+    _require(len({s["id"] for s in sources}) == len(sources), "distinct_literal_source_ids_required")
+    texts = [s["source_text"] for s in sources]
+    layouts = [embedded_cue_positions(t) for t in texts]
+    for text in texts:
+        ground.span.tokenize_source(text)
+    _require(checkpoint_sha256 != program_sha256 and ground.checkpoint_digest(checkpoint) == checkpoint_sha256,
+             "embedded_parent_pin_differs")
+    printed._embedded_state(program_bytes, program_sha256, checkpoint_sha256)
+    rule_pin = _digest(["embedded-may-local-rule/v1", checkpoint_sha256, program_sha256])
+    results = [dict(source_id=s["id"], source_sha256=s["source_sha256"], layout=m,
+                    attempts=[], selected_sha256=None, selected=None, requests=[])
+               for s, m in zip(sources, layouts, strict=True)]
+    pending = list(range(len(sources)))
+    for method, pin in (("parent", checkpoint_sha256), ("policy", program_sha256), ("local_rule", rule_pin)):
+        if not pending or (method == "local_rule" and not allow_rule):
+            break
+        subset = [texts[i] for i in pending]
+        if method == "parent":
+            trial = ground.GroundedSpanDecoder(checkpoint).decode_formal_logic(subset)
+        else:
+            trial = printed.decode_embedded_program(
+                subset, checkpoint=checkpoint, checkpoint_sha256=checkpoint_sha256, program_bytes=program_bytes,
+                program_sha256=program_sha256, method=method)
+            _require(trial["program_sha256"] == program_sha256 and trial["method"] == method
+                     and len(trial["interventions"]) == len(pending) and trial["lookup_calls"] == 2*len(pending),
+                     "embedded_intervention_disagrees")
+        _require(trial["checkpoint_sha256"] == checkpoint_sha256 and len(trial["rows"]) == len(pending)
+                 and trial["model_state_unchanged"] is True, "embedded_forward_disagrees")
+        for k, (index, pred) in enumerate(zip(pending, trial["rows"], strict=True)):
+            row = results[index]
+            slot, requests = _literal_attempt(sources[index], groups[index], (pin, [pred]), False, embedded=True)
+            if method != "parent":
+                slot["interventions"] = deepcopy(trial["interventions"][k])
+                slot["proof_term"] = trial["proof_term"]
+            row["attempts"].append(dict(slot, method=method))
+            if requests:
+                row.update(requests=requests, selected_sha256=pin, selected=method)
+        pending = [i for i in pending if not results[i]["requests"]]
+    return dict(schema="indexed-embedded-fallback/v1", checkpoint_sha256=checkpoint_sha256,
+                program_sha256=program_sha256, rule_sha256=rule_pin if allow_rule else None, results=results,
+                unresolved=pending, target_access=False, training_executed=False, admitted=False, formalized=False,
+                proof_authority=False, source_semantics_verified=False, checkpoint_promoted=False)
 
 
 def paired_modal_wording_options(pair, *, explicit_subjects=False):
@@ -1130,7 +1266,18 @@ def guard_wording_options(terms, *, include_dcec=False):
     return _wording_options(terms, trailing_guard=True, include_dcec=include_dcec)
 
 
-def _wording_options(terms, *, trailing_guard, include_dcec=False):
+def embedded_wording_options(terms):
+    """Invert the three views and retain the printed inner phrase exactly."""
+    return _wording_options(terms, trailing_guard=False, embedded=True)
+
+
+def recover_embedded_wording(triples, *, release_root, partitions, revision, section_node_cids=None):
+    """Compare whole opaque-argument spellings with the existing training index."""
+    return _recover_wording(triples, release_root, partitions, revision, trailing_guard=False, embedded=True,
+                            shared_scan=True, section_node_cids=section_node_cids)
+
+
+def _wording_options(terms, *, trailing_guard, include_dcec=False, embedded=False):
     families = _review_families(trailing_guard, include_dcec)
     read = bridge.read_literal_guard_lean_rule if trailing_guard else bridge.read_ground_lean_rule
     _require(type(terms) in (list, tuple) and len(terms) == len(families),
@@ -1164,8 +1311,13 @@ def _wording_options(terms, *, trailing_guard, include_dcec=False):
                     options.append(option)
                 continue
             option = main + "."
-            _validate_literal_cue(option, start, start + len(cue), modality)
-            _validate_indexed_context(option, start, start + len(cue))
+            if embedded:
+                layout = embedded_cue_positions(option)
+                _require([option[a:b] for a, b in layout["cuts"]] == [actor, cue, action, obj],
+                         "embedded_wording_positions_differ")
+            else:
+                _validate_literal_cue(option, start, start + len(cue), modality)
+                _validate_indexed_context(option, start, start + len(cue))
             options.append(option)
     _require(bool(options), "unsupported_ground_modality")
     return options
@@ -1648,10 +1800,13 @@ def recover_indexed_printed_day_wording(declarations, *, release_root, partition
 
 def _recover_wording(views, release_root, partitions, revision, *, trailing_guard, include_dcec=False,
                      shared_scan=False, section_node_cids=None, deadline=False, printed_day=False, action_words=None,
-                     dated_action=False, order_window=None, paired=False, explicit_subjects=False):
+                     dated_action=False, order_window=None, paired=False, explicit_subjects=False, embedded=False):
     from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
 
     ordered = order_window is not None
+    _require(type(embedded) is bool and (not embedded or (shared_scan and action_words is None and not any(
+        (ordered, trailing_guard, include_dcec, deadline, printed_day, paired, explicit_subjects, dated_action)))),
+        "embedded_wording_scope_differs")
     _require(type(explicit_subjects) is bool and (not explicit_subjects or paired),
              "explicit_subjects_require_paired_wording")
     _require(type(paired) is bool and (not paired or (shared_scan and action_words is None
@@ -1693,6 +1848,8 @@ def _recover_wording(views, release_root, partitions, revision, *, trailing_guar
         enumerate_options = dated_action_wording_options if dated_action else printed_day_wording_options
     if paired:
         enumerate_options = paired_modal_wording_options
+    if embedded:
+        enumerate_options = embedded_wording_options
     options = {"include_dcec": True} if include_dcec else {}
     if paired:
         options = {"explicit_subjects": explicit_subjects}
@@ -1772,6 +1929,9 @@ def _recover_wording(views, release_root, partitions, revision, *, trailing_guar
         context.update(_ordered_wording_results(matches, rows, choices, section_node_cids, order_window))
         schema = "legal-uscode-indexed-ordered-wording/v1"
         scope = "Whole-span ground inverse conditional on externally supplied order. Original position unverified."
+    elif embedded:
+        schema = "legal-uscode-indexed-embedded-wording/v1"
+        scope = "Whole opaque-argument spellings in the training split. Attachment and force are hypotheses."
     elif explicit_subjects:
         schema = "legal-uscode-indexed-paired-explicit-wording/v1"
         scope = _EXPLICIT_WORDING_SCOPE
@@ -1855,6 +2015,8 @@ def compare_section_wording_origins(answer, *, terms, original_selectors, releas
             _require(count == 1 and type(row["text"]) is str
                      and hashlib.sha256(row["text"].encode()).hexdigest() == row["selector"]["source_text_sha256"],
                      "wording_origin_content_differs")
+            if answer.get("schema") == "legal-uscode-indexed-embedded-wording/v1":
+                _require(row["text"] in embedded_wording_options(view), "embedded_origin_terms_differ")
             status = "same_occurrence" if row["selector"] == expected else "different_occurrence"
         else:
             _require(state == ("no_match" if not count else "not_whole_span" if count == 1 else "multiple_alignments")

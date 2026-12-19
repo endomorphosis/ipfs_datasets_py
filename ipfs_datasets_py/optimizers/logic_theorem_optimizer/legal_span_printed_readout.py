@@ -1,8 +1,9 @@
-"""Apply one independently pinned printed-boundary readout to a frozen grounded decoder.
+"""Apply independent printed-boundary and embedded-cue programs to a frozen grounded decoder.
 
-The v1 feature order and precision are part of the checkpoint format. Only six
+The printed-boundary feature order and precision are part of the checkpoint format. Only six
 endpoint scores can change. The learned trigger, modality, qualification and
-other heads come from the original forward. The snapshot carries no code.
+other heads come from the original forward. The separate cue program acts before the recurrent layer.
+Each snapshot carries numbers and provenance only.
 """
 from __future__ import annotations
 
@@ -32,17 +33,24 @@ def _unique(items):
     return obj
 
 
-def _parameters(state, previous, n, arm):
+def _adam_state(state, n, radius):
     def vector(v):
         return type(v) is list and len(v) == n and all(type(x) is float and math.isfinite(x) for x in v)
 
     delta, step, opt = state["delta"], state["step"], state["optimizer"]
-    _check(vector(delta) and math.hypot(*delta) <= _OPTIMIZER["radius"] + 1e-10, "invalid printed weights")
-    _check(type(step) is int and step in _OPTIMIZER["checkpoints"] and type(opt) is dict, "invalid printed step")
+    _check(vector(delta) and math.hypot(*delta) <= radius + 1e-10, "invalid printed weights")
     if step:
-        _check(_pin(previous) and arm in _LEARNED and set(opt) == {"step", "exp_avg", "exp_avg_sq"}
+        _check(set(opt) == {"step", "exp_avg", "exp_avg_sq"}
                and type(opt["step"]) is float and opt["step"] == step and vector(opt["exp_avg"])
                and vector(opt["exp_avg_sq"]) and min(opt["exp_avg_sq"]) >= 0, "invalid printed Adam state")
+
+
+def _parameters(state, previous, n, arm):
+    delta, step, opt = state["delta"], state["step"], state["optimizer"]
+    _check(type(step) is int and step in _OPTIMIZER["checkpoints"] and type(opt) is dict, "invalid printed step")
+    _adam_state(state, n, _OPTIMIZER["radius"])
+    if step:
+        _check(_pin(previous) and arm in _LEARNED, "invalid printed history")
     else:
         _check(previous is None and not opt, "unexpected printed history")
         if arm == "program":
@@ -52,7 +60,7 @@ def _parameters(state, previous, n, arm):
             _check(not any(delta), "frozen or initial scores differ")
 
 
-def _read(blob, pin, parent):
+def _parse_snapshot(blob, pin):
     _check(type(blob) is bytes and 0 < len(blob) <= 1024**2 and _pin(pin)
            and hashlib.sha256(blob).hexdigest() == pin, "printed program bytes or pin differ")
     try:
@@ -64,6 +72,12 @@ def _read(blob, pin, parent):
     state = record["state"]
     _check(type(state) is dict and set(state) == {"header", "delta", "step", "optimizer"}
            and record["sha256"] == _digest(state), "printed state differs")
+    return record
+
+
+def _read(blob, pin, parent):
+    record = _parse_snapshot(blob, pin)
+    state = record["state"]
     h = state["header"]
     _check(type(h) is dict and h.get("arm") in _LEARNED + _CONTROLS, "unknown printed arm")
     arm = h["arm"]
@@ -183,3 +197,157 @@ def decode_printed_program(texts, *, checkpoint, checkpoint_sha256, program_byte
                 altered_fields=list(_FIELDS), lookup_calls=calls, training_history_verified=False,
                 same_torch_version=str(torch.__version__) == header["torch_version"],
                 checkpoint_promoted=False, legal_authority=False)
+
+
+_EMBEDDED_HEADER = frozenset("""
+    actions arm checkpoint direction dtype frozen_parameters ledger legal_authority logit_dtype optimizer
+    owner parameters plan proof_result schema seed selection source torch
+""".split())
+_EMBEDDED_OPT = dict(steps=64, lr=.028, betas=[.9, .999], checkpoints=[0, 16, 32, 64],
+                     eps=1e-8, l2=.00002, radius=18, resume=16)
+
+
+def _embedded_state(blob, pin, parent):
+    record = _parse_snapshot(blob, pin)
+    state = record["state"]
+    h = state["header"]
+    _check(type(h) is dict and set(h) == _EMBEDDED_HEADER
+           and h["schema"] == "opaque-may-activation-and-proof-preference/v1"
+           and h["arm"] in ("expectation", "sample", "preference")
+           and h["legal_authority"] is False and h["checkpoint"] == parent and _pin(parent)
+           and h["dtype"] == "float64" and h["logit_dtype"] == "float32"
+           and _digest(h["optimizer"]) == _digest(_EMBEDDED_OPT), "embedded cue profile differs")
+    _check(type(h["source"]) is str and re.fullmatch("[0-9a-f]{40}", h["source"])
+           and all(_pin(h[k]) for k in ("actions", "ledger", "owner", "plan", "proof_result", "selection"))
+           and type(h["seed"]) is int and 0 <= h["seed"] < 2**63
+           and type(h["torch"]) is str and h["torch"].strip(), "embedded cue provenance differs")
+    width = h["parameters"]
+    _check(type(h["frozen_parameters"]) is int and h["frozen_parameters"] > 0
+           and type(width) is int and type(h["direction"]) is list
+           and 0 < len(h["direction"]) and width == 4*len(h["direction"])+2
+           and all(type(v) is float and math.isfinite(v) for v in h["direction"]), "embedded cue geometry differs")
+    _check(type(state["step"]) is int and state["step"] in _EMBEDDED_OPT["checkpoints"][1:]
+           and _pin(record["previous"]) and type(state["optimizer"]) is dict,
+           "trained embedded cue state required")
+    _adam_state(state, width, _EMBEDDED_OPT["radius"])
+    return record
+
+
+def _may_direction(torch, net):
+    """Recover the frozen change of pre-tanh projection between two three-byte tokens."""
+    with torch.no_grad():
+        ids = torch.tensor([[b+1 for b in word] for word in (b"may", b"can")], dtype=torch.long, device="cpu")
+        v = net.byte_embedding(ids)
+        size = math.log1p(3)/math.log1p(ground.span.MAX_TOKEN_BYTES)
+        features = torch.cat((v.mean(1), v[:, 0], v[:, -1], v.new_full((2, 1), size)), dim=1)
+        projection = net.token_projection(features)
+        return projection[1] - projection[0]
+
+
+def _embedded_shift(torch, projected, tokens, weights, direction, method):
+    """All positions read the original projection. A second occurrence cannot see a prior edit."""
+    n = len(tokens)
+    _check(projected.shape == (1, n, len(direction)) and projected.dtype == torch.float32
+           and torch.isfinite(projected).all().item(), "embedded token projection differs")
+    words = [v["text"].casefold() for v in tokens]
+    locations = [i for i, word in enumerate(words) if word == "may"]
+    _check(len(locations) <= 2, "at most two may tokens required")
+    if not locations:
+        return projected, []
+    if method == "local_rule":
+        decisions = [bool(i and words[i-1] in ("as", "case") and words[i+1:i+2] == ["be"]) for i in locations]
+    else:
+        centers = torch.tensor(locations, dtype=torch.long, device="cpu")
+        features = [weights.new_ones((len(centers), 1))]
+        for delta in (-2, -1, 1, 2):
+            pos = centers + delta
+            inside = (pos >= 0) & (pos < n)
+            neighbor = projected[0, pos.clamp(0, n-1)]
+            features.append((torch.tanh(neighbor) * inside[:, None]).double())
+        logits = torch.cat(features, dim=1) @ weights[:-1]
+        _check(torch.isfinite(logits).all().item(), "nonfinite embedded cue logit")
+        decisions = (logits > 0).tolist()
+    new = projected.clone()
+    marks = []
+    for i, selected in zip(locations, decisions, strict=True):
+        if selected:
+            new[0, i] += direction
+        marks.append([tokens[i]["start"], tokens[i]["end"], selected])
+    return new, marks
+
+
+def decode_embedded_program(texts, *, checkpoint, checkpoint_sha256, program_bytes, program_sha256, method="policy"):
+    """Apply the cue gate or its local-rule control without changing source bytes.
+
+    The context gate reads four adjacent token activations. It moves the
+    projection at a selected 'may' token only for the two decoder forwards
+    for that input. The last parameter ranks two literal-copy proof terms.
+    This function neither runs Lean nor checks legal interpretation.
+    """
+    _check(type(texts) in (list, tuple) and 1 <= len(texts) <= 64 and all(type(t) is str for t in texts)
+           and type(method) is str and method in ("policy", "local_rule"), "bounded embedded cue inputs required")
+    texts = tuple(texts)
+    record = _embedded_state(program_bytes, program_sha256, checkpoint_sha256)
+    state = record["state"]
+    h = state["header"]
+    _check(ground.checkpoint_digest(checkpoint) == checkpoint_sha256, "embedded parent pin differs")
+    tokens = [ground.span.tokenize_source(s) for s in texts]
+    _check(all(sum(v["text"].casefold() == "may" for v in row) <= 2 for row in tokens),
+           "at most two may tokens required")
+    dec = ground.GroundedSpanDecoder(checkpoint)
+    torch, model = dec.torch, dec.model
+    layer = model.token_projection
+    _check(dec.checkpoint_sha256 == checkpoint_sha256 and not model.training
+           and not model._forward_hooks and not model._forward_pre_hooks
+           and not layer._forward_hooks and not layer._forward_pre_hooks
+           and h["frozen_parameters"] == sum(p.numel() for p in model.parameters())
+           and all(p.device.type == "cpu" and p.dtype == torch.float32 for p in model.parameters()),
+           "embedded decoder context differs")
+    direction = _may_direction(torch, model)
+    _check(_digest(direction.double().tolist()) == _digest(h["direction"]), "embedded direction differs")
+    weights = torch.tensor(state["delta"], dtype=torch.float64, device="cpu")
+    calls = seen = 0
+    marks = []
+
+    def inputs(module, args):
+        nonlocal calls
+        i = calls // 2
+        _check(module is model and calls == seen and i < len(tokens) and not torch.is_grad_enabled(),
+               "unexpected embedded forward")
+        expected = ground.span._batch(torch, [{"tokens": tokens[i], "latent": []}])
+        _check(len(args) == len(expected) and all(torch.equal(a, b) for a, b in zip(args, expected)),
+               "embedded input differs")
+        calls += 1
+
+    def overlay(module, args, out):
+        nonlocal seen
+        _check(module is layer and calls == seen + 1 and not torch.is_grad_enabled(), "embedded lookup differs")
+        i, repeated = divmod(seen, 2)
+        new, trace = _embedded_shift(torch, out, tokens[i], weights, direction, method)
+        if repeated:
+            _check(marks[i] == trace, "embedded decisions changed between forwards")
+        else:
+            marks.append(trace)
+        seen += 1
+        return new
+
+    guard = model.register_forward_pre_hook(inputs)
+    try:
+        handle = layer.register_forward_hook(overlay)
+        try:
+            result = dec.decode_formal_logic(texts)
+        finally:
+            handle.remove()
+    finally:
+        guard.remove()
+    _check(not model._forward_pre_hooks and not layer._forward_hooks and seen == calls == 2 * len(texts)
+           and len(marks) == len(result["rows"]) == len(texts) and result["model_state_unchanged"] is True
+           and result["checkpoint_sha256"] == checkpoint_sha256
+           and all(r["source_sha256"] == hashlib.sha256(s.encode()).hexdigest()
+                   for s, r in zip(texts, result["rows"], strict=True)), "incomplete embedded forward")
+    term = ("rfl" if weights[-1].item() > 0 else "Eq.refl _") if method == "policy" else None
+    return dict(result, schema="source-grounded-embedded-cue/v1", program_sha256=program_sha256,
+                state_sha256=record["sha256"], arm=h["arm"], method=method, step=state["step"],
+                lookup_calls=calls, interventions=marks, proof_term=term, proof_checked=False,
+                same_torch_version=h["torch"] == str(torch.__version__), training_history_verified=False,
+                checkpoint_promoted=False, legal_authority=False, proof_authority=False)
