@@ -6298,11 +6298,18 @@ def _enumeration_policy(out,data,selected,selection_pin,partition_pin):
     return proof, proof_pin, policy
 
 
+def _enumeration_commitment(path, digest, value):
+    # Leanstral stores tuples in memory. Compare the exact committed bytes,
+    # including numeric types, rather than list/tuple equality after parsing.
+    payload = wire(value)
+    return sha(payload) == digest and path.read_bytes() == payload
+
+
 def _check_enumeration_lock(out,models,selection,policy,lock,data):
     """Recheck the commitments and all validation predictions before opening a protected split."""
-    require(_pinned(out/"lock.json",sha(wire(lock)),canonical=True) == lock
-            and _pinned(out/"selection.json",lock["selection_sha256"],canonical=True) == selection
-            and _pinned(out/"policy.json",lock["policy_sha256"],canonical=True) == policy
+    require(_enumeration_commitment(out/"lock.json",sha(wire(lock)),lock)
+            and _enumeration_commitment(out/"selection.json",lock["selection_sha256"],selection)
+            and _enumeration_commitment(out/"policy.json",lock["policy_sha256"],policy)
             and file_sha(out/"train"/"receipt.json") == policy["evidence"]
             and file_sha(out/"design.json") == selection["design_sha256"]
             and file_sha(out/"certificates.json") == selection["evidence_sha256"]
