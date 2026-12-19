@@ -2430,10 +2430,11 @@ def _clause_goal(kind, readings):
                       f"      r ∈ ({readings} : List Reading) ∧ norm c a .{kind} s r t"])
 
 
-def _clause_declaration(row, term, link, *, strategies=False):
+def _clause_declaration(row, term, link, *, strategies=False, recipe="reuse"):
     """Re-emit the exact successful term. Check the independent TSV role tuple before compiling."""
     from . import legal_relational_contrast as contrast
 
+    require(type(recipe) is str and recipe in _CLAUSE_BODIES, "unknown clause proof strategy")
     fields = parse_clause_term(term)
     kind, order, cue, marker, subject, modal, conduct, mode = fields
     require(sha(("\t".join([row["id"], *fields])+"\n").encode()) == link["record_sha256"]
@@ -2457,10 +2458,10 @@ def _clause_declaration(row, term, link, *, strategies=False):
              "theorem text : fragments emitted = "+fragments+" := rfl"]
     names = ["roles", "allReadings", "text"]
     goal = _clause_goal(kind, readings)
-    for strategy, proof in _CLAUSE_BODIES.items():
-        if strategies or strategy == "reuse":
-            names.append(strategy if strategies else "semantics")
-            lines.append("theorem "+names[-1]+" "+goal+" :=\n  "+proof)
+    bodies = _CLAUSE_BODIES.items() if strategies else (("semantics", _CLAUSE_BODIES[recipe]),)
+    for name, proof in bodies:
+        names.append(name)
+        lines.append("theorem "+name+" "+goal+" :=\n  "+proof)
     lines.extend("#print axioms "+k for k in names)
     lines.append("end "+namespace+"\n")
     return "\n".join(lines), ["USCodeClauseDecoder."+namespace+"."+name for name in names], namespace+".emitted"
@@ -2489,7 +2490,7 @@ def _replay_clause_forecast(row, obs, *, compact=False):
     return tuple(ok)
 
 
-def _clause_module(rows, forecasts, links, *, compact=False):
+def _clause_module(rows, forecasts, links, *, compact=False, recipe="reuse"):
     """Share native compilation only after an independent replay for every arm and direction."""
     from ..formalization.autoencoder.native_family_lean_emitters import string
 
@@ -2507,7 +2508,7 @@ def _clause_module(rows, forecasts, links, *, compact=False):
         if support:
             term = forecasts[support[0]][j]["encode"]["value"]
             require(all(forecasts[k][j]["encode"]["value"] == term for k in support), "distinct predictions")
-            declaration, names, ref = _clause_declaration(row, term, links[key])
+            declaration, names, ref = _clause_declaration(row, term, links[key], recipe=recipe)
             require(not paths.keys() & set(names), "repeated prediction")
             code.append(declaration)
             paths.update({k: module for k in names})
@@ -2615,7 +2616,7 @@ def _clause_rank(reports):
 
 
 def evaluate_clause_models(directory, *, manifest_sha256, partitions, models, out, updates=(),
-                           alphabet_check=None, alphabet_sha256=None, **local):
+                           alphabet_check=None, alphabet_sha256=None, proof_policy=None, **local):
     """Close a qualifier cohort using a single free-generation selection and a local Lean readback."""
     from . import uscode_definitions as defs, uscode_proof_feedback as feedback
     import time
@@ -2647,16 +2648,25 @@ def evaluate_clause_models(directory, *, manifest_sha256, partitions, models, ou
     selected = _clause_rank([report for _, _, report, _ in replays])
     def runs(report):
         return report.get("schema") == _CLAUSE_RUNS
+    recipe = "reuse"
+    extra = {"alphabet_check": alphabet_sha256, "grouped": runs(selected),
+             "declared_prose": "exact normalized source part", "same_scope_for_all_alternatives": True}
+    if proof_policy is not None:
+        recipe, policy = feedback._select_clause_proof_strategy(
+            directory, manifest_sha256, partitions, models, parents, proof_policy,
+            alphabet_check=alphabet_check, alphabet_sha256=alphabet_sha256, local=local,
+            verified=(receipt, inputs, exe, *verified),
+        )
+        extra.update(proof_strategy=recipe, proof_policy=policy, proof_body_bytes=len(_CLAUSE_BODIES[recipe].encode()))
     lock = _freeze(replays, selected, schema="legal-uslm-qualifier-locked-evaluation/v1",
             search_policy=_CLAUSE_SEARCH, models=models, updates=updates, manifest_sha256=manifest_sha256,
             library_sha256=local["joint_sha256"], policy="validation both, worst group, bound, cycles, fewer parameters",
-            extra={"alphabet_check": alphabet_sha256, "grouped": runs(selected),
-                   "declared_prose": "exact normalized source part", "same_scope_for_all_alternatives": True})
+            extra=extra)
     rows, predictions, results = _evaluate_locked(read, validation, replays, selected,
             evaluate=lambda loaded, rows, report: _clause_metrics(loaded, rows, compact=runs(report)),
             compare=lambda loaded, rows: _compare_clause_languages(loaded, rows, compact=runs(selected)),
             lock=lock, out=out)
-    code, paths, attempts, expected = _clause_module(rows, predictions, verified[1], compact=runs(selected))
+    code, paths, attempts, expected = _clause_module(rows, predictions, verified[1], compact=runs(selected), recipe=recipe)
     (out/"attempts.json").write_bytes(wire(attempts))
     native = defs._import_local(inputs, code, paths, executable=exe, binaries=receipt["binaries"],
                                 module="USCodeClauseDecoder", out=out)

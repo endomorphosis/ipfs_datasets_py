@@ -739,6 +739,7 @@ def release_main(argv: list[str]) -> int:
     qeval.add_argument("--updates", nargs=2, action="append", default=[], metavar=("REPORT", "SHA256"))
     qeval.add_argument("--alphabet-check", type=Path)
     qeval.add_argument("--alphabet-sha256")
+    qeval.add_argument("--proof-policy", nargs=4, metavar=("CACHE", "CACHE_SHA256", "POLICY", "POLICY_SHA256"))
     for action in ("prove-clause-strategies", "learn-clause-strategies"):
         proof_choice = commands.add_parser(action, help="bound local strategy comparison for training clauses")
         clause_model_options(proof_choice)
@@ -1796,7 +1797,7 @@ def release_main(argv: list[str]) -> int:
                     partitions=partitions, models=[(Path(path), pin) for path, pin in args.entry],
                     updates=[(Path(path), pin) for path, pin in args.updates],
                     alphabet_check=args.alphabet_check, alphabet_sha256=args.alphabet_sha256,
-                    out=args.out, **joint_options())
+                    proof_policy=args.proof_policy, out=args.out, **joint_options())
                 print(json.dumps({"sha256": uslm.file_sha(args.out/"report.json"), "passed": result["passed"],
                     "axiom_reports": result["axiom_reports"], "selected": result["selected"],
                     "compiled": {k: r["compiled"] for k, r in result["results"].items()},

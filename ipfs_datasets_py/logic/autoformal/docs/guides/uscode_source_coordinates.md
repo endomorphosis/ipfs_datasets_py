@@ -1188,14 +1188,22 @@ policy=("${qp[@]}" "${local_build[@]}" "${alphabet[@]}" "${parent[@]}")
 "${usc[@]}" learn-clause-strategies "${policy[@]}" --evidence "$OUT/cproofs" \
   --evidence-sha256 "$(file_pin "$OUT/cproofs/receipt.json")" --out "$OUT/cpolicy"
 "${usc[@]}" evaluate-clauses "${qp[@]}" "${local_build[@]}" "${alphabet[@]}" \
-  "${entries[@]}" "${updates[@]}" --out "$OUT/ceval"
+  "${entries[@]}" "${updates[@]}" \
+  --proof-policy "$OUT/cproofs" "$(file_pin "$OUT/cproofs/receipt.json")" \
+    "$OUT/cpolicy/policy.json" "$(file_pin "$OUT/cpolicy/policy.json")" --out "$OUT/ceval"
 ```
 
 One CPU thread suffices for the model. All Lean runs are local.
 Keep the original roster, split exclusions and failed predictions.
 `evaluate-clauses` replays all validation predictions and losses before
 writing the locked selection. It then runs canary and holdout, including
-two separate controls. Only identical source-bound forward terms can
+two separate controls. The optional `--proof-policy` replays the pinned
+TRAIN predictions and checked proof comparisons under the exact source
+partitions before opening either reserved split. A mixed roster replays
+the proof policy using its enrolled parent's word or compact alphabet.
+The evaluation lock records the selected body, its UTF-8 byte length and
+the policy pins.
+Decoder selection still uses validation results. Only identical source-bound forward terms can
 share Lean proofs. The compiled reader restores the original normalized
 text. The theorem states the conditional meaning of the encoded fields.
 It supplies no facts about the actor, setting or intended effect.

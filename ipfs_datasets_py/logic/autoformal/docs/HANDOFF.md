@@ -13096,6 +13096,15 @@ evaluation or opening reserved splits. The held-out report separates per-case re
 lost, gained, and neither counts for each facet and includes a joint
 typed-expression and source-binding match against the frozen panel.
 
+The opt-in clause evaluator replays the length-trained proof policy
+against its pinned TRAIN cache, enrolled parent and exact source partitions.
+It freezes the verified strategy and proof-body byte length before opening
+the reserved splits. The clause emitter applies that strategy only to the
+conditional semantics proof body. The statement, source text and decoder
+ranking use their existing inputs. The current policy catalog already
+contains the shorter default body. Measuring held-out improvements in
+proof length or reconstruction requires a separate comparison.
+
 The reconstruction benchmark checks projection metrics, coverage, and
 ordered outputs for each matched reference/prepared pair. It saves both
 outputs when they differ, including when their aggregate losses agree.

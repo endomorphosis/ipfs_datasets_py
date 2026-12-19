@@ -2751,3 +2751,148 @@ def test_enumeration_check_retains_whole_disjunction_without_deciding_it():
     for bad in (dict(lean=selector["lean"]+" junk"),dict(index=-1),dict(markers=["x","x"])):
         with pytest.raises(ValueError):
             p._list_choice({**selector,**bad}, enumeration=True)
+
+
+@pytest.mark.parametrize("change", [
+    None, "word-parent-with-shared-alphabet", "compact-parent",
+    "foreign-parent", "foreign-partition", "missing-partition", "edited-reward",
+    "stale-policy-pin", "changed-attempts", "timed-out-build",
+])
+def test_clause_evaluation_replays_the_selected_training_proof_policy(tmp_path, monkeypatch, change):
+    from types import SimpleNamespace
+
+    from ipfs_datasets_py.logic.autoformal import legal_relational_contrast as contrast
+
+    pairs = pr.pairs
+    compact = change == "compact-parent"
+    shared_alphabet = compact or change == "word-parent-with-shared-alphabet"
+    alphabet_path = tmp_path / "alphabet.json" if shared_alphabet else None
+    alphabet_pin = "9" * 64 if shared_alphabet else None
+    parent_schema = pairs._CLAUSE_RUNS if compact else pairs._QUALIFIER_TRAINER
+    text = "Unless it rains, the agency may not act."
+    fields = pairs._direct_clause(text)
+    key = "usc02.xml:1:0"
+    term = pairs.clause_term(fields)
+    row = {
+        "id": key, "source": key, "wording": text, "term": term, "split": "train",
+        "kind": fields[0], "readings": list(contrast._CUE_READINGS[fields[-1]]),
+    }
+    link = {
+        "record_sha256": pr.sha(("\t".join([key, *fields]) + "\n").encode()),
+        "links": {name: [fields[0], fields[-1]] for name in ("shared", "independent")},
+    }
+    prediction = {
+        "id": key, "row_sha256": pr.sha(pr.wire(row)), "source_bound": True,
+        "encode_exact": True, "decode_exact": True,
+    }
+    for direction, value, output in (("encode", text, term), ("decode", term, text)):
+        prediction[direction] = {
+            "input_sha256": pr.sha(value.encode()), "target_access": False, "generated": True,
+            "status": "generated", "ended": True, "value": output,
+            "tokens": pairs._clause_pair(row, direction, compact=compact)["target"].split(),
+        }
+    forecasts = [prediction]
+    source, paths, attempts = pr._strategy_program([row], forecasts, {key: link}, compact=compact)
+    assert len(paths) == 7 and attempts[0]["both_exact"]
+
+    directory, evidence = tmp_path / "pairs", tmp_path / "cache"
+    evidence.mkdir()
+
+    def put(name, value):
+        raw = value if isinstance(value, bytes) else pr.wire(value)
+        (evidence / name).write_bytes(raw)
+        return pr.sha(raw)
+
+    manifest, parent, partition = "a" * 64, "b" * 64, "c" * 64
+    design = {
+        "schema": pr._CLAUSE_POLICY, "manifest_sha256": manifest, "parent_sha256": parent,
+        "weights": "d" * 64, "joint_sha256": "e" * 64, "alphabet": alphabet_pin if compact else None,
+        "enrolled": 1, "eligible": 1, "strategies": list(pairs._CLAUSE_BODIES),
+        "predictions_sha256": put("predictions.json", forecasts),
+        "attempts_sha256": put("attempts.json", attempts),
+        "holdout_read": False, "canary_read": False, "meaning_selected": False,
+        "semantic_updates": 0, "provider_calls": 0, **pairs._LIMITS,
+    }
+    module, exe = "USCodeClauseDecoder", "/fictional/lean"
+    binaries = {exe: "f" * 64}
+    # Simulate a saved build on disk. No native executable is invoked.
+    observation = {
+        "runtime": "native", "pid": 7, "returncode": 0, "termination_reason": "completed",
+        "command": [exe, "./" + module + ".lean", "-o", module + ".olean"],
+        "error": "", "stderr": "", "workspace_cleaned": True,
+        "stdout": "".join(f"'{name}' does not depend on any axioms\n" for name in paths),
+        "timed_out": change == "timed-out-build", "cancelled": False, "resource_exhausted": False,
+        "unavailable": False, "output_truncated": False, "workspace_limit_exceeded": False,
+        "process_tree_terminated": False, "native_lifecycle": {"cleanup_confirmed": True},
+    }
+    receipt = {
+        **design, "module": module, "passed": True, "binary_match": True, "source_match": True,
+        "binaries": binaries, "diagnostics": [], "imported_objects": 0,
+        "compiled": {module + ".olean": put(module + ".olean", b"fictional object")},
+        "source_sha256": put(module + ".lean", source.encode()),
+        "process_sha256": put("process.json", observation),
+        "theorems_sha256": put("theorems.json", paths),
+        "design_sha256": put("design.json", design),
+        "expected": len(paths), "axiom_reports": len(paths),
+    }
+    cache_pin = put("receipt.json", receipt)
+    if change == "changed-attempts":
+        put("attempts.json", [])
+    policy = pr._strategy_policy(
+        attempts, proof_pin=cache_pin, binary_pin=pr.sha(pr.wire(binaries)), design=design,
+        source_partitions_sha256=partition,
+    )
+    assert policy["after"]["reuse"] > policy["after"]["directions"]
+    if change == "foreign-parent":
+        policy["parent_sha256"] = "1" * 64
+    elif change == "foreign-partition":
+        policy["policy"]["partition_policy_sha256"] = "2" * 64
+    elif change == "missing-partition":
+        del policy["policy"]["partition_policy_sha256"]
+    elif change == "edited-reward":
+        policy["events"][0]["rewards"]["reuse"]["proof_utf8_bytes"] += 1
+
+    raw = pr.wire(policy)
+    policy_path = tmp_path / "policy.json"
+    policy_path.write_bytes(raw)
+    policy_pin = "0" * 64 if change == "stale-policy-pin" else pr.sha(raw)
+    parent_path = tmp_path / "parent.json"
+    partitions = SimpleNamespace(sha256=partition)
+    local = {"joint_sha256": design["joint_sha256"]}
+
+    def fictional_strategy_data(directory_arg, manifest_arg, partitions_arg, path_arg, parent_arg,
+                                alphabet_path_arg, alphabet_pin_arg, local_arg, **_):
+        assert (directory_arg, manifest_arg, partitions_arg, path_arg, parent_arg) == (
+            directory, manifest, partitions, parent_path, parent,
+        )
+        assert (alphabet_path_arg, alphabet_pin_arg) == ((alphabet_path, alphabet_pin) if compact else (None, None))
+        assert local_arg == local
+        return binaries, {}, exe, source, paths, forecasts, attempts, design
+
+    monkeypatch.setattr(pr, "_strategy_data", fictional_strategy_data)
+    offer = (evidence, cache_pin, policy_path, policy_pin)
+
+    def select():
+        return pr._select_clause_proof_strategy(
+            directory, manifest, partitions, [(parent_path, parent)],
+            {parent: {"weights": design["weights"], "schema": parent_schema}},
+            offer, alphabet_check=alphabet_path, alphabet_sha256=alphabet_pin, local=local,
+        )
+
+    if change not in (None, "word-parent-with-shared-alphabet", "compact-parent"):
+        reason = {
+            "foreign-parent": "unknown proof training parent",
+            "foreign-partition": "different proof policy source partitions",
+            "missing-partition": "clause proof policy must bind the current source partitions",
+            "edited-reward": "changed proof policy",
+            "stale-policy-pin": "feedback evidence changed",
+            "changed-attempts": "feedback evidence changed",
+            "timed-out-build": "different local build process",
+        }[change]
+        with pytest.raises(ValueError, match=reason):
+            select()
+    else:
+        assert select() == ("reuse", {
+            "cache": cache_pin, "policy": policy_pin, "parent": parent, "updates": 1,
+        })
+    assert policy_path.read_bytes() == raw
