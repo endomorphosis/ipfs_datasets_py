@@ -1707,6 +1707,21 @@ checks decoded diagnostics on both streams. LF and CRLF delimit records.
 Unicode separators in JSON strings remain data. A recognized unused-variable
 warning can mention `axioms` without counting as a second dependency report.
 
+During live verification, both the version probe and the file compilation
+must finish cleanly. A runner can clean up a partial launch before both
+pipe readers start. A successful Lean observation must account for both
+readers and have no stdin writer. Check the recorded parent and leader,
+birth order, owned session, tracked children, workspace and cleanup flags.
+A tracked child may have changed groups or been reparented. A supplied
+native byte count must match the complete UTF-8 output on each stream.
+Neither command requests output files. A failed version observation leaves
+the identity cache empty.
+
+These checks apply at the runner boundary. A managed runner that observes
+native processes must return that observation. Injected runners that omit
+optional observations retain their previous scope. A saved v3 proof receipt
+alone cannot reconstruct the original pipe or process observations.
+
 When rebuilding a `LeanKernelOutcome`, keep the capability record for
 the same kernel as the receipt. Accepted proofs require an available
 native Lean capability. An unavailable observation can still explain a
