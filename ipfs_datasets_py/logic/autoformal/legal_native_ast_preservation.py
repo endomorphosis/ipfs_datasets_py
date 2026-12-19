@@ -778,17 +778,22 @@ def _relational_source_syntax(root, roles):
     return visit(root)
 
 
-def _relational_pins(owners, relational, report):
+def _relational_pins(owners, relational, transport, report, pin_profile):
     global _RELATIONAL_OPERATION_PINS
+    _, _, _, _, routes, current = relational._owners()
+    native_pins = routes.producer_pins()
+    _need(transport.scoped_producer_pins(current, pin_profile) == report["producer_pins"]
+          and transport.scoped_fragment_pins(native_pins, pin_profile) == report["native_fragment"]["producer_pins"],
+          "current complete relational producer closure required")
     pins = dict(_pins(owners))
-    pins.update(report["producer_pins"])
+    pins.update(current)
     path = Path(relational.__file__).resolve()
     pins[str(path)] = _sha(path.read_bytes())
     if _RELATIONAL_OPERATION_PINS is None:
         _RELATIONAL_OPERATION_PINS = dict(pins)
     _need(pins == _RELATIONAL_OPERATION_PINS,
           "relational preservation operation owners changed since first use")
-    return pins
+    return transport.producer_pins(pins, pin_profile), native_pins
 
 
 def _reviewed_source_use_identity(source_use_binding, expected_source_use_binding_sha256, *, contracts=None):
@@ -861,7 +866,9 @@ def prepare_relational_ast_preservation(report, request_raw: bytes, *,
     typed, count, symbols = _relational_native_syntax(fragment["native_ast"])
     # No operation import precedes independent input hashes and bounded shape.
     from . import legal_relational_norm_v1 as relational
-    replayed = relational.validate_relational_norm_v1(detached_report, request_raw,
+    from . import legal_relational_report_transport as transport
+
+    replayed = transport.validate_relational_norm_v1(detached_report, request_raw,
         expected_report_sha256=expected_report_sha256,
         expected_request_sha256=expected_request_sha256)
     _need(_wire(replayed, report_limit) == report_raw, "validated relational replay differs from the pinned report")
@@ -883,7 +890,8 @@ def prepare_relational_ast_preservation(report, request_raw: bytes, *,
               "caller or detached reviewed source-use identity changed during preparation")
 
     source_identity_fence()
-    producers = _relational_pins(owners, relational, checked)
+    pin_profile = transport.report_pin_profile(report_raw)
+    producers, native_producers = _relational_pins(owners, relational, transport, checked, pin_profile)
     _need(checked["request"] == request, "relational original request replay differs")
     fragment = checked["native_fragment"]
     fragment_raw = _wire(fragment, MAX_FRAGMENT_BYTES)
@@ -975,11 +983,11 @@ def prepare_relational_ast_preservation(report, request_raw: bytes, *,
             "RoleFormula and RelationalFOL are proof witnesses, not replacement production IRs or emitters.",
             "Each instance compares independently reified typed/source and native syntax with unchanged emitted Lean.",
             "No prose correspondence, reviewed legal role, governing definition, counting, calendar or deadline claim is made."],
-        "producer_pins": producers, "native_producer_pins": fragment["producer_pins"],
+        "producer_pins": producers, "native_producer_pins": native_producers,
         "preparation_only": True, "authority": dict(AUTHORITY), "training_mask": 0, "evaluation_gold_mask": 0,
         **FALSE_FLAGS,
     })
-    _need(_relational_pins(owners, relational, checked) == producers,
+    _need(_relational_pins(owners, relational, transport, checked, pin_profile) == (producers, native_producers),
           "relational preservation producers changed during preparation")
     preparation = NativeAstPreservationPreparation(_wire(manifest, MAX_RECORD_BYTES).decode(), tuple(sorted(files.items())))
     preparation_sha256(preparation)
@@ -2365,12 +2373,13 @@ def validate_counted_relation_binding_ast_preservation(
     return expected
 
 
-def _mixed_pins(owners, relational, checked):
+def _mixed_pins(owners, relational, transport, checked, pin_profile):
     """Authenticate only current freshly replayed producer paths."""
     global _MIXED_OPERATION_PINS
     current = relational._mixed_owners()[-1]
     _need(type(current) is dict and 1 <= len(current) <= 32
-          and checked["producer_pins"] == current, "current complete mixed producer closure required")
+          and checked["producer_pins"] == transport.scoped_producer_pins(current, pin_profile),
+          "current complete mixed producer closure required")
     pins = dict(_pins(owners))
     for spelling, digest in current.items():
         _pin(digest, "current mixed producer")
@@ -2383,17 +2392,20 @@ def _mixed_pins(owners, relational, checked):
     if _MIXED_OPERATION_PINS is None:
         _MIXED_OPERATION_PINS = dict(pins)
     _need(pins == _MIXED_OPERATION_PINS, "mixed preservation operation owners changed since first use")
-    return pins
+    return transport.producer_pins(pins, pin_profile), transport.producer_pins(current, pin_profile)
 
 
-def _mixed_callback_state(relational, owners):
+def _mixed_callback_state(relational, transport, owners):
     functions = (_reviewed_source_use_identity, _mixed_identity, _mixed_sort, _mixed_source_witness, _mixed_pins,
         _mixed_callback_state, prepare_mixed_relational_ast_preservation,
         validate_mixed_relational_ast_preservation, _counted_json_value, _counted_string,
         preparation_sha256, _owners, _pins, _wire, _parse, _sha, _pin, _keys, _name,
         _need, _string, _file, relational.validate_mixed_relational_norm_v1,
         relational.prepare_mixed_relational_norm_v1, relational._mixed_parse,
-        relational._mixed_owners, relational._mixed_strict_expression, relational._mixed_lower,
+        relational._mixed_owners, transport.report_pin_profile, transport.scoped_producer_pins,
+        transport.producer_pins, transport.validate_mixed_relational_norm_v1,
+        transport.prepare_mixed_relational_norm_v1,
+        relational._mixed_strict_expression, relational._mixed_lower,
         relational._mixed_callbacks, owners[1].sorted_relational_document, owners[2].seal_record)
     return tuple((function, getattr(function, "__code__", None)) for function in functions)
 
@@ -2454,7 +2466,9 @@ def prepare_mixed_relational_ast_preservation(report, request_raw: bytes, *,
               "caller or detached reviewed source-use identity changed during preparation")
 
     source_identity_fence()
-    callbacks = _mixed_callback_state(relational, owners)
+    from . import legal_relational_report_transport as transport
+
+    callbacks = _mixed_callback_state(relational, transport, owners)
     upstream_pins = relational._mixed_owners()[-1]
     authority, false_flags = dict(AUTHORITY), dict(FALSE_FLAGS)
     _need(authority and all(value is False for value in authority.values())
@@ -2475,7 +2489,7 @@ def prepare_mixed_relational_ast_preservation(report, request_raw: bytes, *,
               and _wire(_parse(request_raw, MAX_MIXED_REQUEST_BYTES), MAX_MIXED_REQUEST_BYTES)
                   == _wire(request, MAX_MIXED_REQUEST_BYTES),
               "original mixed request changed during preservation")
-        _need(_mixed_callback_state(relational, owners) == callbacks
+        _need(_mixed_callback_state(relational, transport, owners) == callbacks
               and relational._mixed_owners()[-1] == upstream_pins
               and _sha(Path(__file__).read_bytes()) == _SELF_PIN,
               "original mixed preservation callbacks or source producers changed")
@@ -2489,13 +2503,14 @@ def prepare_mixed_relational_ast_preservation(report, request_raw: bytes, *,
                   "freshly replayed mixed report changed during preservation")
 
     fence()
-    checked = relational.validate_mixed_relational_norm_v1(detached, request_raw,
+    checked = transport.validate_mixed_relational_norm_v1(detached, request_raw,
         expected_report_sha256=expected_report_sha256, expected_request_sha256=expected_request_sha256)
     checked_raw = _wire(checked, MAX_MIXED_REPORT_BYTES)
     _need(checked_raw == report_raw and _wire(checked["request"], MAX_MIXED_REQUEST_BYTES)
           == _wire(request, MAX_MIXED_REQUEST_BYTES), "complete original mixed replay differs")
     fence()
-    producers = _mixed_pins(owners, relational, checked)
+    pin_profile = transport.report_pin_profile(report_raw)
+    producers, mixed_producers = _mixed_pins(owners, relational, transport, checked, pin_profile)
     _need(_mixed_source_witness(checked["typed_expression"], checked["argument_roles"]) == witness
           and witness["count"] == checked["counts"]["nodes"]
           and witness["extension_count"] == checked["counts"]["extension_payloads"],
@@ -2609,7 +2624,7 @@ def prepare_mixed_relational_ast_preservation(report, request_raw: bytes, *,
             "MixedFormula/CountedSort/CountedVariable and three-carrier environments are proof witnesses, not a replacement production IR.",
             "The original mixed renderer owns the unchanged emitted formula; native TDFOL AST/parser support is not created.",
             "No source authenticity, statutory meaning, applicability, corpus admission, universal compiler correctness or model convergence follows."],
-        "producer_pins": producers, "mixed_producer_pins": dict(checked["producer_pins"]),
+        "producer_pins": producers, "mixed_producer_pins": mixed_producers,
         "preparation_only": True, "authority": dict(authority), "training_mask": 0, "evaluation_gold_mask": 0,
         "native_ast": None, "native_TDFOL_route_used": False, "native_parser_roundtrip": False,
         "typed_ast_value_preservation_proved": False, "renderer_ast_value_preservation_proved": False,
@@ -2619,7 +2634,7 @@ def prepare_mixed_relational_ast_preservation(report, request_raw: bytes, *,
     preparation = NativeAstPreservationPreparation(_wire(manifest, MAX_RECORD_BYTES).decode("utf-8"), tuple(sorted(files.items())))
     preparation_sha256(preparation)
     fence()
-    _need(_mixed_pins(owners, relational, checked) == producers,
+    _need(_mixed_pins(owners, relational, transport, checked, pin_profile) == (producers, mixed_producers),
           "mixed preservation producers changed during complete serialization")
     source_identity_fence()
     return preparation
