@@ -555,6 +555,91 @@ def test_current_comparison_build_replays_frozen_token_traces_before_preparation
     assert not Path(args.output_directory).exists()
 
 
+def pin_comparison_build_outputs(directory):
+    summary_path = directory / "summary.json"
+    summary = comparison.read(summary_path)
+    for run in summary["runs"]:
+        name, kind = run["name"], run["kind"]
+        panels = ["heldout", "regression", "challenge", "tuning", "dataset-transfer"]
+        if kind == "latent":
+            panels += ["challenge-zero_latent", "challenge-rotated_latent"]
+        elif kind == "hybrid" and run["arm"].startswith("hybrid"):
+            panels += ["challenge-zero_latent", "challenge-rotated_latent", "challenge-disabled_latent",
+                       "challenge-unprojected_latent", "challenge-raw_embedding"]
+        saved = (directory / name / "challenge.json").read_bytes()
+        for panel in panels:
+            if panel != "challenge":
+                (directory / name / (panel + ".json")).write_bytes(saved)
+        run["output_panel_sha256s"] = {panel: comparison.sha(directory / name / (panel + ".json"))
+                                       for panel in panels}
+    summary_path.write_text(json.dumps(summary), encoding="utf-8")
+    return summary_path
+
+
+def test_comparison_build_refuses_replaced_self_consistent_pinned_output(tmp_path, monkeypatch):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_formula_codec
+    from scripts.ops.legal_ir import check_legal_decoder_comparison_outputs as checker
+
+    args, directory, _ = build_comparison_case(tmp_path)
+    args.expected_summary_sha256 = comparison.sha(pin_comparison_build_outputs(directory))
+    output = directory / "existing_source" / "challenge.json"
+    changed = comparison.read(output)
+    codec = comparison.read(directory / "source-checkpoint.json")["codec"]
+    candidate = rule(object="different result")
+    tokens = legal_formula_codec.encode_target(codec, candidate)
+    assert tokens != changed["generation"]["rows"][0]["generated_token_ids"]
+    for row in (changed["generation"]["rows"][0], changed["generation"]["reports"][0]["rows"][0]):
+        row.update(canonical_ir=candidate, generated_token_ids=tokens)
+    output.write_text(json.dumps(changed), encoding="utf-8")
+    prepared, builds = record_comparison_preparation(monkeypatch)
+
+    with pytest.raises(ValueError, match="challenge output SHA-256 differs"):
+        checker.run(args)
+
+    assert prepared == builds == []
+    assert not Path(args.output_directory).exists()
+
+
+@pytest.mark.parametrize("damage", ["changed-summary", "missing-panel", "missing-pins"])
+def test_comparison_build_requires_complete_independently_selected_evaluation_files(tmp_path, monkeypatch, damage):
+    from scripts.ops.legal_ir import check_legal_decoder_comparison_outputs as checker
+
+    args, directory, _ = build_comparison_case(tmp_path)
+    summary_path = directory / "summary.json" if damage == "missing-pins" else pin_comparison_build_outputs(directory)
+    if damage == "missing-panel":
+        value = comparison.read(summary_path)
+        del value["runs"][1]["output_panel_sha256s"]["challenge-rotated_latent"]
+        summary_path.write_text(json.dumps(value), encoding="utf-8")
+    args.expected_summary_sha256 = comparison.sha(summary_path)
+    if damage == "changed-summary":
+        summary_path.write_bytes(summary_path.read_bytes() + b"\n")
+    prepared, builds = record_comparison_preparation(monkeypatch)
+
+    with pytest.raises(ValueError, match="comparison summary SHA-256 differs|complete evaluation output panel pins"):
+        checker.run(args)
+
+    assert prepared == builds == []
+    assert not Path(args.output_directory).exists()
+
+
+@pytest.mark.parametrize("independent_pin", [False, True])
+def test_comparison_build_records_selected_evaluation_output_scope(tmp_path, monkeypatch, independent_pin):
+    from scripts.ops.legal_ir import check_legal_decoder_comparison_outputs as checker
+
+    args, directory, models = build_comparison_case(tmp_path)
+    summary_sha256 = comparison.sha(pin_comparison_build_outputs(directory))
+    args.expected_summary_sha256 = summary_sha256 if independent_pin else None
+    prepared, builds = record_comparison_preparation(monkeypatch)
+
+    result = checker.run(args)
+
+    assert len(prepared) == len(models) and builds == []
+    assert result["evaluation_panel_selection"] == {
+        "expected_summary_sha256": args.expected_summary_sha256,
+        "verified_panel_count": len(models),
+    }
+
+
 @pytest.mark.parametrize(("damage", "reason"), [
     ("detached_rows", "generation rows"),
     ("projected_vector", "generation vector"),

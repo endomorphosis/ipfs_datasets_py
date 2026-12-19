@@ -12,6 +12,7 @@ from collections import Counter
 import hashlib
 import json
 from pathlib import Path
+import re
 import sys
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -26,6 +27,9 @@ INFERENCE_SCHEMAS = {
 FACETS = ("modality", "actor", "action", "object", "conditions", "exceptions", "temporal")
 ARMS = {"source_ce": (False, "token_ce"), "source_facets": (False, "facet_balanced"),
         "hybrid_ce": (True, "token_ce"), "hybrid_facets": (True, "facet_balanced")}
+EVALUATION_PANELS = ("heldout", "regression", "challenge", "tuning", "dataset-transfer")
+LATENT_CONTROLS = ("zero_latent", "rotated_latent")
+HYBRID_CONTROLS = (*LATENT_CONTROLS, "disabled_latent", "unprojected_latent", "raw_embedding")
 FALSE = {"admitted": False, "qualified": False, "semantic_correctness_verified": False,
          "production_ready": False, "independent_legal_evaluation": False,
          "test_used_for_selection": False, "promotion_performed": False}
@@ -59,10 +63,47 @@ def read(path):
 
 
 def write(path, value):
-    with Path(path).open("x", encoding="utf-8") as stream:
-        json.dump(value, stream, sort_keys=True, indent=2, allow_nan=False)
-        stream.write("\n")
-    return {"path": str(Path(path).resolve()), "sha256": sha(path)}
+    content = hashlib.sha256()
+    encoder = json.JSONEncoder(sort_keys=True, indent=2, allow_nan=False)
+    with Path(path).open("xb") as stream:
+        for chunk in encoder.iterencode(value):
+            raw = chunk.encode("utf-8")
+            stream.write(raw)
+            content.update(raw)
+        stream.write(b"\n")
+        content.update(b"\n")
+    return {"path": str(Path(path).resolve()), "sha256": content.hexdigest()}
+
+
+def _evaluation_controls(kind, arm):
+    if kind == "latent":
+        return LATENT_CONTROLS
+    if kind == "hybrid" and ARMS[arm][0]:
+        return HYBRID_CONTROLS
+    return ()
+
+
+def evaluation_panel_pins(summary, *, required=False):
+    """Read complete output byte pins from a selected completion summary."""
+    runs = summary.get("runs")
+    require(type(runs) is list and runs and all(type(run) is dict for run in runs),
+            "completed comparison runs required")
+    if not required and not any("output_panel_sha256s" in run for run in runs):
+        return {}
+    require(summary.get("schema") == SCHEMA, "complete evaluation output panel pins require current comparison schema")
+    result = {}
+    for run in runs:
+        name, kind, arm = run.get("name"), run.get("kind"), run.get("arm")
+        require(type(name) is str and name not in result and type(kind) is str and kind in INFERENCE_SCHEMAS
+                and (kind != "hybrid" or type(arm) is str and arm in ARMS),
+                "complete evaluation output panel pins require unique known comparison roles")
+        panels = EVALUATION_PANELS + tuple("challenge-" + control for control in _evaluation_controls(kind, arm))
+        pins = run.get("output_panel_sha256s")
+        require(type(pins) is dict and set(pins) == set(panels)
+                and all(type(pin) is str and re.fullmatch(r"[0-9a-f]{64}", pin) is not None for pin in pins.values()),
+                "complete evaluation output panel pins required: " + name)
+        result[name] = pins
+    return result
 
 
 def target_rows(rows):
@@ -232,8 +273,7 @@ def run(args):
             "seeds": args.seeds, "new_steps_per_arm": args.steps, "options": options,
             "seconds_per_arm": args.seconds,
             "optimizer_state": "new Adam per branch; shared parent model weights retained",
-            "hybrid_controls": ["zero_latent", "rotated_latent", "disabled_latent",
-                                "unprojected_latent", "raw_embedding"],
+            "hybrid_controls": list(HYBRID_CONTROLS),
             "intervention_scope": "Inference sensitivity only; raw-input controls are distribution shifts, not retrained architecture comparisons",
             "data_replay": "original train plus new development; original tuning for observations only",
             "selection": "none; all predeclared arms reported", "torch_version": str(torch.__version__),
@@ -283,20 +323,18 @@ def run(args):
     def evaluate(name, kind, decoder, *, item=None):
         directory = output / name
         directory.mkdir(exist_ok=True)
-        scores = {}
+        scores, output_pins = {}, {}
         for panel, refs in panels.items():
             generated = generate(kind, decoder, prepared[panel])
             metric = score(generated["rows"], prepared[panel], refs)
-            write(directory / (panel + ".json"), {"generation": generated, "metrics": metric})
+            output_pins[panel] = write(directory / (panel + ".json"), {"generation": generated, "metrics": metric})["sha256"]
             scores[panel] = {key: value for key, value in metric.items() if key != "rows"}
-        if kind == "latent" or (kind == "hybrid" and item and item["arm"].startswith("hybrid")):
-            controls = ("zero_latent", "rotated_latent") if kind == "latent" else (
-                "zero_latent", "rotated_latent", "disabled_latent", "unprojected_latent", "raw_embedding")
-            for control in controls:
-                generated = generate(kind, decoder, prepared["challenge"], control)
-                metric = score(generated["rows"], prepared["challenge"], challenge_refs)
-                write(directory / ("challenge-" + control + ".json"), {"generation": generated, "metrics": metric})
-                scores["challenge_" + control] = {key: value for key, value in metric.items() if key != "rows"}
+        for control in _evaluation_controls(kind, item["arm"] if item else None):
+            generated = generate(kind, decoder, prepared["challenge"], control)
+            metric = score(generated["rows"], prepared["challenge"], challenge_refs)
+            panel = "challenge-" + control
+            output_pins[panel] = write(directory / (panel + ".json"), {"generation": generated, "metrics": metric})["sha256"]
+            scores["challenge_" + control] = {key: value for key, value in metric.items() if key != "rows"}
         oov = generate(kind, decoder, prepared["oov"])
         statuses = Counter(row["status"] for row in oov["rows"])
         reasons = Counter(row.get("reason") for row in oov["rows"] if row["status"] == "abstained")
@@ -304,8 +342,10 @@ def run(args):
         scores["dataset_transfer"] = {"count": len(oov["rows"]), "decoded": statuses["decoded"],
             "abstained": statuses["abstained"], "abstention_reasons": dict(reasons),
             "semantic_accuracy": None, "reason": "no independently reviewed statutory references"}
-        write(directory / "dataset-transfer.json", {"generation": oov, "metrics": scores["dataset_transfer"]})
-        result = {"name": name, "kind": kind, "scores": scores, **({} if item is None else item), **FALSE}
+        transfer = write(directory / "dataset-transfer.json", {"generation": oov, "metrics": scores["dataset_transfer"]})
+        output_pins["dataset-transfer"] = transfer["sha256"]
+        result = {"name": name, "kind": kind, "scores": scores, "output_panel_sha256s": output_pins,
+                  **({} if item is None else item), **FALSE}
         summaries.append(result)
         print(json.dumps({"phase": "evaluated", "name": name, "challenge_exact": scores["challenge"]["exact"],
                           "heldout_exact": scores["heldout"]["exact"]}), flush=True)
@@ -325,6 +365,10 @@ def run(args):
               "runs": summaries, "existing_parent_checkpoints_preserved": True,
               "label_scope": "authored synthetic compositions, not statutory semantic qualification",
               "dimensions_executed": [384], "new_challenge_target_access_after_all_training": True, **FALSE}
+    selected = evaluation_panel_pins(result, required=True)
+    require(all(sha(output / name / (panel + ".json")) == pin
+                for name, panels in selected.items() for panel, pin in panels.items()),
+            "evaluation output changed before comparison completion")
     write(output / "summary.json", result)
     return result
 
