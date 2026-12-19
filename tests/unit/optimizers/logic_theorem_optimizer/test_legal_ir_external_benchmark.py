@@ -142,6 +142,64 @@ def test_external_outcome_rates_are_unavailable_for_empty_cohort():
     dispositions = report.to_dict()["generation_dispositions"]
     assert dispositions["packet_count"] == sum(dispositions["counts"].values()) == 0
     assert all(rate is None for rate in dispositions["rates"].values())
+    coverage = report.to_dict()["source_anchor_coverage"]
+    assert coverage["required_anchor_coverage"] is coverage["full_packet_coverage"] is None
+
+
+def test_external_source_anchor_coverage_distinguishes_labels_from_bound_spans():
+    bound, label_only = _packets()
+    prediction = {**_prediction(bound), "citations": [citation.to_dict() for citation in bound.citations]}
+    report = evaluate_external_legal_expert_benchmark([bound, label_only], [prediction, _prediction(label_only)])
+    assert report.accepted
+    coverage = report.to_dict()["source_anchor_coverage"]
+    assert coverage == {
+        "schema_version": "legal-ir-external-benchmark-source-anchor-coverage/v1",
+        "packet_count": 2,
+        "observed_packet_count": 2,
+        "required_anchor_count": 2,
+        "reference_span_count": 2,
+        "matched_anchor_count": 1,
+        "required_anchor_coverage": 0.5,
+        "fully_matched_packet_count": 1,
+        "full_packet_coverage": 0.5,
+        "packets": [
+            {"packet_id": bound.packet_id, "required_anchor_count": 1,
+             "reference_span_count": 1, "matched_anchor_count": 1},
+            {"packet_id": label_only.packet_id, "required_anchor_count": 1,
+             "reference_span_count": 1, "matched_anchor_count": 0},
+        ],
+    }
+    assert "source_anchor_coverage" not in report.packet_results[0].to_dict()
+
+
+@pytest.mark.parametrize("gap", ["split-claim", "wrong-span", "conflicting-claim",
+                               "reference-span-missing", "incomplete", "no-prediction"])
+def test_external_source_anchor_coverage_keeps_unavailable_anchors_in_denominator(gap):
+    from dataclasses import replace
+
+    packet = _packets()[0]
+    citation, = packet.citations
+    if gap == "reference-span-missing":
+        citation = replace(citation, span={})
+        packet = replace(packet, citations=(citation,))
+    declared = citation.to_dict()
+    claims = [declared]
+    if gap == "split-claim":
+        claims = [{"citation": citation.citation, "source_id": citation.source_id},
+                  {"citation": citation.citation, "span": dict(citation.span)}]
+    elif gap == "wrong-span":
+        claims = [{**declared, "span": {**citation.span, "start": False}}]
+    elif gap == "conflicting-claim":
+        claims.append({**declared, "source_id": "fixture:other-source"})
+    prediction = {**_prediction(packet), "citations": claims}
+    if gap == "incomplete":
+        prediction["outcome"] = "incomplete"
+    predictions = [] if gap == "no-prediction" else [prediction]
+    coverage = evaluate_external_legal_expert_benchmark([packet], predictions).to_dict()["source_anchor_coverage"]
+    assert coverage["packet_count"] == coverage["observed_packet_count"] == coverage["required_anchor_count"] == 1
+    assert coverage["reference_span_count"] == (0 if gap == "reference-span-missing" else 1)
+    assert coverage["fully_matched_packet_count"] == coverage["matched_anchor_count"] == 0
+    assert coverage["full_packet_coverage"] == coverage["required_anchor_coverage"] == 0.0
 
 
 @pytest.mark.parametrize("alias", ["ir_families", "families", "view_families", "expected_ir_families"])
@@ -1182,10 +1240,19 @@ def test_external_benchmark_keeps_distinct_anchors_for_one_citation_label(differ
     ]
 
     prediction["citations"].append(second.to_dict())
-    assert evaluate_external_legal_expert_benchmark([selected], [prediction]).accepted
+    matched = evaluate_external_legal_expert_benchmark([selected], [prediction])
+    assert matched.accepted
+    coverage = matched.to_dict()["source_anchor_coverage"]
+    assert coverage["matched_anchor_count"] == coverage["required_anchor_count"] == 2
+    assert coverage["required_anchor_coverage"] == coverage["full_packet_coverage"] == 1.0
 
     repeated = replace(packet, citations=(first, first))
-    assert evaluate_external_legal_expert_benchmark([repeated], [_prediction(packet)]).accepted
+    repeated_report = evaluate_external_legal_expert_benchmark(
+        [repeated], [{**_prediction(packet), "citations": [first.to_dict(), first.to_dict()]}],
+    )
+    assert repeated_report.accepted
+    coverage = repeated_report.to_dict()["source_anchor_coverage"]
+    assert coverage["matched_anchor_count"] == coverage["required_anchor_count"] == 1
 
 
 @pytest.mark.parametrize(

@@ -513,6 +513,13 @@ class ExternalLegalExpertBenchmarkPacket:
 
 
 @dataclass(frozen=True, slots=True)
+class _SourceAnchorCounts:
+    required_anchor_count: int
+    reference_span_count: int
+    matched_anchor_count: int
+
+
+@dataclass(frozen=True, slots=True)
 class ExternalBenchmarkPacketResult:
     """External validity result for one packet."""
 
@@ -521,6 +528,7 @@ class ExternalBenchmarkPacketResult:
     scores: Mapping[str, float]
     block_reasons: tuple[str, ...] = ()
     detail: Mapping[str, Any] = field(default_factory=dict)
+    source_anchor_counts: _SourceAnchorCounts | None = field(default=None, repr=False)
 
     @property
     def minimum_score(self) -> float:
@@ -587,6 +595,7 @@ class ExternalBenchmarkReport:
             },
             "measured_validity": _measured_validity(packet_rows, self.missing_prediction_packet_ids),
             "generation_dispositions": _generation_dispositions(packet_rows, self.missing_prediction_packet_ids),
+            "source_anchor_coverage": _source_anchor_coverage(self.packet_results),
             "hard_guardrail": EXTERNAL_BENCHMARK_HARD_GUARDRAIL,
             "internal_canary_metrics": _json_value(self.internal_canary_metrics),
             "schema_version": self.schema_version,
@@ -852,13 +861,18 @@ def _evaluate_packet(
     disposition = {
         field: prediction[field] for field in _COMPLETED_PREDICTION_DISPOSITIONS if field in prediction
     }
-    if disposition and not _prediction_completed(disposition):
+    completed = not disposition or _prediction_completed(disposition)
+    citation_score, citation_detail, citation_blocks, source_anchor_counts = _citation_score(
+        packet, prediction if completed else {},
+    )
+    if not completed:
         return ExternalBenchmarkPacketResult(
             packet_id=packet.packet_id,
             accepted=False,
             scores=dict.fromkeys(_EXTERNAL_SCORE_NAMES, 0.0),
             block_reasons=("prediction_not_complete",),
             detail={"prediction_disposition": disposition},
+            source_anchor_counts=source_anchor_counts,
         )
 
     primary_ir, alternate_ir = prediction.get("candidate_ir"), prediction.get("predicted_ir")
@@ -866,7 +880,6 @@ def _evaluate_packet(
         raise LegalIRExternalBenchmarkError("conflicting predicted IR aliases")
     candidate_ir = primary_ir or alternate_ir
     family_score, family_detail, family_blocks = _family_score(packet, prediction)
-    citation_score, citation_detail, citation_blocks = _citation_score(packet, prediction)
     proof_score, proof_detail, proof_blocks = _proof_score(packet, prediction, candidate_ir)
     decompiler_score, decompiler_detail, decompiler_blocks = _decompiler_score(packet, prediction)
     semantic_score, semantic_detail, semantic_blocks = _semantic_score(packet, candidate_ir)
@@ -902,6 +915,7 @@ def _evaluate_packet(
             "proof_obligations": proof_detail,
             "semantic_equivalence": semantic_detail,
         },
+        source_anchor_counts=source_anchor_counts,
     )
 
 
@@ -988,7 +1002,7 @@ def _predicted_families(prediction: Mapping[str, Any]) -> tuple[str, ...] | None
 def _citation_score(
     packet: ExternalLegalExpertBenchmarkPacket,
     prediction: Mapping[str, Any],
-) -> tuple[float, Mapping[str, Any], tuple[str, ...]]:
+) -> tuple[float, Mapping[str, Any], tuple[str, ...], _SourceAnchorCounts]:
     required = {}
     by_label = {}
     for citation in packet.citations:
@@ -1003,6 +1017,7 @@ def _citation_score(
             by_label.setdefault(label, []).append(key)
 
     matched = set()
+    source_bound = set()
     conflicts = set()
     for label, claimed_fields, conflicting_labels in _prediction_citation_claims(prediction):
         anchors = by_label.get(label)
@@ -1017,7 +1032,10 @@ def _citation_score(
                    for name, value in claimed_fields)
         ]
         if len(candidates) == 1:
-            matched.add(candidates[0])
+            key, = candidates
+            matched.add(key)
+            if required[key][0].span and {"source_id", "span"} <= {name for name, _ in claimed_fields}:
+                source_bound.add(key)
         elif not candidates and claimed_fields:
             conflicts.add(label)
 
@@ -1040,7 +1058,12 @@ def _citation_score(
     if conflicts:
         detail["provenance_mismatches"] = sorted(conflicts)
         blocks.append("citation_provenance_mismatch")
-    return len(matched) / len(required) if required else 1.0, detail, tuple(blocks)
+    source_anchor_counts = _SourceAnchorCounts(
+        required_anchor_count=len(required),
+        reference_span_count=sum(bool(citation.span) for citation, _ in required.values()),
+        matched_anchor_count=sum(key[0] not in conflicts for key in source_bound),
+    )
+    return len(matched) / len(required) if required else 1.0, detail, tuple(blocks), source_anchor_counts
 
 
 def _citation_value_key(value: Any) -> str | None:
@@ -1391,6 +1414,38 @@ def external_benchmark_acceptance_consistent(row: Mapping[str, Any]) -> bool:
     score, rebuilt, _ = _family_coverage(expected, predicted, ambiguity)
     return (score == 1 and families == rebuilt
             and _accepted_semantics_match(_mapping(detail.get("semantic_equivalence")), expected[0]))
+
+
+def _source_anchor_coverage(results: Sequence[ExternalBenchmarkPacketResult]) -> dict[str, Any]:
+    """Summarize co-observed source IDs and spans against the enrolled references."""
+    packets = []
+    for result in results:
+        counts = result.source_anchor_counts
+        if counts is not None:
+            packets.append({
+                "packet_id": result.packet_id,
+                "required_anchor_count": counts.required_anchor_count,
+                "reference_span_count": counts.reference_span_count,
+                "matched_anchor_count": counts.matched_anchor_count,
+            })
+    total = len(results)
+    required = sum(packet["required_anchor_count"] for packet in packets)
+    matched = sum(packet["matched_anchor_count"] for packet in packets)
+    fully_matched = sum(0 < packet["required_anchor_count"] == packet["matched_anchor_count"]
+                        for packet in packets)
+    complete_roster = len(packets) == total
+    return {
+        "schema_version": "legal-ir-external-benchmark-source-anchor-coverage/v1",
+        "packet_count": total,
+        "observed_packet_count": len(packets),
+        "required_anchor_count": required,
+        "reference_span_count": sum(packet["reference_span_count"] for packet in packets),
+        "matched_anchor_count": matched,
+        "required_anchor_coverage": round(matched / required, 12) if required and complete_roster else None,
+        "fully_matched_packet_count": fully_matched,
+        "full_packet_coverage": round(fully_matched / total, 12) if total and complete_roster else None,
+        "packets": packets,
+    }
 
 
 def _generation_dispositions(

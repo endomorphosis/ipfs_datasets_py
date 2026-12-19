@@ -1726,7 +1726,7 @@ def test_lean_v3_version_output_charge_preserves_complete_source_input_capacity(
 # Before the managed execution profile controls: 73448fd4cae69a109b1fb2f52be65a171d44db989b630228010d0667bd23b6ad
 # Before the closing reuse-context checks: 2d539650fd31cddfec43faea912fb19b34c9422f5c3ce23aa332c38acda16db0
 # Before the v9 archival and v12 coverage controls: 7dfbe6b488399e99e74e7551ab1433aee37e6ae4226f0328e9b7adb409ea39d7
-_NATIVE_PROOF_CACHE_FIXTURE_SHA256 = "1af9bb43cd6b9fdef5cb8c6a6b71ed01d5618fbac2f5651a063ff4062ff1192a"
+_NATIVE_PROOF_CACHE_FIXTURE_SHA256 = "7809211d259ec3c34b4c61c47fba1749f4fae74185f6a03d925049d32a0bf641"
 
 
 def _load_native_proof_cache_fixture_owner():

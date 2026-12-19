@@ -16,6 +16,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
+from functools import partial
 from typing import Any, ClassVar, Final
 
 from ipfs_datasets_py.logic.syntax_core.ast import (
@@ -226,6 +227,41 @@ def _with_args(
     )
 
 
+def _with_extension_parts(
+    node: LogicNode,
+    children: tuple[LogicNode, ...],
+    arguments: tuple[LogicNode, ...],
+    *,
+    binders: tuple[Binder, ...],
+    id_factory: list[int],
+    tag: str,
+) -> LogicNode:
+    extension = node.extension
+    assert extension is not None
+    if (
+        children == extension.children
+        and arguments == node.arguments
+        and binders == node.binders
+    ):
+        return node
+    payload = LogicExtensionNode(
+        node_id=_next_id(id_factory, extension.node_id, tag),
+        family=extension.family,
+        profile=extension.profile,
+        features=extension.features,
+        payload_schema=extension.payload_schema,
+        payload=_thaw_mapping(extension.payload),
+        children=children,
+    )
+    return _with_args(
+        node,
+        arguments,
+        binders=binders,
+        extension=payload,
+        node_id=_next_id(id_factory, node.node_id, tag),
+    )
+
+
 def _rename_free_in_body(
     node: LogicNode,
     old: str,
@@ -301,47 +337,25 @@ def _rename_free_in_body(
         )
 
     if _is_extension(kind) and node.extension is not None:
-        children = tuple(
-            _rename_free_in_body(
-                child,
-                old,
-                new,
-                bound=bound,
-                budget=budget,
-                depth=depth + 1,
-                id_factory=id_factory,
-            )
-            for child in node.extension.children
-        )
-        args = tuple(
-            _rename_free_in_body(
-                arg,
-                old,
-                new,
-                bound=bound,
-                budget=budget,
-                depth=depth + 1,
-                id_factory=id_factory,
-            )
-            for arg in node.arguments
-        )
-        if children == node.extension.children and args == node.arguments:
+        binder_names = _binder_names(node.binders)
+        if old in binder_names:
             return node
-        extension = LogicExtensionNode(
-            node_id=_next_id(id_factory, node.extension.node_id, "rn"),
-            family=node.extension.family,
-            profile=node.extension.profile,
-            features=node.extension.features,
-            payload_schema=node.extension.payload_schema,
-            payload=_thaw_mapping(node.extension.payload),
-            children=children,
+        rename = partial(
+            _rename_free_in_body,
+            old=old,
+            new=new,
+            bound=bound | binder_names,
+            budget=budget,
+            depth=depth + 1,
+            id_factory=id_factory,
         )
-        return LogicNode(
-            node_id=_next_id(id_factory, node.node_id, "rn"),
-            kind=NodeKind.EXTENSION,
-            arguments=args,
-            extension=extension,
-            sort=node.sort,
+        return _with_extension_parts(
+            node,
+            tuple(map(rename, node.extension.children)),
+            tuple(map(rename, node.arguments)),
+            binders=node.binders,
+            id_factory=id_factory,
+            tag="rn",
         )
 
     new_args = tuple(
@@ -416,6 +430,8 @@ def _free_vars(
         )
         return value_free | body_free
 
+    if _is_extension(kind):
+        bound = bound | _binder_names(node.binders)
     free = set()
     for child in node.children():
         free |= _free_vars(child, bound=bound, budget=budget, depth=depth + 1)
@@ -451,6 +467,7 @@ def _alpha_canonical(
     next_index: int,
     budget: _Budget,
     depth: int,
+    typed: bool = False,
 ) -> Any:
     """Return a JSON-ready alpha-canonical structure (de Bruijn for bound vars).
 
@@ -467,7 +484,10 @@ def _alpha_canonical(
     if _is_variable(kind):
         if node.symbol in env:
             return {"k": "variable", "b": env[node.symbol]}
-        return {"k": "variable", "f": node.symbol}
+        free_variable = {"k": "variable", "f": node.symbol}
+        if typed and node.sort is not None:
+            free_variable["sort"] = node.sort.to_dict()
+        return free_variable
 
     if kind is NodeKind.CONSTANT or kind == NodeKind.CONSTANT.value:
         payload: dict[str, Any] = {"k": "constant", "s": node.symbol}
@@ -497,6 +517,7 @@ def _alpha_canonical(
                 next_index=index,
                 budget=budget,
                 depth=depth + 1,
+                typed=typed,
             ),
         }
 
@@ -508,6 +529,7 @@ def _alpha_canonical(
             next_index=next_index,
             budget=budget,
             depth=depth + 1,
+            typed=typed,
         )
         local = dict(env)
         local[binder.name] = next_index
@@ -517,6 +539,7 @@ def _alpha_canonical(
             next_index=next_index + 1,
             budget=budget,
             depth=depth + 1,
+            typed=typed,
         )
         return {
             "k": "let",
@@ -537,7 +560,20 @@ def _alpha_canonical(
             if hasattr(ext.profile, "to_dict")
             else ext.profile
         )
+        child_env = env
+        child_next_index = next_index
+        type_fields = {}
+        if typed:
+            child_env = dict(env)
+            for binder in node.binders:
+                child_env[binder.name] = child_next_index
+                child_next_index += 1
+            type_fields = {
+                "binders": [binder.sort.to_dict() for binder in node.binders],
+                "sort": None if node.sort is None else node.sort.to_dict(),
+            }
         return {
+            **type_fields,
             "k": "extension",
             "family": family,
             "profile": profile,
@@ -547,20 +583,22 @@ def _alpha_canonical(
             "children": [
                 _alpha_canonical(
                     child,
-                    env=env,
-                    next_index=next_index,
+                    env=child_env,
+                    next_index=child_next_index,
                     budget=budget,
                     depth=depth + 1,
+                    typed=typed,
                 )
                 for child in ext.children
             ],
             "arguments": [
                 _alpha_canonical(
                     arg,
-                    env=env,
-                    next_index=next_index,
+                    env=child_env,
+                    next_index=child_next_index,
                     budget=budget,
                     depth=depth + 1,
+                    typed=typed,
                 )
                 for arg in node.arguments
             ],
@@ -579,6 +617,7 @@ def _alpha_canonical(
             next_index=next_index,
             budget=budget,
             depth=depth + 1,
+            typed=typed,
         )
         for arg in node.arguments
     ]
@@ -611,7 +650,7 @@ def _alpha_equivalent(
             return False
         if left_bound:
             return env_left[left.symbol] == env_right[right.symbol]
-        return left.symbol == right.symbol
+        return left.symbol == right.symbol and left.sort == right.sort
 
     if lk is NodeKind.CONSTANT or lk == NodeKind.CONSTANT.value:
         if left.symbol != right.symbol:
@@ -700,13 +739,24 @@ def _alpha_equivalent(
             return False
         if len(left.arguments) != len(right.arguments):
             return False
+        if left.sort != right.sort or len(left.binders) != len(right.binders):
+            return False
+        local_l = dict(env_left)
+        local_r = dict(env_right)
+        index = next_index
+        for lb, rb in zip(left.binders, right.binders):
+            if lb.sort != rb.sort:
+                return False
+            local_l[lb.name] = index
+            local_r[rb.name] = index
+            index += 1
         for lc, rc in zip(le.children, rext.children):
             if not _alpha_equivalent(
                 lc,
                 rc,
-                env_left=env_left,
-                env_right=env_right,
-                next_index=next_index,
+                env_left=local_l,
+                env_right=local_r,
+                next_index=index,
                 budget=budget,
                 depth=depth + 1,
             ):
@@ -715,9 +765,9 @@ def _alpha_equivalent(
             if not _alpha_equivalent(
                 la,
                 ra,
-                env_left=env_left,
-                env_right=env_right,
-                next_index=next_index,
+                env_left=local_l,
+                env_right=local_r,
+                next_index=index,
                 budget=budget,
                 depth=depth + 1,
             ):
@@ -882,49 +932,45 @@ def _substitute(
         )
 
     if _is_extension(kind) and node.extension is not None:
-        children = tuple(
-            _substitute(
-                child,
-                var,
-                replacement,
-                free_of_replacement=free_of_replacement,
-                used_names=used_names,
-                budget=budget,
-                depth=depth + 1,
-                id_factory=id_factory,
-            )
-            for child in node.extension.children
-        )
-        args = tuple(
-            _substitute(
-                arg,
-                var,
-                replacement,
-                free_of_replacement=free_of_replacement,
-                used_names=used_names,
-                budget=budget,
-                depth=depth + 1,
-                id_factory=id_factory,
-            )
-            for arg in node.arguments
-        )
-        if children == node.extension.children and args == node.arguments:
+        if var in _binder_names(node.binders):
             return node
-        extension = LogicExtensionNode(
-            node_id=_next_id(id_factory, node.extension.node_id, "sub"),
-            family=node.extension.family,
-            profile=node.extension.profile,
-            features=node.extension.features,
-            payload_schema=node.extension.payload_schema,
-            payload=_thaw_mapping(node.extension.payload),
-            children=children,
+
+        children = node.extension.children
+        arguments = node.arguments
+        binders = list(node.binders)
+        for index, binder in enumerate(node.binders):
+            if binder.name in free_of_replacement:
+                fresh = _fresh_name(binder.name, used_names)
+                rename = partial(
+                    _rename_free_in_body,
+                    old=binder.name,
+                    new=fresh,
+                    bound=frozenset(),
+                    budget=budget,
+                    depth=depth + 1,
+                    id_factory=id_factory,
+                )
+                children = tuple(map(rename, children))
+                arguments = tuple(map(rename, arguments))
+                binders[index] = Binder(fresh, binder.sort)
+
+        replace = partial(
+            _substitute,
+            var=var,
+            replacement=replacement,
+            free_of_replacement=free_of_replacement,
+            used_names=used_names,
+            budget=budget,
+            depth=depth + 1,
+            id_factory=id_factory,
         )
-        return LogicNode(
-            node_id=_next_id(id_factory, node.node_id, "sub"),
-            kind=NodeKind.EXTENSION,
-            arguments=args,
-            extension=extension,
-            sort=node.sort,
+        return _with_extension_parts(
+            node,
+            tuple(map(replace, children)),
+            tuple(map(replace, arguments)),
+            binders=tuple(binders),
+            id_factory=id_factory,
+            tag="sub",
         )
 
     new_args = tuple(
@@ -1078,16 +1124,26 @@ class LogicExpressionAlgebra:
         )
 
     def semantic_identity(self, node: LogicNode) -> str:
-        """SHA-256 digest of the alpha-canonical form of *node*.
+        """Return the persisted v1 digest of the alpha-canonical form.
 
-        Alpha-equivalent expressions share this digest.  Node ids, source
-        ranges, and metadata do not participate.
+        The v1 encoding omits free-variable sorts and extension binder/result
+        types. Use ``alpha_equivalent`` for live typed comparisons. Node ids,
+        source ranges, and metadata do not participate in either operation.
         """
 
         canonical = self.alpha_canonical(node)
         # Wrap as mapping for canonical_json_bytes.
         payload = {"alpha": canonical, "v": 1}
         return content_sha256(canonical_json_bytes(payload))
+
+    def _typed_alpha_key(self, node: LogicNode) -> bytes:
+        """Exact live deduplication key, separate from the persisted v1 digest."""
+
+        return canonical_json_bytes(
+            _alpha_canonical(
+                node, env={}, next_index=0, budget=self._budget(), depth=0, typed=True
+            )
+        )
 
     def alpha_equivalent(self, left: LogicNode, right: LogicNode) -> bool:
         """Return whether *left* and *right* are alpha-equivalent."""

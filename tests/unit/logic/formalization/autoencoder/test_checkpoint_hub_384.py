@@ -244,6 +244,32 @@ def test_group_reports_require_all_source_bindings_and_success():
             hub._group_reports(raw, expected)
 
 
+@pytest.mark.parametrize("newline", (b"\n", b"\r\n"), ids=("lf", "crlf"))
+@pytest.mark.parametrize("prefix", (b"", b"./"), ids=("relative", "dot-relative"))
+def test_group_reports_accepts_lake_relative_location_and_physical_lines(newline, prefix):
+    report = b"info: " + prefix + b"Part.lean:194:0: 'Part.Scope.translation' does not depend on any axioms"
+    summary = b"Build completed successfully (3 jobs)."
+    expected = {"Part.Scope.translation": "Part.lean"}
+    assert hub._group_reports(newline.join((report, summary, b"")), expected) == 1
+
+
+@pytest.mark.parametrize("path", (b"./Other.lean", b"/Part.lean", b"../Part.lean", b"././Part.lean",
+                                 b"directory/../Part.lean", b".\\Part.lean"))
+def test_group_reports_refuses_unselected_or_noncanonical_locations(path):
+    report = b"info: " + path + b":194:0: 'Part.Scope.translation' does not depend on any axioms\n"
+    with pytest.raises(ValueError):
+        hub._group_reports(report + b"Build completed successfully (3 jobs).\n",
+                           {"Part.Scope.translation": "Part.lean"})
+
+
+@pytest.mark.parametrize("separator", (b"\r", b"\xe2\x80\xa8"), ids=("bare-cr", "unicode-separator"))
+def test_group_reports_requires_physical_build_summary_line(separator):
+    report = b"info: Part.lean:194:0: 'Part.Scope.translation' does not depend on any axioms\n"
+    log = report + b"Build completed successfully (3 jobs)." + separator + b"continued diagnostic\n"
+    with pytest.raises(ValueError, match="missing successful build summary"):
+        hub._group_reports(log, {"Part.Scope.translation": "Part.lean"})
+
+
 def test_group_words_verify_blocks_indentation_profile_uniqueness_and_coverage():
     data = b"tree\tusc01.xml:3\tRule\t a\t b\n"
     other = b"list\tusc01.xml:3\tTitle\ta\tb\n"

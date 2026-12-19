@@ -4189,6 +4189,23 @@ One unprofiled case-41 comparison passed on `b118426f` and `5ad97bc0`. Test-loop
 
 ## Reconcile durable proof-cache selectors on reload
 
+DQK-067 now keeps index exports out of a disk cache's own proof
+record directory. On disposable copies of a two-record fictional
+cache restored from Publicus, four unsafe destinations previously
+reported success and prevented a cold reopen. Both valid exports
+still succeed. All six copies now reopen with their original selection.
+
+The local tests also cover a redirected snapshot replacing the live
+index with an older proof after a new selection was committed. The
+exporter resolves the directory at entry and checks it again before
+replacement. All 11 focused cases passed within 1,824 software checks.
+The prior fixture remains an exact prefix and the loader digest changed
+with its appended tests. That selection excluded
+nine installed Lean cases and one SQL case. The integration check
+on 717637201 covered the entire proof-cache file, including the local
+temporary DuckDB fixture. Its 708 passes overlap the earlier selection.
+The managed SQL launcher and installed Lean were outside this check.
+
 Under DQK-067 a restore immediately after index replacement could leave
 a writer using its previous selection. In the original 18 cases, eight
 lookups returned a proof for a pending selection and four later writes
@@ -13231,6 +13248,16 @@ Reviewed retrieval judgment accounting now counts each protected holdout sample 
 
 External benchmark reports now show generation dispositions over the full enrolled cohort. Abstention, unsupported, incomplete, invalid and error outcomes are distinct from missing predictions, legacy omissions and conflicting labels. Rates are unavailable for an empty cohort. This is recorded output coverage. The existing validity and promotion-selection bases remain intact. All 455 local benchmark and promotion checks passed together with the qualified retrieval metric changes.
 
+Proof-feedback ablation reports now use only actually paired family observations within each repeat. Unavailable metrics have null deltas and zero paired repeats. In a fictional saved panel, an unobserved repeat previously pulled the compiler-loss improvement from 0.31 to 0.025. The current report schema records the new attribution, and original v2 receipts replay with their historic calculation and original content identity. All 408 local ablation and trainer tests passed. No new legal or model-quality claim follows from this reporting change.
+
+The grouped Lean audit reads LF and CRLF physical build lines and accepts Lake's canonical ./ prefix for an already selected relative source path. It still requires the exact expected files and declaration names, empty dependencies, unique reports and successful build summary. All 53 grouped owning and 72 shared Lake tests passed locally. These are software qualification results.
+
+Live typed normalization now preserves registered extension binders and term result sorts and keeps operands whose variables share names but have different sorts. Scope-aware comparison distinguishes captured from free variables. Commutative trees remain deterministic when the retained ordering digest ties. Existing v1 fingerprint bytes are preserved for archived identities, with the live typed comparison used for deduplication. The 649 local syntax and counted/relational tests include the retained mixed alternatives.
+
+Registered extension binders now scope over both wrapper arguments and payload children during free-variable analysis, substitution and outer alpha renaming. A local binder protects its bound occurrences. Substituting a free variable freshens a conflicting local binder to preserve the intended free occurrence. Registry checks and typed codec round trips are included in the 656 passing syntax and nearby legal tests.
+
+The external benchmark now separates citation label credit from source-anchor coverage. Coverage needs a single claim with the exact declared source ID and span. Missing predictions, missing reference spans and conflicting observations remain in the enrolled denominator. A controlled two-packet example retains two accepted legacy outcomes and measures one complete source-anchor match. All 462 local reports and promotion checks passed. The measurement concerns reported anchors. Source-byte and legal correspondence checks retain their separate evidence.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer
@@ -13271,6 +13298,15 @@ including revocation and dependency checks, and refuses a review
 snapshot that differs from the archive. The exact law, entity and paired
 cache tables can be rehydrated from retained bytes. This path performs
 no new Lean execution.
+
+The [V5 training custody](guides/legal_source_span_consumer_binding.md#attach-a-checked-lean-occurrence-to-a-training-row)
+selection now accepts the same independently pinned archive. Staging and
+decoder preparation each replay the V4 checks against their exact selected
+TRAIN rows. The stage's component guard pins the original occurrence CID,
+compiler evidence digests and hypotheses. The current replay must match
+that guard before tokenization. The saved metadata supplies provenance
+for the reviewed rows. Training eligibility, model inputs and execution
+permissions come from their existing owners.
 
 Direct physical V4 release checks now recheck the selected review, viewer
 receipt and archived paired tables at the closing boundary. This keeps

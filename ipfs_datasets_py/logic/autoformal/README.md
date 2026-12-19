@@ -349,6 +349,12 @@ TRAIN records, proof receipts and current verifier profile. See the
 [held-out token results](docs/TRAINING_HISTORY.md#proof-length-and-held-out-generation)
 for the limits of the earlier experiment.
 
+Proof-feedback ablation reports now compare each family metric only in
+repeats where both arms measured it. The paired repeat count accompanies
+each delta, and a metric with no paired observations is unavailable.
+The family summary averages only measured deltas. Saved v2 ablation
+reports keep their original replay calculation and review requirements.
+
 ## Authenticated checkpoint continuation — local software implementation
 
 The existing recovery CLI accepts `--checkpoint-input --expected-checkpoint-sha256` to use a saved checkpoint directly for the next observation or owned-operation event. It authenticates the exact bytes, validates the saved state, and retains the consumed checkpoint reference. Automation no longer needs to manually extract `next_frontier`.

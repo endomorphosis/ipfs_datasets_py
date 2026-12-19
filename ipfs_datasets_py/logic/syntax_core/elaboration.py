@@ -16,6 +16,8 @@ import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import Enum
+from itertools import groupby
+from operator import itemgetter
 from types import MappingProxyType
 from typing import Any, ClassVar, Final
 
@@ -875,18 +877,22 @@ class LogicNormalizer:
                 payload=_thaw_mapping(ext.payload),
                 children=children,
             )
+            binders = tuple(Binder(name=b.name, sort=b.sort) for b in node.binders)
+            payload = {
+                "args": [self._identity_key(a) for a in args],
+                "ext": ext_payload,
+            }
+            if binders:
+                payload["binders"] = [binder.to_dict() for binder in binders]
+            if node.sort != BOOL_SORT:
+                payload["sort"] = node.result_sort.to_dict()
             return LogicNode(
-                node_id=self._stable_id(
-                    "extension",
-                    {
-                        "args": [self._identity_key(a) for a in args],
-                        "ext": ext_payload,
-                    },
-                ),
+                node_id=self._stable_id("extension", payload),
                 kind=NodeKind.EXTENSION,
                 arguments=args,
+                binders=binders,
                 extension=extension,
-                sort=BOOL_SORT,
+                sort=node.sort,
             )
 
         args = tuple(self._normalize(arg) for arg in node.arguments)
@@ -997,12 +1003,12 @@ class LogicNormalizer:
                 flat.extend(self._flatten_nary(kind, arg.arguments))
             else:
                 flat.append(arg)
-        # Deduplicate by semantic identity while preserving first occurrence
-        # order among identity-sorted later.
-        seen: set[str] = set()
+        # The persisted identity still orders the result. Only the live typed
+        # key can determine whether a conjunct or disjunct is redundant.
+        seen: set[bytes] = set()
         unique: list[LogicNode] = []
         for item in flat:
-            key = self._identity_key(item)
+            key = self._algebra._typed_alpha_key(item)
             if key not in seen:
                 seen.add(key)
                 unique.append(item)
@@ -1011,7 +1017,16 @@ class LogicNormalizer:
     def _sort_by_identity(
         self, args: Sequence[LogicNode]
     ) -> tuple[LogicNode, ...]:
-        return tuple(sorted(args, key=self._identity_key))
+        by_digest = sorted(
+            ((self._identity_key(arg), arg) for arg in args), key=itemgetter(0)
+        )
+        ordered = []
+        for _, group in groupby(by_digest, key=itemgetter(0)):
+            tied = [item for _, item in group]
+            if len(tied) > 1:
+                tied.sort(key=self._algebra._typed_alpha_key)
+            ordered.extend(tied)
+        return tuple(ordered)
 
     def _identity_key(self, node: LogicNode) -> str:
         return self._algebra.semantic_identity(node)
