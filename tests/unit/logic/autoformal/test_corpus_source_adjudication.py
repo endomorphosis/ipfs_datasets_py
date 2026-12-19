@@ -356,6 +356,38 @@ def validate(owner, report, data, **options):
     )
 
 
+def portable_source_adjudication_case(tmp_path, *, official=False):
+    from ipfs_datasets_py.logic.autoformal import corpus_source_adjudication as adjudication
+    from ipfs_datasets_py.logic.autoformal import corpus_parent_occurrence_adapter as parent
+
+    responses = helper()
+    profile = parent.PACKAGE_RELATIVE_PRODUCER_PINS_V1
+    if official:
+        pending = responses.official_v2_pending_typed_case(producer_pin_profile=profile)
+        original = responses.official_v2_signed_typed_data.__wrapped__(pending)
+    else:
+        original = responses.helper().signed_case(source_owner, tmp_path, producer_pin_profile=profile)
+    typed = responses.signed_typed_case(response_owner, original, trust_mode="external_pinned_trust")
+    report = responses.assess(response_owner, typed)
+    data = signed_case(adjudication, typed, report, mode="external_pinned_trust")
+    data["adjudication_report"] = assess(adjudication, data)
+    return data
+
+
+@pytest.mark.parametrize("official", [False, True], ids=["paired", "official"])
+def test_portable_adjudication_regenerates_pinned_typed_population(owner, tmp_path, official):
+    from ipfs_datasets_py.logic.autoformal import corpus_parent_occurrence_adapter as parent
+
+    data = portable_source_adjudication_case(tmp_path, official=official)
+    report = data["adjudication_report"]
+    manifest = report["manifest"]
+    assert parent._producer_pin_profile(manifest["producer_pins"]) == parent.PACKAGE_RELATIVE_PRODUCER_PINS_V1
+    assert manifest["typed_response_manifest_ref"] == ref(data["typed_report"]["manifest"])
+    assert manifest["counts"]["complete_declaration_authority_prerequisites_under_selected_trust"] == 1
+    assert manifest["counts"]["source_decisions_applied"] == 0
+    assert validate(owner, report, data) == report
+
+
 def refresh_signatures(data):
     data["adjudication_policy"]["registry_sha256"] = sha(canonical(data["adjudication_registry"]))
     for group in data["adjudication_groups"]:

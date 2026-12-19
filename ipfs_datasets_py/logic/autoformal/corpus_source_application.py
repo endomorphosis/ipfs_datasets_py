@@ -275,9 +275,7 @@ def _trust(value, expected):
 def _replay_profile(values, *, incomplete='closed complete adjudication replay input object required'):
     if type(values) is not dict:
         _fail(incomplete)
-    preparation = values.get('preparation')
-    manifest = preparation.get('manifest') if type(preparation) is dict else None
-    official = type(manifest) is dict and manifest.get('schema') == source.OFFICIAL_MANIFEST_SCHEMA
+    official = adjudication._uses_official_preparation(values.get('preparation'))
     required = _OFFICIAL_REPLAY_REQUIRED if official else REPLAY_REQUIRED
     supplied = set(values)
     if not required <= supplied <= required | REPLAY_OPTIONAL:
@@ -402,9 +400,11 @@ def assess_source_applications(adjudication_report, application_registry, applic
     auth._trust(registry, policy, expected_application_registry_sha256, expected_application_policy_sha256, action=ACTION, audience=AUDIENCE)
     replay, groups = _replay_inputs(adjudication_replay_inputs, offered, application_groups, app_pins, bounds)
     preparation = replay['preparation']
-    official = preparation['manifest']['schema'] == source.OFFICIAL_MANIFEST_SCHEMA
-    producer_pins = _pins(official=True) if official else _pins()
+    official = adjudication._uses_official_preparation(preparation)
+    original_pins = _pins(official=True) if official else _pins()
     checked = adjudication.validate_source_adjudications(offered, **replay)
+    profile = base._producer_pin_profile(checked['manifest']['producer_pins'])
+    producer_pins = base._scope_producer_pins(original_pins, profile, owner_file=__file__)
     evaluation_time = replay['at_time_utc']
     evaluation = auth._time(evaluation_time)
     variants = {row['record_cid']:row for row in replay['typed_response_report']['answer_variants']}
@@ -479,7 +479,7 @@ def assess_source_applications(adjudication_report, application_registry, applic
     if source._aggregate_size(report) > bounds['max_collection_bytes']:
         _fail('complete source application output exceeds bound')
     current_pins = _pins(official=True) if official else _pins()
-    if current_pins != producer_pins:
+    if current_pins != original_pins:
         _fail('application or inherited producers changed during operation')
     return report
 
@@ -507,14 +507,15 @@ def _detach(report, bounds):
 def validate_source_applications(report, *args, **kwargs):
     detached = _detach(report, _limits(kwargs.get('limits')))
     expected = assess_source_applications(*args, **kwargs)
+    replay = kwargs.get('adjudication_replay_inputs')
+    official = adjudication._uses_official_preparation(replay.get('preparation') if type(replay) is dict else None)
+    original_pins = _pins(official=True) if official else _pins()
     source._equal_components(detached, expected)
-    official = False
-    if expected['records']:
-        adjudicated = expected['records'][0]['original_adjudication_group_record']
-        raw_group = adjudicated['typed_response_group_record']['raw_source_assessment_record']
-        official = raw_group['schema'] == source.OFFICIAL_GROUP_SCHEMA
     current_pins = _pins(official=True) if official else _pins()
-    if current_pins != expected['manifest']['producer_pins']:
+    expected_pins = expected['manifest']['producer_pins']
+    profile = base._producer_pin_profile(expected_pins)
+    if (current_pins != original_pins
+            or base._scope_producer_pins(current_pins, profile, owner_file=__file__) != expected_pins):
         _fail('application producers changed during final comparison')
     return detached
 

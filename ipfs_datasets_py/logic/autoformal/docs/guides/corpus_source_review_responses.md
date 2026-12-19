@@ -143,6 +143,22 @@ Binding declarations record structured source choices. Physical governing-source
 statutory admission require separate qualification. The Title 10 requests still await
 independent signed review.
 
+### Replay reviewed-source records in another installation
+
+For a paired or official preparation that selected `package_relative/v1`,
+the typed response, adjudication, application, history and binding stages
+inherit that producer-pin profile from their revalidated inputs. Exact producer
+digests, subject references, selected trust and time, and review signatures
+remain required. Each call also keeps the same producer paths throughout its
+execution. A later call from another installation can replay the same result
+when it has the matching producer bytes and the original selected source inputs.
+
+A revision still requires the original preparation and request population.
+Reissuing a legacy packet creates separate subjects for future review. Legacy
+reports keep their original absolute producer pins. The portable binding
+profile covers declared candidate source bindings. Subsequent relational and
+native reports keep their own producer and execution bindings.
+
 Response bindings are a complete ordered list, one group per original request:
 `{request_cid, responses: [{review_id, artifact_id, raw_sha256}]}`. Entries match
 every signed review in order; groups with no reviews have empty responses.

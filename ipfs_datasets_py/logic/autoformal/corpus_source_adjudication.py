@@ -91,6 +91,11 @@ def _pins(*, official=False):
     return result
 
 
+def _uses_official_preparation(preparation):
+    manifest = preparation.get('manifest') if type(preparation) is dict else None
+    return type(manifest) is dict and manifest.get('schema') == source.OFFICIAL_MANIFEST_SCHEMA
+
+
 def _unit(request, subject, typed_group, pending_slots, variants):
     request = json.loads(base._plain(request, contracts.MAX_RECORD_BYTES))
     official = type(request) is dict and request.get('schema') == source.OFFICIAL_REQUEST_SCHEMA
@@ -336,8 +341,7 @@ def assess_source_adjudications(preparation, source_registry, source_policy, sou
         expected_adjudication_registry_sha256, expected_adjudication_policy_sha256, expected_adjudication_group_pins,
         typed_response_limits=None, limits=None, **typed_response_inputs):
     """Regenerate typed sources once, then authenticate a fixed adjudication domain."""
-    manifest = preparation.get('manifest') if type(preparation) is dict else None
-    official = type(manifest) is dict and manifest.get('schema') == source.OFFICIAL_MANIFEST_SCHEMA
+    official = _uses_official_preparation(preparation)
     required = {'response_bindings', 'expected_response_bindings_sha256', 'expected_preparation_manifest_sha256',
         'expected_registry_sha256', 'expected_policy_sha256', 'expected_review_group_pins', 'at_time_utc'}
     if official:
@@ -388,9 +392,11 @@ def assess_source_adjudications(preparation, source_registry, source_policy, sou
         expected_adjudication_policy_sha256, action=ACTION, audience=AUDIENCE)
     evaluation_time = typed_response_inputs['at_time_utc']
     evaluation = auth._time(evaluation_time)
-    producer_pins = _pins(official=True) if official else _pins()
+    original_pins = _pins(official=True) if official else _pins()
     checked = responses.validate_source_review_responses(offered, detached, source_registry, source_policy, original_groups,
         **typed_response_inputs, limits=typed_response_limits)
+    profile = base._producer_pin_profile(checked['manifest']['producer_pins'])
+    producer_pins = base._scope_producer_pins(original_pins, profile, owner_file=__file__)
     responses_by_cid = {row['record_cid']: row for row in checked['response_results']}
     slots_by_cid = {row['record_cid']: row for row in checked['adjudication_requests']}
     variants_by_cid = {row['record_cid']: row for row in checked['answer_variants']}
@@ -479,7 +485,7 @@ def assess_source_adjudications(preparation, source_registry, source_policy, sou
     if source._aggregate_size(result) > bounds['max_collection_bytes']:
         _fail('complete source adjudication collection exceeds bound')
     current_pins = _pins(official=True) if official else _pins()
-    if current_pins != producer_pins:
+    if current_pins != original_pins:
         _fail('adjudication or inherited source producers changed during operation')
     return result
 
@@ -507,12 +513,14 @@ def _detach(report, bounds):
 def validate_source_adjudications(report, *args, **kwargs):
     detached = _detach(report, _limits(kwargs.get('limits')))
     expected = assess_source_adjudications(*args, **kwargs)
+    official = _uses_official_preparation(args[0] if args else kwargs.get('preparation'))
+    original_pins = _pins(official=True) if official else _pins()
     source._equal_components(detached, expected)
-    official = bool(expected['records']) and (
-        expected['records'][0]['typed_response_group_record']['raw_source_assessment_record']['schema']
-        == source.OFFICIAL_GROUP_SCHEMA)
     current_pins = _pins(official=True) if official else _pins()
-    if current_pins != expected['manifest']['producer_pins']:
+    expected_pins = expected['manifest']['producer_pins']
+    profile = base._producer_pin_profile(expected_pins)
+    if (current_pins != original_pins
+            or base._scope_producer_pins(current_pins, profile, owner_file=__file__) != expected_pins):
         _fail('source adjudication producer pins changed during final comparison')
     return detached
 
