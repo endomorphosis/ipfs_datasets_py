@@ -1,5 +1,14 @@
 # Current handoff
 
+## Charge exact source report bytes and wait for ready decoder callbacks
+
+Source history accounts for scalar bytes using the same bounded JSON sizing as the report serializer. It keeps the node, depth, byte and type checks and still detaches every logical occurrence. In the same signed fixture, full source-binding replay CPU fell from 2.86 to 2.44 seconds. A separate instrumented run recorded 71,783 plain encodes before the change and 6,769 afterward.
+
+The existing consumer and physical V4 passes can share one verified source opening within the same handoff. They retain live trust checks, both full graph closing replays and physical descriptor checks. The callback parent waits for request or reply readiness with a ten-millisecond ceiling and the original absolute deadline. In the paired socket check, median wall time fell from 2.634 to 0.276 seconds across 259 frames.
+
+The child reached all 259 acknowledgements, including FINISH, and exited with zero optimizer steps. The original parent entered physical replay with 13.86 seconds left, completed the opening graph replay and current review, and reached the closing law recapture. It recorded a typed timeout and released its lease within the original cleanup window. Full physical fixture qualification remains open.
+
+
 ## Keep saved drafts separate from live compiler guidance
 
 A saved report carrying a truthy trust field could previously change a
