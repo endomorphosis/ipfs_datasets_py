@@ -731,6 +731,29 @@ def _reviewed_graph_pins(owner):
     return pins
 
 
+def _reviewed_source_bound_graph_local_pins(checked, bound_component_inputs):
+    """Use a verified V4 graph's producer identities for local custody checks."""
+    from . import corpus_parent_occurrence_adapter as producers, corpus_source_bindings
+
+    wire = checked["producer_pins"]
+    bound_wire = checked["admission_record"]["bound_component_identity"]["producer_pins"]
+    profile = producers._producer_pin_profile(wire, label="reviewed graph producer")
+    if profile is None:
+        _need(all(wire.get(path) == digest for path, digest in bound_wire.items()),
+              "reviewed graph lacks bound component producer pins")
+        return wire
+    source_pins = corpus_source_bindings._bound_norm_input_producer_pins(
+        bound_component_inputs["preparation_inputs"])
+    graph_pins = _reviewed_graph_pins(_reviewed_graph_owner(3))
+    _need(all(path not in graph_pins or graph_pins[path] == digest for path, digest in source_pins.items()),
+          "source and reviewed graph producer observations disagree")
+    local = graph_pins | source_pins
+    _need(producers._scope_producer_pins(source_pins, profile, owner_file=__file__) == bound_wire
+          and producers._scope_producer_pins(local, profile, owner_file=__file__) == wire,
+          "reviewed graph or bound component producer observations changed")
+    return local
+
+
 def _reviewed_graph_schedule(*, component_id, interpretation_id, units, definition_uses,
                              cross_reference_unit_ids, nested_definition_uses):
     """Schedule stable addresses and the companion records that support them."""
@@ -1064,6 +1087,7 @@ def _reviewed_graph_operation(admission, args, kwargs, expected_admission_sha256
     detached, commitment = owner.norm._snapshot(original)
     pins = _reviewed_graph_pins(owner)
     source_custody, source_pins = None, {}
+    pin_profile = None
     _need(owner.norm_content_adjudication_sha256(detached["admission"]) == expected_admission_sha256,
           "independent complete reviewed admission pin differs")
     assessor = (owner.assess_reviewed_norm_admission_v2 if version == 2
@@ -1074,7 +1098,7 @@ def _reviewed_graph_operation(admission, args, kwargs, expected_admission_sha256
     bound = signature.bind(*detached["args"], **detached["kwargs"])
     _need(set(bound.arguments) == set(signature.parameters), "complete reviewed admission replay inputs required")
     if source_bound:
-        from . import corpus_source_bindings
+        from . import corpus_parent_occurrence_adapter as producers, corpus_source_bindings
 
         source = detached["bound_component_inputs"]
         _need(owner.norm._snapshot(source)[1] == expected_bound_component_inputs_sha256,
@@ -1084,7 +1108,12 @@ def _reviewed_graph_operation(admission, args, kwargs, expected_admission_sha256
             **({"_opening_reuse": opening_reuse} if opening_reuse is not None else {}))
         _need(source_sha256 == expected_bound_component_inputs_sha256,
               "independent complete bound component inputs pin differs")
-        source_pins = dict(identity["producer_pins"])
+        wire = identity["producer_pins"]
+        pin_profile = producers._producer_pin_profile(wire, label="bound component producer")
+        source_pins = (corpus_source_bindings._bound_norm_input_producer_pins(source["preparation_inputs"])
+                       if pin_profile is not None else dict(wire))
+        _need(producers._scope_producer_pins(source_pins, pin_profile, owner_file=__file__) == wire,
+              "bound graph source producers differ from the verified component")
         _need(all(path not in pins or pins[path] == digest for path, digest in source_pins.items()),
               "source and reviewed graph producer observations disagree")
         source_custody = {"bound_component_identity": identity, "bound_component_inputs_sha256": source_sha256}
@@ -1093,7 +1122,10 @@ def _reviewed_graph_operation(admission, args, kwargs, expected_admission_sha256
     _need(owner.norm._parent_review_fingerprint(original) == commitment
           and owner.norm._parent_review_fingerprint(detached) == commitment,
           "reviewed graph inputs changed during admission replay")
-    result = _reviewed_graph_project(checked, bound.arguments, expected_admission_sha256, pins | source_pins,
+    wire_pins = pins | source_pins
+    if pin_profile is not None:
+        wire_pins = producers._scope_producer_pins(wire_pins, pin_profile, owner_file=__file__)
+    result = _reviewed_graph_project(checked, bound.arguments, expected_admission_sha256, wire_pins,
         graph_version=version, source_custody=source_custody)
     if offered is not None:
         _need(cid_utils.canonical_dag_json_bytes(detached["offered"]) == cid_utils.canonical_dag_json_bytes(result),
@@ -1172,7 +1204,10 @@ __all__ += ["REVIEWED_GRAPH_SCHEMA_V3", "REVIEWED_GRAPH_PROFILE_V3", "build_revi
 
 def build_reviewed_source_bound_norm_graph_v4(admission, *args, expected_admission_sha256,
         bound_component_inputs, expected_bound_component_inputs_sha256, **kwargs):
-    """Reconcile a complete V3 review with independently pinned current source history."""
+    """Reconcile a complete V3 review with independently pinned current source history.
+
+    The verified bound component selects the graph's producer pin profile.
+    """
     contracts.require_sha256(expected_bound_component_inputs_sha256, "expected_bound_component_inputs_sha256")
     return _reviewed_graph_operation(admission, args, kwargs, expected_admission_sha256, version=3,
         bound_component_inputs=bound_component_inputs,
@@ -1392,8 +1427,9 @@ def assemble_reviewed_provision_v1(graph, admission, *args, expected_source_vers
     _need(owner.norm._parent_review_fingerprint(original) == commitment
           and owner.norm._parent_review_fingerprint(snapshot) == commitment,
           "reviewed provision inputs changed during assembly")
+    pins = _reviewed_source_bound_graph_local_pins(checked, snapshot["bound"])
     _need(all(hashlib.sha256(Path(path).read_bytes()).hexdigest() == digest
-              for path, digest in checked["producer_pins"].items()), "reviewed provision producers changed")
+              for path, digest in pins.items()), "reviewed provision producers changed")
     return result
 
 

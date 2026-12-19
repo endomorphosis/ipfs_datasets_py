@@ -1706,7 +1706,7 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
     core_validator = selected_core()
     bound_source_pins = None
     if _bound_source_options is not None:
-        from . import corpus_source_bindings as sources
+        from . import corpus_parent_occurrence_adapter as producer_profiles, corpus_source_bindings as sources
 
         bound_source_pins = sources._pins()
 
@@ -2085,7 +2085,10 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
                 opened = core_replay(captured_context)
                 _need(len(captured_context) == 1, "one complete checked physical replay context required")
             if bound_source_pins is not None:
-                _need(opened["bound_component_identity"]["producer_pins"] == bound_source_pins,
+                bound_wire = opened["bound_component_identity"]["producer_pins"]
+                pin_profile = producer_profiles._producer_pin_profile(bound_wire, label="bound component producer")
+                _need(bound_wire == producer_profiles._scope_producer_pins(
+                    bound_source_pins, pin_profile, owner_file=__file__),
                       "bound source producer pins differ from the opened component")
             if dual_view:
                 join = _load_dual_view_join(artifact("source_span_entity_join", "source_span_entity_join"),

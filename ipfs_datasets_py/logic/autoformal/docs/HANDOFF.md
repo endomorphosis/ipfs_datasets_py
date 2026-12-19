@@ -14122,3 +14122,20 @@ The absolute keys changed the bound identity and admission record through
 to the graph. The source occurrences, typed ASTs and definition uses
 matched. Keep the original graph and its proof packet with the original
 producer installation while preparing a fresh destination graph.
+
+### Opt in to portable bound components and V4 graphs
+
+`prepare_bound_norm_component_v2` can now use `package_relative/v1`
+when both the original source binding and reviewed meaning use it. V4 graph
+replay inherits the bound report's profile after verifying the full report
+and its inputs. The default continues to bind producer paths to the original
+installation. New preservation and realization work opens and verifies local
+producers under their actual paths.
+
+Two separate installations replayed the same signed fictional paired fixture.
+They reproduced the exact bound report and graph bytes, with 30 and 72
+producer pins respectively. The receiving installation accepted the portable
+graph, refused the default legacy graph, and prepared 15 local preservation
+obligations. In a separate installed Lean run, a fresh project built 10 modules
+and checked 30 conditional declarations with empty axiom lists. Those checks
+leave independent review, proof admission, and training eligibility pending.
