@@ -975,7 +975,7 @@ def prepare_physical_span_crosswalk_v4(unit_selection_raw, *, expected_unit_sele
 def _validate_uscode_release_byte_closure(request_raw: bytes, *, expected_request_sha256: str, reviewed_version: int, _captured_native_context=None,
         _native_transport="chunk-index/v1", original_parent_handle=None, _original_parent_context=None,
         _retained_paired_cache_files=None, _dual_view_join_id=None, _bound_source_options=None,
-        _opening_reuse=None, _physical_preparation_only=False, _checked_grouped_corpus=False) -> dict:
+        _opening_reuse=None, _physical_preparation_only=False, _grouped_corpus_scope=None) -> dict:
     """Replay exact local package, source/IR/graph/dependency/Lean-text custody.
 
     The request uses the existing bounded plain-value replay codec, including
@@ -1023,9 +1023,11 @@ def _validate_uscode_release_byte_closure(request_raw: bytes, *, expected_reques
     _need(type(_physical_preparation_only) is bool and (not _physical_preparation_only
         or (source_bound and _captured_native_context is None and _retained_paired_cache_files is None
             and _opening_reuse is None)), "physical preparation requires live source-only replay")
-    _need(type(_checked_grouped_corpus) is bool and (not _checked_grouped_corpus
-        or (source_bound and not _physical_preparation_only and _retained_paired_cache_files is None)),
-        "checked grouped corpus requires separate live source-bound replay")
+    if _grouped_corpus_scope is not None:
+        _need(type(_grouped_corpus_scope) is str and _grouped_corpus_scope in ("live", "retained")
+              and source_bound and not _physical_preparation_only
+              and (_grouped_corpus_scope == "retained" or _retained_paired_cache_files is None),
+              "checked grouped corpus requires separate source-bound replay")
     if direct:
         _release_direct_v3_policy()
     if reviewed_version in (3, 4):
@@ -1162,10 +1164,10 @@ def _validate_uscode_release_byte_closure(request_raw: bytes, *, expected_reques
     selected_profiles = {}
     if reviewed_version == 4:
         definition_profile = replay["definition_application_profile"]
-        source_bound_multi_use = (source_bound and (_physical_preparation_only or _checked_grouped_corpus)
+        source_bound_multi_use = (source_bound and (_physical_preparation_only or _grouped_corpus_scope is not None)
             and request["native"] is None
             and definition_profile == shared.REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE)
-        if _checked_grouped_corpus:
+        if _grouped_corpus_scope is not None:
             _need(source_bound_multi_use, "checked grouped corpus requires the signed multi-use profile")
         _need(replay["instance_identity_profile"] == "reviewed-source-use/v1"
               and (definition_profile == "whole-norm-definition-expansion/v1"
@@ -1552,7 +1554,7 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
         original_parent_handle=None, replay_retained_artifacts=False, _retained_paired_cache_files=None,
         _observe_law_viewer=None, _bound_source_options=None, _include_verified_corpus_row_bindings=False,
         _observe_realization_report=None, _opening_reuse=None, _include_physical_custody_cross_references=False,
-        _checked_grouped_corpus=False) -> dict:
+        _grouped_corpus_scope=None) -> dict:
     """Replay a reviewed, exact physical law/span/entity-to-IR component.
 
     Crosswalk bytes are versioned cross-reference dependencies of every reviewed
@@ -1609,13 +1611,15 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
         _release_v3_policy()
         if direct:
             _release_direct_v3_policy()
-    _need(type(_checked_grouped_corpus) is bool and (not _checked_grouped_corpus
-        or (reviewed_version == 4 and direct and _bound_source_options is not None
-            and _observe_checked_context is not None and _include_verified_corpus_row_bindings is True
-            and _observe_law_viewer is _observe_realization_report is original_parent_handle is None
-            and _retained_paired_cache_files is None and not replay_retained_artifacts
-            and not _include_physical_custody_cross_references)),
-        "checked grouped corpus requires its live physical current-review observer")
+    if _grouped_corpus_scope is not None:
+        _need(type(_grouped_corpus_scope) is str and _grouped_corpus_scope in ("live", "retained")
+              and reviewed_version == 4 and direct and _bound_source_options is not None
+              and _observe_checked_context is not None and _include_verified_corpus_row_bindings is True
+              and _observe_law_viewer is _observe_realization_report is original_parent_handle is None
+              and (_grouped_corpus_scope == "retained" or (
+                  _retained_paired_cache_files is None and not replay_retained_artifacts
+                  and not _include_physical_custody_cross_references)),
+              "checked grouped corpus requires its physical current-review observer")
     if _observe_checked_context is not None:
         _need(reviewed_version in (3, 4) and type(_observe_checked_context) is _types.FunctionType,
               "one finite internal V3 context observer required")
@@ -1894,7 +1898,8 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
     core_sha = hashlib.sha256(core_raw).hexdigest()
 
     join_transport = {"_dual_view_join_id": dual_view_join_id} if dual_view else {}
-    grouped_scope = {"_checked_grouped_corpus": True} if _checked_grouped_corpus else {}
+    grouped_scope = ({"_grouped_corpus_scope": _grouped_corpus_scope}
+                     if _grouped_corpus_scope is not None else {})
     join_transport.update(grouped_scope)
     if _bound_source_options is not None:
         join_transport["_bound_source_options"] = _bound_source_options
@@ -2964,7 +2969,7 @@ def _physical_complete_checks_v1(checks, *, primary=None, _closing_failures=None
         raise failure
 
 
-def _physical_replay_context_snapshot(context, *, _checked_grouped_corpus=False):
+def _physical_replay_context_snapshot(context, *, _grouped_corpus_scope=None):
     """Fingerprint a complete internal observation; confer no live authority."""
     from . import legal_corpus_definition_use_native_v2 as native
     _joined_release_guard()
@@ -2974,7 +2979,8 @@ def _physical_replay_context_snapshot(context, *, _checked_grouped_corpus=False)
     _need(type(context) is dict, "closed physical context required")
     selected_version = context.get("reviewed_version")
     _need(type(selected_version) is int and selected_version in (3, 4), "closed physical context version required")
-    _need(type(_checked_grouped_corpus) is bool and (not _checked_grouped_corpus or selected_version == 4),
+    _need(_grouped_corpus_scope is None or (
+          type(_grouped_corpus_scope) is str and _grouped_corpus_scope in ("live", "retained") and selected_version == 4),
           "checked grouped corpus requires a V4 context")
     selected_profiles = ()
     if selected_version == 4:
@@ -2985,7 +2991,7 @@ def _physical_replay_context_snapshot(context, *, _checked_grouped_corpus=False)
         definition_profile = context.get("definition_application_profile")
         source_bound = (type(context.get("graph")) is dict
                         and context["graph"].get("schema") == graphs.REVIEWED_GRAPH_SCHEMA_V4)
-        if _checked_grouped_corpus:
+        if _grouped_corpus_scope is not None:
             selected_profile = source_bound and definition_profile == _SOURCE_BOUND_MULTI_USE_APPLICATION_PROFILE
         else:
             selected_profile = (definition_profile == "whole-norm-definition-expansion/v1"
@@ -3091,7 +3097,7 @@ def _release_v4_policy():
 def _validate_uscode_release_byte_closure_v4(request_raw, *, expected_request_sha256,
         _captured_native_context=None, _native_transport="direct-packet/v1", _retained_paired_cache_files=None,
         _dual_view_join_id=None, _bound_source_options=None, _opening_reuse=None, _physical_preparation_only=False,
-        _checked_grouped_corpus=False):
+        _grouped_corpus_scope=None):
     _release_v4_policy()
     _need(_native_transport == "direct-packet/v1", "physical V4 direct transport required")
     return _validate_uscode_release_byte_closure(request_raw,
@@ -3099,7 +3105,7 @@ def _validate_uscode_release_byte_closure_v4(request_raw, *, expected_request_sh
         _captured_native_context=_captured_native_context, _native_transport=_native_transport,
         _retained_paired_cache_files=_retained_paired_cache_files, _dual_view_join_id=_dual_view_join_id,
         _bound_source_options=_bound_source_options, _opening_reuse=_opening_reuse,
-        _physical_preparation_only=_physical_preparation_only, _checked_grouped_corpus=_checked_grouped_corpus)
+        _physical_preparation_only=_physical_preparation_only, _grouped_corpus_scope=_grouped_corpus_scope)
 
 
 def _physical_v4_current_review_selection(current_review, *, source_bound=False):
@@ -3599,6 +3605,13 @@ def _read_retained_checked_corpus_occurrences(archive):
               "definition_application_profile")),
           "retained checked corpus manifest differs from the compiler observation")
     _require_retained_corpus_manifest_binding(manifest, receipt)
+    grouped = receipt["definition_application_profile"] == _SOURCE_BOUND_MULTI_USE_APPLICATION_PROFILE
+    companion_fields = ("selection", "theorem_bindings")
+    if grouped:
+        native._reviewed_physical_definition_realization_native_manifest(manifest, lake,
+            instance_identity_profile=receipt["instance_identity_profile"],
+            definition_application_profile=receipt["definition_application_profile"], source_bound=True)
+        companion_fields += ("definition_applications", "definition_application_obligations")
     _need([row["declaration"] for row in checked["obligations"]] == receipt["conditional_theorems"]
           == receipt["preservation_obligations"] == manifest.get("preservation_obligations")
           and checked.get("definition_application_obligations") == receipt["definition_application_obligations"]
@@ -3672,12 +3685,12 @@ def _read_retained_checked_corpus_occurrences(archive):
         expected_sha256=checked["executed_source_sha256"][binding_path])
     _need(type(bindings) is dict and all(
         key in bindings and canonical_dag_json_bytes(bindings[key]) == canonical_dag_json_bytes(manifest[key])
-        for key in ("selection", "theorem_bindings")),
+        for key in companion_fields),
         "retained checked corpus companion differs from its original manifest binding")
     rows = _checked_corpus_occurrence_rows(receipt["units"],
         [row["corpus_row"] for row in record["rows"]], checked, bindings)
     _need(rows == record["rows"], "retained checked corpus declaration or unit binding differs")
-    return record, review, checked, receipt["units"]
+    return record, review, checked, receipt["units"], (manifest, receipt) if grouped else None
 
 
 def validate_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
@@ -3712,7 +3725,10 @@ def validate_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
 
     A retained checked corpus archive can attach the original conditional
     observations to those same rows after verifying the archived byte and
-    record bindings under the current review.
+    record bindings under the current review. For the grouped multi-use
+    profile, the archived checked application order and realization artifact
+    must also agree with the signed graph. The result records historical
+    conditional checks without running the compiler or issuing proof authority.
 
     With current review, checked_native may supply an original V5 handle and
     its exact planned whole-norm request, realization, packet and independent
@@ -3803,7 +3819,9 @@ def _replay_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
         _need(graph_selection is None or graph_selection == selected_graph,
               "reviewed corpus and retained modal graph selections differ")
         graph_selection = selected_graph
+    grouped_scope = "live" if _checked_grouped_corpus else None
     archived = None
+    retained_application_scope = {}
     if retained_checked_corpus_archive is not None:
         _need(expected_reviewed_corpus_graph is not None and checked_native is None,
               "retained checked corpus archive requires an independent reviewed graph and source-only replay")
@@ -3812,6 +3830,11 @@ def _replay_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
         _need((archived_record["graph_sha256"], archived_record["graph_cid"]) == expected_reviewed_corpus_graph
               and archived_record["physical_request_sha256"] == expected_request_sha256,
               "retained checked corpus archive belongs to a different graph or physical request")
+        if archived[4] is not None:
+            _need(not include_declared_eligibility and law_viewer_readback is verify_original_law_viewer_readback
+                  is expected_retained_modal_graph is None,
+                  "retained checked corpus grouped replay requires its source-only current-review route")
+            grouped_scope = "retained"
     _need((law_viewer_readback is None) == (verify_original_law_viewer_readback is None),
           "law viewer readback requires its separate original-owner verifier")
     if law_viewer_readback is not None:
@@ -3857,6 +3880,15 @@ def _replay_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
                       description + " belongs to a different reviewed graph CID or digest")
             review = _observe_physical_v4_current_review(context, selection, source_options=source_options,
                 opening_reuse=opening_reuse)
+            if grouped_scope == "retained":
+                _, historical_review, historical_project, _, (manifest, receipt) = archived
+                scope = _replay_retained_multi_use_application_scope(context, manifest, receipt, historical_project)
+                _need(_canonical({key: historical_project.get(key) for key in scope}) == _canonical(scope)
+                      and archived[0]["fixture_only"] is scope["fixture_only"]
+                      and all(historical_review.get(key) == review[key]
+                              for key in ("bound_component_identity", "bound_component_inputs_sha256")),
+                      "retained checked corpus grouped application or source binding differs")
+                retained_application_scope.update(scope)
             checked = whole_project = None
             if native_selection is not None:
                 checked, whole_project = _observe_physical_v4_checked_native(
@@ -3875,8 +3907,8 @@ def _replay_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
 
     custody_options = ({"_include_physical_custody_cross_references": True}
                        if include_physical_custody_cross_references else {})
-    if _checked_grouped_corpus:
-        custody_options["_checked_grouped_corpus"] = True
+    if grouped_scope is not None:
+        custody_options["_grouped_corpus_scope"] = grouped_scope
     report = _validate_uscode_release_physical_closure(request_raw,
         expected_request_sha256=expected_request_sha256, reviewed_version=4,
         _native_transport="direct-packet/v1", _observe_checked_context=observer,
@@ -3901,7 +3933,7 @@ def _replay_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
         if whole_project is not None:
             report["checked_whole_project_observation"] = whole_project
     if archived is not None:
-        record, historical_review, historical_project, units = archived
+        record, historical_review, historical_project, units, _ = archived
         review_fields = ("reviews_sha256", "at_time_utc", "caller_observation_sha256",
                          "current_assessment_sha256", "dependency_invalidation_sha256")
         component_fields = ("graph_sha256", "admission_sha256", "preservation_sha256",
@@ -3919,6 +3951,7 @@ def _replay_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
             "current_review_observation_cid": review["record_cid"],
             "native_execution_performed": False,
             "proof_authority": False,
+            **retained_application_scope,
         }
     if viewer_observer is not None:
         _need(len(viewer_observations) == 1, "exactly one closed law viewer observation required")
@@ -4391,6 +4424,44 @@ def _reviewed_multi_use_component_application_scope(manifest, graph, opened, rec
             "definition_use_record_cids": use_cids, "checked_definition_applications": groups}
 
 
+def _reviewed_multi_use_application_artifact(application_scope, coverage):
+    """Select the compiled module that covers all grouped declarations."""
+    checked_names = []
+    for group in application_scope["checked_definition_applications"]:
+        checked_names.extend(group["declarations"])
+        for use in group["uses"]:
+            checked_names.extend(use["occurrence_declarations"])
+    modules = {name.rpartition(".")[0] for name in checked_names}
+    _need(len(modules) == 1 and set(checked_names) <= {row["declaration"] for row in coverage["obligations"]},
+          "multi-use applications require one exact checked realization module")
+    path = "compiled/" + next(iter(modules)).replace(".", "/") + ".olean"
+    artifact = next((row for row in coverage["compiled_artifacts"] if row["path"] == path), None)
+    _need(artifact is not None, "multi-use applications require their exact compiled realization artifact")
+    return artifact
+
+
+def _replay_retained_multi_use_application_scope(context, manifest, receipt, checked):
+    from . import legal_corpus_shared_lake as shared, legal_native_ast_preservation as ast
+
+    upstream = context["preparation"].to_dict()
+    _need(_canonical(manifest["upstream_manifest"]) == _canonical(upstream),
+          "retained checked corpus application belongs to a different preservation project")
+    # Reuse the verified current admission to regenerate the selection and
+    # typed expansions, leaving the saved compiler and physical owner pins historical.
+    selection = shared._reviewed_definition_realization_selection(
+        context["graph"], context["admission"], {"preparation_inputs": context["kwargs"]["preparation_inputs"]},
+        upstream, ast, instance_identity_profile=context["instance_identity_profile"],
+        physical_context=manifest["physical_context"], nested=True, multi_use=True)
+    applications = shared._reviewed_definition_application_prepare_rows(
+        selection, upstream["units"], context["admission"], context["definition_application_profile"])
+    _need(_canonical([selection, applications])
+          == _canonical([manifest["selection"], manifest["definition_applications"]]),
+          "retained checked corpus application differs from the current signed source")
+    scope = _reviewed_multi_use_component_application_scope(manifest, context["graph"], receipt, receipt)
+    return dict(scope, fixture_only=context["admission"]["fixture_only"],
+                definition_application_compiled_artifact=_reviewed_multi_use_application_artifact(scope, checked))
+
+
 def observe_reviewed_source_bound_native_component_v1(
         handle, packet_files, realization, preservation, graph, admission, *args,
         current_review, expected_compiled_artifact_sha256s, expected_receipt_sha256,
@@ -4479,7 +4550,8 @@ def observe_reviewed_source_bound_native_component_v1(
             return (*base, _replay_source_bound_modal_request, _source_bound_modal_request_fields,
                     native._physical_whole_norm_request_wire, native._live_check_module_bindings)
         if multi_use:
-            return (*base, _reviewed_multi_use_component_application_scope)
+            return (*base, _reviewed_multi_use_component_application_scope,
+                    _reviewed_multi_use_application_artifact)
         return base
 
     # Bind the fixture label to the very admission checked by current review.
@@ -4546,18 +4618,7 @@ def observe_reviewed_source_bound_native_component_v1(
     application_scope = {}
     if multi_use:
         application_scope = delegates[6](manifest, graph, opened, receipt)
-        checked_names = []
-        for group in application_scope["checked_definition_applications"]:
-            checked_names.extend(group["declarations"])
-            for use in group["uses"]:
-                checked_names.extend(use["occurrence_declarations"])
-        modules = {name.rpartition(".")[0] for name in checked_names}
-        _need(len(modules) == 1 and set(checked_names) <= {row["declaration"] for row in coverage["obligations"]},
-              "multi-use applications require one exact checked realization module")
-        path = "compiled/" + next(iter(modules)).replace(".", "/") + ".olean"
-        artifact = next((row for row in coverage["compiled_artifacts"] if row["path"] == path), None)
-        _need(artifact is not None, "multi-use applications require their exact compiled realization artifact")
-        application_scope.update(definition_application_compiled_artifact=artifact,
+        application_scope.update(definition_application_compiled_artifact=delegates[7](application_scope, coverage),
                                  fixture_only=reviewed_admission["fixture_only"])
     commitments = {key.removeprefix("expected_"): value for key, value in input_pins.items()}
     if physical:
