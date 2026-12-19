@@ -238,6 +238,24 @@ def test_argument_import_proof_checks_and_rejects_changes(tmp_path, monkeypatch)
         assert observed["passed"] and observed["axiom_reports"] == len(expected)
         assert d._checked_module(tmp_path, observed, check["binaries"]) == {
             "compiled/USCodeArguments.olean": (tmp_path/"USCodeArguments.olean").read_bytes()}
+        (tmp_path/"arguments.json").write_bytes(u.wire(details))
+        argument_report = dict(observed, schema="legal-uslm-definition-arguments/v1", **d._LIMITS,
+                               arguments_sha256=u.sha(u.wire(details)), library_sha256="a"*64,
+                               navigation_sha256="b"*64, graphs_sha256="c"*64, toolchain=toolchain)
+        (tmp_path/"receipt.json").write_bytes(u.wire(argument_report))
+        restored_arguments, restored_inputs = d._local_arguments(
+            tmp_path, u.sha(u.wire(argument_report)), library_sha256="a"*64, navigation_sha256="b"*64,
+            receipt=dict(check, graphs_sha256="c"*64, toolchain=toolchain))
+        assert u.wire(restored_arguments) == u.wire(details)
+        assert restored_inputs == {
+            "compiled/USCodeArguments.olean": (tmp_path/"USCodeArguments.olean").read_bytes()}
+        script = ("import USCodeArguments\ndef main : IO Unit := do\n"
+                  '  IO.FS.writeFile "observed.tsv" "sample\\tconditional\\n"\n'
+                  f"  for name in ({json.dumps(u.member_names())} : List String) do IO.println name\n")
+        readback = d._compiled_replay(inputs, receipt=observed, script_source=script,
+                                     expected=b"sample\tconditional\n", out=tmp_path, executable=exe)
+        assert readback["passed"] is True
+        d._checked_corpus_readback(tmp_path, readback, check["binaries"])
         prediction = tmp_path/"forecasts"
         prediction.mkdir()
         decoded = d._import_local(inputs, source, names, executable=exe, binaries=check["binaries"],
@@ -276,6 +294,117 @@ def test_argument_import_proof_checks_and_rejects_changes(tmp_path, monkeypatch)
         (library/"compiled/USCode.olean").write_bytes(b"changed")
         with pytest.raises(ValueError, match="changed compiled"):
             d._library_inputs(library, check, check["binaries"])
+
+
+def _save_local_proof_evidence(directory, module, *, objects, imported_objects):
+    """Authored local evidence for the reader. These bytes are not Lean output."""
+    def save(name, data):
+        raw = data if type(data) is bytes else u.wire(data)
+        (directory/name).write_bytes(raw)
+        return u.sha(raw)
+
+    lean = "/authored/bin/lean"
+    binaries = {lean: "1"*64, "/authored/bin/lake": "2"*64}
+    code = save(module+".lean", b"import USCode\n")
+    obj = save(module+".olean", b"fictional artifact")
+    theorems = save("theorems.json", {"sample": module})
+    table = save("observed.tsv", b"sample\tconditional\n")
+    script = save("Replay.lean", b"import USCode\n")
+    capture = save("capture.tsv", b"sample\tdata\n")
+
+    build = _new_replay_process([lean, "./"+module+".lean", "-o", module+".olean"])
+    build["stdout"] = "'sample' does not depend on any axioms\n"
+    readback = _new_replay_process([lean, "--run", "Replay.lean"], reader=True)
+    receipt = dict(schema="legal-uslm-temporal-corpus/v1", module=module, objects=objects,
+                   imported_objects=imported_objects, import_passed=True, passed=True, binaries=binaries,
+                   binary_match=True, source_match=True, diagnostics=[], expected=1, axiom_reports=1,
+                   source_sha256=code, compiled={module+".olean": obj}, theorems_sha256=theorems,
+                   files={"capture.tsv": capture}, **d._LIMITS,
+                   dispatch=dict(passed=True, match=True, expected=1, rows=1, observed_sha256=table,
+                                 expected_sha256=table, source_sha256=script, seconds=0.1))
+    return receipt, build, readback, save
+
+
+@pytest.mark.parametrize("change", [
+    pytest.param({}, id="complete"),
+    pytest.param({"pid": False}, id="boolean-pid"),
+    pytest.param({"returncode": False}, id="boolean-exit"),
+    pytest.param({"runtime": "container"}, id="not-native"),
+    pytest.param({"command": ["/authored/bin/lake", "--run", "Replay.lean"]}, id="wrong-pinned-tool"),
+    pytest.param({"command": ["/authored/bin/lean", "--run", "Other.lean"]}, id="wrong-script"),
+    pytest.param({"timed_out": True}, id="timed-out"),
+    pytest.param({"cancelled": True}, id="cancelled"),
+    pytest.param({"resource_exhausted": True}, id="resource-exhausted"),
+    pytest.param({"process_tree_terminated": True}, id="terminated"),
+    pytest.param({"workspace_cleaned": "false"}, id="text-cleanup"),
+    pytest.param({"native_lifecycle": {"cleanup_confirmed": "false"}}, id="text-lifecycle"),
+])
+def test_upstream_capture_checks_readback_before_loading_modules(tmp_path, change):
+    receipt, build, readback, save = _save_local_proof_evidence(tmp_path, "USCodeTemporal",
+                                                               objects=1, imported_objects=2)
+    readback.update(change)
+    receipt["process_sha256"] = save("process.json", build)
+    receipt["dispatch"]["process_sha256"] = save("replay.json", readback)
+    pin = save("receipt.json", receipt)
+    inputs = {"compiled/USCodeDependency.olean": b"fixture parent"}
+    before = dict(inputs)
+
+    def capture():
+        return d._checked_capture(tmp_path, pin, parent={}, schema=receipt["schema"],
+                                  module=receipt["module"], binaries=receipt["binaries"], inputs=inputs)
+
+    if change:
+        with pytest.raises(ValueError):
+            capture()
+        assert inputs == before
+    else:
+        assert capture() == receipt
+        assert inputs == {**before, "compiled/USCodeTemporal.olean": b"fictional artifact"}
+
+
+@pytest.mark.parametrize("change", [
+    pytest.param({"rows": True, "expected": True}, id="boolean-row-count"),
+    pytest.param({"rows": 2, "expected": 2}, id="rows-disagree-with-table"),
+    pytest.param({"passed": "false"}, id="text-passed"),
+    pytest.param({"match": "false"}, id="text-match"),
+])
+def test_upstream_capture_checks_typed_dispatch_and_observed_rows(tmp_path, change):
+    receipt, build, readback, save = _save_local_proof_evidence(tmp_path, "USCodeTemporal",
+                                                               objects=0, imported_objects=1)
+    receipt["process_sha256"] = save("process.json", build)
+    receipt["dispatch"].update(change, process_sha256=save("replay.json", readback))
+    inputs = {}
+    with pytest.raises(ValueError):
+        d._checked_capture(tmp_path, save("receipt.json", receipt), parent={}, schema=receipt["schema"],
+                           module=receipt["module"], binaries=receipt["binaries"], inputs=inputs)
+    assert not inputs
+
+
+@pytest.mark.parametrize("change", [
+    pytest.param({}, id="complete"),
+    pytest.param({"returncode": False}, id="boolean-exit"),
+    pytest.param({"timed_out": True}, id="timed-out"),
+    pytest.param({"command": ["/authored/bin/lake", "build", "legal"]}, id="wrong-command"),
+])
+def test_local_argument_consumer_requires_complete_build(tmp_path, change):
+    receipt, build, _, save = _save_local_proof_evidence(tmp_path, "USCodeArguments", objects=0, imported_objects=0)
+    claims = {"fictional": "conditional"}
+    build.update(change)
+    receipt.update(schema="legal-uslm-definition-arguments/v1", library_sha256="a"*64,
+                   navigation_sha256="b"*64, graphs_sha256="c"*64, toolchain="leanprover/lean4:v4.34.1",
+                   process_sha256=save("process.json", build), arguments_sha256=save("arguments.json", claims))
+    pin = save("receipt.json", receipt)
+    library = {key: receipt[key] for key in ("graphs_sha256", "toolchain", "binaries")}
+    library["modules"] = 0
+
+    def reopen():
+        return d._local_arguments(tmp_path, pin, library_sha256="a"*64, navigation_sha256="b"*64, receipt=library)
+
+    if change:
+        with pytest.raises(ValueError):
+            reopen()
+    else:
+        assert reopen() == (claims, {"compiled/USCodeArguments.olean": b"fictional artifact"})
 
 
 def test_modal_candidates_and_unresolved_subject_counts(tmp_path):
@@ -1842,6 +1971,75 @@ def test_local_rebuild_portable_observations_are_closed(damage):
     with pytest.raises(ValueError):
         d._replay_fields(dict(row,**damage), "rows input_sha256 time_seconds")
 
+
+
+
+@pytest.fixture
+def local_library_observation(tmp_path):
+    source = b"theorem test : True := trivial\n#print axioms test\n"
+    compiled = b"fictional locally compiled object"
+    binaries = {"/build/lake": "a" * 64, "/build/lean": "b" * 64}
+    paths = u.wire({"test": "USCode.lean"})
+    (tmp_path / "project").mkdir()
+    (tmp_path / "compiled").mkdir()
+    (tmp_path / "project/USCode.lean").write_bytes(source)
+    (tmp_path / "compiled/USCode.olean").write_bytes(compiled)
+    (tmp_path / "theorems.json").write_bytes(paths)
+
+    def reopen(process_changes=None, receipt_changes=None):
+        process = _new_replay_process(["/build/lake", "build", "legal"])
+        process.update(process_changes or {})
+        raw = u.wire(process)
+        (tmp_path / "process.json").write_bytes(raw)
+        receipt = dict(
+            passed=True, binary_match=True, sources_unchanged=True, binaries=binaries,
+            diagnostics=[], expected=1, axiom_reports=1, process_sha256=u.sha(raw),
+            theorems_sha256=u.sha(paths), sources={"USCode.lean": u.sha(source)}, modules=1,
+            objects={".lake/build/lib/lean/USCode.olean": u.sha(compiled)},
+        )
+        receipt.update(receipt_changes or {})
+        return d._library_inputs(tmp_path, receipt, binaries)
+
+    return reopen
+
+
+def test_local_library_reopens_completed_selected_build(local_library_observation):
+    assert local_library_observation() == {
+        "compiled/USCode.olean": b"fictional locally compiled object"
+    }
+
+
+@pytest.mark.parametrize("changes", [
+    {"runtime": "container"},
+    {"pid": False},
+    {"returncode": False},
+    {"command": ["/build/lake", "build", "different"]},
+    {"command": ["/other/lake", "build", "legal"]},
+    {"timed_out": True},
+    {"cancelled": True},
+    {"unavailable": True},
+    {"resource_exhausted": True},
+    {"workspace_limit_exceeded": True},
+    {"process_tree_terminated": True},
+    {"termination_reason": "interrupted"},
+    {"workspace_cleaned": "false"},
+    {"native_lifecycle": {"cleanup_confirmed": "false"}},
+    {"error": None},
+])
+def test_local_library_rejects_incomplete_saved_build(local_library_observation, changes):
+    with pytest.raises(ValueError, match="different local library build process"):
+        local_library_observation(process_changes=changes)
+
+
+@pytest.mark.parametrize("changes", [
+    {"binary_match": "false"},
+    {"sources_unchanged": "false"},
+    {"expected": True, "axiom_reports": True},
+    {"modules": True},
+])
+def test_local_library_rejects_untyped_build_summary(local_library_observation, changes):
+    with pytest.raises(ValueError, match="incomplete native receipt|missing compiled module"):
+        local_library_observation(receipt_changes=changes)
 
 
 def _noun_example(text):

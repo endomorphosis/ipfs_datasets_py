@@ -1127,22 +1127,26 @@ def _library_inputs(library, receipt, binaries):
     """
     from . import legal_corpus_lake as corpus
 
-    require(receipt["passed"] is True and receipt["binary_match"] and receipt["sources_unchanged"]
+    require(receipt["passed"] is receipt["binary_match"] is receipt["sources_unchanged"] is True
             and receipt["binaries"] == binaries and receipt["diagnostics"] == []
+            and type(receipt["expected"]) is type(receipt["axiom_reports"]) is int
             and receipt["expected"] == receipt["axiom_reports"] > 0, "incomplete native receipt")
     raw = (library/"process.json").read_bytes()
     require(sha(raw) == receipt["process_sha256"], "changed library process")
     observed = json.loads(raw)
+    lakes = [path for path in binaries if Path(path).name == "lake"]
+    require(len(lakes) == 1, "different local library build process")
+    _require_clean_native_observation(observed, [lakes[0], "build", "legal"], "different local library build process")
     raw = (library/"theorems.json").read_bytes()
     require(sha(raw) == receipt["theorems_sha256"], "changed library path table")
     paths = json.loads(raw)
     reports, _, clean = corpus._empty_axiom_observations(observed["stdout"], observed["stderr"],
                                                           list(paths), source_overrides=paths)
-    require(clean and len(reports) == receipt["expected"] and observed["returncode"] == 0
-            and not observed["output_truncated"] and observed["workspace_cleaned"], "library reports changed")
+    require(clean and len(reports) == receipt["expected"], "library reports changed")
     prefix = ".lake/build/lib/lean/"
     objects = {prefix+k[:-5]+".olean" for k in receipt["sources"] if k.endswith(".lean")}
-    require(len(objects) == receipt["modules"] and set(receipt["objects"]) == objects
+    require(type(receipt["modules"]) is int and len(objects) == receipt["modules"]
+            and set(receipt["objects"]) == objects
             and prefix+"USCode.olean" in objects, "missing compiled module")
     inputs = {}
     for key, digest in receipt["sources"].items():
@@ -1252,30 +1256,14 @@ def build_arguments(graphs, library, navigation, *, graphs_sha256, library_sha25
 
 
 def _local_arguments(source, pin, *, library_sha256, navigation_sha256, receipt):
-    from . import legal_corpus_lake as corpus
-
-    raw = (source/"receipt.json").read_bytes()
-    require(sha(raw) == pin, "argument receipt pin")
-    result = json.loads(raw)
-    require(result["schema"] == "legal-uslm-definition-arguments/v1" and result["passed"] is True
+    result = _pinned_json(source/"receipt.json", pin)
+    require(result["schema"] == "legal-uslm-definition-arguments/v1"
             and all(result[k] is False for k in _LIMITS) and result["library_sha256"] == library_sha256
             and result["navigation_sha256"] == navigation_sha256 and result["module"] == "USCodeArguments"
             and result["graphs_sha256"] == receipt["graphs_sha256"] and result["toolchain"] == receipt["toolchain"]
-            and result["binaries"] == receipt["binaries"] and result["source_match"] and result["binary_match"]
-            and not result["diagnostics"] and result["imported_objects"] == receipt["modules"]
-            and set(result["compiled"]) == {"USCodeArguments.olean"}, "argument provenance")
-    claims = {}
-    for name in ("process", "theorems", "arguments"):
-        raw = (source/(name+".json")).read_bytes()
-        require(sha(raw) == result[name+"_sha256"], "changed argument evidence")
-        claims[name] = json.loads(raw)
-    obs = claims["process"]
-    deps, _, clean = corpus._empty_axiom_observations(obs["stdout"], obs["stderr"],
-                  list(claims["theorems"]), source_overrides=claims["theorems"])
-    require(clean and obs["returncode"] == 0 and not obs["output_truncated"] and obs["workspace_cleaned"]
-            and result["expected"] == result["axiom_reports"] == len(deps) > 0
-            and file_sha(source/"USCodeArguments.lean") == result["source_sha256"], "argument replay")
-    return claims["arguments"], u._stage_checked_files(source, result["compiled"])
+            and result["imported_objects"] == receipt["modules"], "argument provenance")
+    arguments = _pinned_json(source/"arguments.json", result["arguments_sha256"])
+    return arguments, _checked_module(source, result, receipt["binaries"])
 
 
 def _modal_ledger(rows, out):
@@ -1592,30 +1580,29 @@ def _require_clean_native_observation(obs, command, message):
             and type(lifecycle) is dict and lifecycle.get("cleanup_confirmed") is True, message)
 
 
+def _saved_native_tool(obs, binaries, tool, message):
+    command = obs.get("command") if type(obs) is dict else None
+    require(type(command) is list and command and type(command[0]) is str and command[0] in binaries
+            and Path(command[0]).name == tool, message)
+    return command[0]
+
+
 def _checked_module(directory, result, binaries, *, template=False):
     """Consume only the trusted local proof chain. Do not execute a foreign .olean."""
     from . import legal_corpus_lake as corpus
 
     require(result["passed"] is True and result["binary_match"] is True and result["binaries"] == binaries
             and not result["diagnostics"], "failed local module check")
-    raw = (directory/"process.json").read_bytes()
-    require(sha(raw) == result["process_sha256"], "changed build process")
-    obs = json.loads(raw)
-    require(type(obs) is dict, "different local build process")
-    command = obs.get("command")
-    require(type(command) is list and command and type(command[0]) is str and command[0] in binaries,
-            "different local build process")
-    executable = command[0]
+    obs = _pinned_json(directory/"process.json", result["process_sha256"])
     if template:
-        name = "lake"
-        arguments = ["build", "legal"]
+        executable = _saved_native_tool(obs, binaries, "lake", "different local build process")
+        command = [executable, "build", "legal"]
     else:
         module = result["module"]
         require(type(module) is str and re.fullmatch(r"USCode[A-Za-z0-9]+", module), "local module altered")
-        name = "lean"
-        arguments = ["./" + module + ".lean", "-o", module + ".olean"]
-    require(Path(executable).name == name, "different local build process")
-    _require_clean_native_observation(obs, [executable, *arguments], "different local build process")
+        executable = _saved_native_tool(obs, binaries, "lean", "different local build process")
+        command = [executable, "./" + module + ".lean", "-o", module + ".olean"]
+    _require_clean_native_observation(obs, command, "different local build process")
     raw = (directory/"theorems.json").read_bytes()
     if not template:
         require(sha(raw) == result["theorems_sha256"], "changed local theorem table")
@@ -1636,6 +1623,27 @@ def _checked_module(directory, result, binaries, *, template=False):
     require(result["source_match"] is True and set(result["compiled"]) == {module+".olean"}
             and file_sha(directory/(module+".lean")) == result["source_sha256"], "local module altered")
     return u._stage_checked_files(directory, result["compiled"])
+
+
+def _checked_corpus_readback(directory, dispatch, binaries):
+    """Check a native corpus reader and count rows from the exact saved output bytes."""
+    message = "incomplete upstream readback"
+    obs = _pinned_json(directory/"replay.json", dispatch["process_sha256"])
+    executable = _saved_native_tool(obs, binaries, "lean", message)
+    _require_clean_native_observation(obs, [executable, "--run", "Replay.lean"], message)
+    require(dispatch["passed"] is True and dispatch["match"] is True
+            and type(dispatch["expected"]) is type(dispatch["rows"]) is int
+            and dispatch["expected"] == dispatch["rows"] > 0 and obs["stderr"] == ""
+            and obs["stdout"] == "".join(m+"\n" for m in u.member_names())
+            and file_sha(directory/"Replay.lean") == dispatch["source_sha256"], message)
+
+    digest, rows = hashlib.sha256(), 0
+    with (directory/"observed.tsv").open("rb") as table:
+        while chunk := table.read(1 << 20):
+            digest.update(chunk)
+            rows += chunk.count(b"\n")
+    require(rows == dispatch["rows"]
+            and digest.hexdigest() == dispatch["observed_sha256"] == dispatch["expected_sha256"], message)
 
 
 def local_unified(bodies, library, arguments, unified, *, bodies_sha256, library_sha256, arguments_sha256,
@@ -1668,18 +1676,12 @@ def local_unified(bodies, library, arguments, unified, *, bodies_sha256, library
         inputs.update(group)
     compiled = _checked_module(unified, report, receipt["binaries"])
     require(not inputs.keys() & compiled.keys() and report["imported_objects"] == len(inputs), "import closure")
-    inputs.update(compiled)
     dispatch = report["dispatch"]
-    raw = (unified/"replay.json").read_bytes()
-    require(sha(raw) == dispatch["process_sha256"], "modal replay pin")
-    obs = json.loads(raw)
+    _checked_corpus_readback(unified, dispatch, receipt["binaries"])
     lines = b"".join(_replay_ledger(unified/"readings.jsonl", report["files"]["readings.jsonl"]))
-    require(dispatch["passed"] and dispatch["match"] and obs["returncode"] == 0 and not obs["stderr"]
-            and not obs["output_truncated"] and obs["workspace_cleaned"] and obs["native_lifecycle"]["cleanup_confirmed"]
-            and obs["stdout"] == "".join(n+"\n" for n in u.member_names())
-            and file_sha(unified/"Replay.lean") == dispatch["source_sha256"]
-            and file_sha(unified/"observed.tsv") == dispatch["observed_sha256"] == dispatch["expected_sha256"]
-            == sha(lines) and lines.count(b"\n") == body["counts"]["modal"] == dispatch["rows"], "modal replay audit")
+    require(dispatch["expected_sha256"] == sha(lines)
+            and lines.count(b"\n") == body["counts"]["modal"] == dispatch["rows"], "modal replay audit")
+    inputs.update(compiled)
     return report, body, inputs, executable
 
 
@@ -1933,17 +1935,8 @@ def _checked_capture(directory, pin, *, parent, schema, module, binaries, inputs
             and receipt["imported_objects"] == len(inputs)+extra, "unrelated proof chain")
     u._stage_checked_files(directory, receipt["files"], keep=False)
     compiled = _checked_module(directory, receipt, binaries)
-    meta = receipt["dispatch"]
-    raw = (directory/"replay.json").read_bytes()
-    require(sha(raw) == meta["process_sha256"] and not compiled.keys() & inputs.keys(), "replay or module mismatch")
-    obs = json.loads(raw)
-    require(meta["passed"] and meta["expected"] == meta["rows"] > 0 and meta["match"]
-            and obs["returncode"] == 0 and obs["native_lifecycle"]["cleanup_confirmed"]
-            and obs["workspace_cleaned"] and not obs["output_truncated"] and not obs["error"] and not obs["stderr"]
-            and obs["stdout"] == "".join(m+"\n" for m in u.member_names())
-            and file_sha(directory/"Replay.lean") == meta["source_sha256"]
-            and file_sha(directory/"observed.tsv") == meta["expected_sha256"] == meta["observed_sha256"],
-            "incomplete upstream readback")
+    require(not compiled.keys() & inputs.keys(), "replay or module mismatch")
+    _checked_corpus_readback(directory, receipt["dispatch"], binaries)
     inputs.update(compiled)
     return receipt
 

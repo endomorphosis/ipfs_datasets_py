@@ -1,5 +1,22 @@
 # Current handoff
 
+## Verify native library imports and corpus readback before reuse
+
+The local argument and base library readers require a completed
+process from the selected Lean or Lake binary before they pass
+compiled modules downstream. The unified and derived corpus readers
+also verify the command and outcome of `lean --run Replay.lean`.
+They count rows while hashing the saved output in one pass, compare
+that count to the typed dispatch receipt, and load the derived module
+only after the reader has passed.
+
+Thirty-seven new negative cases reproduced acceptance on the original
+readers. The 697-case USLM definitions, proof-feedback and roundtrip
+suite passed before the shadow-runner update. All 74 affected checks
+then passed on the integrated parent, including the installed Lean
+4.34.1 Lake build, argument import and corpus readback. Historical
+portable observations retain their existing evidence scope.
+
 ## Preserve the Leanstral input from encoding through feedback
 
 A reused encoder mapping could change the recorded synthesis focus after
