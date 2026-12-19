@@ -1,5 +1,20 @@
 # Current handoff
 
+## Keep saved drafts separate from live compiler guidance
+
+A saved report carrying a truthy trust field could previously change a
+different sample's compiler hints. The compiler now applies only the
+unchanged draft from a checked proposal. Diagnostics remain available,
+including the reason a proposal failed. A caller can still use the
+original checked draft with a legacy compiler input that lacks sample
+identity.
+
+The original merge and overlay failed 17 of 20 controls, including a
+reloaded report, a changed proof digest and a nested feature edit.
+All 20 pass with the current implementation. The checks include the
+existing autoencoder feature extractor and use a scripted backend.
+They do not establish a new kernel result or model improvement.
+
 ## Recheck the original readback before auditing a frozen evaluation
 
 The live frozen-evaluation reader checks the independently pinned

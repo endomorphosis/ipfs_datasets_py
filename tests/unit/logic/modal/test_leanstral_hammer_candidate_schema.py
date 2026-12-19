@@ -1110,3 +1110,130 @@ def test_task_uses_one_encoder_observation_for_prompt_and_projection():
     assert task.autoencoder_evidence["synthesis_focus"] == ["legal_ir_multiview"]
     assert task.projection_evidence["synthesis_focus"] == ["legal_ir_multiview"]
     assert task == LegalIRLeanTask.from_sample(_sample(), autoencoder_guidance=dict(inputs))
+
+
+@pytest.fixture
+def checked_draft():
+    task = _task()
+    obligation = task.proof_obligations[0]
+    proposal = LeanstralProposal.from_mapping({
+        **_proposal(task).to_dict(),
+        "drafted_logic_candidates": [{
+            "candidate": "obligation(agency, provide_notice) unless exception(emergency)",
+            "compiler_surface": obligation["legal_ir_view"],
+            "target_view": obligation["legal_ir_view"],
+            "contract_id": obligation["metadata"]["contract_id"],
+            "logic_family": obligation["logic_family"],
+            "obligation_id": obligation["obligation_id"],
+            "premise_hints": obligation["premise_hints"],
+            "expected_failure_mode": "hammer_unproved",
+            "confidence": 0.8,
+        }],
+    })
+    backend, inputs, _ = _bound_registry_backend()
+    validation = validate_leanstral_proposal(
+        task, proposal, proof_sample=_sample(),
+        lean_kernel_backend=backend, lean_kernel_bounds=_BOUND_LIMITS,
+    )
+    draft = leanstral_draft_guidance(task, proposal, validation)
+    assert len(inputs) == 1 and draft.trusted and draft.ranked_guidance_features
+    return draft
+
+
+@pytest.mark.parametrize("change", [
+    "original", "unscoped-compiler", "saved", "false-string", "rejected",
+    "report-only", "wrong-sample", "wrong-formula", "missing-sample",
+    "other-proof", "changed-feature", "changed-focus", "changed-receipt",
+])
+def test_compiler_uses_only_bound_live_guidance(checked_draft, change):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.modal_autoencoder import (
+        build_trusted_hammer_leanstral_feature_bus,
+    )
+
+    draft = checked_draft
+    compiler = {
+        "sample_id": draft.sample_id,
+        "modal_ir_hash": draft.modal_ir_hash,
+        "ranked_guidance_features": [{"feature": "original", "score": 1.0}],
+        "synthesis_focus": ["existing"],
+        "feature_groups": {"existing": ["keep"]},
+    }
+    if change == "unscoped-compiler":
+        del compiler["sample_id"], compiler["modal_ir_hash"]
+    elif change in {"saved", "false-string", "rejected", "report-only"}:
+        draft = json.loads(json.dumps(draft.to_dict()))
+        if change == "false-string":
+            draft["trusted"] = "false"
+        elif change == "rejected":
+            draft["accepted"] = False
+        elif change == "report-only":
+            draft["report_only"] = True
+    elif change == "wrong-sample":
+        compiler["sample_id"] = "another-sample"
+    elif change == "wrong-formula":
+        compiler["modal_ir_hash"] = "f" * 64
+    elif change == "missing-sample":
+        compiler["sample_id"] = None
+    elif change == "other-proof":
+        draft = replace(draft, proof_sha256="d" * 64)
+    elif change == "changed-feature":
+        draft.ranked_guidance_features[0]["feature"] = "changed"
+    elif change == "changed-focus":
+        draft = replace(draft, synthesis_focus=("other_focus",))
+    elif change == "changed-receipt":
+        draft = replace(draft, guidance_id="other-receipt")
+
+    original = json.loads(json.dumps(compiler))
+    merged = owner.merge_leanstral_guidance_into_compiler_guidance(compiler, draft)
+    assert compiler == original
+    observed = merged["latest_leanstral_guidance"]
+    assert observed["guidance_id"] == merged["external_guidance"][-1]["guidance_id"]
+    features = build_trusted_hammer_leanstral_feature_bus(observed)
+    if change in {"original", "unscoped-compiler"}:
+        assert features.trusted and features.feature_count
+        assert observed == draft.to_dict() and observed["trusted"] is True
+        assert draft.ranked_guidance_features[0] in merged["ranked_guidance_features"]
+        assert merged["ranked_guidance_features"][0] == original["ranked_guidance_features"][0]
+        assert "leanstral_draft_logic_guidance" in merged["synthesis_focus"]
+    else:
+        assert not features.trusted and not features.feature_count
+        assert merged["synthesis_focus"] == original["synthesis_focus"]
+        assert merged["ranked_guidance_features"] == original["ranked_guidance_features"]
+        assert merged["feature_groups"] == original["feature_groups"]
+        assert observed["trusted"] is False and observed["report_only"] is True
+        assert merged["external_guidance"][-1]["trusted"] is False
+
+
+@pytest.mark.parametrize("change", ["original", "nested", "edited", "untrusted", "unissued", "invalid-score"])
+def test_draft_compiler_overlay_requires_current_checked_payload(checked_draft, change):
+    draft = checked_draft
+    if change == "nested":
+        draft.feature_groups["extra"] = ("invented",)
+    elif change == "edited":
+        draft = replace(draft, sample_id="other")
+    elif change == "untrusted":
+        draft = replace(draft, accepted=False, trusted=False)
+    elif change == "invalid-score":
+        draft.ranked_guidance_features[0]["score"] = float("nan")
+    elif change == "unissued":
+        fields = {key: value for key, value in vars(draft).items() if not key.startswith("_")}
+        draft = type(draft)(**fields)
+    payload = draft.to_dict()
+    assert not any(key.startswith("_") for key in payload)
+    overlay = draft.to_compiler_guidance_overlay()
+    if change == "original":
+        assert overlay["ranked_guidance_features"] == payload["ranked_guidance_features"]
+        assert overlay["feature_groups"] == payload["feature_groups"]
+    else:
+        assert not overlay
+        assert draft.report_only and payload["report_only"] and not payload["trusted"]
+
+
+def test_compiler_retains_one_detached_diagnostic_for_reused_mappings(checked_draft):
+    archived = checked_draft.to_dict()
+    merged = owner.merge_leanstral_guidance_into_compiler_guidance({}, archived)
+    retained = json.loads(json.dumps(merged))
+    archived["ranked_guidance_features"][0]["feature"] = "later"
+    assert json.loads(json.dumps(merged)) == retained
+    wire = json.dumps(merged["latest_leanstral_guidance"], ensure_ascii=True, sort_keys=True)
+    assert sha256(wire.encode()).hexdigest() == merged["leanstral_guidance_hash"]
