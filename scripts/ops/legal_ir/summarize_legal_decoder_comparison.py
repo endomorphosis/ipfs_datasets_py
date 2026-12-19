@@ -131,6 +131,7 @@ def _frozen_fit_anchor(plan):
 def _prepared_fitting_inputs(directory, plan):
     """Replay the exact fitting and evaluation views committed before fitting."""
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_hybrid_formula import _latent
+    from scripts.ops.legal_ir.prepare_legal_decoder_comparison import normalized_source
 
     reference = plan.get("prepared_inputs")
     require(type(reference) is dict, "frozen comparison requires pinned prepared inputs")
@@ -146,6 +147,15 @@ def _prepared_fitting_inputs(directory, plan):
     require(all(type(identity) is str and identity.strip() for identity in source_ids)
             and len(set(source_ids)) == len(source_ids),
             "unique prepared source IDs required across partitions")
+    source_partitions = {}
+    for split, rows in prepared.items():
+        if split == "oov":
+            continue  # Unlabeled dataset transfer is outside authored split isolation.
+        for row in rows:
+            source = row.get("source_text")
+            require(type(source) is str and source.strip(), "prepared source text is missing")
+            require(source_partitions.setdefault(normalized_source(source), split) == split,
+                    "prepared normalized source text overlaps partitions")
     require(plan.get("challenge_targets_read_for_fit", False) is False, "challenge target access during fitting")
     require(all("canonical_ir" not in row for split in ("challenge", "oov") for row in prepared[split])
             and all(row.get("target_available", False) is False and row.get("training_qualified", False) is False

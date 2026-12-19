@@ -92,10 +92,14 @@ def install_runner(
         captured["probe_calls"].append((executable, toolchain))
         assert Path(executable) == files["lake"]
         assert toolchain == _PREP.TOOLCHAIN
+        banners = {
+            "lean": "Lean (version 4.34.1, authored synthetic version observation)",
+            "lake": "Lake version 5.0.0 (Lean version 4.34.1)",
+        }
         probes = {
             name: {
                 "command": [str(path), "--version"],
-                "stdout": "Lean (version 4.34.1, authored synthetic version observation)",
+                "stdout": banners[name],
                 "stderr": "",
                 "returncode": 0,
             }

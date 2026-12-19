@@ -122,6 +122,66 @@ def test_split_condition_continuation_is_not_an_independent_obligation():
     assert unsupported_source_grammar(after, preceding_text="The agency shall file; or\n") == []
 
 
+@pytest.mark.parametrize(("opening", "closing", "separator", "modal"), [
+    ('"', '"', "; ", "may"),
+    ("“", "”", ", and ", "shall"),
+])
+def test_quoted_title_stays_in_the_operative_duty(opening, closing, separator, modal):
+    title = f"{opening}Permit A{separator}the board {modal} close the register{closing}"
+    object_atom = f"the notice titled {title}"
+    source = f"The clerk shall file {object_atom}."
+    result = autoformal.compile_span(
+        autoformal.AutoformalSession(), source, "quoted-title", vocabulary={"objects": [object_atom]},
+    )
+    [rule] = result["rules"]
+    assert (rule["actor"], rule["modality"], rule["action"], rule["object"]) == (
+        "clerk", "O", "file", object_atom,
+    )
+    assert [part["source_text"] for part in result["components"]] == [source]
+    assert result["compilation_complete"] and not result["admitted"]
+
+
+@pytest.mark.parametrize("changed_title", [
+    "permit A; the board may close the register",
+    "Permit A, the board may close the register",
+])
+def test_quoted_title_requires_the_exact_literal(changed_title):
+    source = 'The clerk shall file the notice titled "Permit A; the board may close the register".'
+    result = autoformal.compile_span(
+        autoformal.AutoformalSession(), source, "changed-title",
+        vocabulary={"objects": [f'the notice titled "{changed_title}"']},
+    )
+    assert result["compiler_status"] == "abstain" and result["rules"] == []
+    assert [part["source_text"] for part in result["components"]] == [source]
+    assert "predicate_surface" in result["fields"]
+
+
+def test_quoted_period_is_not_a_clause_boundary():
+    first = 'The clerk shall file the notice titled “Notice A. The board may close the register”.'
+    second = "The treasurer may sign the notice."
+    source = f"{first} {second}"
+    session = autoformal.AutoformalSession()
+    opened = session.open_document(source, document_id="quoted-period")
+    spans = [(row["start"], row["end"]) for row in opened["clauses"]]
+    assert spans == [(0, len(first)), (len(first) + 1, len(source))]
+    assert [source[start:end] for start, end in spans] == [first, second]
+
+    result = autoformal.compile_span(session, source, "quoted-period")
+    assert [part["source_text"] for part in result["components"]] == [first, second]
+    [rule] = result["rules"]
+    assert (rule["actor"], rule["modality"], rule["action"]) == ("treasurer", "P", "sign")
+    assert not result["compilation_complete"] and not result["admitted"]
+
+
+def test_unquoted_semicolon_still_separates_independent_duties():
+    source = "The clerk shall file the notice; the treasurer may sign the register."
+    result = autoformal.compile_span(autoformal.AutoformalSession(), source, "separate")
+    assert [(row["actor"], row["modality"], row["action"]) for row in result["rules"]] == [
+        ("clerk", "O", "file"), ("treasurer", "P", "sign"),
+    ]
+    assert result["compilation_complete"] and not result["admitted"]
+
+
 @pytest.mark.parametrize("text", [
     "The owner or master shall submit the report.",
     "The agency shall retain the report or file.",

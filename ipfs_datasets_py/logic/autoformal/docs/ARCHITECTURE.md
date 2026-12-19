@@ -466,6 +466,22 @@ This is a consistency check on saved local decisions. To establish the
 provenance of a new proof, retain the original request and checker
 evidence together with the result.
 
+## Distinguish a partial rendering from a complete compilation
+
+A single rendered rule can still contain a second duty in its object.
+[The span compiler](../__init__.py) keeps usable partial output for inspection
+and records losses from the canonical compiler on each affected row. These
+rows make `compilation_complete` false. A successful rendering alone cannot
+close a discrepancy.
+
+When a ledger supplies a rule, [the router](../autoencoder_router.py)
+compares it with the rule selected by the fresh compilation. A supplied
+rule list must also match the full ordered list, including multiplicity.
+[The supervisor](../supervisor_todo.py) forwards the matched compiler output
+to the existing probe. Rows without a rule can still be checked for agreement.
+They add no rule to the probe. This check establishes consistency with the
+compiler. Statutory interpretation and proof admission remain separate.
+
 ## Reopen a document in the same session
 
 A clause ID can outlive its wording. [AutoformalSession](../__init__.py)

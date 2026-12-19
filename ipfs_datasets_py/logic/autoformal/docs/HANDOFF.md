@@ -1,5 +1,27 @@
 # Current handoff
 
+## Check for lost meaning before closing a discrepancy
+
+The compiler can render “The agency shall file notice and the clerk shall
+send record to the mayor” as one duty. The second duty and the recipient
+remain unresolved. Keep that rendering for inspection and check
+[component coverage](ARCHITECTURE.md#distinguish-a-partial-rendering-from-a-complete-compilation)
+before counting agreement. Also check the saved rule and the ordered rule
+list against the current compilation before sending any rule to a probe.
+
+The [router](../../../../tests/unit/logic/test_autoencoder_router.py) and
+[ledger](../../../../tests/unit/logic/test_supervisor_todo.py) cases
+reproduced 28 false positives. All 34 new checks passed. On the earlier
+local Constitution sample, 30 of 53 apparent agreements had reported
+losses. The other 23 of 149 operative spans still counted as agreements
+under this check. No legal approval follows from either count.
+
+The wider comparison retained 57 failing cases, including the parked
+task count in the supervisor. The refreshed local selection passed 329
+checks including the quoted-title cases. Check the remaining paths that
+can reuse a partial compilation when processing open tasks and cached
+spans.
+
 ## Recheck a clause after its source changes
 
 After replacing a document, compile its clauses before reading back a
@@ -13875,6 +13897,26 @@ Lean source preparation replays the complete temporal wrapper before using the e
 
 Completed reviewed retrieval abstentions retain their verified protected query and input roles. Pinned evaluation can count a no-hit for an insufficient index or an unavailable representation. Historical empty-role rows still require separate eligibility evidence for that attribution.
 
+The installed Lean 4.34.1 proof-cache round trip now pins the exact fixture after adding the omitted-address migration regressions. The fixture constructors and earlier tests are unchanged. An actual local run exercised three compiler commands with confirmed cleanup, then reused the bound disk record without launching Lean again. The compiler policy test independently exercised five fictional proof cases. These validations are scoped to the fictional artifacts and their proof contexts.
+
+Source-replayed typed SINCE now uses the existing past-time Lean interpretation while preserving the distinct continuation and witness operands. Both authored operand orders compiled with the installed Lean 4.34.1 through the existing admitted runner, with a definitional-equality check against each expected interpretation. The adjacent ordinary suite passed 1030 tests. The broader preservation sweep separately encountered six fake-toolchain version failures also present on the prechange baseline.
+
+Current saved decoder comparisons replay normalized source disjointness before opening sealed references. A fully pinned TRAIN/challenge alias under another ID previously reached the target reader. Both authored variants now refuse. All 151 saved-comparison and 16 adjacent local input/preparation controls passed.
+
+Snapshot evaluation counts exact shard redelivery once. Conflicting observations for a role and family are recorded, excluded from the metrics, and leave the aggregate incomplete. Fifteen local evaluator tests passed, including both orders of conflicting evidence. Three daemon integration cases were outside this ordinary run.
+
+The software-only preservation fixture now reports separate fictional banners for Lean and Lake. The six cases previously stopped at the toolchain check. They now reach their intended checks, and the wrong-version, wrong-command, and changed-review controls still refuse before the build.
+
+Clause segmentation keeps punctuation inside complete quoted literals. The compiler prefers the exact source object when available in the supplied vocabulary and refuses changed literals. All 744 local compiler, document and round-trip tests passed. The separate legacy suite retained the same 18 failures before and after the change.
+
+Reviewed provision assembly now handles direct official source history through the existing V4 graph. It reopens the independently pinned original HTML and checks the regenerated complete source version and extracted text against the reviewed input. It preserves the physical paragraph order, signed declaration ordinals and any unmapped context. The direct report keeps a null alignment observation, while the aligned route retains its exact original observation. Nine assembly and four adjacent admission controls passed locally on authored fixtures. Independent statutory review remains pending.
+
+Source-withheld reconstruction now explains a changed modality only at the expected actor’s frozen modal boundary. A condition, quoted title, or relative phrase can no longer supply the operative modal for that explanation. Five false or missing baseline diagnostics reproduced locally. All 612 decompiler, recompilation and adjacent round-trip cases passed. The explanation retains unresolved rule association, and the existing fidelity and proof qualification boundaries still apply.
+
+Frozen retrieval diagnostics with pinned evaluation judgments now report hit rates and uncertainty bounds weighted equally by bound source exposure group, alongside the unchanged per-query metrics. A three-case fictional cohort showed raw semantic top-two hit rate of two thirds by row and one half by group. Unknown judgments retain their uncertainty. All 503 software cases passed and 24 checkpoint-model tests were deselected.
+
+Feedback ablations now require comparable recorded sample counts before treating family metrics as paired, and flag observed compiler family loss from unequal supports separately from an observed regression. The saved fixture previously averaged two loss differences, including one from a smaller candidate panel. It now reports the one comparable repeat and refuses update evidence for the affected comparison. The historical v2 report calculation remains reproducible, and 12 local saved-evidence controls passed.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer
@@ -14703,3 +14745,20 @@ full population denominator.
 An inference owner can select a digest-pinned `reviewed-local-decoder-checkpoint-relocation-request/v1` with the original complete configuration, tokenizer pipeline, backend identity, six local assets and five Source pins. The owner supplies current admission and live execution and asset-policy guards. `relocate_reviewed_decoder_checkpoint_pair` verifies the same maintained worker at both origins and proves the tokenizer semantics match. The fresh private output contains the receiving pair, full configuration and tokenizer pipeline. The receipt points to assets accepted by the ordinary strict V3 loader under the receiving identity.
 
 All 62 selected local checks passed. The two tiny CPU BF16 Llama pairs retained their exact parameters, optimizer state and CPU RNG after strict reload. One fixture had zero optimizer steps and the other had one genuine fixture step. The local 135M SmolLM2 recovery separately reproduced the original configuration and proved the wrapper-origin move from the archived tokenizer bytes. Its model and optimizer remain the original pair. Full relocation and a fresh generation trace remain pending. The original archive is [pinned on Hugging Face](https://huggingface.co/Publicus/legal-ir-autoencoder/tree/c08619649c908ced2aa52d4e3f5a8fb9620f3c43/recovery/smollm2-135m-instruct-zero-step/81ec6fb0-9ea4ab88).
+
+### Verified 135M checkpoint relocation and matched fixture evaluation
+
+The existing managed validation runner relocated the full 135M SmolLM2 model and optimizer into the published `e9409852` checkout. The ordinary strict loader matched all 134,515,008 parameters, the zero-step optimizer, and CPU RNG. Peak sampled child RSS was 1329.4 MiB under the existing 1,536 MiB limit. The two receiving identity sidecars and original archive remain pinned in the recovery record. The run released its Source and resource leases.
+
+The inference comparison independently reselected the same three signed fictional holdouts and the permitted context from two training components. The fixture’s current admission and the relocation-only input commitment are independently authenticated. The earlier scheduler refusals preceded native child dispatch. The following rows summarize independently checked terminal runs through the existing source-conditioned producer.
+
+| Inference context | Complete | Incomplete | Invalid | Forward calls | Evaluation CPU seconds |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Source only | 0 | 2 | 1 | 254 | 49.85 |
+| Compact source examples | 0 | 3 | 0 | 81 | 90.41 |
+
+The full-context run stopped at the 3,072 MiB resident-memory limit during the first 4,179-token prefill, before a row returned. A full matched comparison requires a full-context run that completes within the existing resource profile. Review of actual statutory meaning and training quality remain open.
+
+### Preserve checked occurrence archive custody in release receipts
+
+A successful physical V4 closure receipt now pairs the exact checked occurrence archive SHA-256 with the regenerated occurrence CID. A selected canonical null archive fails before replay. The same 16 local checks passed on the isolated `e9409852` and `c1a78e3e` bases. The pinned historical replay preserved three conditional occurrences, 30 declarations, and zero training and gold masks. Current replay still refuses stale review evidence.

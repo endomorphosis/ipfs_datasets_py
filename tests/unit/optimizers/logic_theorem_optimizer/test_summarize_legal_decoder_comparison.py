@@ -35,7 +35,9 @@ def saved_comparison(tmp_path, request):
     target = {"rules": [{"modality": "O", "actor": "clerk", "action": "file", "object": "permit",
                         "conditions": [], "exceptions": [], "temporal": []}]}
     text = "The clerk must file the permit."
-    training = {"id": "authored-training", "source_text": text, "canonical_ir": target}
+    fixture_options = getattr(request, "param", {})
+    training_text = fixture_options.get("training_text", "The permit the clerk must file.")
+    training = {"id": "authored-training", "source_text": training_text, "canonical_ir": target}
     codec = legal_formula_codec.fit_codec([training])
     source = {"id": "authored-challenge", "source_text": text,
               "source_sha256": hashlib.sha256(text.encode()).hexdigest(),
@@ -103,7 +105,7 @@ def saved_comparison(tmp_path, request):
         "prepared_inputs": fit_inputs, "fit_manifests": fit_manifests,
     })
     heads, entries = [], []
-    arm_steps = getattr(request, "param", {})
+    arm_steps = fixture_options
     for arm in comparison.ARMS:
         name = f"{arm}-13"
         enabled, loss = producer.ARMS[arm]
@@ -883,6 +885,30 @@ def test_frozen_comparison_requires_disjoint_prepared_source_ids(
     with pytest.raises(ValueError, match="unique prepared source IDs required across partitions"):
         comparison.summarize(run, expected_summary_sha256=selected_summary["sha256"])
     assert not target_access
+
+
+@pytest.mark.parametrize("saved_comparison", [
+    pytest.param({"training_text": "The clerk must file the permit."}, id="exact-copy"),
+    pytest.param({"training_text": "  THE clerk  must FILE the permit . "}, id="case-and-spacing-alias"),
+], indirect=True)
+def test_frozen_comparison_refuses_training_text_reused_for_a_sealed_challenge(saved_comparison, monkeypatch):
+    from scripts.ops.legal_ir.prepare_legal_decoder_comparison import normalized_source
+
+    prepared = _read(saved_comparison / "prepared-inputs.json")
+    fitting, challenge = prepared["train"][0], prepared["challenge"][0]
+    assert fitting["id"] != challenge["id"]
+    assert normalized_source(fitting["source_text"]) == normalized_source(challenge["source_text"])
+    summary_path = saved_comparison / "summary.json"
+    selected_summary = _write(summary_path, _summary_with_panel_pins(saved_comparison))
+    read_artifact = comparison._read_artifact
+
+    def refuse_target_read(path, **kwargs):
+        assert Path(path).name != "sealed-evaluation-targets.json", "reused training text reached sealed reference access"
+        return read_artifact(path, **kwargs)
+
+    monkeypatch.setattr(comparison, "_read_artifact", refuse_target_read)
+    with pytest.raises(ValueError, match="prepared normalized source text overlaps partitions"):
+        comparison.summarize(saved_comparison, expected_summary_sha256=selected_summary["sha256"])
 
 
 def test_comparison_requires_the_comparison_latent_width(saved_comparison):

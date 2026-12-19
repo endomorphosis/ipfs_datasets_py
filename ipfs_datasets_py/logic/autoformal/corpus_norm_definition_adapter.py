@@ -1313,13 +1313,23 @@ def _provision_blocks(graph, version, document):
     return ordered, missing, outside, external
 
 
-def _provision_observation(bound, version_cid, view_pin):
-    """Look up the actual selected document in the just-replayed source epoch."""
+def _provision_observation(bound, version_cid, view, view_pin):
+    """Look up the selected document in the just-replayed source epoch."""
     from . import corpus_source_bindings as bindings
 
     inputs = bound["preparation_inputs"]
     history = inputs["binding_replay_inputs"]["history_replay_inputs"]
     current = bindings._current_inputs(history)["adjudication_replay_inputs"]
+    if bindings._replay_is_official(history):
+        documents = [item for item in current["document_inputs"]
+                     if item["source_version"]["record_cid"] == version_cid]
+        _need(len(documents) == 1, "one selected direct official document required")
+        selected = documents[0]
+        # Direct review binds the original source version and bytes. The
+        # caller pins the view separately, without an aligned observation.
+        return None, {**selected, "descriptor": view["descriptor"],
+                      "expected_descriptor_sha256": view.get("descriptor_sha256"),
+                      "expected_raw_bytes": len(selected["raw_bytes"])}
     _need("alignment_replay_inputs" in current, "reviewed provision requires an aligned document observation")
     records = {row["request_cid"]: row for row in inputs["binding_report"]["records"]}
     choices = [records[link["request_cid"]]["binding_declaration_record"]["choice"]
@@ -1344,7 +1354,8 @@ def _assemble_provision(graph, view, expected_view_report_sha256, expected_sourc
     unit = next((item for item in graph["unit_records"]
                  if item["source_version_cid"] == expected_source_version_cid), None)
     _need(unit is not None, "selected source version is absent from reviewed component")
-    observation, selected = _provision_observation(bound, expected_source_version_cid, expected_view_report_sha256)
+    observation, selected = _provision_observation(
+        bound, expected_source_version_cid, view, expected_view_report_sha256)
     raw = selected["raw_bytes"]
     _need(type(raw) is bytes and "limits" in view, "complete original document and limits required")
     observed = views.validate_official_document_view(view, raw,
@@ -1352,8 +1363,11 @@ def _assemble_provision(graph, view, expected_view_report_sha256, expected_sourc
         expected_descriptor_sha256=selected["expected_descriptor_sha256"],
         expected_raw_sha256=selected["expected_raw_sha256"], expected_raw_bytes=selected["expected_raw_bytes"],
         limits=view["limits"])
-    version, _ = alignment._comparison_source_version(raw, observed["descriptor"], observed)
+    version, text = alignment._comparison_source_version(raw, observed["descriptor"], observed)
     _need(version["record_cid"] == expected_source_version_cid, "official source version differs from selection")
+    if observation is None:
+        _need(version == selected["source_version"] and text == selected["extracted_text"],
+              "official view differs from the reviewed direct source version or extracted text")
     ordered, missing, outside, external = _provision_blocks(graph, version, observed["document"])
     # Reordering units cannot reorder the evidence supplied for an individual use.
     # A structural parent alone does not establish a use of its definition.
@@ -1403,9 +1417,11 @@ def assemble_reviewed_provision_v1(graph, admission, *args, expected_source_vers
         bound_component_inputs, expected_bound_component_inputs_sha256, **kwargs):
     """Project a current V4 graph in official source order without editing its declaration.
 
-    Select an exact aligned official markup version. The bound admission already
-    carries the raw source for that version. Every call validates the source
-    history and current reviews, including for dependencies outside this view.
+    Select an exact official markup version from aligned or direct source review.
+    Direct review independently pins the official view and returns a null
+    document observation reference. The bound admission carries its raw source.
+    Each call replays source history and current reviews, including dependencies
+    outside the selected view.
     """
     from . import legal_official_document_views as views
 

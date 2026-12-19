@@ -6,25 +6,16 @@ import time
 
 import pytest
 
-from ipfs_datasets_py.optimizers.logic_theorem_optimizer.modal_autoencoder import (
-    AdaptiveModalAutoencoder,
-    ModalAutoencoderTrainingState,
-)
 from ipfs_datasets_py.optimizers.logic_theorem_optimizer.snapshot_evaluator import (
     EvaluationSnapshot,
     SnapshotBackpressureTimeout,
     SnapshotBoundary,
     SnapshotEvaluationResult,
     SnapshotEvaluator,
+    SnapshotShardEvidence,
     SnapshotVersions,
+    aggregate_matching_snapshot_shards,
     canonical_holdout_version,
-)
-from ipfs_datasets_py.optimizers.logic_theorem_optimizer.uscode_modal_daemon_runner import (
-    AUTOENCODER_DAEMON_METRIC_SCHEMA_VERSION,
-    autoencoder_for_evaluation_snapshot,
-    build_uscode_modal_daemon_arg_parser,
-    build_autoencoder_evaluation_snapshot,
-    compact_snapshot_evaluation_summary,
 )
 
 
@@ -39,6 +30,10 @@ def snapshot(sequence: int, *, state_value: int | None = None) -> EvaluationSnap
 
 
 def test_snapshot_summary_omits_repeated_diagnostics_but_keeps_headlines() -> None:
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.uscode_modal_daemon_runner import (
+        compact_snapshot_evaluation_summary,
+    )
+
     compact = compact_snapshot_evaluation_summary(
         {
             "snapshot_id": "snapshot-1",
@@ -95,6 +90,55 @@ def test_snapshot_is_an_immutable_serialized_state_copy() -> None:
     assert item.snapshot_id.startswith("7:")
     with pytest.raises(TypeError):
         item.metadata["changed"] = True  # type: ignore[index]
+
+
+@pytest.mark.parametrize("reverse", (False, True))
+@pytest.mark.parametrize("other_count", (2, True), ids=("different-count", "boolean-alias"))
+def test_snapshot_shard_conflicts_do_not_select_a_winner(reverse, other_count) -> None:
+    item = snapshot(7)
+    common = {"sequence": item.sequence, "versions": item.versions}
+    first = SnapshotShardEvidence(**common, role="proof", family="deontic",
+                                  metrics={"accepted_case_count": 1}, shard_id="checked:first")
+    other = dataclasses.replace(
+        first, metrics={"accepted_case_count": other_count},
+        shard_id=first.shard_id if other_count is True else "checked:second",
+    )
+    alternatives = (other, first) if reverse else (first, other)
+    proof = SnapshotShardEvidence(**common, role="proof", metrics={"accepted_case_count": 1})
+    validation = SnapshotShardEvidence(**common, role="validation", family="deontic", metrics={"case_count": 3})
+
+    report = aggregate_matching_snapshot_shards(
+        [proof, *alternatives, validation], item.versions, expected_sequence=item.sequence,
+        required_roles=("proof", "validation"), required_families=("deontic",),
+    ).to_dict()
+
+    assert report["complete"] is False
+    assert report["missing_roles"] == report["missing_families"] == []
+    assert report["metrics_by_role"] == {
+        "proof": {"all": {"accepted_case_count": 1}},
+        "validation": {"deontic": {"case_count": 3}},
+    }
+    assert report["rejected_shard_count"] == 2
+    assert all(row["reason"] == "conflicting_shard_evidence" for row in report["rejected_shards"])
+    assert sorted(row["shard_id"] for row in report["rejected_shards"]) == sorted([first.shard_id, other.shard_id])
+
+
+def test_snapshot_shard_exact_redelivery_is_idempotent() -> None:
+    item = snapshot(7)
+    current = SnapshotShardEvidence(item.sequence, item.versions, role="proof", family="deontic",
+                                    metrics={"accepted_case_count": 1, "case_count": 3})
+    copied = dataclasses.replace(current, metrics={"case_count": 3, "accepted_case_count": 1})
+    stale = dataclasses.replace(current, sequence=6, metrics={"accepted_case_count": 0})
+
+    report = aggregate_matching_snapshot_shards(
+        [stale, current, copied], item.versions, expected_sequence=item.sequence,
+        required_roles=("proof",), required_families=("deontic",),
+    ).to_dict()
+
+    assert report["complete"] is True
+    assert report["shards"] == [current.to_dict()]
+    assert report["rejected_shard_count"] == 1
+    assert report["rejected_shards"][0]["reason"] == "version_mismatch"
 
 
 def test_publish_does_not_wait_and_full_queue_explicitly_coalesces_unevaluated() -> None:
@@ -245,6 +289,16 @@ def test_backpressure_timeout_fails_closed() -> None:
 
 
 def test_daemon_snapshot_uses_canonical_state_and_cpu_evaluator_clone() -> None:
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.modal_autoencoder import (
+        AdaptiveModalAutoencoder,
+        ModalAutoencoderTrainingState,
+    )
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.uscode_modal_daemon_runner import (
+        AUTOENCODER_DAEMON_METRIC_SCHEMA_VERSION,
+        autoencoder_for_evaluation_snapshot,
+        build_autoencoder_evaluation_snapshot,
+    )
+
     state = ModalAutoencoderTrainingState(
         decoded_embeddings={"train-row": [0.1, 0.2]},
         applied_todo_ids=["todo-1"],
@@ -282,6 +336,10 @@ def test_constructor_rejects_invalid_bounds() -> None:
 
 
 def test_daemon_exposes_bounded_queue_and_backpressure_controls() -> None:
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.uscode_modal_daemon_runner import (
+        build_uscode_modal_daemon_arg_parser,
+    )
+
     args = build_uscode_modal_daemon_arg_parser().parse_args(
         [
             "--run-id",

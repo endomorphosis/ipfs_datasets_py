@@ -11229,3 +11229,91 @@ def test_retained_checked_corpus_requires_the_replayed_proof_profiles(archived_p
     else:
         with pytest.raises(release.ReleaseCoordinatorError, match="retained checked corpus proof profiles differ"):
             release._retained_checked_corpus_observation(archived, report, review, {})
+
+
+@pytest.mark.parametrize("selection", ["selected", "absent", "wrong-pin", "null"])
+def test_physical_v4_cli_retains_exact_checked_occurrences_archive_pin(
+        tmp_path, capsys, monkeypatch, selection):
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_lake_v2 as wire
+
+    request = tmp_path / "request.data"
+    request.write_bytes(b"selected source-only request")
+    request_sha256 = hashlib.sha256(request.read_bytes()).hexdigest()
+    graph_sha256 = hashlib.sha256(b"selected reviewed graph").hexdigest()
+    graph_cid = cid("selected reviewed graph")
+    review = {"fixture": "selected source review"}
+    review_raw = canonical_dag_json_bytes(review)
+    review_path = tmp_path / "review.json"
+    review_path.write_bytes(review_raw)
+    bound = {"fixture": "selected bound component"}
+    bound_raw = wire.encode_parent_replay_value_v1(bound)
+    bound_path = tmp_path / "bound.data"
+    bound_path.write_bytes(bound_raw)
+    bound_commitment = hashlib.sha256(canonical_dag_json_bytes(bound)).hexdigest()
+    occurrences = seal_record({
+        "schema": "legal-source-bound-checked-corpus-occurrences/v1",
+        "checked_under_explicit_hypotheses": True,
+        "proof_authority": False,
+        "fixture_only": True,
+        "admitted": False,
+        "training_mask": 0,
+        "evaluation_gold_mask": 0,
+    })
+    archive = {"occurrences_raw": canonical_dag_json_bytes(occurrences)}
+    archive_path = tmp_path / "checked-occurrences.data"
+    raw = wire.encode_parent_replay_value_v1(None if selection == "null" else archive)
+    archive_path.write_bytes(raw)
+    archive_sha256 = hashlib.sha256(raw).hexdigest()
+    calls = []
+
+    def validated(raw_request, *, expected_request_sha256, expected_reviewed_corpus_graph,
+                  current_review, bound_component_inputs, expected_bound_component_inputs_sha256,
+                  retained_checked_corpus_archive=None):
+        assert raw_request == request.read_bytes()
+        assert expected_request_sha256 == request_sha256
+        assert expected_reviewed_corpus_graph == (graph_sha256, graph_cid)
+        assert current_review == review and bound_component_inputs == bound
+        assert expected_bound_component_inputs_sha256 == bound_commitment
+        calls.append(retained_checked_corpus_archive)
+        if retained_checked_corpus_archive is None:
+            return {}
+        assert retained_checked_corpus_archive == archive
+        return {"retained_checked_corpus_occurrences": {
+            "record": occurrences,
+            "scope": "retained-conditional-observation",
+            "native_execution_performed": False,
+            "proof_authority": False,
+        }}
+
+    monkeypatch.setattr(release, "validate_uscode_release_closure_v4", validated)
+    argv = ["validate-closure", "--profile", release.CLOSURE_PROFILE_V4,
+            "--request", str(request), "--request-sha256", request_sha256,
+            "--reviewed-corpus-graph-sha256", graph_sha256, "--reviewed-corpus-graph-cid", graph_cid,
+            "--current-review", str(review_path), "--current-review-sha256", hashlib.sha256(review_raw).hexdigest(),
+            "--bound-component-inputs", str(bound_path),
+            "--bound-component-inputs-sha256", hashlib.sha256(bound_raw).hexdigest(),
+            "--bound-component-inputs-commitment-sha256", bound_commitment]
+    if selection != "absent":
+        argv += ["--checked-occurrences-archive", str(archive_path), "--checked-occurrences-archive-sha256",
+                 "0" * 64 if selection == "wrong-pin" else archive_sha256]
+    rc, receipt = _validate_closure_with_retained_type_cli(argv, capsys)
+    if selection in {"wrong-pin", "null"}:
+        assert rc == 1 and receipt["status"] == "error" and calls == []
+        expected = {
+            "wrong-pin": "parent replay payload SHA256 mismatch",
+            "null": "checked occurrences archive must be a typed mapping",
+        }
+        assert expected[selection] in receipt["error"]
+        assert "closure" not in receipt
+    else:
+        assert rc == 0 and receipt["status"] == "success"
+        assert calls == [archive if selection == "selected" else None]
+    if selection == "selected":
+        assert receipt["checked_occurrences_replay"] == {
+            "archive_sha256": archive_sha256,
+            "occurrences_cid": occurrences["record_cid"],
+        }
+        assert receipt["closure"]["retained_checked_corpus_occurrences"]["record"] == occurrences
+    else:
+        assert "checked_occurrences_replay" not in receipt

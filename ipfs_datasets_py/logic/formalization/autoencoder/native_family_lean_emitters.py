@@ -191,7 +191,7 @@ def temporal_document(payload):
             return '(fun t => i.atom '+string(node['proposition'])+' [] t)'
         values=[expression(x,depth+1) for x in children]
         names={'always':('alwaysTime',1),'eventually':('eventuallyTime',1),'next':('nextTime',1),
-               'until':('untilTime',2),'weak_until':('weakUntilTime',2),'release':('releaseTime',2)}
+               'until':('untilTime',2),'since':('sinceTime',2),'weak_until':('weakUntilTime',2),'release':('releaseTime',2)}
         if op in names:
             name,arity=names[op];require(len(values)==arity,'temporal_arity')
             return '('+name+' '+' '.join(values)+')'

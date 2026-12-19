@@ -147,13 +147,15 @@ def _evaluator(
     }
 
 
-@pytest.mark.parametrize(("second_loss", "observed", "allowed"), [
-    pytest.param(1.12, True, False, id="one-repeat-compiler-family-regression"),
-    pytest.param(0.60, True, True, id="compiler-family-improves"),
-    pytest.param(0.865, True, True, id="within-existing-tolerance"),
-    pytest.param(1.12, False, True, id="unobserved-family-placeholder"),
+@pytest.mark.parametrize(("second_loss", "observed", "allowed", "second_count"), [
+    pytest.param(1.12, True, False, None, id="one-repeat-compiler-family-regression"),
+    pytest.param(0.60, True, True, None, id="compiler-family-improves"),
+    pytest.param(0.865, True, True, None, id="within-existing-tolerance"),
+    pytest.param(1.12, False, True, None, id="unobserved-family-placeholder"),
+    pytest.param(0.60, True, False, 1, id="apparently-better-loss-on-smaller-family-panel"),
+    pytest.param(0.60, True, True, 2, id="better-loss-on-matched-family-panel"),
 ])
-def test_saved_ablation_applies_observed_compiler_family_guard(second_loss, observed, allowed):
+def test_saved_ablation_applies_observed_compiler_family_guard(second_loss, observed, allowed, second_count):
     train = {"sample_id": "training", "source_text": "An agency must file a notice."}
     holdout = {"sample_id": "heldout", "source_text": "A clerk may retain a record."}
     cfg = ProofFeedbackAblationConfig(holdout_id="family-guard", minimum_improvement=0.02,
@@ -186,16 +188,19 @@ def test_saved_ablation_applies_observed_compiler_family_guard(second_loss, obse
             if arm == VERIFIED_LEANSTRAL_HAMMER_ARM:
                 loss = second_loss if repeat else 0.55
                 measured = observed if repeat else True
+            family = {
+                "ir_cross_entropy_loss": loss,
+                "observed_metrics": ["ir_cross_entropy_loss"] if measured else [],
+            }
+            if second_count is not None:
+                family["sample_count"] = second_count if arm == VERIFIED_LEANSTRAL_HAMMER_ARM and repeat else 2
             results.append(ProofFeedbackAblationArmResult(
                 arm, repeat, ("training",), ("heldout",), {
                     "legal_ir_view_cross_entropy_loss": metrics["legal_ir_view_cross_entropy_loss"],
                     "source_copy_penalty": 0.0, "source_copy_guard_evidence_present": 1.0,
                     "symbolic_validity_success_rate": 1.0, "symbolic_validity_guard_evidence_present": 1.0,
                     "reconstruction_success_rate": 0.95,
-                }, {"deontic": {
-                    "ir_cross_entropy_loss": loss,
-                    "observed_metrics": ["ir_cross_entropy_loss"] if measured else [],
-                }}, applied,
+                }, {"deontic": family}, applied,
             ))
 
     report = _summarize_trial(
@@ -205,7 +210,7 @@ def test_saved_ablation_applies_observed_compiler_family_guard(second_loss, obse
     assert report.heldout_improvement > cfg.minimum_improvement
     groups = report.per_family_deltas[VERIFIED_LEANSTRAL_HAMMER_ARM]["deontic"]
     compiler = groups["compiler_ir"]
-    margins = [0.86 - 0.55] + ([0.86 - second_loss] if observed else [])
+    margins = [0.86 - 0.55] + ([0.86 - second_loss] if observed and second_count != 1 else [])
     expected = sum(margins) / len(margins)
     assert compiler["metric_deltas"] == {
         "ir_cross_entropy_loss": pytest.approx(expected),
@@ -218,6 +223,7 @@ def test_saved_ablation_applies_observed_compiler_family_guard(second_loss, obse
     assert compiler["score_delta"] == pytest.approx(expected)
     assert groups["proof"]["observed_metrics"] == []
     assert groups["proof"]["score_delta"] is None
+    assert ("compiler_ir_family_support_mismatch" in report.block_reasons) is (second_count == 1)
     saved = json.loads(json.dumps(report.to_dict()))
     replay_allowed = _replay_for_update(
         saved, items, {"training": train}, learning_rate=cfg.learning_rate,
@@ -240,6 +246,17 @@ def test_saved_ablation_applies_observed_compiler_family_guard(second_loss, obse
         ).to_dict()
         assert proof_feedback_content_digest(legacy) == "8095d2bc357f42da7ed7bc78c9608026cef4e74f2a4333dcd2a89375e56b26c5"
         assert _replay_for_update(
+            legacy, items, {"training": train}, learning_rate=cfg.learning_rate,
+            version_fingerprint=versions.fingerprint,
+        )
+    if second_count == 1:
+        legacy = _summarize_trial(
+            results, cfg, cfg.holdout_id, ("training",), ("heldout",), "a" * 64, trial,
+            fixed_sample_set=True, holdout_overlap=False,
+            report_schema_version="legal-ir-proof-feedback-causal-ablation-v2",
+        ).to_dict()
+        assert legacy["production_writes_allowed"]
+        assert not _replay_for_update(
             legacy, items, {"training": train}, learning_rate=cfg.learning_rate,
             version_fingerprint=versions.fingerprint,
         )
@@ -335,6 +352,7 @@ def test_saved_compiler_primary_requires_comparable_family_support(case):
             [replace(row, compiler_loss_origin=None) for row in results],
             cfg, cfg.holdout_id, ("training",), ("heldout",), "a" * 64, trial,
             fixed_sample_set=True, holdout_overlap=False,
+            report_schema_version="legal-ir-proof-feedback-causal-ablation-v2",
         ).to_dict()
         assert legacy["production_writes_allowed"]
         assert all("compiler_loss_origin" not in row for row in legacy["arm_results"])

@@ -667,6 +667,23 @@ def _matches_core_noun(observed: str, projected: str) -> bool:
     } and noun[1:-1] == projected
 
 
+def _literal_quoted_object(data: Mapping[str, object], candidates: Sequence[str]) -> str:
+    """Prefer an exact source object when the parser's lexical object lost quotes."""
+    from .canonical_source_guards import _local_span, _quoted_mask
+
+    source, spans = data.get("source_text"), data.get("field_spans")
+    if not isinstance(source, str) or not isinstance(spans, Mapping):
+        return ""
+    action = _local_span(spans.get("action"), len(source))
+    verb = _local_span(spans.get("action_verb"), len(source))
+    if action is None or verb is None or verb[0] != action[0] or verb[1] >= action[1]:
+        return ""
+    surface = source[verb[1]:action[1]].strip()
+    if surface in candidates and any(_quoted_mask(surface, include_unclosed=False)):
+        return surface
+    return ""
+
+
 def _observed_predicate_surfaces(
     source: str,
     spans: Mapping[str, object],
@@ -1135,10 +1152,8 @@ def _project_legal_norms(
             ))
             continue
         action = _best_atom([action_text, action_verb], action_atoms)
-        object_atom = _best_atom(
-            object_text,
-            object_atoms,
-            allow_empty=True,
+        object_atom = _literal_quoted_object(data, object_atoms) or _best_atom(
+            object_text, object_atoms, allow_empty=True,
         )
         # The parser's lexical object can omit numeral tokens. For a
         # direct counted object, recover its complete surface from the

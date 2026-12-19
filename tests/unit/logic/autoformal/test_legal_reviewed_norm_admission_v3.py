@@ -907,13 +907,15 @@ def _official_bound_source_inputs(case, source_fixture, *, unrelated_definition_
     arguments.update(document_inputs=[], occurrence_inputs=[])
     units = case["declaration"]["units"]
     contexts = []
+    documents_by_cid = {}
     for ordinal, unit in enumerate(units):
         version, occurrence = unit["source_version"], unit["occurrence"]
-        arguments["document_inputs"].append({
+        document = {
             "source_version": version, **case["source_inputs"][unit["unit_id"]],
             "expected_raw_sha256": version["raw_artifact"]["sha256"],
             "expected_extracted_sha256": version["extracted_view"]["sha256"],
-        })
+        }
+        assert documents_by_cid.setdefault(version["record_cid"], document) == document
         original = {"availability": "none_required", "context_references": [], "missing_requirements": []}
         if ordinal == 0:
             original.update(availability="declared_context", context_references=[scope_ref])
@@ -934,7 +936,7 @@ def _official_bound_source_inputs(case, source_fixture, *, unrelated_definition_
                 availability="declared_context", reason="Both authored context records are supplied.",
                 context_references=[*original["context_references"], definition])
         contexts.append(context)
-    arguments["document_inputs"].append(scope_document)
+    arguments["document_inputs"] = [*documents_by_cid.values(), scope_document]
     arguments["occurrence_inputs"].append(scope_only)
     source_fixture.repin_official_inputs(arguments)
     return arguments, contexts

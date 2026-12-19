@@ -42195,6 +42195,17 @@
       "root": "artifact_workspace",
       "scope": "62 focused local checks, including seven CPU BF16 Llama relocation cases. Separate authentic 135M metadata-only origin proof. Full archived relocation and generation remain pending.",
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "evidence_ordinal": 742,
+      "id": "smollm-full-managed-relocation-and-checked-occurrence-custody-20261219-v1",
+      "observed_bytes": 3792,
+      "observed_sha256": "1d6a652e72d393f14a8909fe0991fa462ef32ecf8bd633f6a04a45f2dc25284c",
+      "path": "/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/managed-relocated-smollm-and-checked-corpus-custody-20261219-v1.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "Verified full CPU BF16 135M pair relocation and 2 matched fictional inference arms. Checked occurrence archive receipt custody with 16 current CLI controls.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
     }
   ]
 }

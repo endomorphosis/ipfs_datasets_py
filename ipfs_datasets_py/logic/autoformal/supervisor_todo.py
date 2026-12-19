@@ -6,6 +6,7 @@ replace, plus a time-management estimate the accelerate daemon can locate.
 """
 from __future__ import annotations
 
+from copy import deepcopy
 import hashlib
 import re
 from pathlib import Path
@@ -551,8 +552,8 @@ def agreement_from_spans(spans: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
 
     from .autoencoder_router import agreement_census
 
-    spans = list(spans)
-    compiled = [dict(span) for span in spans if span.get("status") == "compiled"]
+    spans = [deepcopy(dict(span)) for span in spans]
+    compiled = [span for span in spans if span.get("status") == "compiled"]
     replayed = iter(agreement_census(compiled, {})["rows"] if compiled else [])
 
     rows = []
@@ -572,19 +573,18 @@ def agreement_from_spans(spans: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
                 "id": str(span.get("id") or ""),
                 "legal_id": str(span.get("legal_id") or ""),
                 "reason": "" if agrees else str(span.get("reason") or span.get("facet") or "compiler_abstain"),
-                "rule": dict(span["rule"]) if isinstance(span.get("rule"), Mapping) else {},
+                "rule": dict(span["rule"]) if fresh is None and isinstance(span.get("rule"), Mapping) else {},
                 "skipped": False,
                 "source_span_id": str(span.get("source_span_id") or ""),
                 "text": str(span.get("text") or ""),
             }
         )
         if fresh is not None:
-            rule = dict(rows[-1].get("rule") or {})
+            # Only forward a rule from this replay. A stored rule may
+            # disagree with the current source or have changed during replay.
             rows[-1].update(fresh)
             rows[-1]["agrees"] = agrees
             rows[-1]["observed_compiler_status"] = status
-            if rule and not rows[-1].get("rule"):
-                rows[-1]["rule"] = rule
     operative = [row for row in rows if not row["skipped"]]
     agreed = sum(1 for row in operative if row["agrees"])
     return {
