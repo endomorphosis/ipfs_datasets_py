@@ -1025,12 +1025,8 @@ def test_pointwise_preparation_replays_the_exact_conditional_without_authority(p
     assert manifest["training_mask"] == manifest["evaluation_gold_mask"] == 0
 
 
-@pytest.mark.parametrize("drift", ["ordered_roles", "actor_binder"])
-def test_pointwise_witness_is_checked_against_original_typed_value(pointwise_native_base, monkeypatch, drift):
-    report, raw, _, params = pointwise_native_base
-    params = {key: value for key, value in params.items() if key != "expected_preparation_sha256"}
-    describe = preparer._mixed_source_witness
-    real = describe(report["typed_expression"], report["argument_roles"], first_order=True)
+def _pointwise_witness_with_drift(report, drift):
+    real = preparer._mixed_source_witness(report["typed_expression"], report["argument_roles"], first_order=True)
     offered = dict(real)
     if drift == "ordered_roles":
         offered["roles"] = offered["roles"].replace(
@@ -1041,6 +1037,14 @@ def test_pointwise_witness_is_checked_against_original_typed_value(pointwise_nat
         # implication. It still differs from the pinned typed source root.
         offered["source"] = offered["source"].replace('"actor"', '"otherActor"')
         assert real["source"] != offered["source"]
+    return offered
+
+
+@pytest.mark.parametrize("drift", ["ordered_roles", "actor_binder"])
+def test_pointwise_witness_is_checked_against_original_typed_value(pointwise_native_base, monkeypatch, drift):
+    report, raw, _, params = pointwise_native_base
+    params = {key: value for key, value in params.items() if key != "expected_preparation_sha256"}
+    offered = _pointwise_witness_with_drift(report, drift)
     monkeypatch.setattr(preparer, "_mixed_source_witness", lambda *args, **kwargs: offered)
     preparation = preparer.prepare_counted_relation_binding_ast_preservation(report, raw, **params)
     instance, = (text for _, text in preparation.files if "theorem authored_pointwise_detail_bound" in text)
@@ -1054,6 +1058,36 @@ def test_pointwise_witness_is_checked_against_original_typed_value(pointwise_nat
     assert "(mixedRoleRowsValue pointwiseRoles = pointwiseSourceRoles) ∧" in instance
     assert "mixedRoleDenote i atoms pointwiseRoles pointwiseAst emptyCountedEnvironment traceTime" in instance
     assert meta(preparation)["kernel_proofs_checked"] is False
+
+
+@pytest.mark.parametrize(("drift", "identity"), [
+    ("ordered_roles", "pointwiseSourceRoles"),
+    ("actor_binder", "pointwiseSourceRoot"),
+])
+def test_installed_lean_rejects_pointwise_witness_drift(pointwise_native_base, tmp_path, monkeypatch, drift, identity):
+    executable, binaries = _installed_lean_campaign_binaries()
+    report, raw, _, original = pointwise_native_base
+    params = {key: value for key, value in original.items() if key != "expected_preparation_sha256"}
+    offered = _pointwise_witness_with_drift(report, drift)
+    monkeypatch.setattr(preparer, "_mixed_source_witness", lambda *args, **kwargs: offered)
+    preparation = preparer.prepare_counted_relation_binding_ast_preservation(report, raw, **params)
+    output = tmp_path / "pointwise-witness-refusal"
+
+    receipt = native.build_counted_relation_binding_ast_preservation(
+        preparation, report, raw, **params,
+        expected_preparation_sha256=preparer.preparation_sha256(preparation),
+        lake_executable=str(executable), output_directory=output, timeout_seconds=45,
+    )
+
+    assert receipt["build_passed"] is receipt["kernel_proofs_checked"] is False
+    assert receipt["status"] == "concrete_native_preservation_checks_failed"
+    observed = receipt["native_observations"]
+    assert observed["runtime"] == "native" and observed["returncode"] == 1
+    assert observed["binary_sha256"] == binaries and observed["binaries_unchanged"] is True
+    assert observed["post_run_validation_passed"] is observed["cleanup_confirmed"] is True
+    output_text = (output / "stdout.txt").read_text() + (output / "stderr.txt").read_text()
+    assert "rfl" in output_text and identity in output_text
+    assert_no_authority(receipt)
 
 
 def test_pointwise_build_rejects_resealed_replacement_theorem_before_native(

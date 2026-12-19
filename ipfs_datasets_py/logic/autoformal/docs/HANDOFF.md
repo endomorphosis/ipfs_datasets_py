@@ -6171,6 +6171,8 @@ The [retained §7214 full-sentence draft](../../../../docs/autoformalization/evi
 
 The [explicit pointwise relation-binding consumer](guides/legal_counted_frame_v1.md#explicit-pointwise-relation-binding) now prepares the missing conditional `Detail(actor,object,event,time) → Member(object,event,time)` premise and the same-frame count consequence, preserving the original 49-node cap/47-node core in a closed 114-node, 12-binder schema. Its [focused qualification](../../../../docs/autoformalization/evidence/legal-ir-counted-relation-binding-20261024.json) passed 16 cases / 48 phases (12 new and four existing controls); the earlier 13-pass/3-fail test-hook generation remains separate. The original count/threshold/codec and numerical producers stay unchanged. This does not establish statutory coverage or modify/apply the retained §7214 drafts: the local inclusion, governing definition and source/meaning/application decisions remain pending. Existing subrelation proof provenance is reused as constant-frame localization data only, with no new Lean build, kernel application or permission/world transport.
 
+A later [installed Lean check](guides/legal_counted_frame_v1.md#native-check-of-the-exact-authored-conditional) qualified the authored pointwise relation in a four-module Lean 4.34.1 build. The named theorem had an empty axiom dependency report. Two separate compiler controls rejected a reordered role table and a consistently renamed actor binder against the pinned original. Both the local Member bound and the Detail-to-Member inclusion remain explicit premises. The statutory meaning and application reviews remain pending.
+
 The component must record: the exact source slices and context; a complete supported typed norm; the definition's scope; both genuinely distinct uses; each nominated alternative; independent supporting evidence; review outcomes/dissent; and the governing/application decision for each use. Authentication proves custody of a claim. Content validity, source faithfulness, applicability and permission to use the result as training/gold remain separate judgments.
 
 ### Cache producer and offsets
@@ -12462,6 +12464,8 @@ Saved numbered decoder feedback verifies the runner outcome and exact
 role table before issuing a proof-length update. Timeout, cancellation,
 unavailable and resource-exhausted records are refused even when the
 table matches.
+
+Retained checked-corpus reuse now rechecks the native producer receipt binding against its archived preparation manifest before assembling any declaration. Four saved-record controls reject changed reviewed admission, context evidence, context ownership, and theorem-to-unit assignment. Compact campaign split manifests now carry their saved leakage refusals and must agree with nested membership. The successor split suite passed 115 local cases. The archive and split checks preserve the separate review and admission requirements.
 
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections

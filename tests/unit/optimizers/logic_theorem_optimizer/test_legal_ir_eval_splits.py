@@ -804,6 +804,61 @@ def test_campaign_split_replay_and_seal(tmp_path: Path) -> None:
     assert (tmp_path / "a" / "ir_split_manifest.json").is_file()
 
 
+@pytest.fixture
+def sealed_campaign_split(tmp_path: Path) -> tuple[dict[str, Any], dict[str, Any]]:
+    samples = campaign_samples_from_corpus_root({"source_record_ids": ["src:patent:0000"]})
+    config = LegalIREvalSplitConfig(seed="saved-campaign-guard")
+    seal_ir_campaign_splits(samples, tmp_path, config=config)
+    compact = json.loads((tmp_path / "ir_split_manifest.json").read_text())
+    full = build_ir_campaign_splits(samples, config).to_dict()
+    assert compact["assignments"] == full["assignments"]
+    return compact, full
+
+
+def test_direct_sealed_campaign_rejects_conflicting_membership(sealed_campaign_split) -> None:
+    compact, _ = sealed_campaign_split
+    payload = {"applied_count": 2, "quality_gate": "pass", **compact}
+    assert compiler_guidance_promotion_gate(payload)["promotion_allowed"] is True
+
+    sample_id, split = next(iter(compact["assignments"].items()))
+    other_split = HOLDOUT_SPLIT if split != HOLDOUT_SPLIT else TRAIN_SPLIT
+    payload["assignments"] = {sample_id: other_split}
+
+    assert split_guard_blocks_operation(payload, TRAINING_OPERATION)
+    assert compiler_guidance_promotion_gate(payload)["promotion_block_reason"] == "split_guard_blocked"
+
+
+def test_direct_sealed_campaign_agrees_with_nested_full_membership(sealed_campaign_split) -> None:
+    compact, full = sealed_campaign_split
+    payload = {**compact, "legal_ir_split_manifest": full}
+    assert not split_guard_blocks_operation(payload, TRAINING_OPERATION)
+
+    sample_id, split = next(iter(compact["assignments"].items()))
+    other_split = HOLDOUT_SPLIT if split != HOLDOUT_SPLIT else TRAIN_SPLIT
+    payload.update(assignments={sample_id: other_split}, samples_by_split={other_split: [sample_id]})
+    assert split_guard_blocks_operation(payload, TRAINING_OPERATION)
+
+
+@pytest.mark.parametrize("nested", [False, True], ids=["direct", "nested"])
+@pytest.mark.parametrize("refusal", [False, True], ids=["operation-block", "refusal"])
+def test_sealed_campaign_leakage_report_cannot_be_overridden(sealed_campaign_split, nested, refusal) -> None:
+    compact, _ = sealed_campaign_split
+    compact["leakage_report"] = {
+        "passed": not refusal,
+        "violations": [],
+        "blocked_operations": [REPRESENTATION_PROMOTION_OPERATION],
+    }
+    payload = {
+        **({"legal_ir_split_manifest": compact} if nested else compact),
+        "legal_ir_split_guard": {"passed": True, "blocked_operations": [HPARAM_SELECTION_OPERATION]},
+        "applied_count": 2,
+        "quality_gate": "pass",
+    }
+    assert split_guard_blocks_operation(payload, TRAINING_OPERATION) is refusal
+    assert split_guard_blocks_operation(payload, HPARAM_SELECTION_OPERATION)
+    assert compiler_guidance_promotion_gate(payload)["promotion_block_reason"] == "split_guard_blocked"
+
+
 def test_official_corpus_seal_keeps_patent_groups_together(tmp_path: Path) -> None:
     corpus_dir = ROOT / "data" / "ir_learning" / "corpora"
     root = load_and_seal_corpus_splits(

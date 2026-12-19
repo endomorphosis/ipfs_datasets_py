@@ -3412,6 +3412,17 @@ def _physical_bound_source_selection(bound_component_inputs, expected_bound_comp
     return {"bound_component_inputs": snapshot, "expected_bound_component_inputs_sha256": digest}
 
 
+def _require_retained_corpus_manifest_binding(manifest, receipt):
+    from . import legal_corpus_definition_use_native_v2 as native
+
+    expected = native._reviewed_physical_definition_realization_receipt_binding(
+        manifest, {"formal_assumptions": receipt["formal_assumptions"]},
+        instance_identity_profile=receipt["instance_identity_profile"],
+        definition_application_profile=receipt["definition_application_profile"], source_bound=True)
+    _need(all(key in receipt and receipt[key] == value for key, value in expected.items()),
+          "retained checked corpus build receipt differs from its original manifest binding")
+
+
 def _read_retained_checked_corpus_occurrences(archive):
     from . import corpus_contracts as contracts, legal_corpus_definition_use_native_v2 as native
     from . import legal_corpus_definition_use_preservation_packet_v2 as packets
@@ -3501,6 +3512,7 @@ def _read_retained_checked_corpus_occurrences(archive):
               "units", "module_imports", "expected_modules", "instance_identity_profile",
               "definition_application_profile")),
           "retained checked corpus manifest differs from the compiler observation")
+    _require_retained_corpus_manifest_binding(manifest, receipt)
     _need([row["declaration"] for row in checked["obligations"]] == receipt["conditional_theorems"]
           == receipt["preservation_obligations"] == manifest.get("preservation_obligations")
           and checked.get("definition_application_obligations") == receipt["definition_application_obligations"]
