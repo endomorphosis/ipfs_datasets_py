@@ -92,30 +92,37 @@ def test_incomplete_build_blocks_reference_access(tmp_path, monkeypatch):
     assert opened == []
 
 
-@pytest.mark.parametrize("duplicate", [None, "original", "selection", "qualified", "old"])
-def test_saved_comparison_requires_one_entry_per_model_in_every_roster(tmp_path, duplicate):
-    def save(path, value):
-        path.parent.mkdir(parents=True, exist_ok=True)
-        raw = json.dumps(value, sort_keys=True).encode()
-        path.write_bytes(raw)
-        return {"path": str(path), "sha256": hashlib.sha256(raw).hexdigest()}
+def _save_comparison_input(path, value):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    raw = json.dumps(value, sort_keys=True).encode()
+    path.write_bytes(raw)
+    return {"path": str(path), "sha256": hashlib.sha256(raw).hexdigest()}
 
+
+def _saved_comparison(tmp_path, *, duplicate=None, source_count=1):
+    save = _save_comparison_input
     run, qualified, old = (tmp_path / part for part in ("run", "qualified", "old"))
     authored = candidate()
-    source = {"id": authored["candidate_id"], "source_text": authored["source_text"],
-              "source_sha256": authored["source_sha256"]}
-    reference = {**source, "canonical_ir": authored["canonical_ir"],
-                 "canonical_target_sha256": summary.digest(authored["canonical_ir"], ascii=True)}
-    save(run / "prepared-inputs.json", {"challenge": [source]})
+    sources = []
+    for index in range(source_count):
+        text = authored["source_text"].replace("Officer", f"Officer {index}")
+        sources.append({"id": f"authored-source-{index}", "source_text": text,
+                        "source_sha256": hashlib.sha256(text.encode()).hexdigest()})
+    commitment = summary.digest(authored["canonical_ir"], ascii=True)
+    references = [{**source, "canonical_ir": authored["canonical_ir"], "canonical_target_sha256": commitment}
+                  for source in sources]
+    save(run / "prepared-inputs.json", {"challenge": sources})
     plan = save(run / "plan.json", {
-        "challenge_targets": save(tmp_path / "references.json", {"targets": [reference]}),
-        "corpus": save(tmp_path / "corpus.json", {"splits": {"challenge": [reference]}}),
+        "challenge_targets": save(tmp_path / "references.json", {"targets": references}),
+        "corpus": save(tmp_path / "corpus.json", {
+            "splits": {"challenge": [{**source, "canonical_target_sha256": commitment} for source in sources]},
+        }),
     })
     checkpoint = "a" * 64
-    prediction = {"id": source["id"], "source_sha256": source["source_sha256"],
-                  "status": "abstained", "target_access": False, "teacher_forcing": False}
-    generation = {"rows": [prediction], "generation_inputs_contained_references": False,
-                  "reports": [{"checkpoint_sha256": checkpoint, "rows": [prediction],
+    predictions = [{"id": source["id"], "source_sha256": source["source_sha256"],
+                    "status": "abstained", "target_access": False, "teacher_forcing": False} for source in sources]
+    generation = {"rows": predictions, "generation_inputs_contained_references": False,
+                  "reports": [{"checkpoint_sha256": checkpoint, "rows": predictions,
                                "target_access": False, "teacher_forcing": False}]}
     old_selection = save(old / "empty-selection.json", [])
     frozen = {}
@@ -131,16 +138,19 @@ def test_saved_comparison_requires_one_entry_per_model_in_every_roster(tmp_path,
         })
         rosters["selection"].append({
             "name": name, "arm": arm, "rows": [],
-            "excluded": [{"candidate_id": source["id"], "row_index": 0, "source_sha256": source["source_sha256"],
-                          "reason": "decoder_abstained", "detail": "authored abstention"}],
+            "excluded": [{"candidate_id": source["id"], "row_index": row_index,
+                          "source_sha256": source["source_sha256"],
+                          "reason": "decoder_abstained", "detail": "authored abstention"}
+                         for row_index, source in enumerate(sources)],
         })
         rosters["qualified"].append({
             "name": name, "arm": arm, "builds": [],
-            "source_count": 1, "decoded_count": 0, "supported_count": 0, "built_count": 0, "excluded_count": 1,
+            "source_count": source_count, "decoded_count": 0, "supported_count": 0,
+            "built_count": 0, "excluded_count": source_count,
         })
         rosters["old"].append({
             "name": name, "selected_candidates": old_selection, "builds": [],
-            "challenge_count": 1, "decoded_count": 0, "supported_count": 0, "built_candidate_count": 0,
+            "challenge_count": source_count, "decoded_count": 0, "supported_count": 0, "built_candidate_count": 0,
         })
     if duplicate:
         rosters[duplicate].append(rosters[duplicate][0].copy())
@@ -160,6 +170,12 @@ def test_saved_comparison_requires_one_entry_per_model_in_every_roster(tmp_path,
         "totals": {key: sum(model[key] for model in rosters["qualified"])
                    for key in ("source_count", "decoded_count", "supported_count", "built_count", "excluded_count")},
     })
+    return run, qualified, old
+
+
+@pytest.mark.parametrize("duplicate", [None, "original", "selection", "qualified", "old"])
+def test_saved_comparison_requires_one_entry_per_model_in_every_roster(tmp_path, duplicate):
+    run, qualified, old = _saved_comparison(tmp_path, duplicate=duplicate)
     output = tmp_path / "comparison.json"
     if duplicate:
         with pytest.raises(ValueError, match="duplicate models in " + duplicate + " roster"):
@@ -171,6 +187,48 @@ def test_saved_comparison_requires_one_entry_per_model_in_every_roster(tmp_path,
         assert result["groups"]["selected_12_heads"]["prediction_count"] == 12
         assert result["groups"]["parent_3_heads"]["prediction_count"] == 3
         assert result["qualified"] is result["admitted"] is False
+
+
+@pytest.mark.parametrize("damage", [None, "omitted", "reordered", "different-source", "hash-mismatch"])
+def test_saved_comparison_reconciles_the_complete_corpus_challenge(tmp_path, monkeypatch, damage):
+    run, qualified, old = _saved_comparison(tmp_path, source_count=2)
+    corpus_path, plan_path, summary_path = tmp_path / "corpus.json", run / "plan.json", run / "summary.json"
+    corpus = summary.read(corpus_path)
+    rows = corpus["splits"]["challenge"]
+    if damage == "omitted":
+        extra_text = "The clerk shall retain the record."
+        rows.append({**rows[0], "id": "absent-from-prepared-inputs", "source_text": extra_text,
+                     "source_sha256": hashlib.sha256(extra_text.encode()).hexdigest()})
+    elif damage == "reordered":
+        rows.reverse()
+    elif damage == "different-source":
+        rows[0]["source_text"] = "The clerk shall publish the record."
+        rows[0]["source_sha256"] = hashlib.sha256(rows[0]["source_text"].encode()).hexdigest()
+    elif damage == "hash-mismatch":
+        rows[0]["source_sha256"] = rows[1]["source_sha256"]
+    plan, original = summary.read(plan_path), summary.read(summary_path)
+    plan["corpus"] = _save_comparison_input(corpus_path, corpus)
+    original["plan_sha256"] = _save_comparison_input(plan_path, plan)["sha256"]
+    _save_comparison_input(summary_path, original)
+
+    opened = []
+    read = summary.read
+
+    def record_read(path):
+        opened.append(Path(path).name)
+        return read(path)
+
+    monkeypatch.setattr(summary, "read", record_read)
+    output = tmp_path / "comparison.json"
+    if damage:
+        with pytest.raises(ValueError, match="prepared challenge differs from the ordered corpus population"):
+            summary.summarize(run, qualified, old, output)
+        assert "references.json" not in opened
+        assert not output.exists()
+    else:
+        result = summary.summarize(run, qualified, old, output)
+        assert result["groups"]["selected_12_heads"]["prediction_count"] == 24
+        assert result["groups"]["parent_3_heads"]["prediction_count"] == 6
 
 
 def receipt_fixture(tmp_path):

@@ -303,12 +303,17 @@ def summarize(run_directory, build_directory, old_build_directory, output):
             "all_predicted_qualifiers_retained_in_selected_interpretations": True}
     require(completed["totals"] == {key: sum(model[key] for model in completed["models"]) for key in
             ("source_count", "decoded_count", "supported_count", "built_count", "excluded_count")}, "qualified summary totals differ")
-    # First authored-reference access occurs only after every build/selection check.
+    # Reconcile the prepared rows with the original source panel before reading targets.
+    challenge = read_ref(plan["corpus"])["splits"]["challenge"]
+    source_fields = ("id", "source_text", "source_sha256")
+    require(type(challenge) is list and len(challenge) == len(sources)
+            and all(type(row) is dict and all(row.get(key) == source[key] for key in source_fields)
+                    for row, source in zip(challenge, sources, strict=True)),
+            "prepared challenge differs from the ordered corpus population")
     targets = read_ref(plan["challenge_targets"])
     references = {row["id"]: row for row in targets["targets"]}
     require(len(references) == len(targets["targets"]) == len(sources) and set(references) == set(sources_by_id), "authored reference coverage differs")
-    corpus = read_ref(plan["corpus"])
-    commitments = {row["id"]: row["canonical_target_sha256"] for row in corpus["splits"]["challenge"]}
+    commitments = {row["id"]: row["canonical_target_sha256"] for row in challenge}
     for identity, reference in references.items():
         require(reference["source_sha256"] == sources_by_id[identity]["source_sha256"]
                 and digest(reference["canonical_ir"], ascii=True) == reference["canonical_target_sha256"] == commitments[identity], "authored reference source/IR commitment differs")

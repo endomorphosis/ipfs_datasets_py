@@ -3266,3 +3266,63 @@ def test_scoped_conditional_alternative_keeps_quoted_and_nonfronted_wording():
         CanonicalRule("O", "agency", "file", object_atom),
         CanonicalRule("O", "agency", "retain", "record", conditions=("otherwise_authorized",)),
     ))
+
+
+@pytest.mark.parametrize("clause", [
+    "Save where the director approves",
+    "Save when the director approves",
+    "Save if the director approves",
+    "Barring an emergency",
+])
+def test_fronted_exception_ownership_is_not_an_unconditional_or_positive_duty(clause):
+    source = f"{clause}, the officer must file notice."
+    vocabulary = _vocabulary(
+        actors=("officer",), actions=("file",), objects=("notice",),
+        qualifiers=("the_director_approves", "emergency"),
+    )
+    result = TypedDeonticCanonicalCompiler().compile(_request(source, vocabulary=vocabulary))
+
+    assert result.status is OperationStatus.ABSTAINED
+    assert result.canonical_ir is None
+    issue, = result.unsupported_semantics
+    assert issue.code == "typed_deontic.unrepresented_condition_direction"
+    assert clause in source[issue.start:issue.end]
+
+
+def test_fronted_exception_ownership_retains_only_independent_rules_in_partial_mode():
+    source = (
+        "The officer must file notice unless the director approves. "
+        "Save where the director approves, the officer must retain record. "
+        "The officer may file notice."
+    )
+    vocabulary = _vocabulary(
+        actors=("officer",), actions=("file", "retain"), objects=("notice", "record"),
+        qualifiers=("the_director_approves",),
+    )
+    result = TypedDeonticCanonicalCompiler().compile(
+        _request(source, vocabulary=vocabulary, allow_explicit_partial=True),
+    )
+
+    assert result.status is OperationStatus.SUCCESS
+    assert result.canonical_ir == CanonicalRoundTripIR((
+        CanonicalRule("O", "officer", "file", "notice", exceptions=("the_director_approves",)),
+        CanonicalRule("P", "officer", "file", "notice"),
+    ))
+    issue, = result.unsupported_semantics
+    assert issue.code == "typed_deontic.unrepresented_condition_direction"
+    assert issue.disposition is UnsupportedDisposition.EXPLICIT_PARTIAL
+
+
+def test_fronted_exception_ownership_preserves_save_as_the_action():
+    source = "The officer must save if the director approves."
+    vocabulary = _vocabulary(
+        actors=("officer",), actions=("save",), objects=(),
+        qualifiers=("the_director_approves",),
+    )
+    result = TypedDeonticCanonicalCompiler().compile(_request(source, vocabulary=vocabulary))
+
+    assert result.status is OperationStatus.SUCCESS
+    assert result.unsupported_semantics == ()
+    assert result.canonical_ir == CanonicalRoundTripIR((
+        CanonicalRule("O", "officer", "save", "", conditions=("the_director_approves",)),
+    ))

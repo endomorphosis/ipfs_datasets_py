@@ -13407,6 +13407,21 @@ Saved legal evaluation artifacts now require the producer's exact seven-node dep
 
 Saved Llama V7 and V8 evaluations now replay the ordered generated IDs with the request-pinned tokenizer. A complete result needs the actual BOS, EOS, vocabulary and decoded output text. Four baseline cases reproduced credit for mismatched text or tokenizer IDs, and 56 selected local Llama and Qwen cases passed. This is saved-output replay with no new model inference.
 
+A release worker can retry an uncertain coordinator seal with
+`seal_coordinator_receipt(root, artifacts, resume_existing=True)` and the
+original artifact selection. The coordinator verifies the exact sealed
+receipt and every referenced file under the existing root lock, syncs
+the directory, and rechecks file generations before returning. Changed
+selections or bytes are refused. The default call still requires a new seal.
+
+The flat legal compiler abstains when a fronted “save if,” “save when,”
+“save where,” or “barring” clause would reverse or discard the exception.
+Partial output still retains independently supported rules.
+
+The saved decoder comparison rechecks the complete ordered set of
+challenge IDs, source texts and source digests against the independently
+pinned corpus before scoring held-out references.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer

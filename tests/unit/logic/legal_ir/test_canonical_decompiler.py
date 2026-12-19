@@ -1815,3 +1815,27 @@ def test_scoped_conditional_alternative_cannot_be_rendered_as_an_opaque_actor(ca
     assert result.status is OperationStatus.ABSTAINED
     assert result.error.details == {"facet": "rule", "delimiter": "condition_direction"}
     assert result.text is None and receipt is None
+
+
+@pytest.mark.parametrize("calendar_profile", [False, True], ids=("frozen", "named-calendar"))
+def test_fronted_exception_ownership_refuses_a_barring_clause_in_the_actor(calendar_profile):
+    rule = CanonicalRule("O", "barring_an_emergency,_officer", "file", "notice")
+    request = _calendar_request(CanonicalRoundTripIR((rule,))) if calendar_profile else _request(rule)
+    result, receipt = SourceWithheldCanonicalDecompiler(profile=request.profile).decompile_with_receipt(request)
+
+    assert result.status is OperationStatus.ABSTAINED
+    assert result.error.code is CanonicalErrorCode.UNSUPPORTED_SEMANTICS
+    assert result.error.details == {"facet": "rule", "delimiter": "condition_direction"}
+    assert result.text is None and result.text_cid is None and receipt is None
+
+
+@pytest.mark.parametrize(
+    "title", ["Barring an emergency", "Save where the director approves"],
+)
+def test_fronted_exception_ownership_leaves_quoted_titles_opaque(title):
+    rule = CanonicalRule("O", "officer", "file", f'notice titled "{title}"')
+    result, receipt = SourceWithheldCanonicalDecompiler().decompile_with_receipt(_request(rule))
+
+    assert result.status is OperationStatus.SUCCESS
+    assert result.text == f'Officer must file notice titled "{title}".'
+    assert result.text_cid is not None and receipt is not None
