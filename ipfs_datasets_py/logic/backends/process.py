@@ -1601,8 +1601,7 @@ class SubprocessExecutor:
                 native_lifecycle = owned.retry_process_cleanup()
                 if not native_lifecycle.process_cleanup_confirmed:
                     raise OwnedToolCleanupError(owned, "native owned process cleanup is unresolved")
-                cleanup_error = "; ".join(filter(None, (workspace_error, stdout.error, stderr.error,
-                    "native pipe EOF was not observed" if not(stdout.completed and stderr.completed) else "")))
+                cleanup_error = workspace_error
             else:
                 if _living_group_descendants(process.pid, process.pid):
                     tree_terminated = (
@@ -1621,6 +1620,11 @@ class SubprocessExecutor:
                 descendants.close()
                 for reader in readers:
                     reader.join(timeout=max(0.1, invocation.limits.termination_grace_seconds))
+            # Observe reader exit before inspecting the final capture state.
+            readers_finished = not any(reader.is_alive() for reader in readers)
+            cleanup_error = "; ".join(filter(None, (cleanup_error, stdout.error, stderr.error,
+                "native pipe EOF was not observed" if not (stdout.completed and stderr.completed) else "",
+                "native pipe reader did not finish" if not readers_finished else "")))
             resource_exhausted = bool(cleanup_error) or resident_exhausted or workspace_exceeded or (
                 not timed_out
                 and not cancelled

@@ -1960,6 +1960,11 @@ telemetry. A managed runner that observes native processes must return that
 observation. A saved v3 proof receipt alone cannot reconstruct the original
 pipe or process observations.
 
+The shared subprocess runner verifies that both output readers have finished,
+observed EOF and recorded no pipe errors before reporting a successful run.
+An incomplete capture keeps the observed exit code and bounded output for
+diagnostics. It makes the result ineligible for Lean identity or proof checks.
+
 When rebuilding a `LeanKernelOutcome`, keep the capability record for
 the same kernel as the receipt. Accepted proofs require an available
 native Lean capability. An unavailable observation can still explain a

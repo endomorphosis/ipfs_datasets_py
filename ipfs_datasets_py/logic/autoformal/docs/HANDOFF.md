@@ -14157,3 +14157,17 @@ graph, refused the default legacy graph, and prepared 15 local preservation
 obligations. In a separate installed Lean run, a fresh project built 10 modules
 and checked 30 conditional declarations with empty axiom lists. Those checks
 leave independent review, proof admission, and training eligibility pending.
+
+### Verify subprocess output capture before using Lean results
+
+A plain subprocess could report success after a zero exit even when
+an output reader had failed or its bounded join had expired. The shared
+runner now checks both reader lifecycles, EOF and capture errors before
+reporting success. It retains the observed exit code and captured output
+for diagnostics. Lean version probes and compiler calls already require
+a successful bounded result.
+
+Six controls reproduced the problem on stdout and stderr. The controls
+cover close errors, delayed EOF and delayed close after EOF. The two
+installed Lean 4.34.1 checks cover proposition and dependency matching,
+and exact disk-cache reuse for the fictional proof fixture.
