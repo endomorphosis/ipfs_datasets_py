@@ -1685,6 +1685,7 @@ REVIEWED_DEFINITION_REALIZATION_ROOT = "LegalReviewedDefinitionRealization"
 REVIEWED_SOURCE_BOUND_DEFINITION_REALIZATION_SCHEMA = "legal-reviewed-source-bound-definition-realization-preparation/v2"
 REVIEWED_SOURCE_BOUND_DEFINITION_REALIZATION_PROFILE = "reviewed-source-bound-unary-object-definition-realization/v2"
 REVIEWED_MODAL_DEFINITION_APPLICATION_PROFILE = "modal-whole-norm-definition-expansion/v1"
+REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE = "nested-multi-use-whole-norm-definition-expansion/v1"
 _REVIEWED_SOURCE_BOUND_DEFINITION_REALIZATION_BINDINGS_SCHEMA = "legal-reviewed-source-bound-definition-realization-bindings/v2"
 
 
@@ -1697,7 +1698,8 @@ def _reviewed_definition_realization_profile(instance_identity_profile, *, defin
         REVIEWED_DEFINITION_REALIZATION_PROFILE)
     if instance_identity_profile is not None:
         profile += "+reviewed-source-use/v1"
-    if definition_application_profile == "nested-whole-norm-definition-expansion/v1":
+    if definition_application_profile in ("nested-whole-norm-definition-expansion/v1",
+            REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE):
         if not source_bound or instance_identity_profile != "reviewed-source-use/v1":
             _fail("nested expansion requires the source-bound source-use realization profile")
     if definition_application_profile == REVIEWED_MODAL_DEFINITION_APPLICATION_PROFILE:
@@ -1818,7 +1820,7 @@ def _reviewed_definition_occurrences(use, definition, by_id, *, allow_modal=Fals
 
 
 def _reviewed_definition_realization_selection(graph, admission, replay, upstream, native, *, instance_identity_profile=None, physical_context=None,
-        nested=False, allow_modal=False):
+        nested=False, allow_modal=False, multi_use=False):
     """Select exact already reviewed nodes; never parse a second legal language."""
     _reviewed_definition_realization_profile(instance_identity_profile)
     declaration = replay["preparation_inputs"]["declaration"]
@@ -1901,7 +1903,9 @@ def _reviewed_definition_realization_selection(graph, admission, replay, upstrea
             _fail("one exact selected governing definition must cover every reviewed norm")
         found = _reviewed_definition_occurrences(use, owner, by_id, **({"allow_modal": True} if allow_modal else {}))
         if nested:
-            other_heads = {s["head_symbol"] for s in shapes.values()} - {owner["head_symbol"]}
+            selected_heads = ({item["defined_predicate"] for item in uses
+                if item["use_unit_id"] == use["use_unit_id"]} if multi_use else {owner["head_symbol"]})
+            other_heads = {s["head_symbol"] for s in shapes.values()} - selected_heads
             root = by_id[use["use_unit_id"]]["canonical_ir"]["typed_expression"]["root"]
             if any(node["kind"] == "predicate" and node["symbol"] in other_heads
                    for _, node in _reviewed_definition_application_nodes(root)[0]):
@@ -1920,8 +1924,13 @@ def _reviewed_definition_realization_selection(graph, admission, replay, upstrea
             if nested:
                 occurrence_rows[-1]["definition_unit_id"] = owner["definition_unit_id"]
         selected.append(use["use_unit_id"])
-    if (len(set(selected)) != len(selected)
-            or set(selected) != {row["unit_id"] for row in index if row["kind"] == "norm"}):
+    if set(selected) != {row["unit_id"] for row in index if row["kind"] == "norm"}:
+        _fail("every complete distinct norm unit requires its own reviewed governing use")
+    if multi_use:
+        if (len(selected) == len(set(selected))
+                or len({(row["unit_id"], row["typed_path"]) for row in occurrence_rows}) != len(occurrence_rows)):
+            _fail("multi-use realization requires distinct reviewed paths for more than one governing use in a norm")
+    elif len(set(selected)) != len(selected):
         _fail("every complete distinct norm unit requires its own reviewed governing use")
     if nested and {row["definition_unit_id"] for row in occurrence_rows} != set(shapes):
         _fail("each selected definition requires a distinct direct norm use")
@@ -1930,7 +1939,7 @@ def _reviewed_definition_realization_selection(graph, admission, replay, upstrea
         selection.update(instance_identity_profile=instance_identity_profile, source_use_bindings=source_use_bindings)
     return selection
 
-def _reviewed_definition_realization_lean(selection, units, native, module, *, allow_modal=False):
+def _reviewed_definition_realization_lean(selection, units, native, module, *, allow_modal=False, multi_use=False):
     """Construct explicit atom models; no Iff premise or opaque modal rewrite."""
     obj, mixed = "LegalRelationalAstPreservation", "LegalMixedRelationalAstPreservation"
     q = native._string
@@ -2080,14 +2089,30 @@ def _reviewed_definition_realization_lean(selection, units, native, module, *, a
         indices = _reviewed_definition_application_indices(occurrence["typed_path"], allow_modal=allow_modal)
         projection = "[" + ", ".join(str(index) for index in indices) + "]"
         source_ast = occurrence["instance_module"] + (".typedMixedAst" if is_mixed else ".typedSourceAst")
-        theorem("occurrence_" + number + "_source_exact", ": " + ("mixed" if is_mixed else "object")
-            + "FormulaAt " + source_ast + " " + projection + " = some occurrenceAst" + number,
-            "  rfl", {"kind": "exact_original_occurrence_subtree", "unit_id": occurrence["unit_id"],
-                "source_typed_path": occurrence["typed_path"], "logical_child_indices": indices,
-                "definition_use_record_cid": occurrence["definition_use_record_cid"]})
-        statement = (mix_parameters if is_mixed else obj_parameters) + " " + " ".join(declarations) + " (t : Nat) :\n    " + left + " ↔ " + at_name + " base atoms " + names[argument["symbol"]] + " t"
-        theorem("occurrence_" + number + "_matches_body", statement, "  exact Iff.intro (fun h => h) (fun h => h)",
-            {"kind": "exact_reviewed_head_occurrence", **occurrence})
+        equality = (("mixed" if is_mixed else "object") + "FormulaAt " + source_ast + " " + projection
+                    + " = some occurrenceAst" + number)
+        parameters = (mix_parameters if is_mixed else obj_parameters) + " " + " ".join(declarations) + " (t : Nat)"
+        equivalence = left + " ↔ " + at_name + " base atoms " + names[argument["symbol"]] + " t"
+        if multi_use:
+            # Keep source equality outside the quantified body statement so
+            # that an empty Object carrier cannot make path evidence vacuous.
+            local_names = ("Object Agent EventFrame TimeFrame base atoms mixedBase mixedAtoms"
+                           if is_mixed else "Object Agent base atoms")
+            local_names += " " + " ".join(names.values()) + " t"
+            theorem("occurrence_" + number + "_source_and_body",
+                ": (" + equality + ") ∧ (∀ " + parameters + ",\n    " + equivalence + ")",
+                "  constructor\n  · rfl\n  · intro " + local_names
+                + "\n    exact Iff.intro (fun h => h) (fun h => h)",
+                {"kind": "exact_reviewed_head_occurrence_with_source", **occurrence,
+                 "source_typed_path": occurrence["typed_path"], "logical_child_indices": indices})
+        else:
+            theorem("occurrence_" + number + "_source_exact", ": " + equality,
+                "  rfl", {"kind": "exact_original_occurrence_subtree", "unit_id": occurrence["unit_id"],
+                    "source_typed_path": occurrence["typed_path"], "logical_child_indices": indices,
+                    "definition_use_record_cid": occurrence["definition_use_record_cid"]})
+            theorem("occurrence_" + number + "_matches_body", parameters + " :\n    " + equivalence,
+                "  exact Iff.intro (fun h => h) (fun h => h)",
+                {"kind": "exact_reviewed_head_occurrence", **occurrence})
     for ordinal, unit in enumerate(units):
         name, instance = "unit_" + str(ordinal) + "_preservation_under_realization", unit["instance_module"]
         if unit["child_family"] == "tdfol":
@@ -2143,10 +2168,14 @@ def _reviewed_definition_realization_project(preservation, graph, admission, rep
         if source_binding is None:
             _fail("unchanged current V3 preservation profile required before realization")
         _fail("unchanged current V4 preservation profile and source custody required before realization")
-    nested = definition_application_profile == "nested-whole-norm-definition-expansion/v1"
+    multi_use = definition_application_profile == REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE
+    nested = multi_use or definition_application_profile == "nested-whole-norm-definition-expansion/v1"
     allow_modal = definition_application_profile == REVIEWED_MODAL_DEFINITION_APPLICATION_PROFILE
+    if multi_use and physical_context is not None:
+        _fail("multi-use nested expansion requires nonphysical source-bound realization")
     selection = _reviewed_definition_realization_selection(graph, admission, replay, manifest, native,
         **({"nested": True} if nested else {}),
+        **({"multi_use": True} if multi_use else {}),
         **({"allow_modal": True} if allow_modal else {}),
         **({"physical_context": physical_context} if physical_context is not None else {}),
         **({"instance_identity_profile": instance_identity_profile} if instance_identity_profile is not None else {}))
@@ -2170,7 +2199,7 @@ def _reviewed_definition_realization_project(preservation, graph, admission, rep
     identity = _sha(canonical_dag_json_bytes(identity_input))
     module = REVIEWED_DEFINITION_REALIZATION_ROOT + ".Instance" + identity
     source, additions, theorem_bindings = _reviewed_definition_realization_lean(selection, manifest["units"], native, module,
-        **({"allow_modal": True} if allow_modal else {}))
+        **({"allow_modal": True} if allow_modal else {}), **({"multi_use": True} if multi_use else {}))
     application_obligations = []
     if applications is not None:
         # The original Lake file also remains in the finished project as a
@@ -2179,7 +2208,7 @@ def _reviewed_definition_realization_project(preservation, graph, admission, rep
         application_budget -= sum(len(body.encode("utf-8")) for body in files.values())
         application_source, application_obligations, application_bindings = _reviewed_definition_application_lean(
             selection, manifest["units"], applications, native, module, max_bytes=application_budget,
-            **({"allow_modal": True} if allow_modal else {}))
+            **({"allow_modal": True} if allow_modal else {}), **({"multi_use": True} if multi_use else {}))
         ending = "end " + module + "\n"
         if not source.endswith(ending):
             _fail("exact original realization namespace closing required")
@@ -2262,7 +2291,8 @@ def _reviewed_definition_realization_project(preservation, graph, admission, rep
             **({"conditional_whole_norm_obligations": True, "source_definition_premise_required": True,
                 "original_atom_interpretations_unchanged": True} if applications is not None else {})},
         "trust_boundary": [replay_scope,
-            ("The dependent norm uses both independently denoted original definitions under the same interpretation. The intermediate definition is derived. The direct parent use requires only that original definition. No unconditional equivalence, statutory meaning, model training, proof admission or release follows." if nested else
+            ("Every selected use is applied at its exact reviewed path in declaration order. The intermediate definition is derived and both obligations and bindings retain independent original source premises. No legal meaning, proof admission or release follows." if multi_use else
+             "The dependent norm uses both independently denoted original definitions under the same interpretation. The intermediate definition is derived. The direct parent use requires only that original definition. No unconditional equivalence, statutory meaning, model training, proof admission or release follows." if nested else
              "Only constructed role-atom interpretations realize the independently denoted definition body; arbitrary original interpretations are not equated."
              if applications is None else
              "Old constructed-model obligations remain; new whole-norm expansion obligations require satisfaction of the exact original independently denoted SOURCE definition under unchanged arbitrary original atom interpretations. Mixed source-definition evaluation uses the canonical Object restriction of the same mixed atoms. No source-definition truth, unconditional arbitrary-model equivalence, legal applicability/meaning, corpus, training or release authority is supplied."),
@@ -2313,6 +2343,7 @@ def _reviewed_definition_realization_callbacks(owners, *, definition_application
             _reviewed_definition_application_nodes,
             _reviewed_definition_application_expand, _reviewed_definition_application_expression,
             _reviewed_definition_application_rows, _reviewed_application_targets, _reviewed_expanded_definition,
+            _reviewed_grouped_application_steps, _reviewed_definition_application_kernel_call,
             _reviewed_definition_application_prepare_rows, _reviewed_definition_application_lean_helpers,
             _reviewed_definition_application_proof, _reviewed_definition_application_abi_example,
             _reviewed_modal_congruence_premise,
@@ -2593,6 +2624,7 @@ def validate_reviewed_source_bound_definition_realization_corpus_v2(preparation,
 
 __all__ += ["REVIEWED_SOURCE_BOUND_DEFINITION_REALIZATION_SCHEMA", "REVIEWED_SOURCE_BOUND_DEFINITION_REALIZATION_PROFILE",
     "REVIEWED_MODAL_DEFINITION_APPLICATION_PROFILE",
+    "REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE",
     "prepare_reviewed_source_bound_definition_realization_corpus_v2",
     "validate_reviewed_source_bound_definition_realization_corpus_v2"]
 
@@ -2604,7 +2636,7 @@ def _reviewed_definition_application_kwargs(definition_application_profile):
     if (type(definition_application_profile) is not str
             or definition_application_profile not in (
                 "whole-norm-definition-expansion/v1", "nested-whole-norm-definition-expansion/v1",
-                REVIEWED_MODAL_DEFINITION_APPLICATION_PROFILE)):
+                REVIEWED_MODAL_DEFINITION_APPLICATION_PROFILE, REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE)):
         _fail("explicit whole-norm-definition-expansion/v1 profile required or its source-bound variant")
     return {"definition_application_profile": definition_application_profile}
 
@@ -2870,7 +2902,8 @@ def _reviewed_application_targets(selection, units, profile):
     """Derive the only permitted order from the selected use edges, not the offered rows."""
     definitions = {row["unit_id"]: row for row in units if row["kind"] == "definition"}
     norms = [row for row in units if row["kind"] == "norm"]
-    nested = profile == "nested-whole-norm-definition-expansion/v1"
+    multi_use = profile == REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE
+    nested = multi_use or profile == "nested-whole-norm-definition-expansion/v1"
     if len(definitions) != (2 if nested else 1) or nested != ("governing_definition" in selection):
         _fail("definition application profile differs from the reviewed definition population")
     dependent = definitions[selection["definition_unit_id"]]
@@ -2891,22 +2924,34 @@ def _reviewed_application_targets(selection, units, profile):
         yield dependent, parent, {**governing, "occurrences": edge["occurrences"]}, "definition_edge_cid", edge["record_cid"]
     for unit in norms:
         uses = [row for row in selection["definition_use_records"] if row["use_unit_id"] == unit["unit_id"]]
-        if len(uses) != 1 or uses[0]["definition_unit_id"] not in definitions:
+        if multi_use:
+            occurrences = [row for row in selection["occurrences"] if row["unit_id"] == unit["unit_id"]]
+            uses_by_cid = {row["record_cid"]: row for row in uses}
+            order = list(dict.fromkeys(row["definition_use_record_cid"] for row in occurrences))
+            if not order or set(order) != set(uses_by_cid) or len(order) != len(uses):
+                _fail("complete ordered governing uses required for each norm")
+            uses = [uses_by_cid[cid] for cid in order]
+        if not uses or (not multi_use and len(uses) != 1):
             _fail("one exact governing use required for each norm")
-        use = uses[0]
-        definition = definitions[use["definition_unit_id"]]
-        shape = selection if definition is dependent else selection["governing_definition"]
-        if nested:
-            direct = [row for row in selection["occurrences"] if row["unit_id"] == unit["unit_id"]]
-            if (not direct or [row["typed_path"] for row in direct] != use["target_typed_paths"]
-                    or use["defined_predicate"] != shape["head_symbol"]
-                    or use["use_occurrence_cid"] != unit["source_occurrence_cid"]
-                    or any(row["definition_unit_id"] != definition["unit_id"]
-                           or row["source_occurrence_cid"] != unit["source_occurrence_cid"]
-                           or row["definition_use_record_cid"] != use["record_cid"]
-                           or row["typed_node"]["symbol"] != shape["head_symbol"] for row in direct)):
-                _fail("direct occurrence differs from the selected governing use")
-        yield unit, definition, {**shape, "occurrences": selection["occurrences"]}, "definition_use_record_cid", use["record_cid"]
+        for use in uses:
+            definition = definitions.get(use["definition_unit_id"])
+            if definition is None:
+                _fail("exact original governing definition required for each use")
+            shape = selection if definition is dependent else selection["governing_definition"]
+            direct = selection["occurrences"]
+            if nested:
+                direct = [row for row in direct if row["unit_id"] == unit["unit_id"]
+                          and (not multi_use or row["definition_use_record_cid"] == use["record_cid"])]
+                if (not direct or [row["typed_path"] for row in direct] != use["target_typed_paths"]
+                        or use["defined_predicate"] != shape["head_symbol"]
+                        or use["use_occurrence_cid"] != unit["source_occurrence_cid"]
+                        or any(row["definition_unit_id"] != definition["unit_id"]
+                               or row["source_occurrence_cid"] != unit["source_occurrence_cid"]
+                               or row["definition_use_record_cid"] != use["record_cid"]
+                               or row["typed_node"]["symbol"] != shape["head_symbol"] for row in direct)):
+                    _fail("direct occurrence differs from the selected governing use")
+            yield (unit, definition, {**shape, "occurrences": direct if multi_use else selection["occurrences"]},
+                   "definition_use_record_cid", use["record_cid"])
 
 
 def _reviewed_expanded_definition(shape, row):
@@ -2920,22 +2965,41 @@ def _reviewed_expanded_definition(shape, row):
     return derived, expanded, roles
 
 
+def _reviewed_grouped_application_steps(rows, targets):
+    counts = {}
+    for unit, *_ in targets:
+        uid = unit["unit_id"]
+        counts[uid] = counts.get(uid, 0) + 1
+    if type(rows) is not list or len(rows) != len(counts):
+        _fail("one complete ordered group required for each original definition or norm")
+    steps = []
+    for group, (uid, count) in zip(rows, counts.items(), strict=True):
+        if (type(group) is not dict or set(group) != {"unit_id", "applications"}
+                or group["unit_id"] != uid or type(group["applications"]) is not list
+                or len(group["applications"]) != count):
+            _fail("incomplete or misplaced whole-norm application group")
+        steps.extend(group["applications"])
+    return steps
+
+
 def _reviewed_definition_application_rows(rows, selection, units, *, definition_application_profile):
     """Shared current-source shape/derivation checker reused by Native/cache owners."""
     _reviewed_definition_application_kwargs(definition_application_profile)
     if definition_application_profile is None:
         _fail("explicit definition application rows require the selected profile")
     targets = list(_reviewed_application_targets(selection, units, definition_application_profile))
-    if (type(rows) is not list or any(type(row) is not dict for row in rows)
-            or [row.get("unit_id") for row in rows] != [unit["unit_id"] for unit, *_ in targets]):
+    multi_use = definition_application_profile == REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE
+    steps = _reviewed_grouped_application_steps(rows, targets) if multi_use else rows
+    if (type(steps) is not list or any(type(row) is not dict for row in steps)
+            or [row.get("unit_id") for row in steps] != [unit["unit_id"] for unit, *_ in targets]):
         _fail("one exact ordered whole-norm application row per original norm required")
     keys = {"unit_id", "definition_unit_id", "scope_record_cid",
         "interpretation_record_cid", "definition_typed_expression", "definition_typed_expression_sha256",
         "original_typed_expression", "original_typed_expression_sha256", "expanded_typed_expression",
         "expanded_typed_expression_sha256", "original_argument_roles", "expanded_argument_roles",
         "target_typed_paths", "replacement_records", "typed_expression_transport"}
-    donors, expanded_definitions = {}, {}
-    for row, target in zip(rows, targets, strict=True):
+    donors, expanded_definitions, preceding = {}, {}, {}
+    for row, target in zip(steps, targets, strict=True):
         unit, definition_unit, shape, link_key, link_cid = target
         if set(row) != keys | {link_key}:
             _fail("closed complete whole-norm application record required")
@@ -2952,7 +3016,13 @@ def _reviewed_definition_application_rows(rows, selection, units, *, definition_
                 or row["interpretation_record_cid"] != definition_unit["interpretation_record_cid"]):
             _fail("exact original governing use, scope and interpretation required")
         original = expressions["original"]
-        if {k: v for k, v in original["signature"].items() if k != "symbols"} != unit["signature_header"]:
+        previous = preceding.get(unit["unit_id"])
+        if previous is not None:
+            if (row["original_typed_expression"] != previous["expanded_typed_expression"]
+                    or row["original_typed_expression_sha256"] != previous["expanded_typed_expression_sha256"]
+                    or row["original_argument_roles"] != previous["expanded_argument_roles"]):
+                _fail("next governing use must consume the exact preceding expansion and ordered roles")
+        elif {k: v for k, v in original["signature"].items() if k != "symbols"} != unit["signature_header"]:
             _fail("whole-norm original typed signature differs from preserved unit")
         if uid in expanded_definitions:
             shape, derived, _ = _reviewed_expanded_definition(shape, expanded_definitions[uid])
@@ -2977,13 +3047,16 @@ def _reviewed_definition_application_rows(rows, selection, units, *, definition_
             _fail("whole-norm expansion differs from exact original source-body derivation")
         if unit["kind"] == "definition":
             expanded_definitions[unit["unit_id"]] = row
+        if multi_use:
+            preceding[unit["unit_id"]] = row
     return rows
 
 
 def _reviewed_definition_application_prepare_rows(selection, units, admission, definition_application_profile):
     _reviewed_definition_application_kwargs(definition_application_profile)
     admitted = {unit["unit_id"]: unit["canonical_ir"] for unit in admission["units"]}
-    rows, expanded_definitions = [], {}
+    rows, expanded_definitions, groups = [], {}, {}
+    multi_use = definition_application_profile == REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE
     for unit, definition_unit, shape, link_key, link_cid in _reviewed_application_targets(
             selection, units, definition_application_profile):
         uid = definition_unit["unit_id"]
@@ -2991,16 +3064,22 @@ def _reviewed_definition_application_prepare_rows(selection, units, admission, d
         expression, donor_roles = donor["typed_expression"], donor["argument_roles"]
         if uid in expanded_definitions:
             shape, expression, donor_roles = _reviewed_expanded_definition(shape, expanded_definitions[uid])
-        original = admitted[unit["unit_id"]]
-        expanded, roles, records = _reviewed_definition_application_expand(original["typed_expression"],
-            original["argument_roles"], expression, donor_roles, shape, unit, definition_unit,
+        unit_id = unit["unit_id"]
+        original = admitted[unit_id]
+        original_expression, original_roles = original["typed_expression"], original["argument_roles"]
+        if unit_id in groups:
+            previous = groups[unit_id][-1]
+            original_expression = _reviewed_definition_application_expression(previous, "expanded")
+            original_roles = previous["expanded_argument_roles"]
+        expanded, roles, records = _reviewed_definition_application_expand(original_expression,
+            original_roles, expression, donor_roles, shape, unit, definition_unit,
             allow_modal=definition_application_profile == REVIEWED_MODAL_DEFINITION_APPLICATION_PROFILE)
         row = {"unit_id": unit["unit_id"], "definition_unit_id": uid,
             link_key: link_cid, "scope_record_cid": unit["scope_record_cid"],
             "interpretation_record_cid": unit["interpretation_record_cid"],
             "definition_typed_expression": expression,
-            "original_typed_expression": original["typed_expression"], "expanded_typed_expression": expanded,
-            "original_argument_roles": original["argument_roles"], "expanded_argument_roles": roles,
+            "original_typed_expression": original_expression, "expanded_typed_expression": expanded,
+            "original_argument_roles": original_roles, "expanded_argument_roles": roles,
             "target_typed_paths": [value["target_typed_path"] for value in records], "replacement_records": records}
         row["typed_expression_transport"] = "canonical-dag-json-text/v1"
         for name in ("definition", "original", "expanded"):
@@ -3010,6 +3089,10 @@ def _reviewed_definition_application_prepare_rows(selection, units, admission, d
         if unit["kind"] == "definition":
             expanded_definitions[unit["unit_id"]] = row
         rows.append(row)
+        if multi_use:
+            groups.setdefault(unit_id, []).append(row)
+    if multi_use:
+        rows = [{"unit_id": uid, "applications": steps} for uid, steps in groups.items()]
     return _reviewed_definition_application_rows(rows, selection, units,
         definition_application_profile=definition_application_profile)
 
@@ -3184,14 +3267,14 @@ def applyMixedDefinitionExpansions (source : LegalMixedRelationalAstPreservation
 
 
 def _reviewed_definition_application_proof(original, expanded, paths, *,
-        hypothesis="hSourceDefinition", modal=False, max_bytes=None):
+        hypothesis="hSourceDefinition", hypotheses_by_path=None, modal=False, max_bytes=None):
     """Constructive congruence over the exact original context.
 
     A head leaf uses the exact independently denoted source definition.
     Unchanged subtrees use Iff.rfl. An opted-in modal step applies the
     explicit pointwise congruence premise at the original operator and time.
     """
-    selected = set(paths)
+    selected = dict.fromkeys(paths, hypothesis) if hypotheses_by_path is None else hypotheses_by_path
     counter = 0
     max_bytes = joint_owner.MAX_PROJECT_BYTES if max_bytes is None else max_bytes
 
@@ -3209,7 +3292,7 @@ def _reviewed_definition_application_proof(original, expanded, paths, *,
             variable = before["arguments"][0]["symbol"]
             if variable not in environment:
                 _fail("whole-norm head has no exact original bound Object valuation")
-            return proof_parts("(" + hypothesis + " " + (time + " " if modal else "") + environment[variable] + ")")
+            return proof_parts("(" + selected[path] + " " + (time + " " if modal else "") + environment[variable] + ")")
         if before == after:
             return proof_parts("Iff.rfl")
         kind = before["kind"]
@@ -3280,7 +3363,8 @@ def _reviewed_modal_congruence_premise(base):
             + base + ".modal key [] none left u ↔ " + base + ".modal key [] none right u)")
 
 
-def _reviewed_definition_application_abi_example(unit, definition_module, governing_module=None, *, modal=False):
+def _reviewed_definition_application_abi_example(unit, definition_module, governing_module=None, *,
+        modal=False, additional_definition_modules=()):
     """Independently form a typed consumer from original module constants.
 
     Do not accept the producer's theorem declaration or its premise text as
@@ -3291,13 +3375,14 @@ def _reviewed_definition_application_abi_example(unit, definition_module, govern
     theorem = "unit_" + n + "_whole_norm_definition_expansion"
     before = "(∀ u : Nat, " if modal else ""
     after = " u) →\n" if modal else " t →\n"
+    following = (governing_module,) if governing_module else additional_definition_modules
     if unit["child_family"] != "tdfol":
         return ("example : ∀ {Object Agent : Type} (base : " + obj + ".Interpretation Object Agent)\n"
             + "    (atoms : String → List (String × Object) → Nat → Prop) (t : Nat),\n"
             + "    " + before + obj + ".roleDenote base atoms " + definition_module + ".typedSourceAst " + obj + ".emptyEnvironment" + after
             + ("    (" + _reviewed_modal_congruence_premise("base") + ") →\n" if modal else "")
-            + ("    " + obj + ".roleDenote base atoms " + governing_module + ".typedSourceAst " + obj + ".emptyEnvironment t →\n"
-                if governing_module else "")
+            + "".join("    " + obj + ".roleDenote base atoms " + name + ".typedSourceAst "
+                      + obj + ".emptyEnvironment t →\n" for name in following)
             + "    (" + obj + ".roleDenote base atoms " + original + ".typedSourceAst " + obj + ".emptyEnvironment t ↔\n"
             + "      " + obj + ".roleDenote base atoms expandedNormAst_" + n + " " + obj + ".emptyEnvironment t) := @" + theorem + "\n")
     entity = mix + ".MixedEntity Object EventFrame TimeFrame"
@@ -3307,14 +3392,32 @@ def _reviewed_definition_application_abi_example(unit, definition_module, govern
         + "    (mixedAtoms : String → List (String × " + entity + ") → Nat → Prop) (t : Nat),\n"
         + "    " + before + obj + ".roleDenote objectBase (restrictObjectAtoms mixedAtoms) " + definition_module + ".typedSourceAst " + obj + ".emptyEnvironment" + after
         + ("    (" + _reviewed_modal_congruence_premise("mixedBase") + ") →\n" if modal else "")
-        + ("    " + obj + ".roleDenote objectBase (restrictObjectAtoms mixedAtoms) " + governing_module + ".typedSourceAst " + obj + ".emptyEnvironment t →\n"
-            if governing_module else "")
+        + "".join("    " + obj + ".roleDenote objectBase (restrictObjectAtoms mixedAtoms) " + name
+                  + ".typedSourceAst " + obj + ".emptyEnvironment t →\n" for name in following)
         + "    (" + mix + ".mixedRoleDenote mixedBase mixedAtoms " + original + ".mixedArgumentRoles " + original + ".typedMixedAst " + mix + ".emptyCountedEnvironment t ↔\n"
         + "      " + mix + ".mixedRoleDenote mixedBase mixedAtoms expandedNormRoles_" + n + " expandedNormAst_" + n + " " + mix + ".emptyCountedEnvironment t) := @" + theorem + "\n")
 
 
+def _reviewed_definition_application_kernel_call(source, row, definition, donor_ast, native, *,
+        is_mixed, allow_modal):
+    targets = []
+    for replacement in row["replacement_records"]:
+        indices = _reviewed_definition_application_indices(replacement["target_typed_path"], allow_modal=allow_modal)
+        path = "[" + ", ".join(map(str, indices)) + "]"
+        variable = native._string(replacement["target_argument"]["symbol"])
+        if is_mixed:
+            ids = native._lean_list([value["node_id"] for value in replacement["inserted_node_ids"]])
+            targets.append("(" + path + ", (" + variable + ", " + ids + "))")
+        else:
+            targets.append("(" + path + ", " + variable + ")")
+    apply = "applyMixedDefinitionExpansions " if is_mixed else "applyObjectDefinitionExpansions "
+    return (apply + source + " " + donor_ast + " " + native._string(definition["definition_binder"]["name"])
+        + " " + native._string(definition["head_symbol"]) + " " + native._string(definition["head_roles"][0])
+        + " [" + ", ".join(targets) + "]")
+
+
 def _reviewed_definition_application_lean(selection, units, applications, native, module, *,
-        max_bytes, allow_modal=False):
+        max_bytes, allow_modal=False, multi_use=False):
     obj, mix = "LegalRelationalAstPreservation", "LegalMixedRelationalAstPreservation"
     norms = [unit for unit in units if unit["kind"] == "norm"]
     chunks = []
@@ -3336,18 +3439,18 @@ def _reviewed_definition_application_lean(selection, units, applications, native
     if governing:
         dependent = next(unit for unit in units if unit["unit_id"] == selection["definition_unit_id"])
         targets = [dependent, *norms]
-    for unit, row in zip(targets, applications, strict=True):
+    shapes = {shape["definition_unit_id"]: shape for shape in (selection, governing) if shape is not None}
+    for unit, group in zip(targets, applications, strict=True):
+        steps = group["applications"] if multi_use else [group]
+        first, row = steps[0], steps[-1]
         modal = allow_modal and any("/extension/children/0" in path for path in row["target_typed_paths"])
-        definition = (governing if governing and row["definition_unit_id"] == governing["definition_unit_id"]
-                      else selection)
+        definition = shapes[row["definition_unit_id"]]
         definition_module = definition["definition_instance_module"]
         derived = governing is not None and definition is selection
         governing_module = governing["definition_instance_module"] if derived else None
-        donor_ast = ("expandedNormAst_" + str(dependent["ordinal"]) if derived else
-                     definition_module + ".typedSourceAst")
         n, original = str(unit["ordinal"]), unit["instance_module"]
         is_mixed = unit["child_family"] == "tdfol"
-        original_expression = _reviewed_definition_application_expression(row, "original")
+        original_expression = _reviewed_definition_application_expression(first, "original")
         expanded = _reviewed_definition_application_expression(row, "expanded")
         roles = _reviewed_definition_application_role_map(row["expanded_argument_roles"])
         if is_mixed:
@@ -3364,22 +3467,17 @@ def _reviewed_definition_application_lean(selection, units, applications, native
         else:
             append("def expandedNormAst_", n, " : ", obj, ".RoleFormula := ",
                 native._relational_source_syntax(expanded["root"], roles), "\n")
-        targets = []
-        for replacement in row["replacement_records"]:
-            indices = _reviewed_definition_application_indices(replacement["target_typed_path"], allow_modal=allow_modal)
-            path = "[" + ", ".join(map(str, indices)) + "]"
-            variable = native._string(replacement["target_argument"]["symbol"])
-            if is_mixed:
-                ids = native._lean_list([value["node_id"] for value in replacement["inserted_node_ids"]])
-                targets.append("(" + path + ", (" + variable + ", " + ids + "))")
-            else:
-                targets.append("(" + path + ", " + variable + ")")
-        source = (("applyMixedDefinitionExpansions " + original + ".typedMixedAst " if is_mixed else
-            "applyObjectDefinitionExpansions " + original + ".typedSourceAst ")
-            + donor_ast + " " + native._string(definition["definition_binder"]["name"])
-            + " " + native._string(definition["head_symbol"]) + " " + native._string(definition["head_roles"][0]))
+        original_ast = original + (".typedMixedAst" if is_mixed else ".typedSourceAst")
+        source = ""
+        for step in steps:
+            donor = shapes[step["definition_unit_id"]]
+            donor_ast = ("expandedNormAst_" + str(dependent["ordinal"]) if governing and donor is selection
+                         else donor["definition_instance_module"] + ".typedSourceAst")
+            call = _reviewed_definition_application_kernel_call("previous" if source else original_ast,
+                step, donor, donor_ast, native, is_mixed=is_mixed, allow_modal=allow_modal)
+            source = "(Option.bind (" + source + ") (fun previous => " + call + "))" if source else call
         exact_name = "unit_" + n + "_expansion_source_exact"
-        statement = ": " + source + " [" + ", ".join(targets) + "] = some expandedNormAst_" + n
+        statement = ": " + source + " = some expandedNormAst_" + n
         proof = "rfl"
         if is_mixed:
             header = " ".join(witness[key] for key in ("expression_id", "signature_id", "content_digest"))
@@ -3391,10 +3489,19 @@ def _reviewed_definition_application_lean(selection, units, applications, native
             proof = "exact ⟨rfl, rfl, rfl⟩"
         append("theorem ", exact_name, " ", statement, " := by\n  ", proof, "\n#print axioms ", exact_name, "\n")
         names.append(module + "." + exact_name)
+        lineage = {}
+        if multi_use:
+            lineage = {
+                "application_definition_unit_ids": [step["definition_unit_id"] for step in steps],
+                "definition_use_record_cids": [step["definition_use_record_cid"] for step in steps
+                    if "definition_use_record_cid" in step],
+                "definition_edge_cids": [step["definition_edge_cid"] for step in steps if "definition_edge_cid" in step],
+            }
         bindings.append({"theorem": names[-1], "binding": {"kind": "whole_norm_expansion_source_exact", "unit_id": unit["unit_id"],
-            "original_typed_expression_sha256": row["original_typed_expression_sha256"],
+            "original_typed_expression_sha256": first["original_typed_expression_sha256"],
             "expanded_typed_expression_sha256": row["expanded_typed_expression_sha256"],
-            "replacement_records": row["replacement_records"], "digest_values_are_not_in_kernel_hash_claims": True},
+            "replacement_records": [replacement for step in steps for replacement in step["replacement_records"]],
+            "digest_values_are_not_in_kernel_hash_claims": True, **lineage},
             "declaration": "theorem " + exact_name + " " + statement})
         if is_mixed:
             entity = mix + ".MixedEntity Object EventFrame TimeFrame"
@@ -3416,7 +3523,29 @@ def _reviewed_definition_application_lean(selection, units, applications, native
         else:
             hypotheses = "(hSourceDefinition : " + premise + " t)"
         derivation = ""
-        if derived:
+        source_definitions = []
+        hypotheses_by_path = None
+        premise_modules = []
+        if multi_use:
+            model = "objectBase (restrictObjectAtoms mixedAtoms)" if is_mixed else "base atoms"
+            dependent_id, governing_id = dependent["unit_id"], governing["definition_unit_id"]
+            source_definitions = list(dict.fromkeys(step["definition_unit_id"] for step in steps))
+            uses_dependent = dependent_id in source_definitions
+            if uses_dependent and governing_id not in source_definitions:
+                source_definitions.append(governing_id)
+            premise_modules = [shapes[uid]["definition_instance_module"] for uid in source_definitions]
+            variables = {uid: "hSourceDefinition" + str(i) for i, uid in enumerate(source_definitions)}
+            hypotheses = " ".join("(" + variables[uid] + " : " + obj + ".roleDenote " + model + " "
+                + name + ".typedSourceAst " + obj + ".emptyEnvironment t)"
+                for uid, name in zip(source_definitions, premise_modules, strict=True))
+            if uses_dependent:
+                derivation = ("  have hExpandedDefinition := (unit_" + str(dependent["ordinal"])
+                    + "_whole_norm_definition_expansion " + model + " t " + variables[governing_id]
+                    + ").mp " + variables[dependent_id] + "\n")
+                variables[dependent_id] = "hExpandedDefinition"
+            hypotheses_by_path = {path: variables[step["definition_unit_id"]]
+                                  for step in steps for path in step["target_typed_paths"]}
+        elif derived:
             # Derive the intermediate definition from both original source ASTs.
             # Never ask the caller to assume the expanded equivalence.
             model = "objectBase (restrictObjectAtoms mixedAtoms)" if is_mixed else "base atoms"
@@ -3427,22 +3556,26 @@ def _reviewed_definition_application_lean(selection, units, applications, native
         statement = parameters + hypotheses + " :\n    " + conclusion
         append("theorem ", name, " ", statement, " := by\n", derivation, "  exact ")
         footer = "\n#print axioms " + name + "\n" + _reviewed_definition_application_abi_example(
-            unit, definition_module, governing_module, modal=modal)
+            unit, premise_modules[0] if multi_use else definition_module, None if multi_use else governing_module,
+            modal=modal, additional_definition_modules=premise_modules[1:])
         proof = _reviewed_definition_application_proof(original_expression["root"], expanded["root"],
             row["target_typed_paths"], hypothesis="hExpandedDefinition" if derived else "hSourceDefinition",
-            modal=modal, max_bytes=remaining - len(footer.encode("utf-8")))
+            hypotheses_by_path=hypotheses_by_path, modal=modal, max_bytes=remaining - len(footer.encode("utf-8")))
         append(proof, footer)
         names.append(module + "." + name)
         bindings.append({"theorem": names[-1], "binding": {"kind": "whole_norm_definition_expansion", "unit_id": unit["unit_id"],
-            "premise_kind": ("independently_denoted_source_definitions" if derived else
+            "premise_kind": ("independently_denoted_source_definitions" if derived or len(source_definitions) > 1 else
                              "independently_denoted_source_definition"), "desired_equivalence_hypothesis": False,
             **({"source_definition_premise_all_times": True,
                 "pointwise_modal_congruence_premise_required": True} if modal else {}),
-            **({"source_definition_unit_ids": [selection["definition_unit_id"], governing["definition_unit_id"]],
+            **({"source_definition_unit_ids": source_definitions,
+                "definition_typed_expression_sha256s": [step["definition_typed_expression_sha256"] for step in steps],
+                **lineage} if multi_use else
+               {"source_definition_unit_ids": [selection["definition_unit_id"], governing["definition_unit_id"]],
                 "intermediate_definition_sha256": row["definition_typed_expression_sha256"]} if derived else {}),
             "atom_binding": "canonical_Object_restriction_of_original_mixed_atoms" if is_mixed else "unchanged_original_Object_atoms",
-            "definition_typed_expression_sha256": row["definition_typed_expression_sha256"],
-            "original_typed_expression_sha256": row["original_typed_expression_sha256"],
+            **({} if multi_use else {"definition_typed_expression_sha256": row["definition_typed_expression_sha256"]}),
+            "original_typed_expression_sha256": first["original_typed_expression_sha256"],
             "expanded_typed_expression_sha256": row["expanded_typed_expression_sha256"]}, "declaration": "theorem " + name + " " + statement})
     return "".join(chunks), names, bindings
 

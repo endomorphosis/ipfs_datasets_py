@@ -1482,6 +1482,27 @@ the live result on the issuing thread. Even a clean build leaves actual
 source-definition truth, normative applicability, statutory interpretation,
 proof admission and release unresolved.
 
+### Applying two signed definition uses in one norm
+
+For nonphysical source-bound V2 realization, select
+`definition_application_profile="nested-multi-use-whole-norm-definition-expansion/v1"`
+with `instance_identity_profile="reviewed-source-use/v1"`. The existing
+four-unit dependency shape can carry both reviewed direct uses in one norm.
+Each step retains its own graph use record and exact typed paths. The next
+step consumes the preceding typed expression and ordered roles. The proof
+of the complete norm takes independently denoted original definition
+premises, deriving the intermediate definition from its original source.
+
+The compiler emits one combined source-path and body obligation for each
+occurrence, and two final application obligations per group. The four-unit
+fixture requires 38 obligations under the existing ceiling of 40. The
+source-path equality is independent of the quantified body statement.
+The original profile retains its per-occurrence theorem inventory.
+
+This profile supports complete project preparation and direct V2
+validation. Physical, release and incremental selectors remain on their
+existing profiles.
+
 ## Check the source used by admission and evaluation
 
 For V2 and V3 reviewed norm admission,
