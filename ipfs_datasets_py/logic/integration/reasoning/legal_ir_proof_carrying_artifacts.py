@@ -38,7 +38,11 @@ from .legal_ir_obligations import (
     LEGAL_IR_OBLIGATION_SCHEMA_VERSION,
     LegalIRProofObligation,
 )
-from .legal_ir_proof_router import LEGAL_IR_PROOF_ROUTER_SCHEMA_VERSION
+from .legal_ir_proof_router import (
+    LEGAL_IR_PROOF_ROUTER_SCHEMA_VERSION,
+    ProofRouteStatus,
+    ProofTrustLevel,
+)
 from .legal_ir_source_maps import (
     LEGAL_IR_SOURCE_MAP_SCHEMA_VERSION,
     LegalIRSourceMap,
@@ -1096,6 +1100,66 @@ def _validate_component_schemas(
                         obligation_id=str(route_result.get("obligation_id") or ""),
                     )
                 )
+        diagnostics.extend(_validate_route_disposition(route_result, index))
+    return tuple(diagnostics)
+
+
+def _validate_route_disposition(
+    route_result: Mapping[str, Any],
+    index: int,
+) -> tuple[LegalIRProofArtifactDiagnostic, ...]:
+    diagnostics: list[LegalIRProofArtifactDiagnostic] = []
+    obligation_id = str(route_result.get("obligation_id") or "")
+
+    def report(field: str, code: str, message: str) -> None:
+        diagnostics.append(_diagnostic(
+            code, message, f"route_results.{index}.{field}", obligation_id=obligation_id,
+        ))
+
+    # Legacy summaries may omit these fields. Check only conclusions that
+    # follow from the observations carried by this route.
+    claimed_proof = route_result.get("proved")
+    proved = claimed_proof if type(claimed_proof) is bool else None
+    if "status" in route_result:
+        try:
+            status_value = route_result["status"]
+            status = ProofRouteStatus(status_value) if type(status_value) is str else None
+        except ValueError:
+            status = None
+        if status is None:
+            report("status", "invalid_route_result_status", "Proof-route status must be a router status.")
+        else:
+            status_proved = status is ProofRouteStatus.PROVED
+            if proved is not None and proved != status_proved:
+                report("proved", "inconsistent_route_result_flag",
+                       "Proof-route proved flag disagrees with the router status.")
+            proved = status_proved
+
+    levels: dict[str, ProofTrustLevel] = {}
+    for field in ("trust_level", "required_trust"):
+        if field not in route_result:
+            continue
+        value = route_result[field]
+        try:
+            level = ProofTrustLevel.parse(value) if type(value) is str and value.strip() else None
+        except ValueError:
+            level = None
+        if level is None:
+            report(field, "invalid_route_result_trust_level",
+                   f"Proof-route {field} must name a router trust level.")
+        else:
+            levels[field] = level
+
+    meets_threshold = levels["trust_level"] >= levels["required_trust"] if len(levels) == 2 else None
+    expected_trust = None
+    if proved is False or meets_threshold is False:
+        expected_trust = False
+    elif proved is True and meets_threshold is True:
+        expected_trust = True
+    claimed_trust = route_result.get("trust_satisfied")
+    if type(claimed_trust) is bool and expected_trust is not None and claimed_trust != expected_trust:
+        report("trust_satisfied", "inconsistent_route_result_flag",
+               "Proof-route trust flag disagrees with its proof status or trust threshold.")
     return tuple(diagnostics)
 
 

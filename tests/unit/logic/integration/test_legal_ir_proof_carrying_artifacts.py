@@ -485,6 +485,70 @@ def test_raw_route_flags_preserve_literal_booleans_and_legacy_omission(proved):
     assert artifact.evidence_bindings[0].route_trust_satisfied is (proved is True)
 
 
+@pytest.mark.parametrize(
+    ("observed", "flag"),
+    [
+        ({"status": "unknown", "trust_satisfied": False}, "proved"),
+        ({"proved": False, "trust_satisfied": False}, "proved"),
+        ({"status": "timeout", "proved": False}, "trust_satisfied"),
+        ({"trust_level": "backend", "required_trust": "native"}, "trust_satisfied"),
+        ({"trust_level": "kernel", "required_trust": "native", "trust_satisfied": False}, "trust_satisfied"),
+    ],
+    ids=["status-no-proof", "proved-status", "timeout", "below-threshold", "above-threshold"],
+)
+def test_saved_route_flags_agree_with_router_disposition(observed, flag):
+    route = dict(_artifact().route_results[0], **observed)
+    artifact = _artifact(route_results=(route,))
+    result = validate_legal_ir_proof_carrying_artifact(artifact.to_dict())
+
+    assert not result.valid
+    assert any(
+        diagnostic.code == "inconsistent_route_result_flag"
+        and diagnostic.field_path == f"route_results.0.{flag}"
+        and diagnostic.obligation_id == route["obligation_id"]
+        for diagnostic in result.diagnostics
+    )
+
+
+@pytest.mark.parametrize(
+    ("status", "proved", "level", "required", "trusted"),
+    [
+        ("proved", True, "backend", "native", False),
+        ("proved", True, "native", "native", True),
+        ("proved", True, "kernel", "native", True),
+        ("timeout", False, "none", "none", False),
+    ],
+    ids=["below-threshold", "at-threshold", "above-threshold", "timeout"],
+)
+def test_saved_route_flags_preserve_consistent_status_and_rank(status, proved, level, required, trusted):
+    route = dict(_artifact().route_results[0], status=status, proved=proved,
+                 trust_level=level, required_trust=required, trust_satisfied=trusted)
+    artifact = _artifact(route_results=(route,))
+
+    assert validate_legal_ir_proof_carrying_artifact(artifact.to_dict()).valid
+    assert artifact.evidence_bindings[0].route_trust_satisfied is trusted
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "code"),
+    [
+        ("status", 1, "invalid_route_result_status"),
+        ("trust_level", 20, "invalid_route_result_trust_level"),
+        ("required_trust", False, "invalid_route_result_trust_level"),
+    ],
+)
+def test_saved_route_does_not_coerce_disposition_fields(field, value, code):
+    route = dict(_artifact().route_results[0], trust_level="native", required_trust="native")
+    route[field] = value
+    result = validate_legal_ir_proof_carrying_artifact(_artifact(route_results=(route,)).to_dict())
+
+    assert not result.valid
+    assert any(
+        diagnostic.code == code and diagnostic.field_path == f"route_results.0.{field}"
+        for diagnostic in result.diagnostics
+    )
+
+
 def test_consumer_rejects_incompatible_and_failed_proof_evidence() -> None:
     payload = _artifact().to_dict()
     payload["hammer_guidance_artifacts"][0]["proved"] = False
