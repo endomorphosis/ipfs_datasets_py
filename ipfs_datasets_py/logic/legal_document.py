@@ -115,14 +115,14 @@ def segment_paragraphs(text: str) -> list[str]:
 
 
 def _sentence_parts(flat: str) -> list[str]:
-    """Keep a dotted exclusion with the duty, slicing only the literal input."""
-    view = flat
-    if ". " in flat:
-        from ipfs_datasets_py.logic.legal_ir.canonical_source_guards import (
-            subject_exception_boundary_view,
-        )
+    """Keep quoted punctuation and dotted exclusions with their literal text."""
+    from ipfs_datasets_py.logic.legal_ir.canonical_source_guards import (
+        _opaque_quoted_view, subject_exception_boundary_view,
+    )
 
-        view = subject_exception_boundary_view(flat)
+    view = _opaque_quoted_view(flat)
+    if ". " in view:
+        view = subject_exception_boundary_view(view)
     start = 0
     parts = []
     for match in re.finditer(r"(?<=[.!?])\s+", view):

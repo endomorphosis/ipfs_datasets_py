@@ -381,12 +381,14 @@ or training authority.
 LIR-10 and LIR-11. Call `assemble_reviewed_provision_v1` with the V4
 candidate graph, reviewed admission and the same complete arguments and
 independent pins used by `validate_reviewed_source_bound_norm_graph_v4`.
-Supply the selected `expected_source_version_cid`, the aligned
+Supply the selected `expected_source_version_cid`, the official
 `view_report` and its independently selected `expected_view_report_sha256`.
-The signed source history must identify the same document observation.
-Even identical HTML retrieved at a different time can have a different
-observation. Direct source packets with no alignment observation and
-rendered-only selectors remain outside this profile. The graph closes its
+For aligned review, the signed source history must identify the same
+document observation. Even identical HTML retrieved at a different time can
+have a different observation. For direct official review, assembly replays
+the selected document's original HTML and requires the regenerated complete
+source version and extracted text to match the reviewed originals.
+`document_observation_ref` is null for that route. The graph closes its
 file-backed source replay after the official blocks are assembled. A parent
 file that changes during assembly makes the operation refuse the result.
 

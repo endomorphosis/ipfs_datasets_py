@@ -74,6 +74,7 @@ _TYPED_RESEARCH_ARMS: Final = (NO_FEEDBACK_ARM, VERIFIED_TYPED_FEEDBACK_ARM, SHU
 _TYPED_RESEARCH_ONLY: Final = "typed_ablation_research_only"
 _COMPILER_LOSS: Final = "compiler_ir_cross_entropy_loss"
 _FAMILY_COMPILER_LOSS: Final = "ir_cross_entropy_loss"
+_COMPILER_FAMILY_SUPPORT_MISMATCH: Final = "compiler_ir_family_support_mismatch"
 
 _PRIMARY_METRIC_CANDIDATES: Final = (
     "legal_ir_view_cross_entropy_loss",
@@ -597,6 +598,7 @@ def _summarize_trial(
         metric_tolerance=cfg.metric_tolerance,
         candidate_arm=candidate_arm,
         controls=controls,
+        compare_family_sample_counts=report_schema_version != _LEGACY_ABLATION_REPORT_SCHEMA_VERSION,
     )
     if not primary_comparable:
         reasons += ("compiler_ir_primary_support_mismatch",)
@@ -652,7 +654,9 @@ def _summarize_trial(
             "symbolic_validity_guardrail_evidence_missing" not in reasons
             and "symbolic_validity_guardrail_regression" not in reasons
         ),
-        metric_guardrails_passed="heldout_metric_regression" not in reasons,
+        metric_guardrails_passed=not (
+            {"heldout_metric_regression", _COMPILER_FAMILY_SUPPORT_MISMATCH}.intersection(reasons)
+        ),
         arm_results=tuple(all_results),
         per_family_deltas=per_family_deltas,
         repeat_control_margins=tuple(repeat_margins),
@@ -775,6 +779,12 @@ def _replay_for_update(
         payload["primary_metric"] == _COMPILER_LOSS
         and all(result.compiler_loss_origin is None for result in results)
         and not _same_compiler_loss_support(results)
+    ):
+        return False
+    if report_schema_version == _LEGACY_ABLATION_REPORT_SCHEMA_VERSION and (
+        _COMPILER_FAMILY_SUPPORT_MISMATCH in _compiler_ir_family_guard_reasons(
+            results, VERIFIED_LEANSTRAL_HAMMER_ARM, trial["metric_tolerance"], compare_sample_counts=True,
+        )
     ):
         return False
 
@@ -1064,12 +1074,20 @@ def _same_compiler_loss_support(
     return all(support == expected for support in others)
 
 
-def _compiler_ir_family_regressed(
+def _matching_family_sample_counts(before: Mapping[str, Any], after: Mapping[str, Any]) -> bool:
+    # Historical observations may omit the count in both arms.
+    left, right = before.get("sample_count"), after.get("sample_count")
+    return (left is None and right is None) or (type(left) is int and type(right) is int and left == right)
+
+
+def _compiler_ir_family_guard_reasons(
     results: Sequence[ProofFeedbackAblationArmResult], candidate_arm: str, tolerance: float,
-) -> bool:
+    *, compare_sample_counts: bool,
+) -> tuple[str, ...]:
     """Compare observed compiler loss within each repeat and held-out family."""
     baselines = {row.repeat_index: row.view_family_metrics for row in results if row.arm == NO_FEEDBACK_ARM}
     metric = "ir_cross_entropy_loss"
+    reasons = []
     for candidate in results:
         if candidate.arm != candidate_arm:
             continue
@@ -1083,9 +1101,11 @@ def _compiler_ir_family_regressed(
                 for row in (before, after)
             ):
                 continue
-            if before[metric] - after[metric] < -tolerance:
-                return True
-    return False
+            if compare_sample_counts and not _matching_family_sample_counts(before, after):
+                reasons.append(_COMPILER_FAMILY_SUPPORT_MISMATCH)
+            elif before[metric] - after[metric] < -tolerance:
+                reasons.append("heldout_metric_regression")
+    return tuple(dict.fromkeys(reasons))
 
 
 def _block_reasons(
@@ -1101,6 +1121,7 @@ def _block_reasons(
     metric_tolerance: float,
     candidate_arm: str,
     controls: Sequence[str],
+    compare_family_sample_counts: bool,
 ) -> tuple[str, ...]:
     reasons: list[str] = []
     if not fixed_sample_set:
@@ -1163,15 +1184,16 @@ def _block_reasons(
         if margin < -float(metric_tolerance):
             reasons.append("heldout_metric_regression")
             break
-    if _compiler_ir_family_regressed(results, candidate_arm, float(metric_tolerance)):
-        reasons.append("heldout_metric_regression")
+    reasons.extend(_compiler_ir_family_guard_reasons(
+        results, candidate_arm, float(metric_tolerance), compare_sample_counts=compare_family_sample_counts,
+    ))
     return tuple(dict.fromkeys(reasons))
 
 
 def _paired_per_family_deltas(
     pairs: Sequence[tuple[Mapping[str, Mapping[str, Any]], Mapping[str, Mapping[str, Any]]]],
 ) -> dict[str, dict[str, Mapping[str, Any]]]:
-    """Measure the same family and metric in both arms of each repeat."""
+    """Measure the same family and metric with comparable sample counts."""
     deltas: dict[str, dict[str, Mapping[str, Any]]] = {}
     for family in LEGAL_IR_VIEW_FAMILIES:
         deltas[family] = {}
@@ -1180,6 +1202,8 @@ def _paired_per_family_deltas(
             for baseline, candidate in pairs:
                 before = baseline.get(family, {})
                 after = candidate.get(family, {})
+                if not _matching_family_sample_counts(before, after):
+                    continue
                 for name, values in measurements.items():
                     if all(
                         isinstance(row.get("observed_metrics"), (list, tuple))

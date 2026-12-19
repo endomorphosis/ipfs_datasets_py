@@ -335,6 +335,39 @@ def test_single_rule_negative_explanations_keep_existing_kinds_and_heuristic_sco
                if item["kind"] in {"changed_polarity", "dropped_facet"})
 
 
+@pytest.mark.parametrize(("modality", "object_atom", "condition", "changed_modal", "expected"), [
+    pytest.param("O", "notice", "reviewer_must_not_object", None, None, id="nested-prohibition"),
+    pytest.param("O", "notice titled \"Who may approve this\"", "review", None, None, id="quoted-permission"),
+    pytest.param("P", "notice_that_may_circulate", "review", "must", "O", id="masked-obligation"),
+    pytest.param("O", "notice", "reviewer_must_not_object", "may", "P", id="mistaken-prohibition"),
+    pytest.param("P", "notice", "review", "must not", "F", id="operative-prohibition"),
+])
+def test_surface_detector_explains_only_the_actors_operative_modal(
+    modality, object_atom, condition, changed_modal, expected
+):
+    rule = CanonicalRule(modality, "agency", "file", object_atom,
+                         conditions=(condition,), temporal=("within_10_days",))
+    text = decompile_rule(rule).replace("within 10 days", "within 11 days")
+    if changed_modal is not None:
+        text = f"Agency {changed_modal} file" + text.split(" file", 1)[1]
+
+    differences = detect_surface_semantic_differences(CanonicalRoundTripIR((rule,)), text)
+    assert any(row["kind"] == "unresolved_rule_association" for row in differences)
+    assert any(row["kind"] == "dropped_facet" and row["facet"] == "temporal" for row in differences)
+    polarity = [row for row in differences if row["kind"] == "changed_polarity"]
+    assert [(row["left"], row["right"]) for row in polarity] == (
+        [] if expected is None else [(modality, expected)]
+    )
+    assert all(row["association_unresolved"] is True for row in polarity)
+
+
+def test_surface_detector_does_not_assign_another_subjects_modal_to_the_rule():
+    ir = CanonicalRoundTripIR((CanonicalRule("O", "agency", "file", "notice"),))
+    differences = detect_surface_semantic_differences(ir, "Subagency may file notice.")
+    assert any(row["kind"] == "unresolved_rule_association" for row in differences)
+    assert all(row["kind"] != "changed_polarity" for row in differences)
+
+
 @pytest.mark.parametrize("replace_one", (False, True))
 def test_surface_association_handles_existing_ten_thousand_rule_bound(replace_one: bool) -> None:
     first = CanonicalRule("O", "agency", "file", "notice")

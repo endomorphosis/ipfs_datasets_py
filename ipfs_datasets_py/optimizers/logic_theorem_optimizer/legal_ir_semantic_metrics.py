@@ -3452,20 +3452,25 @@ def _reviewed_retrieval_judgment_population(
     return populations
 
 
-def _reviewed_retrieval_cutoffs(populations, methods, cutoffs, field, lanes, positive):
+def _reviewed_retrieval_cutoffs(populations, methods, cutoffs, field, lanes, positive, query_groups):
     eligible_counts = dict.fromkeys(lanes.values(), 0)
     for _, judgments in populations.values():
         for row in judgments.values():
             eligible_counts[lanes[row[field]]] += 1
     uncertainty = set(lanes.values()) - {positive, "incompatible", "inapplicable"}
+    group_sizes = Counter(query_groups.values())
+    total, group_count = len(populations), len(group_sizes)
     by_method = {}
+    grouped_by_method = {}
     for name, method in methods.items():
         by_cutoff = {}
+        grouped_by_cutoff = {}
         for k in cutoffs:
             counts = dict.fromkeys(eligible_counts, 0)
-            confirmed_hits = indeterminate = 0
+            group_hits, group_indeterminate = Counter(), Counter()
             for case in method["cases"]:
                 aliases, judgments = populations[case["id"]]
+                group = query_groups[case["id"]]
                 # Honor the producer's original top-k budget. A duplicate
                 # inside that prefix does not pull in an additional candidate.
                 chosen = {aliases[cid] for cid in case["ranked_candidate_ids"][:k]}
@@ -3473,10 +3478,10 @@ def _reviewed_retrieval_cutoffs(populations, methods, cutoffs, field, lanes, pos
                 for label in observed:
                     counts[label] += 1
                 if positive in observed:
-                    confirmed_hits += 1
+                    group_hits[group] += 1
                 elif uncertainty.intersection(observed):
-                    indeterminate += 1
-            total = len(populations)
+                    group_indeterminate[group] += 1
+            confirmed_hits, indeterminate = group_hits.total(), group_indeterminate.total()
             by_cutoff[str(k)] = {
                 "query_count": total,
                 "distinct_ranked_label_counts": counts,
@@ -3486,8 +3491,25 @@ def _reviewed_retrieval_cutoffs(populations, methods, cutoffs, field, lanes, pos
                 "hit_rate": confirmed_hits / total if indeterminate == 0 else None,
                 "hit_rate_bounds": [confirmed_hits / total, (confirmed_hits + indeterminate) / total],
             }
+            lower = math.fsum(group_hits[group] / size for group, size in group_sizes.items()) / group_count
+            upper = math.fsum(
+                (group_hits[group] + group_indeterminate[group]) / size for group, size in group_sizes.items()
+            ) / group_count
+            grouped_by_cutoff[str(k)] = {
+                "hit_rate": lower if indeterminate == 0 else None,
+                "hit_rate_bounds": [lower, upper],
+            }
         by_method[name] = by_cutoff
-    return {"eligible_distinct_label_counts": eligible_counts, "methods": by_method}
+        grouped_by_method[name] = grouped_by_cutoff
+    return {
+        "eligible_distinct_label_counts": eligible_counts,
+        "methods": by_method,
+        "source_exposure_group_metrics": {
+            "group_count": group_count,
+            "max_queries_per_group": max(group_sizes.values()),
+            "methods": grouped_by_method,
+        },
+    }
 
 
 RELATIONAL_PREDICATE_PATTERN_PROFILE = "relational-predicate-pattern/v1"
@@ -3650,8 +3672,10 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
     ranking, reference, candidate and supplied index/eligibility digests.
     Each ordered query binds its source digest, protected split, sample ID,
     and source exposure group. A protected sample appears once, while
-    distinct samples may share an exposure group. Each eligible distinct
-    candidate has an explicit semantic relation and a separate applicability
+    distinct samples may share an exposure group. In addition to query-weighted
+    hit rates and bounds, each cutoff reports the mean of the within-group
+    rates and bounds, giving each bound source exposure group equal weight.
+    Each eligible distinct candidate has an explicit semantic relation and a separate applicability
     label, each with an evidence digest. The first eligible ID in lexical order
     represents byte-equivalent full payloads with the same indexed role.
     The caller selects and authenticates the review evidence. This API checks
@@ -4029,11 +4053,13 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
              "evaluation judgments require complete candidate payloads including their source and scope")
         population = _reviewed_retrieval_judgment_population(
             judgments, commitments, query_bindings, eligible_by_query, formal_hashes, indexed_endpoints)
+        query_groups = {qid: binding["source_exposure_group"] for qid, binding in query_bindings.items()}
         reviewed_metrics = dict(
             semantic_relevance_metrics=_reviewed_retrieval_cutoffs(
-                population, methods, cutoffs, "semantic_relation", _SEMANTIC_JUDGMENT_LANES, "compatible"),
+                population, methods, cutoffs, "semantic_relation", _SEMANTIC_JUDGMENT_LANES, "compatible", query_groups),
             legal_applicability_metrics=_reviewed_retrieval_cutoffs(
-                population, methods, cutoffs, "legal_applicability", _APPLICABILITY_JUDGMENT_LANES, "applicable"),
+                population, methods, cutoffs, "legal_applicability", _APPLICABILITY_JUDGMENT_LANES, "applicable",
+                query_groups),
         )
         need(sha(_complete_norm_payload_copy(judgment_ledger)) == expected_judgment_ledger_sha256,
              "evaluation judgment ledger changed during scoring")

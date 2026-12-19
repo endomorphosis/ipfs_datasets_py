@@ -13868,6 +13868,16 @@ Snapshot evaluation counts exact shard redelivery once. Conflicting observations
 
 The software-only preservation fixture now reports separate fictional banners for Lean and Lake. The six cases previously stopped at the toolchain check. They now reach their intended checks, and the wrong-version, wrong-command, and changed-review controls still refuse before the build.
 
+Clause segmentation keeps punctuation inside complete quoted literals. The compiler prefers the exact source object when available in the supplied vocabulary and refuses changed literals. All 744 local compiler, document and round-trip tests passed. The separate legacy suite retained the same 18 failures before and after the change.
+
+Reviewed provision assembly now handles direct official source history through the existing V4 graph. It reopens the independently pinned original HTML and checks the regenerated complete source version and extracted text against the reviewed input. It preserves the physical paragraph order, signed declaration ordinals and any unmapped context. The direct report keeps a null alignment observation, while the aligned route retains its exact original observation. Nine assembly and four adjacent admission controls passed locally on authored fixtures. Independent statutory review remains pending.
+
+Source-withheld reconstruction now explains a changed modality only at the expected actor’s frozen modal boundary. A condition, quoted title, or relative phrase can no longer supply the operative modal for that explanation. Five false or missing baseline diagnostics reproduced locally. All 612 decompiler, recompilation and adjacent round-trip cases passed. The explanation retains unresolved rule association, and the existing fidelity and proof qualification boundaries still apply.
+
+Frozen retrieval diagnostics with pinned evaluation judgments now report hit rates and uncertainty bounds weighted equally by bound source exposure group, alongside the unchanged per-query metrics. A three-case fictional cohort showed raw semantic top-two hit rate of two thirds by row and one half by group. Unknown judgments retain their uncertainty. All 503 software cases passed and 24 checkpoint-model tests were deselected.
+
+Feedback ablations now require comparable recorded sample counts before treating family metrics as paired, and flag observed compiler family loss from unequal supports separately from an observed regression. The saved fixture previously averaged two loss differences, including one from a smaller candidate panel. It now reports the one comparable repeat and refuses update evidence for the affected comparison. The historical v2 report calculation remains reproducible, and 12 local saved-evidence controls passed.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer

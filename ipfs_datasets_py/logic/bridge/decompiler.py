@@ -186,22 +186,21 @@ def paraphrase_translation_receipt(
     )
 
 
-def _surface_polarity(text: str) -> str | None:
-    lowered = f" {text.lower()} "
-    prohibition = f" {SOURCE_WITHHELD_DECOMPILER_CONFIG['prohibition_surface']} "
-    obligation = f" {SOURCE_WITHHELD_DECOMPILER_CONFIG['obligation_surface']} "
-    permission = f" {SOURCE_WITHHELD_DECOMPILER_CONFIG['permission_surface']} "
-    if prohibition in lowered:
-        return "F"
-    if permission in lowered:
-        return "P"
-    if obligation in lowered:
-        return "O"
-    return None
-
-
 def _normalized_surface(text: str) -> str:
     return " ".join(text.lower().split())
+
+
+def _surface_polarity(surface: str, actor: str) -> str | None:
+    """Read the frozen modal immediately after the expected actor."""
+    actor_prefix = _normalized_surface(_readable_atom(actor)) + " "
+    if not surface.startswith(actor_prefix):
+        return None
+    predicate = surface[len(actor_prefix):]
+    # Match the longer prohibition before the obligation it starts with.
+    for modality, key in (("F", "prohibition_surface"), ("O", "obligation_surface"), ("P", "permission_surface")):
+        if predicate.startswith(SOURCE_WITHHELD_DECOMPILER_CONFIG[key] + " "):
+            return modality
+    return None
 
 
 def _quoted_literals(text: str) -> tuple[str, ...]:
@@ -222,7 +221,7 @@ def _unmatched_surface_explanations(
     """Explain one unmatched pair without asserting its semantic association."""
 
     differences: list[dict[str, object]] = []
-    polarity = _surface_polarity(surface)
+    polarity = _surface_polarity(surface, rule.actor)
     rule_cid = rule.rule_cid
     if polarity is not None and polarity != rule.modality:
         differences.append(

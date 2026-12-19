@@ -893,7 +893,15 @@ def _compile_span(
     keep their existing any-component meaning.
     """
 
-    pieces = [piece.strip() for piece in _JOINED_CLAUSE_RE.split(text) if piece.strip()]
+    from ipfs_datasets_py.logic.legal_ir.canonical_source_guards import _opaque_quoted_view
+
+    parts = []
+    start = 0
+    for boundary in _JOINED_CLAUSE_RE.finditer(_opaque_quoted_view(text)):
+        parts.append(text[start:boundary.start()])
+        start = boundary.end()
+    parts.append(text[start:])
+    pieces = [part.strip() for part in parts if part.strip()]
     if len(pieces) > 1:
         rendered: list[str] = []
         statuses: list[str] = []

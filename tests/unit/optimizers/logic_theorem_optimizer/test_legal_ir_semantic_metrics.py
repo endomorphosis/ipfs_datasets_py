@@ -704,6 +704,47 @@ def test_retrieval_judgments_keep_distinct_samples_in_one_exposure_group(fiction
     raw = report["semantic_relevance_metrics"]["methods"]["raw"]["2"]
     assert raw["confirmed_hit_queries"] == raw["confirmed_no_hit_queries"] == 1
     assert raw["query_count"] == 2 and raw["hit_rate"] == 0.5
+    grouped = report["semantic_relevance_metrics"]["source_exposure_group_metrics"]
+    assert grouped["group_count"] == 1
+    assert grouped["methods"]["raw"]["2"] == {"hit_rate": 0.5, "hit_rate_bounds": [0.5, 0.5]}
+
+
+def test_retrieval_judgments_weight_source_groups_equally(fictional_retrieval_judgments):
+    owner, arguments, options, ledger, digest = fictional_retrieval_judgments
+    rankings, references, _ = arguments
+    # Two distinct reviewed samples from one lineage and one from another.
+    query = deepcopy(ledger["queries"][0])
+    query.update(id="q3")
+    query["query_binding"].update(source_sha256="3" * 64, split_sample_id="heldout-2")
+    ledger["queries"].append(query)
+    references.append({**deepcopy(references[0]), "id": query["id"]})
+    for mode, result in rankings.items():
+        duplicate = deepcopy(result["rows"][0])
+        duplicate.update(id=query["id"], **query["query_binding"], query_input_sha256="7" * 64)
+        if mode == "raw":
+            # Same lineage as q1, but its top hit is incompatible and applicable.
+            for key in ("retrieved_ids", "retrieved_endpoint_refs"):
+                duplicate[key][0], duplicate[key][2] = duplicate[key][2], duplicate[key][0]
+        result["rows"].append(duplicate)
+    options["expected_rankings_sha256"] = ledger["input_commitments"]["rankings"] = digest(rankings)
+    options["expected_reference_rows_sha256"] = ledger["input_commitments"]["references"] = digest(references)
+
+    report = owner.evaluate_complete_norm_retrieval_rankings(
+        *arguments, **options, judgment_ledger=ledger, expected_judgment_ledger_sha256=digest(ledger),
+    )
+    semantic = report["semantic_relevance_metrics"]
+    assert semantic["methods"]["raw"]["1"]["hit_rate_bounds"] == [0, 1 / 3]
+    assert semantic["methods"]["raw"]["2"]["hit_rate"] == 2 / 3
+    grouped = semantic["source_exposure_group_metrics"]
+    assert grouped["group_count"] == 2 and grouped["max_queries_per_group"] == 2
+    assert grouped["methods"]["raw"]["1"] == {"hit_rate": None, "hit_rate_bounds": [0, 0.25]}
+    assert grouped["methods"]["raw"]["2"] == {"hit_rate": 0.5, "hit_rate_bounds": [0.5, 0.5]}
+    legal = report["legal_applicability_metrics"]
+    assert legal["methods"]["raw"]["1"]["hit_rate_bounds"] == [2 / 3, 1]
+    assert legal["source_exposure_group_metrics"]["methods"]["raw"]["1"] == {
+        "hit_rate": None, "hit_rate_bounds": [0.75, 1],
+    }
+    assert report["source_or_dependency_split_verified"] is False
 
 
 @pytest.mark.parametrize(("damage", "message"), [

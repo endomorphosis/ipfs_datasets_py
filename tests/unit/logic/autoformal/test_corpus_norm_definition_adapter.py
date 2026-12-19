@@ -1462,7 +1462,7 @@ def provision_assembly_inputs(request, tmp_path_factory):
 
     profile = producer_pins.PACKAGE_RELATIVE_PRODUCER_PINS_V1 if request.param == "portable" else None
     unselected_markup = ""
-    if request.param is True:
+    if request.param is True or request.param == "direct":
         unselected_markup = "<p>Except during an emergency, the following provisions apply.</p>"
     elif request.param == "table":
         unselected_markup = (
@@ -1478,13 +1478,16 @@ def provision_assembly_inputs(request, tmp_path_factory):
     case = mixed.cloned(seed["case"])
     declaration = case["declaration"]
     declaration["units"][-2:] = reversed(declaration["units"][-2:])
-    inputs["unit_bindings"][-2:] = reversed(inputs["unit_bindings"][-2:])
     case["preparation"] = mixed.prepare(admission, case)
     mixed.refresh_signed_reviews(case, admission)
     mixed.assert_signatures_valid(case)
-    inputs["norm_preparation_inputs"] = {"declaration": declaration,
-        **mixed.fixture.reviewed_prepare_arguments_v2(case)}
-    sources._lir02_repin(inputs)
+    if request.param == "direct":
+        inputs = mixed._build_official_bound_mixed_case(case)
+    else:
+        inputs["unit_bindings"][-2:] = reversed(inputs["unit_bindings"][-2:])
+        inputs["norm_preparation_inputs"] = {"declaration": declaration,
+            **mixed.fixture.reviewed_prepare_arguments_v2(case)}
+        sources._lir02_repin(inputs)
     report = source.prepare_bound_norm_component_v2(**inputs, producer_pin_profile=profile)
     bound = {"report": report, "expected_report_sha256": admission.norm.norm_review_sha256(report),
         "preparation_inputs": inputs}
@@ -1500,6 +1503,46 @@ def provision_assembly_inputs(request, tmp_path_factory):
         expected_source_version_cid=graph["source_versions"][0]["record_cid"],
         view_report=view, expected_view_report_sha256=views.document_view_report_sha256(view))
     return (graph, reviewed, *args), options, bool(unselected_markup)
+
+
+@pytest.mark.parametrize("provision_assembly_inputs", ["direct"], indirect=True)
+def test_reviewed_provision_replays_direct_official_html_and_keeps_unmapped_context(provision_assembly_inputs):
+    operands, options, _ = provision_assembly_inputs
+    report = owner.assemble_reviewed_provision_v1(*operands, **options)
+    assert report["document_observation_ref"] is None
+    assert report["source_version"] == operands[0]["source_versions"][0]
+    assert [row["unit_record"]["unit_id"] for row in report["units"]] == [
+        operands[0]["unit_records"][ordinal]["unit_id"] for ordinal in (0, 2, 1)]
+    assert len([edge for row in report["units"] for edge in row["uses_definition_edges"]]) == 2
+    missing, = report["unmapped_statute_blocks"]
+    assert missing["text"] == "Except during an emergency, the following provisions apply."
+    assert report["statute_blocks_fully_mapped"] is False
+    assert not any(report["authority"].values())
+    assert owner.validate_reviewed_provision_v1(report, *operands, **options,
+        expected_assembly_sha256=owner.norm_definition_graph_sha256(report)) == report
+
+
+@pytest.mark.parametrize("provision_assembly_inputs", ["direct"], indirect=True)
+def test_reviewed_provision_direct_view_uses_the_original_html(provision_assembly_inputs):
+    from ipfs_datasets_py.logic.autoformal import legal_official_document_views as views
+    from ipfs_datasets_py.logic.autoformal import legal_official_source_custody as custody
+
+    operands, options, _ = provision_assembly_inputs
+    view = options["view_report"]
+    unit_id = operands[0]["unit_records"][0]["unit_id"]
+    original = options["preparation_inputs"]["source_inputs"][unit_id]["raw_bytes"]
+    repackaged = original.replace(b"</body>", b"<!-- second package --></body>")
+    assert repackaged != original
+    descriptor = dict(view["descriptor"], raw_bytes=len(repackaged),
+                      raw_sha256=hashlib.sha256(repackaged).hexdigest())
+    new_view = views.prepare_official_document_view(repackaged, descriptor=descriptor,
+        expected_descriptor_sha256=custody.acquisition_descriptor_sha256(descriptor),
+        expected_raw_bytes=len(repackaged), expected_raw_sha256=descriptor["raw_sha256"],
+        limits=view["limits"])
+    assert new_view["document"]["document_text"] == view["document"]["document_text"]
+    with pytest.raises(ValueError, match="independent raw content pins differ"):
+        owner.assemble_reviewed_provision_v1(*operands, **dict(options, view_report=new_view,
+            expected_view_report_sha256=views.document_view_report_sha256(new_view)))
 
 
 @pytest.mark.parametrize("provision_assembly_inputs", ["table"], indirect=True)
