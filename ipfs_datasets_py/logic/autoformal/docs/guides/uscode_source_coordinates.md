@@ -846,6 +846,103 @@ can change the request fingerprints and theorem names. A matching
 byte count alone cannot transfer proof credit. Keep the original
 records and qualify any new outputs separately.
 
+## Decode a statutory cross-reference
+
+Choose the [single-passage example](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/72d1e04a10270b852a0220083e0ba18ae6d2dfa2/releases/uslm-119-102-files-v1/unified/v4/README.md),
+[plain Lean and JSONL guide](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/69b1bc96b9e01c499a42a463016e1bf612de5271/releases/uslm-119-102-files-v1/references/v1/README.md) or
+[17-profile CPU replay](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/96132eff4d141c878ed58740236b1e81dd8d51ec/releases/uslm-119-102-files-v1/unified/v4/replay/README.md). Use Bash on Linux with
+Python 3.12, a CPU build of PyTorch and the package versions shown
+below. Work in an empty directory and inspect the [script](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/7fb6d647b161414b853e133920eb41acaef6de89/releases/uslm-119-102-files-v1/unified/v4/example/run.sh).
+No checkout or provider account is needed. Choose one final argument
+per directory. Use `infer` for prediction only, `train` for two head
+updates or `replay` to also refit the width-64 checkpoints.
+
+```bash
+python3.12 -m venv env
+source env/bin/activate
+python -m pip install huggingface_hub==1.33.0 numpy==2.1.3 torch==2.9.1 multiformats==0.3.1.post4
+set -euo pipefail
+export REL=releases/uslm-119-102-files-v1
+hf download Publicus/legal-ir-autoencoder --revision 7fb6d647b161414b853e133920eb41acaef6de89 \
+  "$REL/unified/v4/example/run.sh" "$REL/unified/v4/example/LICENSE" --local-dir tools
+script="$PWD/tools/$REL/unified/v4/example/run.sh"
+echo "817a2e3df01caaf63b53eb20ec8fb0a2ef1bc7ce5bfcce8fea18428163deb7a3  $script" | sha256sum -c -
+bash "$script" train
+```
+
+The script reads `usc01.xml:46:0` from the published
+[Lean module](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/e569c752f524528477dda2b442bfe8fa42e30aba/releases/uslm-119-102-files-v1/references/v1/proofs/lean/USCodeReferences0101.lean#L7). It generates [Candidate.lean](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/7fb6d647b161414b853e133920eb41acaef6de89/releases/uslm-119-102-files-v1/unified/v4/example/Candidate.lean)
+from the wording, then decodes the file and compares its bytes with
+the input. Run `lean Candidate.lean` using Lean 4.34.1 to check the
+standalone data declaration. The `decode` path parses supported
+constructors as data. It does not execute arbitrary Lean.
+The normalized text here is an example from TRAIN.
+
+The extracted marker “required by” and locator “paragraph (1)” have
+separate source intervals. The role `.requirement` offers two views
+in the [shared library](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/e569c752f524528477dda2b442bfe8fa42e30aba/releases/uslm-119-102-files-v1/references/v1/proofs/lean/USCodeReferences.lean).
+The per-occurrence theorem connects each view to its meaning under a
+supplied interpretation. It leaves the referent, applicability and
+scope of other predicates unresolved. A bare pointer offers no rule.
+Inspect the [candidate graph](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/e569c752f524528477dda2b442bfe8fa42e30aba/releases/uslm-119-102-files-v1/references/v1/graph/rows.jsonl) and
+[comparisons](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/e569c752f524528477dda2b442bfe8fa42e30aba/releases/uslm-119-102-files-v1/references/v1/graph/profiles.json) before
+treating a difference as a contradiction. A mention and a shared node
+alone cannot establish the application of a definition.
+
+### Select a file and check both directions
+
+The [reference increment](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/e569c752f524528477dda2b442bfe8fa42e30aba/releases/uslm-119-102-files-v1/references/v1/passages/manifest.json) is separate from the
+[base table](#find-a-passage-by-occurrence). Use member, one-based
+block and zero-based start in normalized Unicode characters. For each
+new occurrence the title TSV points to a one-based JSONL row. Its
+`lean` value is the constructor. For a standalone file take the
+manifest's prefix, the constructor and suffix with no extra whitespace.
+The UTF-8 SHA-256 must match `standalone_sha256`. The lookup command
+and the plain Python example in the [format guide](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/69b1bc96b9e01c499a42a463016e1bf612de5271/releases/uslm-119-102-files-v1/references/v1/README.md) produced
+identical files. No archive extraction is needed.
+
+With `datasets==5.2.0`, read the reference split for inspection and
+use only `citation/train` to fit the citation profile. The development
+partition also belongs to TRAIN and is reserved for selection. Here
+is a pinned read of the model inputs and the separate reference table.
+
+```python
+from datasets import load_dataset
+
+repo = "Publicus/autoformalization-artifacts"
+rev = "e672c32017a9f57bc6cb5cd0f39db4f003158415"
+index = load_dataset(repo, "lean_references", split="reference",
+                     revision=rev, token=False)
+pairs = load_dataset(repo, "citation", revision=rev, token=False)
+assert len(index) == 9000
+assert len(pairs["train"]) == 2724 and len(pairs["development"]) == 694
+assert set(pairs["train"]["cluster"]).isdisjoint(pairs["development"]["cluster"])
+```
+
+The [9,000 records](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/e569c752f524528477dda2b442bfe8fa42e30aba/releases/uslm-119-102-files-v1/references/v1/proofs/receipt.json) contain 19,460 sites
+and 36,071 offered alternatives. Text reconstruction alone passed on
+8,983 generated round trips. In 27 of those the relation or locator
+changed, including the [retained failure](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/7fb6d647b161414b853e133920eb41acaef6de89/releases/uslm-119-102-files-v1/unified/v4/example/comparison.json) at
+`usc33.xml:2462:0`. Another 15 inputs produced no usable constructor.
+The reference table labels all 42 fallback declarations as rules. The original
+model matched 8,958 forward, 8,998 reverse and 8,956 both ways.
+Three representative standalone files elaborated. The 27,062
+axiom reports cover the reference library, examples and declarations
+in its [native run](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/e569c752f524528477dda2b442bfe8fa42e30aba/releases/uslm-119-102-files-v1/references/v1/proofs/receipt.json). These checks do not choose a
+meaning or prove a source translation correct.
+
+### Count both indexes
+
+[The union](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/e569c752f524528477dda2b442bfe8fa42e30aba/releases/uslm-119-102-files-v1/references/v1/passages/union.json) has 133,768 declarations, 133,109
+from predictions and 659 from rules. Its 552,513 links reach 468,032
+distinct nonblank source parts. Another 272,815 parts have earlier
+partial evidence only. Together this yields 740,847 of 771,908 parts
+with some structural evidence. [31,061 remain open](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/e569c752f524528477dda2b442bfe8fa42e30aba/releases/uslm-119-102-files-v1/evidence/coverage/v7/remaining.tsv).
+Do not equate this with verified legal coverage. The [offline rebuild](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/69b1bc96b9e01c499a42a463016e1bf612de5271/releases/uslm-119-102-files-v1/references/v1/README.md#rebuild-the-index-and-coverage)
+uses 767 verified files. It matched the three coverage files and
+117 passage files byte for byte without invoking a model or Lean.
+The older table below is the baseline for this increment.
+
 ## Find a passage by occurrence
 
 Use the [public walkthrough](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/dee8afb1f9263f49cd32b3d715f6eda74d16feb9/releases/uslm-119-102-files-v1/passages/v1/README.md) for lookup, inference, training and

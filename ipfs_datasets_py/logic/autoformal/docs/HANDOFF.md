@@ -1858,7 +1858,18 @@ process fixture and establish no new native or statutory result.
 
 ## USLM 119-102
 
-Use the [occurrence reader](guides/uscode_source_coordinates.md#find-a-passage-by-occurrence)
+For USLM 119-102, [start with citation inference and training](guides/uscode_source_coordinates.md#decode-a-statutory-cross-reference).
+The [evidence](../../../../docs/autoformalization/evidence/legal-ir-uslm-119-102.json)
+entries `paired_cpu_v8`, `reference_study_v1` and `reference_coverage_v7`
+bind the public client and runtime, training controls and coverage.
+Continue from the [31,061 open parts](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/e569c752f524528477dda2b442bfe8fa42e30aba/releases/uslm-119-102-files-v1/evidence/coverage/v7/remaining.tsv).
+Keep the original text and history digests. Of these, 2,451 have an
+owner or boundary exclusion. The other 28,610 include bare pointers,
+unparsed series, ambiguous literals and non-reference clauses.
+A verified locator or a faithful copy does not resolve legal scope.
+
+Use the [reader and public training examples](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/69b1bc96b9e01c499a42a463016e1bf612de5271/releases/uslm-119-102-files-v1/references/v1/README.md) for the
+9,000 additional reference parts. For the preceding 124,768 declarations, use the [occurrence reader](guides/uscode_source_coordinates.md#find-a-passage-by-occurrence)
 for a specific body part. The two additional evidence entries
 `passage_index_v1` and `public_group_build_v7` pin the reference export
 and the combined 662-module Lean run. Both reuse the same declarations.
@@ -1866,14 +1877,14 @@ Do not credit an index row as a new result. Preserve empty, competing
 and rule-derived cases. A missing model output stays missing even when
 its saved rule passes Lean.
 
-For USLM 119-102, [start with the v7 profiles](guides/uscode_source_coordinates.md#run-the-v7-paired-decoders).
+For earlier USLM 119-102 results, [reproduce the v7 profiles](guides/uscode_source_coordinates.md#run-the-v7-paired-decoders).
 Use `unified/v3/downloads-02.json`. The previous inventory passed the
 examples but omitted the ground compiler needed by validation. Fetch
 model, data and examples at the distinct revisions in `paired_cpu_v7`.
 The maintained [evidence](../../../../docs/autoformalization/evidence/legal-ir-uslm-119-102.json)
 also records `negative_study_v1`, `negative_coverage_v6` and
-`public_group_build_v6`. Extend the [40,061-part complement](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/b1bee4717fc627c894fdcaf444531e9fd5fa70a5/releases/uslm-119-102-files-v1/evidence/coverage/v6)
-by the original ID, text and history digests. Keep the 2,451 unresolved
+`public_group_build_v6`. The citation run extended the [40,061-part complement](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/b1bee4717fc627c894fdcaf444531e9fd5fa70a5/releases/uslm-119-102-files-v1/evidence/coverage/v6)
+using the original ID, text and history digests. Keep the 2,451 unresolved
 owners and boundaries visible. Do not add overlapping counts.
 
 Keep `negative` separate from `chain` even with a shared constructor.

@@ -120,6 +120,15 @@ includes both model checkpoints and datasets of Lean artifacts.
 
 ### Stage a finished U.S. Code release
 
+For [citation lookup and CPU training](guides/uscode_source_coordinates.md#decode-a-statutory-cross-reference),
+use the verified `unified/v4` client and runtime. The
+[public instructions](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/72d1e04a10270b852a0220083e0ba18ae6d2dfa2/releases/uslm-119-102-files-v1/unified/v4/README.md) cover a new input, stored term,
+continued optimization and six-state replay. The [all-profile instructions](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/96132eff4d141c878ed58740236b1e81dd8d51ec/releases/uslm-119-102-files-v1/unified/v4/replay/README.md)
+use explicit filenames and two local updates per model. For the
+citation increment use `references/v1/passages` in the dataset.
+Download the prior table separately. The two indexes have distinct
+manifest digests. `--record` is local to its selected member and index.
+
 To recover one occurrence, follow the [public walkthrough](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/dee8afb1f9263f49cd32b3d715f6eda74d16feb9/releases/uslm-119-102-files-v1/passages/v1/README.md).
 Use the standalone reader in `passages/v1` and the separately pinned
 model client in `unified/v3`. The index reader needs only the standard

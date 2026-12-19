@@ -894,6 +894,58 @@ keeps the original evaluation, lock, proof and checkpoint identities.
 
 ## USLM 119-102 conditional round trips
 
+### Citation roles, copied wording and conditional proofs
+
+The [public experiment](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/72d1e04a10270b852a0220083e0ba18ae6d2dfa2/releases/uslm-119-102-files-v1/unified/v4/README.md) and
+[profile replay](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/96132eff4d141c878ed58740236b1e81dd8d51ec/releases/uslm-119-102-files-v1/unified/v4/replay/README.md) use the same paired CPU loader.
+See `reference_study_v1` and `paired_cpu_v8` in the
+[evidence record](../../../../docs/autoformalization/evidence/legal-ir-uslm-119-102.json).
+
+A decimal inside a reference exposed a shortened locator in the
+9,014-part screen. The corrected screen keeps 9,000. Training used
+2,724 passages. Another 694 TRAIN passages formed the cluster-separated
+development partition. Other partitions were closed during selection.
+The following counts require exact constructor and exact independent
+inverse out of 694. These are hidden widths of the copy model.
+
+| Width | Whole passage | With alignment | Trained on reference windows |
+| ---: | ---: | ---: | ---: |
+| 8 | 113 | 138 | 351 |
+| 16 | 309 | 336 | 482 |
+| 32 | 393 | 441 | 669 |
+| 64 | 571 | 595 | 684 |
+
+Cutting windows only at inference scored 434 for either width-64
+whole model and recovered no multi-reference example exactly both
+ways. The window fit discarded 222 development aliases, 120 repeats
+and 100 over the batch bound. The aligned parent had already seen
+recurring substrings. With transfer, 687 passed. The matched update
+scored 691, the update using cached proofs scored 685 and their
+weight midpoint scored 690. The matched control was selected.
+The feedback result is adverse. Preserve the model and its inputs.
+
+The proof cache has 8,234 axiom reports and 3,324 controls.
+In a separate length experiment on 48 TRAIN inputs, reuse, components
+and directions used 17, 120 and 159 UTF-8 proof bytes respectively.
+All three discharged the checked target. Only checked proofs could
+earn a reward. The policy favored reuse. The 48 updates changed
+proof choice probabilities and did not change translation weights.
+
+On the protected subsets the selected model matched both directions
+on 45/45 validation, 20/20 canary and 20/20 holdout. The holdout
+teacher-forced losses were 0.00588 forward and 0.00701 reverse in nats
+per token. Keep these small cohorts separate from open evaluation of
+all 9,000, including 5,497 exclusions. The full table preserves the
+27 exact cycles with incorrect structure and the 15 failed outputs.
+
+The [anonymous download](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/96132eff4d141c878ed58740236b1e81dd8d51ec/releases/uslm-119-102-files-v1/unified/v4/replay/README.md) reproduced 17/17 examples,
+the earlier 16 validation or development files and all 34 updates.
+The 15 ordinary validation partitions scored 5,691/6,015 in both
+directions. The negative and citation TRAIN development counts are
+70/70 and 691/694. Each head update uses 16 new training rows and
+a four-row reload check. The citation replay from scratch reproduced
+six numerical states. No resumed checkpoint replaced its public parent.
+
 ### Continuing an enumeration checkpoint from the public download
 
 The [two-pass CPU example](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/dee8afb1f9263f49cd32b3d715f6eda74d16feb9/releases/uslm-119-102-files-v1/passages/v1/README.md#train-resume-and-reload) uses the first

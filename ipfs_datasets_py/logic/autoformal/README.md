@@ -40,6 +40,13 @@ retains multiple matches and does not use old flags as labels.
 
 ## Self-supervised U.S. Code formalization
 
+[Run text → Lean → text and train locally](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/72d1e04a10270b852a0220083e0ba18ae6d2dfa2/releases/uslm-119-102-files-v1/unified/v4/README.md)
+with the released citation checkpoint. [Extract a complete Lean 4 file](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/69b1bc96b9e01c499a42a463016e1bf612de5271/releases/uslm-119-102-files-v1/references/v1/README.md)
+with just Python or [test all 17 profiles](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/96132eff4d141c878ed58740236b1e81dd8d51ec/releases/uslm-119-102-files-v1/unified/v4/replay/README.md) on CPU.
+See [reference alternatives](docs/guides/uscode_source_coordinates.md#decode-a-statutory-cross-reference)
+for the 9,000 added occurrences, the limits of a text cycle and how to
+keep model predictions distinct from compiled rule terms.
+
 [Find a passage in the U.S. Code](docs/guides/uscode_source_coordinates.md#find-a-passage-by-occurrence).
 Open a [plain Lean file](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/7d2f9b0d7c5f426cacc4345fcdb1bee6ee6480d4/releases/uslm-119-102-files-v1/passages/v1/example/Compare.lean) or run the [CPU example](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/dee8afb1f9263f49cd32b3d715f6eda74d16feb9/releases/uslm-119-102-files-v1/passages/v1/README.md) to
 generate it from text, recover the wording and continue training. The
