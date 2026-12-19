@@ -5063,3 +5063,53 @@ def test_automatic_proof_refresh_stops_at_repository_cutover(
     assert cache.get_by_profile(original.profile) == original
     assert cache.get_by_source_digest(original.source_digest) == original
     assert cache.get(exported.content_cid) == exported
+
+
+@pytest.mark.parametrize("mode", ["legacy", "promoted", "export-only"])
+@pytest.mark.parametrize("operation", ["snapshot", "durable", "reopen", "reload", "select-one"])
+def test_exact_reads_leave_uncommitted_proofs_out_of_exported_inventory(
+    tmp_path: Path, mode: str, operation: str,
+) -> None:
+    cache = LegalProofCache(root=tmp_path / "cache")
+    bound, artifact, receipt, _, context = _bound_record()
+    selected = cache.put(artifact, profile="selected")
+    alternate = LegalProofRecord.build(artifact, profile=bound.profile, jurisdiction="fictional-revision")
+    assert selected.source_digest == bound.source_digest == alternate.source_digest
+    assert bound.content_cid != alternate.content_cid
+    index = cache.root / "index.json"
+    original = index.read_bytes()
+
+    # A different writer left records without committing their index.
+    for row in (bound, alternate):
+        (cache.root / "records" / f"{row.content_cid}.json").write_text(json.dumps(row.to_dict()))
+    if mode != "legacy":
+        repository = _ShadowObservation()
+        repository.mode = mode
+        cache.bind_authority_repository(repository)
+    assert cache.get(bound.content_cid).theorem_receipt_results(expected_context=context) == (receipt,)
+    assert cache.get(alternate.content_cid) == alternate
+    assert index.read_bytes() == original
+
+    expected = {selected.content_cid}
+    if operation == "reload":
+        cache.reload()
+    if operation == "select-one":
+        cache.put(bound)
+        expected.add(bound.content_cid)
+
+    target = tmp_path / "snapshot.json" if operation == "snapshot" else index
+    result = cache.export_index_json_compat(target)
+    if operation == "snapshot":
+        assert index.read_bytes() == original
+    if operation == "reopen":
+        # Two unexplained revisions would turn this exact source into an ambiguous lookup.
+        reopened = LegalProofCache(root=cache.root)
+        assert reopened.get_by_source_digest(selected.source_digest) == selected
+        assert reopened.get(bound.content_cid) == bound
+        assert reopened.get(alternate.content_cid) == alternate
+    if operation == "select-one":
+        assert LegalProofCache(root=cache.root).get_by_profile(bound.profile) == bound
+    assert _load_json(target)["record_cids"] == sorted(expected)
+    assert result["record_count"] == len(expected)
+    assert cache.get_by_profile(selected.profile) == selected
+    assert cache.get(bound.content_cid) == bound

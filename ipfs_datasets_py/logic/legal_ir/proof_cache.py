@@ -1459,9 +1459,11 @@ class LegalProofCache:
             if record is None:
                 self._misses += 1
                 raise LegalProofCacheError(f"proof record not found for content_cid={cid!r}")
-            # Hydrating an exact CID must not select this revision for a
-            # profile or source. A later selector operation reloads disk state.
+            # A valid payload can outlive an interrupted index update.
+            # Only a verified index reload or a successful put may include
+            # this newly read CID in a compatibility export.
             self._records[cid] = record
+            self._unlisted_cids.add(cid)
             self._disk_selectors_need_reload = True
             self._hits += 1
             return record
