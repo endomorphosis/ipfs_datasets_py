@@ -5640,6 +5640,40 @@ def source_bound_physical_realization_inputs(packet, *,
     return arguments, options
 
 
+def test_retained_corpus_receipt_matches_source_bound_realization(source_bound_physical_context_packet):
+    from ipfs_datasets_py.logic.autoformal import (
+        legal_corpus_definition_use_native_v2 as native,
+        legal_corpus_shared_lake as shared,
+        legal_release_coordinator_v1 as release,
+    )
+
+    arguments, options = source_bound_physical_realization_inputs(source_bound_physical_context_packet)
+    manifest = shared.prepare_reviewed_physical_definition_realization_corpus_v2(*arguments, **options).to_dict()
+    receipt = native._reviewed_physical_definition_realization_receipt_binding(
+        manifest, arguments[2], instance_identity_profile=options["instance_identity_profile"],
+        definition_application_profile=options["definition_application_profile"], source_bound=True)
+    release._require_retained_corpus_manifest_binding(manifest, receipt)
+
+    definition, norm = receipt["units"][:2]
+    assert definition["kind"] == "definition" and norm["kind"] == "norm"
+    theorem_bindings = receipt["theorem_bindings"].copy()
+    index = next(i for i, row in enumerate(theorem_bindings)
+                 if row["binding"].get("unit_id") == norm["unit_id"])
+    theorem = theorem_bindings[index]
+    theorem_bindings[index] = {**theorem, "binding": {**theorem["binding"], "unit_id": definition["unit_id"]}}
+    physical_context = {**receipt["physical_context"], "physical_request_sha256": "0" * 64}
+    changed = {
+        "reviewed_admission_sha256": "0" * 64,
+        "physical_context_owner_sha256": "0" * 64,
+        "physical_context": physical_context,
+        "theorem_bindings": theorem_bindings,
+    }
+    for key, value in changed.items():
+        assert receipt[key] != value
+        with pytest.raises(release.ReleaseCoordinatorError, match="build receipt differs from its original manifest"):
+            release._require_retained_corpus_manifest_binding(manifest, {**receipt, key: value})
+
+
 def test_source_bound_physical_realization_preserves_inputs_and_conditional_lean_text(
         source_bound_physical_context_packet):
     from ipfs_datasets_py.logic.autoformal import legal_corpus_shared_lake as shared

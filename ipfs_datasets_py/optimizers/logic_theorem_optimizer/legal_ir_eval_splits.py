@@ -1448,17 +1448,20 @@ def require_codex_todo_projection_split(
 
 
 def split_guard_from_payload(payload: Mapping[str, Any]) -> LegalIRSplitGuardResult | None:
-    """Check full split manifests and retain restrictions from their saved guards."""
+    """Check split manifest views and retain restrictions from their saved guards."""
 
     nested = payload.get("legal_ir_split_manifest")
     manifests = [nested] if isinstance(nested, Mapping) else []
     assignment_fields = ("assignments", "samples_by_split")
+    compact_campaign = (
+        payload.get("ir_split_schema") == IR_SPLIT_MANIFEST_SCHEMA and "examples" not in payload
+    )
     is_direct = (
         payload.get("schema_version") == LEGAL_IR_EVAL_SPLIT_SCHEMA_VERSION
-        and "examples" in payload
+        and ("examples" in payload or compact_campaign)
     )
     # An envelope can carry an example projection alongside the full manifest.
-    if is_direct and (not manifests or any(field in payload for field in assignment_fields)):
+    if is_direct and (compact_campaign or not manifests or any(field in payload for field in assignment_fields)):
         manifests.append(payload)
 
     current = None
@@ -1466,7 +1469,11 @@ def split_guard_from_payload(payload: Mapping[str, Any]) -> LegalIRSplitGuardRes
     resolved_manifests = []
     try:
         for manifest in manifests:
-            if paired and any(field in manifest for field in assignment_fields) and not any(
+            declares_membership = any(field in manifest for field in assignment_fields)
+            compact_view = (
+                manifest.get("ir_split_schema") == IR_SPLIT_MANIFEST_SCHEMA and "examples" not in manifest
+            )
+            if (compact_view or (paired and declares_membership)) and not any(
                 isinstance(manifest.get(field), Mapping) for field in assignment_fields
             ):
                 return LegalIRSplitGuardResult(passed=False)
@@ -1480,10 +1487,13 @@ def split_guard_from_payload(payload: Mapping[str, Any]) -> LegalIRSplitGuardRes
             nested_view = manifests[0]
             if "examples" in nested_view or any(field in nested_view for field in assignment_fields):
                 # Legacy membership manifests may serialize an empty example list.
-                membership_only = "examples" not in nested_view or any(
-                    isinstance(view.get("examples"), (list, tuple))
-                    and not view["examples"]
-                    and resolved.assignments
+                membership_only = any(
+                    "examples" not in view
+                    or (
+                        isinstance(view["examples"], (list, tuple))
+                        and not view["examples"]
+                        and resolved.assignments
+                    )
                     for view, resolved in zip(manifests, resolved_manifests)
                 )
                 if membership_only:
@@ -1495,14 +1505,23 @@ def split_guard_from_payload(payload: Mapping[str, Any]) -> LegalIRSplitGuardRes
     except (TypeError, ValueError):
         return LegalIRSplitGuardResult(passed=False)
 
-    # Saved restrictions are cumulative. A producer can include an inline
-    # summary and both aliases alongside a recomputed passing manifest.
+    # Saved restrictions are cumulative across direct and nested views.
     guards: list[LegalIRSplitGuardResult] = []
     for view in (payload, nested):
         if not isinstance(view, Mapping):
             continue
         inline = "passed" in view and ("violations" in view or "blocked_operations" in view)
-        for value in (view if inline else None, view.get("legal_ir_split_guard"), view.get("split_guard")):
+        campaign_report = None
+        if view.get("ir_split_schema") == IR_SPLIT_MANIFEST_SCHEMA and "leakage_report" in view:
+            campaign_report = view["leakage_report"]
+            if not isinstance(campaign_report, Mapping):
+                return LegalIRSplitGuardResult(passed=False)
+        for value in (
+            view if inline else None,
+            view.get("legal_ir_split_guard"),
+            view.get("split_guard"),
+            campaign_report,
+        ):
             if isinstance(value, Mapping):
                 guard = _saved_split_guard(value)
                 if guard not in guards:

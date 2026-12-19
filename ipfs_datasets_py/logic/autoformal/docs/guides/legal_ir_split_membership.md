@@ -77,7 +77,10 @@ An operation report can carry both a direct split manifest and a nested
 views before consulting the saved summary. Either view can block an
 operation. Complete views must have the same recomputed canonical digest.
 For a legacy assignment-only view, the guard compares the normalized
-assignment maps. A saved refusal still blocks an agreeing pair.
+assignment maps. The compact `ir_split_manifest.json` from the campaign
+sealer also supplies assignment-only evidence. For either a direct or nested
+campaign manifest, the guard enforces its `leakage_report` alongside any other
+saved restrictions. A saved refusal still blocks an agreeing pair.
 
 ## External expert benchmark inputs
 
