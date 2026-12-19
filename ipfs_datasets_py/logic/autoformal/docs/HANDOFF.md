@@ -12870,6 +12870,8 @@ Ordinary and coordinate cache intake and candidate crosswalk now reopen their ex
 
 Mixed-replay qualification requires one finite nonnegative gradient observation for each existing auxiliary head. The disabled arm still requires zero gradients. The 37 local cases exercised the report checker using authored metadata.
 
+The receipt-bound decoder adapters now select the exact current embedding and worker sources. The local replay compared six retained source conditionings bit for bit and exercised all three adapter preparation and validation paths with zero new model forwards. The 87 producer tests passed. A wrong receipt digest and incompatible archived producer and checkpoint generations still refuse under their original commitments.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer

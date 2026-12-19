@@ -30,7 +30,7 @@ _SELF_SHA = hashlib.sha256(_SELF_PATH.read_bytes()).hexdigest()
 _SPECS = (
     ("conditioning", "ipfs_datasets_py.logic.formalization.autoencoder.legal_compact_content_source_binding_v1",
      "logic/formalization/autoencoder/legal_compact_content_source_binding_v1.py",
-     "6b3afd584ecb2f9628602e46bf49b7fc74f646a0cf2da663aacf43dac1264c33"),
+     "ca0aeb8cd4bc7fc30509fc23da5615ea032a9712471d3bc6a13f600e99d28256"),
     ("source", "ipfs_datasets_py.logic.autoformal.legal_compact_source_context_v1",
      "logic/autoformal/legal_compact_source_context_v1.py",
      "f656ebf0931ef3da782d87ec5308b0068b96d40fcdd1b0b2eb84d07417aa826f"),
@@ -42,7 +42,7 @@ _SPECS = (
      "b3268d7c9652bd3424ab7d8d8b932d3cb6ee12c880164f81ec0e0506882e21cf"),
     ("receipt", "ipfs_datasets_py.optimizers.logic_theorem_optimizer.autoencoder_embedding_production",
      "optimizers/logic_theorem_optimizer/autoencoder_embedding_production.py",
-     "9a269fab7e5f65cd34e45132e23fa15dbae133b28d605575fdfd9b8dfe1bc048"),
+     "e5498424935ad01964fcd84f8982d39967d432e809fd560a6ca3b3f3c2f4e1ff"),
 )
 _AUTHORITY = dict.fromkeys((
     "source_encoder_authenticated", "runtime_cryptographically_attested", "runtime_computation_proven",

@@ -20,9 +20,9 @@ _SELF_PATH = Path(__file__).absolute()
 _SELF_SHA = hashlib.sha256(_SELF_PATH.read_bytes()).hexdigest()
 _SPECS = (
     ("inventory", "logic/formalization/autoencoder/legal_compact_receipt_source_inventory_v1.py",
-     "4beea5c249934f3de32703f35fd40ceecf4887789ae1504b31d0ee4231cd1cea"),
+     "c9241a939795d2546b0c497d04c9e437bf9304773e0557b181c9b7bb7f9a3464"),
     ("custody", "logic/formalization/autoencoder/legal_compact_receipt_bound_source_generation_v1.py",
-     "fb0209563b706bc95ff083ac7e1775020a66261bb5fb95f8a769cd050b78b0a5"),
+     "8c976f37d98fb8237f99ff154dd4d57d15f98d6777f61e2d49bbbd9875049492"),
     ("generation", "logic/formalization/autoencoder/legal_compact_catalog_trained_generation_v1.py",
      "b7977c40648c95afdf81338bdb07b7e92bc0a3e4fdf3de7aa4edfb3c93e31ca1"),
     ("catalog", "logic/formalization/autoencoder/legal_compact_catalog_tokens_v1.py",

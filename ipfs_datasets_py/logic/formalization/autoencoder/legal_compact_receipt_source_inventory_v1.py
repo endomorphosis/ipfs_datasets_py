@@ -21,7 +21,7 @@ from ipfs_datasets_py.logic.formalization.autoencoder import (
     legal_compact_receipt_bound_source_generation_v1 as custody,
 )
 
-CUSTODY_SOURCE_SHA256 = "fb0209563b706bc95ff083ac7e1775020a66261bb5fb95f8a769cd050b78b0a5"
+CUSTODY_SOURCE_SHA256 = "8c976f37d98fb8237f99ff154dd4d57d15f98d6777f61e2d49bbbd9875049492"
 
 
 def _prepare_inventory(data, loaded, fence, references, source_checks, frozen, source_resolver, offered=None):
