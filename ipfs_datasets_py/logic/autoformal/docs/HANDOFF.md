@@ -12866,6 +12866,10 @@ The source-context inventory, cache intake and candidate crosswalk use current e
 
 The head test restores the prior PyTorch device mode after exercising the meta-device refusal. The grouped local regression preserves the original call-count and loss assertions in the subsequent training controls.
 
+Ordinary and coordinate cache intake and candidate crosswalk now reopen their exact current source owners. The 119 local cases preserved the saved record, source, and fixture authority boundaries. Two original real-cache fixtures stayed skipped because their inputs were unconfigured.
+
+Mixed-replay qualification requires one finite nonnegative gradient observation for each existing auxiliary head. The disabled arm still requires zero gradients. The 37 local cases exercised the report checker using authored metadata.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer

@@ -30,6 +30,7 @@ require, digest, read_ref, ref, write, sha = previous.require, previous.digest, 
 SCHEMA = 'legal-mixed-replay-independent-qualification/v1'
 SEEDS = (1729, 1730, 1731)
 ARMS = {'mixed_continuation': False, 'mixed_grounding': True}
+AUXILIARY_GRADIENT_HEADS = {'trigger_boundary', 'trigger_modality', 'actor_boundary'}
 PANEL_COUNTS = {'tuning_earlier': 96, 'tuning_new': 96, 'fresh': 144,
                 'earlier_regression': 192, 'exposed_regression': 150}
 FALSE = {'qualified': False, 'admitted': False, 'production_ready': False,
@@ -158,6 +159,10 @@ def verify_batch_report(report, predecessor, checkpoint, training, *, enabled):
             'complete per-batch training evidence required')
     require(report['checkpoint_sha256'] == digest(checkpoint) and report['domain_exposures'] == {'earlier': 2400, 'new': 2400},
             'stage checkpoint or balanced exposure count differs')
+    norms = report.get('auxiliary_gradient_norm_max')
+    require(type(norms) is dict and norms.keys() == AUXILIARY_GRADIENT_HEADS
+            and all(type(value) in (int, float) and 0 <= value <= sys.float_info.max for value in norms.values()),
+            'complete finite nonnegative auxiliary gradient norms required')
     seen = {'earlier': Counter(), 'new': Counter()}
     for ordinal, (exposure, parts, loss) in enumerate(zip(report['batch_exposures'], report['batch_loss_components'], report['batch_losses']), start + 1):
         indices = expected_batch(checkpoint['config']['seed'], ordinal, pools)
@@ -184,7 +189,7 @@ def verify_batch_report(report, predecessor, checkpoint, training, *, enabled):
     require(len(set(report['changed_parameter_names'])) == len(report['changed_parameter_names'])
         and sorted(report['changed_parameter_names']) == actual_changes, 'changed parameter inventory differs')
     if not enabled:
-        require(all(value == 0. for value in report['auxiliary_gradient_norm_max'].values()), 'disabled grounding head gradient is nonzero')
+        require(all(value == 0. for value in norms.values()), 'disabled grounding head gradient is nonzero')
         require(all(checkpoint['model_state'][name] == predecessor['model_state'][name] for name in checkpoint['model_state']
             if name.startswith(('trigger_boundary.', 'trigger_modality.', 'actor_boundary.'))), 'disabled auxiliary parameters changed')
     for domain, rows in pools.items():
