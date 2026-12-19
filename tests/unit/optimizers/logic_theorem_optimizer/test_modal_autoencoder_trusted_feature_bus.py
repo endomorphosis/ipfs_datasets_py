@@ -314,6 +314,8 @@ def test_feedback_decision_requires_complete_bounded_inspection(size, depth, exp
     "exact", "legacy", "sibling", "explicit-global", "swapped-sample", "stale-modal",
     "outer-sample", "outer-modal", "child-alias", "child-holdout", "report-only",
     "candidate-rejected", "hammer-rejected", "outer-copy", "outer-holdout", "ambiguous",
+    "eligible", "ineligible-sibling", "ineligible-item", "ineligible-report",
+    "ineligible-candidate", "ineligible-outer", "ineligible-late", "malformed-eligibility",
 ])
 def test_direct_feedback_matches_observed_sample_and_ancestry(case):
     sample = build_us_code_sample(
@@ -338,6 +340,28 @@ def test_direct_feedback_matches_observed_sample_and_ancestry(case):
             "accepted": False,
             "verified_guidance": [dict(item, guidance_id="rejected-sibling")],
         })
+    elif case == "eligible":
+        for layer in (item, report, candidate, given):
+            layer["eligible_for_training"] = True
+    elif case == "ineligible-sibling":
+        given["candidate_results"].insert(0, {
+            "eligible_for_training": False,
+            "verified_guidance": [dict(item, guidance_id="ineligible-sibling")],
+        })
+    elif case == "ineligible-item":
+        item["eligible_for_training"] = False
+        given["eligible_for_training"] = True
+    elif case == "ineligible-report":
+        report["eligible_for_training"] = False
+    elif case == "ineligible-candidate":
+        candidate["eligible_for_training"] = False
+    elif case == "ineligible-outer":
+        given["eligible_for_training"] = False
+        item["eligible_for_training"] = True
+    elif case == "ineligible-late":
+        item["observations"] = [{} for _ in range(80)] + [{"eligible_for_training": False}]
+    elif case == "malformed-eligibility":
+        report["eligible_for_training"] = "true"
     elif case == "explicit-global":
         samples = {}
     elif case == "swapped-sample":
@@ -372,7 +396,7 @@ def test_direct_feedback_matches_observed_sample_and_ancestry(case):
         given, samples_by_id=samples, learning_rate=0.5, allow_global_updates=True,
     )
     assert json.dumps(given, sort_keys=True) == supplied
-    if case in {"exact", "legacy", "sibling", "explicit-global"}:
+    if case in {"exact", "legacy", "sibling", "explicit-global", "eligible", "ineligible-sibling"}:
         assert result["applied_count"] == 1
         assert model.state.applied_leanstral_guidance_ids == [item["guidance_id"]]
         assert result["sample_aware_update_count"] == int(case != "explicit-global")
@@ -383,6 +407,7 @@ def test_direct_feedback_matches_observed_sample_and_ancestry(case):
 
 @pytest.mark.parametrize("case", [
     "plain", "foreign-selector", "holdout", "global-with-formula", "disagreeing-hashes", "trusted-false",
+    "ineligible", "numeric-eligibility", "unknown-eligibility",
 ])
 def test_explicit_global_feedback_cannot_override_a_different_selection(case):
     item = dict(_trusted_guidance(), sample_id="missing")
@@ -397,6 +422,10 @@ def test_explicit_global_feedback_cannot_override_a_different_selection(case):
         item["target_modal_ir_hash"] = "1" * 64
     elif case == "trusted-false":
         item["trusted"] = False
+    elif case in {"ineligible", "numeric-eligibility", "unknown-eligibility"}:
+        item["eligible_for_training"] = {
+            "ineligible": False, "numeric-eligibility": 1, "unknown-eligibility": None,
+        }[case]
     model = AdaptiveModalAutoencoder(compute_device="python")
     before = json.dumps(model.state.to_dict(), sort_keys=True)
     report = model.apply_leanstral_guidance(
@@ -406,3 +435,15 @@ def test_explicit_global_feedback_cannot_override_a_different_selection(case):
     assert report["applied_count"] == int(expected)
     if not expected:
         assert json.dumps(model.state.to_dict(), sort_keys=True) == before
+
+
+@pytest.mark.parametrize("flag", [True, False, 1, "true", None])
+def test_training_eligibility_can_only_restrict_verified_features(flag):
+    item = dict(_trusted_guidance(), eligible_for_training=flag)
+    packet = build_trusted_hammer_leanstral_feature_bus(item)
+    assert packet.trusted is (flag is True)
+    assert bool(packet.feature_keys) is (flag is True)
+    assert bool(packet.target_views) is (flag is True)
+    for field in ("trusted", "accepted", "proof_checked"):
+        del item[field]
+    assert not build_trusted_hammer_leanstral_feature_bus(item).trusted

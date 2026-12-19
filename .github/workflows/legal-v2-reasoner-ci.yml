@@ -15,6 +15,8 @@ on:
       - "tests/unit/logic/**"
       - "tests/unit_tests/logic/modal/test_leanstral*.py"
       - "tests/unit_tests/logic/test_phase4_integration.py"
+      - "tests/unit/optimizers/logic_theorem_optimizer/test_modal_autoencoder_hammer_guidance.py"
+      - "tests/unit/optimizers/logic_theorem_optimizer/test_modal_autoencoder_trusted_feature_bus.py"
       - "tests/unit/optimizers/logic_theorem_optimizer/test_proof_feedback_ablation.py"
       - "tests/integration/logic/test_canonical_semantic_roundtrip.py"
       - "tests/unit_tests/logic/deontic/test_legal_norm_ir.py"
@@ -93,6 +95,8 @@ on:
       - "tests/unit/logic/**"
       - "tests/unit_tests/logic/modal/test_leanstral*.py"
       - "tests/unit_tests/logic/test_phase4_integration.py"
+      - "tests/unit/optimizers/logic_theorem_optimizer/test_modal_autoencoder_hammer_guidance.py"
+      - "tests/unit/optimizers/logic_theorem_optimizer/test_modal_autoencoder_trusted_feature_bus.py"
       - "tests/unit/optimizers/logic_theorem_optimizer/test_proof_feedback_ablation.py"
       - "tests/integration/logic/test_canonical_semantic_roundtrip.py"
       - "tests/unit_tests/logic/deontic/test_legal_norm_ir.py"
@@ -765,6 +769,8 @@ jobs:
           tests/unit/logic/modal/test_leanstral_failure_branch_candidates.py \
           tests/unit/logic/modal/test_leanstral_hammer_rule_gap_report.py \
           tests/unit/logic/test_formula_generation_metrics.py \
+          tests/unit/optimizers/logic_theorem_optimizer/test_modal_autoencoder_hammer_guidance.py \
+          tests/unit/optimizers/logic_theorem_optimizer/test_modal_autoencoder_trusted_feature_bus.py \
           tests/unit/optimizers/logic_theorem_optimizer/test_proof_feedback_ablation.py \
           tests/unit_tests/logic/test_phase4_integration.py::TestNativeProofStructuralIdentity \
           tests/unit/logic/integration/test_trusted_feedback_weight_updates.py \
