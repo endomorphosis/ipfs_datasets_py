@@ -734,6 +734,28 @@ def test_reviewed_updated_clock_can_replay_the_same_stable_admission(monkeypatch
     assert [replay["at_time_utc"] for replay in replays[1:]] == ["2026-11-08T08:01:00Z"] * 2
 
 
+def test_reviewed_admission_digest_streams_without_detaching(monkeypatch):
+    norm = owner._reviewed_admission_owner().norm
+    inputs = {"é": b"whole source", "typed": [True, 1, 1.0, -0.0, None, "source"]}
+    _, expected = owner._reviewed_snapshot(inputs)
+    inputs_other_zero = {**inputs, "typed": [True, 1, 1.0, 0.0, None, "source"]}
+    _, other_zero = owner._reviewed_snapshot(inputs_other_zero)
+    assert expected != other_zero
+    invalid = {"typed": float("nan")}
+    with pytest.raises(owner.SourceSpanConsumerBindingError) as detached:
+        owner._reviewed_snapshot(invalid)
+
+    def reject_detach(*args, **kwargs):
+        pytest.fail("digest-only admission check detached the input tree")
+
+    monkeypatch.setattr(norm, "_snapshot", reject_detach)
+    assert owner.reviewed_admission_inputs_sha256(inputs) == expected
+    assert owner.reviewed_admission_inputs_sha256(inputs_other_zero) == other_zero
+    with pytest.raises(type(detached.value)) as streamed:
+        owner.reviewed_admission_inputs_sha256(invalid)
+    assert str(streamed.value) == str(detached.value)
+
+
 @pytest.mark.parametrize("damage", ["raw_source", "request_raw"])
 def test_reviewed_admission_input_commitment_preserves_exact_bytes(monkeypatch, damage):
     rows, options, _ = reviewed_case(monkeypatch)
