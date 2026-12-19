@@ -13258,6 +13258,12 @@ Registered extension binders now scope over both wrapper arguments and payload c
 
 The external benchmark now separates citation label credit from source-anchor coverage. Coverage needs a single claim with the exact declared source ID and span. Missing predictions, missing reference spans and conflicting observations remain in the enrolled denominator. A controlled two-packet example retains two accepted legacy outcomes and measures one complete source-anchor match. All 462 local reports and promotion checks passed. The measurement concerns reported anchors. Source-byte and legal correspondence checks retain their separate evidence.
 
+Semantic and external benchmark reports now leave graph isomorphism unmeasured when only one side supplies the graph, including an explicitly empty graph. An independently supplied numerical score cannot fill that gap in a raw pair. Both sides explicitly reporting an empty graph still gives a measured empty comparison. The legacy convention for pairs that both omit graph data is retained. Five baseline cases reproduced the coverage gap, and 931 local metric, benchmark, and promotion checks passed.
+
+The ordinary deontic bridge now uses the typed deadline recognizer to abstain when a calendar condition or exception would be reduced to an opaque atom. Typed deadline lowering and ordinary quoted literals retain their existing behavior. Twelve baseline regressions reproduced the guard gap, and 778 local bridge and temporal checks passed. The 13 installed Lean selectors were outside this qualification.
+
+The existing physical replay workflow can now preserve checked fictional fixture packets with their project manifest, prepared and executed inputs, compiled modules, and command logs. Its collector rechecks the live receipt, file roles, and bounded member digests before retaining a packet. Seven baseline regressions reproduced the retention gap, and 13 local collector checks passed. This qualification covered the collector without running installed Lean or hosted CI.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer

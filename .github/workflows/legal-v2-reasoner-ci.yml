@@ -1235,6 +1235,7 @@ jobs:
         WHOLE_NORM_JUNIT
       if: ${{ matrix.group == 'native' }}
     - name: Run selected installed Lean physical replay controls
+      id: physical-replay
       if: ${{ matrix.group == 'physical-replay' }}
       env:
         PYTHONPATH: ${{ github.workspace }}
@@ -1267,11 +1268,15 @@ jobs:
           "${replay_nodes[@]}" \
           --basetemp=physical-native-replay-cases -q --tb=short --junitxml=physical-native-replay-junit.xml
         python - "${replay_tests[@]}" <<'PHYSICAL_REPLAY_JUNIT'
+        from contextlib import ExitStack
         import hashlib
         import json
         import os
         from pathlib import Path
+        import re
+        import stat
         import sys
+        from tempfile import TemporaryDirectory
         import xml.etree.ElementTree as ET
 
         root = ET.parse("physical-native-replay-junit.xml").getroot()
@@ -1286,6 +1291,29 @@ jobs:
                        if node.tag in {"testsuite", "testsuites"} for field in ("failures", "errors", "skipped"))):
             raise SystemExit("expected each selected installed Lean replay case to pass exactly once")
 
+        def read_selected_file(path, cap):
+            with ExitStack() as opened:
+                parent = os.open(".", os.O_RDONLY | os.O_DIRECTORY)
+                opened.callback(os.close, parent)
+                for part in path.parts[:-1]:
+                    parent = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+                    opened.callback(os.close, parent)
+                fd = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
+                opened.callback(os.close, fd)
+                before = os.fstat(fd)
+                if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1 or before.st_size > cap:
+                    raise ValueError("not a bounded ordinary file")
+                with open(fd, "rb", closefd=False) as stream:
+                    raw = stream.read(before.st_size + 1)
+                after = os.fstat(fd)
+                current = os.stat(path.name, dir_fd=parent, follow_symlinks=False)
+                def identity(s):
+                    return (s.st_dev, s.st_ino, s.st_mode, s.st_nlink, s.st_uid, s.st_gid,
+                            s.st_size, s.st_mtime_ns, s.st_ctime_ns)
+                if len(raw) != before.st_size or identity(before) != identity(after) or identity(after) != identity(current):
+                    raise ValueError("file changed during collection")
+                return raw
+
         def read_receipt(case, directory, theorem_count):
             receipts = [
                 path for path in Path("physical-native-replay-cases").glob(f"*/{directory}/build-receipt.json")
@@ -1295,8 +1323,10 @@ jobs:
                 raise SystemExit(f"expected one retained physical replay build receipt in {directory}")
             # This file is reopened after pytest exits. Keep only the bytes checked by this case.
             pins = case.findall("./properties/property[@name='physical_build_receipt_sha256']")
-            with receipts[0].open("rb") as stream:
-                raw = stream.read(1024**2 + 1)
+            try:
+                raw = read_selected_file(receipts[0], 1024**2)
+            except (OSError, ValueError) as error:
+                raise SystemExit(f"cannot read the checked build receipt for {case.get('name')}: {error}") from error
             if (not 0 < len(raw) <= 1024**2 or len(pins) != 1
                     or pins[0].get("value") != hashlib.sha256(raw).hexdigest()):
                 raise SystemExit(f"expected the checked build receipt for {case.get('name')}")
@@ -1312,7 +1342,59 @@ jobs:
                     or len(axiom_lists) != theorem_count
                     or any(axioms != [] for axioms in axiom_lists.values())):
                 raise SystemExit(f"expected the full native build with empty axiom dependencies in {directory}")
-            return raw, receipt
+            return raw, receipt, receipts[0].parent
+
+        def read_packet(directory, raw, receipt):
+            # Use the roles committed by the checked receipt, never a recursive filesystem inventory.
+            try:
+                if receipt["provenance_kind"] != "fictional_fixture":
+                    raise ValueError("only the already-selected fictional fixture can be retained")
+                sources = receipt["executed_project_sha256"]
+                if (not 1 <= len(sources) <= 78 or "corpus-manifest.json" in sources
+                        or any(not 0 < len(name) <= 512
+                               or re.fullmatch(r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*", name) is None
+                               or any(part in {".", ".."} for part in name.split("/"))
+                               for name in sources)):
+                    raise ValueError("invalid executed source roster")
+                modules = receipt["compiled_modules"]
+                if (not 1 <= len(modules) <= 11 or len(modules) != len(set(modules))
+                        or any(re.fullmatch(r"[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)*", module) is None
+                               for module in modules)):
+                    raise ValueError("invalid compiled module roster")
+                compiled = {module.replace(".", "/") + ".olean" for module in modules}
+                artifacts = {".lake/build/lib/lean/" + name: "compiled/" + name for name in compiled}
+                logs = {"stdout.txt", "stderr.txt", "runner-error.txt"}
+                if (receipt["artifact_files"] != artifacts
+                        or set(receipt["artifact_sha256"]) != set(artifacts)
+                        or set(receipt["artifact_bytes"]) != set(artifacts)
+                        or set(receipt["log_sha256"]) != logs or set(receipt["log_bytes"]) != logs
+                        or any(type(size) is not int or not 0 < size <= 8 * 1024**2
+                               for size in receipt["artifact_bytes"].values())
+                        or any(type(size) is not int or not 0 <= size <= 8 * 1024**2
+                               for size in receipt["log_bytes"].values())):
+                    raise ValueError("invalid compiled artifact or log roster")
+                pins = {"project/corpus-manifest.json": (receipt["preparation_manifest_sha256"], None)}
+                for folder in ("project", "executed-inputs"):
+                    pins.update({folder + "/" + name: (digest, None) for name, digest in sources.items()})
+                pins.update({path: (receipt["artifact_sha256"][name], receipt["artifact_bytes"][name])
+                             for name, path in artifacts.items()})
+                pins.update({name: (receipt["log_sha256"][name], receipt["log_bytes"][name]) for name in logs})
+                remaining = 48 * 1024**2 - len(raw)
+                packet = {"build-receipt.json": raw}
+                for name, (digest, size) in sorted(pins.items()):
+                    if not isinstance(digest, str) or re.fullmatch(r"[0-9a-f]{64}", digest) is None:
+                        raise ValueError("invalid packet member pin")
+                    cap = 8 * 1024**2 if size is None else size
+                    body = read_selected_file(directory / name, min(remaining, cap))
+                    if hashlib.sha256(body).hexdigest() != digest or (size is not None and len(body) != size):
+                        raise ValueError(f"packet member differs from its checked pin: {name}")
+                    packet[name] = body
+                    remaining -= len(body)
+                if json.loads(packet["project/corpus-manifest.json"])["file_sha256"] != sources:
+                    raise ValueError("manifest differs from the executed source roster")
+                return packet
+            except (KeyError, OSError, TypeError, ValueError) as error:
+                raise SystemExit(f"cannot retain the selected fixture packet: {error}") from error
 
         nested = shard in {"4", "5", "6"}
         modal = shard == "7"
@@ -1321,7 +1403,7 @@ jobs:
             directory = "actual-source-bound-realization"
         elif modal:
             directory = "actual-modal-baseline"
-        raw, receipt = read_receipt(cases[0], directory, 40 if nested else 30)
+        raw, receipt, source = read_receipt(cases[0], directory, 40 if nested else 30)
         if nested and (receipt["definition_application_profile"] != "nested-whole-norm-definition-expansion/v1"
                        or len(receipt["compiled_modules"]) != 11
                        or len(receipt["definition_application_obligations"]) != 6):
@@ -1331,16 +1413,30 @@ jobs:
                       or len(receipt["compiled_modules"]) != 10
                       or len(receipt["definition_application_obligations"]) != 4):
             raise SystemExit("expected the complete source-bound modal expansion and its compiled modules")
+        packets = {"primary": read_packet(source, raw, receipt)}
         if shard == "3":
             if receipt["schema"] != "legal-reviewed-physical-definition-realization-native-build/v2":
                 raise SystemExit("expected the official dual-view physical build receipt")
-            signed_raw, signed_receipt = read_receipt(cases[1], "actual-source-bound-realization", 30)
+            signed_raw, signed_receipt, signed_source = read_receipt(cases[1], "actual-source-bound-realization", 30)
             if (signed_receipt["schema"] != "legal-reviewed-source-bound-definition-realization-native-build/v2"
                     or signed_receipt["definition_application_profile"] != "whole-norm-definition-expansion/v1"
                     or signed_receipt["instance_identity_profile"] != "reviewed-source-use/v1"
                     or len(signed_receipt["compiled_modules"]) != 10
                     or len(signed_receipt["definition_application_obligations"]) != 4):
                 raise SystemExit("expected the complete direct signed-source expansion and its compiled modules")
+            packets["direct-signed"] = read_packet(signed_source, signed_raw, signed_receipt)
+        output = Path("physical-native-replay-packets")
+        if os.path.lexists(output):
+            raise SystemExit("selected fixture packet destination already exists")
+        with TemporaryDirectory(prefix=".physical-packets-", dir=".") as staged:
+            for label, packet in packets.items():
+                for name, body in packet.items():
+                    destination = Path(staged) / label / name
+                    destination.parent.mkdir(parents=True, exist_ok=True)
+                    with destination.open("xb") as stream:
+                        stream.write(body)
+            os.rename(staged, output)
+        if shard == "3":
             with open("physical-native-direct-signed-build-receipt.json", "xb") as stream:
                 stream.write(signed_raw)
         with open("physical-native-replay-build-receipt.json", "xb") as stream:
@@ -1385,6 +1481,13 @@ jobs:
           native-preservation-cases/**/installed-threshold-*/**
           native-preservation-cases/**/installed-mixed-*/**
           native-preservation-cases/**/actual-whole-norm-definition-application/**
+    - name: Retain complete checked fictional physical replay packets
+      if: ${{ matrix.group == 'physical-replay' && steps.physical-replay.outcome == 'success' }}
+      uses: actions/upload-artifact@v4
+      with:
+        name: legal-autoformal-${{ matrix.lane }}-checked-packets-v3
+        if-no-files-found: error
+        path: physical-native-replay-packets/
     - name: Retain bounded validation shard evidence
       if: ${{ always() && (matrix.group == 'cpu' || matrix.group == 'parent') }}
       uses: actions/upload-artifact@v4

@@ -18,7 +18,7 @@ from pathlib import Path
 import re
 
 from . import legal_family_routes as routes
-from ..TDFOL import tdfol_core as t
+from ..TDFOL import compiler_repairs, tdfol_core as t
 from ..CEC.native import dcec_core as d
 from ..intent_ir.formalize.modal_projections import _ast
 from ..legal_ir.canonical_contracts import CanonicalRoundTripIR
@@ -78,9 +78,11 @@ def _text(value, label):
 
 
 def _pins():
+    paths = (Path(qualified.__file__), Path(compiler_repairs.__file__), Path(__file__))
     return routes.producer_pins() | {
-        str(Path(qualified.__file__).resolve()): hashlib.sha256(Path(qualified.__file__).read_bytes()).hexdigest(),
-        str(Path(__file__).resolve()): hashlib.sha256(Path(__file__).read_bytes()).hexdigest()}
+        str(path.resolve()): hashlib.sha256(path.read_bytes()).hexdigest()
+        for path in paths
+    }
 
 
 _IMPORTED_PINS = _pins()
@@ -89,6 +91,11 @@ _IMPORTED_PINS = _pins()
 def producer_pins():
     _require(_pins() == _IMPORTED_PINS, "source family bridge producer changed since import")
     return dict(_IMPORTED_PINS)
+
+
+def _is_temporal_qualifier(literal):
+    return (_KNOWN_TIME_LITERAL.fullmatch(literal) is not None
+            or compiler_repairs.parse_temporal_deadline(literal) is not None)
 
 
 def _candidate(value):
@@ -109,7 +116,7 @@ def _candidate(value):
             _require(type(rule[facet]) is list and len(rule[facet]) <= 16, "bounded qualifier list required")
             for literal in rule[facet]:
                 _text(literal, "qualifier literal")
-                _require(facet == "temporal" or not _KNOWN_TIME_LITERAL.fullmatch(literal),
+                _require(facet == "temporal" or not _is_temporal_qualifier(literal),
                          "recognized temporal literal cannot become an opaque activation or exception predicate")
         _require(not rule["temporal"], "temporal and calendar qualifiers require another explicit profile")
         for facet in ("actor", "action"):
@@ -524,7 +531,7 @@ _LITERAL_GUARD_ATOM = re.compile(
 def literal_guard_expression(literal: str) -> dict:
     """Declare one unanalysed source literal as a proposition at evaluation time."""
     _text(literal, "guard literal")
-    _require(not _KNOWN_TIME_LITERAL.fullmatch(literal), "temporal literal needs an explicit clock")
+    _require(not _is_temporal_qualifier(literal), "temporal literal needs an explicit clock")
     return {"op": "atom", "predicate": {"name": _LITERAL_HOLDS, "arguments": [literal]}}
 
 
