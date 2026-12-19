@@ -1592,8 +1592,14 @@ The context carries its own multi-use profile and matches the exact
 graph, declaration, admission and preservation project before generation.
 The new preparation selects both original source definitions and chains
 the signed uses in order. A verified preparation records unexecuted Lean
-source and conditional obligations. Native physical execution, retained
-release replay and admission have separate profile gates.
+source and conditional obligations. Native V7 reuses the grouped theorem
+validator to check both physical definition instances and the complete
+roster under the original cap. The four-unit fixture has 38 obligations.
+The original physical context and producer pins remain part of the
+realization identity. Actual issuance borrows the
+existing SDK child scope from the live parent and uses whole-project
+mode. The single-theorem planner has its own premise contract. Retained
+Native replay checks the original packet and regenerates the project.
 
 ## Retained type observations and storage
 

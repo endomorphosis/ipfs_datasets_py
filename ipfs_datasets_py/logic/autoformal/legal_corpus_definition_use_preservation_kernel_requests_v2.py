@@ -468,6 +468,9 @@ def prepare_reviewed_physical_whole_norm_kernel_request_v2(
     from . import legal_corpus_shared_lake as shared
     from ..ir_core import claims, protocols
 
+    _need(realization_arguments.get('definition_application_profile')
+          != shared.REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE,
+          'physical multi-use realization requires a whole-project observation without a planned request')
     _need(resource_profile is None or (
         type(resource_profile) is str and resource_profile == PHYSICAL_WHOLE_PROJECT_RESOURCE_PROFILE),
         'exact physical whole-project resource profile required')

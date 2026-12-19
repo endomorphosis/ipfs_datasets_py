@@ -10423,12 +10423,14 @@ def test_source_bound_physical_multi_use_replays_exact_grouped_evidence(source_b
     assert companions.count([asts[dependent], asts[governing], graph["admission_record"]["record_cid"]]) == 1
 
 
-def test_source_bound_physical_multi_use_preserves_grouped_lean_preparation(source_bound_physical_multi_use_packet):
+def test_source_bound_physical_multi_use_preserves_grouped_lean_preparation(
+        source_bound_physical_multi_use_packet, monkeypatch):
     from ipfs_datasets_py.logic.autoformal import (
         legal_corpus_definition_use_native_v2 as native,
         legal_corpus_shared_lake as shared,
         legal_release_coordinator_v1 as release,
     )
+    from tests.unit.logic.autoformal.test_legal_corpus_definition_use_native_v2 import reviewed_retained_no_tools_v2
 
     packet = source_bound_physical_multi_use_packet
     profile = "nested-multi-use-whole-norm-definition-expansion/v1"
@@ -10458,7 +10460,46 @@ def test_source_bound_physical_multi_use_preserves_grouped_lean_preparation(sour
     assert manifest["training_mask"] == manifest["evaluation_gold_mask"] == 0
 
     checked_options = dict(options, expected_realization_sha256=shared.reviewed_preservation_corpus_sha256(offered))
-    assert shared.validate_reviewed_physical_definition_realization_corpus_v2(offered, *arguments, **checked_options) == offered
+    reviewed_retained_no_tools_v2(monkeypatch)
+    checked = native.validate_reviewed_physical_definition_realization_native_v2(offered, *arguments, **checked_options)
+    assert checked == offered
+
+    bindings = manifest["theorem_bindings"]
+    (conditional_index, conditional), = [
+        (index, row["binding"]) for index, row in enumerate(bindings)
+        if row["binding"]["kind"] == "whole_norm_definition_expansion"
+        and row["binding"].get("unit_id") == duty["unit_id"]
+    ]
+    (first_index, first_occurrence), (_, second_occurrence) = [
+        (index, row["binding"]) for index, row in enumerate(bindings)
+        if row["binding"]["kind"] == "exact_reviewed_head_occurrence_with_source"
+        and row["binding"].get("unit_id") == duty["unit_id"]
+    ]
+    assert conditional["source_definition_unit_ids"] == [
+        first["definition_unit_id"], second["definition_unit_id"]]
+    assert conditional["definition_use_record_cids"] == [
+        first["definition_use_record_cid"], second["definition_use_record_cid"]]
+    assert first_occurrence["source_typed_path"] != second_occurrence["source_typed_path"]
+    for message, index, changes in (
+        ("exact independent original definition premises", conditional_index,
+         {"source_definition_unit_ids": conditional["source_definition_unit_ids"][:1]}),
+        ("complete ordered signed definition applications", conditional_index,
+         {"definition_use_record_cids": list(reversed(conditional["definition_use_record_cids"]))}),
+        ("exact signed source path and body binding", first_index,
+         {key: second_occurrence[key] for key in ("source_typed_path", "logical_child_indices")}),
+    ):
+        altered = list(bindings)
+        altered[index] = {**bindings[index], "binding": {**bindings[index]["binding"], **changes}}
+        damaged = seal_record({
+            **{key: value for key, value in manifest.items() if key not in {"record_cid", "cid_scope"}},
+            "theorem_bindings": altered,
+        })
+        assert damaged["record_cid"] != manifest["record_cid"]
+        with pytest.raises(ValueError, match=message):
+            native._reviewed_physical_definition_realization_native_manifest(
+                damaged, shared, instance_identity_profile=options["instance_identity_profile"],
+                definition_application_profile=profile, source_bound=True)
+
     with pytest.raises(ValueError, match="another selected realization profile"):
         shared.prepare_reviewed_physical_definition_realization_corpus_v2(*arguments,
             **dict(options, definition_application_profile="whole-norm-definition-expansion/v1"))
@@ -10472,7 +10513,3 @@ def test_source_bound_physical_multi_use_preserves_grouped_lean_preparation(sour
         release.validate_reviewed_physical_realization_context_v2(packet["raw"],
             expected_request_sha256=packet["request_sha256"],
             **dict(packet["source_options"], expected_bound_component_inputs_sha256="0" * 64))
-    with pytest.raises(ValueError, match="fixed joint source-use whole-norm profiles"):
-        native._reviewed_physical_definition_realization_native_manifest(manifest, shared,
-            instance_identity_profile=options["instance_identity_profile"],
-            definition_application_profile=profile, source_bound=True)

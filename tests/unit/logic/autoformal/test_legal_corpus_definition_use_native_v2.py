@@ -9837,6 +9837,178 @@ def test_multi_use_definition_packets_require_nonphysical_source_bound_source_us
             other(packet, **profiles)
 
 
+@pytest.fixture(scope="module")
+def physical_multi_use_profiles():
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_shared_lake as shared
+
+    return {
+        "instance_identity_profile": shared.REVIEWED_SOURCE_USE_IDENTITY_PROFILE,
+        "definition_application_profile": shared.REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE,
+    }
+
+
+@pytest.fixture(scope="module")
+def physical_multi_use_wire_receipt(physical_multi_use_profiles):
+    """Author a wire-shape fixture with no compiler execution or proof authority."""
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_shared_lake as shared
+
+    units = []
+    for name in ("dependent", "governing", "duty", "permission"):
+        unit = {
+            field: contracts.cid_for_dag_json({"fixture": name, "field": field}) for field in (
+                "source_version_cid", "source_occurrence_cid",
+                "graph_unit_record_cid", "graph_ast_record_cid", "scope_record_cid", "interpretation_record_cid",
+            )
+        }
+        unit.update(unit_id=f"fixture:{name}", complete_ir_sha256=sha(name.encode()))
+        source = shared._reviewed_source_use_child_args(unit)
+        units.append({
+            **unit, "instance_module": f"Fixture.{name}",
+            "source_use_binding": source["source_use_binding"],
+            "source_use_binding_sha256": source["expected_source_use_binding_sha256"],
+        })
+    source_binding = {
+        "bound_component_identity": {
+            "schema": "legal-bound-norm-component-preparation/v2",
+            "profile": "declared-source-binding-to-complete-mixed-sort-norm-preparation/v2",
+            "bound_component_report_sha256": sha(b"fictional multi-use report"),
+        },
+        "bound_component_inputs_sha256": sha(b"fictional multi-use history"),
+    }
+    context = contracts.seal_record({
+        **source_binding, **physical_multi_use_profiles,
+        "schema": "legal-reviewed-source-bound-physical-realization-context/v3",
+        "profile": "source-bound-source-use-multi-use-whole-norm-physical-crosswalk-evidence-only/v1",
+        "physical_request_sha256": sha(b"fictional physical crosswalk"),
+    })
+    fields = native._REVIEWED_DEFINITION_REALIZATION_CORE_FIELDS | native._PHYSICAL_REALIZATION_BINDINGS_V2
+    receipt = {key: None for key in fields - {"record_cid", "cid_scope"}}
+    application = physical_multi_use_profiles["definition_application_profile"]
+    receipt.update({
+        **source_binding, **physical_multi_use_profiles,
+        "schema": "legal-reviewed-source-bound-physical-definition-realization-native-build/v3",
+        "profile": "replayed-reviewed-source-bound-physical-definition-realization-native-build/v3"
+                   "+reviewed-source-use/v1+" + application,
+        "physical_context": context, "physical_context_sha256": sha(canonical(context)),
+        "physical_bridge_version": 2, "units": units,
+        "definition_applications": [{
+            "unit_id": units[2]["unit_id"],
+            "applications": [
+                {"definition_unit_id": unit["unit_id"]} for unit in units[:2]
+            ],
+        }],
+        "definition_application_obligations": [
+            "Fixture.duty_expansion_source_exact", "Fixture.duty_whole_norm_definition_expansion",
+        ],
+        "support_profile": {}, "constructed_model_only": False, "build_passed": False,
+        "conditional_proofs_verified": False, "training_mask": 0, "evaluation_gold_mask": 0,
+        "authority": dict.fromkeys(native.AUTHORITY, False),
+    })
+    return contracts.seal_record(receipt)
+
+
+def test_physical_multi_use_wire_requires_exact_v7_receipt(
+        physical_multi_use_profiles, physical_multi_use_wire_receipt):
+    format_receipt = native.reviewed_physical_definition_realization_receipt_bytes_v2
+    packet_sha256 = native.reviewed_physical_definition_realization_packet_sha256_v2
+    receipt = physical_multi_use_wire_receipt
+    selected = dict(physical_multi_use_profiles, source_bound=True)
+    raw = canonical(receipt)
+    assert format_receipt(receipt, **selected) == raw
+    packet = (("build-receipt.json", raw), ("review.txt", b"fixture wire"))
+    inventory = [{"path": name, "bytes": len(body), "sha256": sha(body)} for name, body in packet]
+    assert packet_sha256(packet, **selected) == sha(canonical(inventory))
+
+    with pytest.raises(ValueError, match="fixed joint source-use whole-norm profiles"):
+        format_receipt(receipt, **physical_multi_use_profiles)
+    with pytest.raises(ValueError, match="source-bound"):
+        packet_sha256(packet, **physical_multi_use_profiles)
+    with pytest.raises(ValueError, match="source-bound"):
+        packet_sha256(packet, **dict(selected, instance_identity_profile=None))
+
+    wrong = contracts.seal_record({
+        **{key: value for key, value in receipt.items() if key not in ("record_cid", "cid_scope")},
+        "profile": receipt["profile"].rpartition("+")[0] + "+whole-norm-definition-expansion/v1",
+    })
+    with pytest.raises(ValueError, match="exact complete realization native receipt"):
+        format_receipt(wrong, **selected)
+    for invalid in (b"{}", b" " + raw, canonical(wrong)):
+        with pytest.raises(ValueError):
+            packet_sha256((("build-receipt.json", invalid),), **selected)
+    with pytest.raises(ValueError):
+        packet_sha256((("review.txt", b"no receipt"),), **selected)
+    with pytest.raises(ValueError, match="canonical multi-use physical context"):
+        format_receipt({**receipt, "physical_context_sha256": "0" * 64}, **selected)
+
+
+def test_physical_multi_use_v7_refuses_unissued_and_wrong_version_handles(physical_multi_use_profiles):
+    with pytest.raises(ValueError, match="not issued by this process and native thread"):
+        native._live_handle_entry(object(), reviewed_version=7, **physical_multi_use_profiles)
+    with pytest.raises(ValueError, match="source-bound"):
+        native._live_handle_entry(object(), reviewed_version=5, **physical_multi_use_profiles)
+
+
+@pytest.fixture
+def physical_multi_use_unread_inputs(physical_multi_use_profiles):
+    return {
+        **physical_multi_use_profiles,
+        **{f"expected_{name}_sha256": "0" * 64 for name in (
+            "realization", "preservation", "graph", "admission", "physical_request", "bound_component_inputs",
+        )},
+        "toolchain": TOOLCHAIN, "physical_request_raw": b"", "bound_component_inputs": {},
+    }
+
+
+@pytest.mark.parametrize("entry", ["build", "load", "planner"])
+def test_physical_multi_use_refuses_planned_selection_before_replay(
+        entry, physical_multi_use_unread_inputs, monkeypatch, tmp_path):
+    from ipfs_datasets_py.logic.autoformal import (
+        legal_corpus_definition_use_preservation_kernel_requests_v2 as requests,
+        legal_corpus_shared_lake as shared,
+    )
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("unsupported planned selection reached an owner")
+
+    reviewed_retained_no_tools_v2(monkeypatch)
+    monkeypatch.setattr(native, "_owners", forbidden)
+    monkeypatch.setattr(shared, "validate_reviewed_physical_definition_realization_corpus_v2", forbidden)
+    options = physical_multi_use_unread_inputs
+    operands = (None, None, None, None)
+    output = tmp_path / "would-build"
+    with pytest.raises(ValueError, match="whole-project observation without a planned request"):
+        if entry == "build":
+            native.build_verified_reviewed_physical_definition_realization_native_v2(
+                *operands, **options, expected_planned_request_sha256="0" * 64,
+                parent_lease=object(), lake_executable="/not-executed/lake", output_directory=output)
+        elif entry == "load":
+            native.load_verified_reviewed_physical_definition_realization_native_v2(
+                object(), (), *operands, **options, expected_planned_request_sha256="0" * 64,
+                expected_receipt_sha256="0" * 64, expected_packet_sha256="0" * 64, expected_binary_sha256={})
+        else:
+            requests.prepare_reviewed_physical_whole_norm_kernel_request_v2(
+                *operands, **options, expected_theorem="Fixture.whole_norm_definition_expansion",
+                expected_unit_id="fixture:duty", bounds=None)
+    assert not output.exists()
+
+
+@pytest.mark.parametrize("verified", [False, True], ids=["standalone", "verified"])
+def test_physical_multi_use_build_requires_sdk_parent_before_replay(
+        verified, physical_multi_use_unread_inputs, monkeypatch, tmp_path):
+    def forbidden(*args, **kwargs):
+        pytest.fail("a physical multi-use build without a parent reached an owner")
+
+    reviewed_retained_no_tools_v2(monkeypatch)
+    monkeypatch.setattr(native, "_owners", forbidden)
+    build = (native.build_verified_reviewed_physical_definition_realization_native_v2 if verified
+             else native.build_reviewed_physical_definition_realization_native_v2)
+    output = tmp_path / "would-build"
+    with pytest.raises(ValueError, match="existing SDK parent lease"):
+        build(None, None, None, None, **physical_multi_use_unread_inputs,
+              lake_executable="/not-executed/lake", output_directory=output)
+    assert not output.exists()
+
+
 @pytest.mark.parametrize(("physical", "identity", "application", "allowed"), [
     (False, "reviewed-source-use/v1", "whole-norm-definition-expansion/v1", True),
     (False, "reviewed-source-use/v1", "nested-whole-norm-definition-expansion/v1", True),
@@ -9959,7 +10131,7 @@ def test_source_bound_multi_use_component_observation_joins_both_signed_uses_wit
         release.observe_reviewed_source_bound_native_component_v1(
             unavailable, unavailable, preparation, *operands, **review_options)
     physical = b"unopened fictional physical request"
-    with pytest.raises(ValueError, match="multi-use application requires a nonphysical source-bound live handle"):
+    with pytest.raises(ValueError, match="live success handle was not issued by this process and native thread"):
         release.observe_reviewed_source_bound_native_component_v1(
             unavailable, unavailable, preparation, *operands, **review_options,
             physical_request_raw=physical, expected_physical_request_sha256=sha(physical))
