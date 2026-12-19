@@ -1122,6 +1122,8 @@ def _reviewed_graph_operation(admission, args, kwargs, expected_admission_sha256
     _need(owner.norm._parent_review_fingerprint(original) == commitment
           and owner.norm._parent_review_fingerprint(detached) == commitment,
           "reviewed graph inputs changed during admission replay")
+    _need(owner.norm_content_adjudication_sha256(checked) == expected_admission_sha256,
+          "reviewed graph admission replay differs from independently pinned assessment")
     wire_pins = pins | source_pins
     if pin_profile is not None:
         wire_pins = producers._scope_producer_pins(wire_pins, pin_profile, owner_file=__file__)
@@ -1148,6 +1150,8 @@ def _reviewed_graph_operation(admission, args, kwargs, expected_admission_sha256
     _need(_reviewed_graph_pins(owner) == pins, "reviewed graph producers changed during operation")
     _need(all(hashlib.sha256(Path(path).read_bytes()).hexdigest() == digest
               for path, digest in source_pins.items()), "bound graph source producers changed during operation")
+    _need(owner.norm_content_adjudication_sha256(checked) == expected_admission_sha256,
+          "reviewed graph admission replay changed during projection")
     return result
 
 
@@ -1240,6 +1244,9 @@ def _validate_reviewed_source_bound_norm_graph_v4(observe_projected, record, adm
         observe_projected=observe_projected, opening_reuse=_opening_reuse)
     _need(norm_definition_graph_sha256(record) == expected_graph_sha256,
           "offered reviewed source-bound candidate graph changed during validation")
+    if observe_projected is not None:
+        _need(norm_definition_graph_sha256(result) == expected_graph_sha256,
+              "reviewed graph projection changed during observation")
     return result
 
 

@@ -482,8 +482,8 @@ def _require_disjoint_heldout_near_duplicates(queries, training_rows, metadata):
 
 def _screen_reviewed_heldout_context(value, *, heldout_evaluation, reference_rows):
     """Refuse heldout identities and recoverable typed answers in context."""
-    from ...logic.syntax_core.algebra import semantic_identity
-    from ...logic.syntax_core.ast import TypedExpression
+    from ...logic.syntax_core.algebra import alpha_equivalent, semantic_identity
+    from ...logic.syntax_core.ast import NodeKind, TypedExpression
     from . import legal_span_consumer_binding as bound
 
     group = heldout_evaluation["dependency_group"]
@@ -495,7 +495,7 @@ def _screen_reviewed_heldout_context(value, *, heldout_evaluation, reference_row
     identities.update(unit[field] for unit in group["source_units"] for field in source_identity_fields)
     targets = set()
     typed_targets = set()
-    structures_by_signature = {}
+    typed_structures = {}
 
     def decode_expression(item):
         encoded = {key: child for key, child in item.items() if key != "content_digest"}
@@ -504,10 +504,16 @@ def _screen_reviewed_heldout_context(value, *, heldout_evaluation, reference_row
         except (TypeError, ValueError):
             return None
 
-    def signature_identity(expression):
-        signature = expression.signature.to_dict()
-        del signature["signature_id"]
-        return bound._guard(signature).sha256
+    def structure_key(expression):
+        # A larger or reordered signature can still carry the same typed answer.
+        used_symbols = {node.symbol for node in expression.root.walk()
+                        if node.kind in (NodeKind.CONSTANT, NodeKind.APPLICATION, NodeKind.PREDICATE)}
+        signature = expression.signature
+        declarations = sorted((symbol for symbol in signature.symbols if symbol.name in used_symbols),
+                              key=lambda symbol: symbol.name)
+        vocabulary = {"family": signature.family.to_dict(), "profile": signature.profile.to_dict(),
+                      "symbols": [symbol.to_dict() for symbol in declarations]}
+        return bound._guard(vocabulary).sha256, semantic_identity(expression.root)
 
     for row in reference_rows:
         canonical_ir = row["canonical_ir"]
@@ -528,8 +534,7 @@ def _screen_reviewed_heldout_context(value, *, heldout_evaluation, reference_row
         if type(expression) is dict and "expression_id" in expression:
             decoded = decode_expression(expression)
             if decoded is not None:
-                structures_by_signature.setdefault(signature_identity(decoded), set()).add(
-                    semantic_identity(decoded.root))
+                typed_structures.setdefault(structure_key(decoded), []).append(decoded.root)
     digests = targets | typed_targets | {group["declaration_sha256"], group["dependency_manifest_sha256"],
                          heldout_evaluation["dependency_group_sha256"]}
     digests.update(artifact["artifact_sha256"] for artifact in group["dependencies"])
@@ -641,7 +646,7 @@ def _screen_reviewed_heldout_context(value, *, heldout_evaluation, reference_row
                     reject_reference(literal.group())
         elif type(item) in (dict, list):
             _require(bound._guard(item).sha256 not in targets, "query target subtree in rich producer context")
-            if (type(item) is dict and (typed_targets or structures_by_signature) and "expression_id" in item
+            if (type(item) is dict and (typed_targets or typed_structures) and "expression_id" in item
                     and type(item.get("root")) is dict and type(item.get("signature")) is dict):
                 # Decode through the typed reader before comparing identities.
                 # Scalar IDs can normalize to text. A substituted digest cannot
@@ -652,11 +657,9 @@ def _screen_reviewed_heldout_context(value, *, heldout_evaluation, reference_row
                 if decoded is not None:
                     _require(decoded.content_digest not in typed_targets,
                              "query target subtree in rich producer context")
-                    structures = structures_by_signature.get(signature_identity(decoded))
-                    # Changing transport IDs or bound-variable names leaves
-                    # the answer available under the same declared vocabulary.
-                    if structures is not None:
-                        _require(semantic_identity(decoded.root) not in structures,
+                    if typed_structures:
+                        candidates = typed_structures.get(structure_key(decoded), ())
+                        _require(not any(alpha_equivalent(decoded.root, candidate) for candidate in candidates),
                                  "alpha-equivalent query target subtree in rich producer context")
             for child in (*item.keys(), *item.values()) if type(item) is dict else item:
                 screen(child, depth + 1)

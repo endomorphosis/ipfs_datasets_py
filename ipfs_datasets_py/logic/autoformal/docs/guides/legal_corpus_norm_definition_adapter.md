@@ -368,7 +368,10 @@ inherits it and keeps the complete producer roster with the same SHA256 values.
 Omitting the option at authoring retains installation-specific producer pins.
 
 Replay still requires the exact signed inputs, independent commitments and
-selected physical source artifacts. Each installation verifies its loaded
+selected physical source artifacts. The assessment returned by admission replay
+must match the independent admission pin before and after graph projection.
+Provision assembly also checks the projection against the independent graph
+pin after the internal observer finishes. Each installation verifies its loaded
 producer files and prepares preservation or realization with fresh local
 execution pins. Transporting the graph alone grants no compilation, review,
 or training authority.

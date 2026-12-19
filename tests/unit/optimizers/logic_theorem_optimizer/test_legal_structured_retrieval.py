@@ -2145,3 +2145,59 @@ def test_aggregate_v4_checks_profiled_query_source_before_dispatch(aggregate_v4_
     with pytest.raises(ValueError, match="source fingerprint differs from split manifest example"):
         _consume_aggregate_v4_software(case, calls.append)
     assert calls == [] and case["torch_attempts"] == []
+
+
+@pytest.mark.parametrize("variant", ["extra-declaration", "reordered-declarations", "unrelated-expression"])
+def test_reviewed_producer_screens_heldout_formula_in_different_signature(monkeypatch, variant):
+    import json
+
+    from ipfs_datasets_py.logic.syntax_core.algebra import alpha_equivalent
+    from ipfs_datasets_py.logic.syntax_core.ast import TypedExpression
+    from tests.unit.logic.autoformal import test_legal_reviewed_norm_admission_v3 as mixed
+    from tests.unit.optimizers.logic_theorem_optimizer import test_legal_ir_evaluation_artifacts as evaluation
+
+    _, original, populations, _, _ = evaluation._rich_v3_heldout_case()
+    heldout = original["rows"][2]["canonical_ir"]["typed_expression"]
+    unrelated = variant == "unrelated-expression"
+    example = populations["train"][2]["canonical_ir"]["typed_expression"] if unrelated else heldout
+    payload = evaluation._reidentify_heldout_expression(example)
+    del payload["content_digest"]
+    declarations = payload["signature"]["symbols"]
+    if variant == "reordered-declarations":
+        assert len(declarations) >= 2
+        declarations.reverse()
+    else:
+        declarations.append(dict(declarations[0], name="additional_context_symbol"))
+    assert payload["signature"]["symbols"] != example["signature"]["symbols"]
+
+    decoded = TypedExpression.from_dict(payload)
+    assert alpha_equivalent(decoded.root, TypedExpression.from_dict(heldout).root) is not unrelated
+    text = json.dumps(decoded.to_dict())
+    actual_fixture = mixed.fixture.reviewed_norm_fixture_v2
+
+    def signed_source_fixture(*args, **kwargs):
+        if kwargs.get("fixture_namespace") == "rich-mixed-t":
+            texts = list(kwargs["source_texts"])
+            texts[2] = text
+            kwargs["source_texts"] = texts
+        return actual_fixture(*args, **kwargs)
+
+    monkeypatch.setattr(mixed.fixture, "reviewed_norm_fixture_v2", signed_source_fixture)
+    calls = []
+
+    def producer(arguments):
+        calls.append(arguments)
+        assert all(any(entry["content"]["source_text"] == text for entry in row["context"]["retrieved"])
+                   for row in arguments)
+        return [dict(id=row["id"], outcome="abstained", candidate=None) for row in arguments]
+
+    _, options, _, _, _ = evaluation._rich_v3_heldout_case()
+    if unrelated:
+        result = evaluation._producer_evaluate(options, producer)
+        assert len(calls) == 1
+        counts = result.to_dict()["metrics"]["complete_norm_payload"]["outcome_counts"]
+        assert counts["abstained"] == 3
+    else:
+        with pytest.raises(ValueError, match="alpha-equivalent query target subtree"):
+            evaluation._producer_evaluate(options, producer)
+        assert calls == []

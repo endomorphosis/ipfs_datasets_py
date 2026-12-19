@@ -13601,6 +13601,12 @@ Historical guidance replay preserves every physical report in the audit. Duplica
 
 Grouped split sealing and replay share the same nonempty source range check. Two false leakage refusals came from literal document IDs ending in empty or reversed range-like numbers. Exact document-ID grouping remains in force. All 440 local split and external benchmark tests passed.
 
+The physical consumer handoffs build training and held-out evaluation records from a detached copy of the validated receipt and verify that receipt again after physical replay. Local signed fixture regressions change a row digest and an evaluation mask at the physical law file close.
+
+Reviewed rich inference rejects a held-out formula before the producer runs even when signed TRAIN context adds unused declarations or changes their order. It compares the typed declarations used by the formula within the same logic family and profile and confirms alpha-equivalence. The source-bound control preserves unrelated signed TRAIN context.
+
+Saved matched decoder comparisons check each receipt's tokenizer pipeline kind, digest format, byte bounds, and token IDs before scoring. Qwen and Llama comparisons replay the pinned saved metadata locally.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer

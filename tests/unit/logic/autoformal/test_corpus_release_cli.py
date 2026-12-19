@@ -4651,7 +4651,26 @@ def test_heldout_parent_checks_retained_table_selection_before_dispatch(selectio
         inference._check_parent_physical_corpus_selection({}, physical)
 
 
-@pytest.mark.parametrize("selection", ["current", "split-blocked", "other-clock", "changed-admission"])
+def _change_consumer_receipt_on_physical_law_close(monkeypatch, packet, consumer, change):
+    validate = consumer.validate_reviewed_source_span_consumer_binding_v3
+    prepared = []
+
+    def retain_receipt(*args, **kwargs):
+        receipt = validate(*args, **kwargs)
+        prepared.append(receipt)
+        return receipt
+
+    def change_receipt():
+        assert len(prepared) == 1
+        change(prepared[0])
+
+    monkeypatch.setattr(consumer, "validate_reviewed_source_span_consumer_binding_v3", retain_receipt)
+    return _change_input_on_physical_law_close(monkeypatch, packet, change_receipt)
+
+
+@pytest.mark.parametrize("selection", [
+    "current", "split-blocked", "other-clock", "changed-admission", "changed-consumer-receipt",
+])
 def test_physical_v4_corpus_row_handoff_requires_the_same_current_training_binding(
         source_bound_physical_context_packet, selection, monkeypatch):
     from inspect import signature
@@ -4689,17 +4708,23 @@ def test_physical_v4_corpus_row_handoff_requires_the_same_current_training_bindi
             admitted["at_time_utc"] = _physical_v4_review_time_offset(current["at_time_utc"], 1)
 
         closed = _change_input_on_physical_law_close(monkeypatch, packet, change_admission)
+    elif selection == "changed-consumer-receipt":
+        def change_row(receipt):
+            receipt["rows"][0]["canonical_ir_sha256"] = "0" * 64
+
+        closed = _change_consumer_receipt_on_physical_law_close(monkeypatch, packet, consumer, change_row)
     if selection != "current":
         error = {
             "split-blocked": "ready reviewed training consumer binding required",
             "other-clock": "physical review and training admission evaluation times differ",
             "changed-admission": "training consumer admission inputs changed during physical replay",
+            "changed-consumer-receipt": "training consumer receipt changed during physical replay",
         }[selection]
         try:
             with pytest.raises(ValueError, match=error):
                 prepare()
         finally:
-            if selection == "changed-admission":
+            if selection in ("changed-admission", "changed-consumer-receipt"):
                 assert len(closed) == 1
         return
 
@@ -4731,6 +4756,7 @@ def test_physical_v4_corpus_row_handoff_requires_the_same_current_training_bindi
     ("other-clock", "physical review and heldout admission evaluation times differ"),
     ("other-graph", "reviewed corpus selection belongs to a different reviewed graph CID or digest"),
     ("changed-exposure", "heldout evaluation consumer exposure changed during physical replay"),
+    ("changed-consumer-receipt", "heldout evaluation consumer receipt changed during physical replay"),
     ("changed-review", "current review selection changed during physical replay"),
     ("changed-split-policy", "split implementation changed since import"),
 ])
@@ -4794,12 +4820,18 @@ def test_physical_v4_corpus_row_handoff_requires_the_same_current_heldout_bindin
                 monkeypatch.setattr(Path, "read_bytes", read_changed_split_policy)
 
         closed = _change_input_on_physical_law_close(monkeypatch, packet, change_heldout_inputs)
+    elif selection == "changed-consumer-receipt":
+        def change_mask(receipt):
+            assert receipt["evaluation_gold_mask"] == 0
+            receipt["evaluation_gold_mask"] = 1
+
+        closed = _change_consumer_receipt_on_physical_law_close(monkeypatch, packet, consumer, change_mask)
     if error is not None:
         try:
             with pytest.raises(ValueError, match=error):
                 prepare()
         finally:
-            if selection in changed:
+            if selection in (*changed, "changed-consumer-receipt"):
                 assert len(closed) == 1
         if selection == "changed-split-policy":
             assert policy_reads == [consumer._SPLIT_SOURCE_PATH]

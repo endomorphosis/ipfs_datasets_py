@@ -4159,9 +4159,13 @@ def _prepare_reviewed_corpus_consumer_handoff(request_raw, *, expected_request_s
     # The consumer and physical replay each validate their inputs. They may
     # use the same bounded source opening within this one handoff.
     openings = _physical_source_openings()
-    prepared = consumer.validate_reviewed_source_span_consumer_binding_v3(
+    validated_receipt = consumer.validate_reviewed_source_span_consumer_binding_v3(
         consumer_binding, consumer_rows, split_manifest=split_manifest, admission_inputs=admitted,
         exposure_records=exposure_records, bound_component_inputs=bound_component_inputs, _opening_reuse=openings)
+    # Physical replay has its own reads and observers. Build the handoff from
+    # the validated consumer receipt as it stood before that work.
+    receipt_raw = consumer._preflight(validated_receipt)
+    prepared = json.loads(receipt_raw)
     _need(prepared["status"] == "ready" and prepared["operation"] == operation
           and operation in prepared["permitted_uses"], f"ready reviewed {label} consumer binding required")
     _need(prepared["admission_inputs_sha256"] == admission_inputs_sha256
@@ -4263,6 +4267,8 @@ def _prepare_reviewed_corpus_consumer_handoff(request_raw, *, expected_request_s
             **{name: checked[name] for name in ("checked_under_explicit_hypotheses", "formal_assumptions",
                                                "source_definition_premise_required", "fixture_only")},
         }
+    _need(consumer._preflight(validated_receipt) == receipt_raw,
+          f"{label} consumer receipt changed during physical replay")
     return fields, prepared
 
 
