@@ -1652,6 +1652,31 @@ def test_counterexample_scores_bind_assignments_to_reported_outcomes(drift):
         assert result.detail["raw_input_coverage"]["canonical_typed_ir_validated"] is False
 
 
+@pytest.mark.parametrize("changed", [None, "duty", "start", "obligation_id"],
+    ids=["same-witness", "witness-duty", "witness-date", "witness-proof-id"])
+def test_counterexample_assignments_do_not_change_reported_formal_evidence(changed):
+    reference, candidate = _reference_ir(), _isomorphic_ir()
+    assignment = {"notice": False, "duty": "submit appeal", "start": "2030-01-01",
+        "obligation_id": "witness-alias-one"}
+    reference["counterexamples"][0]["assignment"] = assignment
+    candidate_assignment = candidate["counterexamples"][0]["assignment"] = dict(assignment)
+    if changed:
+        candidate_assignment[changed] = {"duty": "retain appeal", "start": "2031-01-01",
+            "obligation_id": "witness-alias-two"}[changed]
+
+    result = evaluate_legal_ir_semantic_equivalence(reference, candidate, family="deontic")
+    assert result.complete
+    assert result.scores[OBLIGATION_EQUIVALENCE] == 1.0
+    assert result.scores[TEMPORAL_WINDOW_AGREEMENT] == 1.0
+    assert result.raw_deltas[PROOF_OBLIGATION_DELTA] == 0.0
+    assert result.scores[PROOF_OBLIGATION_DELTA_SCORE] == 1.0
+    assert result.detail["proof_obligation_counts"] == {
+        "reference": 1, "candidate": 1, "symmetric_difference": 0,
+    }
+    assert result.detail["counterexample_signature_sizes"] == {"reference": 1, "candidate": 1}
+    assert result.scores[COUNTEREXAMPLE_EQUIVALENCE] == float(changed is None)
+
+
 @pytest.mark.parametrize("scenario", [
     {"assignment": {"notice": False}, "violates": " "},
     {"violates": "po-notice"},

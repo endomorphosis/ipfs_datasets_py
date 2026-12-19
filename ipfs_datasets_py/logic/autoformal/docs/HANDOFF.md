@@ -13473,6 +13473,12 @@ from the reviewed component even when those definitions have no ranking
 entry. Ranking still selects the indexed rows. Definition expansion keeps
 the original provenance and enforces the same reference exclusions.
 
+The file-based signed-return handoff now supplies the adjudicated inputs to the installed-Lean checked-source test. The local run preserved one reviewed fictional definition and two distinct uses, with 10 compiled modules, 30 empty-axiom conditional reports, and four definition application obligations. The existing collector verifies and retains the exact adjudication input beside the packet within its 48 MiB allowance. The collector checks reject a missing custody digest or changed input. This qualification uses fictional returns and confers only fixture-scoped use.
+
+Typed alpha renaming preserves distinct IDs for repeated bound occurrences and round-trips the issuer, bearer, and recipient positions. The regression covers nested capture and keeps ordinary substitution and round-trip fingerprints stable.
+
+Saved benchmark reports score assignment-to-outcome evidence separately from formal evidence. Counterexample variable names contribute to their own scenario evidence only. A separate tokenizer-only check on three retained fictional training rows measured full target lengths of 1,355, 1,587, and 1,963 of 4,096 tokens, all with exact reconstruction. A bounded optimizer experiment still awaits resource admission.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer

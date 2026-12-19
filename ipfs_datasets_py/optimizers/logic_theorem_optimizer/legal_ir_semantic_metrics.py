@@ -359,6 +359,13 @@ def _without_graph_addresses(value: Any) -> Any:
     return {**value, "graph": view}
 
 
+def _without_counterexample_observations(value: Any) -> Any:
+    """Keep witness variables out of rule, temporal and proof declarations."""
+    if isinstance(value, Mapping) and "counterexamples" in value:
+        return {key: child for key, child in value.items() if key != "counterexamples"}
+    return value
+
+
 def evaluate_legal_ir_semantic_equivalence(
     reference_ir: Any,
     candidate_ir: Any,
@@ -380,10 +387,12 @@ def evaluate_legal_ir_semantic_equivalence(
     candidate_content = _without_graph_addresses(candidate)
     structural_left = _structural_signature(reference_content)
     structural_right = _structural_signature(candidate_content)
-    obligations_left = _obligation_signature(reference_content)
-    obligations_right = _obligation_signature(candidate_content)
-    temporal_left = _temporal_window_signature(reference_content)
-    temporal_right = _temporal_window_signature(candidate_content)
+    reference_norms = _without_counterexample_observations(reference_content)
+    candidate_norms = _without_counterexample_observations(candidate_content)
+    obligations_left = _obligation_signature(reference_norms)
+    obligations_right = _obligation_signature(candidate_norms)
+    temporal_left = _temporal_window_signature(reference_norms)
+    temporal_right = _temporal_window_signature(candidate_norms)
     decompiler_left, round_trip_left = _legacy_round_trip_observation(reference_ir)
     decompiler_right, round_trip_right = _legacy_round_trip_observation(candidate_ir)
     unsupported_left = _legacy_raw_ir_unsupported_paths(reference_ir)
@@ -397,8 +406,8 @@ def evaluate_legal_ir_semantic_equivalence(
     counterexamples_right = _counterexample_signature(
         candidate, unsupported_right, require_collection=compare_scenarios,
     )
-    proof_left = _proof_obligation_signature(reference)
-    proof_right = _proof_obligation_signature(candidate)
+    proof_left = _proof_obligation_signature(_without_counterexample_observations(reference))
+    proof_right = _proof_obligation_signature(_without_counterexample_observations(candidate))
     proof_delta = float(len(proof_left ^ proof_right))
     bindings_left = _rule_proof_bindings(reference)
     bindings_right = _rule_proof_bindings(candidate)

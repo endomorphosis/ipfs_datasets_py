@@ -14,7 +14,7 @@ Alpha-equivalent expressions share the same semantic identity digest.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import partial
 from typing import Any, ClassVar, Final
@@ -803,7 +803,7 @@ def _alpha_equivalent(
 def _substitute(
     node: LogicNode,
     var: str,
-    replacement: LogicNode,
+    replacement: Callable[[LogicNode], LogicNode],
     *,
     free_of_replacement: frozenset[str],
     used_names: set[str],
@@ -818,7 +818,7 @@ def _substitute(
 
     if _is_variable(kind):
         if node.symbol == var:
-            return replacement
+            return replacement(node)
         return node
 
     if kind is NodeKind.CONSTANT or kind == NodeKind.CONSTANT.value:
@@ -1206,63 +1206,51 @@ class LogicExpressionAlgebra:
             if new in names:
                 raise AlgebraError(f"binder name {new!r} already present")
             binder_sort = next(b.sort for b in node.binders if b.name == old)
-            binders = tuple(
-                Binder(name=new if b.name == old else b.name, sort=b.sort)
-                for b in node.binders
-            )
-            # Capture-avoiding: old ↦ new inside the body (as a free rewrite
-            # relative to the binder being removed).
-            fresh_var = LogicNode(
-                node_id=_next_id(id_factory, node.node_id, "arv"),
+            body_index = 0
+        elif _is_let(kind):
+            binder = node.binders[0]
+            if binder.name != old:
+                raise AlgebraError(f"let binder is {binder.name!r}, not {old!r}")
+            binder_sort = binder.sort
+            body_index = 1
+        else:
+            raise AlgebraError("alpha_rename_binder requires a quantifier or let root")
+
+        binders = tuple(
+            Binder(name=new, sort=b.sort) if b.name == old else b
+            for b in node.binders
+        )
+        # Keep the first occurrence's historical ID, but never reuse it for
+        # another occurrence in the same rewrite.
+        first_id: str | None = _next_id(id_factory, node.node_id, "arv")
+
+        def rename_occurrence(occurrence: LogicNode) -> LogicNode:
+            nonlocal first_id
+            rewritten_id = first_id or _next_id(id_factory, occurrence.node_id, "arv")
+            first_id = None
+            return LogicNode(
+                node_id=rewritten_id,
                 kind=NodeKind.VARIABLE,
                 symbol=new,
                 sort=binder_sort,
             )
-            body = _substitute(
-                node.arguments[0],
-                old,
-                fresh_var,
-                free_of_replacement=frozenset({new}),
-                used_names=_collect_names(node, self._budget(), 0) | {new},
-                budget=budget,
-                depth=1,
-                id_factory=id_factory,
-            )
-            return _with_args(
-                node,
-                (body,),
-                binders=binders,
-                node_id=_next_id(id_factory, node.node_id, "ar"),
-            )
 
-        if _is_let(kind):
-            binder = node.binders[0]
-            if binder.name != old:
-                raise AlgebraError(f"let binder is {binder.name!r}, not {old!r}")
-            fresh_var = LogicNode(
-                node_id=_next_id(id_factory, node.node_id, "arv"),
-                kind=NodeKind.VARIABLE,
-                symbol=new,
-                sort=binder.sort,
-            )
-            body = _substitute(
-                node.arguments[1],
-                old,
-                fresh_var,
-                free_of_replacement=frozenset({new}),
-                used_names=_collect_names(node, self._budget(), 0) | {new},
-                budget=budget,
-                depth=1,
-                id_factory=id_factory,
-            )
-            return _with_args(
-                node,
-                (node.arguments[0], body),
-                binders=(Binder(name=new, sort=binder.sort),),
-                node_id=_next_id(id_factory, node.node_id, "ar"),
-            )
-
-        raise AlgebraError("alpha_rename_binder requires a quantifier or let root")
+        body = _substitute(
+            node.arguments[body_index],
+            old,
+            rename_occurrence,
+            free_of_replacement=frozenset({new}),
+            used_names=_collect_names(node, self._budget(), 0) | {new},
+            budget=budget,
+            depth=1,
+            id_factory=id_factory,
+        )
+        return _with_args(
+            node,
+            (*node.arguments[:body_index], body),
+            binders=binders,
+            node_id=_next_id(id_factory, node.node_id, "ar"),
+        )
 
     def substitute(
         self,
@@ -1299,7 +1287,7 @@ class LogicExpressionAlgebra:
         return _substitute(
             node,
             var_name,
-            replacement,
+            lambda _: replacement,
             free_of_replacement=free_repl,
             used_names=used,
             budget=budget,
