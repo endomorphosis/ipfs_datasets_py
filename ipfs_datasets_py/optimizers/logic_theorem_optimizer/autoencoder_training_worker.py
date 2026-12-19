@@ -3882,23 +3882,29 @@ class TorchReviewedDecoderBackend:
         if not self.restored_checkpoint_matches(model_bytes, optimizer_bytes):
             raise TrainingJobValidationError("Torch model/optimizer state did not restore exactly")
 
-    def _same(self, left, right):
+    def _same(self, left, right, *, _finite_reference=False):
         torch = self._torch()
         if torch.is_tensor(left) or torch.is_tensor(right):
             if not (torch.is_tensor(left) and torch.is_tensor(right) and left.dtype == right.dtype and
                     tuple(left.shape) == tuple(right.shape)):
                 return False
+            finite_cpu_values = (_finite_reference and type(left) is type(right) is torch.Tensor
+                and left.device.type == right.device.type == "cpu"
+                and left.layout == right.layout == torch.strided
+                and right.dtype in (torch.bfloat16, torch.float32))
             left = left.detach().cpu().resolve_conj().resolve_neg().contiguous()
             right = right.detach().cpu().resolve_conj().resolve_neg().contiguous()
-            # Numerical equality loses the sign of finite zero in parameters
-            # and Adam moments. Preserve its existing NaN behavior, then check
-            # logical value bytes independently of strides and scalar shape.
-            return (torch.equal(left, right) and
+            # Exact floating bytes matching a validated finite reference
+            # imply numeric equality. Other callers retain the NaN check.
+            # The byte check always distinguishes signs of zero.
+            return ((finite_cpu_values or torch.equal(left, right)) and
                     torch.equal(left.reshape(-1).view(torch.uint8), right.reshape(-1).view(torch.uint8)))
         if type(left) is dict and type(right) is dict:
-            return set(left) == set(right) and all(self._same(left[key], right[key]) for key in left)
+            return set(left) == set(right) and all(
+                self._same(left[key], right[key], _finite_reference=_finite_reference) for key in left)
         if type(left) in (list, tuple) and type(right) is type(left):
-            return len(left) == len(right) and all(self._same(a, b) for a, b in zip(left, right))
+            return len(left) == len(right) and all(
+                self._same(a, b, _finite_reference=_finite_reference) for a, b in zip(left, right))
         return type(left) is type(right) and left == right
 
     def restored_checkpoint_matches(self, model_bytes, optimizer_bytes):
@@ -3987,6 +3993,10 @@ class TorchReviewedDecoderBackend:
         original_owner_identity = owner_identity()
         state = (device, owner_identity, original_owner_identity)
         if _guard_prefix_epoch:
+            finite_cpu_reference = device.type == "cpu"
+            if finite_cpu_reference:
+                # Validate the private detached bytes used by the epoch guard.
+                self._finite_state(model_state)
             prefix_config = model_owner.config
             prefix_config_state = copy.deepcopy(vars(prefix_config))
             config_owners = tuple(module for module, _ in modes
@@ -4011,7 +4021,7 @@ class TorchReviewedDecoderBackend:
                         or any(module.training for module, _ in modes)
                         or any(not self._same(forward_controls(module), controls) for module, controls in layer_controls)
                         or (torch.get_num_threads(), torch.get_float32_matmul_precision()) != torch_settings
-                        or not self._same(self._model_state(), model_state)
+                        or not self._same(self._model_state(), model_state, _finite_reference=finite_cpu_reference)
                         or not all(self._same(value, saved) for value, saved in llama_buffers)
                         or not all(self._same(value, saved) for _, _, value, saved in plain_rotary)):
                     raise TrainingJobValidationError("shared prefix model state changed")
