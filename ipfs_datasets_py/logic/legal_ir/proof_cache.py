@@ -1391,7 +1391,7 @@ class LegalProofCache:
                     self._reload_disk_cache(automatic=True)
                 created_record = None
                 try:
-                    record_path = self._record_path(record.content_cid) if legacy_index else None
+                    record_path = self._record_path(record.content_cid)
                     missing = False
                     if record_path is not None:
                         # Unknown metadata must never authorize rollback of an existing CID.
@@ -1399,7 +1399,7 @@ class LegalProofCache:
                             os.lstat(record_path)
                         except FileNotFoundError:
                             missing = True
-                        if self._disk_index_stamp is None:
+                        if legacy_index and self._disk_index_stamp is None:
                             # Preserve legacy selections in an explicit generation
                             # before a new record can appear in the directory scan.
                             # This also anchors an empty cache's first transaction.
@@ -1410,7 +1410,7 @@ class LegalProofCache:
                     if missing:
                         created_record = record_path
                     if record_path is not None:
-                        # The record must survive before a durable index can refer to it.
+                        # Cold exact-CID replay also needs this file after index cutover.
                         _sync_directory(record_path.parent)
                     # Nested dictionaries can still change during I/O, including
                     # on in-memory puts that retain the supplied record.
@@ -1430,7 +1430,7 @@ class LegalProofCache:
                         # selector. Remove only the payload of this failed put.
                         created_record.unlink(missing_ok=True)
                     raise
-                if record_path is not None:
+                if record_path is not None and legacy_index:
                     # The index already refers to the record. A sync failure
                     # leaves durability uncertain and must preserve the payload.
                     self._disk_selectors_need_reload = True
