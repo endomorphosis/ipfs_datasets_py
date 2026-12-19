@@ -520,7 +520,8 @@ def test_selected_legacy_numerical_ast_policy_detects_math_or_exclusion_changes(
 
 def _reviewed_structural_query_fixture(owner, original, *, query=None,
         lineage_group_id="fixture:heldout-unrelated-family", admission_version="v2",
-        split_metadata=None, saved_query_fingerprint_text=None, share_first_statute_family=False):
+        split_metadata=None, saved_query_fingerprint_text=None, share_first_statute_family=False,
+        training_jurisdiction=None, query_jurisdiction=None):
     """Extend the existing toy ledger with a source-only held-out query."""
     from ipfs_datasets_py.logic.formalization.autoencoder import alignment_lane_bundle as lanes
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_eval_splits as splits
@@ -551,6 +552,10 @@ def _reviewed_structural_query_fixture(owner, original, *, query=None,
         family = "fixture:shared-statute-family"
         train_samples = (replace(train_samples[0], statute_family=family), *train_samples[1:])
         sample = replace(sample, statute_family=family)
+    if training_jurisdiction is not None:
+        train_samples = tuple(replace(example, jurisdiction=training_jurisdiction) for example in train_samples)
+    if query_jurisdiction is not None:
+        sample = replace(sample, jurisdiction=query_jurisdiction)
     manifest = splits.LegalIRSplitManifest(examples=(*train_samples, sample),
         assignments={**old.assignments, sample.sample_id: splits.HOLDOUT_SPLIT}, config_digest=old.config_digest,
         protected_splits=old.protected_splits, metadata=metadata).to_dict()
@@ -1186,11 +1191,21 @@ def test_reviewed_v4_actual_fixture_masks_and_current_denial_precede_torch(monke
 
 
 
-def test_reviewed_fit_refuses_opposite_labels_on_identical_inputs_before_model(monkeypatch):
+def _reviewed_opposing_labels_case(scale):
     from tests.unit.logic.formalization.autoencoder import test_alignment_relation_declarations as declarations
+
+    def component(**options):
+        vector_scale = scale if options["sample_id_prefix"] == "v4:b:" else 1.0
+        return declarations.reviewed_pair_fixture_v3(**options, vector_scale=vector_scale)
+
+    return declarations.reviewed_pair_fixture_v4(cross_relation="incompatible", fixture_factory=component)
+
+
+@pytest.mark.parametrize("scale", [1.0, 1.0 - 2**-24], ids=["identical", "identical_after_normalization"])
+def test_reviewed_fit_refuses_opposite_labels_on_identical_inputs_before_model(monkeypatch, scale):
     from tests.unit.logic.formalization.autoencoder import test_alignment_relation_mask_handoff as owner
 
-    case = declarations.reviewed_pair_fixture_v4(cross_relation="incompatible")
+    case = _reviewed_opposing_labels_case(scale)
     args, inputs = owner.reviewed_mask_arguments_v2(case)
     reviewed = owner.subject.compile_reviewed_train_relation_masks_v4(*args, **inputs)
     assert reviewed["reviewed_pair_labels_authenticated"] is True
@@ -1201,27 +1216,62 @@ def test_reviewed_fit_refuses_opposite_labels_on_identical_inputs_before_model(m
     assert first["objective_positive"] and second["objective_permitted_negative"]
     positions = {row["id"]: i for i, row in enumerate(reviewed["formal_endpoints"])}
     left, right = (positions[pair["right_id"]] for pair in (first, second))
-    assert reviewed["formal_vectors"][left] == reviewed["formal_vectors"][right]
+    vectors = [reviewed["formal_vectors"][index] for index in (left, right)]
+    assert (vectors[0] == vectors[1]) == (scale == 1.0)
+    normalized = torch.nn.functional.normalize(torch.tensor(vectors, dtype=torch.float32, device="cpu"), dim=-1)
+    assert torch.equal(normalized[0], normalized[1])
+    if scale != 1.0:
+        # Isolate normalization from the earlier raw duplicate check on either lane.
+        arrays = retrieval._reviewed_arrays(reviewed, _admission_version="v4")
+        retrieval._require_distinguishable_reviewed_inputs(*arrays)
     assert reviewed["formal_endpoints"][left]["context_sha256"] != reviewed["formal_endpoints"][right]["context_sha256"]
 
     def unexpected_model(*args, **kwargs):
         pytest.fail("indistinguishable opposite labels reached model allocation")
 
     monkeypatch.setattr(retrieval, "_model", unexpected_model)
+    monkeypatch.setattr(torch.optim, "Adam", unexpected_model)
     with pytest.raises(ValueError, match="opposite reviewed labels on identical objective inputs"):
         retrieval.train_reviewed_retriever_v4(*args, **inputs, steps=1, joint_dimension=8)
 
 
 
-def test_reviewed_restore_rejects_training_claim_on_indistinguishable_opposite_labels(tmp_path):
+def test_reviewed_fit_accepts_distinguishable_normalized_inputs_before_model(monkeypatch):
     from tests.unit.logic.formalization.autoencoder import test_alignment_relation_mask_handoff as owner
 
-    case = owner.fixtures.reviewed_pair_fixture_v4(cross_relation="incompatible")
+    case = owner.fixtures.reviewed_pair_fixture_v4()
+    args, inputs = owner.reviewed_mask_arguments_v2(case)
+
+    class ReachedModelBoundary(Exception):
+        pass
+
+    def observe_model(*args, **kwargs):
+        raise ReachedModelBoundary
+
+    monkeypatch.setattr(retrieval, "_model", observe_model)
+    with pytest.raises(ReachedModelBoundary):
+        retrieval.train_reviewed_retriever_v4(*args, **inputs, steps=1, joint_dimension=8)
+
+
+@pytest.fixture(scope="module", params=[1.0, 1.0 - 2**-24], ids=["identical", "identical_after_normalization"])
+def reviewed_opposing_seed(request):
+    from tests.unit.logic.formalization.autoencoder import test_alignment_relation_mask_handoff as owner
+
+    case = _reviewed_opposing_labels_case(request.param)
     args, inputs = owner.reviewed_mask_arguments_v2(case)
     original = retrieval.train_reviewed_retriever_v4(*args, **inputs, steps=0, joint_dimension=8)
     checkpoint = original["checkpoint"]
     assert original["report"]["training_executed"] is False
     assert checkpoint["training_handoff"]["reviewed_pair_labels_authenticated"] is True
+    return original
+
+
+@pytest.mark.parametrize("consumer", ["load", "save", "retrieve", "training_score"])
+def test_reviewed_restore_rejects_training_claim_on_indistinguishable_opposite_labels(
+        tmp_path, reviewed_opposing_seed, consumer):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics as metrics
+
+    checkpoint = reviewed_opposing_seed["checkpoint"]
     original_path = tmp_path / "seed-only.json"
     digest = retrieval.save_checkpoint(checkpoint, original_path)
     assert retrieval.load_checkpoint(original_path, expected_sha256=digest) == checkpoint
@@ -1233,9 +1283,26 @@ def test_reviewed_restore_rejects_training_claim_on_indistinguishable_opposite_l
     # progress the producer refuses for this exact training handoff.
     raw = retrieval._raw(contradictory) + b"\n"
     path = tmp_path / "impossible-progress.json"
-    path.write_bytes(raw)
+    pin = retrieval.checkpoint_digest(contradictory)
     with pytest.raises(ValueError, match="opposite reviewed labels on identical objective inputs"):
-        retrieval.load_checkpoint(path, expected_sha256=hashlib.sha256(raw).hexdigest())
+        if consumer == "load":
+            path.write_bytes(raw)
+            retrieval.load_checkpoint(path, expected_sha256=hashlib.sha256(raw).hexdigest())
+        elif consumer == "save":
+            retrieval.save_checkpoint(contradictory, path)
+        elif consumer == "retrieve":
+            retrieval.ReviewedLegalJointRetriever(contradictory, expected_checkpoint_sha256=pin)
+        else:
+            # Even a reissued report with arithmetically valid seed recalls
+            # cannot attribute an impossible update to this grid.
+            report = dict(reviewed_opposing_seed["report"], checkpoint_sha256=pin,
+                          optimizer_steps=1, training_executed=True, losses=[1.0])
+            metrics.evaluate_reviewed_checkpoint_separation(report, contradictory,
+                expected_training_report_sha256=retrieval.checkpoint_digest(report),
+                expected_checkpoint_sha256=pin)
+    if consumer == "save":
+        assert not path.exists()
+    assert checkpoint["progress"]["optimizer_steps"] == 0
 
 
 def test_reviewed_v4_source_query_preparation_retains_authenticated_context_set():
@@ -1467,7 +1534,8 @@ def test_reviewed_v4_tiny_joint_updates_restore_and_rank_current_index(steps, tm
 
 def _reviewed_v4_fixed_comparison(*, share_first_statute_family=False, evidence_out=None,
                                   split_metadata=None, exclude_artifact=False, retain_formal_lane=False, query=None,
-                                  random_checkpoint_out=None, joint_checkpoint_out=None):
+                                  random_checkpoint_out=None, joint_checkpoint_out=None,
+                                  training_jurisdiction=None, query_jurisdiction=None):
     """Exercise signed admission on fixed vectors, optionally with a tiny joint fit."""
     from tests.unit.logic.formalization.autoencoder import test_alignment_relation_mask_handoff as owner
 
@@ -1475,7 +1543,8 @@ def _reviewed_v4_fixed_comparison(*, share_first_statute_family=False, evidence_
     historical_handoff = owner.reviewed_mask_compile_v4(case)
     assert historical_handoff["reviewed_objective_mask_ready"] is True
     indexed, query, lane, expected = _reviewed_structural_query_fixture(owner, case, admission_version="v4",
-        share_first_statute_family=share_first_statute_family, split_metadata=split_metadata, query=query)
+        share_first_statute_family=share_first_statute_family, split_metadata=split_metadata, query=query,
+        training_jurisdiction=training_jurisdiction, query_jurisdiction=query_jurisdiction)
     forbidden = {query["id"]: []}
     if exclude_artifact:
         forbidden[query["id"]].append(indexed["preparation"]["formal_endpoints"][-1]["formal_view_sha256"])
@@ -2549,6 +2618,45 @@ def test_reviewed_v4_posthoc_eligibility_replays_profiled_source_and_forbidden_a
         eligibility_evidence=evidence, expected_eligibility_evidence_sha256=retrieval.checkpoint_digest(evidence))
     assert report["eligibility_evidence_replayed"] is True
     assert report["methods"]["raw"]["cases"][0]["eligible_candidate_count"] == row["eligible_rows"]
+
+
+@pytest.mark.parametrize("training_jurisdiction,query_jurisdiction,eligible", [
+    (None, "fictional-jurisdiction", True),
+    ("Fictional Jurisdiction", "fictional-jurisdiction", True),
+    (None, "Fictional Jurisdiction", True),
+    (None, "another-jurisdiction", False),
+    (None, "", True),
+])
+def test_reviewed_v4_live_and_saved_jurisdiction_use_same_split_key(
+        training_jurisdiction, query_jurisdiction, eligible):
+    evidence = {}
+    retrieve, refs, bank, index, _ = _reviewed_v4_fixed_comparison(
+        evidence_out=evidence, training_jurisdiction=training_jurisdiction,
+        query_jurisdiction=query_jurisdiction)
+    rows = evidence["split_manifest"]["examples"]
+    assignments = evidence["split_manifest"]["assignments"]
+    heldout, = [row for row in rows if assignments[row["sample_id"]] == "holdout"]
+    assert heldout["jurisdiction"] == query_jurisdiction
+    if training_jurisdiction is not None:
+        assert {row["jurisdiction"] for row in rows if assignments[row["sample_id"]] == "train"} == {
+            training_jurisdiction}
+    rankings = retrieve(("raw",), 2)
+    live, = rankings["raw"]["rows"]
+    expected_count = len(index["formal_endpoints"]) if eligible else 0
+    assert live["eligible_rows"] == expected_count
+    assert live["status"] == ("retrieved" if eligible else "abstained")
+    assert {item["reason"] for item in live["excluded_examples"]} == (
+        set() if eligible else {"query_jurisdiction_differs"})
+    pin = retrieval.checkpoint_digest(evidence)
+    report = _score_v4_fixed_comparison(
+        rankings, refs, bank, ranking_depth=2, current_index_handoff=index,
+        expected_current_index_handoff_sha256=retrieval.checkpoint_digest(index),
+        eligibility_evidence=evidence, expected_eligibility_evidence_sha256=pin)
+    assert report["eligibility_evidence_replayed"] is True
+    assert report["methods"]["raw"]["cases"][0]["eligible_candidate_count"] == expected_count
+    assert retrieval.checkpoint_digest(evidence) == pin
+    assert rankings["raw"]["legal_applicability_verified"] is False
+    assert report["legal_applicability_metrics"] is None
 
 
 @pytest.mark.parametrize("mode", ["raw", "lexical"])

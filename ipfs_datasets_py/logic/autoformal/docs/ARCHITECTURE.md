@@ -592,6 +592,10 @@ in `prepared_evaluation_inputs_verified`.
 V2 also checks that each saved batch uses the decoder schema selected for
 its arm and records inference without training. Its decoded count and
 status must agree with the ordered rows before they contribute to scores.
+Replay checks the full challenge and intervention metrics with the same
+scorer as the producer, including row dispositions, abstention reasons
+and the complete count. The saved run summary must agree with those
+metrics for each arm and intervention.
 Earlier comparison plans retain their descriptive replay policy.
 
 Before opening sealed challenge targets, V2 checks all seven prepared
@@ -766,6 +770,38 @@ nested and outer report must match. The reported positive improvement
 can be smaller than the observed mean improvement when the least
 successful repeat determines the claim. The check allows for rounding
 to 12 decimal places. A benefit without a valid split remains diagnostic.
+
+The feature extractor limits which categories can become model inputs.
+Before selecting categories, it checks the full feedback decision for
+explicit refusals, report-only records and failed source-copy checks.
+The trainer also checks the configured copy penalty. The decision may
+contain up to 4,096 mapping fields and sequence entries in total, with
+the root at depth zero and containers through depth 64. If the scan
+cannot finish within either limit, the record cannot authorize an update.
+A trusted observation of a failed reconstruction can still teach repair.
+
+When a feedback list carries its own decision, each child must also
+satisfy every enclosing restriction. Batch approval cannot fill in a
+missing verifier decision or version on the child. The trainer checks
+declared versions, sample identities and partitions even on isolated
+comparison arms. The comparison includes the enclosing fields in its
+input digest and keeps them when shuffling labels. An old comparison
+that discarded enclosing fields cannot authorize a replay with those
+fields. Lists without enclosing fields keep their original digest.
+
+For direct guidance, the autoencoder checks the selected sample ID
+and any declared modal IR hash before changing view logits. An explicit
+global fallback still works when the sample is absent. It cannot resolve
+contradictory selectors or a different sample under the requested key.
+A holdout or refusal remains ineligible even when a caller disables
+the affirmative trust requirement.
+
+The JSON and JSONL loader rejects an artifact with duplicate object
+members. Each candidate and its Hammer report can restrict the enclosed
+observations. A repeated observation with a refusal stays report-only
+in either order. Give independent observations within the same run
+distinct occurrence IDs. The existing fallback key uses the sample
+when no more specific occurrence ID is available.
 
 ### Replaying a four-arm comparison
 
@@ -1671,6 +1707,21 @@ checks decoded diagnostics on both streams. LF and CRLF delimit records.
 Unicode separators in JSON strings remain data. A recognized unused-variable
 warning can mention `axioms` without counting as a second dependency report.
 
+During live verification, both the version probe and the file compilation
+must finish cleanly. A runner can clean up a partial launch before both
+pipe readers start. A successful Lean observation must account for both
+readers and have no stdin writer. Check the recorded parent and leader,
+birth order, owned session, tracked children, workspace and cleanup flags.
+A tracked child may have changed groups or been reparented. A supplied
+native byte count must match the complete UTF-8 output on each stream.
+Neither command requests output files. A failed version observation leaves
+the identity cache empty.
+
+These checks apply at the runner boundary. A managed runner that observes
+native processes must return that observation. Injected runners that omit
+optional observations retain their previous scope. A saved v3 proof receipt
+alone cannot reconstruct the original pipe or process observations.
+
 When rebuilding a `LeanKernelOutcome`, keep the capability record for
 the same kernel as the receipt. Accepted proofs require an available
 native Lean capability. An unavailable observation can still explain a
@@ -2519,7 +2570,7 @@ flowchart LR
 | Cache-context intake | `legal_compact_source_context_cache_intake_v1.prepare_source_context_cache_intake_v1` | Selected branch `431c9c7` adds compact context intake v2 to this same owner. An authenticated transport row is not reviewed statutory meaning or gold. |
 | Programme handoff packet review | `supervisor_loop.prepare_handoff_execution_packet_v1` | Model-bound or explicit control-metadata previews for LIR-9001–9004; exact supplied bindings, declared roles/scopes/budgets, all authority false. Actual bytes/current native revision/admission remain separate gates. |
 | Source and context review | `legal_source_sampling`, `corpus_source_review`, `corpus_source_review_packets`, parent source/occurrence adapters | Retain complete physical evidence, context obligations, explicit edition and occurrence identities. |
-| Reviewed TRAIN relation route | Existing `logic.formalization.autoencoder.alignment_relation_declarations.prepare_reviewed_relation_declaration_v2`, `alignment_relation_mask_handoff.compile_reviewed_train_relation_masks_v2`; optimizer `legal_joint_retrieval.train_reviewed_retriever` / `ReviewedLegalJointRetriever` | [Compatible source reconciliation](../../../../docs/autoformalization/evidence/legal-ir-reviewed-retrieval-current-compatible-source-port-20261109.json): implementation present, runtime unqualified. Reviewed input/mask replay remains required; source delivery supplies no numerical or training authority. |
+| Reviewed TRAIN relation route | Existing `logic.formalization.autoencoder.alignment_relation_declarations.prepare_reviewed_relation_declaration_v2`, `alignment_relation_mask_handoff.compile_reviewed_train_relation_masks_v2`; optimizer `legal_joint_retrieval.train_reviewed_retriever` / `ReviewedLegalJointRetriever` | [Compatible source reconciliation](../../../../docs/autoformalization/evidence/legal-ir-reviewed-retrieval-current-compatible-source-port-20261109.json) records the earlier software scope. Fitting and restoration of trained checkpoints require distinguishable positive and negative pairs before and after float32 normalization. Zero-step diagnostics still require the reviewed input and mask replay. Source delivery alone grants no training permission. |
 | Reviewed rich retrieval contexts | Existing optimizer `legal_structured_retrieval` V2/V3 consumers and candidate owners, with `legal_span_consumer_binding` and `legal_ir_evaluation_artifacts` | Direct TRAIN and explicit mixed-sort heldout callback profiles retain complete IR, sources and governing definitions with current review and dependency separation. The [context screen](guides/legal_source_span_consumer_binding.md#held-out-evaluation-with-reviewed-train-examples) checks JSON for held-out answers before producer access and saved retention scoring. Ranked/numerical routes, configured decoder context transport and statutory admission retain separate gates. |
 | Cycle timing and coverage | Optimizer `runtime_telemetry.RuntimeTelemetry` and `cycle_throughput_benchmark.build_cycle_throughput_baseline` | Supply a full selected-cycle history. Each summary needs positive elapsed time and usable phase evidence. Incomplete counters, dropped observations and unreadable measurements block strict comparisons. Legacy phase timings remain a fallback. |
 | Scoped definition lookup | `scoped_definition_resolution` | Use existing official or `*_parent_*_v1` registry/query/lookup/dependency functions for the actual profile. Preserve ambiguity and unresolved lookup. |

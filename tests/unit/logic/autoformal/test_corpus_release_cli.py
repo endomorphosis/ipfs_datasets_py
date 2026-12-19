@@ -1015,7 +1015,8 @@ def _physical_source_material(directory, *, source_texts=None, shared_normative_
 def _physical_closure_request(material, *, map_damage=None, reviewed_version=2, return_control=False,
         native_transport="chunk-index/v1",
         foreign_dependency_version="fictional-external-legal-dependency/v1",
-        packaged_graph_variant=None, packaged_corpus_variant=None, whole_norm_profiles=None):
+        packaged_graph_variant=None, packaged_corpus_variant=None, whole_norm_profiles=None,
+        crosswalk_artifact_id="fixture:physical-crosswalk-map"):
     from copy import deepcopy
     from dataclasses import fields
     from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_lake_v2 as transport
@@ -1063,7 +1064,7 @@ def _physical_closure_request(material, *, map_damage=None, reviewed_version=2, 
         raise AssertionError("unknown authored map mutation")
     map_raw = _physical_wire(mapping)
     map_pin = hashlib.sha256(map_raw).hexdigest()
-    map_id = "fixture:physical-crosswalk-map"
+    map_id = crosswalk_artifact_id
     process_raw = (source_history_case["case"]["evidence"][fixture.REVIEWED_PROCESS_ID]
                    if source_history_case is not None
                    else b"Fictional independent review process record. No actual statutory or human-review claim.")
@@ -3857,7 +3858,8 @@ def source_bound_physical_context_packet(tmp_path_factory):
     return _source_bound_physical_context_packet(tmp_path_factory.mktemp("physical-bound-source-history"))
 
 
-def _source_bound_physical_context_packet(root, *, modal=False, capture_archive=False, source_history_case=None):
+def _source_bound_physical_context_packet(root, *, modal=False, capture_archive=False, source_history_case=None,
+                                          crosswalk_artifact_id="fixture:physical-crosswalk-map"):
     from ipfs_datasets_py.logic.autoformal import (
         corpus_source_bindings as bindings, legal_corpus_definition_use_lake_v2 as wire,
         legal_release_coordinator_v1 as release,
@@ -3879,7 +3881,8 @@ def _source_bound_physical_context_packet(root, *, modal=False, capture_archive=
                     definition_application_profile=("modal-whole-norm-definition-expansion/v1"
                         if modal else "whole-norm-definition-expansion/v1"))
     request, control = _physical_closure_request(material, reviewed_version=3, return_control=True,
-        native_transport="direct-packet/v1", whole_norm_profiles=profiles)
+        native_transport="direct-packet/v1", whole_norm_profiles=profiles,
+        crosswalk_artifact_id=crosswalk_artifact_id)
     raw = wire.encode_parent_replay_value_v1(request, max_bytes=release.MAX_CLOSURE_REQUEST_BYTES_V3)
     packet = dict(request=request, raw=raw, request_sha256=hashlib.sha256(raw).hexdigest(),
         control=control, source_options={key: control[key] for key in
@@ -3889,6 +3892,20 @@ def _source_bound_physical_context_packet(root, *, modal=False, capture_archive=
         packet["original_files"] = (material["law_path"], material["entity_path"])
         packet["original_paired_root"] = Path(material["paired_location"]["repository_root"])
     return packet
+
+
+def test_source_bound_physical_replay_fence_requires_original_graph_implementation(monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import corpus_norm_definition_adapter as graphs
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+
+    release._source_bound_admission_replay_fence()
+
+    def replaced_graph_validation(*args, **kwargs):
+        pytest.fail("a substituted graph validator cannot stand in for admission replay")
+
+    monkeypatch.setattr(graphs, "_validate_reviewed_source_bound_norm_graph_v4", replaced_graph_validation)
+    with pytest.raises(release.ReleaseCoordinatorError, match="callback"):
+        release._source_bound_admission_replay_fence()
 
 
 @pytest.mark.parametrize("revoked", [False, True], ids=["current", "source-review-revoked"])
@@ -4468,6 +4485,82 @@ def test_physical_v4_closes_current_review_and_viewer_selections(
     assert len(seen) == 1
 
 
+@pytest.mark.parametrize(("raw", "pin", "diagnostic"), (
+    (b"archive", None, "paired archive bytes and independent SHA256 required"),
+    (None, "0" * 64, "paired archive bytes and independent SHA256 required"),
+    (b"archive", "0" * 64, "SHA256 mismatch"),
+))
+def test_training_handoff_requires_independent_checked_archive_pin(raw, pin, diagnostic):
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+
+    with pytest.raises(ValueError, match=diagnostic):
+        release.prepare_reviewed_corpus_training_handoff_v1(
+            b"", expected_request_sha256=None, current_review=None, bound_component_inputs=None,
+            expected_bound_component_inputs_sha256=None, expected_reviewed_corpus_graph=None,
+            training_binding=None, training_rows=None, split_manifest=None, admission_inputs=None,
+            exposure_records=None, retained_checked_corpus_archive_raw=raw,
+            expected_retained_checked_corpus_archive_sha256=pin)
+
+
+@pytest.mark.parametrize(("raw", "pin", "diagnostic"), (
+    (b"archive", None, "paired archive bytes and independent SHA256 required"),
+    (None, "0" * 64, "paired archive bytes and independent SHA256 required"),
+    (b"archive", "0" * 64, "SHA256 mismatch"),
+))
+def test_heldout_handoff_requires_independent_checked_archive_pin(raw, pin, diagnostic):
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+
+    with pytest.raises(ValueError, match=diagnostic):
+        release.prepare_reviewed_corpus_evaluation_handoff_v1(
+            b"", expected_request_sha256=None, current_review=None, bound_component_inputs=None,
+            expected_bound_component_inputs_sha256=None, expected_reviewed_corpus_graph=None,
+            evaluation_binding=None, evaluation_rows=None, split_manifest=None, admission_inputs=None,
+            exposure_records=None, retained_checked_corpus_archive_raw=raw,
+            expected_retained_checked_corpus_archive_sha256=pin)
+
+
+@pytest.mark.parametrize(("archive", "pin", "diagnostic"), (
+    (None, None, "selected checked corpus archive SHA256"),
+    (None, "0" * 64, "checked corpus archive differs from the selected byte identity"),
+    (b"archive", "0" * 64, "checked corpus archive differs from the selected byte identity"),
+))
+def test_heldout_parent_checks_archive_identity_before_dispatch(archive, pin, diagnostic):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_inference as inference
+
+    physical = dict.fromkeys(("request_raw", "expected_request_sha256", "current_review",
+                              "expected_reviewed_corpus_graph", "evaluation_binding"))
+    physical.update(retained_checked_corpus_archive_raw=archive,
+                    expected_retained_checked_corpus_archive_sha256=pin)
+    with pytest.raises(ValueError, match=diagnostic):
+        inference._check_parent_physical_corpus_selection({}, physical)
+
+
+@pytest.mark.parametrize(("selection", "diagnostic"), (
+    ("flag-type", "explicit boolean retained physical artifact replay required"),
+    ("tables-without-replay", "exact paired-cache material requires physical V4 retained replay"),
+    ("missing-tables", "exact three retained paired-cache tables required per selected bundle"),
+    ("byte-limit", "retained paired bundle aggregate byte bound exceeded"),
+))
+def test_heldout_parent_checks_retained_table_selection_before_dispatch(selection, diagnostic, monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import legal_paired_payload_intake_v1 as payload
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_inference as inference
+
+    monkeypatch.setitem(payload.DEFAULT_LIMITS, "max_bytes", 8)
+    tables = dict.fromkeys(("law.parquet", "entities.parquet", "alignment.parquet"), b"tile")
+    physical = dict.fromkeys(("request_raw", "expected_request_sha256", "current_review",
+                              "expected_reviewed_corpus_graph", "evaluation_binding"))
+    if selection == "flag-type":
+        physical.update(replay_retained_artifacts=1)
+    elif selection == "tables-without-replay":
+        physical.update(retained_paired_cache_files=tables)
+    elif selection == "missing-tables":
+        physical.update(replay_retained_artifacts=True, retained_paired_cache_files={})
+    else:
+        physical.update(replay_retained_artifacts=True, retained_paired_cache_files=tables)
+    with pytest.raises(ValueError, match=diagnostic):
+        inference._check_parent_physical_corpus_selection({}, physical)
+
+
 @pytest.mark.parametrize("selection", ["current", "split-blocked", "other-clock", "changed-admission"])
 def test_physical_v4_corpus_row_handoff_requires_the_same_current_training_binding(
         source_bound_physical_context_packet, selection, monkeypatch):
@@ -4801,7 +4894,9 @@ def test_reviewed_consumers_replay_physical_archive_after_workspace_cleanup(
         assert observed["metrics"]["complete_norm_payload"]["metric_numerators"]["full_nine_payload_exact"] == 3
 
 
-def test_normal_v12_parent_replays_exact_physical_handoff_before_reporting(tmp_path, physical_bound_heldout_evaluation):
+def test_normal_v12_parent_replays_exact_physical_handoff_before_reporting(
+        tmp_path, physical_bound_heldout_evaluation, monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as source
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_inference as inference
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_consumer_binding as consumer
 
@@ -4835,9 +4930,23 @@ def test_normal_v12_parent_replays_exact_physical_handoff_before_reporting(tmp_p
     offered = {name: physical[name] for name in ("request_raw", "expected_request_sha256", "current_review",
                                                  "expected_reviewed_corpus_graph")}
     offered["evaluation_binding"] = options["binding"]
+    openings_observed = []
+    original_get = source._BoundSourceOpeningReuse.get
+
+    def observe_opening(openings, commitment):
+        retained = original_get(openings, commitment)
+        openings_observed.append((openings, commitment, retained is not None))
+        return retained
+
+    monkeypatch.setattr(source._BoundSourceOpeningReuse, "get", observe_opening)
     assert inference._replay_parent_physical_corpus(request, offered, live) == {
         "receipt": handoff, "sha256": physical["expected_handoff_sha256"],
     }
+    assert openings_observed and openings_observed[0][2] is False
+    first_openings = openings_observed[0][0]
+    assert all(openings is first_openings and commitment == commitments["query_bound_component_inputs"]
+               for openings, commitment, _ in openings_observed)
+    assert sum(hit for _, _, hit in openings_observed) >= 4
     with pytest.raises(ValueError, match="consumer permissions differ"):
         inference._replay_parent_physical_corpus(dict(request, allow_fictional_fixture=False), offered, live)
     with pytest.raises(ValueError, match="current source-bound evaluation input differs: query_admission"):

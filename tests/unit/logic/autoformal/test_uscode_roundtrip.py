@@ -2154,3 +2154,120 @@ def test_ordinary_subject_and_comma_in_tail_do_not_become_instrument_text():
         assert p._instrument_pair(row,d)==p._attr_pair(row,d,runs=True)
     with pytest.raises(ValueError,match="noncanonical"):
         p._instrument_commas("The agency\ue003 acting alone, may include a fruit.","encode",restore=True)
+
+
+@pytest.mark.parametrize("compact", [False, True])
+def test_clause_proof_recipe_changes_only_the_semantics_body(compact):
+    row, link = _condition("Unless it rains, the agency may not act.")
+    item = {
+        "id": row["id"],
+        "row_sha256": p.sha(p.wire(row)),
+        "source_bound": True,
+        "encode_exact": True,
+        "decode_exact": True,
+    }
+    for direction, input_key, output_key in (
+        ("encode", "wording", "term"), ("decode", "term", "wording"),
+    ):
+        item[direction] = {
+            "input_sha256": p.sha(row[input_key].encode()),
+            "target_access": False,
+            "generated": True,
+            "tokens": p._clause_pair(row, direction, compact=compact)["target"].split(),
+            "value": row[output_key],
+            "ended": True,
+        }
+    args = ([row], {"greedy": [item]}, {row["id"]: link})
+
+    default, *default_metadata = p._clause_module(*args, compact=compact)
+    assert (default, *default_metadata) == p._clause_module(*args, compact=compact, recipe="reuse")
+    alternate, *alternate_metadata = p._clause_module(*args, compact=compact, recipe="directions")
+
+    original = "\n  " + p._CLAUSE_BODIES["reuse"] + "\n"
+    replacement = "\n  " + p._CLAUSE_BODIES["directions"] + "\n"
+    assert default.count(original) == 1
+    assert original != replacement and alternate == default.replace(original, replacement, 1)
+    assert alternate_metadata == default_metadata
+    paths, attempts, readback = default_metadata
+    assert len(paths) == 6
+    assert set(attempts[0]["arms"]["greedy"]["expected_proofs"]) <= paths.keys()
+    assert readback == (row["id"] + "\t" + row["wording"] + "\n").encode()
+
+    with pytest.raises(ValueError):
+        p._clause_module(*args, compact=compact, recipe="unknown")
+
+
+def test_clause_evaluator_refuses_a_bad_policy_pin_before_opening_reserved_rows(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    import torch
+    from ipfs_datasets_py.logic.autoformal import uscode_definitions as defs
+
+    monkeypatch.setattr(torch, "get_num_threads", lambda: 1)
+    seen = []
+
+    def read_pairs(*args, split, **kwargs):
+        seen.append(split)
+        return []
+
+    monkeypatch.setattr(p, "read_clause_pairs", read_pairs)
+    manifest = {"qualifiers_sha256": "a" * 64, "qualified_sha256": "b" * 64}
+    raw = p.wire(manifest)
+    (tmp_path / "manifest.json").write_bytes(raw)
+    monkeypatch.setattr(defs, "local_joint", lambda **_: (manifest, {}, None, None, {}, None))
+    parent_path, parent_pin = tmp_path / "model.json", "c" * 64
+    parent = {"schema": p._QUALIFIER_TRAINER}
+    monkeypatch.setattr(p, "_fit_roster", lambda *args, **kwargs: (
+        {parent_pin: parent}, [(None, None, parent, parent_pin)],
+    ))
+    monkeypatch.setattr(p, "_clause_rank", lambda reports: reports[0])
+
+    policy = tmp_path / "policy.json"
+    policy.write_bytes(b"{}")
+    out = tmp_path / "evaluation"
+    with pytest.raises(ValueError, match="feedback evidence changed"):
+        p.evaluate_clause_models(
+            tmp_path, manifest_sha256=p.sha(raw), partitions=SimpleNamespace(sha256="d" * 64),
+            models=[(parent_path, parent_pin)], out=out,
+            proof_policy=(tmp_path / "cache", "e" * 64, policy, "0" * 64),
+        )
+
+    assert seen == ["train", "validation"]
+    assert not out.exists()
+
+
+@pytest.mark.parametrize("options", [[], ["--proof-policy", "cache", "cache-pin", "policy", "policy-pin"]])
+def test_clause_release_cli_forwards_the_optional_proof_policy(tmp_path, monkeypatch, options):
+    from contextlib import nullcontext
+
+    import torch
+    from scripts.ops.legal_ir import run_uscode_formal_logic as cli
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_source_lease as leases
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import resource_scheduler as scheduler
+
+    monkeypatch.setattr(leases, "source_lease", lambda *args, **kwargs: nullcontext())
+    monkeypatch.setattr(scheduler, "acquire_resource_lease", lambda *args, **kwargs: nullcontext())
+    monkeypatch.setattr(torch, "set_num_threads", lambda _: None)
+    partitions = object()
+    monkeypatch.setattr(p.source, "reopen_partitions", lambda *args, **kwargs: (None, partitions))
+
+    class ReachedEvaluator(Exception):
+        pass
+
+    def evaluate(directory, **kwargs):
+        assert directory == tmp_path / "pairs"
+        assert kwargs["partitions"] is partitions
+        assert kwargs["models"] == [(tmp_path / "report.json", "model-pin")]
+        assert kwargs["proof_policy"] == (options[1:] if options else None)
+        raise ReachedEvaluator
+
+    monkeypatch.setattr(p, "evaluate_clause_models", evaluate)
+    command = ["evaluate-clauses", "--toolchain", "logical-test-toolchain",
+               "--entry", str(tmp_path / "report.json"), "model-pin", *options]
+    local_pins = ("bodies", "library", "arguments", "unified", "temporal", "qualified", "joint")
+    for name in (*local_pins, "corpus", "source-census", "partitions", "pairs", "out", "lake"):
+        command.extend(["--" + name, str(tmp_path / name)])
+    for name in (*local_pins, "source", "partitions", "pairs"):
+        command.extend(["--" + name + "-sha256", name])
+    with pytest.raises(ReachedEvaluator):
+        cli.release_main(command)

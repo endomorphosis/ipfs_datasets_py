@@ -548,6 +548,10 @@ def _physical_v4_retained_input_snapshot(replay_retained_artifacts, tables):
     captured = dict(tables)
     _need(all(type(path) is str and type(body) is bytes for path, body in captured.items()),
           "retained paired-cache paths and table bodies require exact strings and bytes")
+    from .legal_paired_payload_intake_v1 import DEFAULT_LIMITS
+
+    _need(sum(map(len, captured.values())) <= DEFAULT_LIMITS["max_bytes"],
+          "retained paired bundle aggregate byte bound exceeded")
     return captured
 
 
@@ -1518,11 +1522,24 @@ def _official_physical_selector(unit, source, document, expected, selector, revi
     return coordinates
 
 
+def _physical_crosswalk_references(declaration, unit_ids, artifact_id, digest, profile, *, require_only=False):
+    """Bind the signed references to an already selected physical crosswalk."""
+    references = declaration["cross_references"]
+    if not require_only:
+        references = [ref for ref in references if ref["dependency_artifact_id"] == artifact_id]
+    _need([ref["from_unit_id"] for ref in references] == unit_ids
+          and all(ref["dependency_artifact_id"] == artifact_id
+                  and ref["dependency_sha256"] == digest and ref["version"] == profile for ref in references),
+          ("only the complete ordered physical evidence dependencies are supported" if require_only
+           else "each complete reviewed unit must bind the exact versioned crosswalk dependency once"))
+    return references
+
+
 def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_request_sha256: str,
         reviewed_version: int, _observe_checked_context=None, _native_transport="chunk-index/v1",
         original_parent_handle=None, replay_retained_artifacts=False, _retained_paired_cache_files=None,
         _observe_law_viewer=None, _bound_source_options=None, _include_verified_corpus_row_bindings=False,
-        _observe_realization_report=None, _opening_reuse=None) -> dict:
+        _observe_realization_report=None, _opening_reuse=None, _include_physical_custody_cross_references=False) -> dict:
     """Replay a reviewed, exact physical law/span/entity-to-IR component.
 
     Crosswalk bytes are versioned cross-reference dependencies of every reviewed
@@ -1571,6 +1588,10 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
           "explicit supported physical native transport required")
     direct = _native_transport == "direct-packet/v1"
     _need(not direct or reviewed_version in (3, 4), "direct packet requires its explicit V3 domain")
+    _need(not _include_physical_custody_cross_references
+          or (reviewed_version == 4 and direct and _bound_source_options is not None
+              and _observe_checked_context is not None and _include_verified_corpus_row_bindings),
+          "physical custody export requires current source-bound V4 reviewed corpus replay")
     if reviewed_version in (3, 4):
         _release_v3_policy()
         if direct:
@@ -1891,11 +1912,8 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
     declaration = kwargs["preparation_inputs"]["declaration"]
     unit_ids = [unit["unit_id"] for unit in declaration["units"]]
     crosswalk_id = component["reviewed_crosswalk"]
-    references = [ref for ref in declaration["cross_references"] if ref["dependency_artifact_id"] == crosswalk_id]
-    _need([ref["from_unit_id"] for ref in references] == unit_ids
-          and all(ref["dependency_sha256"] == pins["reviewed_crosswalk"]
-              and ref["version"] == crosswalk_profile for ref in references),
-          "each complete reviewed unit must bind the exact versioned crosswalk dependency once")
+    references = _physical_crosswalk_references(
+        declaration, unit_ids, crosswalk_id, pins["reviewed_crosswalk"], crosswalk_profile)
     _need(kwargs["evidence_artifacts"].get(crosswalk_id) == crosswalk_raw
           and kwargs["observed_artifact_sha256s"].get(crosswalk_id) == pins["reviewed_crosswalk"],
           "reviewed crosswalk body/current dependency observation absent or changed")
@@ -2295,6 +2313,24 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
                         **{field: unit[field] for field in (
                             "unit_id", "source_version_cid", "source_occurrence_cid", "document_revision")},
                     } for unit, key in zip(unit_bindings, unit_corpus_keys, strict=True)]
+                if _include_physical_custody_cross_references:
+                    descriptor = materials[crosswalk_id]
+                    _need([unit["unit_id"] for unit in unit_bindings] == unit_ids,
+                          "physical custody rows differ from signed crosswalk order")
+                    report["physical_custody_cross_references"] = {
+                        "scope": "physical-source-cache-crosswalk-evidence-only/v1",
+                        "physical_input_replay": ("embedded-reviewed-artifacts" if replay_retained_artifacts
+                                                  else "live-physical-artifacts"),
+                        "original_physical_custody_reestablished": False,
+                        "crosswalk_artifact": {field: descriptor[field]
+                                               for field in ("artifact_id", "family", "bytes", "sha256")},
+                        "crosswalk_profile": crosswalk_profile,
+                        "rows": [
+                            {"unit_id": unit["unit_id"], "source_occurrence_cid": unit["source_occurrence_cid"],
+                             "cross_reference": ref}
+                            for unit, ref in zip(unit_bindings, references, strict=True)
+                        ],
+                    }
                 if dual_view and replay_retained_artifacts:
                     report.update(physical_input_replay="embedded-reviewed-artifacts",
                                   original_physical_custody_reestablished=False)
@@ -3441,6 +3477,7 @@ def _read_retained_checked_corpus_occurrences(archive):
     from . import legal_corpus_definition_use_preservation_packet_v2 as packets
     from . import legal_corpus_shared_lake as lake
     from ..backends import process
+    from ...utils.cid_utils import canonical_dag_json_bytes
 
     contracts.require_keys(archive, {"occurrences_raw", "expected_occurrences_sha256", "review_raw",
                                    "checked_project_raw", "packet_files"}, "checked corpus archive")
@@ -3597,6 +3634,10 @@ def _read_retained_checked_corpus_occurrences(archive):
     binding_path = "definition-realization-input-bindings.json"
     bindings = contracts.load_json_bytes(contents["executed-inputs/" + binding_path],
         expected_sha256=checked["executed_source_sha256"][binding_path])
+    _need(type(bindings) is dict and all(
+        key in bindings and canonical_dag_json_bytes(bindings[key]) == canonical_dag_json_bytes(manifest[key])
+        for key in ("selection", "theorem_bindings")),
+        "retained checked corpus companion differs from its original manifest binding")
     rows = _checked_corpus_occurrence_rows(receipt["units"],
         [row["corpus_row"] for row in record["rows"]], checked, bindings)
     _need(rows == record["rows"], "retained checked corpus declaration or unit binding differs")
@@ -3660,6 +3701,33 @@ def validate_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
     the final local custody checks. Broader release-readiness decisions stay
     with their existing owners.
     """
+    return _replay_uscode_release_closure_v4(request_raw, expected_request_sha256=expected_request_sha256,
+        include_declared_eligibility=include_declared_eligibility, current_review=current_review,
+        checked_native=checked_native, replay_retained_artifacts=replay_retained_artifacts,
+        retained_paired_cache_files=retained_paired_cache_files,
+        whole_project_artifact_sha256s=whole_project_artifact_sha256s, law_viewer_readback=law_viewer_readback,
+        verify_original_law_viewer_readback=verify_original_law_viewer_readback,
+        bound_component_inputs=bound_component_inputs,
+        expected_bound_component_inputs_sha256=expected_bound_component_inputs_sha256,
+        expected_retained_modal_graph=expected_retained_modal_graph,
+        expected_reviewed_corpus_graph=expected_reviewed_corpus_graph,
+        retained_checked_corpus_archive=retained_checked_corpus_archive)
+
+
+def _physical_source_openings():
+    from . import corpus_source_bindings, training_cycle_inputs
+
+    return corpus_source_bindings._BoundSourceOpeningReuse(training_cycle_inputs.MAX_REVIEWED_ARTIFACT_BYTES)
+
+
+def _replay_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
+        include_declared_eligibility=False, current_review=None, checked_native=None,
+        replay_retained_artifacts=False, retained_paired_cache_files=None,
+        whole_project_artifact_sha256s=None, law_viewer_readback=None,
+        verify_original_law_viewer_readback=None, bound_component_inputs=None,
+        expected_bound_component_inputs_sha256=None, expected_retained_modal_graph=None,
+        expected_reviewed_corpus_graph=None, retained_checked_corpus_archive=None, opening_reuse=None,
+        include_physical_custody_cross_references=False):
     from ...optimizers.logic_theorem_optimizer.resource_scheduler import _check_resource_operation_deadline
 
     _check_resource_operation_deadline()
@@ -3671,14 +3739,8 @@ def validate_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
         _need(checked_native is None, "source-bound physical replay requires its separate Native observer")
     source_options = _physical_bound_source_selection(
         bound_component_inputs, expected_bound_component_inputs_sha256)
-    opening_reuse = None
-    if source_options is not None:
-        from . import corpus_source_bindings, training_cycle_inputs
-
-        # Reuse source preparation only inside this physical operation. Each
-        # readback and current-review decision still runs under its own inputs.
-        opening_reuse = corpus_source_bindings._BoundSourceOpeningReuse(
-            training_cycle_inputs.MAX_REVIEWED_ARTIFACT_BYTES)
+    if source_options is not None and opening_reuse is None:
+        opening_reuse = _physical_source_openings()
     graph_selection = None
     for selected_graph, graph_label in (
             (expected_retained_modal_graph, "retained modal graph"),
@@ -3766,12 +3828,14 @@ def validate_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
                 _dual_view_join_id=dual_view_join_id,
             ))
 
+    custody_options = ({"_include_physical_custody_cross_references": True}
+                       if include_physical_custody_cross_references else {})
     report = _validate_uscode_release_physical_closure(request_raw,
         expected_request_sha256=expected_request_sha256, reviewed_version=4,
         _native_transport="direct-packet/v1", _observe_checked_context=observer,
         replay_retained_artifacts=replay_retained_artifacts,
         _retained_paired_cache_files=paired_cache_snapshot, _observe_law_viewer=viewer_observer,
-        _include_verified_corpus_row_bindings=graph_selection is not None,
+        _include_verified_corpus_row_bindings=graph_selection is not None, **custody_options,
         **({"_bound_source_options": source_options, "_opening_reuse": opening_reuse}
            if source_options is not None else {}))
     whole_project = None
@@ -3852,18 +3916,40 @@ def validate_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
     return report
 
 
+def _decode_retained_checked_corpus_archive(raw, expected_sha256):
+    _need((raw is None) == (expected_sha256 is None),
+          "paired archive bytes and independent SHA256 required")
+    if raw is None:
+        return None
+    from .legal_corpus_definition_use_lake_v2 import decode_parent_replay_value_v1
+
+    decoded = decode_parent_replay_value_v1(raw, expected_payload_sha256=expected_sha256)
+    _need(type(decoded) is dict, "closed checked corpus archive required")
+    return decoded
+
+
 def prepare_reviewed_corpus_training_handoff_v1(request_raw, *, expected_request_sha256,
         current_review, bound_component_inputs, expected_bound_component_inputs_sha256,
         expected_reviewed_corpus_graph, training_binding, training_rows, split_manifest,
-        admission_inputs, exposure_records, replay_retained_artifacts=False, retained_paired_cache_files=None):
+        admission_inputs, exposure_records, replay_retained_artifacts=False, retained_paired_cache_files=None,
+        retained_checked_corpus_archive_raw=None, expected_retained_checked_corpus_archive_sha256=None,
+        include_physical_custody_cross_references=False):
     """Bind current local corpus row evidence to existing reviewed V3 training rows.
 
     Replay both owners. A ready consumer must already permit training for the
     exact typed rows, split, and exposure. The returned receipt carries their
     provenance for V5 staging, which still validates its own inputs. V4 can
     reconstruct the same corpus rows from an explicitly selected archive.
+    A separately pinned checked-occurrence archive adds conditional Lean
+    evidence to the exact selected rows without changing their training scope.
+    The custody opt-in records the exact signed crosswalk reference for each
+    reviewed physical unit, including any unit outside the selected TRAIN rows.
     """
     from . import corpus_contracts as contracts
+
+    _need(type(include_physical_custody_cross_references) is bool, "explicit boolean physical custody selection required")
+    checked_archive = _decode_retained_checked_corpus_archive(
+        retained_checked_corpus_archive_raw, expected_retained_checked_corpus_archive_sha256)
 
     fields, prepared = _prepare_reviewed_corpus_consumer_handoff(
         request_raw, expected_request_sha256=expected_request_sha256, current_review=current_review,
@@ -3872,7 +3958,10 @@ def prepare_reviewed_corpus_training_handoff_v1(request_raw, *, expected_request
         expected_reviewed_corpus_graph=expected_reviewed_corpus_graph, operation="training",
         consumer_binding=training_binding, consumer_rows=training_rows, split_manifest=split_manifest,
         admission_inputs=admission_inputs, exposure_records=exposure_records,
-        replay_retained_artifacts=replay_retained_artifacts, retained_paired_cache_files=retained_paired_cache_files)
+        replay_retained_artifacts=replay_retained_artifacts,
+        retained_paired_cache_files=retained_paired_cache_files, retained_checked_corpus_archive=checked_archive,
+        checked_archive_sha256=expected_retained_checked_corpus_archive_sha256,
+        include_physical_custody_cross_references=include_physical_custody_cross_references)
     return contracts.seal_record({
         "schema": "legal-reviewed-corpus-training-handoff/v1", **fields,
         "training_mask": prepared["training_mask"],
@@ -3883,15 +3972,19 @@ def prepare_reviewed_corpus_training_handoff_v1(request_raw, *, expected_request
 def prepare_reviewed_corpus_evaluation_handoff_v1(request_raw, *, expected_request_sha256,
         current_review, bound_component_inputs, expected_bound_component_inputs_sha256,
         expected_reviewed_corpus_graph, evaluation_binding, evaluation_rows, split_manifest,
-        admission_inputs, exposure_records, replay_retained_artifacts=False, retained_paired_cache_files=None):
+        admission_inputs, exposure_records, replay_retained_artifacts=False, retained_paired_cache_files=None,
+        retained_checked_corpus_archive_raw=None, expected_retained_checked_corpus_archive_sha256=None):
     """Attach exact physical corpus provenance to a complete heldout component.
 
     This binds the independently replayed review and frozen split to the
     physical rows, including rows reconstructed from an explicit V4 archive.
-    The existing evaluator owns context validation and scoring.
+    An independently pinned checked archive can attach conditional evidence
+    to each reference occurrence. The evaluator owns context and scoring.
     """
     from . import corpus_contracts as contracts
 
+    checked_archive = _decode_retained_checked_corpus_archive(
+        retained_checked_corpus_archive_raw, expected_retained_checked_corpus_archive_sha256)
     fields, prepared = _prepare_reviewed_corpus_consumer_handoff(
         request_raw, expected_request_sha256=expected_request_sha256, current_review=current_review,
         bound_component_inputs=bound_component_inputs,
@@ -3899,7 +3992,9 @@ def prepare_reviewed_corpus_evaluation_handoff_v1(request_raw, *, expected_reque
         expected_reviewed_corpus_graph=expected_reviewed_corpus_graph, operation="heldout_evaluation",
         consumer_binding=evaluation_binding, consumer_rows=evaluation_rows, split_manifest=split_manifest,
         admission_inputs=admission_inputs, exposure_records=exposure_records,
-        replay_retained_artifacts=replay_retained_artifacts, retained_paired_cache_files=retained_paired_cache_files)
+        replay_retained_artifacts=replay_retained_artifacts,
+        retained_paired_cache_files=retained_paired_cache_files, retained_checked_corpus_archive=checked_archive,
+        checked_archive_sha256=expected_retained_checked_corpus_archive_sha256)
     return contracts.seal_record({
         "schema": "legal-reviewed-corpus-evaluation-handoff/v1", **fields,
         "heldout_evaluation": prepared["heldout_evaluation"],
@@ -3911,7 +4006,9 @@ def prepare_reviewed_corpus_evaluation_handoff_v1(request_raw, *, expected_reque
 def _prepare_reviewed_corpus_consumer_handoff(request_raw, *, expected_request_sha256,
         current_review, bound_component_inputs, expected_bound_component_inputs_sha256,
         expected_reviewed_corpus_graph, operation, consumer_binding, consumer_rows, split_manifest,
-        admission_inputs, exposure_records, replay_retained_artifacts, retained_paired_cache_files):
+        admission_inputs, exposure_records, replay_retained_artifacts, retained_paired_cache_files,
+        retained_checked_corpus_archive=None, checked_archive_sha256=None,
+        include_physical_custody_cross_references=False):
     from ...optimizers.logic_theorem_optimizer import legal_span_consumer_binding as consumer
 
     from ...optimizers.logic_theorem_optimizer.resource_scheduler import _check_resource_operation_deadline
@@ -3925,9 +4022,12 @@ def _prepare_reviewed_corpus_consumer_handoff(request_raw, *, expected_request_s
     admitted, admission_inputs_sha256 = consumer._reviewed_snapshot(admission_inputs)
     _need(type(admitted) is dict and admitted.get("at_time_utc") == selection["at_time_utc"],
           f"physical review and {clock_label} admission evaluation times differ")
+    # The consumer and physical replay each validate their inputs. They may
+    # use the same bounded source opening within this one handoff.
+    openings = _physical_source_openings()
     prepared = consumer.validate_reviewed_source_span_consumer_binding_v3(
         consumer_binding, consumer_rows, split_manifest=split_manifest, admission_inputs=admitted,
-        exposure_records=exposure_records, bound_component_inputs=bound_component_inputs)
+        exposure_records=exposure_records, bound_component_inputs=bound_component_inputs, _opening_reuse=openings)
     _need(prepared["status"] == "ready" and prepared["operation"] == operation
           and operation in prepared["permitted_uses"], f"ready reviewed {label} consumer binding required")
     _need(prepared["admission_inputs_sha256"] == admission_inputs_sha256
@@ -3935,12 +4035,17 @@ def _prepare_reviewed_corpus_consumer_handoff(request_raw, *, expected_request_s
           f"{label} admission inputs or signed source component pin differs")
 
     _check_resource_operation_deadline()
-    closure = validate_uscode_release_closure_v4(
+    replay_options = ({} if retained_checked_corpus_archive is None
+                      else {"retained_checked_corpus_archive": retained_checked_corpus_archive})
+    if include_physical_custody_cross_references:
+        replay_options["include_physical_custody_cross_references"] = True
+    closure = _replay_uscode_release_closure_v4(
         request_raw, expected_request_sha256=expected_request_sha256, current_review=selection,
         bound_component_inputs=bound_component_inputs,
         expected_bound_component_inputs_sha256=expected_bound_component_inputs_sha256,
         expected_reviewed_corpus_graph=expected_reviewed_corpus_graph,
-        replay_retained_artifacts=replay_retained_artifacts, retained_paired_cache_files=archive)
+        replay_retained_artifacts=replay_retained_artifacts, retained_paired_cache_files=archive,
+        opening_reuse=openings, **replay_options)
     _check_resource_operation_deadline()
     review = closure["current_review_observation"]
     _need(prepared["admission_assessment_sha256"] == review["current_assessment_sha256"]
@@ -3971,7 +4076,7 @@ def _prepare_reviewed_corpus_consumer_handoff(request_raw, *, expected_request_s
           f"{label} consumer implementation changed during physical replay")
     _need(_physical_v4_retained_input_snapshot(replay_retained_artifacts, retained_paired_cache_files) == archive,
           f"{label} retained paired-cache selection changed during physical replay")
-    return {
+    fields = {
         "request_sha256": closure["request_sha256"],
         "reviewed_corpus_graph": closure["reviewed_corpus_graph"],
         "bound_component_identity": prepared["bound_component_identity"],
@@ -3981,7 +4086,50 @@ def _prepare_reviewed_corpus_consumer_handoff(request_raw, *, expected_request_s
         "input_sha256s": prepared["input_sha256s"],
         "provenance_kind": prepared["provenance_kind"],
         "rows": rows,
-    }, prepared
+    }
+    if include_physical_custody_cross_references:
+        custody = closure["physical_custody_cross_references"]
+        descriptor = custody["crosswalk_artifact"]
+        _need(selection["observed_artifact_sha256s"].get(descriptor["artifact_id"]) == descriptor["sha256"],
+              "physical custody crosswalk differs from the current dependency observation")
+        fields["physical_custody_cross_references"] = {
+            **custody,
+            "request_sha256": closure["request_sha256"],
+            "reviewed_corpus_graph": closure["reviewed_corpus_graph"],
+            "admission_sha256": closure["admission_sha256"],
+            "admission_assessment_sha256": prepared["admission_assessment_sha256"],
+            "bound_component_inputs_sha256": expected_bound_component_inputs_sha256,
+        }
+    if retained_checked_corpus_archive is not None:
+        from ...utils.cid_utils import canonical_dag_json_bytes
+
+        retained = closure["retained_checked_corpus_occurrences"]
+        checked = retained["record"]
+        checked_rows = {row["corpus_row"]["unit_id"]: row for row in checked["rows"]}
+        units = {unit["unit_id"]: unit for unit in closure["unit_preservation_bindings"]}
+        for source_row, row in zip(offered[0], rows, strict=True):
+            unit_id = source_row["unit_id"]
+            checked_row = checked_rows.get(unit_id)
+            unit = units.get(unit_id)
+            # The checkpoint digest and the Lean manifest digest use different
+            # JSON encodings. Recompute the latter from the rechecked row.
+            ir_sha256 = hashlib.sha256(canonical_dag_json_bytes(source_row["canonical_ir"])).hexdigest()
+            _need(source_row["id"] == row["id"] and checked_row is not None and unit is not None
+                  and checked_row["corpus_row"] == row["verified_corpus_row"]
+                  and checked_row["complete_ir_sha256"] == ir_sha256
+                  and unit["source_text_sha256"] == row["source_text_sha256"],
+                  f"checked corpus occurrence differs from the exact reviewed {label} row")
+            row["checked_occurrence"] = checked_row
+        fields["retained_checked_corpus_occurrences"] = {
+            "archive_sha256": checked_archive_sha256,
+            "occurrences_cid": checked["record_cid"],
+            **{name: retained[name] for name in ("scope", "retained_packet_sha256", "retained_receipt_sha256",
+                                                "current_review_observation_cid", "native_execution_performed",
+                                                "proof_authority")},
+            **{name: checked[name] for name in ("checked_under_explicit_hypotheses", "formal_assumptions",
+                                               "source_definition_premise_required", "fixture_only")},
+        }
+    return fields, prepared
 
 
 def _assess_release_source_bound_current_review(args, kwargs, admission, selection, *,
@@ -4649,18 +4797,13 @@ def validate_reviewed_physical_realization_context_v2(request_raw: bytes, *,
         replay = wire.decode_parent_replay_value_v1(replay_row["payload"],
             expected_payload_sha256=replay_row["sha256"], max_bytes=MAX_CLOSURE_REQUEST_BYTES_V3)
         declaration = replay["admission_kwargs"]["preparation_inputs"]["declaration"]
-        references = declaration["cross_references"]
         unit_ids = [unit["unit_id"] for unit in declaration["units"]]
         crosswalk_id = component["reviewed_crosswalk"]
-        # Do not infer an evidence role from a version label or caller-supplied ID.
-        # The complete physical replay above ties this exact body to the selected
-        # law/span/entity population. No other declared dependency is classified.
-        _need(len(references) == len(unit_ids)
-            and [ref["from_unit_id"] for ref in references] == unit_ids
-            and all(ref["dependency_artifact_id"] == crosswalk_id
-                and ref["dependency_sha256"] == pins["reviewed_crosswalk"]
-                and ref["version"] == physical["physical_crosswalk"]["profile"] for ref in references),
-            "only the complete ordered physical evidence dependencies are supported")
+        # Realization still requires every declared dependency to be custody.
+        # The complete replay tied this exact crosswalk to the law/span/entity files.
+        references = _physical_crosswalk_references(
+            declaration, unit_ids, crosswalk_id, pins["reviewed_crosswalk"],
+            physical["physical_crosswalk"]["profile"], require_only=True)
         admission = _reviewed_json_artifact_v3(rows[component["admission"]]["payload"])
         source_custody = {}
         schema = "legal-reviewed-physical-realization-context/v2"
@@ -4930,6 +5073,7 @@ def _source_bound_admission_replay_callbacks():
         _source_bound_preservation._reviewed_mixed_preservation_operation,
         _source_bound_preservation._reviewed_mixed_preservation_owners,
         _source_bound_graph.validate_reviewed_source_bound_norm_graph_v4,
+        _source_bound_graph._validate_reviewed_source_bound_norm_graph_v4,
         _source_bound_graph._reviewed_graph_operation,
         _source_bound_graph._reviewed_graph_owner,
         _source_bound_admission.validate_reviewed_norm_admission_v3,

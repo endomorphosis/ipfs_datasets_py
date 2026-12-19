@@ -74,17 +74,22 @@ def test_receipt_catalog_checks_the_installed_inventory_and_source_owner():
     assert receipt_trained._sources() == (root, observed)
 
 
-@pytest.mark.parametrize("owner", ["source-binding", "inventory-worker", "inventory-split"])
+@pytest.mark.parametrize(
+    "owner",
+    ["source-binding", "inventory-worker", "inventory-split", "source-binding-codec", "inventory-codec"],
+)
 def test_current_compact_inputs_refuse_a_same_size_dependency_change(tmp_path, monkeypatch, owner):
     from shutil import copyfile
 
     from ipfs_datasets_py.logic.autoformal import legal_compact_source_context_inventory_v1 as inventory
 
-    binding = owner == "source-binding"
+    binding = owner.startswith("source-binding")
     subject = source_binding if binding else inventory
     root = subject._source_snapshot()[0] if binding else subject._sources()[0]
     isolated = tmp_path / "ipfs_datasets_py"
     leaf = "legal_ir_eval_splits.py" if owner == "inventory-split" else "autoencoder_training_worker.py"
+    if owner.endswith("-codec"):
+        leaf = "autoencoder_embedding_production.py"
     for _, _, relative, _ in subject._SOURCE_SPECS:
         path = isolated / relative
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -106,3 +111,97 @@ def test_current_compact_inputs_refuse_a_same_size_dependency_change(tmp_path, m
         check()
     target.write_bytes(raw)
     assert check()[0] == isolated
+
+
+def test_relational_producers_share_exact_live_owner_and_refuse_one_byte_drift(tmp_path):
+    """The compact and counted routes must see the same typed modal lowering."""
+    import hashlib
+    from pathlib import Path
+
+    from ipfs_datasets_py.logic.autoformal import (
+        legal_compact_content_v1 as compact,
+        legal_counted_frame_threshold_v2 as counted,
+        legal_relational_batch_core_v1 as batch,
+        legal_relational_norm_v1 as relational,
+    )
+    from ipfs_datasets_py.logic.formalization.autoencoder import (
+        legal_compact_catalog_selection_v1 as selection,
+        legal_compact_catalog_tokens_v1 as tokens,
+        legal_compact_catalog_trained_scoring_v1 as scoring,
+    )
+
+    relative = "logic/autoformal/legal_relational_norm_v1.py"
+    source = Path(relational.__file__).resolve()
+    assert compact._package_root() / relative == source
+    data = source.read_bytes()
+    expected = hashlib.sha256(data).hexdigest()
+    assert counted._QUANTITY_RELATIONAL_SHA == expected
+    for specs in (compact._OWNER_SPECS, batch._SOURCE_SPECS, tokens._SOURCE_SPECS,
+                  selection._SOURCE_SPECS, scoring._SOURCE_SPECS):
+        assert [row[-1] for row in specs if row[-2] == relative] == [expected]
+    target = tmp_path / source.name
+    target.write_bytes(data)
+    assert compact._source(target, expected)["sha256"] == expected
+    target.write_bytes(bytes([data[0] ^ 1]) + data[1:])
+    with pytest.raises(ValueError, match="fixed owner raw source changed"):
+        compact._source(target, expected)
+
+
+@pytest.mark.parametrize(
+    ("route", "name"),
+    [
+        ("cache", "corpus_contracts"),
+        ("cache", "span_cache_exchange"),
+        ("cache", "span_evidence"),
+        ("coordinate", "span_cache"),
+        ("coordinate", "uscode_ingest"),
+        ("crosswalk", "corpus_contracts"),
+        ("crosswalk", "legal_source_span_entity_join_v1"),
+        ("crosswalk", "legal_compact_source_context_cache_intake_v1"),
+    ],
+)
+def test_live_context_producers_reject_same_length_drift(tmp_path, route, name):
+    from shutil import copyfile
+
+    from ipfs_datasets_py.logic.autoformal import (
+        legal_compact_source_candidate_crosswalk_v1 as crosswalk,
+        legal_compact_source_context_cache_intake_v1 as cache,
+        legal_compact_source_context_inventory_v1 as inventory,
+    )
+
+    root, _ = inventory._sources()
+    coordinate = route == "coordinate"
+    pins = crosswalk._SOURCE_PINS if route == "crosswalk" else cache._selected_pins(coordinate)
+    isolated = tmp_path / "ipfs_datasets_py"
+    folder = isolated / "logic" / "autoformal"
+    folder.mkdir(parents=True)
+    for stem in pins:
+        copyfile(root / "logic" / "autoformal" / (stem + ".py"), folder / (stem + ".py"))
+
+    def check():
+        return crosswalk._sources(isolated) if route == "crosswalk" else cache._sources(isolated, coordinate)
+
+    target = folder / (name + ".py")
+    assert str(target) in check()
+    raw = target.read_bytes()
+    target.write_bytes(raw[:-1] + bytes([raw[-1] ^ 1]))
+    with pytest.raises(ValueError, match="producer source changed or fixed pin differs"):
+        check()
+    target.write_bytes(raw)
+    assert str(target) in check()
+
+
+@pytest.mark.parametrize("owner", [receipt_trained, receipt_prepared], ids=["trained", "prepared"])
+def test_receipt_paths_reject_a_different_embedding_producer_of_the_same_size(tmp_path, owner):
+    root, _ = owner._sources()
+    [(relative, expected)] = [
+        (path, sha) for _, _, path, sha in owner._SPECS
+        if path.endswith("/autoencoder_embedding_production.py")
+    ]
+    original = (root / relative).read_bytes()
+    target = tmp_path / "autoencoder_embedding_production.py"
+    target.write_bytes(original)
+    assert owner._read_identity(target, expected)[0]["sha256"] == expected
+    target.write_bytes(original[:-1] + bytes([original[-1] ^ 1]))
+    with pytest.raises(ValueError, match="raw hash changed"):
+        owner._read_identity(target, expected)

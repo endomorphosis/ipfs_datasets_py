@@ -167,6 +167,8 @@ def saved_comparison(tmp_path, request):
         report = {"generation": generation(predictions, checkpoint_pin, "normal", arm=arm, vectors=standard),
                   "metrics": producer.score(predictions, challenge, references)}
         _write(run / name / "challenge.json", report)
+        challenge_summary = {key: value for key, value in report["metrics"].items() if key != "rows"}
+        scores[name] = {"challenge": challenge_summary}
         controls = (comparison.CONTROLS if name.startswith("hybrid_") else
                     ("zero_latent", "rotated_latent") if name == "existing_latent" else ())
         for control in controls:
@@ -179,12 +181,12 @@ def saved_comparison(tmp_path, request):
             }[control]
             report["generation"] = generation(predictions, checkpoint_pin, control, arm=arm, vectors=vectors)
             _write(run / name / f"challenge-{control}.json", report)
+            scores[name][f"challenge_{control}"] = challenge_summary
         _write(run / name / "dataset-transfer.json", {
             "generation": generation([{**prediction, "source_sha256": oov["source_sha256"]}],
                                     checkpoint_pin, "normal", arm=arm, vectors=None if standard is None else standard[:1]),
             "metrics": {"decoded": int(exact), "abstained": int(not exact)},
         })
-        scores[name] = {}
         for panel, rows in panels.items():
             predictions = [{**prediction, "source_sha256": row["source_sha256"]} for row in rows]
             predictions[1].update(status="abstained", canonical_ir=None, reason="generation_length_limit")
@@ -218,6 +220,39 @@ def test_frozen_comparison_credits_each_model_on_its_own_saved_outputs(saved_com
     assert report["dataset_transfer"]["existing_latent"]["semantic_accuracy"] is None
     assert report["latent_sensitivity"]["hybrid_ce-13"]["disabled_latent"]["control_metrics"]["count"] == 2
     assert report["statutory_semantic_accuracy_verified"] is False
+
+
+@pytest.mark.parametrize(("control", "difference", "message"), [
+    ("normal", "row-status", "saved challenge measurements differ from replay"),
+    ("normal", "aggregate-abstained", "saved challenge measurements differ from replay"),
+    ("rotated_latent", "row-reason", "saved challenge measurements differ from replay"),
+    ("zero_latent", "summary-count", "challenge summary differs from replay"),
+    ("normal", "missing-summary", "challenge summary differs from replay"),
+])
+def test_current_frozen_challenge_replays_complete_measurements(saved_comparison, control, difference, message):
+    name = "hybrid_ce-13"
+    panel = "challenge" if control == "normal" else f"challenge_{control}"
+    if difference in ("summary-count", "missing-summary"):
+        path = saved_comparison / "summary.json"
+        summary = _read(path)
+        arm = next(row for row in summary["runs"] if row["name"] == name)
+        if difference == "summary-count":
+            arm["scores"][panel]["count"] = 1
+        else:
+            del arm["scores"][panel]
+        _write(path, summary)
+    else:
+        path = saved_comparison / name / f"{panel.replace('_', '-', 1)}.json"
+        report = _read(path)
+        if difference == "row-status":
+            report["metrics"]["rows"][1]["status"] = "decoded"
+        elif difference == "row-reason":
+            report["metrics"]["rows"][1]["reason"] = "unobserved abstention reason"
+        else:
+            report["metrics"]["abstained"] = 0
+        _write(path, report)
+    with pytest.raises(ValueError, match=message):
+        comparison.summarize(saved_comparison)
 
 
 @pytest.mark.parametrize(("name", "panel", "row_index", "damage"), [
@@ -926,6 +961,7 @@ def test_unversioned_saved_comparison_preserves_descriptive_results(saved_compar
 
     path = saved_comparison / "source_facets-13/challenge.json"
     legacy_challenge = _read(path)
+    del legacy_challenge["metrics"]["rows"][0]["status"]
     generation = legacy_challenge["generation"]
     for field in ("schema", "training_executed", "decoded_count", "status"):
         del generation["reports"][0][field]

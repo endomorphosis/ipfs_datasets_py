@@ -97,7 +97,8 @@ def batch_fixture(enabled=False, start=400):
               'domain_exposures': {'earlier': 2400, 'new': 2400}, 'batch_exposures': exposure,
               'batch_loss_components': [deepcopy(parts) for _ in exposure], 'batch_losses': [2.5 if enabled else 2.] * 400,
               'changed_parameter_names': ['source', 'actor_boundary.weight'] if enabled else ['source'],
-              'auxiliary_gradient_norm_max': {'actor_boundary': float(enabled)}}
+              'auxiliary_gradient_norm_max': {name: float(enabled) for name in
+              ('trigger_boundary', 'trigger_modality', 'actor_boundary')}}
     return report, before, checkpoint, training
 
 
@@ -127,6 +128,24 @@ def test_batch_audit_rejects_exposure_mask_progress_and_objective_mutants(mutati
         report['checkpoint_sha256'] = subject.digest(cp)
     if mutation == 'disabled_gradient': report['auxiliary_gradient_norm_max']['actor_boundary'] = .1
     with pytest.raises(ValueError): subject.verify_batch_report(report, before, cp, training, enabled=False)
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+@pytest.mark.parametrize("mutation", ["missing_field", "missing_head", "extra_head", "bool", "nonfinite", "negative"])
+def test_batch_audit_requires_complete_finite_auxiliary_gradient_accounting(enabled, mutation):
+    report, before, checkpoint, training = batch_fixture(enabled)
+    norms = report["auxiliary_gradient_norm_max"]
+    if mutation == "missing_field":
+        del report["auxiliary_gradient_norm_max"]
+    elif mutation == "missing_head":
+        del norms["trigger_boundary"]
+    elif mutation == "extra_head":
+        norms["untracked"] = 0.
+    else:
+        values = {"bool": False, "nonfinite": float("inf"), "negative": -1.}
+        norms["trigger_boundary"] = values[mutation]
+    with pytest.raises(ValueError, match="complete finite nonnegative auxiliary gradient norms required"):
+        subject.verify_batch_report(report, before, checkpoint, training, enabled=enabled)
 
 
 def test_annotation_metrics_do_not_invent_missing_trigger_accuracy():

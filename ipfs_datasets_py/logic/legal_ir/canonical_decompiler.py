@@ -51,6 +51,7 @@ from ipfs_datasets_py.logic.legal_ir.canonical_contracts import (
 from ipfs_datasets_py.logic.legal_ir.canonical_source_guards import (
     DAY_COUNT_MODIFIER_UNREPRESENTED,
     _opaque_quoted_view,
+    _unrepresented_actor_coordination,
     punctuated_exception_head_spans,
     unresolved_duration_spans,
 )
@@ -456,6 +457,11 @@ def _decompile_rule(rule: CanonicalRule, *, named_calendar_dates: bool) -> str:
     _require_sentence_count(rendered, 1)
     _require_unambiguous_clause_boundaries(rendered, parts)
     _require_operative_clause(rendered, actor, rule.modality)
+    if _unrepresented_actor_coordination(actor, actor, (actor,)):
+        raise _UnsupportedQualifierSurface(
+            "actor", "actor_coordination",
+            message="The flat canonical rule cannot preserve this coordinated actor.",
+        )
     return rendered
 
 

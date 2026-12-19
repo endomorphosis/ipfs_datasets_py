@@ -3412,6 +3412,211 @@ def test_reviewed_source_bound_v5_binds_citation_policy_to_split_history(tmp_pat
     assert not options["output_directory"].exists()
 
 
+@pytest.fixture(scope="module")
+def physical_training_handoff_v5_case(tmp_path_factory):
+    return _physical_training_handoff_v5_case(
+        tmp_path_factory.mktemp("physical-train-handoff"), tmp_path_factory.mktemp("physical-train-v5"))
+
+
+def _physical_training_handoff_v5_case(physical_root, training_root):
+    from inspect import signature
+
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+    from tests.unit.logic.autoformal import test_corpus_release_cli as physical
+
+    packet = physical._source_bound_physical_context_packet(physical_root, capture_archive=True)
+    control = packet["control"]
+    bound = packet["source_options"]["bound_component_inputs"]
+    data = _reviewed_mixed_cycle_fixture(
+        training_root, stage=False,
+        current=control["case"], bound_component_inputs=bound,
+        interpretation_id="fixture:lir02-handoff/selected-interpretation",
+    )
+    consumer = data.fixtures.owner
+    admitted = dict(signature(data.admission.assess_reviewed_norm_admission_v3).bind(
+        *control["args"], **control["kwargs"]).arguments)
+    admission_sha = consumer.reviewed_admission_inputs_sha256(admitted)
+    binding = consumer.prepare_reviewed_source_span_consumer_binding_v3(
+        data.rows, **dict(data.consumer_options, admission_inputs=admitted,
+                         expected_admission_inputs_sha256=admission_sha),
+        bound_component_inputs=bound,
+    )
+    assert binding.receipt()["status"] == "ready"
+    physical_inputs = dict(request_raw=packet["raw"], expected_request_sha256=packet["request_sha256"],
+        current_review=physical._physical_v4_review_observation_inputs(control),
+        expected_reviewed_corpus_graph=[control["graph_sha"], control["graph"]["record_cid"]])
+    custody = {data.key: physical_inputs}
+    custody_sha = consumer.reviewed_admission_inputs_sha256(custody)
+    admitted_by_component = {data.key: admitted}
+    bound_by_component = {data.key: bound}
+    population_sha = consumer.reviewed_admission_inputs_sha256(bound_by_component)
+    components = [dict(data.options["successor_components"][0], admission_inputs_sha256=admission_sha)]
+    options = dict(data.options, admission_inputs=admitted_by_component, successor_binding={data.key: binding},
+        successor_components=components, expected_successor_components_sha256=data.fixtures.digest(components),
+        bound_component_inputs=bound_by_component, expected_bound_component_inputs_sha256=population_sha)
+    kwargs = dict(data.kwargs, current_admission_inputs=admitted_by_component,
+        expected_admission_inputs_sha256=consumer.reviewed_admission_inputs_sha256(admitted_by_component),
+        current_bound_component_inputs=bound_by_component, expected_bound_component_inputs_sha256=population_sha)
+    return SimpleNamespace(data=data, packet=packet, release=release, binding=binding, custody=custody,
+                           custody_sha=custody_sha, options=options, kwargs=kwargs)
+
+
+@pytest.fixture(scope="module")
+def physical_training_v5_stage(physical_training_handoff_v5_case):
+    case = physical_training_handoff_v5_case
+    return inputs.stage_reviewed_mixed_source_bound_cycle_inputs_v5(
+        case.data.registry, **case.options, physical_custody_inputs=case.custody,
+        expected_physical_custody_inputs_sha256=case.custody_sha)
+
+
+def test_physical_training_handoff_and_v5_share_exact_reviewed_rows(
+        physical_training_handoff_v5_case, physical_training_v5_stage):
+    case, reference = physical_training_handoff_v5_case, physical_training_v5_stage
+    data = case.data
+    stage = _reviewed_doc(data.registry, reference)
+    assert set(stage) == inputs._reviewed_cycle_fields("v3", source_bound=True)
+    assert stage["schema"] == inputs.REVIEWED_SOURCE_BOUND_MIXED_CYCLE_SCHEMA
+    staged_rows = _reviewed_doc(data.registry, stage["rows_artifact"])
+    assert staged_rows == data.rows
+    prepared = inputs.prepare_reviewed_mixed_source_bound_decoder_training_inputs_v5(data.registry,
+        **case.kwargs, stage_artifact=reference, expected_stage_sha256=reference["sha256"],
+        current_physical_custody_inputs=case.custody, expected_physical_custody_inputs_sha256=case.custody_sha)
+    assert prepared["schema"] == inputs.REVIEWED_SOURCE_BOUND_MIXED_DECODER_INPUT_SCHEMA
+    receipt = prepared["receipt"]
+    staged_component, = stage["consumer_receipt"]["components"]
+    current_component, = receipt["current_consumer_receipt"]["components"]
+    assert staged_component["component_id"] == current_component["component_id"] == data.key
+    retained = case.binding.receipt()
+    for component in (staged_component, current_component):
+        for key in ("bound_component_identity", "admission_assessment_sha256", "input_sha256s"):
+            assert component["receipt"][key] == retained[key]
+    assert receipt["training_mask"] == 0
+    assert receipt["fixture_only"] is True and receipt["production_training_eligible"] is False
+    assert all(receipt[key] is False for key in ("backend_execution_authorized", "weights_updated", "Lean_admitted",
+                                                "training_executed", "proof_authority", "corpus_admitted"))
+    guard = current_component["component_split_guard"]
+    assert guard == staged_component["component_split_guard"] == receipt["component_split_guard"][data.key]
+    assert guard["external_cross_reference_count"] == 0
+    assert guard["physical_custody_reference_count"] == len(staged_rows) == 3
+    assert not guard["assignments_recomputed"] and not guard["target_fields_discarded"]
+    custody = guard["physical_custody"]
+    assert custody["scope"] == "physical-source-cache-crosswalk-evidence-only/v1"
+    assert custody["physical_input_replay"] == "live-physical-artifacts"
+    assert custody["original_physical_custody_reestablished"] is False
+    packet = case.packet
+    request = packet["request"]
+    crosswalk_id = request["component"]["reviewed_crosswalk"]
+    crosswalk, = [artifact for artifact in request["artifacts"] if artifact["artifact_id"] == crosswalk_id]
+    assert custody["crosswalk_artifact"] == {
+        key: crosswalk[key] for key in ("artifact_id", "family", "bytes", "sha256")}
+    assert custody["request_sha256"] == packet["request_sha256"]
+    assert custody["admission_sha256"] == request["pins"]["admission"]
+    assert custody["bound_component_inputs_sha256"] == packet["source_options"]["expected_bound_component_inputs_sha256"]
+    expected_profile = json.loads(crosswalk["payload"])["profile"]
+    assert hashlib.sha256(crosswalk["payload"]).hexdigest() == request["pins"]["reviewed_crosswalk"] == crosswalk["sha256"]
+    assert custody["crosswalk_profile"] == expected_profile == case.release.REVIEWED_DUAL_VIEW_CROSSWALK_PROFILE
+    assert custody["reviewed_corpus_graph"] == {
+        "graph_sha256": packet["control"]["graph_sha"], "graph_cid": packet["control"]["graph"]["record_cid"]}
+    declaration = case.options["admission_inputs"][data.key]["preparation"]["declaration"]
+    signed_references = {ref["from_unit_id"]: ref for ref in declaration["cross_references"]}
+    assert custody["rows"] == [{
+        "unit_id": row["unit_id"],
+        "source_occurrence_cid": row["canonical_ir"]["source_binding"]["occurrence_cid"],
+        "cross_reference": signed_references[row["unit_id"]],
+    } for row in staged_rows]
+    assert len(prepared["records"]) == len(staged_rows)
+    for source, decoded in zip(staged_rows, prepared["records"], strict=True):
+        assert (decoded["id"], decoded["unit_id"]) == (source["id"], source["unit_id"])
+        assert json.loads(decoded["target_json"]) == source["canonical_ir"]
+        cross_reference, = source["canonical_ir"]["cross_references"]
+        assert cross_reference["dependency_artifact_id"] == crosswalk_id
+        assert cross_reference["version"] == expected_profile
+        assert set(json.loads(decoded["source_wire"])) == {
+            "profile", "source_text", "source_binding", "governing_context", "selection_context"}
+
+
+@pytest.mark.parametrize("damage", ("absent", "repinned-invalid-graph"))
+def test_physical_train_v5_refuses_missing_or_malformed_custody_before_staging(
+        tmp_path, physical_training_handoff_v5_case, damage):
+    case = physical_training_handoff_v5_case
+    offered = {}
+    if damage == "repinned-invalid-graph":
+        current = case.data.deepcopy(case.custody)
+        current[case.data.key]["expected_reviewed_corpus_graph"] = {"unexpected": "graph"}
+        offered = dict(physical_custody_inputs=current,
+            expected_physical_custody_inputs_sha256=case.data.fixtures.owner.reviewed_admission_inputs_sha256(current))
+    path = tmp_path / "refused"
+    before = case.data.registry.stage_calls
+    with pytest.raises(ValueError, match=("unsupported external cross-reference" if not offered else "reviewed physical custody")):
+        inputs.stage_reviewed_mixed_source_bound_cycle_inputs_v5(case.data.registry,
+            **dict(case.options, output_directory=path), **offered)
+    assert case.data.registry.stage_calls == before
+    assert not path.exists()
+
+
+def test_physical_train_v5_refuses_unpinned_replacement_before_tokenization(
+        physical_training_handoff_v5_case, physical_training_v5_stage):
+    case, reference = physical_training_handoff_v5_case, physical_training_v5_stage
+
+    class NoTokenizer:
+        def __getattribute__(self, name):
+            pytest.fail("unbound physical provenance reached tokenization: " + name)
+
+    before = case.data.registry.stage_calls
+    changed = case.data.deepcopy(case.custody)
+    changed[case.data.key]["current_review"]["registry_sha256"] = "0" * 64
+    assert case.data.fixtures.owner.reviewed_admission_inputs_sha256(changed) != case.custody_sha
+    with pytest.raises(ValueError, match="reviewed physical custody"):
+        inputs.prepare_reviewed_mixed_source_bound_decoder_training_inputs_v5(case.data.registry,
+            **dict(case.kwargs, tokenizer=NoTokenizer()), stage_artifact=reference,
+            expected_stage_sha256=reference["sha256"], current_physical_custody_inputs=changed,
+            expected_physical_custody_inputs_sha256=case.custody_sha)
+    assert case.data.registry.stage_calls == before
+
+
+def test_physical_train_v5_does_not_replace_live_replay_with_retained_tables(
+        physical_training_handoff_v5_case, physical_training_v5_stage):
+    case, reference = physical_training_handoff_v5_case, physical_training_v5_stage
+    retained = {case.data.key: dict(case.custody[case.data.key], replay_retained_artifacts=True,
+                                   retained_paired_cache_files=case.packet["archived_tables"])}
+    digest = case.data.fixtures.owner.reviewed_admission_inputs_sha256(retained)
+
+    class NoTokenizer:
+        __getattribute__ = _forbidden
+
+    with pytest.raises(ValueError, match="staged component split guard differs"):
+        inputs.prepare_reviewed_mixed_source_bound_decoder_training_inputs_v5(case.data.registry,
+            **dict(case.kwargs, tokenizer=NoTokenizer()), stage_artifact=reference,
+            expected_stage_sha256=reference["sha256"], current_physical_custody_inputs=retained,
+            expected_physical_custody_inputs_sha256=digest)
+
+
+def test_physical_train_v5_staging_detects_registry_eviction_during_metadata_write(
+        tmp_path, physical_training_handoff_v5_case):
+    case = physical_training_handoff_v5_case
+
+    class EvictingRegistry(_ReviewedArtifactRegistry):
+        def stage_artifact(self, path, expected_sha256):
+            raw = path.read_bytes()
+            descriptor = super().stage_artifact(path, expected_sha256)
+            stage_schema = b'"schema":"' + inputs.REVIEWED_SOURCE_BOUND_MIXED_CYCLE_SCHEMA.encode("ascii") + b'"'
+            if stage_schema in raw:
+                document = json.loads(raw)
+                if type(document) is dict and document.get("schema") == inputs.REVIEWED_SOURCE_BOUND_MIXED_CYCLE_SCHEMA:
+                    evicted = self.artifact_path(document["rows_artifact"])
+                    evicted.unlink()
+                    self.evicted = evicted
+            return descriptor
+
+    registry = EvictingRegistry(tmp_path / "registry")
+    with pytest.raises(FileNotFoundError) as error:
+        inputs.stage_reviewed_mixed_source_bound_cycle_inputs_v5(registry,
+            **dict(case.options, output_directory=tmp_path / "refused"), physical_custody_inputs=case.custody,
+            expected_physical_custody_inputs_sha256=case.custody_sha)
+    assert str(registry.evicted) == error.value.filename
+    assert not registry.evicted.exists()
+
+
 def test_reviewed_mixed_source_bound_cycle_v5_replays_signed_source_through_decoder(tmp_path, monkeypatch):
     from ipfs_datasets_py.logic.autoformal import corpus_source_bindings, legal_norm_interpretation_review_v1
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_consumer_binding as consumer
@@ -5173,3 +5378,92 @@ def test_cycle_joins_registered_checkpoint_and_materialized_bytes(tmp_path, runn
         registered["bytes"] = float(registered["bytes"])
     with pytest.raises(RuntimeError, match="worker receipt|sparse|registered candidate"):
         runner._check_completed_worker(spec, result, registered, receipt)
+
+
+def test_physical_train_v5_worker_reobserves_custody_after_record_validation(
+        tmp_path, monkeypatch, physical_training_handoff_v5_case, physical_training_v5_stage):
+    from tests.unit.optimizers.logic_theorem_optimizer.test_autoencoder_training_worker import (
+        _complete_reviewed_artifact, _complete_reviewed_worker_fixture,
+    )
+
+    case, reference = physical_training_handoff_v5_case, physical_training_v5_stage
+    data, options = case.data, case.kwargs
+    worker_dir = tmp_path / "worker-fixture"
+    worker_dir.mkdir()
+    legacy = _complete_reviewed_worker_fixture(worker_dir)
+    profile = options["admission_profile"]
+    payload = dict(legacy.payload, schema_version=worker.REVIEWED_SOURCE_BOUND_MIXED_DECODER_JOB_SCHEMA,
+        admission_profile=profile, stage_artifact=reference,
+        exposure_artifact=_complete_reviewed_artifact(tmp_path / "physical-v5-exposure.json",
+            worker._json_bytes(options["exposure_records"])),
+        source_contexts_artifact=_complete_reviewed_artifact(tmp_path / "physical-v5-source-contexts.json",
+            worker._json_bytes(options["source_contexts"])),
+        split_config=options["split_config"], expected_split_config_sha256=options["expected_split_config_sha256"],
+        expected_admission_inputs_sha256=options["expected_admission_inputs_sha256"],
+        expected_bound_component_inputs_sha256=options["expected_bound_component_inputs_sha256"],
+        expected_source_sha256=worker._reviewed_decoder_source_pins(admission_profile=profile, source_bound=True),
+        max_source_tokens=options["max_source_tokens"], max_target_tokens=options["max_target_tokens"],
+        output_directory=str(tmp_path / "physical-v5-worker-output"))
+
+    digest = data.fixtures.owner.reviewed_admission_inputs_sha256
+    current_custody = case.custody
+    changed_custody = data.deepcopy(case.custody)
+    changed_custody[data.key]["expected_reviewed_corpus_graph"][0] = "0" * 64
+    changed_sha = digest(changed_custody)
+    assert changed_sha != case.custody_sha
+    events = []
+
+    def provide_custody():
+        snapshot = data.deepcopy(current_custody)
+        events.append(("custody", digest(snapshot)))
+        return snapshot
+
+    runtime = replace(legacy.runtime, registry=data.registry,
+        current_admission_provider=lambda: data.deepcopy(options["current_admission_inputs"]),
+        current_bound_component_inputs_provider=lambda: data.deepcopy(options["current_bound_component_inputs"]),
+        current_physical_custody_inputs_provider=provide_custody,
+        expected_physical_custody_inputs_sha256=case.custody_sha)
+    backend = runtime.backend
+    validate = backend.validate_training_records
+    validated = []
+
+    def validate_and_change_custody(records, *, max_source_tokens, max_target_tokens):
+        nonlocal current_custody
+        validate(records, max_source_tokens=max_source_tokens, max_target_tokens=max_target_tokens)
+        validated.extend(data.deepcopy(records))
+        events.append(("records", len(records)))
+        current_custody = changed_custody
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("changed physical custody reached checkpoint or training work")
+
+    monkeypatch.setattr(backend, "validate_training_records", validate_and_change_custody)
+    for method in ("inspect_checkpoint", "restore_checkpoint", "restored_checkpoint_matches",
+                   "train_batch", "snapshot_checkpoint"):
+        monkeypatch.setattr(backend, method, forbidden)
+    stage_calls = data.registry.stage_calls
+    stage = _reviewed_doc(data.registry, reference)
+    staged_rows = _reviewed_doc(data.registry, stage["rows_artifact"])
+    job = tmp_path / "physical-v5-worker-job.json"
+    job_raw = worker._json_bytes(worker.TrainingJobSpec.from_dict(payload).to_dict())
+    job.write_bytes(job_raw)
+    with pytest.raises(worker.TrainingJobValidationError, match="current reviewed physical custody inputs changed"):
+        worker.execute_training_job_file(job, hashlib.sha256(job_raw).hexdigest(), reviewed_runtime=runtime)
+
+    assert events == [("custody", case.custody_sha), ("custody", case.custody_sha),
+                      ("records", 3), ("custody", changed_sha)]
+    assert staged_rows == data.rows == _reviewed_doc(data.registry, stage["rows_artifact"])
+    contexts = options["source_contexts"]
+    selection = contexts["component_selection_contexts"][data.key]
+    for row, context, observed in zip(staged_rows, contexts["rows"], validated, strict=True):
+        assert (observed["id"], observed["unit_id"]) == (row["id"], row["unit_id"])
+        assert json.loads(observed["target_json"]) == row["canonical_ir"]
+        assert json.loads(observed["source_wire"]) == {
+            "profile": inputs.REVIEWED_DECODER_SOURCE_PROFILE, "source_text": row["source_text"],
+            "governing_context": context["governing_context"], "source_binding": context["source_binding"],
+            "selection_context": selection,
+        }
+    assert backend.validations == 1 and backend.restores == backend.calls == backend.steps == 0
+    assert digest(case.custody) == case.custody_sha
+    assert data.registry.stage_calls == stage_calls
+    assert not Path(payload["output_directory"]).exists()

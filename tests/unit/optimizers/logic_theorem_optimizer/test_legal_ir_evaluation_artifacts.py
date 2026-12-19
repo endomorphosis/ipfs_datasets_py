@@ -1962,6 +1962,7 @@ def test_reviewed_retention_reports_observed_wall_clock_and_unmeasured_cost(revi
 
     assert report["denominator"] == 3
     assert report["before_outcome_counts"]["abstained"] == 3 and report["after_exact"] == 2
+    assert "generation_token_observations" not in report
     for side, artifact in (("before", abstained), ("after", after)):
         payload = artifact.to_dict()["compiler_artifact"]["reviewed_source_span_producer_evaluation"]
         observation = report["runtime_observations"][side]
@@ -2772,6 +2773,20 @@ def test_reviewed_mixed_retention_accepts_actual_v3_changed_checkpoint_pair(revi
         assert payload["admission_before"]["training_mask"] == payload["admission_after"]["evaluation_gold_mask"] == 0
     outcome = "abstained" if case == "complete" else "error"
     assert report["before_outcome_counts"][outcome] == report["after_outcome_counts"][outcome] == 3
+    token_observations = report.get("generation_token_observations")
+    expected = {
+        "trace_row_count": 3 if case == "complete" else 0,
+        "emitted_token_count": 3 if case == "complete" else None,
+        "emitted_token_counts_by_outcome": {"abstained": 3} if case == "complete" else None,
+    }
+    assert token_observations == {
+        "scope": "saved_emitted_token_ids_excluding_opening_bos",
+        "denominator": 3,
+        "before": expected,
+        "after": expected,
+    }
+    for observation in report["runtime_observations"].values():
+        assert observation["compute_and_cost"]["inference_tokens"] is None
     assert set(report["before_complete_norm_scores"]["metric_denominators"].values()) == {3}
     assert set(report["after_complete_norm_scores"]["metric_denominators"].values()) == {3}
     assert set(report["before_complete_norm_scores"]["metric_numerators"].values()) == {0}
@@ -2780,6 +2795,22 @@ def test_reviewed_mixed_retention_accepts_actual_v3_changed_checkpoint_pair(revi
         assert left["input_receipt"]["target_access_performed"] is False
     else:
         assert left["input_receipt"] is None
+
+
+def test_reviewed_mixed_retention_accepts_omitted_failed_token_trace(reviewed_mixed_normal_retention_artifacts):
+    before, after = reviewed_mixed_normal_retention_artifacts["errors"]
+    expected = _compare_reviewed_retention(before, after)
+    offered = after.to_dict()
+    call = offered["metadata"]["source_generation_observation"]["last_call"]
+    assert call["completed"] is False and call["raw_generation_outputs"] is None
+    del call["raw_generation_outputs"]
+    omitted = _reseal_reviewed_retention(after, offered)
+
+    report = _compare_reviewed_retention(before, omitted)
+    assert report["after_artifact_sha256"] != expected["after_artifact_sha256"]
+    assert report["generation_token_observations"] == expected["generation_token_observations"]
+    assert report["cases"] == expected["cases"]
+    assert report["denominator"] == report["after_outcome_counts"]["error"] == 3
 
 
 def _recommit_mixed_retention(artifact, offered, *, prefix="reviewed-decoder-source-producer/v2:"):
@@ -4124,6 +4155,7 @@ def reviewed_Qwen2_retention_artifacts(tmp_path_factory):
     directory = tmp_path_factory.mktemp("qwen2-retention-pair")
     fixture = models._reviewed_profiled_source_fixture(directory, model_profile="builtin-qwen2-bfloat16/v1")
     policy = models._reviewed_Qwen2_generation_policy()
+    layout_policy = {**policy, "conditioning_profile": models.worker.REVIEWED_QWEN2_FIELD_LAYOUTS_PROFILE}
     witnesses = []
 
     def declarations():
@@ -4131,12 +4163,13 @@ def reviewed_Qwen2_retention_artifacts(tmp_path_factory):
             "decoder": {"id": fixture.options["backend_identity"]["backend_id"],
                 "sha256": fixture.options["model_checkpoint"].sha256}}
 
-    def evaluate(*, preflight_error=False):
+    def evaluate(*, preflight_error=False, field_layouts=False):
+        selected_policy = layout_policy if field_layouts else policy
         options = dict(fixture.options)
         if preflight_error:
             options["max_source_tokens"] = 3
         producer = models.worker.make_reviewed_decoder_source_producer_v3(
-            fixture.runtime, **options, generation_policy=deepcopy(policy))
+            fixture.runtime, **options, generation_policy=deepcopy(selected_policy))
         forwards = []
         def native_forward(model, args, kwargs):
             assert "labels" not in kwargs
@@ -4151,7 +4184,7 @@ def reviewed_Qwen2_retention_artifacts(tmp_path_factory):
         assert observed["input_profile_id"].startswith("reviewed-decoder-qwen2-profiled-producer/v1:")
         assert observed["input_commitment"]["schema"] == "reviewed-decoder-source-producer-policy/v4"
         assert observed["input_commitment"]["runtime_profile"] == "builtin-qwen2-bfloat16/v1"
-        assert observed["input_commitment"]["generation_policy"] == policy
+        assert observed["input_commitment"]["generation_policy"] == selected_policy
         assert observed["calls"] == 1
         call = observed["last_call"]
         assert call["entry_pair_match"] is call["exit_pair_match"] is True
@@ -4169,6 +4202,7 @@ def reviewed_Qwen2_retention_artifacts(tmp_path_factory):
         return artifact
 
     before, before_error = evaluate(), evaluate(preflight_error=True)
+    before_layout = evaluate(field_layouts=True)
     with fixture.native.torch.no_grad():
         next(fixture.backend.model.parameters()).add_(0.25)
     changed = fixture.backend.snapshot_checkpoint()
@@ -4178,11 +4212,86 @@ def reviewed_Qwen2_retention_artifacts(tmp_path_factory):
         fixture.options[role] = models.worker.CheckpointArtifact.from_dict(
             models._complete_reviewed_artifact(directory / filename, raw))
     after, after_error = evaluate(), evaluate(preflight_error=True)
+    after_layout = evaluate(field_layouts=True)
     for name, artifact in (("before", before), ("after", after),
-                           ("before-error", before_error), ("after-error", after_error)):
+                           ("before-error", before_error), ("after-error", after_error),
+                           ("before-field-layouts", before_layout), ("after-field-layouts", after_layout)):
         (directory / (name + ".json")).write_text(json.dumps(artifact.to_dict(), sort_keys=True, indent=2) + "\n")
     (directory / "native-forward-witnesses.json").write_text(json.dumps(witnesses, sort_keys=True, indent=2) + "\n")
-    return {"normal": (before, after), "errors": (before_error, after_error), "generation_policy": policy}
+    return {"normal": (before, after), "errors": (before_error, after_error),
+            "field_layouts": (before_layout, after_layout), "generation_policy": policy}
+
+
+def test_reviewed_Qwen2_source_field_layouts_replay_the_live_policy(reviewed_Qwen2_retention_artifacts):
+    before, after = reviewed_Qwen2_retention_artifacts["field_layouts"]
+    report = _compare_reviewed_retention(before, after)
+    assert report["denominator"] == 3
+    assert report["producer_route"] == "normal_source_producer"
+    left, right = report["before_source_generation"], report["after_source_generation"]
+    assert left["fixed_commitment"] == right["fixed_commitment"]
+    assert left["fixed_commitment"]["generation_policy"]["conditioning_profile"] == "qwen2-chatml-field-layouts/v1"
+    assert left["fixed_commitment"]["generation_policy"]["context_budget_profile"] == "qwen2-full-context-8192/v1"
+    assert left["input_receipt"] == right["input_receipt"]
+    assert left["input_receipt"]["target_access_performed"] is False
+
+
+
+def _compare_qwen_conditioning(standard, field_layouts):
+    return _producer_owner.compare_reviewed_qwen_source_conditioning_profiles(
+        standard, field_layouts, expected_standard_sha256=_producer_digest(standard.to_dict()),
+        expected_field_layouts_sha256=_producer_digest(field_layouts.to_dict()))
+
+
+def test_reviewed_Qwen2_compares_public_prompt_layouts_on_the_same_pair(
+        reviewed_Qwen2_retention_artifacts, tmp_path):
+    standard = reviewed_Qwen2_retention_artifacts["normal"][0]
+    field_layouts = reviewed_Qwen2_retention_artifacts["field_layouts"][0]
+    report = _compare_qwen_conditioning(standard, field_layouts)
+    assert report["schema"] == "reviewed-qwen-source-conditioning-comparison/v1"
+    assert report["compared_conditioning_profiles"] == {
+        "before": "qwen2-chatml-complete-legal-ir/v1",
+        "after": "qwen2-chatml-field-layouts/v1",
+    }
+    assert report["denominator"] == report["paired_exactness_transitions"]["denominator"] == 3
+    assert report["before_decoder"] == report["after_decoder"]
+    left, right = report["before_source_generation"], report["after_source_generation"]
+    assert left["checkpoint_pair"] == right["checkpoint_pair"]
+    assert left["input_receipt"] == right["input_receipt"]
+    assert left["input_receipt"]["target_access_performed"] is False
+    assert "retention_rate" not in report
+    assert report["loaded_checkpoint_identity_verified"] is report["proof_authority"] is False
+    for arm in ("before", "after"):
+        assert report["generation_token_observations"][arm]["trace_row_count"] == 3
+        assert sum(report[arm + "_outcome_counts"].values()) == 3
+    with pytest.raises(ValueError, match="frozen producer inputs"):
+        _compare_reviewed_retention(standard, field_layouts)
+    (tmp_path / "matched-source-conditioning.json").write_text(
+        json.dumps(report, sort_keys=True, indent=2) + "\n")
+
+
+@pytest.mark.parametrize(("change", "diagnostic"), (
+    ("reversed", "standard and field-layout observations in order"),
+    ("checkpoint", "same checkpoint pair"),
+    ("deadline", "frozen producer inputs"),
+    ("missing-receipt", "standard and field-layout observations in order"),
+))
+def test_reviewed_Qwen2_conditioning_rejects_unmatched_panels(
+        reviewed_Qwen2_retention_artifacts, change, diagnostic):
+    standard = reviewed_Qwen2_retention_artifacts["normal"][0]
+    field_layouts = reviewed_Qwen2_retention_artifacts["field_layouts"][0]
+    if change == "reversed":
+        standard, field_layouts = field_layouts, standard
+    elif change == "checkpoint":
+        field_layouts = reviewed_Qwen2_retention_artifacts["field_layouts"][1]
+    elif change == "deadline":
+        offered = field_layouts.to_dict()
+        policy = offered["metadata"]["source_generation_observation"]["input_commitment"]["generation_policy"]
+        policy["max_generation_seconds"] += 1
+        field_layouts = _recommit_Qwen2_retention(field_layouts, offered)
+    else:
+        standard = reviewed_Qwen2_retention_artifacts["errors"][0]
+    with pytest.raises(ValueError, match=diagnostic):
+        _compare_qwen_conditioning(standard, field_layouts)
 
 
 def _recommit_Qwen2_retention(artifact, offered, *, prefix="reviewed-decoder-qwen2-profiled-producer/v1:"):
@@ -5041,12 +5150,20 @@ def test_aggregate_v4_ranked_recipe_reaches_evaluator_with_genuine_component_cus
     elif damage=="selected-body":ranked[0]["examples"][0]["source_text"]="Changed ranked source."
     calls=[]
     def simulated_rank(*args,**kwargs):
-        calls.append((args,kwargs));return deepcopy(candidate)
-    monkeypatch.setattr(structured,"build_reviewed_rich_context_candidates_v4",simulated_rank)
+        calls.append((args, kwargs))
+        endpoint_order = [[ref for example in row["examples"] for ref in example["selected_endpoint_refs"]]
+                          for row in ranked]
+        return deepcopy((candidate, endpoint_order))
+    monkeypatch.setattr(structured,"_build_reviewed_rich_context_candidates",simulated_rank)
     retrieval_inputs=dict(preparation_inputs=dict(endpoint_admissions=endpoint_admissions,
         split_manifest=context["split_manifest"],expected_split_manifest_sha256=ch.digest(context["split_manifest"])),
-        at_time_utc=components[0]["admission_inputs"]["at_time_utc"],current_endpoint_observations=observations)
-    args=(object(),queries,None,None,None,[])
+        at_time_utc=components[0]["admission_inputs"]["at_time_utc"],current_endpoint_observations=observations,
+        forbidden_reference_formal_sha256s={query["id"]: [] for query in queries})
+    preparation = {"formal_endpoints": [
+        {"admission_id": identity, "unit_id": row["unit_id"],
+         "formal_view_sha256": ch.digest(row["canonical_ir"])}
+        for identity, supplied in offered.items() for row in supplied["rows"]]}
+    args=(object(),queries,preparation,None,None,[])
     kwargs=dict(retrieval_inputs=retrieval_inputs,example_consumer_inputs=offered)
     if damage:
         with pytest.raises(ValueError): structured.prepare_reviewed_ranked_training_context_v4(*args,**kwargs)
@@ -5619,14 +5736,22 @@ def test_reviewed_digest_omitted_retention_controlled_complete_replays_pure_asse
         assert report["counts"]["retained"] == 3
 
 
-@pytest.mark.parametrize("outcome", ("incomplete", "abstained", "invalid"))
+@pytest.mark.parametrize(("outcome", "emitted_tokens"), (
+    ("incomplete", 3), ("abstained", 3), ("invalid", 6),
+))
 def test_reviewed_digest_omitted_retention_controlled_noncomplete_preserves_nullable_text(
-        reviewed_digest_omitted_retention_artifacts, outcome):
+        reviewed_digest_omitted_retention_artifacts, outcome, emitted_tokens):
     panels = [_controlled_digest_omitted_retention_outputs(artifact, outcome=outcome)
         for artifact in reviewed_digest_omitted_retention_artifacts["normal"]]
     report = _compare_reviewed_retention(*panels)
     assert report["before_outcome_counts"][outcome] == report["after_outcome_counts"][outcome] == 3
     assert report["denominator"] == report["counts"]["still_incorrect"] == 3
+    for side in ("before", "after"):
+        assert report["generation_token_observations"][side] == {
+            "trace_row_count": 3,
+            "emitted_token_count": emitted_tokens,
+            "emitted_token_counts_by_outcome": {outcome: emitted_tokens},
+        }
     for artifact in panels:
         call = artifact.to_dict()["metadata"]["source_generation_observation"]["last_call"]
         assert all(row["assembled_full_target_sha256"] is None for row in call["output_derivation"])
@@ -7304,3 +7429,83 @@ def test_reviewed_heldout_JSON_annotations_scan_quoted_objects_once(
     structured._screen_reviewed_heldout_context({"source_text": json.dumps(notes)},
         heldout_evaluation=heldout, reference_rows=references)
     assert seen == list(range(32))
+
+
+@pytest.mark.parametrize("case", ["agree", "distinct_paths", "same_row_bytes", "same_row_sha256",
+                                  "cross_row_bytes", "cross_row_sha256"])
+def test_saved_checked_handoff_requires_one_descriptor_per_compiled_path(case):
+    from ipfs_datasets_py.logic.autoformal.corpus_contracts import seal_record
+    from ipfs_datasets_py.utils.cid_utils import canonical_dag_json_bytes, cid_for_dag_json
+
+    def digest(value):
+        return hashlib.sha256(canonical_dag_json_bytes(value)).hexdigest()
+
+    def declaration(module, name):
+        return {"declaration": f"{module}.{name}", "axiom_dependencies": [], "compiled_artifact": {
+            "path": "compiled/" + module.replace(".", "/") + ".olean",
+            "bytes": 256, "sha256": digest(module)}}
+
+    references, observed, units, rows = [], [], [], []
+    for ordinal in (1, 2):
+        unit_id = f"fixture:unit-{ordinal}"
+        occurrence = cid_for_dag_json({"occurrence": ordinal})
+        version = cid_for_dag_json({"version": ordinal})
+        ir = _producer_complete_norm()
+        ir["source_binding"].update(source_version_cid=version, occurrence_cid=occurrence)
+        ir["definition_uses"][0]["use_occurrence_cid"] = occurrence
+        text = f"Fictional notice {ordinal}."
+        reference = {"id": f"sample-{ordinal}", "unit_id": unit_id, "source_text": text, "canonical_ir": ir}
+        identity = {"id": reference["id"], "source_text_sha256": _producer_text_digest(text),
+                    "canonical_ir_sha256": _producer_digest(ir)}
+        physical = {"entry_cid": digest(f"entry-{ordinal}"), "record_sha256": digest(unit_id),
+            "legal_id": f"fixture:notice-{ordinal}", "source_cid": digest(text), "release_point": "v1",
+            "manifest_sha256": digest("manifest"), "parquet_path": "fixtures/notice.parquet",
+            "parquet_sha256": digest("parquet"), "repository_id": "fixture/corpus", "revision": "fixture-revision",
+            "unit_id": unit_id, "source_version_cid": version, "source_occurrence_cid": occurrence,
+            "document_revision": ir["source_binding"]["document_revision"]}
+        checked = {"corpus_row": physical, "kind": "norm", "complete_ir_sha256": digest(ir),
+            **{field: cid_for_dag_json({field: ordinal}) for field in (
+                "graph_unit_record_cid", "graph_ast_record_cid", "interpretation_record_cid")},
+            "checked_declarations": [declaration(f"Fixture.Unit{ordinal}", f"check_{index}") for index in range(5)]}
+        checked["checked_declarations"].append(declaration("Fixture.Shared", f"apply_{ordinal}"))
+        references.append(reference)
+        observed.append({**identity, "unit_id": unit_id, "occurrence_cid": occurrence})
+        units.append({"id": reference["id"], "unit_id": unit_id, "source_version_cid": version})
+        rows.append({**identity, "verified_corpus_row": physical, "checked_occurrence": checked})
+
+    first, second = [row["checked_occurrence"]["checked_declarations"] for row in rows]
+    if case == "distinct_paths":
+        second[-1] = declaration("Fixture.Separate", "apply_2")
+        second[-1]["compiled_artifact"]["bytes"] += 1
+    elif case != "agree":
+        artifact = (first[1] if case.startswith("same_row_") else second[-1])["compiled_artifact"]
+        if case.endswith("_bytes"):
+            artifact["bytes"] += 1
+        else:
+            artifact["sha256"] = digest("inconsistent compiled bytes")
+
+    review_cid = cid_for_dag_json({"review": "fictional"})
+    join = {"bound_component_identity": {"component": "fixture:checked"},
+        "bound_component_inputs_sha256": digest("bound"), "admission_assessment_sha256": digest("assessment"),
+        "admission_inputs_sha256": digest("admission"), "input_sha256s": {"rows": digest(references)},
+        "provenance_kind": "fictional_fixture", "heldout_evaluation": {"dependency_group": {"source_units": units}}}
+    admission = {**join, "evaluation_gold_mask": 0, "rows": observed}
+    receipt = seal_record({**join, "schema": "legal-reviewed-corpus-evaluation-handoff/v1", "rows": rows,
+        "request_sha256": digest("request"), "reviewed_corpus_graph": {"graph_sha256": digest("graph"),
+            "graph_cid": cid_for_dag_json({"graph": "fictional"}), "current_review_observation_cid": review_cid},
+        "reviewed_evaluation_gold_mask": 0, "training_mask": 0, "evaluation_executed": False,
+        "proof_authority": False, "corpus_admitted": False,
+        "retained_checked_corpus_occurrences": {"archive_sha256": digest("archive"),
+            "occurrences_cid": cid_for_dag_json({"occurrences": "fictional"}),
+            "scope": "retained-conditional-observation", "retained_packet_sha256": digest("packet"),
+            "retained_receipt_sha256": digest("build"), "current_review_observation_cid": review_cid,
+            "native_execution_performed": False, "proof_authority": False,
+            "checked_under_explicit_hypotheses": True, "formal_assumptions": [],
+            "source_definition_premise_required": True, "fixture_only": True}})
+    evidence = {"receipt": receipt, "sha256": digest(receipt)}
+
+    if case in {"agree", "distinct_paths"}:
+        _producer_owner._check_saved_physical_corpus_handoff(evidence, admission, references)
+    else:
+        with pytest.raises(_producer_owner.InvalidEvaluationArtifactError, match="physical corpus handoff differs"):
+            _producer_owner._check_saved_physical_corpus_handoff(evidence, admission, references)

@@ -2747,3 +2747,174 @@ def test_typed_ablation_accepts_higher_is_better_and_rounded_gains(after, sample
         production_weight_writes_enabled=True,
     )
     assert report.applied_count == 1
+
+
+@pytest.mark.parametrize("wrapped", [False, True], ids=["item", "outer"])
+@pytest.mark.parametrize("decision", [
+    "wide-ok", "before-limit", "after-limit", "late-failed-guard", "late-penalty",
+    "late-reason", "deep", "report", "rejected", "pending", "unknown-trust",
+])
+def test_weight_writes_require_all_feedback_guards(samples, decision, wrapped):
+    train, holdout = samples
+    versions = _versions()
+    guidance = _hammer(train.sample_id, "feedback-guards", versions)
+    envelope = {"guidance": guidance} if wrapped else guidance
+    rows = [{"source_copy_guard_passed": True} for _ in range(80)]
+    envelope["observations"] = rows
+    if decision == "before-limit":
+        rows[63]["source_copy_rejected"] = True
+    elif decision == "after-limit":
+        rows[64]["source_copy_rejected"] = True
+    elif decision == "late-failed-guard":
+        rows[-1]["source_copy_guard_passed"] = False
+    elif decision == "late-penalty":
+        rows[-1]["source_copy_penalty"] = 1.0
+    elif decision == "late-reason":
+        rows[-1]["rejection_reason"] = "drafted_logic_candidate_copies_source"
+    elif decision == "deep":
+        leaf = {"copy_source_span_rejected": True}
+        for _ in range(7):
+            leaf = {"context": leaf}
+        rows[0]["related"] = leaf
+    elif decision == "report":
+        envelope["report_only"] = True
+    elif decision == "rejected":
+        envelope["rejected"] = True
+    elif decision == "pending":
+        envelope["accepted"] = "pending"
+    elif decision == "unknown-trust":
+        envelope["trusted"] = None
+
+    autoencoder = AdaptiveModalAutoencoder()
+    trainer = TrustedFeedbackTrainer(
+        autoencoder,
+        expected_versions=versions,
+        config=TrustedFeedbackTrainerConfig(production_weight_writes_enabled=True),
+    )
+    initial = json.dumps(autoencoder.state.to_dict(), sort_keys=True)
+    report = trainer.train(
+        [envelope], {train.sample_id: train, holdout.sample_id: holdout},
+        ablation_evidence=_ablation(train.sample_id, holdout.sample_id),
+    )
+    assert report.accounted_count == report.candidate_count == 1
+    if decision == "wide-ok":
+        assert report.applied_count == 1 and report.write_to_autoencoder_weights
+        assert report.trainable_legal_ir_head_norms["nonzero_update"]
+    else:
+        assert report.applied_count == 0 and not report.write_to_autoencoder_weights
+        assert not report.trainable_legal_ir_head_norms["nonzero_update"]
+        assert not report.update_norms_by_head
+        assert json.dumps(autoencoder.state.to_dict(), sort_keys=True) == initial
+
+
+@pytest.mark.parametrize("kind", ["legacy", "typed"])
+@pytest.mark.parametrize("case", [
+    "matching", "plain", "outer-rejection", "inner-report", "copy", "penalty",
+    "holdout", "stale", "foreign", "untested-version", "unknown-partition",
+])
+def test_batch_feedback_retains_each_selection_boundary(samples, kind, case):
+    train, holdout = samples
+    versions = _versions()
+    targets = {}
+    if kind == "typed":
+        item, target = _current_feedback_fixture(train, versions)
+        targets[target.obligation_id] = target
+    else:
+        item = {"guidance": _hammer(train.sample_id, "batch-guards", versions)}
+    parent = {"trusted_feedback": [item]}
+    batch = {"feedback_records": [parent]}
+    if case != "plain":
+        batch.update(sample_id=train.sample_id, version_fingerprint=versions.fingerprint,
+                     accepted=True, partition="train")
+    if case == "outer-rejection":
+        batch["accepted"] = False
+    elif case == "inner-report":
+        parent["report_only"] = True
+    elif case == "copy":
+        batch["observations"] = [{"source_copy_guard_passed": False}]
+    elif case == "penalty":
+        parent["source_copy_penalty"] = 0.5
+    elif case == "holdout":
+        parent["feedback_partition"] = "holdout"
+    elif case == "stale":
+        batch["version_fingerprint"] = _versions("other-compiler").fingerprint
+    elif case == "foreign":
+        parent["training_sample_id"] = holdout.sample_id
+    elif case == "untested-version":
+        parent["versions"] = _versions("other-compiler").to_dict()
+    elif case == "unknown-partition":
+        parent["partition"] = "pending"
+
+    autoencoder = AdaptiveModalAutoencoder(compute_device="python")
+    before = json.dumps(autoencoder.state.to_dict(), sort_keys=True)
+    report = apply_trusted_feedback_weight_updates(
+        autoencoder, batch, {train.sample_id: train, holdout.sample_id: holdout},
+        expected_versions=versions, current_proof_targets=targets,
+        ablation_evidence=_ablation(train.sample_id, holdout.sample_id),
+    )
+    assert report.accounted_count == report.candidate_count == 1
+    if case in {"matching", "plain"}:
+        assert report.applied_count == 1 and report.write_to_autoencoder_weights
+        assert bool(autoencoder.state.proof_auxiliary_head_logits) == (kind == "typed")
+    else:
+        assert report.applied_count == 0 and not report.write_to_autoencoder_weights
+        assert not report.update_norms_by_head
+        assert not report.trainable_legal_ir_head_norms["nonzero_update"]
+        assert json.dumps(autoencoder.state.to_dict(), sort_keys=True) == before
+
+
+@pytest.mark.parametrize("case", ["disjoint", "multiple", "no-approval", "no-version", "no-split"])
+def test_batch_restrictions_cannot_become_child_approvals(samples, case):
+    train, holdout = samples
+    versions = _versions()
+    first = _hammer(train.sample_id, "allowed", versions)
+    second = _hammer(train.sample_id, "forbidden", versions)
+    if case == "no-approval":
+        second.pop("trusted")
+        second.pop("accepted")
+    elif case == "no-version":
+        second.pop("proof_feedback_version_fingerprint")
+    elif case == "no-split":
+        second.pop("partition")
+    wrapper = {"verified_guidance": [second], "accepted": True,
+               "version_fingerprint": versions.fingerprint, "partition": "train"}
+    if case == "disjoint":
+        wrapper["trusted"] = False
+    if case == "multiple":
+        first = {"guidance": first, "feedback_records": [second]}
+    offered = [first] if case == "multiple" else [first, wrapper]
+    autoencoder = AdaptiveModalAutoencoder(compute_device="python")
+    trainer = TrustedFeedbackTrainer(
+        autoencoder, expected_versions=versions,
+        config=TrustedFeedbackTrainerConfig(
+            production_weight_writes_enabled=True,
+            require_explicit_train_partition=True,
+        ),
+    )
+    report = trainer.train(
+        offered, {train.sample_id: train},
+        ablation_evidence=_ablation(train.sample_id, holdout.sample_id),
+    )
+    assert report.applied_count == (0 if case == "multiple" else 1)
+    assert autoencoder.state.applied_leanstral_guidance_ids == (
+        [] if case == "multiple" else ["allowed"]
+    )
+
+
+@pytest.mark.parametrize("conflict", [False, True])
+def test_batch_conflict_cannot_serve_as_a_caller_selected_version(samples, conflict):
+    train, holdout = samples
+    name = "conflicting-record-version"
+    item = _hammer(train.sample_id, "batch-label", _versions(),
+                   proof_feedback_version_fingerprint=name)
+    envelope = {"version_fingerprint": "elsewhere" if conflict else name, "items": [item]}
+    autoencoder = AdaptiveModalAutoencoder(compute_device="python")
+    before = autoencoder.state.to_dict()
+    report = apply_trusted_feedback_weight_updates(
+        autoencoder, envelope, {train.sample_id: train}, expected_versions=name,
+        ablation_evidence=_ablation(train.sample_id, holdout.sample_id),
+    )
+    assert report.applied_count == int(not conflict)
+    if conflict:
+        assert report.stale_count == 1
+        assert autoencoder.state.to_dict() == before

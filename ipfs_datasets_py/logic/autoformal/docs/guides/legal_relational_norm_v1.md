@@ -84,6 +84,29 @@ is a different unreviewed proposal. Neither alternative is selected or exhaustiv
 
 The [mixed-profile observation](../../../../../docs/autoformalization/evidence/legal-ir-mixed-sort-relational-lowering-20261026.json) records two independently accepted scopes: 21 pure cases / 63 phases / nine selectors (20 new cases and one legacy case), and one separate native case / three phases / one selector. The native case ran one bounded version probe and one Lean 4.34.1 compilation of both definitions plus identity and empty-carrier witnesses. Fourteen unused-variable warnings remain. Both scopes use the frozen `f53da571` dependency/data generation with three exact overlays; the later `81396996` delivery has a separate source-only compatibility review and no combined-generation runtime qualification. Counts are not pooled with earlier graph, counting or native cohorts.
 
+The exact-Bool lowering was checked locally on Datasets `e85adf89` with
+the installed Lean 4.34.1 AArch64 compiler. The existing installed-Lean
+test compiled both retained alternatives and the identity and empty-carrier
+witnesses in one invocation. It kept the exact `Mixed.lean` source
+(SHA-256 `a66c125ddb03ad77df7b7162f995872af7b83bd823a16da3d492622c4c5bfc42`) and its compiled object
+(SHA-256 `4e66b9ffe24e9c966f4136d02e225a200813f4cff1be5c640f9c661f51e87d6b`).
+Lean returned zero, reported 14 unused-variable warnings, and the owned
+runner confirmed cleanup. Both §7214 alternatives remain unselected.
+
+Three further installed-Lean projects on the same revision checked the two
+retained hypotheses and the mixed term of a signed fictional V3 graph.
+Each project returned four compiled modules, matched all seven executed
+inputs, and reported empty axiom dependencies for its five named theorems.
+Their build receipt SHA-256 values are:
+
+- installed-mixed-retained-0: `df2da6d362f2f5fae4a354c25e4205f68cd1cef0a4cb13b6a6de497cd9cb9e06`
+- installed-mixed-retained-1: `935040fa56f4b0ee9169cd3dbf974ffc33e91e5ad93919633fa1c29c8d605ce1`
+- installed-mixed-reviewed-graph: `686a944583ca5ac03e7debb207938c5cf7fe8e80b32a8ce81e0c833d72895788`
+
+The proof scope is the checked typed and renderer values, closedness, and
+denotation under the stated interpretation. The statutory interpretation
+and source-correspondence decisions remain pending.
+
 The preparation report retains null source/meaning/governing bindings, false
 authority and four integer-zero masks. No native TDFOL or corpus dispatch profile,
 source correspondence, definition applicability, learned decoder, training/gold

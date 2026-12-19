@@ -1009,6 +1009,9 @@ def _build_reviewed_rich_context_candidates(retriever, query_rows, preparation, 
         expected_context_profile_identity_sha256=None, _admission_version="v2"):
     """Retain complete selected TRAIN examples under existing review custody.
 
+    Return the grouped candidate and, separately, the original order of
+    selected endpoint references by query for ranked-context provenance.
+
     This is a candidate artifact, not permission to feed targets into a decoder.
     The matching fixed-domain consumer binds every offered TRAIN source/IR row and
     explicit exposure declaration. Current-index ranking, query exclusions and
@@ -1067,7 +1070,7 @@ def _build_reviewed_rich_context_candidates(retriever, query_rows, preparation, 
     if current.get("reviewed_objective_mask_ready") is not True:
         return _rich_bounded_candidate({**common, "status": "abstained_current_index_unavailable", "rows": [],
             "candidate_count": 0, "abstention_count": len(frozen["query_rows"]),
-            "blockers": current.get("objective_blockers", []), "model_forward_executed": False})
+            "blockers": current.get("objective_blockers", []), "model_forward_executed": False}), []
     endpoints = current["formal_endpoints"]
     by_admission = {}
     for endpoint in endpoints:
@@ -1149,7 +1152,7 @@ def _build_reviewed_rich_context_candidates(retriever, query_rows, preparation, 
     if blockers:
         return _rich_bounded_candidate({**common, "status": "abstained_example_custody_unavailable", "rows": [],
             "candidate_count": 0, "abstention_count": len(frozen["query_rows"]),
-            "blockers": blockers, "model_forward_executed": False})
+            "blockers": blockers, "model_forward_executed": False}), []
     retrieval = retriever.retrieve(frozen["query_rows"], *args, **inputs)
     _require(retrieval["current_index_handoff_sha256"] == current_sha256,
              "ranking used another current index")
@@ -1216,12 +1219,13 @@ def _build_reviewed_rich_context_candidates(retriever, query_rows, preparation, 
         _rich_charge_candidate(budget, definition_refs, overhead=64)
         common.update(governing_definition_bodies_supplied=bool(definition_refs),
             selected_definition_unit_refs=definition_refs)
-    return _rich_bounded_candidate({**common, "rows": result_rows, "blockers": [],
+    result = _rich_bounded_candidate({**common, "rows": result_rows, "blockers": [],
         "retrieval_result_sha256": joint.checkpoint_digest(retrieval),
         "checkpoint_sha256": retrieval["checkpoint_sha256"],
         "candidate_count": sum(row["status"] == "candidate_only" for row in result_rows),
         "abstention_count": sum(row["status"] == "abstained" for row in result_rows),
         "model_forward_executed": retrieval["model_forward_executed"]})
+    return result, [row.get("retrieved_endpoint_refs", []) for row in retrieval["rows"]]
 
 
 def _validate_reviewed_rich_context_candidates(candidate, *args, expected_candidate_sha256, _admission_version="v2", **kwargs):
@@ -1238,7 +1242,7 @@ def _validate_reviewed_rich_context_candidates(candidate, *args, expected_candid
              and candidate.get("profile") == ({"v2": RICH_PROFILE, "v3": RICH_V3_PROFILE, "v4": RICH_V4_PROFILE}[_admission_version]),
              "rich candidate admission domain differs")
     before = joint.checkpoint_digest(candidate)
-    replayed = _build_reviewed_rich_context_candidates(*args, **kwargs, _admission_version=_admission_version)
+    replayed, _ = _build_reviewed_rich_context_candidates(*args, **kwargs, _admission_version=_admission_version)
     _require(joint._raw(candidate) == joint._raw(replayed), "full-example candidate differs from fresh replay")
     _require(joint.checkpoint_digest(candidate) == before, "candidate changed during full replay")
     return copy.deepcopy(replayed)
@@ -1258,7 +1262,7 @@ def build_reviewed_rich_context_candidates(
         expected_context_profile_identity_sha256=None,
 ):
     """Replay fixed V2 candidate custody; grant no decoder or legal authority."""
-    return _build_reviewed_rich_context_candidates(
+    candidate, _ = _build_reviewed_rich_context_candidates(
         retriever,
         query_rows,
         preparation,
@@ -1271,6 +1275,7 @@ def build_reviewed_rich_context_candidates(
         expected_context_profile_identity_sha256=expected_context_profile_identity_sha256,
         _admission_version="v2",
     )
+    return candidate
 
 
 def build_reviewed_rich_context_candidates_v3(
@@ -1287,7 +1292,7 @@ def build_reviewed_rich_context_candidates_v3(
         expected_context_profile_identity_sha256=None,
 ):
     """Replay fixed V3 candidate custody; grant no decoder or legal authority."""
-    return _build_reviewed_rich_context_candidates(
+    candidate, _ = _build_reviewed_rich_context_candidates(
         retriever,
         query_rows,
         preparation,
@@ -1300,6 +1305,7 @@ def build_reviewed_rich_context_candidates_v3(
         expected_context_profile_identity_sha256=expected_context_profile_identity_sha256,
         _admission_version="v3",
     )
+    return candidate
 
 
 def validate_reviewed_rich_context_candidates(
@@ -1373,8 +1379,8 @@ def prepare_reviewed_ranked_training_context_v3(retriever, query_rows, preparati
     offered = frozen["example_consumer_inputs"]
     _require(type(offered) is dict and len(offered) == 1,
              "existing rich decoder context requires one complete TRAIN admission component")
-    candidate = build_reviewed_rich_context_candidates_v3(retriever, frozen["query_rows"], *args,
-        retrieval_inputs=inputs, example_consumer_inputs=offered)
+    candidate, ranked_refs = _build_reviewed_rich_context_candidates(retriever, frozen["query_rows"], *args,
+        retrieval_inputs=inputs, example_consumer_inputs=offered, _admission_version="v3")
     _require(candidate["status"] == "candidate_only" and candidate["abstention_count"] == 0
              and len(candidate["rows"]) == len(frozen["query_rows"]),
              "complete available ranked candidates required; no abstention may be dropped")
@@ -1397,11 +1403,11 @@ def prepare_reviewed_ranked_training_context_v3(retriever, query_rows, preparati
     by_unit = {row["unit_id"]: row for row in rows}
     queries, selections, identities, endpoint_refs = [], [], [], []
     index_sha = reviewed_context_inputs_sha256(rows)
-    for query, ranked in zip(frozen["query_rows"], candidate["rows"], strict=True):
+    for query, ranked, refs in zip(frozen["query_rows"], candidate["rows"], ranked_refs, strict=True):
         _require(ranked["id"] == query["id"] and ranked["split_sample_id"] == query["split_sample_id"]
                  and ranked["source_sha256"] == hashlib.sha256(query["source_text"].encode("utf-8")).hexdigest(),
                  "ranked query source and split identity differ")
-        selected, refs = [], []
+        selected = []
         for example in ranked["examples"]:
             _require(example["admission_id"] == identity and example["unit_id"] in by_unit,
                      "ranked example is outside the complete TRAIN component")
@@ -1410,7 +1416,6 @@ def prepare_reviewed_ranked_training_context_v3(retriever, query_rows, preparati
                      and row["canonical_ir"] == example["canonical_ir"],
                      "ranked example differs from complete permitted TRAIN row")
             selected.append(row["id"])
-            refs.extend(example["selected_endpoint_refs"])
         _require(selected and len(selected) == len(set(selected)), "complete distinct selected TRAIN units required")
         queries.append({"id": query["split_sample_id"], "source_text": query["source_text"]})
         selections.append({"id": query["split_sample_id"], "source_sha256": ranked["source_sha256"],
@@ -1448,7 +1453,8 @@ AGGREGATE_CONTEXT_V4_PROFILE = "explicit-reviewed-multi-component-TRAIN-context/
 
 def build_reviewed_rich_context_candidates_v4(*args, **kwargs):
     """Replay V4 relation custody with the existing V3 endpoint consumer."""
-    return _build_reviewed_rich_context_candidates(*args, **kwargs, _admission_version="v4")
+    candidate, _ = _build_reviewed_rich_context_candidates(*args, **kwargs, _admission_version="v4")
+    return candidate
 
 
 def validate_reviewed_rich_context_candidates_v4(candidate, *args, expected_candidate_sha256, **kwargs):
@@ -1653,8 +1659,8 @@ def prepare_reviewed_ranked_training_context_v4(retriever, query_rows, preparati
     pins = _rich_implementation("v4")
     args = tuple(frozen[key] for key in ("preparation", "registry", "policy", "reviews"))
     inputs, offered = frozen["retrieval_inputs"], frozen["example_consumer_inputs"]
-    candidate = build_reviewed_rich_context_candidates_v4(retriever, frozen["query_rows"], *args,
-        retrieval_inputs=inputs, example_consumer_inputs=offered)
+    candidate, ranked_refs = _build_reviewed_rich_context_candidates(retriever, frozen["query_rows"], *args,
+        retrieval_inputs=inputs, example_consumer_inputs=offered, _admission_version="v4")
     _require(candidate["status"] == "candidate_only" and candidate["abstention_count"] == 0
              and len(candidate["rows"]) == len(frozen["query_rows"]),
              "complete ranked population required; abstentions cannot be dropped")
@@ -1679,17 +1685,16 @@ def prepare_reviewed_ranked_training_context_v4(retriever, query_rows, preparati
     row_map = {(item["admission_id"], row["unit_id"]): row for item in components for row in item["training_rows"]}
     index_sha = bound._guard(_aggregate_training_index(components)).sha256
     queries, selections, provenance = [], [], []
-    for query, ranked in zip(frozen["query_rows"], candidate["rows"], strict=True):
+    for query, ranked, endpoint_refs in zip(frozen["query_rows"], candidate["rows"], ranked_refs, strict=True):
         _require(ranked["id"] == query["id"] and ranked["split_sample_id"] == query["split_sample_id"]
                  and ranked["source_sha256"] == hashlib.sha256(query["source_text"].encode("utf-8")).hexdigest(),
                  "ranked aggregate query identity differs")
-        refs, endpoint_refs = [], []
+        refs = []
         for example in ranked["examples"]:
             row = row_map[(example["admission_id"], example["unit_id"])]
             _require(row["source_text"] == example["source_text"] and row["canonical_ir"] == example["canonical_ir"],
                      "ranked aggregate example differs from complete permitted TRAIN row")
             refs.append(dict(admission_id=example["admission_id"], id=row["id"]))
-            endpoint_refs.extend(example["selected_endpoint_refs"])
         queries.append(dict(id=query["split_sample_id"], source_text=query["source_text"]))
         selections.append(dict(id=query["split_sample_id"], source_sha256=ranked["source_sha256"],
             index_sha256=index_sha, retrieved_refs=refs))

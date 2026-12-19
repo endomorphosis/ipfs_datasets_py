@@ -49,6 +49,7 @@ from ipfs_datasets_py.logic.legal_ir.canonical_contracts import (
     UnsupportedDisposition,
     UnsupportedSemantic,
 )
+from ipfs_datasets_py.logic.legal_ir.canonical_source_guards import _unrepresented_actor_coordination
 from ipfs_datasets_py.utils.cid_utils import cid_for_dag_json
 
 # Residual LIG-003 CID hygiene: deliberate pin of the current measured
@@ -144,16 +145,6 @@ del _CONFIG_PAYLOAD
 
 _TOKEN_RE: Final = re.compile(r"[a-z0-9]+")
 _PERMISSION_WITHOUT_RE: Final = re.compile(r"[\s,]*(?P<marker>without)\s+(?=\S)", re.IGNORECASE)
-_ACTOR_CONNECTIVE_RE: Final = re.compile(r"\b(?:and|or|nor)\b")
-_EXPLICIT_ACTOR_COORDINATION_RE: Final = re.compile(
-    r"\b(?:or|nor|both|either|neither|each|respectively)\b|\band\s+(?:the|a|an)\b"
-)
-_INSTITUTION_NOUN: Final = (
-    r"(?:administration|agency|authority|board|bureau|commission|committee|council|"
-    r"department|division|institute|office|service)"
-)
-_INSTITUTION_COMPLEMENT_RE: Final = re.compile(rf"\A{_INSTITUTION_NOUN}\s+(?:of|for|on)\b")
-_INSTITUTION_HEAD_RE: Final = re.compile(rf"\b{_INSTITUTION_NOUN}\Z")
 _ACTION_COORDINATION_RE: Final = re.compile(
     r"\b(?:and|or|nor)\b[\s,]*(?:(?P<sequence>then|afterward|thereafter)\b[\s,]*)?",
     re.IGNORECASE,
@@ -803,34 +794,6 @@ def _literal_counted_atom(surface: str, candidates: Sequence[str]) -> str:
     )
 
 
-def _unrepresented_actor_coordination(
-    value: object, selected_actor: str, actor_vocabulary: Sequence[str],
-) -> bool:
-    """Keep explicit coordinated subjects outside the flat single-actor IR."""
-    name = _readable_atom_key(" ".join(_flatten_strings(value))).removeprefix("the ")
-    parts = _ACTOR_CONNECTIVE_RE.split(name)
-    if len(parts) == 1:
-        return False
-    # A conjunction inside an institutional title can be part of one
-    # lexical name. A caller's combined alias alone cannot establish this.
-    if _EXPLICIT_ACTOR_COORDINATION_RE.search(name):
-        return True
-    if name != _readable_atom_key(selected_actor).removeprefix("the "):
-        return True
-    known_names = {
-        _readable_atom_key(atom).removeprefix("the ") for atom in actor_vocabulary
-    }
-    if len(parts) != 2 or all(part.strip() in known_names for part in parts):
-        return True
-    left, right = (part.strip() for part in parts)
-    # Require an institutional head with a complement or a shared trailing
-    # head. This lexical exception does not authenticate the institution.
-    return not (
-        _INSTITUTION_COMPLEMENT_RE.match(left)
-        or (_INSTITUTION_HEAD_RE.search(right) and not _INSTITUTION_HEAD_RE.search(left))
-    )
-
-
 def _unrepresented_action_coordination(value: object, actions: Sequence[str]) -> bool:
     """Locate an additional predicate in the typed action under one modal."""
     text = _clean_text(" ".join(_flatten_strings(value)))
@@ -1142,7 +1105,7 @@ def _project_legal_norms(
 
         actor_text = data.get("actor")
         actor = _best_atom(actor_text, vocabulary.actors)
-        if _unrepresented_actor_coordination(actor_text, actor, vocabulary.actors):
+        if _unrepresented_actor_coordination(" ".join(_flatten_strings(actor_text)), actor, vocabulary.actors):
             unsupported.extend(_unrepresented_semantic_facets(data, norm, norm_index))
             unsupported.append(_UnsupportedProjection(
                 code="typed_deontic.unrepresented_actor_coordination",

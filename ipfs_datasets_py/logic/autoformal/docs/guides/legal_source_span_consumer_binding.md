@@ -124,10 +124,47 @@ paired-cache files are gone, supply the manifest-bound table bytes as
 held-out evaluator accepts these same fields in `physical_corpus_inputs`
 and checks the selection before dispatch and after the callback.
 
+The original V12 inference parent accepts these fields from its current
+physical corpus provider. It checks the table selection and byte bound
+before dispatch. After the child exits, the parent replays the V4 handoff
+from the selected tables and compares it with the request's original
+handoff digest. The retained physical inputs stay with the parent.
+
 The same independently pinned request, reviewed graph, signed source
 component and current review must still validate. A byte-exact replay
 preserves the handoff receipt. The V4 replay report records fresh local
 files and retains the original custody as historical information.
+
+### Attach a checked Lean occurrence to a training row
+
+Pass the original typed V4 archive bytes as
+`retained_checked_corpus_archive_raw` and the independently selected digest
+as `expected_retained_checked_corpus_archive_sha256` to
+`prepare_reviewed_corpus_training_handoff_v1`. Use the same archive selected
+for the reviewed physical graph and request. The existing V4 reader checks
+the exact archive against current review and verified corpus rows, including
+agreement on declaration bindings between the executed companion and manifest.
+Each selected TRAIN row then receives its own checked declarations and
+compiled artifact identities. Rows that share a dataset entry still require
+their own exact source occurrences.
+
+The handoff retains both the consumer's checkpoint digest and the checked
+manifest's typed IR digest. Each digest uses its owner's original serialization.
+The returned evidence records the explicit assumptions and source-definition
+premise. The existing reviewed consumer determines training eligibility and
+masks. The saved handoff is provenance for a separate training integration.
+
+For a held-out benchmark, pass the same archive tuple to
+`prepare_reviewed_corpus_evaluation_handoff_v1` and to the existing physical
+corpus inputs for evaluation. The held-out binding must independently permit
+the complete selected reference component under the current review, split,
+and exposure policy. Each reference retains its own checked declarations,
+compiled artifact identities, and canonical typed IR digest. The evaluator
+replays the handoff around the producer callback and binds the saved evidence
+to the evaluation artifact. Reference evidence stays on the scoring side. The producer
+continues to receive source and permitted context. The attachment records
+conditional checks of the reviewed references, and candidate proof status
+remains a separate measurement.
 
 The bound-source replay envelope can carry an independently selected
 `current_source_binding_trust` object with `registry`, `policy`,
@@ -247,12 +284,28 @@ The screen rejects that exact subtree and its SHA256 with or without the
 `sha256:` prefix. A different expression may still be used if it satisfies
 the existing source, split and review requirements.
 
+For the Qwen source-only prompt ablation, pass the original independently
+pinned evaluation artifacts to `compare_reviewed_qwen_source_conditioning_profiles`.
+Select the standard complete LegalIR prompt first and the fixed public
+field layouts second. Both panels must retain the same reviewed rows,
+source preparation, tokenizer, declared model and optimizer pair, and
+generation budgets. The comparator replays both saved panels and reports
+paired structural exactness, output dispositions and emitted tokens. The
+comparison operates on saved observations. Use retention comparison
+for a change of checkpoint under the same conditioning policy.
+
 For completed source-only preparations, a saved retention comparison
 reconstructs the interpretation context and source wire from the
 reviewed rows. It checks the exact producer receipt fields, access flags,
 input commitments and token digest formats. It uses the recorded tokens
 without repeating tokenization, generation or training. Compare output
 limits only after checking that each trace stopped for the reported reason.
+For saved decoder traces, `generation_token_observations` reports the number
+of recorded emissions by generation outcome over the same held-out cohort.
+It excludes the opening BOS and counts any recorded terminal token, including
+EOS on an abstention. Failed invocations remain in the denominator with
+token counts unset. Generic callbacks have no decoder token observations.
+Inference compute, monetary cost and legal acceptance remain unmeasured.
 
 When both held-out artifacts select `canonical-typed-expression-wire/v1`,
 `compare_reviewed_source_span_retention` checks the evaluation cache keys

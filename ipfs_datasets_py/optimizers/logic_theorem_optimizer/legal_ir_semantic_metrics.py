@@ -2865,10 +2865,11 @@ def _retrieval_split_population(evidence, index):
     for side in endpoints.values():
         for endpoint in side:
             sample = examples.get(endpoint.get("split_sample_id"))
+            jurisdiction = splits._safe_key(endpoint.get("jurisdiction"))
             if (sample is None or population.assignments.get(sample.sample_id) != splits.TRAIN_SPLIT
                     or endpoint.get("split") != splits.TRAIN_SPLIT or not sample.lineage_group_id
-                    or endpoint.get("exposure_group") != sample.lineage_group_id or not sample.jurisdiction
-                    or sample.jurisdiction != splits._safe_key(endpoint.get("jurisdiction"))):
+                    or endpoint.get("exposure_group") != sample.lineage_group_id or not jurisdiction
+                    or splits._safe_key(sample.jurisdiction) != jurisdiction):
                 raise ValueError("index endpoint differs from retained TRAIN split")
     return population, examples
 
@@ -3111,6 +3112,7 @@ def _replay_retrieval_eligibility(evidence, index, query_ids, depth):
                 or len(set(forbidden)) != len(forbidden)):
             raise ValueError("bounded unique opaque reference digests required")
         source = hashlib.sha256(text.encode("utf-8")).hexdigest()
+        query_jurisdiction = splits._safe_key(sample.jurisdiction)
         excluded = []
         # Independently replay the retriever's first matching rule in endpoint order.
         for endpoint in index["formal_endpoints"]:
@@ -3123,7 +3125,7 @@ def _replay_retrieval_eligibility(evidence, index, query_ids, depth):
                 reason = "reference_source_family"
             elif endpoint["formal_view_sha256"] in forbidden:
                 reason = "forbidden_reference_artifact"
-            elif sample.jurisdiction and train.jurisdiction != sample.jurisdiction:
+            elif sample.jurisdiction and splits._safe_key(train.jurisdiction) != query_jurisdiction:
                 reason = "query_jurisdiction_differs"
             else:
                 continue
@@ -3234,7 +3236,134 @@ def evaluate_reviewed_training_separation(training_report, training_handoff, *,
                 model_executed=False)
 
 
-__all__ += ["evaluate_reviewed_training_separation"]
+def _reviewed_top_one(torch, scores, positive, negative):
+    """Score rows in mask order. Equal scores use the trainer's first-index rule."""
+    if scores.dtype != torch.float32 or not bool(torch.isfinite(scores).all()):
+        raise ValueError("finite float32 reviewed score grid required")
+    allowed = scores.masked_fill(~(positive | negative), -torch.inf)
+    hits = positive.gather(1, allowed.argmax(dim=1, keepdim=True)).flatten()
+    full = float(hits.float().mean())
+    result = _separating_anchor_recall_at_one(full, negative.any(dim=1).tolist())
+    # Compare maxima across classes. Ties between multiple positives alone
+    # are harmless, and a row without a negative supplies no comparison.
+    selected = negative.any(dim=1)
+    best_positive = scores.masked_fill(~positive, -torch.inf).amax(dim=1)[selected]
+    best_negative = scores.masked_fill(~negative, -torch.inf).amax(dim=1)[selected]
+    wins = best_positive > best_negative
+    count = result["separating_anchor_count"]
+    result.update(full_recall_at_1=full, strict_wins=int(wins.sum()),
+                  ties=int((best_positive == best_negative).sum()),
+                  strict_losses=int((best_positive < best_negative).sum()),
+                  strict_recall_at_1=int(wins.sum()) / count if count else None)
+    return result, wins
+
+
+def _reviewed_checkpoint_report(retrieval, report, checkpoint, checkpoint_sha):
+    version = retrieval._reviewed_checkpoint_version(checkpoint)
+    handoff = checkpoint.get("training_handoff")
+    progress = checkpoint.get("progress")
+    config = checkpoint.get("config")
+    if (type(handoff) is not dict or type(config) is not dict or type(progress) is not dict
+            or type(progress.get("optimizer_steps")) is not int
+            or type(config.get("joint_dimension")) is not int
+            or any(k not in handoff for k in ("fixture_only", "provenance_kind", "runtime_computation_proven"))):
+        raise ValueError("complete reviewed checkpoint metadata required")
+    steps = progress["optimizer_steps"]
+    expected = dict(schema="legal-joint-retrieval-training/" + version,
+                    checkpoint_sha256=checkpoint_sha,
+                    optimizer_steps=steps, training_executed=steps > 0,
+                    embedding_dimension=retrieval.INPUT_DIMENSION,
+                    joint_projection_dimension=config["joint_dimension"],
+                    fixture_only=handoff["fixture_only"], provenance_kind=handoff["provenance_kind"],
+                    input_embedding_runtime_computation_proven=handoff["runtime_computation_proven"],
+                    model_executed=True, checkpoint_restore_verified=True,
+                    target_access=True, target_access_scope="reviewed_training_pairs_only",
+                    query_target_access=False, evaluation_targets_used=False,
+                    previous_task_retention_evaluated=False, semantic_correctness_verified=False,
+                    qualified=False, admitted=False, proof_authority=False,
+                    teacher_forcing=False, proofbridge_reproduction=False,
+                    legacy_retrieval_index_compatible=False,
+                    resource_admission_scope="caller_owned_not_validated_here")
+    if version == "v4":
+        expected.update(legal_applicability_verified=False, controlling_authority=False)
+    if (not expected.keys() <= report.keys()
+            or _complete_norm_payload_wire({k: report[k] for k in expected}) != _complete_norm_payload_wire(expected)
+            or type(report.get("elapsed_seconds")) is not float or report["elapsed_seconds"] < 0
+            or type(report.get("losses")) is not list or len(report["losses"]) != steps
+            or not all(type(loss) is float for loss in report["losses"])):
+        raise ValueError("reviewed report and checkpoint metadata differ")
+    return version
+
+
+def evaluate_reviewed_checkpoint_separation(training_report, checkpoint, *,
+        expected_training_report_sha256, expected_checkpoint_sha256):
+    """Replay reviewed TRAIN top-one scores with the exact saved projection.
+
+    The caller owns CPU admission and independent checkpoint JSON commitments.
+    Compare raw cosine, seeded initialization and restored weights on the same
+    ordered mask. This is a consistency check on resubstitution, without
+    replaying the optimizer, reauthorizing labels or scoring held-out data.
+    """
+    from . import legal_joint_retrieval as retrieval
+
+    originals = [training_report, checkpoint]
+    report, saved = frozen = _complete_norm_payload_copy(originals)
+    if type(saved) is not dict or type(report) is not dict:
+        raise ValueError("saved training report and reviewed checkpoint required")
+    digest = retrieval.checkpoint_digest(saved)
+    if (type(expected_checkpoint_sha256) is not str or digest != expected_checkpoint_sha256
+            or type(expected_training_report_sha256) is not str
+            or retrieval.checkpoint_digest(report) != expected_training_report_sha256):
+        raise ValueError("independent reviewed report or checkpoint pin differs")
+    version = _reviewed_checkpoint_report(retrieval, report, saved, digest)
+    handoff = saved["training_handoff"]
+    counts = evaluate_reviewed_training_separation(report, handoff,
+        expected_training_report_sha256=expected_training_report_sha256,
+        expected_training_handoff_sha256=saved.get("training_handoff_sha256"))
+    torch, model = retrieval._restore_reviewed(saved, _admission_version=version)
+    arrays = retrieval._reviewed_arrays(handoff, _admission_version=version)
+    directions = {}
+    with torch.no_grad(), torch.autocast(device_type="cpu", enabled=False), torch.device("cpu"):
+        initial = retrieval._model(torch, saved["config"]).eval()
+        start = retrieval._state(initial)
+        changed = [name for name, values in start.items() if values != saved["model_state"][name]]
+        if (retrieval.checkpoint_digest(start) != saved["initial_model_state_sha256"]
+                or report.get("changed_parameter_names") != changed):
+            raise ValueError("reviewed changed parameters differ")
+        source, formal = (torch.tensor(rows, dtype=torch.float32) for rows in arrays[:2])
+        positive, negative = (torch.tensor(mask, dtype=torch.bool) for mask in arrays[2:])
+        normalize = torch.nn.functional.normalize
+        grids = {"raw": normalize(source, dim=-1) @ normalize(formal, dim=-1).T}
+        for name, projection in (("seeded", initial), ("joint", model)):
+            left, right = projection(source, formal)
+            grids[name] = left @ right.T
+        for direction in ("source", "formal"):
+            results, wins = {}, {}
+            for name, scores in grids.items():
+                args = ((scores, positive, negative) if direction == "source"
+                        else (scores.T, positive.T, negative.T))
+                results[name], wins[name] = _reviewed_top_one(torch, *args)
+            joint = results["joint"]
+            if (joint["full_recall_at_1"] != report[f"training_{direction}_positive_recall_at_1"]
+                    or joint["hits_at_1"] != counts["directions"][direction]["hits_at_1"]):
+                raise ValueError(f"reviewed {direction} recall differs from checkpoint replay")
+            results["strict_changes_from_seed"] = {
+                "gains": int((wins["joint"] & ~wins["seeded"]).sum()),
+                "regressions": int((wins["seeded"] & ~wins["joint"]).sum()),
+            }
+            directions[direction] = results
+    if (retrieval._reviewed_implementation(version) != saved["implementation"]
+            or _complete_norm_payload_wire(_complete_norm_payload_copy(originals)) != _complete_norm_payload_wire(frozen)):
+        raise ValueError("reviewed checkpoint inputs changed during replay")
+    return dict(schema="reviewed-checkpoint-separation/v1", scope=counts["scope"],
+                training_report_sha256=counts["training_report_sha256"],
+                training_handoff_sha256=counts["training_handoff_sha256"], checkpoint_sha256=digest,
+                optimizer_steps_in_checkpoint=report["optimizer_steps"], directions=directions,
+                model_executed=True, training_executed=False, heldout_evaluation_performed=False,
+                review_authority_revalidated=False, semantic_correctness_verified=False)
+
+
+__all__ += ["evaluate_reviewed_training_separation", "evaluate_reviewed_checkpoint_separation"]
 
 
 def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidate_rows, *,

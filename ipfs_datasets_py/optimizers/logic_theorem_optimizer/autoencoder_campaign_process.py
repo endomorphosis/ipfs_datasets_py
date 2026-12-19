@@ -10,6 +10,7 @@ from concurrent.futures import Future
 import math
 import os
 from pathlib import Path
+import select
 import subprocess
 import sys
 import threading
@@ -572,6 +573,13 @@ class _ReviewedParentCallbackServer:
             self._finished = True
             self.close()
         return True
+
+    def _wait_for_activity(self):
+        """Wait one bounded loop tick, leaving all channel checks to poll()."""
+        poller = select.poll()
+        poller.register(self._fd, select.POLLIN if self._pending is None else select.POLLOUT)
+        remaining_ms = int((self._deadline - time.monotonic()) * 1000)
+        poller.poll(max(0, min(10, remaining_ms)))
 
     def poll(self):
         """Process one available frame; return False while idle or incomplete."""

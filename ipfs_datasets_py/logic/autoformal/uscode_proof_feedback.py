@@ -1547,7 +1547,7 @@ def _strategy_program(rows, forecasts, links, *, compact):
 
 
 def _strategy_data(directory, manifest_sha256, partitions, parent_report, parent_sha256,
-                   alphabet_check, alphabet_sha256, local):
+                   alphabet_check, alphabet_sha256, local, *, verified=None):
     from . import uscode_definitions as defs
     from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_aligned as aligned
     import torch
@@ -1562,7 +1562,7 @@ def _strategy_data(directory, manifest_sha256, partitions, parent_report, parent
     require(parent.get("alphabet_check") == alphabet_sha256 and parent["train_readings"] == len(rows) and
             parent["inputs"] == [aligned._sha(aligned._raw(pairs._clause_schedule(batch, parent["schedule"],
                 compact=compact))) for batch in pairs._definition_batches(rows)], "changed training roster")
-    checked, objects, exe, _, links, _ = defs.local_joint(**local)
+    checked, objects, exe, _, links, _ = defs.local_joint(**local) if verified is None else verified
     require(all(checked[k] == manifest[k] for k in ("qualified_sha256", "qualifiers_sha256")),
             "unrelated clause library")
     batch = rows[:64]
@@ -1633,14 +1633,11 @@ def _strategy_policy(attempts, *, proof_pin, binary_pin, design, source_partitio
             "policy": _proof_policy_state(policy, partition_sha256), "events": updates, "updates": len(updates)}
 
 
-def learn_clause_strategies(directory, *, manifest_sha256, partitions, parent_report, parent_sha256, out,
-                            evidence, evidence_sha256, alphabet_check=None, alphabet_sha256=None, **local):
-    """Rederive predictions, all theorem bindings and proof lengths before any cached reward."""
+def _cached_clause_policy(read_training_data, evidence, pin, *, source_partitions_sha256):
     from . import uscode_definitions as defs
 
-    proof = _pinned(evidence/"receipt.json", evidence_sha256)
-    binaries, inputs, _, source, paths, forecasts, attempts, design = _strategy_data(
-        directory, manifest_sha256, partitions, parent_report, parent_sha256, alphabet_check, alphabet_sha256, local)
+    proof = _pinned(evidence/"receipt.json", pin)
+    binaries, inputs, _, source, paths, forecasts, attempts, design = read_training_data()
     require(proof["module"] == "USCodeClauseDecoder" and proof["source_sha256"] == sha(source.encode())
             and proof["imported_objects"] == len(inputs) and proof["theorems_sha256"] == sha(wire(paths))
             and all(proof[k] == v for k, v in design.items()) and proof["design_sha256"] == sha(wire(design))
@@ -1648,11 +1645,55 @@ def learn_clause_strategies(directory, *, manifest_sha256, partitions, parent_re
             and _pinned(evidence/"predictions.json", design["predictions_sha256"]) == forecasts
             and _pinned(evidence/"attempts.json", design["attempts_sha256"]) == attempts, "incorrect proof batch")
     defs._checked_module(evidence, proof, binaries)
-    result = _strategy_policy(attempts, proof_pin=evidence_sha256, binary_pin=sha(wire(binaries)), design=design,
-                              source_partitions_sha256=partitions.sha256)
+    return _strategy_policy(attempts, proof_pin=pin, binary_pin=sha(wire(binaries)), design=design,
+                            source_partitions_sha256=source_partitions_sha256)
+
+
+def learn_clause_strategies(directory, *, manifest_sha256, partitions, parent_report, parent_sha256, out,
+                            evidence, evidence_sha256, alphabet_check=None, alphabet_sha256=None, **local):
+    """Rederive predictions, all theorem bindings and proof lengths before any cached reward."""
+    result = _cached_clause_policy(
+        lambda: _strategy_data(directory, manifest_sha256, partitions, parent_report, parent_sha256,
+                               alphabet_check, alphabet_sha256, local),
+        evidence, evidence_sha256, source_partitions_sha256=partitions.sha256,
+    )
     out.mkdir(parents=True, exist_ok=False)
     (out/"policy.json").write_bytes(wire(result))
     return result
+
+
+def _select_clause_proof_strategy(directory, manifest_sha256, partitions, models, parents, proof_policy,
+                                  *, alphabet_check, alphabet_sha256, local, verified=None):
+    """Replay the selected TRAIN policy before choosing a held-out proof body."""
+    evidence, cache_pin, document, policy_pin = proof_policy
+    wanted = _pinned(Path(document), policy_pin, canonical=True)
+    require(type(wanted) is dict and wanted.get("schema") == _CLAUSE_POLICY
+            and type(wanted.get("policy")) is dict, "invalid clause proof policy")
+    target = wanted.get("parent_sha256")
+    require(type(target) is str and target in parents, "unknown proof training parent")
+    locations = [path for path, pin in models if pin == target]
+    require(len(locations) == 1, "expected one enrolled proof training parent")
+    schema = parents[target].get("schema")
+    require(schema in (pairs._QUALIFIER_TRAINER, pairs._CLAUSE_RUNS), "incompatible clause proof training parent")
+    if schema == pairs._QUALIFIER_TRAINER:
+        # A mixed evaluator roster can include compact candidates even when
+        # the policy was trained using the earlier word model.
+        alphabet_check = alphabet_sha256 = None
+    else:
+        require(alphabet_check is not None and alphabet_sha256 is not None,
+                "compact clause proof policy requires the selected alphabet")
+    require("alphabet" in wanted and wanted["alphabet"] == alphabet_sha256, "different clause proof policy alphabet")
+    selected_partition = _saved_policy_partition(wanted, partitions.sha256)
+    require(selected_partition is not _LEGACY_POLICY_WIRE,
+            "clause proof policy must bind the current source partitions")
+    replayed = _cached_clause_policy(
+        lambda: _strategy_data(directory, manifest_sha256, partitions, locations[0], target,
+                               alphabet_check, alphabet_sha256, local, verified=verified),
+        Path(evidence), cache_pin, source_partitions_sha256=selected_partition,
+    )
+    require(wire(replayed) == wire(wanted), "changed proof policy")
+    recipe = max(pairs._CLAUSE_BODIES, key=replayed["after"].__getitem__)
+    return recipe, {"cache": cache_pin, "policy": policy_pin, "parent": target, "updates": replayed["updates"]}
 
 
 _LIST_MATCHED = "legal-uslm-ordered-list-updates/v1"

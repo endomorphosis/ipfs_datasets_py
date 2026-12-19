@@ -1292,9 +1292,48 @@ def _reviewed_mixed_preservation_child(native, profile, *, instance_identity_pro
     _fail("explicit Object or mixed relational source profile required")
 
 
+def _offered_source_bound_preservation_children(offered, index, native):
+    """Locate the already pinned child offers without preparing them anew."""
+    manifest = offered.to_dict()
+    rows = manifest.get("units")
+    if (manifest.get("schema") != REVIEWED_SOURCE_BOUND_PRESERVATION_SCHEMA
+            or type(rows) is not list or len(rows) != len(index)):
+        _fail("complete offered source-bound child population required")
+    files = dict(offered.files)
+    children = []
+    for row, item in zip(rows, index, strict=True):
+        prefix = "unit-companions/" + format(item["ordinal"], "02d") + "-"
+        manifest_path = prefix + "manifest.json"
+        if (type(row) is not dict or type(row.get("ordinal")) is not int
+                or row["ordinal"] != item["ordinal"] or row.get("unit_id") != item["unit_id"]
+                or row.get("child_manifest_path") != manifest_path or manifest_path not in files):
+            _fail("exact offered source-bound child identity and manifest locator required")
+        child_manifest = files[manifest_path]
+        if _sha(child_manifest.encode("utf-8")) != row.get("child_manifest_sha256"):
+            _fail("offered source-bound child manifest bytes differ")
+        companions = row.get("original_child_files")
+        if type(companions) is not list or len(companions) != 7:
+            _fail("all seven offered source-bound child companions required")
+        child_files = []
+        for ordinal, companion in enumerate(companions):
+            contracts.require_keys(companion, {"original_path", "companion_path", "sha256"},
+                                   "offered source-bound child companion")
+            path = prefix + "file-" + format(ordinal, "02d") + ".txt"
+            if companion["companion_path"] != path or path not in files:
+                _fail("ordered offered source-bound child companion locator required")
+            body = files[path]
+            if _sha(body.encode("utf-8")) != companion["sha256"]:
+                _fail("offered source-bound child companion bytes differ")
+            child_files.append((companion["original_path"], body))
+        child_sha = contracts.require_sha256(row.get("child_preparation_sha256"),
+                                             "offered source-bound child preparation")
+        children.append((native.NativeAstPreservationPreparation(child_manifest, tuple(child_files)), child_sha))
+    return children
+
+
 def _reviewed_mixed_preservation_project(graph, admission, replay, owners, pins, commitment,
         expected_graph_sha256, expected_admission_sha256, toolchain, *, instance_identity_profile=None,
-        source_binding=None):
+        source_binding=None, offered=None):
     selected_profile = _reviewed_source_use_profile(instance_identity_profile, version=3)
     if source_binding is not None:
         selected_profile = (REVIEWED_SOURCE_BOUND_PRESERVATION_PROFILE if instance_identity_profile is None
@@ -1305,23 +1344,26 @@ def _reviewed_mixed_preservation_project(graph, admission, replay, owners, pins,
             or not false_flags or any(value is not False for value in false_flags.values())):
         _fail("mixed aggregate preparation cannot confer authority")
     index, headers, predicates = _reviewed_preservation_units(graph, admission, replay, version=3)
+    offered_children = None if offered is None else _offered_source_bound_preservation_children(offered, index, native)
     files, instance_modules, obligations, units, native_pins = {}, [], [], [], {}
     imports, common_profiles = {}, {}
+    total_bytes = 0
 
     def add(name, body, *, shared=False):
+        nonlocal total_bytes
         if type(name) is not str or type(body) is not str:
             _fail("ordinary mixed preservation project files required")
         if name in files:
             if shared and files[name] == body:
                 return
             _fail("mixed preservation path or instance collision")
-        if (len(files) >= MAX_REVIEWED_PRESERVATION_FILES
-                or sum(len(text.encode("utf-8")) for text in files.values()) + len(body.encode("utf-8"))
-                    > joint_owner.MAX_PROJECT_BYTES):
+        size = len(body.encode("utf-8"))
+        if len(files) >= MAX_REVIEWED_PRESERVATION_FILES or total_bytes + size > joint_owner.MAX_PROJECT_BYTES:
             _fail("complete mixed preservation aggregate exceeds original project bounds")
         files[name] = body
+        total_bytes += size
 
-    for item in index:
+    for position, item in enumerate(index):
         inputs = replay["preparation_inputs"]["relational_inputs"][item["unit_id"]]
         prepare, validate, root, profile, family, report_pin, leaves = _reviewed_mixed_preservation_child(
             native, item["relational_profile"], **({"instance_identity_profile": instance_identity_profile}
@@ -1330,10 +1372,15 @@ def _reviewed_mixed_preservation_project(graph, admission, replay, owners, pins,
             expected_request_sha256=item["relational_request_sha256"], toolchain=toolchain)
         if instance_identity_profile is not None:
             child_args.update(_reviewed_source_use_child_args(item))
-        child = prepare(inputs["report"], inputs["request_raw"], **child_args)
-        child_sha = native.preparation_sha256(child)
-        validate(child, inputs["report"], inputs["request_raw"],
+        if offered_children is None:
+            child = prepare(inputs["report"], inputs["request_raw"], **child_args)
+            child_sha = native.preparation_sha256(child)
+        else:
+            child, child_sha = offered_children[position]
+        regenerated = validate(child, inputs["report"], inputs["request_raw"],
             expected_preparation_sha256=child_sha, **child_args)
+        if offered_children is not None:
+            child = regenerated
         manifest, child_files = child.to_dict(), dict(child.files)
         source_use = _reviewed_source_use_child_echo(manifest, item, child_args, instance_identity_profile)
         common = [root + ".Prelude", root + ".Semantics"]
@@ -1542,6 +1589,8 @@ def _reviewed_mixed_preservation_operation(graph, admission, args, kwargs, *, ex
             _fail("source-bound graph differs from independent bound component pin")
         project_options["source_binding"] = {key: admission_record[key] for key in
             ("bound_component_identity", "bound_component_inputs_sha256")}
+        if offered is not None:
+            project_options["offered"] = offered
         pins = _reviewed_bound_preservation_pins(baseline_pins, checked_graph)
     result = _reviewed_mixed_preservation_project(checked_graph, detached["admission"], bound.arguments,
         owners, pins, commitment, expected_graph_sha256, expected_admission_sha256, toolchain, **project_options)

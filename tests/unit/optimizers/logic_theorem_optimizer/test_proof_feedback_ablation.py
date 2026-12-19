@@ -948,3 +948,60 @@ def test_matched_typed_ablation_does_not_train_shuffled_arm_with_rejected_donor(
     assert "typed_feedback_updates_not_matched" in report.block_reasons
     assert not report.heldout_benefit
     assert model.state.to_dict() == before
+
+
+@pytest.mark.parametrize("restriction", [
+    {}, {"trusted": False}, {"partition": "holdout"}, {"source_copy_penalty": 1},
+    {"training_sample_id": "another-sample"}, {"feedback_partition": "unselected"},
+])
+def test_ablation_keeps_feedback_batch_guards_in_each_arm(restriction):
+    train, holdout = _samples()
+    versions = _versions()
+    guarded = {"accepted": True, "items": [_hammer(train.sample_id, versions)], **restriction}
+    independent = _leanstral(train.sample_id, versions)
+    baseline = AdaptiveModalAutoencoder(compute_device="python")
+    before = baseline.state.to_dict()
+    report = run_proof_feedback_ablation(
+        baseline, [train], [holdout], hammer_feedback=guarded,
+        leanstral_feedback=[independent], expected_versions=versions,
+        config=ProofFeedbackAblationConfig(repeat_count=1), metric_evaluator=_evaluator,
+    )
+    assert baseline.state.to_dict() == before
+    arms = {arm.arm: arm.training_report for arm in report.arm_results}
+    for name in (VERIFIED_LEANSTRAL_HAMMER_ARM, SHUFFLED_LABEL_CONTROL_ARM):
+        assert arms[name]["applied_count"] == (1 if restriction else 2)
+    assert report.production_weight_writes_allowed is (not restriction)
+    if not restriction:
+        for selected in (guarded, {**guarded, "accepted": 1}):
+            trainer = TrustedFeedbackTrainer(
+                AdaptiveModalAutoencoder(compute_device="python"), expected_versions=versions,
+                config=TrustedFeedbackTrainerConfig(production_weight_writes_enabled=True),
+            )
+            update = trainer.train(
+                [selected, independent], {train.sample_id: train}, ablation_evidence=report,
+            )
+            # Equivalent trust values cannot substitute for the measured input.
+            assert update.applied_count == (2 if selected is guarded else 0)
+
+
+@pytest.mark.parametrize("rejected", [False, True])
+def test_typed_ablation_preserves_batch_constraints(rejected):
+    train, holdout, records, targets, versions = _typed_ablation_panel()
+
+    def evaluate(model, samples, arm, repeat):
+        return _evaluator(model, samples,
+                          VERIFIED_LEANSTRAL_HAMMER_ARM if arm == "verified_typed" else arm,
+                          repeat)
+
+    report = run_proof_feedback_ablation(
+        AdaptiveModalAutoencoder(compute_device="python"), train, [holdout],
+        proof_feedback=[
+            {"report_only": rejected, "feedback_records": [records[0]]}, records[1],
+        ],
+        current_proof_targets=targets, expected_versions=versions,
+        config=ProofFeedbackAblationConfig(repeat_count=1), metric_evaluator=evaluate,
+    )
+    arms = {arm.arm: arm.training_report for arm in report.arm_results}
+    assert arms["verified_typed"]["applied_count"] == (1 if rejected else 2)
+    assert bool(arms[SHUFFLED_LABEL_CONTROL_ARM]) is (not rejected)
+    assert not report.production_weight_writes_allowed

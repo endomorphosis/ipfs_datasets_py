@@ -1519,13 +1519,18 @@ def _check_saved_physical_corpus_handoff(evidence, admission, references):
 
     need(type(evidence) is dict and set(evidence) == {"receipt", "sha256"})
     try:
-        receipt = contracts.validate_record(evidence["receipt"],
-            schema="legal-reviewed-corpus-evaluation-handoff/v1", fields=(
-                "request_sha256", "reviewed_corpus_graph", "bound_component_identity",
-                "bound_component_inputs_sha256", "admission_assessment_sha256", "admission_inputs_sha256",
-                "input_sha256s", "provenance_kind", "rows", "heldout_evaluation",
-                "reviewed_evaluation_gold_mask", "training_mask", "evaluation_executed",
-                "proof_authority", "corpus_admitted"))
+        offered = evidence["receipt"]
+        archive_key = "retained_checked_corpus_occurrences"
+        with_archive = type(offered) is dict and archive_key in offered
+        fields = (
+            "request_sha256", "reviewed_corpus_graph", "bound_component_identity",
+            "bound_component_inputs_sha256", "admission_assessment_sha256", "admission_inputs_sha256",
+            "input_sha256s", "provenance_kind", "rows", "heldout_evaluation",
+            "reviewed_evaluation_gold_mask", "training_mask", "evaluation_executed",
+            "proof_authority", "corpus_admitted",
+        )
+        receipt = contracts.validate_record(offered, schema="legal-reviewed-corpus-evaluation-handoff/v1",
+            fields=fields + ((archive_key,) if with_archive else ()))
         contracts.require_sha256(receipt["request_sha256"], "physical corpus request SHA256")
         contracts.require_sha256(receipt["bound_component_inputs_sha256"], "physical corpus source inputs SHA256")
         graph = receipt["reviewed_corpus_graph"]
@@ -1534,6 +1539,23 @@ def _check_saved_physical_corpus_handoff(evidence, admission, references):
         contracts.require_sha256(graph["graph_sha256"], "physical corpus graph SHA256")
         for field in ("graph_cid", "current_review_observation_cid"):
             contracts.require_cid(graph[field], field, codecs=("dag-json",))
+        if with_archive:
+            retained = receipt[archive_key]
+            contracts.require_keys(retained, {"archive_sha256", "occurrences_cid", "scope",
+                "retained_packet_sha256", "retained_receipt_sha256", "current_review_observation_cid",
+                "native_execution_performed", "proof_authority", "checked_under_explicit_hypotheses",
+                "formal_assumptions", "source_definition_premise_required", "fixture_only"},
+                "physical corpus checked reference summary")
+            for field in ("archive_sha256", "retained_packet_sha256", "retained_receipt_sha256"):
+                contracts.require_sha256(retained[field], field)
+            contracts.require_cid(retained["occurrences_cid"], "checked occurrences CID", codecs=("dag-json",))
+            need(retained["scope"] == "retained-conditional-observation"
+                 and retained["current_review_observation_cid"] == graph["current_review_observation_cid"]
+                 and retained["native_execution_performed"] is retained["proof_authority"] is False
+                 and retained["checked_under_explicit_hypotheses"]
+                     is retained["source_definition_premise_required"] is True
+                 and type(retained["formal_assumptions"]) is list
+                 and retained["fixture_only"] is (receipt["provenance_kind"] == "fictional_fixture"))
     except ValueError as error:
         raise InvalidEvaluationArtifactError(message) from error
     need(sha256(canonical_dag_json_bytes(receipt)).hexdigest() == evidence["sha256"])
@@ -1550,11 +1572,16 @@ def _check_saved_physical_corpus_handoff(evidence, admission, references):
     need(type(receipt["rows"]) is list
          and len(receipt["rows"]) == len(observed) == len(heldout_units) == len(references))
     identity = {"id", "source_text_sha256", "canonical_ir_sha256"}
+    row_fields = identity | {"verified_corpus_row"}
+    if with_archive:
+        row_fields.add("checked_occurrence")
+    declarations = set()
+    compiled_files = {}
     fields = {"entry_cid", "record_sha256", "legal_id", "source_cid", "release_point", "manifest_sha256",
               "parquet_path", "parquet_sha256", "repository_id", "revision", "unit_id", "source_version_cid",
               "source_occurrence_cid", "document_revision"}
     for row, expected, unit, reference in zip(receipt["rows"], observed, heldout_units, references, strict=True):
-        need(type(row) is dict and set(row) == identity | {"verified_corpus_row"}
+        need(type(row) is dict and set(row) == row_fields
              and all(row[key] == expected.get(key) for key in identity))
         physical = row["verified_corpus_row"]
         need(type(physical) is dict and set(physical) == fields
@@ -1568,6 +1595,32 @@ def _check_saved_physical_corpus_handoff(evidence, admission, references):
                 contracts.require_sha256(physical[key], key)
             for key in ("entry_cid", "source_cid"):
                 need(validate_entry_cid(physical[key], name=key) == physical[key])
+            if with_archive:
+                checked = row["checked_occurrence"]
+                graph_cids = ("graph_unit_record_cid", "graph_ast_record_cid", "interpretation_record_cid")
+                contracts.require_keys(checked, {"corpus_row", "kind", "complete_ir_sha256",
+                    "checked_declarations", *graph_cids}, "physical corpus checked reference occurrence")
+                need(checked["corpus_row"] == physical and checked["kind"] in ("definition", "norm")
+                     and checked["complete_ir_sha256"] == sha256(
+                         canonical_dag_json_bytes(reference["canonical_ir"])).hexdigest()
+                     and type(checked["checked_declarations"]) is list
+                     and len(checked["checked_declarations"]) >= 5)
+                for field in graph_cids:
+                    contracts.require_cid(checked[field], field, codecs=("dag-json",))
+                for obligation in checked["checked_declarations"]:
+                    contracts.require_keys(obligation, {"declaration", "axiom_dependencies", "compiled_artifact"},
+                                           "physical corpus checked reference declaration")
+                    name, artifact = obligation["declaration"], obligation["compiled_artifact"]
+                    need(type(name) is str and "." in name and name not in declarations
+                         and obligation["axiom_dependencies"] == [])
+                    contracts.require_keys(artifact, {"path", "bytes", "sha256"}, "checked reference compiled artifact")
+                    module = name.rpartition(".")[0].replace(".", "/")
+                    need(artifact["path"] == "compiled/" + module + ".olean"
+                         and type(artifact["bytes"]) is int and artifact["bytes"] > 0)
+                    contracts.require_sha256(artifact["sha256"], "compiled reference artifact SHA256")
+                    file_identity = (artifact["bytes"], artifact["sha256"])
+                    need(compiled_files.setdefault(artifact["path"], file_identity) == file_identity)
+                    declarations.add(name)
         except ValueError as error:
             raise InvalidEvaluationArtifactError(message) from error
 
@@ -1724,11 +1777,15 @@ def evaluate_reviewed_source_span_producer_artifact(*, binding, rows, split_mani
     physical_fields = ("request_raw", "expected_request_sha256", "current_review", "expected_reviewed_corpus_graph",
                        "expected_bound_component_inputs_sha256")
     physical_replay_fields = ("replay_retained_artifacts", "retained_paired_cache_files")
+    checked_archive_fields = ("retained_checked_corpus_archive_raw", "expected_retained_checked_corpus_archive_sha256")
 
     def capture_physical_inputs():
         require(type(physical_corpus_inputs) is dict, "closed physical corpus handoff inputs required")
         replay_fields = set(physical_replay_fields).intersection(physical_corpus_inputs)
-        closed(physical_corpus_inputs, {*physical_fields, *replay_fields, "handoff_raw", "expected_handoff_sha256"},
+        archive_selected = any(key in physical_corpus_inputs for key in checked_archive_fields)
+        archive_fields = checked_archive_fields if archive_selected else ()
+        closed(physical_corpus_inputs, {*physical_fields, *replay_fields, *archive_fields,
+                                       "handoff_raw", "expected_handoff_sha256"},
                "physical corpus handoff inputs")
         supplied = dict(physical_corpus_inputs)
         require(all(type(supplied[key]) is bytes for key in ("request_raw", "handoff_raw"))
@@ -1740,6 +1797,11 @@ def evaluate_reviewed_source_span_producer_artifact(*, binding, rows, split_mani
         require(type(graph) is tuple and len(graph) == 2 and all(type(value) is str for value in graph),
                 "physical corpus handoff requires the independently selected graph")
         supplied["current_review"] = snapshot(supplied["current_review"])
+        if archive_selected:
+            archive_raw, archive_pin = (supplied[name] for name in checked_archive_fields)
+            require(type(archive_raw) is bytes and bool(archive_raw) and type(archive_pin) is str
+                    and re.fullmatch(r"[0-9a-f]{64}", archive_pin) is not None,
+                    "physical corpus checked archive requires exact bytes and independent SHA256")
         if replay_fields:
             from ...logic.autoformal import legal_release_coordinator_v1 as release
 
@@ -1914,8 +1976,10 @@ def evaluate_reviewed_source_span_producer_artifact(*, binding, rows, split_mani
             evidence = {"sha256": digest, "receipt": offered}
             _check_saved_physical_corpus_handoff(evidence, admission, row_copy)
             require(canonical_dag_json_bytes(offered) == raw, "canonical physical corpus handoff bytes required")
-            physical_arguments = {name: inputs[name] for name in (*physical_fields, *physical_replay_fields)
-                                  if name in inputs}
+            physical_arguments = {
+                name: inputs[name] for name in (*physical_fields, *physical_replay_fields, *checked_archive_fields)
+                if name in inputs
+            }
             current = release.prepare_reviewed_corpus_evaluation_handoff_v1(
                 **physical_arguments, bound_component_inputs=bound_component_inputs,
                 evaluation_binding=binding, evaluation_rows=rows, split_manifest=split_manifest,
@@ -2327,6 +2391,9 @@ def compare_reviewed_source_span_retention(before, after, *, expected_before_sha
     observed input commitments: only checkpoint artifacts and their derived
     profile ID may vary. Generic callbacks require the same literal profile.
     Saved generation traces must fit the budget, including the initial BOS.
+    Token observations count recorded emitted IDs by generation outcome,
+    excluding the initial BOS and including recorded terminal IDs. Failed
+    invocations keep the cohort in the denominator with token counts unset.
     Completed full-wire observations must retain the candidate's exact
     canonical generated text. Digest-omitted observations replay strict
     saved-text assembly through the pure input owner. Both checks use the
@@ -2364,9 +2431,33 @@ def compare_reviewed_llama_cache_profiles(baseline, shared_prefix, *,
     )
 
 
+def compare_reviewed_qwen_source_conditioning_profiles(
+        standard, field_layouts, *, expected_standard_sha256, expected_field_layouts_sha256):
+    """Compare saved Qwen source-only observations that vary only the public prompt layout.
+
+    Both panels require the same declared checkpoint pair, frozen review and
+    cohort, observed input preparation, generation profile, and token and time
+    limits. The observed scores and emitted tokens are paired by reviewed row.
+    This replays saved evidence without opening a checkpoint or running a model.
+    """
+    result = _compare_reviewed_source_span_artifacts(
+        standard, field_layouts, expected_before_sha256=expected_standard_sha256,
+        expected_after_sha256=expected_field_layouts_sha256, cache_source_epoch_profile=None,
+        llama_cache_profiles=False, qwen_source_conditioning_profiles=True,
+    )
+    result["schema"] = "reviewed-qwen-source-conditioning-comparison/v1"
+    result["scope"] = "paired_public_prompt_layouts_on_one_declared_frozen_heldout_component"
+    result["compared_conditioning_profiles"] = {
+        key: result[key + "_source_generation"]["fixed_commitment"]["generation_policy"]["conditioning_profile"]
+        for key in ("before", "after")
+    }
+    del result["retention_rate"]
+    return result
+
+
 def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sha256,
                                              expected_after_sha256, cache_source_epoch_profile,
-                                             llama_cache_profiles):
+                                             llama_cache_profiles, qwen_source_conditioning_profiles=False):
     from hashlib import sha256
     from ipfs_datasets_py.logic.autoformal.legal_norm_content_adjudication_v1 import REVIEWED_USES
     from .legal_ir_semantic_metrics import (
@@ -2800,9 +2891,7 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
                 generation_fields.add("target_codec")
                 conditioning_profiles = {"qwen2-chatml-digest-omitted-legal-ir/v1"}
             elif qwen2_generation:
-                conditioning_profiles = {"qwen2-chatml-complete-legal-ir/v1"}
-                if rich:
-                    conditioning_profiles.add("qwen2-chatml-field-layouts/v1")
+                conditioning_profiles = {"qwen2-chatml-complete-legal-ir/v1", "qwen2-chatml-field-layouts/v1"}
             else:
                 conditioning_profiles = {"chatml-complete-legal-ir/v1"}
             generation_profiles = ({"builtin-qwen2-dynamic-kv/v1"} if qwen2_generation else
@@ -3098,25 +3187,25 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
                                                        if checkpoint_sources else {})}
 
     cache_profile_evidence = None
-    cache_projected_commitments = None
+    projected_commitments = None
     prior_generation = normal_source_observation(previous, prior_payload, prior_config)
     next_generation = normal_source_observation(current, next_payload, next_config)
     require((prior_generation is None) == (next_generation is None), "retention producer routes differ")
     if cache_source_epoch_profile is not None:
         require(prior_generation is not None and next_generation is not None,
                 "cache retention profile requires actual normal digest source observations")
-        cache_profile_evidence, cache_projected_commitments = _reviewed_digest_cache_retention_profile(
+        cache_profile_evidence, projected_commitments = _reviewed_digest_cache_retention_profile(
             cache_source_epoch_profile, (prior_generation, next_generation))
     if llama_cache_profiles:
         require(prior_generation is not None, "Llama cache comparison requires normal producer observations")
-        cache_projected_commitments = []
+        projected_commitments = []
         for generation, profile in zip((prior_generation, next_generation),
                 ("builtin-llama-dynamic-kv/v1", "builtin-llama-shared-prefix-kv/v1"), strict=True):
             fixed = generation["fixed_commitment"]
             policy = fixed.get("generation_policy")
             require(type(policy) is dict and policy.get("generation_profile") == profile,
                     "Llama cache comparison requires ordinary and shared-prefix profiles in order")
-            cache_projected_commitments.append({
+            projected_commitments.append({
                 **fixed, "generation_policy": {key: value for key, value in policy.items()
                                                 if key != "generation_profile"},
             })
@@ -3125,6 +3214,28 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
                     next_generation.get("checkpoint_source_commitments")
                 and prior_config["checkpoint_declarations"] == next_config["checkpoint_declarations"],
                 "Llama cache comparison requires the same checkpoint pair, source and declarations")
+    if qwen_source_conditioning_profiles:
+        require(prior_generation is not None
+                and all("rich_training_context" not in config for config in (prior_config, next_config)),
+                "Qwen conditioning comparison requires observed source-only panels")
+        projected_commitments = []
+        for generation, profile in zip((prior_generation, next_generation),
+                ("qwen2-chatml-complete-legal-ir/v1", "qwen2-chatml-field-layouts/v1"), strict=True):
+            fixed = generation["fixed_commitment"]
+            policy = fixed.get("generation_policy")
+            require(fixed["schema"] == "reviewed-decoder-source-producer-policy/v4"
+                    and generation["input_receipt"] is not None
+                    and type(policy) is dict and policy.get("conditioning_profile") == profile,
+                    "Qwen conditioning comparison requires standard and field-layout observations in order")
+            projected_commitments.append({
+                **fixed, "generation_policy": {key: value for key, value in policy.items()
+                                                if key != "conditioning_profile"},
+            })
+        require(prior_generation["checkpoint_pair"] == next_generation["checkpoint_pair"]
+                and prior_generation.get("checkpoint_source_commitments") ==
+                    next_generation.get("checkpoint_source_commitments")
+                and prior_config["checkpoint_declarations"] == next_config["checkpoint_declarations"],
+                "Qwen conditioning comparison requires the same checkpoint pair, source and declarations")
     if prior_generation is not None:
         require(("checkpoint_source_commitments" in prior_generation) == ("checkpoint_source_commitments" in next_generation),
                 "retention checkpoint provenance routes differ")
@@ -3134,7 +3245,7 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
                             for role, ref in previous_pair.items())
             require(not same_pair or prior_generation["checkpoint_source_commitments"] == next_generation["checkpoint_source_commitments"],
                     "normal retention checkpoint source commitments differ for the same checkpoint pair")
-        require(stable_digest(prior_generation["fixed_commitment"] if cache_projected_commitments is None else cache_projected_commitments[0]) == stable_digest(next_generation["fixed_commitment"] if cache_projected_commitments is None else cache_projected_commitments[1])
+        require(stable_digest(prior_generation["fixed_commitment"] if projected_commitments is None else projected_commitments[0]) == stable_digest(next_generation["fixed_commitment"] if projected_commitments is None else projected_commitments[1])
                 and (prior_generation["input_receipt"] is None or next_generation["input_receipt"] is None
                      or stable_digest(prior_generation["input_receipt"]) == stable_digest(next_generation["input_receipt"])),
                 "normal retention observations differ in frozen producer inputs or tokenized source")
@@ -3347,6 +3458,27 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
         "scope": "paired_full_nine_payload_exactness_on_one_declared_frozen_heldout_component",
         "current_admission_replayed": False, "loaded_checkpoint_identity_verified": False,
         "heldout_generalization_established": False, "proof_authority": False}
+
+    if prior_generation is not None:
+        def emitted_token_observation(panel):
+            call = panel["metadata"]["source_generation_observation"]["last_call"]
+            raw = call.get("raw_generation_outputs")
+            if raw is None:
+                return {"trace_row_count": 0, "emitted_token_count": None,
+                        "emitted_token_counts_by_outcome": None}
+            counts_by_outcome = Counter()
+            for item in raw:
+                counts_by_outcome[item["outcome"]] += len(item["generated_token_ids"]) - 1
+            return {"trace_row_count": len(raw), "emitted_token_count": sum(counts_by_outcome.values()),
+                    "emitted_token_counts_by_outcome": dict(counts_by_outcome)}
+
+        result["generation_token_observations"] = {
+            "scope": "saved_emitted_token_ids_excluding_opening_bos",
+            "denominator": len(cases),
+            "before": emitted_token_observation(previous),
+            "after": emitted_token_observation(current),
+        }
+
     def paired_audit_coverage(prior, current, status, count_field):
         counts = dict.fromkeys(match_labels.values(), 0)
         for left, right in zip(prior["cases"], current["cases"], strict=True):

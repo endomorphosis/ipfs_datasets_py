@@ -4,13 +4,13 @@ This is a conservative English pattern guard, not a coreference resolver or a
 semantic parser. A third-person deontic subject after two distinct named
 participants requires clarification in the supported pattern. No match supplies
 no general assurance about clarity, representability, or source fidelity.
-Only the exact source is accepted; targets, vocabularies, and models are absent.
+The source analysis accepts only exact source text.
 """
 from __future__ import annotations
 
 import hashlib
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 
 SCHEMA = "canonical-source-guard-analysis/v1"
 IMPLEMENTATION_PROFILE = "source-only-attributed-pronoun-pattern/v1"
@@ -38,8 +38,18 @@ _POST_MODAL_ONLY = re.compile(r"\s+only(?=\s)", re.IGNORECASE)
 _POST_MODAL_DEEMED = re.compile(r"\s+(?:not\s+)?be\s+deemed\b", re.IGNORECASE)
 _CONDITION_HEAD_PATTERN = re.compile(rf"{_CONDITION_HEAD}\b", re.IGNORECASE)
 _ALTERNATIVE_CLAUSE = re.compile(r"\bwhether\s+or\s+not\b", re.IGNORECASE)
-_PUNCTUATED_EXCEPTION_HEAD = re.compile(r"\b(?:unless|except)(?=[,;:.!?]|\s*\Z)", re.IGNORECASE)
+_PUNCTUATED_EXCEPTION_HEAD = re.compile(r"\b(?:unless|except)(?=[,;:.!?–—-]|\s*\Z)", re.IGNORECASE)
 _CLAUSE_BOUNDARY = re.compile(r"[,;]")
+_ACTOR_CONNECTIVE_RE = re.compile(r"\b(?:and|or|nor)\b")
+_EXPLICIT_ACTOR_COORDINATION_RE = re.compile(
+    r"\b(?:or|nor|both|either|neither|each|respectively)\b|\band\s+(?:the|a|an)\b"
+)
+_INSTITUTION_NOUN = (
+    r"(?:administration|agency|authority|board|bureau|commission|committee|council|"
+    r"department|division|institute|office|service)"
+)
+_INSTITUTION_COMPLEMENT_RE = re.compile(rf"\A{_INSTITUTION_NOUN}\s+(?:of|for|on)\b")
+_INSTITUTION_HEAD_RE = re.compile(rf"\b{_INSTITUTION_NOUN}\Z")
 _DEONTIC_CUE = re.compile(
     r"\b(?:shall|mustn['’]t|must|shouldn['’]t|should|needn['’]t|need\s+not|ought\s+to"
     r"|it\s+is\s+the\s+duty\s+of|(?:has|have)\s+(?:permission|no\s+duty)\s+to"
@@ -79,6 +89,33 @@ def _participant_identity(text: str) -> str | None:
     if not words or any(word in _PRONOUNS | _CLAUSE_WORDS for word in words):
         return None
     return " ".join(words)
+
+
+def _unrepresented_actor_coordination(
+    subject: str, selected_actor: str, actor_vocabulary: Iterable[str],
+) -> bool:
+    """Keep explicit coordinated subjects outside the flat single-actor IR."""
+    def key(text: str) -> str:
+        return " ".join(text.replace("_", " ").split()).casefold().removeprefix("the ")
+
+    name = key(subject)
+    parts = _ACTOR_CONNECTIVE_RE.split(name)
+    if len(parts) == 1:
+        return False
+    # A conjunction inside an institutional title can be part of one
+    # lexical name. A caller's combined alias alone cannot establish this.
+    if _EXPLICIT_ACTOR_COORDINATION_RE.search(name) or name != key(selected_actor):
+        return True
+    known_names = {key(atom) for atom in actor_vocabulary}
+    if len(parts) != 2 or all(part.strip() in known_names for part in parts):
+        return True
+    left, right = (part.strip() for part in parts)
+    # Require an institutional head with a complement or a shared trailing
+    # head. This lexical exception does not authenticate the institution.
+    return not (
+        _INSTITUTION_COMPLEMENT_RE.match(left)
+        or (_INSTITUTION_HEAD_RE.search(right) and not _INSTITUTION_HEAD_RE.search(left))
+    )
 
 
 def _quoted_mask(text: str, *, include_unclosed: bool = True) -> bytearray:

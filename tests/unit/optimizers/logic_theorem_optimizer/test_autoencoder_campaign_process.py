@@ -809,6 +809,78 @@ def test_reviewed_parent_callback_partial_frame_is_nonblocking_and_replay_is_ref
     assert channel.server.observation()["acknowledged_requests"] == 1
 
 
+@pytest.mark.parametrize("pending_reply", [False, True])
+def test_reviewed_parent_callback_waits_for_progress_and_leaves_ack_to_live_checks(
+        reviewed_callback_channel, monkeypatch, pending_reply):
+    import select
+
+    channel = reviewed_callback_channel
+    channel.peer.sendall(module.canonical(_reviewed_callback_frame(channel)) + b"\n")
+    if pending_reply:
+        def blocked_write(fd, data):
+            assert fd == channel.server._fd
+            raise BlockingIOError
+
+        with monkeypatch.context() as patch:
+            patch.setattr(module.os, "write", blocked_write)
+            assert channel.server.poll() is False
+
+    registrations, waits = [], []
+    make_poller = select.poll
+
+    class ObservedPoller:
+        def __init__(self):
+            self.poller = make_poller()
+
+        def register(self, fd, mask):
+            registrations.append((fd, mask))
+            self.poller.register(fd, mask)
+
+        def poll(self, timeout):
+            ready = self.poller.poll(timeout)
+            waits.append((timeout, ready))
+            return ready
+
+    monkeypatch.setattr(select, "poll", ObservedPoller)
+    before = channel.server.observation()
+    before_events = channel.events.copy()
+    channel.server._wait_for_activity()
+    mask = select.POLLOUT if pending_reply else select.POLLIN
+    assert registrations == [(channel.server._fd, mask)]
+    assert waits == [(10, [(channel.server._fd, mask)])]
+    assert channel.server.observation() == before
+    assert channel.events == before_events
+
+    channel.owner._lease.cancelled = True
+    with pytest.raises(RuntimeError, match="cancelled"):
+        channel.server.poll()
+    assert channel.server.observation()["acknowledged_requests"] == 0
+    assert channel.peer.recv(1024) == b""
+
+
+def test_reviewed_parent_callback_idle_wait_respects_original_deadline(reviewed_callback_channel, monkeypatch):
+    import select
+
+    channel = reviewed_callback_channel
+    waits = []
+
+    class IdlePoller:
+        def register(self, fd, mask):
+            assert (fd, mask) == (channel.server._fd, select.POLLIN)
+
+        def poll(self, timeout):
+            waits.append(timeout)
+            return []
+
+    monkeypatch.setattr(select, "poll", IdlePoller)
+    channel.server._wait_for_activity()
+    channel.clock[0] = 109.99609375
+    channel.server._wait_for_activity()
+    assert waits == [10, 3]
+    assert channel.events == []
+    assert channel.server.observation()["acknowledged_requests"] == 0
+
+
 @pytest.mark.parametrize("after_guard", [False, True])
 def test_reviewed_parent_callback_eof_without_finish_is_failure(reviewed_callback_channel, after_guard):
     channel = reviewed_callback_channel

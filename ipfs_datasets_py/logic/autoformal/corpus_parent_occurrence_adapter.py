@@ -118,6 +118,24 @@ _JSON_SHORT_ASCII_ESCAPES = '"\\\b\f\n\r\t'
 _JSON_LONG_ASCII_ESCAPE = re.compile(r"[\x00-\x07\x0b\x0e-\x1f]")
 
 
+def _json_literal_size(value):
+    """Return the exact compact JSON size of a non-string scalar."""
+    kind = type(value)
+    if kind is int:
+        if not -(1 << 63) < value < (1 << 63):
+            _fail("bounded ordinary JSON integer required")
+        return len(str(value))
+    if kind is float:
+        if not math.isfinite(value):
+            _fail("finite JSON number required")
+        return len(json.dumps(value, allow_nan=False))
+    if kind is bool:
+        return 4 if value else 5
+    if value is None:
+        return 4
+    _fail("plain JSON required; custom readers and callbacks are refused")
+
+
 def _bounded_json_size(value, maximum):
     """Check the canonical byte and structure limits before encoding."""
     remaining = MAX_JSON_NODES
@@ -211,20 +229,8 @@ def _bounded_json_size(value, maximum):
                 _fail("complete JSON string/key byte bound exceeded before encoding")
             else:
                 consume(size)
-        elif type(item) is int:
-            if not -(1 << 63) < item < (1 << 63):
-                _fail("bounded ordinary JSON integer required")
-            consume(len(str(item)))
-        elif type(item) is float:
-            if not math.isfinite(item):
-                _fail("finite JSON number required")
-            consume(len(json.dumps(item, allow_nan=False)))
-        elif item is None:
-            consume(4)
-        elif type(item) is bool:
-            consume(4 if item else 5)
         else:
-            _fail("plain JSON required; custom readers and callbacks are refused")
+            consume(_json_literal_size(item))
 
     visit(value, 0)
     return maximum - remaining_bytes

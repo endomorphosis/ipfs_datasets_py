@@ -4809,3 +4809,45 @@ Frozen evaluation report SHA-256
 `2e7ecf114ba8d2be05b70d9405569256c0996e88c7ddbbb92fc3037833e988c4`.
 [Proof cache](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/3f4c054517427d23df78e2cc1ea5b51f07c8e8a8/releases/20261218-uslm-checked-train76-proof-cache-v1)
 · [Model checkpoints and validation evidence](https://huggingface.co/Publicus/legal-ir-autoencoder/tree/45eb7796ef7682b100e99d75cbb40108719cfd03/releases/20261218-uslm-checked-train76-matched-fit-v1)
+
+## Fresh GTE comparison on the fictional V3 panel
+
+The 2026-12-19 run used Datasets `ea3dddbfbbe61acf8d6391db41425ad36700db39`
+and the nine pinned assets of GTE-small
+`17e1f347d17fe144873b1201da91788898c639cd`.
+Three source rows and four formal rows used 3 and 58 chunks respectively.
+The formal side included two distinct entries with the same view and vector.
+One CPU Adam update fitted the existing eight-dimensional projection on four
+positive and two negative cells. Three unknown and three analogy cells were
+excluded. No review, training-gold or evaluation-gold authority follows.
+
+Only two anchors per direction had a permitted negative. The table gives
+strict wins among these anchors. No best-positive score tied a best-negative
+score on this training grid.
+
+| Training direction | Raw cosine | Seeded projection | After one update |
+| --- | ---: | ---: | ---: |
+| Source to formal | 2/2 | 1/2 | 1/2 |
+| Formal to source | 1/2 | 1/2 | 1/2 |
+
+The unchanged totals hide one gain and one regression in each direction.
+Including guaranteed positive-only hits gives the trainer's original 2/3 and
+3/4. Neither the update nor the earlier training report establishes an
+improvement.
+
+Three held-out fictional source queries were disjoint by source and legal
+dependency group. All methods ranked all four candidates for each query.
+BM25 produced two distinct orders, raw GTE three and the fitted projection one.
+The projection tied the two equivalent top entries on every query. Raw cosine
+tied them twice. The ordered scores and contexts replayed offline, and all
+27 mutations of scores, ordering or context were rejected. Cross-group
+relevance labels remain unavailable. There is no held-out accuracy estimate.
+
+The [private checkpoint and evidence](https://huggingface.co/Publicus/autoencoder-decoder-checkpoints/tree/5d30cc00ad4f7d09f81cbf0f530c6756a4354f12/experiments/20261219-reviewed-gte-small-ea3dddbf)
+restored offline at the original pinned paths. The projection contains no
+optimizer state. Its canonical checkpoint SHA-256 is
+`45846df2deef9aa2c33da314f87ae749ca913c8f29337fa8621694fedfe7e320`.
+The replayed training diagnostic SHA-256 is
+`3debd771eb4e99e6eb4492473c598b0119d6dc4e9a7e5dd697f2d621c297e044`.
+Retain the earlier GTE measurement separately. Its missing training inputs
+were never reconstructed.
