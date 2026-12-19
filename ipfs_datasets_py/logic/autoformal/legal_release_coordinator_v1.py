@@ -3807,8 +3807,8 @@ def validate_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
         from . import legal_norm_interpretation_review_v1 as norm
 
         _need(report.get("bound_component_inputs_sha256") == expected_bound_component_inputs_sha256
-              and norm._snapshot(source_options["bound_component_inputs"])[1]
-                  == norm._snapshot(bound_component_inputs)[1] == expected_bound_component_inputs_sha256,
+              and norm._snapshot_commitment(source_options["bound_component_inputs"])
+                  == norm._snapshot_commitment(bound_component_inputs) == expected_bound_component_inputs_sha256,
               "bound component inputs changed during physical release replay")
     if paired_cache_snapshot is not None:
         _need(_physical_v4_retained_input_snapshot(replay_retained_artifacts, retained_paired_cache_files)

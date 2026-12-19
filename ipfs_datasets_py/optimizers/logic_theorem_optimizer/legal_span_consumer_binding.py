@@ -431,7 +431,10 @@ def _reviewed_snapshot(value):
 
 def reviewed_admission_inputs_sha256(admission_inputs):
     """Bounded type-separated JSON/bytes commitment from the norm-review owner."""
-    return _reviewed_snapshot(admission_inputs)[1]
+    try:
+        return _reviewed_admission_owner().norm._snapshot_commitment(admission_inputs)
+    except (ValueError, TypeError, KeyError, OverflowError, RecursionError) as error:
+        raise SourceSpanConsumerBindingError("invalid complete admission replay inputs: " + str(error)) from error
 
 
 def _reviewed_implementation():
@@ -751,11 +754,11 @@ def _prepare_reviewed_source_span_consumer_binding(rows, *, expected_rows_sha256
     _check(implementation_guard, _reviewed_implementation(), "reviewed implementation")
     for guard, value, label in zip(guards, originals, ("rows", "split manifest", "exposure")):
         _check(guard, value, label)
-    _require(_reviewed_snapshot(admission_inputs)[1] == admission_sha
-             and _reviewed_snapshot(admission_copy)[1] == admission_sha,
+    _require(reviewed_admission_inputs_sha256(admission_inputs) == admission_sha
+             and reviewed_admission_inputs_sha256(admission_copy) == admission_sha,
              "admission replay inputs changed during preparation")
     if bound_identity is not None:
-        _require(_reviewed_snapshot(bound_component_inputs)[1] == bound_inputs_sha,
+        _require(reviewed_admission_inputs_sha256(bound_component_inputs) == bound_inputs_sha,
                  "bound component replay inputs changed during consumer preparation")
     binding = object.__new__(ReviewedSourceSpanConsumerBinding)
     for name, value in (("_guards", guards), ("_implementation_guard", implementation_guard),

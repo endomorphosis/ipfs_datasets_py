@@ -1,5 +1,14 @@
 # Current handoff
 
+## Stream digest-only admission at physical closeout
+
+Admission commitment checks now use the norm owner's streaming digest directly. They keep the same typed wire, bounds, fresh caller reads and error translation. Consumer preparation still detaches the input it replays. Physical V4 release still retains a verified bound-source snapshot and checks both it and the caller's source inputs again at close.
+
+In a paired benchmark on the saved fictional physical request, ten canonical commitments took 1.842 seconds with the detaching path and 1.707 seconds with the streaming path. All 39 distinct focused software cases passed, including changed signed source and callback evidence.
+
+The child reached FINISH and wrote artifacts for all three fictional rows. The original parent's physical replay took 27.63 seconds with 5.73 seconds of work budget left. It overran the cleanup window and did not write a parent receipt. The scheduler later recovered the dead owner's private native lease. The isolated disk record and original teardown failure were preserved.
+
+
 ## Preserve the source origin of the bound population opener
 
 The V5 bound-population comparison now creates its scoped context
