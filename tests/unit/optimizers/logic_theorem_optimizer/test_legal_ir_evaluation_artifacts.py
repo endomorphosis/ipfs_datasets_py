@@ -1917,6 +1917,7 @@ def test_reviewed_retention_has_no_rate_when_baseline_has_no_exact_cases(reviewe
         "supported_complete_payload_count": 0,
         "supported_complete_payload_rate": 0.0,
         "abstention_rate": 1.0,
+        "unsupported_rate": 0.0,
         "full_nine_payload_exact_rate_among_supported_complete_payloads": None,
     }
 
@@ -2052,6 +2053,7 @@ def test_reviewed_retention_separates_complete_payload_coverage_from_conditional
             "supported_complete_payload_count": 1,
             "supported_complete_payload_rate": 1 / 3,
             "abstention_rate": 1 / 3,
+            "unsupported_rate": 0.0,
             "full_nine_payload_exact_rate_among_supported_complete_payloads": 1.0,
         },
         "after": {
@@ -2059,9 +2061,30 @@ def test_reviewed_retention_separates_complete_payload_coverage_from_conditional
             "supported_complete_payload_count": 2,
             "supported_complete_payload_rate": 2 / 3,
             "abstention_rate": 1 / 3,
+            "unsupported_rate": 0.0,
             "full_nine_payload_exact_rate_among_supported_complete_payloads": 0.5,
         },
     }
+
+
+def test_reviewed_retention_reports_unsupported_rate_over_the_whole_frozen_panel():
+    _, _, _, _, rows, _, options = _producer_public_heldout_case()
+    exact = _producer_exact_outputs(rows)
+    unsupported = [dict(id=row["id"], outcome="unsupported", candidate=None) for row in rows]
+    abstained = dict(id=rows[1]["id"], outcome="abstained", candidate=None)
+    before = _producer_evaluate(options, lambda _: [exact[0], abstained, unsupported[2]])
+    after = _producer_evaluate(options, lambda _: [exact[0], unsupported[1], unsupported[2]])
+
+    report = _compare_reviewed_retention(before, after)
+    coverage = report["complete_payload_coverage"]
+    assert coverage["before"]["denominator"] == coverage["after"]["denominator"] == 3
+    assert report["before_outcome_counts"]["unsupported"] == 1
+    assert report["after_outcome_counts"]["unsupported"] == 2
+    assert coverage["before"]["abstention_rate"] == 1 / 3
+    assert coverage["after"]["abstention_rate"] == 0.0
+    assert coverage["before"]["unsupported_rate"] == 1 / 3
+    assert coverage["after"]["unsupported_rate"] == 2 / 3
+    assert report["baseline_exact"] == report["after_exact"] == 1
 
 
 @pytest.mark.parametrize("damage", ("source", "split", "retrieval", "budget"))

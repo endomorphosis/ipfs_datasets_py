@@ -12505,6 +12505,10 @@ Retained checked-corpus reuse now rechecks the native producer receipt binding a
 
 Reviewed multi-component training now joins a signed cross-reference to a unique ready row in another current TRAIN component. Staging and decoder preparation check the same raw IR request hash, source revision, row and occurrence. A historical-only target stays ineligible. Rich held-out context screening also rejects an extracted-view digest that points to a held-out source, even when decoding changed its digest from the physical source. The local signed fictional controls preserve unrelated archive locators and leave the statutory review state pending.
 
+Controlled relational, civil-deadline and effective-date round trips now commit to exact candidate and optional original UTF-8, structured reference inputs and declared scoring context. An independently retained input pin is checked before reconstruction. Different unsupported prose and different calendars that yield the same due date retain distinct score identities.
+
+Reviewed retention now reports unsupported rate against all rows in the frozen evaluation cohort, separately from abstention. The signed fixture records unsupported coverage changing from one to two of three while exactness stays at one of three. Compute, monetary cost and legally accepted outcomes remain unmeasured on this fixture.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer

@@ -60,6 +60,17 @@ Use `decompile_relational(expression, argument_roles=..., profile=...)` to reali
 
 `prepare_relational_prose_reconstruction_v1` runs both steps. `compare_relational_prose_structure_v1` reports complete ordered structure separately from exact expression serialization. Role labels are a separate declaration, so a role-only change preserves exact expression serialization and changes ordered structure and canonical prose. `score_relational_legal_text_roundtrip` accepts original UTF-8 only for scoring. Its optional byte comparison records the presence or absence of exact source restoration independently from the typed measures.
 
+Relational, civil deadline, and effective date scores now retain
+`input_commitments` for the exact observation. The receipt hashes the
+candidate and optional original UTF-8 bytes separately from the structured
+scoring inputs. Those inputs bind the authored reference and the supplied
+roles and governing evidence, or the declared dates and workday calendar for
+a temporal score. An independently retained `expected_input_sha256` must
+match before the renderer or inverse runs. Unsupported candidates and
+calendar changes remain distinguishable even when their scores agree. Only
+the candidate prose and selected profile reach the inverse. Legal review
+and upstream producer verification retain their existing requirements.
+
 The ordinary qualification covers authored typed round trips, case mutations, refusal boundaries, and the existing literal regressions. Temporal applicability, governing definitions, statutory source correspondence, and proof validity each require their own evidence. [Ordinary qualification](../../../../../workspace/test-logs/federal-corpus-audits/legal-ir-relational-prose-inverse-source-20261110-v02/ordinary-qualification-summary.json)
 
 ## Controlled typed deadlines
