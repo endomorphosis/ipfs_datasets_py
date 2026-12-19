@@ -13102,6 +13102,8 @@ The saved Qwen comparison pairs source-only inference and reviewed TRAIN-context
 
 The source-withheld round trip now refuses unquoted on condition that and in the event that clauses when the flat IR cannot carry the relation. Quoted titles remain literal. Explicit partial compilation keeps an independent supported rule and records the omitted clause. Eighteen baseline cases reproduced the defect, and all 24 focused cases passed locally. The deontic regression now checks that a conflicting retained obligation cannot promote a recovered prohibition, while a consistent retained prohibition keeps its existing readiness.
 
+Both matched pretrained SmolLM2 arms ran locally on three signed fictional heldouts using the same zero-step checkpoint and generation policy. Source-only inference produced two incomplete outputs and one invalid output. Reviewed TRAIN-context inference produced three incomplete outputs. The complete closeouts and the exact checkpoint recovery kit are recorded in Training History.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer

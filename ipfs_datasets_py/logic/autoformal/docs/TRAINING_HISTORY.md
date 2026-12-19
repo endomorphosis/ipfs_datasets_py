@@ -4893,3 +4893,29 @@ The replayed training diagnostic SHA-256 is
 `3debd771eb4e99e6eb4492473c598b0119d6dc4e9a7e5dd697f2d621c297e044`.
 Retain the earlier GTE measurement separately. Its missing training inputs
 were never reconstructed.
+
+## Matched pretrained SmolLM2 on three fictional holdouts
+
+Both local CPU arms restored the same zero-step SmolLM2-135M-Instruct pair
+from vendor revision `12fd25f77366fa6b3b4b768ec3050bf629380bac`. They used
+the same three signed fictional heldouts, complete nine-field references,
+tokenizer, 8,192 model positions, 3,500-token output limit, and 20-second
+generation limit per case. The shared-prefix generation policy was fixed.
+Only the reviewed-context arm received verified fictional TRAIN examples.
+The admitted source checkout was `d16e95b4`.
+
+| Arm | Complete | Incomplete | Invalid | Abstained | Emitted tokens | Evaluation seconds |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Source only | 0 | 2 | 1 | 0 | 134 | 61.85 |
+| Source with reviewed TRAIN context | 0 | 3 | 0 | 0 | 21 | 146.87 |
+
+Both arms returned zero complete typed LegalIR candidates. The incomplete
+rows reached the generation time limit without EOS. The one invalid output
+failed the complete-norm JSON check. Evaluation time includes pipeline work
+and is separate from the configured per-case generation limit. Both native
+runs closed cleanly, and their exact checkpoint and source receipts were
+joined after execution. The cohort is fictional. Legal fidelity,
+proof validity, and benefits from fine-tuning remain unmeasured.
+
+The exact zero-step pair and its restore descriptor are available in the
+[Publicus recovery kit](https://huggingface.co/Publicus/legal-ir-autoencoder/tree/33ab9b0d40d8b953c55e1cd106b38a10d6210dca/recovery/smollm2-135m-instruct-zero-step/d16e95b4-c6d0f8dc).
