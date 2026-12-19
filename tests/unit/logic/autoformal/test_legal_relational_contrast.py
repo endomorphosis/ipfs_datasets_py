@@ -1358,3 +1358,67 @@ def test_nominal_bad_role_or_reversed_translation_is_rejected():
     records["liveAll"]["request_sha256"]=records["allItems"]["request_sha256"]
     with pytest.raises(ValueError,match="request identity"):
         c._nominal_controls(records)
+
+
+def test_finite_model_evidence_is_detached_from_reused_truth_observations():
+    rows = [observation("shared", True, False)]
+    alternatives = ["left", "right"]
+    args = {"assumptions": "one fixed fictional context", "alternatives": alternatives}
+    first = c.compare_truths(rows, **args)
+
+    rows[0]["values"][:] = [False, True]
+    rows[0]["active"][:] = [False, True]
+    alternatives.reverse()
+    second = c.compare_truths(rows, **args)
+
+    assert first["observations"] == [observation("shared", True, False)]
+    assert first["pairs"][0]["first_witness"] == {"left_only": "shared"}
+    assert first["alternatives"] == ["left", "right"]
+    assert second["observations"] == [observation("shared", False, True, False, True)]
+    assert second["pairs"][0]["first_witness"] == {"only_right_active": "shared"}
+
+
+def _directional_relational_request(swapped):
+    from ipfs_datasets_py.logic.legal_ir.extended_compiler import compile_relational
+    from ipfs_datasets_py.logic.legal_ir.extended_decompiler import RELATIONAL_PROSE_PROFILE
+
+    issuer, recipient = ("recipient", "issuer") if swapped else ("issuer", "recipient")
+    prose = (
+        "Typed legal rule: tdfol/tdfol_default.\n"
+        "Types: EventFrame, Object, TimeFrame.\n"
+        "Predicate Issues: issuer of type Object; recipient of type Object.\n"
+        "Rule: (for every issuer of type Object, (there exists recipient of type Object such that "
+        f"(Issues holds for issuer: {issuer} of type Object; recipient: {recipient} of type Object)))."
+    )
+    expression, roles = compile_relational(prose, profile=RELATIONAL_PROSE_PROFILE)
+    raw = c.wire({
+        "schema": c.bridge.MIXED_REQUEST_SCHEMA, "profile": c.bridge.MIXED_PROFILE,
+        "interpretation_status": "authored_unreviewed_declaration",
+        "expression": expression.to_dict(), "argument_roles": roles, "source_binding": None,
+    })
+    return raw, c.sha(raw)
+
+
+def test_finite_model_evidence_is_detached_when_same_role_tuple_buffer_is_reused():
+    requests = {"forward": _directional_relational_request(False), "swapped": _directional_relational_request(True)}
+    models = [{
+        "case": "shared", "domains": {"Object": 2}, "worlds": 1, "at": 0,
+        "atoms": {"Issues": [[0, 0, 0], [0, 1, 0]]}, "modal": {},
+    }]
+    original = deepcopy(models)
+    args = {"assumptions": "one fictional binary relation", "subject_sha256": c.sha(b"issued")}
+    first = c.compare_alternatives(requests, models, **args)
+
+    models[0]["atoms"]["Issues"][1][1:] = [0, 1]
+    second = c.compare_alternatives(requests, models, **args)
+
+    assert first["comparison"]["observations"] == [observation("shared", True, False)]
+    assert second["comparison"]["observations"] == [observation("shared", False, True)]
+    assert first["interpretations"] == original
+    assert second["interpretations"] == models
+    replay = c.compare_alternatives(requests, first["interpretations"], **args)
+    assert replay["comparison"] == first["comparison"]
+
+    models[0]["atoms"]["Issues"][1] = (0, 0, 1)
+    with pytest.raises(ValueError, match="duplicate or ill-sorted atom"):
+        c.compare_alternatives(requests, models, **args)

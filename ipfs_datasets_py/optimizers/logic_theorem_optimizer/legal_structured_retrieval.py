@@ -1009,7 +1009,8 @@ def _historical_training_exposure(history, source_sha256, exposure_group):
 
 def _build_reviewed_rich_context_candidates(retriever, query_rows, preparation, registry, policy, reviews, *,
         retrieval_inputs, example_consumer_inputs, context_profile_identity=None,
-        expected_context_profile_identity_sha256=None, _admission_version="v2"):
+        expected_context_profile_identity_sha256=None, _admission_version="v2",
+        _allow_complete_component_custody=False):
     """Retain complete selected TRAIN examples under existing review custody.
 
     Return the grouped candidate and, separately, the original order of
@@ -1093,11 +1094,18 @@ def _build_reviewed_rich_context_candidates(retriever, query_rows, preparation, 
         source_replay = _rich_example_source_replay(consumer, supplied, _admission_version)
         bound_inputs = source_replay.get("bound_component_inputs")
         rows = supplied["rows"]
-        _require(type(rows) is list and {row["unit_id"] for row in rows} == set(index_units)
-                 and len(rows) == len(index_units), "one complete row per current formal-index unit required")
+        units = {unit["unit_id"]: unit for unit in report["units"]}
+        _require(type(rows) is list, "one complete row per current formal-index unit required")
+        offered_units = {row["unit_id"] for row in rows}
+        # Ranked adapters can carry the whole reviewed TRAIN component for
+        # definition closure. Candidate ranking still uses only indexed rows.
+        _require(len(rows) == len(offered_units) and (offered_units == index_units.keys()
+                 or (_allow_complete_component_custody and offered_units == units.keys()
+                     and index_units.keys() <= offered_units)),
+                 "one complete row per current formal-index unit required")
         for row in rows:
-            aliases = index_units[row["unit_id"]]
-            _require(any(row["id"] == endpoint["split_sample_id"] for endpoint in aliases),
+            aliases = index_units.get(row["unit_id"])
+            _require(aliases is None or any(row["id"] == endpoint["split_sample_id"] for endpoint in aliases),
                      "consumer row must use an actual TRAIN endpoint split identity")
         binding = prepare_binding(rows,
             expected_rows_sha256=supplied["expected_rows_sha256"],
@@ -1119,7 +1127,6 @@ def _build_reviewed_rich_context_candidates(retriever, query_rows, preparation, 
                              "details": receipt["blockers"]})
         if "formalization" not in report["permitted_uses"]:
             blockers.append({"admission_id": admission_id, "reason": "formalization_use_not_explicitly_reviewed"})
-        units = {unit["unit_id"]: unit for unit in report["units"]}
         declared_units = {unit["unit_id"]: unit for unit in entry["kwargs"]["preparation_inputs"]["declaration"]["units"]}
         for unit_id in index_units:
             unit, declared = units[unit_id], declared_units[unit_id]
@@ -1347,14 +1354,18 @@ def validate_reviewed_rich_context_candidates_v3(
 
 
 def _check_complete_ranked_reference_exclusions(payload, ranking_inputs, *, admission_id=None):
+    from ...logic.autoformal.legal_norm_content_adjudication_v1 import norm_content_adjudication_sha256
+
     by_digest = {}
     for endpoint in ranking_inputs["preparation"]["formal_endpoints"]:
         by_digest.setdefault(endpoint["formal_view_sha256"], set()).add(
             (endpoint["admission_id"], endpoint["unit_id"]))
     exclusions = ranking_inputs["retrieval_inputs"]["forbidden_reference_formal_sha256s"]
     for query, packed in zip(ranking_inputs["query_rows"], payload["rows"], strict=True):
-        excluded_units = {unit for digest in exclusions[query["id"]] for unit in by_digest.get(digest, ())}
+        forbidden = set(exclusions[query["id"]])
+        excluded_units = {unit for digest in forbidden for unit in by_digest.get(digest, ())}
         _require(all((example.get("admission_id", admission_id), example["unit_id"]) not in excluded_units
+                     and (not forbidden or norm_content_adjudication_sha256(example["canonical_ir"]) not in forbidden)
                      for example in packed["examples"]),
                  "ranked context contains a reference-excluded TRAIN unit")
 
@@ -1386,7 +1397,8 @@ def prepare_reviewed_ranked_training_context_v3(retriever, query_rows, preparati
     _require(type(offered) is dict and len(offered) == 1,
              "existing rich decoder context requires one complete TRAIN admission component")
     candidate, ranked_refs = _build_reviewed_rich_context_candidates(retriever, frozen["query_rows"], *args,
-        retrieval_inputs=inputs, example_consumer_inputs=offered, _admission_version="v3")
+        retrieval_inputs=inputs, example_consumer_inputs=offered, _admission_version="v3",
+        _allow_complete_component_custody=True)
     _require(candidate["status"] == "candidate_only" and candidate["abstention_count"] == 0
              and len(candidate["rows"]) == len(frozen["query_rows"]),
              "complete available ranked candidates required; no abstention may be dropped")
@@ -1666,7 +1678,8 @@ def prepare_reviewed_ranked_training_context_v4(retriever, query_rows, preparati
     args = tuple(frozen[key] for key in ("preparation", "registry", "policy", "reviews"))
     inputs, offered = frozen["retrieval_inputs"], frozen["example_consumer_inputs"]
     candidate, ranked_refs = _build_reviewed_rich_context_candidates(retriever, frozen["query_rows"], *args,
-        retrieval_inputs=inputs, example_consumer_inputs=offered, _admission_version="v4")
+        retrieval_inputs=inputs, example_consumer_inputs=offered, _admission_version="v4",
+        _allow_complete_component_custody=True)
     _require(candidate["status"] == "candidate_only" and candidate["abstention_count"] == 0
              and len(candidate["rows"]) == len(frozen["query_rows"]),
              "complete ranked population required; abstentions cannot be dropped")

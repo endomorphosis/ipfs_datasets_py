@@ -9,6 +9,7 @@ result carries only the scope of the models supplied.
 from __future__ import annotations
 
 from collections import Counter
+from copy import deepcopy
 from dataclasses import dataclass
 from itertools import combinations
 import json
@@ -31,23 +32,33 @@ def compare_truths(rows, *, assumptions, alternatives):
     available. The assumptions and finite domain are caller-defined.
     """
     require(type(assumptions) is str and 0 < len(assumptions.strip()) <= 2048, "explicit context required")
-    require(type(alternatives) in (tuple, list) and 2 <= len(alternatives) <= 8
-            and all(type(a) is str and 0 < len(a.strip()) <= 256 for a in alternatives)
+    require(type(alternatives) in (tuple, list), "distinct alternatives required")
+    alternatives = list(alternatives)
+    require(2 <= len(alternatives) <= 8 and all(type(a) is str and 0 < len(a.strip()) <= 256
+                                             for a in alternatives)
             and len(set(alternatives)) == len(alternatives), "distinct alternatives required")
     require(type(rows) is list and 0 < len(rows) <= _MAX_MODELS, "bounded nonempty observations required")
     seen = set()
+    observations = []
     for row in rows:
-        require(type(row) is dict and set(row) == {"case", "values", "active"}
-                and type(row["case"]) is str and 0 < len(row["case"].strip()) <= 256
-                and row["case"] not in seen, "unique case required")
-        seen.add(row["case"])
+        require(type(row) is dict and set(row) == {"case", "values", "active"}, "unique case required")
+        case = row["case"]
+        require(type(case) is str and 0 < len(case.strip()) <= 256 and case not in seen,
+                "unique case required")
+        seen.add(case)
+        observed = {"case": case}
         for key in ("values", "active"):
-            require(type(row[key]) is list and len(row[key]) == len(alternatives)
-                    and all(type(val) is bool or val is None for val in row[key]), "truth shape")
+            cells = row[key]
+            require(type(cells) is list and len(cells) == len(alternatives), "truth shape")
+            cells = cells[:]
+            require(len(cells) == len(alternatives)
+                    and all(type(val) is bool or val is None for val in cells), "truth shape")
+            observed[key] = cells
+        observations.append(observed)
     pairs = []
     for i, j in combinations(range(len(alternatives)), 2):
         counts, witnesses = Counter(), {}
-        for row in rows:
+        for row in observations:
             l, r = row["values"][i], row["values"][j]
             a, b = row["active"][i], row["active"][j]
             if a is None or b is None:
@@ -70,8 +81,9 @@ def compare_truths(rows, *, assumptions, alternatives):
                       "both_active_separation_witnessed": distinct > 0,
                       "activation_differs": bool(counts["only_left_active"] + counts["only_right_active"]),
                       "all_equivalent_proved": False, "unconditional_contradiction_proved": False})
-    return {"assumptions": assumptions, "alternatives": list(alternatives), "observations": rows, "pairs": pairs,
-            "complete_joint_examples": sum(all(x is True for x in r["active"] + r["values"]) for r in rows)}
+    return {"assumptions": assumptions, "alternatives": alternatives, "observations": observations, "pairs": pairs,
+            "complete_joint_examples": sum(all(x is True for x in r["active"] + r["values"])
+                                           for r in observations)}
 
 
 def _interpretation(model, signature, required_sorts, operators):
@@ -236,7 +248,14 @@ def compare_alternatives(requests, models, *, subject_sha256, assumptions):
     """
     bridge._digest(subject_sha256, "subject")
     require(type(requests) is dict and 2 <= len(requests) <= 8, "two to eight requests")
+    requests = dict(requests)
     require(type(models) is list and 0 < len(models) <= _MAX_MODELS, "bounded model list required")
+    model_wire = wire(models)
+    require(len(model_wire) <= 16 << 20, "model bytes exceed limit")
+    # Retain the exact model evaluated, with validation still applied to the
+    # original container types (a JSON roundtrip would coerce tuple facts).
+    models = deepcopy(models)
+    require(wire(models) == model_wire, "finite models changed during capture")
     reports, signature, roles, operators, sorts = [], {}, {}, set(), set()
     for raw, pin in requests.values():
         require(type(raw) is bytes and 0 < len(raw) <= bridge.MAX_REQUEST_BYTES and sha(raw) == pin,
@@ -256,7 +275,6 @@ def compare_alternatives(requests, models, *, subject_sha256, assumptions):
                          and row["kind"] == "legacy.deontic/v1")
         sorts.update(row["typed_sort"] for row in report["structural_mapping"] if row["kind"] == "binder")
     require(len({r["profile"] for r in reports}) == 1, "align sort profiles before comparing")
-    require(len(wire(models)) <= 16 << 20, "model bytes exceed limit")
     rows, errors = [], []
     for model in models:
         interpretation = _interpretation(model, signature, sorts, operators)

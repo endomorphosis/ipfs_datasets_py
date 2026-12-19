@@ -43,10 +43,10 @@ _BASE = "ipfs_datasets_py."
 _SOURCE_SPECS = (
     ("lexical", "logic.autoformal.legal_compact_source_context_v1",
      "logic/autoformal/legal_compact_source_context_v1.py",
-     "819f97e88c3e78cf842566a1903d4c614305d60f503e662caa2bbb09214f4ef9"),
+     "58e2c36998e4b2a2e182cb6cf2603aac9b33159684837de63c467b5dcfb058da"),
     ("compact", "logic.autoformal.legal_compact_content_v1",
      "logic/autoformal/legal_compact_content_v1.py",
-     "758ad3888d23d6e1e994ba10ab9c553a5c00d288bfed47b061b7afb6ea3e8460"),
+     "f3b560a127158517f714f193130bb8f7cbec5baa79fe21f54da896086a14ebca"),
     ("codec", "optimizers.logic_theorem_optimizer.autoencoder_embedding_production",
      "optimizers/logic_theorem_optimizer/autoencoder_embedding_production.py",
      "e5498424935ad01964fcd84f8982d39967d432e809fd560a6ca3b3f3c2f4e1ff"),
@@ -65,7 +65,7 @@ _SOURCE_SPECS = (
     (None, None, "optimizers/logic_theorem_optimizer/autoencoder_training_worker.py",
      "a318c092d20cfe57bcccb1ea4ff963fc55a2886cc8e25722e412455bc8a697cf"),
     (None, None, "optimizers/logic_theorem_optimizer/legal_ir_eval_splits.py",
-     "6b0c75b0613968b7aa0e4861fa05219c24cb2882b2148c690dd877dc0b239908"),
+     "a49c1a2ceab0520a8af9a52a6394f37b7f19bf1d95e33d2fd1b43447f22d08fd"),
 )
 _AUTHORITY = dict.fromkeys(("source_semantics_verified", "legal_roles_verified",
     "cache_revision_authenticated", "cache_records_reverified", "reviewer_authenticated",

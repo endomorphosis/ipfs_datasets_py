@@ -1,5 +1,47 @@
 # Exact supplied-text coordinates for U.S. Code spans
 
+## Conditions and exceptions between the modal and action
+
+`The café shall, if the permit is valid, display a notice.` is a fictional example. The modal is `shall`, the marker is `if`, the condition is `the permit is valid`, and the action starts after the second comma. Under the pilot’s interpretation, `unless` marks an exception. Neither construction alone tells us whether the permit is valid, which section defines a permit, or which interpretation a court would adopt.
+
+The [family bridge](../../../../../scripts/ops/legal_ir/check_legal_uscode_family_bridge.py) offers a narrow, explicit path for these spellings. The default trailing-clause path stays unchanged.
+
+1. Read `interposed_guard_positions(text)` for half-open Unicode character offsets in the exact original sentence. It requires one supported modal, one marker, and a single two-comma interruption. Check the index selector separately. Its UTF-8 byte coordinates can differ from the character offsets.
+2. Decode the original string without exposing expected spans or source IDs to the model. Call `indexed_interposed_guard_request_for_prediction(source, prediction, checkpoint_sha256)` with the source and the corresponding prediction. This checks the actual learned trigger and other pointers. A refusal leaves the passage unresolved. Moving the clause or supplying the missing pointers would change this comparison.
+3. Apply the source and reference review before comparing the representations. Keep ordered `deontic_fol`, `tdfol`, `dcec` requests for the exact same accepted candidate. Use `prepare_literal_guard_comparison` and `validate_literal_guard_comparison` from [the comparison module](../../legal_source_family_lake.py) with `include_dcec=True` and the same `toolchain` before local kernel checking. The comparison treats the condition or exception as one opaque literal under a declared interpretation.
+4. Use `guard_wording_options(terms, include_dcec=True, include_interposed=True)` to enumerate candidate spellings from the three bodies and their dictionaries. Pass the same flags to `recover_guarded_wording` for retrieval. Both trailing spellings compete with the interruption. Report the whole-index answer separately from any `section_node_cids` result. Keep original selectors away from retrieval until comparing the frozen answer with `compare_section_wording_origins`.
+
+### What the local comparison measured
+
+All passages came from the TRAIN partition of [the existing ipfs_uscode index](https://huggingface.co/datasets/justicedao/ipfs_uscode/tree/91ca1838853ac82d7a12dd4ab47d9686f47667f9). The frozen comparison checked 13,307 positions that an earlier screen excluded at the right boundary. Of the 332 positions with a literal marker immediately following the modal and comma, 42 passed the stricter layout checks. They contain 28 different texts in 26 components. The initial 32 positions informed the experiment design. The remaining ten are internal diagnostics.
+
+Training used 329 retained examples and 174 constructed cases, with 384 updates per arm. The two arms shared the same model initialization and settings at each width. They differed in the placement and punctuation of the constructed clauses. Widths 16 and 32 fell short of a predeclared 90% threshold on at least one tuning measure. Width 48 reached 32/34 for retention and 11/12 for the constructed layout.
+
+| Frozen strategy | Original interruptions | Same clauses moved to the end | Earlier examples |
+| --- | ---: | ---: | ---: |
+| Previous model | 0/42 | 42/42 | 82/85 |
+| Matched trailing control | 0/42 | 35/42 | 76/85 |
+| Interruption training | 38/42 | 11/42 | 69/85 |
+
+The new model copied 24/28 distinct texts. It matched 8/10 positions outside the initial screen. Disabling the trigger component reduced the overall count to 32/42. A retrospective routing check used the interruption parser on raw text before choosing one frozen model. This preserved 38/42 on the new panel and 82/85 on the earlier one. These are repeated observations of the same examples. Further validation on separately selected data is needed before adopting a default route.
+
+Four positions had no candidate. The historical House comparison withheld another 15 because their sections did not align. For the remaining 23 positions, all 69 typed terms inverted to the expected rule. Lean 4.34.1 checked the original and compact proofs of the same 23 statements with empty axiom reports. Each reversed application failed. Without the section hint, the index recovered 12 exact source occurrences and withheld 11 ambiguous answers. Supplying the section recovered all 23. These checks leave legal force, effectivity, statutory references and completeness unresolved.
+
+The proof selector used 11 distinct training strings in ten components. Six further strings measured behavior inside TRAIN. At each of three seeds the length-sensitive objective chose a shortest valid term for 19/23 positions, compared with 2/23 under binary validity. The selected proof bodies used 2,383 and 3,029 UTF-8 bytes respectively. Both supervised choice and the explicit branching rule reached 23/23 short valid proofs, totaling 2,231 bytes. Use the simple rule as the comparison baseline. Reversing one learned weight row reduced valid choices from 23 to 17 for the length-sensitive selector. Reversing the edit again restored its original digest. This is a diagnostic on a nine-parameter proof selector, with no promotion of policy or decoder weights.
+
+### Verify the saved data
+
+Download each directory at its linked revision, inspect the verifier, then run `python3 -BIS verify.py.txt . INDEX_SHA256` from that directory using the digest in the table. The verifiers read the saved data offline and do not repeat optimization or invoke the kernel.
+
+| Directory | Index SHA-256 |
+| --- | --- |
+| [24 decoder states and tuning traces](https://huggingface.co/Publicus/legal-ir-autoencoder/tree/af86c7f509e8bf4cd9f13f4da3d7ba29aff1e936/experiments/20261219-ipfs-uscode-guard-order-v1) | `2597b55c374b70dff5edde68f44faa11b6191a45342626bfe9ffbc3ef6b424a8` |
+| [Prediction traces, routing and reference review](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/1444ee4153a3fbc15feb9fefc744bf76715fb9a0/experiments/20261219-ipfs-uscode-guard-order-comparison-v1) | `a246b6640d453f9b0d580034da168d846529427aca67eeb7a5b69c7e110dd6f9` |
+| [Family terms, local proofs, rejection controls and reverse lookup](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/80f7c0c0f70c26df0d52962ddcf634a1f7736360/experiments/20261219-ipfs-uscode-guard-order-v1-proofs) | `337666043663bab7ddc5577005eab4b953c58ff2ccaf02ef88b84bf9ae4dc641` |
+| [60 proof-selector states and reversible controls](https://huggingface.co/Publicus/legal-ir-autoencoder/tree/7cc877d1e9c1833d8a78dacbe21af9897771ea93/experiments/20261219-ipfs-uscode-guard-order-v1-policy) | `b47ba6c42d55a2dad7268501b6b4c8480104163dade83612b64aa192ed87edfc` |
+
+The catalog entry `ipfs-uscode-interposed-guard-comparison-20261219-v1` records the source revisions, hashes and initial failures. The first inverse lookup finished the search but failed to write the result summary because of a missing import. The corrected run returned identical position records. Only timing fields differed in the full lookup.
+
 ## Preserving a space before a final period
 
 In the fictional example `The café shall publish a notice .`, the object ends just after `notice`. The space before the period is part of the source. Moving the end of the object forward by one character changes its meaning as a source coordinate. Removing the space changes the bytes and digest.

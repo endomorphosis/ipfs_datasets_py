@@ -48,8 +48,8 @@ TRACE_FIELDS = {'index','prefix_ids','full_prefix_output_shape','logits','logits
 _SELF_PATH = Path(__file__).absolute()
 _SELF_SHA = hashlib.sha256(_SELF_PATH.read_bytes()).hexdigest()
 _PUBLIC = {
-    'tokens':('legal_compact_content_tokens_v1.py','3acfa069f18d4147d857196ac64c177866849774cfb0db65584181828b442140'),
-    'selection':('legal_compact_content_selection_v1.py','3661467a77737e0a9fc6d45e047288f51851248431d03707988569444f15284b'),
+    'tokens':('legal_compact_content_tokens_v1.py','622342f35fc8357f6fe44d1420a7bdd94f7afe226cc454fdfc46ada70a3df6e2'),
+    'selection':('legal_compact_content_selection_v1.py','57a63d47bd08300b3a9c737edfac1cf3a7f69ee876787e49b36c32111c099e16'),
 }
 
 

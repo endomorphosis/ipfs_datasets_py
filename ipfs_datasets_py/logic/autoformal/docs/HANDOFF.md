@@ -1,5 +1,13 @@
 # Current handoff
 
+## Check clause placement before assigning proof or reconstruction credit
+
+The [interposed guard comparison](guides/uscode_source_coordinates.md#conditions-and-exceptions-between-the-modal-and-action) covers one bounded `if` or `unless` clause between a modal and an action. The interruption decoder copied 38 of 42 TRAIN positions. Source comparison withheld 15 of those, leaving 23 sets of three typed terms for the local kernel. Reverse lookup recovered 12 exact locations without a section hint and 23 with one. Preserve the refusals, count each occurrence once, and keep the earlier decoder available for trailing clauses. The linked bundles include all states, compiler controls and verification commands.
+
+[Preview the effect of syntax and split-policy changes](guides/legal_compact_content_source_binding_v1.md#preview-a-syntax-or-split-policy-update-from-two-local-commits)
+from reviewed Git objects before merging compact producer pins. The preview
+leaves candidate edits for review and retains the existing drift checks.
+
 ## Verify the response before resuming a Leanstral audit
 
 [LIR-14 and LIR-22](ARCHITECTURE.md#leanstral-audits-and-submitted-proofs)
@@ -13445,6 +13453,26 @@ The saved comparison checks its current per-panel dataset-transfer
 metrics against the per-run summaries, keeping reference-free transfer
 diagnostics distinct from reviewed scoring.
 
+The physical checked-corpus collector replays each occurrence's exact
+preservation and companion declaration assignment from the executed Lean
+bindings. It verifies the build's formal assumptions and the two distinct
+uses of the shared corpus entry. The local collector rechecked all 94 files
+from the retained fictional build.
+
+The finite relational comparator retains the interpretations and truth
+observations actually evaluated. The installed Lean role witness proves
+both directional results with empty axiom lists. Conflating the two
+generated argument orders fails the corresponding proof check.
+
+Ordinary job preparation rechecks the selected ledger roots and limit
+after scheduler inspection and before exporting the request. Unrelated
+reservation changes within that scope remain valid.
+
+Ranked V3 and V4 context can use explicitly enrolled TRAIN definitions
+from the reviewed component even when those definitions have no ranking
+entry. Ranking still selects the indexed rows. Definition expansion keeps
+the original provenance and enforces the same reference exclusions.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer
@@ -13808,3 +13836,27 @@ both V2 and V3 accepting the untyped replay as sole process evidence.
 Both gates refused the typed export in that position and still accepted
 it alongside genuine fixture process evidence. The final JUnit SHA-256 is
 `8180d24e8d8119b1e573c2fd196d5e36b9702357828385fe761f023ecdfc62ec`.
+
+### Retain the checked corpus directly from live observation
+
+Use the [live archive option](guides/legal_corpus_definition_use_native_v2.md#retain-the-archive-from-the-live-corpus-observer)
+to carry a checked corpus into V4 replay. The observer packages the exact
+occurrence record, its two linked observations, and the full compiler
+packet it already checked. It returns the bytes and SHA-256 in the fields
+used by the training and held-out handoffs. The archive stays within the
+existing typed replay bounds.
+
+Retained replay still rechecks the source rows, selected review and compiled
+evidence. Conditional compiler evidence keeps its original hypotheses and
+scope. A live grouped physical V7 build requires a separately approved SDK
+resource binding and its original same-process parent.
+
+On Datasets `51a59800`, eight authored grouped checks passed. The grouped
+export retained four distinct occurrences sharing one corpus entry and all
+38 declaration links. Separately, the installed Lean whole-norm case
+verified three occurrences and 30 declarations, then passed V4 replay and
+the training and held-out handoff checks using the returned archive. On
+`94f682be`, the updated collector verified the actual case and retained its
+94-file packet. All 24 local collector cases passed, including refusal when
+a valid companion declaration was moved to a different occurrence. The
+approved grouped SDK binding remains unconfigured.
