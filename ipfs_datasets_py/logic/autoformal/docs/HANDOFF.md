@@ -1,5 +1,29 @@
 # Current handoff
 
+## Assess official signed source-review returns from files
+
+Run `scripts/ops/legal_ir/check_legal_review_admission.py
+assess-official-source-responses --help` for the official V2 intake.
+Submit one preparation per invocation. The typed inputs carry the
+source population, trust documents and complete ordered response
+groups. A separate JSON selection identifies the expected preparation,
+the other independent pins and the evaluation time. Supply the
+SHA-256 of each file and a new output path. The existing assessor
+replays the source and verifies each returned response. An unsigned
+group stays pending. A response that fails authentication is recorded
+and the command exits with status 1.
+
+All 254 response-owner and existing intake cases passed, including
+six new file-ingress cases with fictional signatures. Both pending
+2024 GovInfo batches replayed through the current preparation owner.
+The four original occurrences and the two §101 supplement occurrences
+keep all six request, source and question identities. The updated
+producer set creates new preparation and subject identities, so select
+those current pins for review. The prior blank generations remain
+available as history. The two current batches still await independent
+reviewer evidence, selected trust and signed returns. This intake
+performs neither adjudication nor statutory admission.
+
 ## Verify the cached native build before applying a proof reward
 
 The local USLM checked-module reader now verifies both the successful

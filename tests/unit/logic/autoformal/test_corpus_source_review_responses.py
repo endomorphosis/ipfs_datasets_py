@@ -1821,3 +1821,85 @@ def test_official_v2_typed_response_assessment_requires_independent_pins(
     monkeypatch.setattr(source_owner, "assess_official_source_review_groups_v2", refuse_replay)
     with pytest.raises(ValueError, match=diagnostic):
         assess(owner, official_v2_signed_typed_data, **{pin: "0" * 64})
+
+
+@pytest.mark.parametrize(
+    "case",
+    ["signed", "pending", "wrong_preparation", "invalid_signature", "different_input_bytes", "injected_pin"],
+)
+def test_official_v2_typed_responses_replay_from_pinned_files(
+    owner, official_v2_pending_typed_data, official_v2_signed_typed_data, tmp_path, case
+):
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_lake_v2 as wire
+
+    data = clone_case(
+        official_v2_pending_typed_data if case == "pending" else official_v2_signed_typed_data
+    )
+    if case == "invalid_signature":
+        data["groups"][0]["reviews"][0]["signature"] = "A" * 86
+    arguments = assessment_arguments(data)
+    selection = {
+        key: arguments.pop(key)
+        for key in tuple(arguments)
+        if key.startswith("expected_") or key == "at_time_utc"
+    }
+    inputs = {
+        "preparation": data["preparation"],
+        "registry": data["registry"],
+        "policy": data["policy"],
+        "review_groups": data["groups"],
+        **arguments,
+    }
+    if case == "wrong_preparation":
+        other_inputs = deepcopy(data["data"]["arguments"])
+        other_inputs["occurrence_inputs"][0]["retained_unit_label"] = "fixture:other-batch"
+        helper().repin_official_inputs(other_inputs)
+        inputs["preparation"] = source_owner.prepare_official_source_review_requests_v2(**other_inputs)
+    if case == "injected_pin":
+        inputs["expected_preparation_manifest_sha256"] = selection["expected_preparation_manifest_sha256"]
+    input_bytes = wire.encode_parent_replay_value_v1(inputs)
+    selection_bytes = canonical(selection)
+    input_path = tmp_path / "inputs.bin"
+    selection_path = tmp_path / "selection.json"
+    output_path = tmp_path / "assessment.json"
+    input_path.write_bytes(input_bytes + (b" " if case == "different_input_bytes" else b""))
+    selection_path.write_bytes(selection_bytes)
+    repo = Path(__file__).resolve().parents[4]
+    result = subprocess.run(
+        [
+            sys.executable, str(repo / "scripts/ops/legal_ir/check_legal_review_admission.py"),
+            "assess-official-source-responses", "--inputs", str(input_path),
+            "--inputs-sha256", sha(input_bytes), "--selection", str(selection_path),
+            "--selection-sha256", sha(selection_bytes), "--output", str(output_path),
+        ],
+        cwd=repo, capture_output=True, text=True, timeout=30,
+        env=dict(os.environ, IPFS_DATASETS_PY_MINIMAL_IMPORTS="1", IPFS_DATASETS_PY_LAZY_INSTALL_ERGOAI="0"),
+    )
+    failures = {
+        "wrong_preparation": "independent typed source preparation root differs",
+        "different_input_bytes": "parent replay payload SHA256 mismatch",
+        "injected_pin": "closed official source response inputs fields required",
+    }
+    if case in failures:
+        assert result.returncode == 1, result.stderr
+        assert failures[case] in result.stderr
+        assert not output_path.exists()
+        return
+
+    assert result.returncode == int(case == "invalid_signature"), result.stderr
+    report = json.loads(output_path.read_bytes())
+    assert report == assess(owner, data)
+    assert_no_authority(owner, report)
+    counts = report["manifest"]["counts"]
+    assert counts["groups"] == len(data["preparation"]["requests"])
+    assert counts["authenticated_typed_responses"] == {
+        "signed": 2, "pending": 0, "invalid_signature": 1,
+    }[case]
+    assert counts["accepted_adjudications"] == counts["applied_source_decisions"] == 0
+    if case == "pending":
+        assert not report["response_results"]
+        assert counts["missing_authenticated_answer_slots"] == counts["pending_adjudication_slots"]
+    if case == "invalid_signature":
+        refused = report["response_results"][0]
+        assert refused["signature_authentication_status"] == "rejected"
+        assert refused["authenticated_typed_content"] is False
