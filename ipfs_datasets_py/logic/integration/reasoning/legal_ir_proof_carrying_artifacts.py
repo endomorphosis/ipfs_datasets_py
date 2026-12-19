@@ -953,13 +953,23 @@ def _validate_source_map(
     policy: LegalIRProofVerificationPolicy,
 ) -> tuple[LegalIRProofArtifactDiagnostic, ...]:
     diagnostics: list[LegalIRProofArtifactDiagnostic] = []
+    pinned_source_maps: set[str] = set()
+    if policy.require_build_output_binding and value.build_manifest is not None:
+        # A manifest can explicitly pin the provenance graph alongside the IR.
+        pinned_source_maps = {
+            output.sha256
+            for output in value.build_manifest.output_digests
+            if output.schema_version == LEGAL_IR_SOURCE_MAP_SCHEMA_VERSION
+        }
     source_map = value.source_map
     if source_map is None:
-        if policy.require_source_map:
+        if policy.require_source_map or pinned_source_maps:
             diagnostics.append(
                 _diagnostic(
                     "source_map_missing",
-                    "Verification policy requires a LegalIR source map.",
+                    "Build manifest pins a LegalIR source map that is missing."
+                    if pinned_source_maps
+                    else "Verification policy requires a LegalIR source map.",
                     "source_map",
                 )
             )
@@ -974,6 +984,18 @@ def _validate_source_map(
                 metadata={
                     "computed": computed_source_map_sha,
                     "recorded": value.source_map_sha256,
+                },
+            )
+        )
+    if pinned_source_maps and computed_source_map_sha not in pinned_source_maps:
+        diagnostics.append(
+            _diagnostic(
+                "build_manifest_source_map_binding_mismatch",
+                "The carried source map differs from the source-map outputs in the build manifest.",
+                "source_map_sha256",
+                metadata={
+                    "computed": computed_source_map_sha,
+                    "expected": sorted(pinned_source_maps),
                 },
             )
         )
