@@ -1228,6 +1228,8 @@ print(pairs.standalone_lean("effect", term))
 
 The native module checks literal fields, an origin-relative claim and a finite comparison of alternative instructions. A separate Lean reader computes the complete wording and option list for exact comparison. Unresolved targets, embedded conditions and jurisdiction remain assumptions. Zero independent review is required. An exact round trip measures the representation, and a model can still preserve a sentence while assigning the wrong role. Count that as a failure.
 
+The `effect` profile loads the continued 32-wide development checkpoint by SHA-256. `load_effect_scale` can select earlier widths and stages explicitly. Under `effects/v1`, use `scale/index.json` for lineage and reported metrics, `scale/*.json` for JSON tensor files and `pairs/{train,validation}.jsonl` for the fixed two-way examples. Keep `--model-dir` at the parent of `effects`. The ordinary `encode`, `decode`, `roundtrip`, `score` and `fit` commands use the same API as the other profiles. `retrain --from-scratch --output NEW_DIRECTORY` runs the initial 12 epochs and 16 aligned epochs. Omitting `--from-scratch` starts at the pinned first stage. The output must be outside the downloaded tree. Compare `exact_weights` and the 73 validation pairs. The 8- and 16-wide development controls use `replay_effect_scale(directory, out=..., from_scratch=True, hidden=8)` or `hidden=16`. These hidden sizes name GRU widths, separate from the shared semantic latent dimensions.
+
 ## Audit group coverage by source part
 
 Use the [public 58-book index and replay commands](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/96ae41d76ab550cb2440db0962285930da1cffb9/releases/uslm-119-102-files-v1/evidence/coverage/v1/README.md)

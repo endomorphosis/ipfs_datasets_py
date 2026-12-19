@@ -10972,6 +10972,104 @@ def _effect_unit(rows, number, *, strategies=False, recipe="reuse"):
                 expected=b"".join(observed),locations=locs,message="effects\n")
 
 
+
+_EFFECT_SCALE_INDEX = "1c2bde0d356ed9a7de176441a42fd43f2f9e0bc85854eb12d807b3572877100d"
+_EFFECT_SCALE = "thirtytwo-02"
+
+
+def _effect_catalog(directory):
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy as pointer
+    data = pointer._read(Path(directory).absolute()/"effects/v1/scale/index.json",bound=65536)
+    require(sha(data) == _EFFECT_SCALE_INDEX, "different effect scale index")
+    return json.loads(data)
+
+
+def _effect_release(base, stage):
+    index = _effect_catalog(base)
+    require(type(stage) is str and stage in index["checkpoints"], "unknown provision checkpoint")
+    arm = index["checkpoints"][stage]
+    path = arm["path"]
+    require(path == "scale/"+stage+".json" and index["files"][path]["sha256"] == arm["checkpoint_sha256"]
+            and arm["schema"] == _EFFECT_FIT and arm["manifest_sha256"] == index["manifest_sha256"]
+            and not arm["holdout_read"] and not arm["canary_read"], "different provision stage")
+    return [dict(path="effects/v1/"+path, schema=arm["format"], sha256=arm["checkpoint_sha256"],
+                 state_sha256=arm["weights"], pairs_sha256=arm["inputs"][0], hidden_size=arm["hidden"],
+                 kind="paired_copy",family="effect",parent_sha256=arm["parent_checkpoint"])]
+
+
+def load_effect_scale(directory, stage):
+    """Select an explicit development stage including underfit and regressed checkpoints."""
+    base = Path(directory).absolute()
+    lineage = _effect_release(base, stage)
+    return dict(_load_paired_records(base, lineage[0], lineage), profile="effect")
+
+
+def _effect_training_files(directory):
+    """Keep the published order. It already encodes the digest sort from _definition_batches."""
+    index = _effect_catalog(directory)
+    cohorts = {}
+    for split in ("train","validation"):
+        name = "pairs/"+split+".jsonl"
+        mark = index["files"][name]
+        path = Path(directory).absolute()/"effects/v1"/name
+        require(path.is_file() and path.resolve() == path and path.stat().st_size == mark["bytes"]
+                and file_sha(path) == mark["sha256"], "different effect training file")
+        rows, examples = read_paired_examples(path,"effect",split=split,limit=index[split])
+        require(len(rows) == index[split] and all(r["cohort_sha256"] == index["manifest_sha256"] for r in rows)
+                and file_sha(path) == mark["sha256"], "different effect training population")
+        cohorts[split] = rows, examples
+    _check_paired_splits(cohorts["train"],cohorts["validation"])
+    return cohorts
+
+
+def replay_effect_scale(directory, *, out, from_scratch=False, hidden=32):
+    """Replay either the aligned continuation alone or both stages. Compare tensors, not clocks."""
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_aligned as aligned
+    import torch
+
+    require(type(hidden) is int and hidden in (8,16,32) and type(from_scratch) is bool
+            and torch.get_num_threads() == 1, "use a released width and one CPU thread")
+    root, out = Path(directory).absolute(), Path(out).absolute()
+    require(not out.exists() and out.resolve() == out and root.resolve() == root
+            and root not in out.parents, "fresh external output required")
+    index = _effect_catalog(root)
+    batches = _effect_training_files(root)
+    train, tuning = batches["train"][1], batches["validation"][1][:16]
+    out.mkdir(exist_ok=False)
+    prefix = {8:"eight",16:"sixteen",32:"thirtytwo"}[hidden]
+    stages, parent, previous = [], None, None
+    for i in (1,2):
+        key = prefix+"-0"+str(i)
+        arm = index["checkpoints"][key]
+        require(aligned._sha(aligned._raw(train)) == arm["inputs"][0] and aligned._sha(aligned._raw(tuning)) == arm["tune"]
+                and arm["parent_checkpoint"] == previous, "different effect curriculum")
+        settings = dict(output_dir=out/key,epochs=arm["epochs_per_stage"],max_seconds=2400,
+                        seed=arm["seed"],copy_dropout=arm["copy_dropout"])
+        frozen = i == 1 and not from_scratch
+        if frozen:
+            desc = load_effect_scale(root,key)["descriptor"]
+        elif i == 1:
+            desc = aligned.shared.train_paired_copy(train,tuning,hidden_size=hidden,embedding_dim=hidden,**settings)
+        else:
+            desc = aligned.train_paired_copy_continuation(train,tuning,parent_descriptor=parent,
+                learning_rate=0.003,alignment_weight=0.5,coverage_weight=0.15,**settings)
+        loaded = aligned._load_parent(desc)
+        state = loaded["training"]
+        require(state["training_pairs_sha256"] == arm["inputs"][0] and state["tuning_pairs_sha256"] == arm["tune"]
+                and state["optimizer_steps"] == arm["steps"] and state["epochs_completed"] == settings["epochs"]
+                and state.get("parent",{}).get("artifact_sha256") == (parent["sha256"] if parent else None),
+                "changed effect schedule or parent")
+        previous, parent = arm["checkpoint_sha256"], desc
+        info = dict(stage=key, inherited=frozen, descriptor=desc, steps=state["optimizer_steps"],
+                    weights=state["final_state_sha256"], reference=arm["weights"],
+                    exact_weights=state["final_state_sha256"] == arm["weights"])
+        stages.append(info)
+        source._snapshot_write(out/(key+".json"),wire(info))
+    score = score_paired(dict(loaded,profile="effect"),"effect",*batches["validation"])
+    return dict(profile="effect", stages=stages, validation=score, exact_weights=all(x["exact_weights"] for x in stages),
+                holdout_read=False, canary_read=False, model_promoted=False, **_LIMITS)
+
+
 # Offline routes for the published USLM 119-102 paired evaluation checkpoints.
 # These hashes name the public catalog bytes. The files can be downloaded
 # independently without trusting a mutable Hub revision or unpickling data.
@@ -11034,6 +11132,8 @@ def paired_release_files(directory, profile):
     base = Path(directory).absolute()
     if profile == "collection":
         return _collection_release(base)
+    if profile == "effect":
+        return _effect_release(base,_EFFECT_SCALE)
     require(profile in _FILES_PROFILES, "unknown USLM profile")
     folder = base / "checkpoints"
     selection = fb.pointer._read(folder / "selection.json", bound=8192)
@@ -12764,7 +12864,7 @@ def _paired_cli(argv=None):
 
     parser = argparse.ArgumentParser(description="Offline U.S. Code paired decoders")
     parser.add_argument("--model-dir", type=Path, required=True, help="directory containing checkpoints/")
-    parser.add_argument("--profile", choices=(*_FILES_PROFILES,"collection"), required=True)
+    parser.add_argument("--profile", choices=(*_FILES_PROFILES,"collection","effect"), required=True)
     parser.add_argument("--overlay", type=Path)
     parser.add_argument("--overlay-sha256")
     sub = parser.add_subparsers(dest="action", required=True)
@@ -12788,8 +12888,8 @@ def _paired_cli(argv=None):
             item.add_argument("--reading", choices=("opaque","coordinated"))
             item.add_argument("--lean-out", type=Path)
     check = sub.add_parser("score")
-    replay = sub.add_parser("retrain", help="replay collection training from the public CPU recipe")
-    replay.add_argument("--from-scratch", action="store_true", help="include both six-stage passes")
+    replay = sub.add_parser("retrain", help="replay the collection or effect CPU training recipe")
+    replay.add_argument("--from-scratch", action="store_true", help="include the first training pass")
     replay.add_argument("--output", type=Path, required=True)
     fit = sub.add_parser("fit")
     for item in (check, fit):
@@ -12818,8 +12918,9 @@ def _paired_cli(argv=None):
         import torch
         torch.set_num_threads(1)
         if args.action == "retrain":
-            require(profile == "collection" and extra is None, "retrain expects the base collection release")
-            result = replay_collection_training(directory,out=args.output,from_scratch=args.from_scratch)
+            require(profile in ("collection","effect") and extra is None, "retrain expects a collection or effect base")
+            replay_fn = replay_effect_scale if profile == "effect" else replay_collection_training
+            result = replay_fn(directory,out=args.output,from_scratch=args.from_scratch)
         elif args.action == "fit":
             result = train_paired_release(directory, profile, train_file=args.train,
                 validation_file=args.validation, train_limit=args.train_limit, validation_limit=args.validation_limit,

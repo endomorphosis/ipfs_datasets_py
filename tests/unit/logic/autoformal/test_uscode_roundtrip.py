@@ -102,6 +102,32 @@ def test_provision_readback_is_bound_to_source_and_all_readings():
         p._effect_unit([*rows,rows[0]],1)
 
 
+
+def test_provision_scale_is_pinned_and_the_development_choice_is_not_a_fallback(tmp_path,monkeypatch):
+    base = tmp_path/"effects"/"v1"/"scale"
+    base.mkdir(parents=True)
+    path = base/"index.json"
+    key = p._EFFECT_SCALE
+    name = "scale/"+key+".json"
+    arm = dict(path=name,schema=p._EFFECT_FIT,manifest_sha256="4"*64,holdout_read=False,canary_read=False,
+               checkpoint_sha256="1"*64,weights="2"*64,inputs=["3"*64],format="format",parent_checkpoint="5"*64,
+               hidden=32)
+    data = p.wire(dict(checkpoints={key:arm},files={name:{"sha256":"1"*64}},manifest_sha256="4"*64))
+    path.write_bytes(data)
+    with pytest.raises(ValueError,match="scale index"):
+        p.paired_release_files(tmp_path,"effect")
+    monkeypatch.setattr(p,"_EFFECT_SCALE_INDEX",p.sha(data))
+    entry, = p.paired_release_files(tmp_path,"effect")
+    assert entry["path"] == "effects/v1/"+name and entry["parent_sha256"] == "5"*64
+    with pytest.raises(ValueError,match="unknown provision"):
+        p.load_effect_scale(tmp_path,"../other")
+    with pytest.raises((ValueError,FileNotFoundError)):
+        p.load_paired_release(tmp_path,"effect")
+    path.write_bytes(data+b" ")
+    with pytest.raises(ValueError,match="scale index"):
+        p.load_effect_scale(tmp_path,key)
+
+
 def test_effect_options_are_scoped_and_retain_conditions():
     t = "Nothing in this section shall preclude an appeal if a notice is filed."
     q = p.source.provision_effect(t)
