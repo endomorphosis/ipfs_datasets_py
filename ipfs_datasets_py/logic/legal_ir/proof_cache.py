@@ -766,13 +766,13 @@ class LegalProofRecord:
         object.__setattr__(self, "artifact", MappingProxyType(produced.to_dict()))
         art_digest = produced.digest
         art_cid = produced.artifact_id
-        if self.artifact_digest:
+        if self.artifact_digest != "":
             recorded = _require_digest(self.artifact_digest, "artifact_digest")
             if recorded != art_digest:
                 raise LegalProofIntegrityError(
                     "artifact_digest does not match recomputed formalization identity"
                 )
-        if self.artifact_cid:
+        if self.artifact_cid != "":
             recorded_cid = _require_text(self.artifact_cid, "artifact_cid")
             if recorded_cid != art_cid:
                 raise LegalProofIntegrityError(
@@ -794,13 +794,13 @@ class LegalProofRecord:
         body = self._identity_payload()
         digest = _sha256_digest(_canonical_bytes(body))
         cid = cid_v1_from_digest(bytes.fromhex(digest.removeprefix("sha256:")))
-        if self.content_digest:
+        if self.content_digest != "":
             recorded = _require_digest(self.content_digest, "content_digest")
             if recorded != digest:
                 raise LegalProofIntegrityError(
                     "legal proof record content_digest does not match payload"
                 )
-        if self.content_cid:
+        if self.content_cid != "":
             recorded_cid = _require_text(self.content_cid, "content_cid")
             if recorded_cid != cid:
                 raise LegalProofIntegrityError(
@@ -1003,24 +1003,36 @@ class LegalProofRecord:
 
     @classmethod
     def from_dict(cls, value: Mapping[str, Any]) -> "LegalProofRecord":
-        value = _as_mapping(value, "legal proof record")
+        value = dict(_as_mapping(value, "legal proof record"))
         unknown = sorted(set(value) - _RECORD_FIELDS)
         if unknown:
             raise LegalProofCacheError(
                 "unknown legal proof record field(s): " + ", ".join(unknown)
             )
+
+        # Older envelopes omit some addresses. Only an absent field may
+        # use the constructor's empty-string default and derive its value.
+        def address(name: str) -> str:
+            return _require_text(value[name], name) if name in value else ""
+
+        def entries(name: str) -> tuple[Mapping[str, Any], ...]:
+            items = value.get(name, ())
+            if not isinstance(items, (list, tuple)):
+                raise LegalProofCacheError(f"{name} must be an array")
+            return tuple(items)
+
         return cls(
             source_id=value.get("source_id", ""),
             source_digest=value.get("source_digest", ""),
             profile=value.get("profile", ""),
             artifact=value.get("artifact", {}),
-            artifact_digest=value.get("artifact_digest", ""),
-            artifact_cid=value.get("artifact_cid", ""),
-            theorem_receipts=tuple(value.get("theorem_receipts", ())),
-            proof_bindings=tuple(value.get("proof_bindings", ())),
-            jurisdiction=value.get("jurisdiction", "") or "",
-            content_digest=value.get("content_digest", ""),
-            content_cid=value.get("content_cid", ""),
+            artifact_digest=address("artifact_digest"),
+            artifact_cid=address("artifact_cid"),
+            theorem_receipts=entries("theorem_receipts"),
+            proof_bindings=entries("proof_bindings"),
+            jurisdiction=value.get("jurisdiction", ""),
+            content_digest=address("content_digest"),
+            content_cid=address("content_cid"),
             schema_version=value.get(
                 "schema_version", LEGAL_PROOF_RECORD_SCHEMA_VERSION
             ),

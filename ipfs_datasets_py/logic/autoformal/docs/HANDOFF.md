@@ -1,5 +1,19 @@
 # Current handoff
 
+## Recover a saved proof without losing evidence
+
+The [proof cache](ARCHITECTURE.md#bind-reuse-to-immutable-evidence) used
+to silently repair malformed identifiers. Keep the original record and
+its index together. If a supplied identifier fails validation, compare
+the file with the pinned backup before importing it.
+
+The focused suite passed 140 local cases. A separate Lean 4.34.1 check
+proved the fictional fixture after an earlier admission timeout that
+started no process. The theorem reported no axioms. Replaying both
+saved caches on the updated checkout required no compiler calls. Both
+the reader and migration refused all 24 damaged copies. These checks
+establish cache integrity only. Legal review remains pending.
+
 ## Recover an interrupted Hub publication
 
 An outbox receipt could claim that a file was both created and reused,
