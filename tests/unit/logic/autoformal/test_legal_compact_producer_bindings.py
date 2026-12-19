@@ -205,3 +205,48 @@ def test_receipt_paths_reject_a_different_embedding_producer_of_the_same_size(tm
     target.write_bytes(original[:-1] + bytes([original[-1] ^ 1]))
     with pytest.raises(ValueError, match="raw hash changed"):
         owner._read_identity(target, expected)
+
+
+@pytest.mark.parametrize(
+    "route",
+    ["compact", "content_tokens_v1", "catalog_tokens_v1", "selection", "tokens", "scoring"],
+)
+def test_installed_compact_paths_bind_typed_syntax_and_reject_drift(tmp_path, route):
+    """Exercise the real owner checks before preparing any model or source request."""
+    import hashlib
+    from pathlib import Path
+
+    from ipfs_datasets_py.logic.autoformal import (
+        legal_compact_content_v1 as compact,
+        legal_relational_batch_core_v1 as batch,
+    )
+    from ipfs_datasets_py.logic.formalization.autoencoder import (
+        legal_compact_catalog_selection_v1 as selection,
+        legal_compact_catalog_tokens_v1 as tokens,
+        legal_compact_catalog_trained_scoring_v1 as scoring,
+    )
+    from ipfs_datasets_py.logic.syntax_core import algebra, ast
+
+    if route == "compact":
+        *_, records = compact._owners()
+        pins = {row["path"]: row["sha256"] for row in records}
+    else:
+        if route in batch.PROFILES:
+            observed = batch._fixed_sources(route)
+        elif route == "scoring":
+            _, observed = scoring._sources()
+        else:
+            observed = {"tokens": tokens, "selection": selection}[route]._source_snapshots()
+        pins = {path: record[0] for path, record in observed.items()}
+
+    for module in ((ast, algebra) if route in batch.PROFILES else (ast,)):
+        source = Path(module.__file__).resolve()
+        original = source.read_bytes()
+        expected = pins[str(source)]
+        assert hashlib.sha256(original).hexdigest() == expected
+        target = tmp_path / source.name
+        target.write_bytes(original)
+        assert compact._source(target, expected)["sha256"] == expected
+        target.write_bytes(original[:-1] + bytes([original[-1] ^ 1]))
+        with pytest.raises(ValueError, match="fixed owner raw source changed"):
+            compact._source(target, expected)

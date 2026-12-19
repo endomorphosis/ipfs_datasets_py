@@ -1,5 +1,27 @@
 # Exact supplied-text coordinates for U.S. Code spans
 
+## Preserving a space before a final period
+
+In the fictional example `The café shall publish a notice .`, the object ends just after `notice`. The space before the period is part of the source. Moving the end of the object forward by one character changes its meaning as a source coordinate. Removing the space changes the bytes and digest.
+
+Pass `allow_separated_period=True` to `indexed_request_for_prediction` in [the family bridge](../../../../../scripts/ops/legal_ir/check_legal_uscode_family_bridge.py) to admit this exact spelling alongside the usual adjacent period. The literal selector and digit and printed-number fallbacks accept the same keyword. Leave it off for the existing adjacent-only behavior. The option accepts one ASCII space, with no trimming. Tabs, two spaces and other unexplained gaps still fail. This path handles a single literal cue. The remainder may contain other obligations or conditions.
+
+On the way back, neither the Lean body nor the lexical dictionary records the gap. Supply the same option to `ground_wording_options` or `recover_indexed_wording`. The search considers both spellings for each compatible modal word. Supply the original selectors only to `compare_section_wording_origins` after search. Multiple matches stay unresolved. Section context is additional input.
+
+### Check the saved comparison locally
+
+Download the [75-file archive](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/ef720c5604bac2876afbeff31a3b5fcc167977f0/experiments/20261219-ipfs-uscode-period-proofs-v1) and run the following command in its directory. The independent verifier needs only Python's standard library.
+
+```sh
+python3 -BIS verify.py.txt 0634430236b299fde1b073d4c56b0f3b8dca1309d9a58a45b65420da2cc2a2bf
+```
+
+An optional second argument points to a local copy of the [prior cache map](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/0b2914a9c8d2a1ce2ef4f15ea982a784a915ec76/experiments/20261219-ipfs-uscode-training-cache-map-v1). It checks 9,517 new positions against the prior map by physical rank, entry identifier and coordinate digest.
+
+The frozen parent copied 9,473 passages. Two existing fallbacks added 12 and 24. Eight passages remained unresolved. The 9,509 successful byte checks include 9,197 copies with warning flags. Only 312 inputs proceeded to comparisons across deontic first-order logic, TDFOL and DCEC. Lean checked 936 structural statements and rejected 624 altered controls. A separate 20 controls tested copying. Global lookup recovered 290 original positions. Section context resolved nine more and left 13 ambiguous.
+
+All groups, including the reserved group, came from the training split of the pinned `ipfs_uscode` index. The measurements cover copying, structural preservation and retrieval. They leave the legal edition, assigned roles and legal interpretation unverified.
+
 ## Reviewing an embedded may
 
 Consider the fictional sentence “The clerk shall issue such rules as may be necessary.” One reading puts “shall” on the main action and keeps “as may be necessary” inside the object. Moving the boundary to “may” can reproduce the sentence word for word while changing who acts or what the rule requires. Treat the layout as a hypothesis until it has been checked against its surrounding law.

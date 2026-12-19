@@ -21,7 +21,7 @@ MAX_OUTPUT_BYTES = 8 * 1024 * 1024
 _SOURCE_SPECS = (
     ("ipfs_datasets_py.logic.autoformal.legal_relational_batch_core_v1",
      "logic/autoformal/legal_relational_batch_core_v1.py",
-     "b98213b6f0ec92431d9ad84bedfe0d532c5f99cfcff65ff55b9618846a2461c1"),
+     "36544b802b895e2decadaaff808192208743457a543f7437e2408b9ad2e2fcab"),
 )
 _SELF_PATH = Path(__file__).absolute()
 _ROOT = _SELF_PATH.parents[2]
