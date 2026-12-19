@@ -76,6 +76,26 @@ lists are empty. Guides retain nine blank answer slots and seven deferred
 questions per request. `validate_source_review_packets` takes the same official
 inputs and checks every offered record against complete regeneration.
 
+## Reissue legacy paired packets after a producer change
+
+Use `prepare_reissued_legacy_source_review_packets` with the complete retained
+preparation, its independent canonical SHA-256, and the original five pinned
+legacy replay inputs. Supply the independently regenerated current preparation
+manifest SHA-256. To obtain it, rebuild the parent occurrence and alignment
+corpora from the original reports, preserve the original ordered JSONL when the
+records match, and run `prepare_source_review_requests` on the rebuilt manifests
+with the same pinned context and handoff reports.
+
+Reissue checks the complete parent records, alignment pages and records, and all
+review requests in order. It allows producer lineage to change in those
+manifests. A change to a source record, question, occurrence or other review
+request content requires a separate preparation. The result returns a lineage
+record with both manifest generations, the current preparation, the current
+replay inputs and blank review packets. Use that replay input mapping with
+`validate_source_review_packets` and the current manifest pin for independent
+readback. The new subjects and dependencies are the identities for future
+review. Earlier signed decisions retain their original subjects and dependencies.
+
 ## Complete legacy evidence and request identities
 
 The output has exactly eleven components: `manifest`, `pages`, `source_views`,
