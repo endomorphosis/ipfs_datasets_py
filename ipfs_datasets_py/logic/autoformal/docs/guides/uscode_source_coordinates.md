@@ -1,5 +1,55 @@
 # Exact supplied-text coordinates for U.S. Code spans
 
+## Two printed subjects
+
+Consider the fictional sentence “The agency shall retain notices and the records, and the clerk may send copies.” Removing the comma introduces another possible boundary before “the records”. The printed profile retains the unambiguous punctuation choices. It refuses to choose between possible subjects in the unpunctuated version.
+
+In `scripts/ops/legal_ir/check_legal_uscode_family_bridge.py`, use the same keyword throughout the forward and reverse calls.
+
+```python
+profile = {"explicit_subjects": True}
+layout = pilot.paired_modal_positions(source["source_text"], **profile)
+texts = [view["source_text"] for view in layout["views"]]
+predictions = decoder.decode_formal_logic(texts)["rows"]
+binding = pilot.paired_modal_requests_for_predictions(
+    source, predictions, decoder.checkpoint_sha256, **profile
+)
+comparison = pilot.gate.prepare_paired_ground_comparison(
+    binding["requests"], toolchain=toolchain, **profile
+)
+pair = comparison["pairs"][0]
+terms = [pilot.gate.recover_shared_ground_terms(**v) for v in pair["inverse"]]
+options = pilot.paired_modal_wording_options(terms, **profile)
+```
+
+Supply one source with `id`, `source_text` and the exact UTF-8 `source_sha256`. Each clause retains the code-point and byte ranges for its own printed subject. Equal spellings still refer to two occurrences. Only the first view borrows punctuation, taking the final period from the end of the sentence. A leading label and the join remain visible in the layout. Omitting the keyword keeps the existing shared-subject profile.
+
+Preparing a comparison produces Lean source. Run the compiler separately before counting any proof. The two per-clause statements and the joint statement compare ground deontic FOL, TDFOL and DCEC in one interpretation. Two additional statements distinguish reuse of the first modal force and reuse of the first subject symbol. An interpretation separating two symbols does not decide whether their real-world referents coincide. Predicates and objects can contain opaque nested text.
+
+Use `recover_paired_indexed_wording` with the same profile on a batch of term pairs. Supply section nodes only if they are independently available. Freeze the answer before opening any original position. Use `compare_paired_wording_origins` with the profile, exact answer digest, reference intervals and separately materialized TRAIN hosts. Report body, whole span and position independently.
+
+### Recorded TRAIN experiment
+
+The fixed multiple-cue screen covered 57,204 positions. The new profile selected 118 outside the shared-subject reading. Each selected pair produced two branch predictions. The frozen decoder preserved 235 of 236 branches and lost a numeral in the other. The pair with the omission received no proof or retrieval credit. Disabling the trigger left all canonical outputs unchanged.
+
+| Internal slice | Projected pairs | Checked pairs | Located using wording | Located with section | Whole span with section |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Fit | 85 | 84 | 69 | 79 | 41 |
+| Development | 14 | 14 | 14 | 14 | 5 |
+| Reserved | 19 | 19 | 17 | 19 | 12 |
+
+The 117 checked positions came from 111 documents. Lean 4.34.1 returned 711 empty named axiom lists covering 599 distinct names in nine compilations. Every deliberate actor or force substitution failed at the expected line, giving 234 rejected alternatives. Four fictional pairs supplied separate controls. These observations concern the supplied interpretations.
+
+The inverted terms and their lexical tables gave 2,542 candidate wordings. Only one body matched per pair in the local [ipfs_uscode index](https://huggingface.co/datasets/justicedao/ipfs_uscode/tree/91ca1838853ac82d7a12dd4ab47d9686f47667f9). Seventeen bodies occurred at multiple locations. Section context resolved twelve of them. The other five repeated within two documents, costing 955 of 22,518 body characters under the position-sensitive metric. Prefixes contributed another 1,209 characters. Swapping the references for repeated text denied credit to all twelve previously resolved cases. Minimizing wording length alone reproduced only one body exactly. Keep any proof-length cost separate from reconstruction fidelity.
+
+Download the [cache and standard-library verifier](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/2a6114386470e905c6144ec7f82e7559b04a3663/experiments/20261219-ipfs-uscode-explicit-v1) as a directory. Review `verify.py.txt` before execution. Its SHA-256 is `3f5f192918ba8a3df2a01ce343501239b79b3c0cd0f6a00a16761343651b3242`. From that directory, run
+
+```sh
+python3 -I -B -S verify.py.txt . 7fcac49f0e6b5592c849f702ce17c39697174670d58794db98eb01745d7b079a
+```
+
+The verifier checks the recorded evidence offline. It performs no new model inference or Lean compilation. All three slices belong to TRAIN. None of the results settles the legal edition, attachment, identity, applicability or correctness of a statute.
+
 ## Two clauses with a shared subject
 
 In the fictional sentence “The clerk must record the notice and may
