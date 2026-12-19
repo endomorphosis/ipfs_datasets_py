@@ -445,6 +445,27 @@ a draft that passes the local checks can still have `accepted=True`
 for diagnostic use. Consult `trusted` before counting any draft as proved.
 Neither flag establishes legal source correspondence.
 
+### Reading a verified rule gap
+
+The [reporter](../../modal/leanstral_reporting.py) checks a saved
+decision against the response content hash, request ID and original
+validation. A full worker request also has to reproduce the cache key
+and pass the audit contract with that response. Contradictory records
+appear in the rejected list. A consistent negative result can still
+supply a conflicting example for the same rule.
+
+The report reads each Hammer result once. It checks guidance against
+the selected obligation and, when the worker includes a draft, the
+draft and its goal statement hash. If copies of one guidance ID disagree,
+the report drops that ID before selecting the first twelve rows to
+display. Use the reconstruction count for checked proofs. A trusted
+solver result can supply an individual repair hint even when full
+draft coverage fails or reconstruction was never requested.
+
+This is a consistency check on saved local decisions. To establish the
+provenance of a new proof, retain the original request and checker
+evidence together with the result.
+
 ## Preserve source release and evaluation identity
 
 The U.S. Code scraper uses the [House catalog](https://uscode.house.gov/download.html)

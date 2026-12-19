@@ -1940,6 +1940,111 @@ def test_official_adjudication_explicit_fictional_trust_keeps_meaning_unselected
     assert validate(owner, report, data) == report
 
 
+@pytest.fixture(scope="module")
+def retained_official_adjudication_source(official_typed_adjudication_data, tmp_path_factory):
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_lake_v2 as wire
+
+    responses = helper()
+    original = responses.signed_typed_case(
+        response_owner, official_typed_adjudication_data, trust_mode="external_pinned_trust"
+    )
+    directory = tmp_path_factory.mktemp("official-adjudication-source")
+    custody = directory / "custody"
+    groups = responses.retain_official_response_custody(custody, original, range(len(original["groups"])))
+    output = directory / "adjudication-source-inputs"
+    command = responses.official_response_custody_command(custody, original, groups, output)
+    command.extend(("--output-format", "adjudication-source-inputs"))
+    repo = Path(__file__).resolve().parents[4]
+    result = subprocess.run(command, cwd=repo, capture_output=True, text=True, timeout=60,
+                            env=dict(os.environ, IPFS_DATASETS_PY_MINIMAL_IMPORTS="1"))
+    assert result.returncode == 0, result.stderr
+    raw = output.read_bytes()
+    summary = json.loads(result.stdout)
+    envelope = wire.decode_parent_replay_value_v1(raw, expected_payload_sha256=summary["output_sha256"])
+    return original, raw, envelope
+
+
+@pytest.mark.parametrize(("case", "diagnostic"), [
+    ("exact", None),
+    ("rejected-signature", None),
+    ("changed-source-bytes", "source_replay record bytes differ from expected SHA256"),
+    ("wrong-schema", "official source adjudication replay schema required"),
+    ("injected-limit", "closed official source adjudication replay inputs fields required"),
+    ("different-typed-root", "typed response root differs from selected root"),
+    ("different-clock", "evaluation time differs from selected time"),
+    ("different-authority", "selected adjudication trust differs"),
+    ("missing-group", "complete ordered source adjudication groups and pins required"),
+])
+def test_assess_official_source_adjudications_from_pinned_returns(
+    owner, retained_official_adjudication_source, tmp_path, case, diagnostic
+):
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_lake_v2 as wire
+
+    original, source_raw, envelope = retained_official_adjudication_source
+    source_inputs = envelope["source_inputs"]
+    data = signed_case(owner, original, source_inputs["typed_response_report"], mode="external_pinned_trust")
+    if case == "rejected-signature":
+        data["adjudication_groups"][0]["reviews"][0]["signature"] = "A" * 86
+    if case == "missing-group":
+        data["adjudication_groups"].pop()
+    authority_inputs = {key: data[key] for key in (
+        "adjudication_registry", "adjudication_policy", "adjudication_groups",
+    )}
+    authority_pins = {
+        "expected_adjudication_registry_sha256": trust_owner.digest(data["adjudication_registry"]),
+        "expected_adjudication_policy_sha256": trust_owner.digest(data["adjudication_policy"]),
+        "expected_adjudication_group_pins": group_pins(data["adjudication_groups"]),
+    }
+    selection = {
+        **authority_pins,
+        "expected_typed_response_manifest_sha256": source_inputs["expected_typed_response_manifest_sha256"],
+        "at_time_utc": source_inputs["at_time_utc"],
+    }
+    if case == "wrong-schema":
+        source_raw = wire.encode_parent_replay_value_v1(dict(envelope, schema="unrelated/v1"))
+    elif case == "injected-limit":
+        source_raw = wire.encode_parent_replay_value_v1(dict(envelope, source_inputs=dict(source_inputs, limits={})))
+    elif case == "different-typed-root":
+        selection["expected_typed_response_manifest_sha256"] = "0" * 64
+    elif case == "different-clock":
+        selection["at_time_utc"] = "2026-10-14T09:00:01Z"
+    elif case == "different-authority":
+        selection["expected_adjudication_policy_sha256"] = "0" * 64
+
+    repo = Path(__file__).resolve().parents[4]
+    output = tmp_path / "assessment.json"
+    command = [sys.executable, str(repo / "scripts/ops/legal_ir/check_legal_review_admission.py"),
+               "assess-official-source-adjudications", "--output", str(output)]
+    for role, raw in (
+        ("source-replay", source_raw),
+        ("adjudication-inputs", wire.encode_parent_replay_value_v1(authority_inputs)),
+        ("selection", canonical(selection)),
+    ):
+        path = tmp_path / role
+        path.write_bytes(raw + (b" " if case == "changed-source-bytes" and role == "source-replay" else b""))
+        command.extend((f"--{role}", str(path), f"--{role}-sha256", sha(raw)))
+    result = subprocess.run(command, cwd=repo, capture_output=True, text=True, timeout=60,
+                            env=dict(os.environ, IPFS_DATASETS_PY_MINIMAL_IMPORTS="1"))
+    if diagnostic:
+        assert result.returncode == 1 and diagnostic in result.stderr, result.stderr
+        assert not output.exists()
+        return
+
+    assert result.returncode == int(case == "rejected-signature"), result.stderr
+    raw = output.read_bytes()
+    summary = json.loads(result.stdout)
+    assert summary["assessment_sha256"] == sha(raw)
+    assert summary["source_replay_sha256"] == sha(source_raw)
+    report = json.loads(raw)
+    assert report == owner.assess_source_adjudications(**source_inputs, **authority_inputs, **authority_pins)
+    assert [record["request_cid"] for record in report["records"]] == [
+        request["record_cid"] for request in source_inputs["preparation"]["requests"]
+    ]
+    assert summary["counts"]["authenticated_authority_claims"] == (1 if case == "rejected-signature" else 2)
+    assert report["records"][0]["authority_prerequisites_satisfied_under_selected_trust"] is (case == "exact")
+    assert_no_application(owner, report)
+
+
 @pytest.mark.parametrize("observation", ["current", "missing", "changed"])
 def test_official_adjudication_preserves_original_dependency_veto(
     owner, official_typed_adjudication_data, observation

@@ -17,6 +17,16 @@ the exact file and refused the changed one. The remote comparison used
 an anonymous read-only client. Existing receipts and release names stay
 unchanged.
 
+## Check the evidence behind a Leanstral rule gap
+
+For LIR-14 and LIR-22, see [reading a verified rule gap](ARCHITECTURE.md#reading-a-verified-rule-gap).
+The previous aggregator could attach a result to a different response
+or count a withdrawn guidance row as trusted. The local reporting tests
+now replay both worker and saved JSON inputs. They include a changed
+compiler verdict, a substituted proof goal and conflicting copies past
+the display limit. Preserve the raw worker record when investigating
+a missing hint. The summary alone cannot establish a new proof.
+
 ## Check each goal selected by a draft
 
 For LIR-14 and LIR-22, use the [draft trust check](ARCHITECTURE.md#trust-for-a-drafted-hammer-candidate)
@@ -13787,6 +13797,14 @@ Saved held-out comparisons replay each supplemental TRAIN row’s definition lin
 V4 retained-corpus replay compares the archived formal assumptions with the independently replayed admission in grouped and non-grouped archives. Local signed fictional fixtures cover both matching and different assumptions.
 
 Aligned source-to-norm preparation now verifies that a normative unit's definition context names exactly the governing definition occurrences selected by its reviewed typed uses. Three pre-change false acceptances allowed another norm, an extraneous norm beside the correct occurrence, or a whole source-version reference. Twenty-five local signed-fictional cases passed, including complete V4 graph replay, official source handling, and both signed orders of the physical crosswalk and grouped preparation fixtures. Independent Title 10 legal review remains pending.
+
+The training-cycle fixtures enroll every signed source in the frozen split while preserving fresh IDs for rows activated later. The held-out dependency fixture checks the exact split-policy refusal before staging. A narrowed manifest still protects the canonical holdout population. All three reproduced fixture failures pass in the corrected local suite.
+
+The civil-deadline and effective-date round trips now report ordered intervals for inclusive and strict deadlines. Five local controls reproduced missing interval observations, including same-cutoff clauses with different trigger dates. The 563-case local selection measured date and interval agreement separately, with null interval agreement for an unresolved candidate.
+
+External benchmark reports now commit each measured source-anchor count to its selected packet row. Promotion replays the aggregate from those rows and refuses a changed count, rate, or packet assignment. Historical result selections keep their original external-validity comparison.
+
+The official review CLI now accepts the retained typed source-return export through `assess-official-source-adjudications`. It checks the independently selected source root, UTC time, and adjudication inputs before invoking the existing authority assessor. The resulting report carries pending and rejected declarations alongside authenticated ones.
 
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections

@@ -14,18 +14,23 @@ import hashlib
 import json
 import math
 import re
-from dataclasses import asdict, dataclass, field
+from copy import deepcopy
+from dataclasses import asdict, dataclass, field, replace
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence
 
 from .leanstral_audit import (
     ISSUE_AUDIT_CLASSIFICATIONS,
+    LeanstralAuditRequest,
     LeanstralAuditResponse,
+    _verified_validation_matches,
     canonical_sha256,
+    validate_leanstral_audit_response,
 )
 from .leanstral_verifier import (
-    LeanstralAuditVerificationResult,
-    LeanstralHammerVerificationReport,
+    LEANSTRAL_VERIFIER_SCHEMA_VERSION,
+    LeanstralLocalCheck,
     LeanstralVerificationOutcome,
+    _outcome_from_local_checks,
 )
 
 
@@ -545,6 +550,13 @@ def aggregate_verified_audits(
     for item in audits:
         source_count += 1
         record = _coerce_audit_record(item)
+        # A later Hammer serializer or the next iterator step may reuse these objects.
+        record = replace(
+            record,
+            response=deepcopy(record.response),
+            verification=_json_ready(record.verification),
+            request=_json_ready(record.request),
+        )
         response = record.response
         verification = record.verification
         if response is None:
@@ -561,7 +573,11 @@ def aggregate_verified_audits(
             rejected.append(_rejected_audit(record, surface_reasons))
             continue
 
-        accepted = _verification_accepted(verification)
+        error = _verification_binding_error(record, response)
+        if error:
+            rejected.append(_rejected_audit(record, (error,)))
+            continue
+        accepted = _verification_outcome(verification) == LeanstralVerificationOutcome.ACCEPTED.value
         is_issue = response.classification in ISSUE_AUDIT_CLASSIFICATIONS
         families = _families(response)
         rule_key, signature_families = _rule_identity(
@@ -1472,7 +1488,10 @@ def _coerce_audit_record(item: Any) -> _AuditRecord:
                 request=_coerce_request_payload(values[0]),
                 hammer_verification=values[3],
             )
-        if len(values) == 3 and _coerce_response(values[1]) is not None:
+        if len(values) == 3 and (
+            isinstance(values[1], LeanstralAuditResponse)
+            or (isinstance(values[1], Mapping) and "classification" in values[1])
+        ):
             request_id = str(getattr(values[0], "request_id", "") or "")
             return _AuditRecord(
                 _coerce_response(values[1]),
@@ -1522,6 +1541,7 @@ def _coerce_audit_record(item: Any) -> _AuditRecord:
         response,
         verification,
         request_id=request_id,
+        request=_coerce_request_payload(getattr(item, "request", None)),
         hammer_verification=hammer_verification,
     )
 
@@ -1543,12 +1563,97 @@ def _coerce_request_payload(value: Any) -> Dict[str, Any]:
     return {}
 
 
-def _verification_accepted(value: Any) -> bool:
-    if isinstance(value, LeanstralAuditVerificationResult):
-        return bool(value.accepted)
-    if isinstance(value, Mapping):
-        return bool(value.get("accepted", False)) or _verification_outcome(value) == "accepted"
-    return bool(getattr(value, "accepted", False)) or _verification_outcome(value) == "accepted"
+def _saved_request_matches(
+    data: Mapping[str, Any], response: LeanstralAuditResponse, cache_key: str
+) -> bool:
+    # Older reporting callers attach just the referenced examples for attribution.
+    if not data or set(data) == {"evidence"}:
+        return True
+    try:
+        fields = dict(data)
+        schemas = fields.pop("schema_hashes")
+        request = LeanstralAuditRequest(
+            **fields,
+            request_schema_hash=schemas["request"],
+            response_schema_hash=schemas["response"],
+        )
+        return (
+            request.cache_key == cache_key
+            and request.to_dict() == data
+            and validate_leanstral_audit_response(request, response).accepted
+        )
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return False
+
+
+def _verification_binding_error(record: _AuditRecord, response: LeanstralAuditResponse) -> str:
+    verification = record.verification
+    if not isinstance(verification, Mapping):
+        return "missing_audit_verification"
+    if (record.request_id and record.request_id != response.request_id) or (
+        verification.get("request_id", response.request_id) != response.request_id
+    ):
+        return "verification_request_mismatch"
+    digest = response.content_hash
+    if verification.get("response_hash", digest) != digest:
+        return "verification_response_mismatch"
+    # An explicit failed check belongs in conflict diagnostics. A contradictory
+    # success envelope must never be joined to another audit as a conflict.
+    if verification.get("accepted") is False and _verification_outcome(verification) != "accepted":
+        return ""
+    if (
+        verification.get("accepted") is not True
+        or verification.get("outcome") != LeanstralVerificationOutcome.ACCEPTED.value
+        or verification.get("schema_version") != LEANSTRAL_VERIFIER_SCHEMA_VERSION
+        or verification.get("reasons") != []
+        or verification.get("request_id") != response.request_id
+        or not response.request_id
+        or verification.get("response_hash") != digest
+    ):
+        return "inconsistent_audit_verification"
+    validation = verification.get("audit_validation")
+    if not isinstance(validation, Mapping):
+        return "missing_audit_validation"
+    key = validation.get("cache_key")
+    if (
+        not isinstance(key, str)
+        or not key.strip()
+        or not _verified_validation_matches(
+            validation, cache_key=response.request_cache_key or key, response_hash=digest
+        )
+        or not _saved_request_matches(record.request, response, key)
+    ):
+        return "audit_validation_mismatch"
+    for field in ("compiler_checks", "source_span_checks"):
+        checks = verification.get(field, [])
+        if not isinstance(checks, list) or any(
+            not isinstance(check, Mapping) or check.get("accepted") is not True for check in checks
+        ):
+            return "failed_deterministic_verification"
+    # Replay the verifier's existing precedence, including mixed supported and
+    # unsupported routes. A compilation-only bridge may have theorem_valid=False.
+    raw_checks = verification.get("local_checks", [])
+    if not isinstance(raw_checks, list):
+        return "invalid_local_verification"
+    if raw_checks:
+        try:
+            local = [
+                LeanstralLocalCheck(
+                    **dict(row, status=LeanstralVerificationOutcome(row["status"]))
+                )
+                for row in raw_checks
+            ]
+            outcome, _ = _outcome_from_local_checks(local)
+        except (AttributeError, KeyError, TypeError, ValueError):
+            return "invalid_local_verification"
+        if outcome != LeanstralVerificationOutcome.ACCEPTED or any(
+            check.checker_name == "lean"
+            and (check.status != LeanstralVerificationOutcome.ACCEPTED
+                 or check.theorem_valid is not True or check.route_available is not True)
+            for check in local
+        ):
+            return "failed_local_verification"
+    return ""
 
 
 def _verification_outcome(value: Any) -> str:
@@ -1598,66 +1703,82 @@ def _verification_verified_by(value: Any) -> Sequence[str]:
     return _dedupe_strings(str(name) for name in verified_by or () if str(name).strip())
 
 
-def _hammer_payload(value: Any) -> Dict[str, Any]:
-    if isinstance(value, LeanstralHammerVerificationReport):
-        return value.to_dict()
-    if hasattr(value, "to_dict"):
-        payload = value.to_dict()
-        return dict(payload) if isinstance(payload, Mapping) else {}
-    if isinstance(value, Mapping):
-        return dict(value)
-    return {}
+def _hammer_guidance_by_id(
+    payload: Mapping[str, Any], response: LeanstralAuditResponse
+) -> Dict[str, Dict[str, Any]]:
+    """Join both copies of each receipt before bounding the displayed guidance."""
+    if not payload or payload.get("task_id") != payload.get("proposal_task_id"):
+        return {}
+    from ..integration.reasoning.hammer_guidance import HAMMER_GUIDANCE_SCHEMA_VERSION
+    from .leanstral import _drafted_logic_candidates
 
+    drafts = _drafted_logic_candidates(response.drafted_logic_candidates)
+    allowed = set(response.proof_obligation_ids)
+    artifacts: Dict[str, Dict[str, Any]] = {}
+    rejected: set[str] = set()
 
-def _hammer_guidance_artifacts_from_value(
-    value: Any,
-    *,
-    max_artifacts: int = 12,
-) -> List[Dict[str, Any]]:
-    payload = _hammer_payload(value)
-    raw_artifacts: List[Mapping[str, Any]] = []
+    def collect(rows: Any, draft: Optional[Mapping[str, Any]] = None) -> None:
+        if not isinstance(rows, list):
+            return
+        for row in rows:
+            if not isinstance(row, Mapping):
+                continue
+            key = row.get("guidance_id")
+            if not isinstance(key, str) or not key.strip():
+                continue
+            artifact = dict(row)
+            supplied = artifact.pop("artifact_sha256", None)
+            digest = canonical_sha256(artifact)
+            artifact["artifact_sha256"] = digest
+            obligation = artifact.get("obligation_id")
+            if (
+                artifact.get("schema_version") != HAMMER_GUIDANCE_SCHEMA_VERSION
+                or artifact.get("trusted") is not True
+                or artifact.get("proved") is not True
+                or artifact.get("proof_checked") is not (artifact.get("reconstruction_status") == "verified")
+                or artifact.get("failure_reason") != ""
+                or artifact.get("rejection_reasons") != []
+                or not isinstance(obligation, str)
+                or obligation not in allowed
+                or artifact.get("proof_obligation_ids") != [obligation]
+                or ("artifact_sha256" in row and supplied != digest)
+                or (key in artifacts and artifacts[key] != artifact)
+            ):
+                rejected.add(key)
+                continue
+            if draft is not None:
+                statement = str(draft.get("candidate") or "").strip()
+                if (
+                    not statement
+                    or obligation not in _sequence_values(draft.get("proof_obligation_ids"))
+                    or artifact.get("goal_statement_hash")
+                    != hashlib.sha256(statement.encode("utf-8")).hexdigest()
+                ):
+                    rejected.add(key)
+                    continue
+            artifacts[key] = artifact
+
     for key in ("hammer_guidance_artifacts", "verified_guidance", "guidance_artifacts"):
-        raw = payload.get(key)
-        if isinstance(raw, Sequence) and not isinstance(raw, (str, bytes, bytearray)):
-            raw_artifacts.extend(item for item in raw if isinstance(item, Mapping))
-    for candidate in payload.get("candidate_results", []) or []:
+        collect(payload.get(key))
+    for index, candidate in enumerate(payload.get("candidate_results") or [], start=1):
         if not isinstance(candidate, Mapping):
             continue
-        verified = candidate.get("verified_guidance")
-        if isinstance(verified, Sequence) and not isinstance(verified, (str, bytes, bytearray)):
-            raw_artifacts.extend(item for item in verified if isinstance(item, Mapping))
-        hammer_report = candidate.get("hammer_report")
-        if isinstance(hammer_report, Mapping):
-            artifacts = hammer_report.get("artifacts")
-            if isinstance(artifacts, Sequence) and not isinstance(
-                artifacts, (str, bytes, bytearray)
-            ):
-                raw_artifacts.extend(
-                    item
-                    for item in artifacts
-                    if isinstance(item, Mapping) and bool(item.get("trusted"))
-                )
-    artifacts: List[Dict[str, Any]] = []
-    seen: set[str] = set()
-    for item in raw_artifacts:
-        artifact = _json_ready(dict(item))
-        if not isinstance(artifact, Mapping):
-            continue
-        artifact = dict(artifact)
-        digest = canonical_sha256(artifact)
-        artifact.setdefault("artifact_sha256", digest)
-        key = str(artifact.get("guidance_id") or digest)
-        if key in seen:
-            continue
-        seen.add(key)
-        artifacts.append(artifact)
-        if len(artifacts) >= max_artifacts:
-            break
-    return artifacts
+        draft = candidate.get("candidate")
+        if "candidate" in candidate and (
+            not isinstance(draft, Mapping)
+            or candidate.get("candidate_index") != index
+            or index > len(drafts)
+            or draft != _json_ready(drafts[index - 1])
+        ):
+            return {}
+        collect(candidate.get("verified_guidance"), draft)
+        report = candidate.get("hammer_report")
+        if isinstance(report, Mapping):
+            collect(report.get("artifacts"), draft)
+    return {key: row for key, row in artifacts.items() if key not in rejected}
 
 
-def _hammer_backend_health_from_value(value: Any) -> Dict[str, Any]:
-    payload = _hammer_payload(value)
+def _hammer_backend_health_from_value(payload: Mapping[str, Any]) -> Dict[str, Any]:
     direct = payload.get("hammer_backend_health") or payload.get("backend_health")
     if isinstance(direct, Mapping):
         return _json_ready(dict(direct))
@@ -1673,30 +1794,56 @@ def _hammer_backend_health_from_value(value: Any) -> Dict[str, Any]:
     return {}
 
 
-def _hammer_proof_status_from_value(value: Any) -> Dict[str, Any]:
-    payload = _hammer_payload(value)
+def _hammer_proof_status_from_value(
+    payload: Mapping[str, Any], guidance: Mapping[str, Mapping[str, Any]]
+) -> Dict[str, Any]:
     if not payload:
         return {}
-    candidate_results = [
-        item for item in payload.get("candidate_results", []) or [] if isinstance(item, Mapping)
-    ]
-    proof_reports = [
-        item.get("hammer_report")
-        for item in candidate_results
-        if isinstance(item.get("hammer_report"), Mapping)
-    ]
-    obligation_count = sum(int(report.get("obligation_count", 0) or 0) for report in proof_reports)
-    proved_count = sum(int(report.get("proved_count", 0) or 0) for report in proof_reports)
-    trusted_count = sum(int(report.get("trusted_count", 0) or 0) for report in proof_reports)
+    candidates = payload.get("candidate_results") or []
+    trusted = (
+        bool(candidates)
+        and payload.get("accepted") is True
+        and payload.get("trusted") is True
+        and payload.get("candidate_count") == len(candidates)
+        and not payload.get("reasons")
+    )
+    obligation_count = proved_count = trusted_count = 0
+    for candidate in candidates:
+        report = candidate.get("hammer_report") if isinstance(candidate, Mapping) else None
+        if not isinstance(report, Mapping):
+            trusted = False
+            continue
+        rows = report.get("artifacts") or []
+        count = report.get("obligation_count")
+        if type(count) is not int or count < 1 or not isinstance(rows, list):
+            trusted = False
+            continue
+        obligation_count += count
+        if count != len(rows) or not all(isinstance(row, Mapping) for row in rows):
+            trusted = False
+            continue
+        proved_count += sum(row.get("proved") is True for row in rows)
+        selected = {
+            row["guidance_id"] for row in rows
+            if isinstance(row.get("guidance_id"), str) and row["guidance_id"] in guidance
+        }
+        trusted_count += len(selected)
+        trusted = (
+            trusted
+            and candidate.get("accepted") is True
+            and candidate.get("trusted") is True
+            and not candidate.get("reasons")
+            and len(selected) == count
+        )
     return {
-        "accepted": bool(payload.get("accepted")),
-        "candidate_count": int(payload.get("candidate_count", len(candidate_results)) or 0),
+        "accepted": payload.get("accepted") is True,
+        "candidate_count": len(candidates),
         "obligation_count": obligation_count,
         "proved_count": proved_count,
         "proof_success_rate": round(proved_count / obligation_count, 12)
         if obligation_count
         else 0.0,
-        "trusted": bool(payload.get("trusted")),
+        "trusted": trusted,
         "trusted_count": trusted_count,
         "trusted_success_rate": round(trusted_count / obligation_count, 12)
         if obligation_count
@@ -1704,8 +1851,9 @@ def _hammer_proof_status_from_value(value: Any) -> Dict[str, Any]:
     }
 
 
-def _hammer_reconstruction_status_from_value(value: Any) -> Dict[str, Any]:
-    artifacts = _hammer_guidance_artifacts_from_value(value)
+def _hammer_reconstruction_status_from_value(
+    artifacts: Sequence[Mapping[str, Any]],
+) -> Dict[str, Any]:
     statuses = _dedupe_strings(
         str(artifact.get("reconstruction_status") or "")
         for artifact in artifacts
@@ -1766,17 +1914,15 @@ def _record_request_id(record: _AuditRecord) -> str:
 
 
 def _record_response_hash(record: _AuditRecord) -> str:
+    if record.response is not None:
+        return record.response.content_hash
     verification = record.verification
     response_hash = (
         verification.get("response_hash", "")
         if isinstance(verification, Mapping)
         else getattr(verification, "response_hash", "")
     )
-    if response_hash:
-        return str(response_hash)
-    if record.response is not None:
-        return record.response.content_hash
-    return ""
+    return str(response_hash or "")
 
 
 def _evidence_from_record(
@@ -1800,8 +1946,12 @@ def _evidence_from_record(
             json.dumps(payload, ensure_ascii=True, sort_keys=True).encode("utf-8")
         ).hexdigest()[:16]
     )
-    hammer_artifacts = _hammer_guidance_artifacts_from_value(record.hammer_verification)
-    hammer_reasons = _verification_reasons(record.hammer_verification)
+    hammer = _json_ready(record.hammer_verification)
+    if not isinstance(hammer, Mapping) or not isinstance(hammer.get("candidate_results", []), list):
+        hammer = {}
+    guidance = _hammer_guidance_by_id(hammer, response)
+    hammer_artifacts = list(guidance.values())[:12]
+    hammer_reasons = _verification_reasons(hammer)
     return LeanstralRuleGapEvidence(
         evidence_id=evidence_id,
         role=role,
@@ -1819,11 +1969,9 @@ def _evidence_from_record(
             )
         ),
         hammer_guidance_artifacts=tuple(hammer_artifacts),
-        hammer_backend_health=_hammer_backend_health_from_value(record.hammer_verification),
-        hammer_proof_status=_hammer_proof_status_from_value(record.hammer_verification),
-        hammer_reconstruction_status=_hammer_reconstruction_status_from_value(
-            record.hammer_verification
-        ),
+        hammer_backend_health=_hammer_backend_health_from_value(hammer),
+        hammer_proof_status=_hammer_proof_status_from_value(hammer, guidance),
+        hammer_reconstruction_status=_hammer_reconstruction_status_from_value(hammer_artifacts),
         codex_projection=_hammer_codex_projection_from_artifacts(
             hammer_artifacts,
             fallback_reasons=hammer_reasons,

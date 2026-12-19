@@ -16,7 +16,7 @@ import unicodedata
 from collections import Counter
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from copy import deepcopy
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Final
 
@@ -572,6 +572,8 @@ class ExternalBenchmarkPacketResult:
         }
         if self.prediction_digest != "":
             payload["prediction_digest"] = self.prediction_digest
+        if self.source_anchor_counts is not None:
+            payload["source_anchor_counts"] = asdict(self.source_anchor_counts)
         return payload
 
 
@@ -624,7 +626,7 @@ class ExternalBenchmarkReport:
             },
             "measured_validity": _measured_validity(packet_rows, self.missing_prediction_packet_ids),
             "generation_dispositions": _generation_dispositions(packet_rows, self.missing_prediction_packet_ids),
-            "source_anchor_coverage": _source_anchor_coverage(self.packet_results),
+            "source_anchor_coverage": _source_anchor_coverage(packet_rows),
             "hard_guardrail": EXTERNAL_BENCHMARK_HARD_GUARDRAIL,
             "internal_canary_metrics": _json_value(self.internal_canary_metrics),
             "schema_version": self.schema_version,
@@ -1492,19 +1494,23 @@ def external_benchmark_acceptance_consistent(row: Mapping[str, Any]) -> bool:
             and _accepted_semantics_match(_mapping(detail.get("semantic_equivalence")), expected[0]))
 
 
-def _source_anchor_coverage(results: Sequence[ExternalBenchmarkPacketResult]) -> dict[str, Any]:
-    """Summarize co-observed source IDs and nonempty ranges for enrolled references."""
+def _source_anchor_coverage(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """Summarize enrolled source coverage from the committed per-packet counts."""
+    fields = ("required_anchor_count", "reference_span_count", "matched_anchor_count")
     packets = []
-    for result in results:
-        counts = result.source_anchor_counts
-        if counts is not None:
-            packets.append({
-                "packet_id": result.packet_id,
-                "required_anchor_count": counts.required_anchor_count,
-                "reference_span_count": counts.reference_span_count,
-                "matched_anchor_count": counts.matched_anchor_count,
-            })
-    total = len(results)
+    for row in rows:
+        if "source_anchor_counts" not in row:
+            continue
+        counts = row["source_anchor_counts"]
+        if not isinstance(counts, Mapping) or counts.keys() != set(fields):
+            raise LegalIRExternalBenchmarkError("invalid source anchor count fields")
+        required, reference, matched = (counts[name] for name in fields)
+        if not all(type(count) is int for count in (required, reference, matched)) or not (
+            0 <= matched <= reference <= required
+        ):
+            raise LegalIRExternalBenchmarkError("invalid source anchor counts")
+        packets.append({"packet_id": row["packet_id"], **counts})
+    total = len(rows)
     required = sum(packet["required_anchor_count"] for packet in packets)
     matched = sum(packet["matched_anchor_count"] for packet in packets)
     fully_matched = sum(0 < packet["required_anchor_count"] == packet["matched_anchor_count"]
@@ -1605,6 +1611,12 @@ def _same_measurement_summary(observed: Any, expected: Any) -> bool:
             and observed.keys() == expected.keys()
             and all(_same_measurement_summary(observed[key], value) for key, value in expected.items())
         )
+    if isinstance(expected, list):
+        return (
+            isinstance(observed, list)
+            and len(observed) == len(expected)
+            and all(_same_measurement_summary(found, wanted) for found, wanted in zip(observed, expected))
+        )
     if type(expected) is float:
         # A JSON encoder may write a whole-valued rate as an integer.
         return type(observed) in (int, float) and observed == expected
@@ -1615,27 +1627,34 @@ def external_benchmark_measurement_mismatches(
     rows: Sequence[Mapping[str, Any]], report: Mapping[str, Any],
 ) -> tuple[str, ...]:
     """Replay supplied measurement summaries from the gate's captured result rows."""
-    if not any("prediction_digest" in row for row in rows):
-        # Historical rows do not distinguish an omitted prediction from an
-        # explicitly supplied empty prediction. Keep their existing read path.
-        return ()
-    complete_commitments = all("prediction_digest" in row for row in rows)
-    missing = frozenset(row["packet_id"] for row in rows if row.get("prediction_digest") is None)
     mismatches = []
-    for name, summarize in (
-        ("measured_validity", _measured_validity),
-        ("generation_dispositions", _generation_dispositions),
-    ):
-        if name not in report:
-            continue
-        if complete_commitments:
-            try:
-                observed = _snapshot_prediction(report[name], persisted=True)
-                if _same_measurement_summary(observed, summarize(rows, missing)):
-                    continue
-            except (KeyError, TypeError, ValueError, RecursionError, OverflowError):
-                pass
-        mismatches.append(name)
+    # Historical rows do not distinguish an omitted prediction from an
+    # explicitly supplied empty prediction. Keep their existing read path.
+    if any("prediction_digest" in row for row in rows):
+        complete_commitments = all("prediction_digest" in row for row in rows)
+        missing = frozenset(row["packet_id"] for row in rows if row.get("prediction_digest") is None)
+        for name, summarize in (
+            ("measured_validity", _measured_validity),
+            ("generation_dispositions", _generation_dispositions),
+        ):
+            if name not in report:
+                continue
+            if complete_commitments:
+                try:
+                    observed = _snapshot_prediction(report[name], persisted=True)
+                    if _same_measurement_summary(observed, summarize(rows, missing)):
+                        continue
+                except (KeyError, TypeError, ValueError, RecursionError, OverflowError):
+                    pass
+            mismatches.append(name)
+    if any("source_anchor_counts" in row for row in rows):
+        try:
+            observed = _snapshot_prediction(report.get("source_anchor_coverage"), persisted=True)
+            matches = _same_measurement_summary(observed, _source_anchor_coverage(rows))
+        except (KeyError, TypeError, ValueError, RecursionError, OverflowError):
+            matches = False
+        if not matches:
+            mismatches.append("source_anchor_coverage")
     return tuple(mismatches)
 
 

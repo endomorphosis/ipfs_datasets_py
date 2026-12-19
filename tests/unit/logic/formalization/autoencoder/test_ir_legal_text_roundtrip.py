@@ -1551,6 +1551,7 @@ def test_civil_deadline_roundtrip_distinguishes_opposite_unit_reference():
 
 @pytest.mark.parametrize("with_effective_window", [False, True], ids=["deadline", "effective-window"])
 @pytest.mark.parametrize(("reference_limit", "candidate_limit"), [
+    ("within", "within"),
     ("less than", "less than"),
     ("less than", "within"),
     ("within", "less than"),
@@ -1595,6 +1596,43 @@ def test_civil_deadline_roundtrip_separates_the_cutoff_date_from_its_boundary(
     assert report["measurements"]["deadline_intervals_exact"] is exact
     assert report["measurements"]["complete_typed_structure_exact"] is exact
     assert report["measurements"]["proof_validity_verified"] is False
+
+
+@pytest.mark.parametrize("with_effective_window", [False, True], ids=["deadline", "effective-window"])
+def test_same_inclusive_deadline_date_can_start_after_a_different_trigger(with_effective_window):
+    from datetime import date
+
+    from ipfs_datasets_py.logic.legal_ir.extended_compiler import compile_extended
+    from ipfs_datasets_py.logic.legal_ir.extended_decompiler import (
+        EFFECTIVE_DATE_PROSE_PROFILE, TYPED_DEADLINE_PROSE_PROFILE,
+    )
+
+    norm = 'Norm: "Agency" must "file" "report". Temporal: '
+    if with_effective_window:
+        profile = EFFECTIVE_DATE_PROSE_PROFILE
+        score = scorer.score_effective_date_legal_text_roundtrip
+        context = {"as_of_date": date(2024, 5, 25)}
+        norm += "effective through 2024-05-28; "
+    else:
+        profile = TYPED_DEADLINE_PROSE_PROFILE
+        score = scorer.score_deadline_legal_text_roundtrip
+        context = {}
+    reference = compile_extended(norm + 'within 2 calendar days after event "notice".', profile=profile)
+    assert reference is not None
+    report = score(
+        reference, norm + 'within 1 calendar day after event "receipt".',
+        anchor_dates={"notice": date(2024, 5, 24), "receipt": date(2024, 5, 25)}, **context,
+    )
+    assert report["status"] == "complete_candidate_scored"
+    assert report["reference_due_dates"] == report["candidate_due_dates"] == ["2024-05-26"]
+    assert report["measurements"]["due_dates_exact"] is True
+    assert report["measurements"]["deadline_intervals_exact"] is False
+    assert report["measurements"]["complete_typed_structure_exact"] is False
+    assert report["measurements"]["proof_validity_verified"] is False
+    assert report["reference_deadline_intervals"][0]["trigger_date"] == "2024-05-24"
+    assert report["candidate_deadline_intervals"][0]["trigger_date"] == "2024-05-25"
+    if with_effective_window:
+        assert report["measurements"]["effective_window_exact_as_of"] is True
 
 
 def test_civil_deadline_inverse_receives_only_candidate_prose_and_profile(monkeypatch):
@@ -2186,6 +2224,9 @@ def test_civil_deadline_multiple_dates_remain_ordered_on_one_norm():
     assert unresolved["status"] == "candidate_deadline_unresolved"
     assert unresolved["candidate_due_dates"] is None
     assert unresolved["measurements"]["due_dates_exact"] is None
+    assert unresolved["candidate_deadline_intervals"] is None
+    assert unresolved["measurements"]["deadline_intervals_exact"] is None
+    assert len(unresolved["reference_deadline_intervals"]) == 2
 
 
 
@@ -2290,12 +2331,15 @@ def test_combined_effective_deadline_roundtrip_retains_unavailable_due_date(
     assert report["measurements"]["effective_dates_exact"] is (True if supported else None)
     if change == "no-deadlines":
         assert report["reference_due_dates"] == report["candidate_due_dates"] == []
+        assert "deadline_intervals_exact" not in report["measurements"]
     else:
         assert report["reference_due_dates"] == ["2024-05-26"]
         assert report["candidate_due_dates"] is None
+        assert report["candidate_deadline_intervals"] is None
+        assert report["measurements"]["deadline_intervals_exact"] is None
 
 
-@pytest.mark.parametrize("change", ["added", "omitted"])
+@pytest.mark.parametrize("change", ["added", "added-unresolved", "omitted"])
 def test_combined_effective_deadline_roundtrip_scores_one_sided_deadline(
         combined_effective_deadline_case, change):
     from ipfs_datasets_py.logic.legal_ir.extended_compiler import compile_extended
@@ -2304,17 +2348,26 @@ def test_combined_effective_deadline_roundtrip_scores_one_sided_deadline(
     reference, text, anchor = combined_effective_deadline_case
     without_deadline = text.replace(f"; {_COMBINED_DUE_CLAUSE}", "")
     candidate = without_deadline
-    if change == "added":
+    if change in {"added", "added-unresolved"}:
         reference = compile_extended(without_deadline, profile=EFFECTIVE_DATE_PROSE_PROFILE)
         assert reference is not None
         candidate = text
+    if change == "added-unresolved":
+        candidate = candidate.replace('event "notice"', 'event "unknown"')
 
     report = scorer.score_effective_date_legal_text_roundtrip(
         reference, candidate, as_of_date=anchor, anchor_dates={"notice": anchor})
-    assert report["deadline_evaluation_status"] == "complete_candidate_scored"
-    assert report["reference_due_dates"] == ([] if change == "added" else ["2024-05-26"])
-    assert report["candidate_due_dates"] == (["2024-05-26"] if change == "added" else [])
-    assert report["measurements"]["due_dates_exact"] is False
+    if change == "added-unresolved":
+        assert report["deadline_evaluation_status"] == "candidate_deadline_unresolved"
+        assert report["reference_due_dates"] == report["reference_deadline_intervals"] == []
+        assert report["candidate_due_dates"] is report["candidate_deadline_intervals"] is None
+        assert report["measurements"]["due_dates_exact"] is report["measurements"]["deadline_intervals_exact"] is None
+    else:
+        assert report["deadline_evaluation_status"] == "complete_candidate_scored"
+        assert report["reference_due_dates"] == ([] if change == "added" else ["2024-05-26"])
+        assert report["candidate_due_dates"] == (["2024-05-26"] if change == "added" else [])
+        assert report["measurements"]["due_dates_exact"] is False
+        assert report["measurements"]["deadline_intervals_exact"] is False
     assert report["measurements"]["effective_dates_exact"] is True
     assert report["measurements"]["complete_typed_structure_exact"] is False
 

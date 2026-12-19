@@ -5083,14 +5083,21 @@ def canonical_sha256(value: Any) -> str:
 
 
 def _cache_validation_is_verified(entry: LeanstralAuditCacheEntry) -> bool:
-    # A fresh schema check cannot establish which response a saved verifier saw.
-    validation = entry.validation
+    return _verified_validation_matches(
+        entry.validation, cache_key=entry.cache_key, response_hash=entry.response_hash
+    )
+
+
+def _verified_validation_matches(
+    validation: Mapping[str, Any], *, cache_key: str, response_hash: str
+) -> bool:
+    """Require the saved verifier's decision for this exact request and response."""
     verifiers = validation.get("verified_by")
     return (
         validation.get("accepted") is True
         and validation.get("verified") is True
-        and validation.get("cache_key") == entry.cache_key
-        and validation.get("response_hash") == entry.response_hash
+        and validation.get("cache_key") == cache_key
+        and validation.get("response_hash") == response_hash
         and validation.get("reasons") == []
         and isinstance(verifiers, list)
         and bool(verifiers)

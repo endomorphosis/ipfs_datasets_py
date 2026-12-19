@@ -1052,7 +1052,7 @@ def _score_civil_deadlines(reference, candidate, *, anchors, workday_calendar):
         "due_dates_exact": (None if candidate_dates is None or status == "no_deadlines"
                             else date_attachments(candidate_dates) == date_attachments(reference_dates)),
     }
-    if any(not interval["upper_inclusive"] for _, interval in reference_dates + (candidate_dates or [])):
+    if reference_dates or candidate_dates or status == "candidate_deadline_unresolved":
         observations.update(
             reference_deadline_intervals=[interval for _, interval in reference_dates],
             candidate_deadline_intervals=None if candidate_dates is None else
@@ -1072,8 +1072,8 @@ def score_deadline_legal_text_roundtrip(reference_ir, candidate_text, *,
     The date and workday context is used after reconstruction. Due date
     equality compares ordered dates, statement positions, and the typed norms
     carrying those deadlines. Different deadline clauses on the same norm can
-    produce the same date in that context. An exclusive calendar-day cutoff
-    also reports interval agreement, including both endpoint conventions.
+    produce the same date in that context. Interval agreement also compares
+    the trigger dates and endpoint conventions of inclusive and strict cutoffs.
     Candidate-only date evaluation failures keep reconstruction measurements
     and leave date agreement unresolved. The support and abstention counts
     describe prose reconstruction.
