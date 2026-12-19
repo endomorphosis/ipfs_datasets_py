@@ -185,11 +185,9 @@ def preflight_next_repair(source, repository: Path, *, probe=None, task_id: str 
     # changes to select a task. Absence from this bounded native-ready set
     # means no dispatch; it never falls back to another alias. A requested
     # alias under a parked goal is not replaced by a different task.
-    from ipfs_datasets_py.logic.autoformal.supervisor_loop import (
-        ready_task_cids_under_inconclusive_goals,
-    )
+    from ipfs_datasets_py.logic.autoformal.supervisor_loop import claim_block_for_inconclusive_goals
 
-    parked = ready_task_cids_under_inconclusive_goals(source)
+    parked = set(claim_block_for_inconclusive_goals(source)["claim_blocked_task_cids"])
     page = source.ready_tasks(limit=1000)
     selected = [record for record in page.tasks if not task_id or record.task_alias == task_id]
     if task_id and len(selected) > 1:
@@ -207,11 +205,12 @@ def preflight_next_repair(source, repository: Path, *, probe=None, task_id: str 
             inflight = [
                 record
                 for record in list_tasks(status="in_progress", limit=20).tasks
-                if record.task_alias == task_id and str(record.task_cid) not in parked
+                if record.task_alias == task_id
             ]
             if len(inflight) > 1:
                 raise RepairQueueError("requested in-progress task alias is ambiguous")
-            selected = inflight
+            requested_parked = bool(inflight and str(inflight[0].task_cid) in parked)
+            selected = [] if requested_parked else inflight
     blocked_reason = "goals_inconclusive" if (requested_parked or (not selected and parked)) else ""
     report = {"schema": "uscode-autoformal-launch-preflight/v1", "queue_revision": before,
               "eligible": bool(selected), "passed": None, "tasks_claimed": False,
@@ -222,6 +221,11 @@ def preflight_next_repair(source, repository: Path, *, probe=None, task_id: str 
         report.update(requested_task_id=task_id, selection_scan_limit=1000)
     if deployment is not None:
         report["validator_deployment"] = deployment
+
+    def check_revision():
+        if page.revision != before or source.snapshot().revision != before:
+            raise RepairQueueError("queue changed during launch preflight; no claim is authorized")
+
     if selected:
         record = selected[0]
         body = record.body
@@ -255,6 +259,8 @@ def preflight_next_repair(source, repository: Path, *, probe=None, task_id: str 
                 preflight_validation_project_dependencies,
             )
             probe = preflight_validation_project_dependencies
+        # A goal may have been parked while the selected packet was being read.
+        check_revision()
         receipt = probe(repository, [shlex.join(argv)], task_authority={
             "board_namespace": NAMESPACE, "canonical_task_cid": record.task_cid,
             "declared_outputs": outputs,
@@ -264,8 +270,7 @@ def preflight_next_repair(source, repository: Path, *, probe=None, task_id: str 
                        "dependency_preflight": receipt,
                        "review_flags": flags,
                        "passed": receipt.get("passed") is True and not flags})
-    if page.revision != before or source.snapshot().revision != before:
-        raise RepairQueueError("queue changed during launch preflight; no claim is authorized")
+    check_revision()
     return report
 
 

@@ -1,5 +1,35 @@
 # Current handoff
 
+## Keep incomplete compilations open during repair
+
+The [supervisor](../supervisor_loop.py), [span evidence](../span_evidence.py),
+cache, ingest worker and replay now check [the same coverage evidence](ARCHITECTURE.md#decide-whether-a-span-still-needs-repair).
+A second obligation can disappear from an otherwise readable rendering.
+Even if the compiler reports success, an incomplete result stays in the
+repair queue and earns no compile reward.
+
+On ten fictional inputs in two compiler modes, 14 of 20 calls produced
+partial renderings that previously closed the task. Two were complete
+and four abstained. The [regression cases](../../../../tests/unit/logic/test_span_cache.py)
+include reopening the cache and checking both outcomes. These checks
+cover newly processed spans. Check the producer identity before reusing
+older seals. No saved corpus, training weights or approvals changed.
+
+## Keep a parked repair out of launch preflight
+
+A named task in progress could reach a dependency probe after its goal
+was parked. This happened even with another ready task on the board. The
+[launch checks](../../../../tests/unit/logic/test_autoformal_supervisor_launch.py)
+cover the blocked alias, an allowed resume, and a goal parked while the
+packet is read or the probe runs. Both SQLite and the Accelerate DuckDB
+adapter report the blocked tasks. The Constitution case that exposed a
+missing task in the count now passes.
+
+The repair packet still requires the literal launcher `python3`.
+Accelerate separately maps its own approved executable to the sealed
+launcher. An unrelated path named `python3` is refused. Local checks used temporary
+queues. They did not start repairs on a live board.
+
 ## Check for lost meaning before closing a discrepancy
 
 The compiler can render “The agency shall file notice and the clerk shall
@@ -18,9 +48,8 @@ under this check. No legal approval follows from either count.
 
 The wider comparison retained 57 failing cases, including the parked
 task count in the supervisor. The refreshed local selection passed 329
-checks including the quoted-title cases. Check the remaining paths that
-can reuse a partial compilation when processing open tasks and cached
-spans.
+checks including the quoted-title cases. The subsequent repair checks
+above cover partial results from fresh compiler calls.
 
 ## Recheck a clause after its source changes
 
@@ -14784,3 +14813,49 @@ The rich arm lacks a verified complete observation in this run. The host did not
 The release coordinator evaluates the current signed review at the selected clock and replays the archived review at its original clock using the same trust and dependency inputs. It rejects clock rollback and attaches the archived conditional evidence only when the original provenance, proof profiles and corpus rows still match. The original archive stays distinct from the current review observation.
 
 Local qualification covered 32 distinct cases, including signed fictional physical replay in both grouping orders, clock rollback, and archive pin and proof-profile checks. The fixture used an authored archive projection. Live Lean compilation and statutory review remain pending for this change.
+
+### Preserve role boundaries in admission, reconstruction and benchmark scoring
+
+A generated provision assembly can accompany independent review in V2 and V3. It cannot supply the independent process evidence required for the provision, its governing definition or a cross-reference use. The signed fictional controls also verify permitted-use dispatch, revocation and target-tamper refusal.
+
+The shared source guard distinguishes closing quotation marks after paired backslashes from escaped interior marks. This preserves quoted text during reconstruction checks and keeps subsequent normative clauses visible to source diagnostics.
+
+External benchmark scoring excludes counterexample observations from proof-declaration collection. Witness variables cannot supply a missing declaration or contradict an actual declaration. Scenario equivalence is measured independently.
+
+Local baseline qualification reproduced 26 failures across the three owners. Local software qualification remains separate from independent statutory review, Lean proof validation and measured model quality.
+
+### Verify bounded prefill against saved observations
+
+`compare_reviewed_llama_prefill_profiles` compares an unchunked shared-prefix run and a bounded-prefill run under the same checkpoint pair, observed tokenized inputs and generation limits. It retains the reviewed denominator, reports the observed emitted-token overlap and distinguishes missing evidence from an observed empty trace. The earlier dynamic-to-shared comparison retains its existing report. The public inference reader independently replays bounded-prefill source-only and full aggregate inputs with the request-pinned tokenizer. It refuses consistently resealed saved traces whose prepared-record or token commitment differs from the replay. The two focused offline suites passed 18 and 50 cases on the earlier integration base. 10 direct cases passed again with the later admission and canonical source changes.
+
+The archived 135M checkpoint comparison retains one verified source-only run. The controlled compact and full-context runs remain pending because the existing scheduler did not have sufficient headroom in the observed windows. Those windows produced no child inference.
+
+### Reissue the unsigned Title 10 reviewer kit under current source identity
+
+Reissued the four operative requests and two §101 supplements with the maintained source identity producer. The six request bodies and their order are unchanged. Fifty-four answer slots remain blank and forty-two questions are deferred. The existing CLI refused eight negative cases across the two cohorts. All nine files in the reviewer ZIP matched their expected bytes, and all 32 required producer and CLI roles matched the subsequent main base. External delivery, independent signed reviews, the selected governing edition and trust binding, and resulting statutory admission remain pending.
+
+### Bind held-out retrieval, decoder tokens and feedback to current evidence
+
+Live ranking, saved retrieval eligibility replay and expanded TRAIN context use the split builder's statute-family normalization. Equivalent family labels with different case or spacing cannot move a sibling or an expanded governing definition across the holdout boundary.
+
+Completed profiled Llama source-only and rich-context observations re-tokenize the pinned source and selected TRAIN inputs before accepting saved prepared-record or token digests. This covers ordinary JSON and the shared transports. The typed proof-feedback trial holds its selected review targets through baseline, candidate and shuffled-control evaluation. A withdrawn or superseded selection prevents a report. Unrelated review changes remain allowed.
+
+The existing managed 135M SmolLM2 bounded-prefill comparison closed all three arms on the same three signed fictional holdouts, checkpoint and generation limits. Source-only yielded two incomplete and one invalid outputs. Compact and full TRAIN context each yielded three incomplete outputs. All three arms had zero full nine-field matches. The saved product comparator rechecked the paired denominator. Owner-reported evaluation CPU time was 50.62, 91.10 and 95.73 seconds, respectively. This measures the fixed fixture and deadline. A completed comparative evaluation on independently reviewed statutory examples remains pending.
+
+The canonical source-bound live Lean build and packet replay qualified one signed fictional direct-document provision with two distinct definition uses and one visible unmapped block. The installed compiler produced ten modules, verified 30 conditional obligations with empty axiom lists and returned all 39 input files unchanged. The native receipt, Source read and caller-owned SDK reservation closed cleanly. The fixture leaves statutory admission, original managed-parent qualification and training and evaluation masks outside the observation.
+
+### Managed comparison with bounded SmolLM2 prefill
+
+The managed runner used the same zero-step 135M checkpoint, the same three signed fictional held-out rows, and the same 3,072 MiB resident limit and 20-second per-row generation limit. The e940985 full-context attempt reached its memory cap on the first 4,179-position prefill before a row returned. An older d16e95b shared-prefix run returned three incomplete rows under that cap. The new matched run uses the lossless bounded-prefill profile through a private comparison harness and the existing managed native runner.
+
+| Inference context | Supplied context tokens | Complete | Incomplete | Invalid | Emitted tokens | Physical forwards | Peak sampled RSS (MiB) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Source only | 0 | 0 | 2 | 1 | 236 | 239 | 2445.1 |
+| Compact source examples | 2,087 | 0 | 3 | 0 | 73 | 80 | 1916.5 |
+| Full permitted TRAIN context | 10,067 | 0 | 3 | 0 | 9 | 50 | 1953.4 |
+
+Supplied context tokens count the standalone saved context across the three rows, including its boundary tokens.
+
+Full-context prefill reached 3,584 of 4,179, 3,840 of 4,190, 3,099 of 3,099 positions in the three ordered frames. The unchanged deadline stopped the first two frames during prefill. The third frame emitted nine tokens before its deadline. The existing saved comparator revalidated all three artifacts and rescored the same held-out denominator without running a model. The published comparator reproduced the entire saved report. The compact run spent 11.57 CPU seconds inside model forwards out of 91.10 CPU seconds of evaluation. The full-context figures were 38.88 and 95.73 CPU seconds. The remaining time includes validation, token preparation, callbacks and other unseparated work. All three treatments had zero exact outputs, so CPU time per exact output is undefined. Independent statutory review and training results remain pending.
+
+The reviewed-inference parent now passes its accepted full aggregate TRAIN-context policy to the saved-result verifier. The verifier compares both the authorized context record population and rich payload against the child's output. The focused current-base custody and retention suite passed 29 cases.

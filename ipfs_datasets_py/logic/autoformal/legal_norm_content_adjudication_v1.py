@@ -650,6 +650,7 @@ _REVIEW_INPUT_SCHEMAS = frozenset({
     "legal-corpus-legacy-qualification-adapter/v1",
     "legal-corpus-legacy-processing-observation/v1",
     "legal-source-bound-checked-corpus-occurrences/v1",
+    "legal-corpus-reviewed-provision-assembly/v1",
     # Release observations replay an already supplied review. They do not
     # document a separate examination of meaning.
     "legal-corpus-graph-cli-receipt/v1",

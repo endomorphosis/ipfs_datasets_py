@@ -5,6 +5,7 @@ import sqlite3
 from types import SimpleNamespace
 
 from ipfs_datasets_py.logic.autoformal.supervisor_loop import (
+    claim_block_for_inconclusive_goals,
     goal_status_counts,
     ready_task_cids_under_inconclusive_goals,
 )
@@ -26,6 +27,9 @@ def test_ready_task_ids_are_sorted_scoped_and_do_not_mutate_task_or_goal_state()
             ("running", "goal-a", "running"), ("done", "goal-a", "completed"),
             ("parked-ready", "goal-parked", "ready"), ("orphan", None, "ready"),
             ("parked-upper", "goal-parked", "READY"),
+            ("parked-resume", "goal-parked", "in_progress"),
+            ("open-resume", "goal-a", "in_progress"),
+            ("parked-done", "goal-parked", "completed"),
             ("parked-blocked", "goal-parked", "blocked"),
             ("missing-goal", "absent", "ready"),
         ])
@@ -58,6 +62,9 @@ def test_ready_task_ids_are_sorted_scoped_and_do_not_mutate_task_or_goal_state()
         assert all(row["admitted"] is False and row["formalized"] is False
                    for row in report["open_goals"] + report["inconclusive_goals"])
         assert ready_task_cids_under_inconclusive_goals(task_source) == {"parked-ready", "parked-upper"}
+        report = claim_block_for_inconclusive_goals(task_source)
+        assert report["claim_blocked_task_cids"] == ["parked-ready", "parked-resume", "parked-upper"]
+        assert report["claimable_ready_task_cids"] == ["missing-goal", "orphan", "task-a", "task-b", "task-z"]
         assert snapshot() == before
     finally:
         database.close()

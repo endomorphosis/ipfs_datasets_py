@@ -18,9 +18,9 @@ from ipfs_datasets_py.logic.autoformal.span_cache import SpanCache
 
 
 def test_compile_replay_is_separate_from_embedding_losses() -> None:
-    source = Path(
-        "/home/barberb/lift_coding/external/ipfs_datasets/ipfs_datasets_py/logic/autoformal/gap_compile_replay.py"
-    ).read_text(encoding="utf-8")
+    from ipfs_datasets_py.logic.autoformal import gap_compile_replay
+
+    source = Path(gap_compile_replay.__file__).read_text(encoding="utf-8")
     assert "cross_entropy_loss(" not in source
     assert "cosine_loss(" not in source
     assert "cosine_similarity(" not in source
@@ -374,15 +374,41 @@ def test_real_compiler_penalty_class_is_one_goal() -> None:
     spans = [
         {"source_span_id": "pen-1", "legal_id": "usc:us:18:1001", "text": "Whoever shall be imprisoned."},
         {"source_span_id": "pen-2", "legal_id": "usc:us:18:1001", "text": "The agency shall imprison the person."},
-        {"source_span_id": "ok-1", "legal_id": "usc:us:5:552", "text": "Each agency shall make records available."},
+        {"source_span_id": "actor-1", "legal_id": "usc:us:5:552", "text": "Each agency shall make records available."},
+        {"source_span_id": "ok-1", "legal_id": "usc:us:5:552", "text": "The agency shall file notice."},
     ]
     ledger = FailureClassLedger()
     report = replay_gaps(spans, lambda text: text, compile_one, goals=ledger)
     assert report["admitted"] is False
     assert report["wrote_compiler"] is False
-    assert report["compiled"] >= 1
+    assert report["compiled"] == 1
+    rows = {row["source_span_id"]: row for row in report["rows"]}
+    assert rows["ok-1"]["compiled"] is True
+    assert rows["actor-1"]["compiled"] is False
+    assert "actor_surface" in rows["actor-1"]["compiler_reason"]
     penalty = [row for row in ledger.public_goals() if "penalty" in row["failure_class"]]
     assert len(penalty) == 1
     assert penalty[0]["member_count"] == 2
     assert set(penalty[0]["example_span_ids"]) == {"pen-1", "pen-2"}
     assert "ok-1" not in penalty[0]["example_span_ids"]
+
+
+def test_compile_replay_never_rewards_a_partial_rendering():
+    text = "The agency shall file notice. Whoever shall be imprisoned."
+    source = {"source_span_id": "partial", "text": text}
+
+    def compile_one(value):
+        return compile_span(AutoformalSession(), value, "partial")
+
+    memory = CompileReplayMemory()
+    row = replay_until_compiled(source, [], compile_one, memory)
+    assert row["compiler_status"] == "compiled" and row["decompiled"]
+    assert row["compiled"] is False and row["loss"] == 1.0
+    assert row["compiler_reason"] == row["repair"]["diagnostic"] == "incomplete_compilation"
+    assert not memory.accepted and not memory.compiled
+
+    complete = "The agency shall file notice."
+    next_row = replay_until_compiled(source, [complete], compile_one, memory)
+    assert next_row["compiled"] is True and next_row["loss"] == 0.0
+    assert memory.accepted == {"partial": complete}
+    assert next_row["admitted"] is next_row["formalized"] is False

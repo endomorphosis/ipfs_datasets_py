@@ -665,3 +665,21 @@ def test_parquet_exchange_rejects_conflicting_repairs(change) -> None:
         row["decoded_text_measured"] = "different"
     with pytest.raises(SpanEvidenceError):
         compiled_rows_from_evidence([row])
+
+
+@pytest.mark.parametrize("mode", ["source", "decoded"])
+def test_evidence_cannot_seal_a_partial_compiler_result(mode):
+    good = "The agency shall file notice."
+    rows = generate_span_evidence(
+        [{"source_span_id": "full", "text": good},
+         {"source_span_id": "part", "text": good + " Whoever shall be imprisoned."}],
+        capture=lambda text: {"decoded_text": text}, compiler_input_mode=mode,
+        lake_limit=0, lake_successes=0, code_identity="sha256:projection",
+    )
+    full, part = rows
+    assert full["agrees"] is full["sealed"] is True
+    assert part["decompiled"] == full["decompiled"]
+    assert part["agrees"] is part["sealed"] is False
+    assert part["status"] == "gap" and part["compiler_reason"] == "incomplete_compilation"
+    assert part["repair_diagnostic"] == "incomplete_compilation"
+    assert part["admitted"] is part["formalized"] is False

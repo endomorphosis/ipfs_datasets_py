@@ -579,6 +579,7 @@ def test_selected_legacy_numerical_ast_policy_detects_math_or_exclusion_changes(
 def _reviewed_structural_query_fixture(owner, original, *, query=None,
         lineage_group_id="fixture:heldout-unrelated-family", admission_version="v2",
         split_metadata=None, saved_query_fingerprint_text=None, share_first_statute_family=False,
+        retained_query_statute_family=None,
         training_jurisdiction=None, query_jurisdiction=None, query_vector_available=True, query_vector=None):
     """Extend the existing toy ledger with a source-only held-out query."""
     from ipfs_datasets_py.logic.formalization.autoencoder import alignment_lane_bundle as lanes
@@ -609,7 +610,8 @@ def _reviewed_structural_query_fixture(owner, original, *, query=None,
     if share_first_statute_family:
         family = "fixture:shared-statute-family"
         train_samples = (replace(train_samples[0], statute_family=family), *train_samples[1:])
-        sample = replace(sample, statute_family=family)
+        sample = replace(sample, statute_family=family if retained_query_statute_family is None
+                         else retained_query_statute_family)
     if training_jurisdiction is not None:
         train_samples = tuple(replace(example, jurisdiction=training_jurisdiction) for example in train_samples)
     if query_jurisdiction is not None:
@@ -1685,6 +1687,7 @@ def test_reviewed_training_preserves_fp32_under_cpu_autocast(version, steps, mon
 def _reviewed_v4_fixed_comparison(*, share_first_statute_family=False, evidence_out=None,
                                   split_metadata=None, exclude_artifact=False, retain_formal_lane=False, query=None,
                                   random_checkpoint_out=None, joint_checkpoint_out=None,
+                                  retained_query_statute_family=None,
                                   training_jurisdiction=None, query_jurisdiction=None, query_vector_available=True):
     """Exercise signed admission on fixed vectors, optionally with a tiny joint fit."""
     from tests.unit.logic.formalization.autoencoder import test_alignment_relation_mask_handoff as owner
@@ -1694,6 +1697,7 @@ def _reviewed_v4_fixed_comparison(*, share_first_statute_family=False, evidence_
     assert historical_handoff["reviewed_objective_mask_ready"] is True
     indexed, query, lane, expected = _reviewed_structural_query_fixture(owner, case, admission_version="v4",
         share_first_statute_family=share_first_statute_family, split_metadata=split_metadata, query=query,
+        retained_query_statute_family=retained_query_statute_family,
         training_jurisdiction=training_jurisdiction, query_jurisdiction=query_jurisdiction,
         query_vector_available=query_vector_available)
     forbidden = {query["id"]: []}
@@ -1790,6 +1794,46 @@ def test_reviewed_v4_rankings_filter_shared_statute_family_before_selecting_rich
     refused = retrieve(("lexical",), len(allowed) + 1)["lexical"]["rows"][0]
     assert refused["abstention_reasons"] == ["insufficient_permitted_training_examples"]
     assert refused["retrieved_ids"] == []
+
+
+@pytest.mark.parametrize("phase", ["live", "saved"])
+def test_reviewed_v4_equivalent_retained_statute_family_cannot_cross_holdout(phase):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics as metrics
+
+    evidence = {}
+    retained_family = "Fixture:Shared Statute Family"
+    retrieve, refs, bank, index, _ = _reviewed_v4_fixed_comparison(
+        share_first_statute_family=True, retained_query_statute_family=retained_family, evidence_out=evidence)
+    first_sample = index["formal_endpoints"][0]["split_sample_id"]
+    expected_excluded = [
+        {"id": row["id"], "reason": "reference_source_family"}
+        for row in index["formal_endpoints"] if row["split_sample_id"] == first_sample]
+    assert len(expected_excluded) == 2
+    query, = evidence["query_payload"]["query_rows"]
+    query_sample, = [item for item in evidence["split_manifest"]["examples"]
+                     if item["sample_id"] == query["split_sample_id"]]
+    assert query_sample["statute_family"] == retained_family
+    depth = len(bank) - len(expected_excluded)
+    if phase == "saved":
+        _, _, expected = metrics._replay_retrieval_eligibility(evidence, index, {query["id"]}, depth)
+        assert expected[query["id"]][2] == expected_excluded
+
+    rankings = retrieve(("raw", "lexical"), depth)
+    allowed = {item["id"] for item in bank} - {item["id"] for item in expected_excluded}
+    for ranking in rankings.values():
+        row, = ranking["rows"]
+        assert row["excluded_examples"] == expected_excluded
+        assert set(row["retrieved_ids"]) == allowed
+        assert ranking["model_forward_executed"] is False
+    if phase == "saved":
+        report = _score_v4_fixed_comparison(
+            rankings, refs, bank, ranking_depth=depth, current_index_handoff=index,
+            expected_current_index_handoff_sha256=retrieval.checkpoint_digest(index),
+            eligibility_evidence=evidence,
+            expected_eligibility_evidence_sha256=retrieval.checkpoint_digest(evidence))
+        assert report["eligibility_evidence_replayed"] is True
+        assert all(method["cases"][0]["eligible_candidate_count"] == depth
+                   for method in report["methods"].values())
 
 
 @pytest.fixture(scope="module")

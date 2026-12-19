@@ -191,19 +191,21 @@ def replay_gap(
     """Run one failed span through a reconstructor and the compiler."""
 
     from .repair_report import repair_report
+    from .span_agreement import compilation_gap_reason
 
     source = str(span.get("text") or "")
     captured = dict(capture(source) or {}) if capture is not None else {}
     output = str(captured.get("decoded_text") or reconstruct(source) or "")
     result = dict(compile_one(output) or {})
     status = str(result.get("compiler_status") or result.get("status") or "")
-    compiled = status in {"compiled", "roundtrip_ok"} and bool(str(result.get("decompiled") or "").strip())
-    repair = repair_report(compiler=result, autoencoder=captured)
+    reason = compilation_gap_reason(result)
+    compiled = not reason
+    repair = repair_report(compiler={**result, "reason": reason}, autoencoder=captured)
     row = {
         "admitted": False,
         "autoencoder": repair["autoencoder"],
         "compiled": compiled,
-        "compiler_reason": str(result.get("reason") or ""),
+        "compiler_reason": reason,
         "compiler_status": status,
         "decompiled": str(result.get("decompiled") or ""),
         "formalized": False,

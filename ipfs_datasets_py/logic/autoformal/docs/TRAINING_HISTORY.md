@@ -5311,3 +5311,17 @@ The managed reimport retained all 134,515,008 parameters, the empty optimizer, a
 | Source only | 0 | 2 | 1 | 239 | 2445.1 |
 
 The rich arm lacks a verified complete observation in this run. The host did not show enough qualifying headroom to dispatch compact source examples, full permitted training context. Independent review of statutory meaning and comparative model quality remain open.
+
+### Managed comparison with bounded SmolLM2 prefill
+
+The managed runner used the same zero-step 135M checkpoint, the same three signed fictional held-out rows, and the same 3,072 MiB resident limit and 20-second per-row generation limit. The e940985 full-context attempt reached its memory cap on the first 4,179-position prefill before a row returned. An older d16e95b shared-prefix run returned three incomplete rows under that cap. The new matched run uses the lossless bounded-prefill profile through a private comparison harness and the existing managed native runner.
+
+| Inference context | Supplied context tokens | Complete | Incomplete | Invalid | Emitted tokens | Physical forwards | Peak sampled RSS (MiB) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Source only | 0 | 0 | 2 | 1 | 236 | 239 | 2445.1 |
+| Compact source examples | 2,087 | 0 | 3 | 0 | 73 | 80 | 1916.5 |
+| Full permitted TRAIN context | 10,067 | 0 | 3 | 0 | 9 | 50 | 1953.4 |
+
+Supplied context tokens count the standalone saved context across the three rows, including its boundary tokens.
+
+Full-context prefill reached 3,584 of 4,179, 3,840 of 4,190, 3,099 of 3,099 positions in the three ordered frames. The unchanged deadline stopped the first two frames during prefill. The third frame emitted nine tokens before its deadline. The existing saved comparator revalidated all three artifacts and rescored the same held-out denominator without running a model. The published comparator reproduced the entire saved report. The compact run spent 11.57 CPU seconds inside model forwards out of 91.10 CPU seconds of evaluation. The full-context figures were 38.88 and 95.73 CPU seconds. The remaining time includes validation, token preparation, callbacks and other unseparated work. All three treatments had zero exact outputs, so CPU time per exact output is undefined. Independent statutory review and training results remain pending.

@@ -329,6 +329,7 @@ def run_proof_feedback_ablation(
     Supplying current proof targets opts into a separate typed research report.
     Its shuffled arm swaps the primary view distributions of one distinct
     pair on a clone. Other records retain their targets in both active arms.
+    The selected proof targets must remain current across all arms.
     The report is research evidence.
     """
 
@@ -344,7 +345,9 @@ def run_proof_feedback_ablation(
     ):
         raise ValueError("typed proof-feedback ablation requires a matched typed control using only proof_feedback")
     cfg = config or ProofFeedbackAblationConfig()
-    targets = dict(current_proof_targets) if typed else {}
+    live_targets = current_proof_targets if current_proof_targets is not None else {}
+    targets = dict(live_targets)
+    selected_targets: dict[str, ProofFeedbackTrainingTarget] = {}
     if typed:
         cfg = replace(cfg, legal_ir_targets=deepcopy(cfg.legal_ir_targets), legal_ir_evaluate_provers=False)
     evaluation_target_digest = proof_feedback_content_digest(cfg.legal_ir_targets) if typed else None
@@ -376,6 +379,9 @@ def run_proof_feedback_ablation(
             raise ValueError("ablation sample inputs changed during evaluation")
         if typed and proof_feedback_content_digest(cfg.legal_ir_targets) != evaluation_target_digest:
             raise ValueError("typed ablation evaluation targets changed during evaluation")
+        if any(live_targets.get(obligation_id) is not target
+               for obligation_id, target in selected_targets.items()):
+            raise ValueError("typed ablation proof targets changed during evaluation")
 
     # Use the same observations for eligibility, every arm and later replay.
     hammer, leanstral, proof, trusted = deepcopy(cohorts)
@@ -387,7 +393,9 @@ def run_proof_feedback_ablation(
             raise ValueError("typed proof-feedback ablation requires a fixed and isolated held-out population")
         hammer_items = ()
         verified_items = tuple(proof)
-        typed_ids, donors, control_distributions = _typed_view_control(autoencoder, verified_items, targets)
+        typed_records, donors, control_distributions = _typed_view_control(autoencoder, verified_items, targets)
+        typed_ids = tuple(record.record_id for record in typed_records)
+        selected_targets = {record.obligation_id: targets[record.obligation_id] for record in typed_records}
         candidate_arm, arms = VERIFIED_TYPED_FEEDBACK_ARM, _TYPED_RESEARCH_ARMS
     else:
         hammer_items = tuple(hammer) + tuple(item for item in proof if not _is_leanstral_feedback(item))
@@ -456,7 +464,7 @@ def run_proof_feedback_ablation(
                 training_report = trainer.train(
                     feedback_for_arm,
                     samples_by_id,
-                    current_proof_targets=targets if typed else None,
+                    current_proof_targets=live_targets if typed else None,
                     production_weight_writes_enabled=True,
                     learning_rate=cfg.learning_rate,
                 ).to_dict()
@@ -490,11 +498,14 @@ def run_proof_feedback_ablation(
                 )
             )
 
-    return _summarize_trial(
+    report = _summarize_trial(
         all_results, cfg, holdout_id, train_ids, holdout_ids, baseline_state_sha256,
         trial, fixed_sample_set=fixed_sample_set, holdout_overlap=holdout_overlap,
         candidate_arm=candidate_arm, arms=arms,
     )
+    if typed:
+        require_fixed_population()
+    return report
 
 
 def _summarize_trial(
@@ -828,7 +839,7 @@ def _typed_view_control(
     autoencoder: AdaptiveModalAutoencoder,
     feedback: Sequence[Any],
     targets: Mapping[str, ProofFeedbackTrainingTarget],
-) -> tuple[tuple[str, ...], dict[str, str], dict[str, Mapping[str, float]]]:
+) -> tuple[tuple[LegalIRProofFeedbackRecord, ...], dict[str, str], dict[str, Mapping[str, float]]]:
     """Use two selected proof targets as each other's shuffled control."""
     records = []
     distributions = {}
@@ -854,7 +865,7 @@ def _typed_view_control(
             if distributions[left.record_id] != distributions[right.record_id]:
                 donors = {left.record_id: right.record_id, right.record_id: left.record_id}
                 swapped = {recipient: distributions[donor] for recipient, donor in donors.items()}
-                return tuple(record.record_id for record in records), donors, swapped
+                return tuple(records), donors, swapped
     raise ValueError("matched typed control requires distinct primary targets on different samples")
 
 

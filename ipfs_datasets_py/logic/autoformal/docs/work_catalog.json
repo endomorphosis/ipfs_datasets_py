@@ -42217,6 +42217,28 @@
       "root": "artifact_workspace",
       "scope": "Existing CPU BF16 Llama profile bounded prefill, 85 local tests, exact zero-step reimport, and 1 verified managed fictional inference arms.",
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "evidence_ordinal": 744,
+      "id": "llama-bounded-replay-and-title10-unsigned-review-readiness-20261219",
+      "observed_bytes": 2490,
+      "observed_sha256": "4d5bb62547cf065216d2400802321403132eae1283f982861e58f67ca21f938e",
+      "path": "/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/llama-bounded-replay-and-title10-readiness-20261219-v2.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "Saved bounded-prefill token comparison and public input replay, scoped fictional qualification; six unsigned Title 10 requests and actual negative CLI checks.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "evidence_ordinal": 745,
+      "id": "bounded-prefill-matched-physical-and-aggregate-custody-20261219",
+      "observed_bytes": 1881,
+      "observed_sha256": "d571060fd2addcf36715474a08a5964406653c41efe9d71b189433c77987071f",
+      "path": "/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/bounded-prefill-matched-physical-and-aggregate-custody-20261219-v1.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "Controlled fictional managed inference under original limits, saved comparison, and exact full aggregate parent context custody revalidation.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
     }
   ]
 }

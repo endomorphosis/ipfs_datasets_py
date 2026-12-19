@@ -466,6 +466,35 @@ This is a consistency check on saved local decisions. To establish the
 provenance of a new proof, retain the original request and checker
 evidence together with the result.
 
+## Decide whether a span still needs repair
+
+Use [compilation_gap_reason](../span_agreement.py) when a repair makes
+fresh compiler output. A rendering counts as complete only if the compiler
+reports success, the text is present and all supplied coverage checks pass.
+An explicit loss or incomplete component keeps the span open even when
+the compiler gives no field name. Older callbacks that return only status
+and rendered text remain supported.
+
+The [cache](../span_cache.py) and [ingest worker](../../../../scripts/ops/legal_ir/ingest_ipfs_uscode_corpus.py)
+retain incomplete output as a gap. [Replay](../gap_compile_replay.py)
+charges a miss, and the supervisor issues no completion receipt. Inspect
+the saved compiler status and reason together. A completed rendering
+still needs independent checks for source fidelity and proof validity.
+
+## Check for a parked goal before resuming a repair
+
+[The supervisor](../supervisor_loop.py) reads task and goal states together.
+A parked goal (`analysis_inconclusive`) blocks both a ready task and a named
+attempt already in progress. Only ready tasks appear in the ready count.
+An attempt already in progress can resume under its own alias when the
+goal permits work.
+
+[Launch preflight](../../../../scripts/ops/legal_ir/run_autoformal_supervisor.py)
+checks the queue revision after reading the task packet and again after
+the dependency probe. A changed queue requires a new preflight. An explicit
+alias never selects a different task. The supervisor still owns claims
+and decisions to reopen a goal.
+
 ## Distinguish a partial rendering from a complete compilation
 
 A single rendered rule can still contain a second duty in its object.
@@ -1262,6 +1291,12 @@ become part of an opaque action or object. The compiler checks the
 same limit on a continuation line against the preceding parsed duty
 span. A full stop or a blank line separates that check from the
 earlier duty. Quoted document titles retain their literal text.
+
+The shared source guard counts consecutive backslashes before a quote.
+Pairs leave the delimiter active. An unpaired backslash escapes it.
+This keeps later normative clauses outside a closed title and makes
+the reconstruction comparison detect spelling or spacing changes inside
+the complete quoted title.
 
 The [source-withheld renderer](../../legal_ir/canonical_decompiler.py)
 checks generated prose for hidden clauses, negated actors, reassigned

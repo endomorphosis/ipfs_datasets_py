@@ -1015,3 +1015,31 @@ def test_reopened_indexed_span_status_matches_new_seal(tmp_path: Path, initial: 
         assert reopened.durable_progress_rows()[0]["status"] == "sealed"
     finally:
         reopened.close()
+
+
+def test_pending_compilation_only_seals_whole_spans_after_reopen(tmp_path):
+    from ipfs_datasets_py.logic.autoformal import AutoformalSession, compile_span
+
+    path = tmp_path / "projections.duckdb"
+    good = "The agency shall file notice."
+    part = good + " Whoever shall be imprisoned."
+    inputs = {"complete": good, "partial": part}
+    results = {text: compile_span(AutoformalSession(), text, sid) for sid, text in inputs.items()}
+    assert results[part]["decompiled"] == results[good]["decompiled"]
+    assert results[part]["compilation_complete"] is False
+    cache = SpanCache(path)
+    try:
+        cache.enqueue([{"source_span_id": sid, "text": text} for sid, text in inputs.items()])
+        report = cache.process_pending(results.__getitem__)
+    finally:
+        cache.close()
+    reopened = SpanCache(path)
+    try:
+        assert reopened.skip_compile("complete", source_text=good)["sealed"] is True
+        assert reopened.skip_compile("partial", source_text=part) is None
+        assert report["processed"] == 2 and report["sealed"] == report["gaps"] == 1
+        [gap] = reopened.list_gaps()
+        assert gap["source_span_id"] == "partial"
+        assert gap["reason"] == "incomplete_compilation"
+    finally:
+        reopened.close()

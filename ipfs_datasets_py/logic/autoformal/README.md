@@ -398,6 +398,11 @@ each delta, and a metric with no paired observations is unavailable.
 The family summary averages only measured deltas. Saved v2 ablation
 reports keep their original replay calculation and review requirements.
 
+Matched typed proof-feedback ablation rechecks the selected targets against
+the caller's live registry after training and held-out evaluation. An observed
+withdrawal or replacement stops the trial before it issues a report. Changes
+to unselected targets leave the trial eligible for measurement.
+
 ## Authenticated checkpoint continuation — local software implementation
 
 The existing recovery CLI accepts `--checkpoint-input --expected-checkpoint-sha256` to use a saved checkpoint directly for the next observation or owned-operation event. It authenticates the exact bytes, validates the saved state, and retains the consumed checkpoint reference. Automation no longer needs to manually extract `next_frontier`.

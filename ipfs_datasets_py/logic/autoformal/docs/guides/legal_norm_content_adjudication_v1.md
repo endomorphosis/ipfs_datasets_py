@@ -29,6 +29,12 @@ records can accompany independent process evidence. V2 and V3 require that
 separate evidence for each review obligation and for the declared governing
 definition or cross-reference uses.
 
+The [reviewed provision assembly](legal_corpus_norm_definition_adapter.md#read-a-reviewed-provision-in-document-order)
+is also review input. It reproduces the selected source, signed units and
+any unmapped statute blocks. It can accompany independent process evidence.
+Each meaning-review obligation and each governing definition or cross-reference
+use still requires a separate process record.
+
 Known-input receipts, identifier-only interpretation selections and candidate
 syntax validation reports V1 through V3 are also review inputs. A successful
 syntax check leaves the candidate unreviewed. Attach those records alongside

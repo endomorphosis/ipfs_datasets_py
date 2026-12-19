@@ -439,3 +439,21 @@ def test_quoted_literal_counts_survive_rule_reordering_and_prose_apostrophes():
     duplicated = swapped.replace("'Permit A'", "'permit A'")
     assert duplicated != swapped
     assert detect_surface_semantic_differences(ir, duplicated) == ({"kind": "changed_quoted_literal"},)
+
+
+@pytest.mark.parametrize(("quote", "close"), [('"', '"'), ("'", "'"), ("“", "”")],
+                         ids=("double", "single", "curly"))
+@pytest.mark.parametrize("backslash_count", [2, 4])
+@pytest.mark.parametrize("replacement", ["permit A", "Permit  A"], ids=("case", "spacing"))
+def test_surface_detector_preserves_title_ending_in_escaped_backslashes(
+    quote, close, backslash_count, replacement,
+):
+    backslashes = "\\" * backslash_count
+    rule = CanonicalRule("O", "clerk", "file", f"notice titled {quote}Permit A{backslashes}{close}")
+    ir = CanonicalRoundTripIR((rule,))
+    rendered = decompile_rule(rule)
+    changed = rendered.replace("Permit A", replacement)
+    assert changed != rendered
+    assert detect_surface_semantic_differences(ir, rendered) == ()
+    assert detect_surface_semantic_differences(ir, changed) == ({"kind": "changed_quoted_literal"},)
+    assert detect_surface_semantic_differences(ir, rendered.replace("Clerk must", "CLERK  MUST")) == ()

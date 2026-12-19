@@ -860,6 +860,8 @@ def _consume_reviewed_contexts(binding, training_rows, *, split_manifest,
             _require(type(ids) is list and (0 if _allow_empty_selection else 1) <= len(ids) <= 16
                      and all(type(key) is str and key in known for key in ids)
                      and len(set(ids)) == len(ids), "distinct training-only retrieved IDs required")
+            query_example = examples[query["id"]]
+            query_family = bound.splits._safe_key(query_example.statute_family) or query_example.statute_family
             queue, exposed, expanded = list(ids), [], set()
             while queue:
                 key = queue.pop(0)
@@ -868,10 +870,12 @@ def _consume_reviewed_contexts(binding, training_rows, *, split_manifest,
                 expanded.add(key)
                 row = known[key]
                 enrolled = examples[key]
-                query_example = examples[query["id"]]
                 _require(key != query["id"] and enrolled.content_hash != query_example.content_hash,
                          "rich example shares query identity or source")
-                for field in ("statute_family", "lineage_group_id", "amendment_key", "near_duplicate_key", "source_span_key"):
+                candidate_family = bound.splits._safe_key(enrolled.statute_family) or enrolled.statute_family
+                _require(not (query_family and candidate_family == query_family),
+                         "rich example shares query statute_family")
+                for field in ("lineage_group_id", "amendment_key", "near_duplicate_key", "source_span_key"):
                     left, right = getattr(enrolled, field), getattr(query_example, field)
                     _require(not (left and left == right), "rich example shares query " + field)
                 _require(not set(enrolled.citation_clusters).intersection(query_example.citation_clusters)

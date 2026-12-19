@@ -374,6 +374,7 @@ def _init_worker() -> None:
 
 
 def _compile_claimed(item: dict) -> dict:
+    from ipfs_datasets_py.logic.autoformal.span_agreement import compilation_gap_reason
     from ipfs_datasets_py.logic.autoformal import AutoformalSession, compile_span
     from ipfs_datasets_py.logic.autoformal.repair_report import (
         codec_capture,
@@ -390,7 +391,8 @@ def _compile_claimed(item: dict) -> dict:
     compiler_input = autoencoder_text or text
     result = compile_span(_WORKER["session"], compiler_input, str(item.get("source_span_id") or ""))
     status = str(result.get("compiler_status") or result.get("status") or "")
-    agrees = status in {"compiled", "roundtrip_ok"}
+    reason = compilation_gap_reason(result)
+    agrees = not reason
     rule = result.get("rule") if isinstance(result.get("rule"), dict) else {}
     # Agreed spans still keep formulas so the consensus rate can count them.
     # The seal stores the compiler rule, not this capsule.
@@ -405,7 +407,7 @@ def _compile_claimed(item: dict) -> dict:
             "formalized": False,
         }
     else:
-        repair = repair_report(compiler=result, autoencoder=captured)
+        repair = repair_report(compiler={**result, "reason": reason}, autoencoder=captured)
     return {
         "agrees": agrees,
         "autoencoder_text": autoencoder_text,
@@ -428,7 +430,7 @@ def _compile_claimed(item: dict) -> dict:
         "decompiled": str(result.get("decompiled") or ""),
         "ir_compression_loss": captured.get("ir_compression_loss"),
         "legal_id": str(item.get("legal_id") or ""),
-        "reason": "" if agrees else str(result.get("reason") or "compiler_abstain"),
+        "reason": reason,
         "reconstruction_loss": captured.get("reconstruction_loss"),
         "repair": repair,
         "rule": rule,

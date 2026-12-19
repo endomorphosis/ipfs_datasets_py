@@ -3141,15 +3141,17 @@ def _replay_retrieval_eligibility(evidence, index, query_ids, depth):
             raise ValueError("bounded unique opaque reference digests required")
         source = hashlib.sha256(text.encode("utf-8")).hexdigest()
         query_jurisdiction = splits._safe_key(sample.jurisdiction)
+        query_family = splits._safe_key(sample.statute_family) or sample.statute_family
         excluded = []
         # Independently replay the retriever's first matching rule in endpoint order.
         for endpoint in index["formal_endpoints"]:
             train = examples[endpoint["split_sample_id"]]
+            candidate_family = splits._safe_key(train.statute_family) or train.statute_family
             if (endpoint["id"] == key or train.sample_id == sample.sample_id
                     or endpoint["source_sha256"] == source or train.content_hash == sample.content_hash):
                 reason = "same_source_or_identity"
             elif (train.lineage_group_id == sample.lineage_group_id
-                  or (sample.statute_family and train.statute_family == sample.statute_family)):
+                  or (query_family and candidate_family == query_family)):
                 reason = "reference_source_family"
             elif endpoint["formal_view_sha256"] in forbidden:
                 reason = "forbidden_reference_artifact"

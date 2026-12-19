@@ -13,6 +13,7 @@ import json
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable, Mapping, Sequence
 
+from .span_agreement import compilation_gap_reason
 from .supervisor_todo import (
     GOAL_PREFIX,
     agreement_from_spans,
@@ -2164,43 +2165,36 @@ def _goals_with_status(task_source: Any, status: str) -> list[dict[str, Any]]:
     return listed
 
 
-def ready_task_cids_under_inconclusive_goals(task_source: Any) -> set[str]:
-    """Ready todos whose goal is already parked. A claim must not take these."""
+def _claim_candidates_by_goal(task_source: Any) -> list[tuple[str, str, bool]]:
+    """Observe task and goal together, including attempts resumable by explicit alias."""
 
     intent = getattr(task_source, "_intent", None)
     if intent is None:
-        return set()
+        return []
     with intent._connection(write=False) as connection:
-        goal_rows = connection.execute(
-            "SELECT goal_cid FROM goals WHERE status = ?",
-            ["analysis_inconclusive"],
+        rows = connection.execute(
+            "SELECT t.task_cid, lower(t.status), g.status "
+            "FROM tasks AS t LEFT JOIN goals AS g ON g.goal_cid = t.goal_cid "
+            "WHERE lower(t.status) IN ('ready', 'in_progress')"
         ).fetchall()
-        task_rows = connection.execute(
-            "SELECT task_cid, goal_cid, status FROM tasks"
-        ).fetchall()
-    parked = {str(row[0]) for row in goal_rows}
-    return {
-        str(row[0])
-        for row in task_rows
-        if str(row[2] or "").lower() == "ready" and str(row[1] or "") in parked
-    }
+    # The native DuckDB adapter iterates column names. Both stores support
+    # positional reads of the values.
+    return [(str(row[0]), row[1], row[2] == "analysis_inconclusive") for row in rows]
+
+
+def ready_task_cids_under_inconclusive_goals(task_source: Any) -> set[str]:
+    """Ready todos whose goal is already parked. A claim must not take these."""
+
+    return {cid for cid, state, parked in _claim_candidates_by_goal(task_source)
+            if state == "ready" and parked}
 
 
 def claim_block_for_inconclusive_goals(task_source: Any) -> dict[str, Any]:
-    """Explain a refused claim when ready todos sit under parked goals."""
+    """Explain a parked claim or resume without listing active attempts as ready."""
 
-    blocked = sorted(ready_task_cids_under_inconclusive_goals(task_source))
-    blocked_set = set(blocked)
-    claimable: list[str] = []
-    intent = getattr(task_source, "_intent", None)
-    if intent is not None:
-        with intent._connection(write=False) as connection:
-            rows = connection.execute("SELECT task_cid, status FROM tasks").fetchall()
-        claimable = sorted(
-            str(row[0])
-            for row in rows
-            if str(row[1] or "").lower() == "ready" and str(row[0]) not in blocked_set
-        )
+    rows = _claim_candidates_by_goal(task_source)
+    blocked = sorted(cid for cid, _, parked in rows if parked)
+    claimable = sorted(cid for cid, state, parked in rows if state == "ready" and not parked)
     return {
         "admitted": False,
         "claim_blocked_reason": "goals_inconclusive" if blocked else "",
@@ -2959,17 +2953,20 @@ def recensus_open_todos(
             )
             continue
         result = compile_one(text)
-        status = str(result.get("compiler_status") or result.get("status") or "")
-        agrees = status in {"compiled", "roundtrip_ok"}
+        reason = compilation_gap_reason(result)
+        agrees = not reason
         rows.append(
             {
                 "agrees": agrees,
                 "canonical_citation": str(task.get("canonical_citation") or ""),
                 "decompiled": str(result.get("decompiled") or ""),
-                "dropped": [str(item) for item in result.get("unsupported_fields") or [] if str(item)],
+                "dropped": [
+                    str(item) for item in result.get("unsupported_fields") or result.get("fields") or []
+                    if str(item)
+                ],
                 "id": str(task.get("id") or span_id),
                 "legal_id": legal_id,
-                "reason": "" if agrees else str(result.get("reason") or "compiler_abstain"),
+                "reason": reason,
                 "rule": dict(result["rule"]) if isinstance(result.get("rule"), Mapping) else {},
                 "skipped": False,
                 "source_span_id": span_id,
