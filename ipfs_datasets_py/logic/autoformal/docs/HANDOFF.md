@@ -1,5 +1,14 @@
 # Current handoff
 
+## Keep the full Linux process census in decoder custody checks
+
+The daemon now parses process identities from the binary Linux stat record and uses directory names directly for the census. A valid process name can contain a right parenthesis or non-UTF-8 bytes. The previous text read failed on a real child with such a name. The census still reads the leader independently to check birth identity, enumerates every numeric entry, and totals RSS and live members of the selected group.
+
+Across seven paired batches, median CPU time per full census fell from 14.09 to 5.67 milliseconds over more than 460 stat reads per census. Both versions identified the same two live group members and refused a changed leader birth. All 278 focused resource and callback cases passed on the qualification base.
+
+The original-parent physical run reached 244 acknowledgements, including 0 FINISH acknowledgements, before its unchanged deadline. The child was reaped and the original lease released. Full physical qualification remains open.
+
+
 ## Keep lifecycle source reads live in the V12 parent
 
 The original parent now captures its fixed lifecycle files after the caller-owned source guard and verifies their complete digest map against the request. Each later guard reopens every file through the same bounded reader and compares the exact bytes. The path set, request profile, callback ordering and before-and-after custody checks remain independently verified. Daemon artifact descriptions also reuse the bounded reader's path validation.

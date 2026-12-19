@@ -435,14 +435,17 @@ def _inventory(roots, *, strict=False, report_owned_disappearance=False):
 def _process(pid):
     """Linux PID identity and group; no command lines or environment retained."""
     try:
-        raw = (Path("/proc") / str(pid) / "stat").read_text()
+        with open(f"/proc/{pid}/stat", "rb") as stream:
+            raw = stream.read()
     except (FileNotFoundError, ProcessLookupError):
         return None
-    fields = raw[raw.rfind(")") + 2:].split()
-    if len(fields) < 22:
+    # The process name is opaque bytes and can itself contain right parens.
+    name_end = raw.rfind(b")")
+    fields = raw[name_end + 2:].split(None, 22)
+    if name_end < 0 or len(fields) < 22:
         raise DaemonResourceError("invalid /proc process identity")
-    return {"pid": pid, "state": fields[0], "parent_pid": int(fields[1]),
-            "group_pid": int(fields[2]), "birth": fields[19],
+    return {"pid": pid, "state": fields[0].decode("ascii"), "parent_pid": int(fields[1]),
+            "group_pid": int(fields[2]), "birth": fields[19].decode("ascii"),
             "rss_bytes": int(fields[21]) * os.sysconf("SC_PAGE_SIZE")}
 
 
@@ -455,12 +458,12 @@ def _group_usage(child):
     if leader is not None and leader["birth"] != child["birth"]:
         raise DaemonResourceError("child PID was reused")
     live, rss = 0, 0
-    entries = list(Path("/proc").iterdir())
+    entries = os.listdir("/proc")
     if len(entries) > 100_000:
         raise DaemonResourceError("process inventory bound exceeded")
-    for entry in entries:
-        if entry.name.isdecimal():
-            process = _process(int(entry.name))
+    for name in entries:
+        if name.isdecimal():
+            process = _process(int(name))
             if process is not None and process["group_pid"] == child["pid"] and process["state"] != "Z":
                 live += 1
                 rss += process["rss_bytes"]
