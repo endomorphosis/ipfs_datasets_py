@@ -3611,3 +3611,85 @@ def test_query_ranking_control_rechecks_input_after_cross_query_scoring(monkeypa
     monkeypatch.setattr(owner, "_query_ranking_control", change_after_scoring)
     with pytest.raises(ValueError, match="changed during scoring"):
         _compare_pattern_queries(args)
+
+
+@pytest.mark.parametrize("change", ["none", "conflicting-alias-labels", "producer-row-digest"])
+def test_retrieval_judgments_join_v4_aliases_to_the_same_train_role(reviewed_context_index_comparison, change):
+    import hashlib
+
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics as owner
+
+    index, candidates, _ = reviewed_context_index_comparison
+    endpoints = {row["id"]: row for row in index["formal_endpoints"]}
+    assert list(endpoints) == ["formal:a:0", "formal:a:1", "formal:a:2",
+                               "formal:b:0", "formal:b:1", "formal:b:2"]
+    for primary, alias in (("formal:a:0", "formal:a:1"), ("formal:b:0", "formal:b:1")):
+        assert {key for key in endpoints[primary] if endpoints[primary][key] != endpoints[alias][key]} == {
+            "id", "producer_row_sha256",
+        }
+
+    def pin(value):
+        return hashlib.sha256(owner._complete_norm_payload_wire(value)).hexdigest()
+
+    index_pin = pin(index)
+    chosen = ["formal:a:1", "formal:a:0"]  # Both ranked aliases consume the producer's depth.
+    binding = dict(source_sha256=hashlib.sha256(b"independent fictional query").hexdigest(),
+                   source_split="holdout", split_sample_id="heldout:judgment-fixture",
+                   source_exposure_group="heldout:judgment-fixture-lineage")
+    rankings = {"raw": {
+        "schema": "legal-joint-retrieval-result/v4", "status": "retrieval_completed", "mode": "raw",
+        "checkpoint_sha256": "a" * 64, "query_input_sha256": "b" * 64, "query_lane_bundle_sha256": "c" * 64,
+        "current_index_handoff_sha256": index_pin, "context_set_sha256": index["context_set_sha256"],
+        "endpoint_admission_version": "v3", "query_split_guard_verified": True,
+        "query_target_access": False, "inference_reference_content_forwarded": False,
+        "legal_applicability_verified": False, "controlling_authority": False,
+        "rows": [dict(id="query", status="retrieved", retrieved_ids=chosen, eligible_rows=len(candidates),
+                      excluded_examples=[], retrieved_endpoint_refs=[deepcopy(endpoints[key]) for key in chosen],
+                      query_input_sha256="b" * 64, query_vector_sha256="d" * 64, **binding)],
+    }}
+    if change == "producer-row-digest":
+        link = rankings["raw"]["rows"][0]["retrieved_endpoint_refs"][0]
+        link["producer_row_sha256"] = endpoints["formal:a:0"]["producer_row_sha256"]
+    references = [{"id": "query", "canonical_ir": deepcopy(candidates[0]["canonical_ir"])}]
+    commitments = dict(rankings=pin(rankings), references=pin(references), candidates=pin(candidates),
+                       current_index_handoff=index_pin)
+    selected = list(endpoints) if change == "conflicting-alias-labels" else [
+        "formal:a:0", "formal:a:2", "formal:b:0", "formal:b:2",
+    ]
+    ledger = {
+        "schema": "complete-norm-retrieval-judgments/v1", "purpose": "evaluation",
+        "input_commitments": commitments, "queries": [{
+            "id": "query", "query_binding": binding,
+            "candidates": [
+                dict(id=key, formal_view_sha256=endpoints[key]["formal_view_sha256"],
+                     semantic_relation="equivalent" if key == "formal:a:0" else "incompatible",
+                     semantic_evidence_sha256="e" * 64,
+                     legal_applicability="applicable" if key == "formal:a:0" else "inapplicable",
+                     applicability_evidence_sha256="f" * 64)
+                for key in selected
+            ],
+        }],
+    }
+    options = dict(expected_rankings_sha256=commitments["rankings"], expected_reference_rows_sha256=commitments["references"],
+                   expected_candidate_rows_sha256=commitments["candidates"], ranking_depth=2, cutoffs=(1, 2),
+                   current_index_handoff=index, expected_current_index_handoff_sha256=index_pin,
+                   judgment_ledger=ledger, expected_judgment_ledger_sha256=pin(ledger))
+    evaluate = owner.evaluate_complete_norm_retrieval_rankings
+    if change != "none":
+        message = ("eligible distinct candidate requires" if change == "conflicting-alias-labels"
+                   else "ranked producer endpoint differs from committed index endpoint")
+        with pytest.raises(ValueError, match=message):
+            evaluate(rankings, references, candidates, **options)
+        return
+
+    report = evaluate(rankings, references, candidates, **options)
+    assert report["candidate_bank_bound_to_producer_index"] is True
+    assert report["evaluation_review_authentication_verified"] is False
+    assert report["methods"]["raw"]["cases"][0]["ranked_candidate_ids"] == chosen
+    semantic = report["semantic_relevance_metrics"]
+    assert semantic["eligible_distinct_label_counts"] == {"compatible": 1, "incompatible": 3, "unknown": 0, "analogy": 0}
+    assert semantic["methods"]["raw"]["1"]["hit_rate"] == 1
+    assert semantic["methods"]["raw"]["2"]["distinct_ranked_label_counts"] == {
+        "compatible": 1, "incompatible": 0, "unknown": 0, "analogy": 0,
+    }
+    assert report["legal_applicability_metrics"]["methods"]["raw"]["1"]["hit_rate"] == 1

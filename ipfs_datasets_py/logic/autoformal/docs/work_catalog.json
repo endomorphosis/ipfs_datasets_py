@@ -42353,6 +42353,17 @@
       "required_for_catalog_check": false,
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY",
       "scope": "Successful native-translation linkage and exact saved envelope grammar replay with scoped audit records."
+    },
+    {
+      "evidence_ordinal": 756,
+      "id": "retained-train-aliases-and-managed-envelope-20261219",
+      "path": "/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/retained-train-aliases-and-managed-envelope-20261219.json",
+      "observed_bytes": 2370,
+      "observed_sha256": "acee50cbef51e59b70877bb1b9b993101834a9c58e5a4de37d0526c0c3e91458",
+      "root": "artifact_workspace",
+      "required_for_catalog_check": false,
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY",
+      "scope": "Exact reviewed TRAIN alias judgment checks, request lifecycle, and fictional decoder observations."
     }
   ]
 }

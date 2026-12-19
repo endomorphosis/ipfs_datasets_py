@@ -15067,3 +15067,11 @@ Forward compilation and source-withheld rendering share a guard for restrictions
 US Code release validation and legacy Viewer metadata reissue require the bound admission report to match the package's source revision, release point, profile, schema and build. Reissue checks those identities before reading Parquet shards. Seven stale-report controls reproduced the defect, and all 78 packaging tests passed locally.
 
 The retained fictional retrieval panel reproduced 324 cutoff indicators and nine aggregates across lexical BM25, frozen GTE and aligned joint rankings. Three original payload inputs remain unavailable at their recorded paths, so that replay used saved rankings and pair diagnostics. The 3,072 MiB field-layout arm and the 512 MiB Native proof-cache check both stopped at the existing scheduler before launch. No fresh scientific or statutory qualification follows from these checks.
+
+### Shared TRAIN judgments for exact V4 aliases
+
+V4 retrieval scoring validates every physical ranked row and its producer digest against the selected index. Rows with identical reviewed TRAIN roles share the independent relevance and applicability judgments even when their physical IDs and corresponding producer digests differ. Conflicting alias labels are refused. Aliases retain their ranks and consume the same comparison budget as before. Two previous failures reproduced, and the 110 selected scoring cases now pass. An existing three-query GTE comparison used four eligible views per query and recorded no learned rank-one gain. Independent relevance and applicability judgments across source groups remain open.
+
+The source-only envelope worker fixture now obtains lifecycle pins from its selected generation profile. The source-only and rich callers and their saved readback controls passed in the 29-case composed run.
+
+The standard arm on three signed fictional holdouts emitted 233 tokens and returned two incomplete outputs and one invalid output, with zero exact complete targets. The envelope arm received no lease in the matched window or the later capacity check. The saved baseline can be paired with a future envelope observation on these exact bytes. This run establishes no comparative or statutory quality.

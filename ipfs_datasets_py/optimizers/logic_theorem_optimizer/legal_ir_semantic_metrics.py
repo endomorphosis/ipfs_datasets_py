@@ -3413,8 +3413,11 @@ def _reviewed_retrieval_judgment_population(
             or len(ledger["queries"]) != len(query_bindings)):
         raise ValueError("closed evaluation-only judgment ledger must bind the comparison inputs")
 
+    # The verified producer row digest includes the retrieval row ID.
+    # It binds that physical row but does not distinguish TRAIN roles.
     role = {
-        cid: _complete_norm_payload_wire({key: value for key, value in endpoint.items() if key != "id"})
+        cid: _complete_norm_payload_wire({key: value for key, value in endpoint.items()
+                                          if key not in {"id", "producer_row_sha256"}})
         for cid, endpoint in indexed_endpoints.items()
     }
     populations = {}

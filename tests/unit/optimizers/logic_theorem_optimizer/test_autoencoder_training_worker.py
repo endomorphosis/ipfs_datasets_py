@@ -15306,6 +15306,9 @@ def test_reviewed_llama_envelope_policy_reaches_existing_request_and_callback(tm
 
     _, _, request, write = requests._reviewed_profiled_request_data(tmp_path, rich)
     request["generation_policy"]["generation_profile"] = "builtin-llama-json-envelope-kv/v1"
+    request["lifecycle_source_sha256"] = requests.inference._reviewed_evaluation_lifecycle_source_sha256(
+        **requests.inference._reviewed_evaluation_lifecycle_options(request)
+    )
     _, _, observed = requests.inference._read_reviewed_evaluation_request(write())
     assert observed == request
     policy_path = tmp_path / "callback"
