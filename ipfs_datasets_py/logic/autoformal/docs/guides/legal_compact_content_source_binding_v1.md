@@ -124,7 +124,9 @@ consumer separately. The preview reads Git objects offline. It leaves
 working trees, refs and recorded evidence untouched.
 
 The comparison follows exact SHA-256 literals from changed Python files in
-`logic/syntax_core` and from `optimizers/logic_theorem_optimizer/legal_ir_eval_splits.py`
+`logic/syntax_core`, `optimizers/logic_theorem_optimizer/legal_ir_eval_splits.py`,
+`optimizers/logic_theorem_optimizer/autoencoder_training_worker.py`
+and `logic/autoformal/legal_source_span_entity_join_v1.py`
 into `logic/autoformal`, `logic/formalization/autoencoder`
 and `tests/unit/logic/autoformal`. It cannot discover a digest that was
 already stale at the start, a dynamically computed hash, or a consumer
@@ -172,13 +174,36 @@ For LIR-02 and LIR-20, run
 before reusing receipts. This checks the installed worker, the binding
 and both receipt consumers through the catalog. It also checks the
 [source inventory](legal_compact_source_context_inventory_v1.md) and
-its split policy. It performs no model inference. The installed source binding and context inventory both pin the worker
-at `a318c092d20cfe57bcccb1ea4ff963fc55a2886cc8e25722e412455bc8a697cf`.
-The earlier recorded worker digests were
+its split policy. It performs no model inference.
+
+The source binding and context inventory in the reviewed integration pin the worker
+at `f97759e7798a9fb73b241352d602ff57082afc427ef603aad700f24a36675406`.
+The crosswalk pins the span join at
+`c64cbeec1be3587082495800718f18742417c5db55e7003a28bbb6dbb6476b93`.
+Earlier recorded worker digests include
+`a318c092d20cfe57bcccb1ea4ff963fc55a2886cc8e25722e412455bc8a697cf`,
 `080cc990ae785ec4d44e2e416dba49ad9eaeeef36117e0107105735be92ccbfb`
 and `cef9f9d9010567ca9f48f0940771dab6a960ba6e2751b744cf1c2013c25243eb`.
 A new worker needs a fresh check of its own callers. Keep a historical
 capture with its recorded implementation and preserve its disposition.
+
+### Follow simultaneous worker and span changes
+
+The training worker feeds both the content binding and the context inventory. The candidate crosswalk also depends on the span join. If both inputs change, updating only the worker omits one of the two digests in the crosswalk. Review the complete diff together.
+
+To replay a local example, compare the same reviewed commit with the tree before the repair and the tree after the repair.
+
+```bash
+before=05bb02526bd910c7ab93db97f27a5434cb7cb954
+pending=ea7ef4ca33b1f2265222a674cfdd9f08c46d3acc
+updated=7ff97e199525f4a94d28398f4bbed85d0acfa5a7
+python3 -BIS scripts/ops/legal_ir/preview_compact_producer_pins.py "$before" "$pending" --patch
+python3 -BIS scripts/ops/legal_ir/preview_compact_producer_pins.py "$before" "$updated"
+```
+
+The first command intentionally exits 1 with ten proposed replacements across eight files. The second exits 0 and reports all eight consumers current. The original tests reproduced 16 failures on the earlier tree. Updating the worker references left four failures. Updating both paths resolved all 16. The 49 focused checks include four new regressions.
+
+The preview refuses to propagate an independent edit to a reached consumer. Compare that edit separately before updating any reference. A historical receipt keeps the source identities under which it was produced.
 
 ## Receipt and vector reuse
 

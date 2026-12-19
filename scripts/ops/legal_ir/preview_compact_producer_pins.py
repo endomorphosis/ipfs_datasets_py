@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Preview literal source-pin updates after syntax or split-policy edits in two local commits.
+"""Preview literal source-pin updates between two local Git commits.
 
-The first commit must already have reviewed pins. Only changes to syntax_core
-and legal_ir_eval_splits seed this comparison. Review edits to
-any reached consumer separately. No checkout, ref, model, cache, checkpoint or receipt is modified.
+The first commit must already have reviewed pins. Changes to syntax_core,
+legal_ir_eval_splits, autoencoder_training_worker and the source span
+entity join seed this comparison.
+Review edits to any reached consumer separately. No checkout, ref, model, cache, checkpoint or receipt is modified.
 """
 from __future__ import annotations
 
@@ -23,6 +24,8 @@ import sys
 
 SYNTAX = "ipfs_datasets_py/logic/syntax_core/"
 SPLITS = "ipfs_datasets_py/optimizers/logic_theorem_optimizer/legal_ir_eval_splits.py"
+WORKER = "ipfs_datasets_py/optimizers/logic_theorem_optimizer/autoencoder_training_worker.py"
+SPAN_JOIN = "ipfs_datasets_py/logic/autoformal/legal_source_span_entity_join_v1.py"
 CONSUMERS = (
     "ipfs_datasets_py/logic/autoformal/",
     "ipfs_datasets_py/logic/formalization/autoencoder/",
@@ -50,7 +53,7 @@ def _snapshot(repo: Path, commit: str) -> dict[str, bytes]:
         raise ValueError("supply full local commit IDs")
     if _git(repo, "cat-file", "-t", commit) != b"commit\n":
         raise ValueError("expected a commit object")
-    rows = _git(repo, "ls-tree", "-r", "-z", "-l", commit, "--", SYNTAX, SPLITS, *CONSUMERS)
+    rows = _git(repo, "ls-tree", "-r", "-z", "-l", commit, "--", SYNTAX, SPLITS, WORKER, *CONSUMERS)
     files = {}
     for row in rows.split(b"\0"):
         if not row.endswith(b".py"):
@@ -102,10 +105,11 @@ def preview(before: dict[str, bytes], after: dict[str, bytes]) -> tuple[dict, di
     sources = {p for p in before if p.startswith(SYNTAX)}
     if not sources or sources != {p for p in after if p.startswith(SYNTAX)}:
         raise ValueError("expected matching syntax_core source paths")
-    if (SPLITS in before) != (SPLITS in after):
-        raise ValueError("missing split-policy source")
-    if SPLITS in before:
-        sources.add(SPLITS)
+    for path, label in ((SPLITS, "split-policy"), (WORKER, "training-worker"), (SPAN_JOIN, "span-join")):
+        if (path in before) != (path in after):
+            raise ValueError(f"missing {label} source")
+        if path in before:
+            sources.add(path)
     changed = sorted(p for p in sources if before[p] != after[p])
     # The current tree can introduce a new reference to a stale digest, so
     # inspect both trees. Edited consumers never receive a partial rewrite.

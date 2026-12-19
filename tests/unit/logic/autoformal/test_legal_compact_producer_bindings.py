@@ -399,3 +399,76 @@ def test_catalog_receipt_checks_the_current_algebra_dependency_chain(tmp_path, c
     target.write_bytes(original[:-1] + bytes([original[-1] ^ 1]))
     with pytest.raises(receipt.ReceiptBoundCatalogGenerationError, match="raw hash changed"):
         receipt.custody._read_identity(target, expected, pin["bytes"])
+
+
+def test_worker_preview_reaches_both_branches_and_skips_already_updated_pins():
+    from hashlib import sha256
+
+    pins, (syntax, inventory, binding, test), original, _, _ = _syntax_pin_snapshots()
+    worker = "ipfs_datasets_py/optimizers/logic_theorem_optimizer/autoencoder_training_worker.py"
+    cache = pins.CONSUMERS[0] + "cache.py"
+
+    def points_to(blob):
+        return f'OWNER = "{sha256(blob).hexdigest()}"\n'.encode()
+
+    def cohort(code):
+        inputs = b"# input\n" + points_to(code)
+        boundary = b"# binding\n" + points_to(code)
+        return {syntax: original[syntax], worker: code, inventory: inputs, cache: points_to(inputs),
+                binding: boundary, test: points_to(boundary)}
+
+    before = cohort(b"PROJECTION = 1\n")
+    expected = cohort(b"PROJECTION = 2\n")
+    after = before | {worker: expected[worker]}
+    report, draft = pins.preview(before, after)
+    assert set(report["input_changes"]) == {worker}
+    assert set(draft) == {binding, inventory, cache, test}
+    assert after | draft == expected
+    partial = after | {binding: expected[binding]}
+    report, pending = pins.preview(before, partial)
+    assert report["consumers"][binding]["status"] == "current"
+    assert set(pending) == {inventory, cache, test}
+    assert partial | pending == expected
+    assert pins.preview(before, expected)[1] == {}
+    assert before == cohort(b"PROJECTION = 1\n")
+
+    with pytest.raises(ValueError, match="independent change"):
+        pins.preview(before, after | {cache: b"OTHER = True\n"})
+
+
+@pytest.mark.parametrize("missing", ["before", "after"])
+def test_worker_preview_rejects_one_sided_worker(missing):
+    pins, _, before, after, _ = _syntax_pin_snapshots()
+    worker = "ipfs_datasets_py/optimizers/logic_theorem_optimizer/autoencoder_training_worker.py"
+    (after if missing == "before" else before)[worker] = b"PROJECTION = 1\n"
+    with pytest.raises(ValueError, match="missing training-worker"):
+        pins.preview(before, after)
+
+
+def test_preview_keeps_both_changed_inputs_to_the_source_crosswalk():
+    from hashlib import sha256
+
+    pins, (syntax, inventory, _, _), original, _, _ = _syntax_pin_snapshots()
+    join = pins.CONSUMERS[0] + "legal_source_span_entity_join_v1.py"
+    worker = "ipfs_datasets_py/optimizers/logic_theorem_optimizer/autoencoder_training_worker.py"
+    crosswalk = pins.CONSUMERS[0] + "crosswalk.py"
+
+    def sources(worker_body, join_body):
+        def uses(*values):
+            return ("PINS = " + repr(tuple(sha256(b).hexdigest() for b in values)) + "\n").encode()
+
+        cache = uses(worker_body)
+        return {syntax: original[syntax], worker: worker_body, join: join_body,
+                inventory: cache, crosswalk: uses(cache, join_body)}
+
+    old = sources(b"MODE = 0\n", b"LOCAL = True\n")
+    expected = sources(b"MODE = 1\n", b"LOCAL = False\n")
+    actual = old | {worker: expected[worker], join: expected[join]}
+    report, draft = pins.preview(old, actual)
+    assert set(report["input_changes"]) == {worker, join}
+    assert report["consumers"][crosswalk]["sources"] == sorted([inventory, join])
+    assert report["consumers"][crosswalk]["occurrences"] == 2
+    assert actual | draft == expected
+    assert pins.preview(old, expected)[1] == {}
+    with pytest.raises(ValueError, match="missing span-join"):
+        pins.preview(old, {k: v for k, v in actual.items() if k != join})
