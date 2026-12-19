@@ -10385,7 +10385,7 @@ def source_bound_physical_multi_use_packet(tmp_path_factory, request):
     history = root / "history"
     history.mkdir()
     seed = _source_bound_multi_use_source_history_case(history, reverse_duty_uses=request.param)
-    return _source_bound_physical_context_packet(root, source_history_case=seed,
+    return _source_bound_physical_context_packet(root, source_history_case=seed, capture_archive=True,
         definition_application_profile="nested-multi-use-whole-norm-definition-expansion/v1")
 
 
@@ -10621,3 +10621,237 @@ def test_source_bound_physical_multi_use_projects_checked_corpus_occurrences(
     incomplete = dict(bindings, theorem_bindings=bindings["theorem_bindings"][:-1])
     with pytest.raises(release.ReleaseCoordinatorError, match="cover every checked declaration exactly once"):
         release._checked_corpus_occurrence_rows(units, corpus_rows, coverage, incomplete)
+
+
+@pytest.fixture(scope="module")
+def retained_grouped_corpus_projection(source_bound_physical_multi_use_packet):
+    from ipfs_datasets_py.logic.autoformal import (
+        legal_corpus_definition_use_native_v2 as native,
+        legal_corpus_shared_lake as shared,
+        legal_release_coordinator_v1 as release,
+    )
+    from tests.unit.logic.autoformal.test_corpus_source_bindings import _lir02_current_source_trust
+
+    packet = source_bound_physical_multi_use_packet
+    graph = packet["control"]["graph"]
+    current = _physical_v4_review_observation_inputs(packet["control"])
+    current["at_time_utc"] = _physical_v4_review_time_offset(current["at_time_utc"], 1)
+    current["current_source_binding_trust"] = _lir02_current_source_trust(
+        packet["source_options"]["bound_component_inputs"], current["at_time_utc"])
+    options = dict(expected_request_sha256=packet["request_sha256"], current_review=current,
+                   expected_reviewed_corpus_graph=(packet["request"]["pins"]["graph"], graph["record_cid"]),
+                   **packet["source_options"])
+    original = release._replay_uscode_release_closure_v4(
+        packet["raw"], _checked_grouped_corpus=True, **options)
+    args, preparation_options = source_bound_physical_realization_inputs(
+        packet, definition_application_profile=shared.REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE)
+    offered = shared.prepare_reviewed_physical_definition_realization_corpus_v2(*args, **preparation_options)
+    manifest = offered.to_dict()
+    receipt = native._reviewed_physical_definition_realization_receipt_binding(
+        manifest, args[2], source_bound=True,
+        instance_identity_profile=preparation_options["instance_identity_profile"],
+        definition_application_profile=preparation_options["definition_application_profile"])
+    units = manifest["units"]
+    coverage = {
+        "ordered_unit_ids": [unit["unit_id"] for unit in units],
+        "obligations": [{"declaration": name, "axiom_dependencies": []}
+                        for name in manifest["preservation_obligations"]],
+        "compiled_artifacts": [
+            {"path": "compiled/" + module.replace(".", "/") + ".olean", "bytes": len(module),
+             "sha256": hashlib.sha256(module.encode()).hexdigest()}
+            for module in manifest["expected_modules"]
+        ],
+    }
+    scope = release._reviewed_multi_use_component_application_scope(manifest, graph, receipt, receipt)
+    realization_module = manifest["definition_application_obligations"][0].rpartition(".")[0]
+    realization_path = "compiled/" + realization_module.replace(".", "/") + ".olean"
+    artifact, = [row for row in coverage["compiled_artifacts"] if row["path"] == realization_path]
+    observed_review = original["current_review_observation"]
+    history = seal_record({
+        **{key: value for key, value in observed_review.items()
+           if key not in {"record_cid", "cid_scope", "request_sha256"}},
+        "schema": "legal-corpus-source-bound-physical-current-review-observation/v1",
+        "physical_request_sha256": packet["request_sha256"],
+    })
+    checked = seal_record({
+        "schema": "legal-corpus-source-bound-physical-checked-whole-project-observation/v1",
+        **{key: original[key] for key in ("graph_sha256", "admission_sha256", "preservation_sha256",
+                                         "bound_component_inputs_sha256", "bound_component_identity")},
+        **coverage, **scope,
+        "definition_application_obligations": manifest["definition_application_obligations"],
+        "definition_application_compiled_artifact": artifact,
+        "fixture_only": True,
+        "physical_request_sha256": packet["request_sha256"],
+        "current_review_observation_cid": history["record_cid"],
+        "formal_assumptions": receipt["formal_assumptions"],
+        "checked_under_explicit_hypotheses": True,
+        "source_definition_premise_required": True,
+        "proof_authority": False,
+        "retained_receipt_sha256": hashlib.sha256(release._canonical(receipt)).hexdigest(),
+        "retained_packet_sha256": hashlib.sha256(b"authored grouped replay fixture").hexdigest(),
+    })
+    bindings = json.loads(dict(offered.files)["definition-realization-input-bindings.json"])
+    rows = release._checked_corpus_occurrence_rows(units, original["verified_corpus_row_bindings"], checked, bindings)
+    record = seal_record({
+        "schema": "legal-source-bound-checked-corpus-occurrences/v1",
+        "graph_sha256": original["graph_sha256"],
+        "graph_cid": graph["record_cid"],
+        "physical_request_sha256": packet["request_sha256"],
+        "current_review_observation_cid": history["record_cid"],
+        "checked_whole_project_observation_cid": checked["record_cid"],
+        "checked_under_explicit_hypotheses": True,
+        "formal_assumptions": receipt["formal_assumptions"],
+        "source_definition_premise_required": True,
+        "fixture_only": True,
+        "proof_authority": False,
+        "admitted": False,
+        "release_ready": False,
+        "training_mask": 0,
+        "evaluation_gold_mask": 0,
+        "rows": rows,
+    })
+    return options, original, (record, history, checked, units, (manifest, receipt))
+
+
+def _replay_grouped_historical_fixture(packet, options, projection, **retained_inputs):
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+
+    source_options = release._physical_bound_source_selection(
+        options["bound_component_inputs"], options["expected_bound_component_inputs_sha256"])
+    selection = release._physical_v4_current_review_selection(options["current_review"], source_bound=True)
+    openings = release._physical_source_openings()
+    observations = []
+
+    def observe(context):
+        assert (context["pins"]["graph"], context["graph"]["record_cid"]) == options["expected_reviewed_corpus_graph"]
+        review = release._observe_physical_v4_current_review(
+            context, selection, source_options=source_options, opening_reuse=openings)
+        # The original managed archive is absent. The test supplies an authored
+        # historical projection only inside the existing physical observer.
+        scope = release._replay_retained_multi_use_application_scope(context, projection, review)
+        observations.append((review, scope))
+
+    result = release._validate_uscode_release_physical_closure(
+        packet["raw"], expected_request_sha256=options["expected_request_sha256"],
+        reviewed_version=4, _native_transport="direct-packet/v1", _observe_checked_context=observe,
+        _bound_source_options=source_options, _include_verified_corpus_row_bindings=True,
+        _opening_reuse=openings, _grouped_corpus_scope="retained", **retained_inputs)
+    (review, scope), = observations
+    result["current_review_observation"] = review
+    result["retained_checked_corpus_occurrences"] = release._retained_checked_corpus_observation(
+        projection, result, review, scope)
+    return result
+
+
+def test_source_bound_physical_multi_use_replays_retained_checked_corpus(
+        source_bound_physical_multi_use_packet, retained_grouped_corpus_projection):
+    from contextlib import ExitStack
+
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+
+    packet = source_bound_physical_multi_use_packet
+    options, original, projection = retained_grouped_corpus_projection
+    record, _, checked, _, _ = projection
+    with pytest.raises(release.ReleaseCoordinatorError, match="joint source-use whole-norm physical profile"):
+        release.validate_uscode_release_closure_v4(packet["raw"], **options)
+    raw = release._canonical(record)
+    archive = {
+        "occurrences_raw": raw, "expected_occurrences_sha256": "0" * 64,
+        "review_raw": b"", "checked_project_raw": b"", "packet_files": [],
+    }
+    with pytest.raises(ValueError, match="(?i)digest|SHA256"):
+        release.validate_uscode_release_closure_v4(packet["raw"], retained_checked_corpus_archive=archive, **options)
+    original_file_result = _replay_grouped_historical_fixture(packet, options, projection)
+
+    originals = (*packet["original_files"], packet["original_paired_root"])
+    with ExitStack() as restore:
+        for path in originals:
+            detached_path = path.rename(path.with_name(path.name + ".grouped-test-original"))
+            restore.callback(detached_path.rename, path)
+        assert all(not path.exists() for path in originals)
+        retained_tables = release._physical_v4_retained_input_snapshot(True, packet["archived_tables"])
+        detached = _replay_grouped_historical_fixture(packet, options, projection,
+            replay_retained_artifacts=True, _retained_paired_cache_files=retained_tables)
+        assert all(not path.exists() for path in originals)
+    assert detached["physical_input_replay"] == "embedded-reviewed-artifacts"
+    assert detached["original_physical_custody_reestablished"] is False
+    assert all(path.exists() for path in originals)
+
+    for result in (original_file_result, detached):
+        assert_release_v3_byte_authority_only(result)
+        assert result["fixture_only"] is True and result["native_receipt_replayed"] is False
+        for field in ("current_review_observation", "physical_crosswalk", "graph_sha256",
+                      "reviewed_crosswalk_sha256", "verified_corpus_row_bindings"):
+            assert result[field] == original[field]
+        retained = result["retained_checked_corpus_occurrences"]
+        assert retained["scope"] == "retained-conditional-observation"
+        assert retained["record"] == record
+        for field in ("definition_application_profile", "definition_applications_sha256",
+                      "definition_use_record_cids", "checked_definition_applications",
+                      "definition_application_compiled_artifact", "fixture_only"):
+            assert retained[field] == checked[field]
+        assert retained["current_review_observation_cid"] == original["current_review_observation"]["record_cid"]
+        assert retained["retained_receipt_sha256"] == checked["retained_receipt_sha256"]
+        assert retained["retained_packet_sha256"] == checked["retained_packet_sha256"]
+        assert retained["native_execution_performed"] is retained["proof_authority"] is False
+        assert "checked_whole_project_observation" not in result
+        rows = retained["record"]["rows"]
+        assert [row["corpus_row"] for row in rows] == result["verified_corpus_row_bindings"]
+        assert len({row["corpus_row"]["entry_cid"] for row in rows}) == 1
+        assert [row["corpus_row"]["source_occurrence_cid"] for row in rows] == [
+            row["source_occurrence_cid"] for row in result["physical_crosswalk"]["unit_bindings"]]
+        assert len({row["corpus_row"]["source_occurrence_cid"] for row in rows}) == 4
+        assert sum(len(row["checked_declarations"]) for row in rows) == 38
+
+
+@pytest.mark.parametrize("damage", [
+    "row", "application-order", "application-artifact", "application-fixture-flag",
+    "application-derived-selection", "source-trust",
+])
+def test_source_bound_physical_multi_use_refuses_wrong_retained_join(
+        source_bound_physical_multi_use_packet, retained_grouped_corpus_projection, damage):
+    from copy import deepcopy
+
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+    from tests.unit.logic.autoformal.test_corpus_source_bindings import _lir02_current_source_trust
+
+    packet = source_bound_physical_multi_use_packet
+    options, _, projection = retained_grouped_corpus_projection
+    record, review, checked, units, grouped = deepcopy(projection)
+    options = dict(options)
+    if damage == "source-trust":
+        current = dict(options["current_review"])
+        current["current_source_binding_trust"] = _lir02_current_source_trust(
+            options["bound_component_inputs"], current["at_time_utc"], revoked=True)
+        options["current_review"] = current
+        error = "current_trust_principal_revoked"
+    elif damage == "row":
+        # The archive can name a different physical row with the same signed
+        # source occurrence. Only replay of the pinned crosswalk can rule that out.
+        record["rows"][2]["corpus_row"]["entry_cid"] = cid("different physical corpus entry")
+        error = "retained checked corpus archive differs from current review or verified corpus rows"
+    else:
+        if damage == "application-order":
+            duty, = [group for group in checked["checked_definition_applications"] if len(group["uses"]) == 2]
+            duty["uses"].reverse()
+        elif damage == "application-fixture-flag":
+            checked["fixture_only"] = 1
+        elif damage == "application-derived-selection":
+            manifest, receipt = grouped
+            # The grouped projection links the signed graph and uses but does not
+            # consume these selected occurrence labels. Current typed replay does.
+            manifest["selection"]["occurrences"][0]["ordinal"] += 1
+            receipt["selection"] = manifest["selection"]
+            scope = release._reviewed_multi_use_component_application_scope(
+                manifest, packet["control"]["graph"], receipt, receipt)
+            assert all(checked[field] == value for field, value in scope.items())
+        else:
+            checked["definition_application_compiled_artifact"] = next(
+                artifact for artifact in checked["compiled_artifacts"]
+                if artifact != checked["definition_application_compiled_artifact"])
+        checked = seal_record({key: value for key, value in checked.items() if key not in {"record_cid", "cid_scope"}})
+        record["checked_whole_project_observation_cid"] = checked["record_cid"]
+        error = r"(?i)retained checked corpus.*(?:application|artifact)"
+    record = seal_record({key: value for key, value in record.items() if key not in {"record_cid", "cid_scope"}})
+    with pytest.raises(ValueError, match=error):
+        _replay_grouped_historical_fixture(packet, options, (record, review, checked, units, grouped))
