@@ -325,6 +325,9 @@ class TrustedFeedbackTrainer:
                 if not _feedback_is_trusted(item, proof_record, guard_layers=guard_layers):
                     block("untrusted_count", "untrusted_or_unverified_feedback")
                     continue
+                if proof_record is None and not _legacy_feedback_view_matches(item, guard_layers):
+                    block("guardrail_blocked_count", "feedback_target_view_mismatch")
+                    continue
                 target = targets.get(proof_record.obligation_id) if proof_record is not None else None
                 sample_id = (target.sample_id if type(target) is ProofFeedbackTrainingTarget
                              else _sample_id(item, proof_record))
@@ -881,6 +884,25 @@ def _feedback_id(
         _json_ready(item), ensure_ascii=True, separators=(",", ":"), sort_keys=True
     )
     return "trusted-feedback-" + hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+_FEEDBACK_VIEW_FIELDS = ("legal_ir_view", "target_component", "target_view")
+
+
+def _legacy_feedback_view_matches(
+    item: Mapping[str, Any], guard_layers: Sequence[Mapping[str, Any]],
+) -> bool:
+    """An enclosing view restricts the child's explicit view selectors."""
+    def views(layers: Sequence[Mapping[str, Any]]) -> set[str]:
+        return {
+            view for layer in layers for key in _FEEDBACK_VIEW_FIELDS
+            if (view := str(layer.get(key) or "").strip())
+        }
+
+    enclosing_views = views(guard_layers)
+    return not enclosing_views or (
+        len(enclosing_views) == 1 and views((item,)) == enclosing_views
+    )
 
 
 _FEEDBACK_SAMPLE_ID_FIELDS = ("sample_id", "training_sample_id", "legal_sample_id")

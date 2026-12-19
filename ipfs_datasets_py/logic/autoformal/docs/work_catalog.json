@@ -42364,6 +42364,17 @@
       "required_for_catalog_check": false,
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY",
       "scope": "Exact reviewed TRAIN alias judgment checks, request lifecycle, and fictional decoder observations."
+    },
+    {
+      "evidence_ordinal": 757,
+      "id": "independent-retrieval-review-and-legalir-boundaries-20261219",
+      "path": "/home/barberb/codex-recovery/2026-12-16/current-blank-retrieval-judgments-OpYpdJLw/independent-retrieval-review-and-legalir-boundaries-20261219.json",
+      "observed_bytes": 5563,
+      "observed_sha256": "04da66d473601d155934bdd6312385f128ed19ff3ec6fb0d463188f00906632f",
+      "root": "artifact_workspace",
+      "required_for_catalog_check": false,
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY",
+      "scope": "Rank-blind reviewed retrieval packet and controls for parser coordination, feedback views and benchmark replay."
     }
   ]
 }

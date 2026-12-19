@@ -149,6 +149,9 @@ _ACTION_COORDINATION_RE: Final = re.compile(
     r"\b(?:and|or|nor)\b[\s,]*(?:(?P<sequence>then|afterward|thereafter)\b[\s,]*)?",
     re.IGNORECASE,
 )
+_ACTION_COORDINATION_ADVERB_RE: Final = re.compile(
+    r"\A(?:also|additionally|alternatively|else)\b[\s,]+",
+)
 _CARDINAL_COMPARATOR: Final = (
     r"(?:at least|at most|exactly|(?:(?:no|not) )?(?:more|less|fewer) than|"
     r"(?:a )?(?:minimum|maximum) of)"
@@ -826,10 +829,15 @@ def _unrepresented_action_coordination(value: object, actions: Sequence[str]) ->
         if any(quoted[match.start():match.end()]):
             continue
         tail = _readable_atom_key(text[match.end():])
+        # A coordination adverb can precede the verb. Keep checking the
+        # original tail too, and require a known verb for either reading.
+        after_adverb = _ACTION_COORDINATION_ADVERB_RE.sub("", tail, count=1)
         if tail and (
             match["sequence"]
-            or tail in verbs
-            or any(tail.startswith(verb + " ") for verb in verbs)
+            or any(
+                continuation in verbs or any(continuation.startswith(verb + " ") for verb in verbs)
+                for continuation in {tail, after_adverb}
+            )
         ):
             return True
     return False

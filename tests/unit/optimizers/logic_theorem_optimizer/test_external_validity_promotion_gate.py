@@ -1237,3 +1237,39 @@ def test_benchmark_selection_survives_submitted_report_callbacks(source):
     assert selected == submitted
     assert not result.accepted
     assert "external_benchmark_scores:selected_population_mismatch" in result.failures
+
+
+@pytest.mark.parametrize(("current", "omissions"), (
+    (True, ()),
+    (True, ("measured_validity",)),
+    (True, ("generation_dispositions",)),
+    (True, ("measured_validity", "generation_dispositions")),
+    (False, ("measured_validity", "generation_dispositions")),
+))
+@pytest.mark.parametrize("consumer", ["promotion", "compiler_replay"])
+def test_selected_benchmark_requires_summaries_for_prediction_bound_rows(current, omissions, consumer):
+    producer = _actual_external_benchmark_report(return_producer=True)
+    selection = producer.promotion_selection()
+    report = producer.to_dict()
+    assert report["accepted"] is True
+    assert report["measured_validity"]["packet_count"] == report["generation_dispositions"]["packet_count"] == 2
+    if not current:
+        # The archival wire predates prediction and per-packet anchor commitments.
+        for row in report["external_validity"]["packet_results"]:
+            row.pop("prediction_digest")
+            row.pop("source_anchor_counts")
+        report.pop("source_anchor_coverage")
+        selection["packet_results_digest"] = _result_pin(report)
+    for name in omissions:
+        report.pop(name)
+    assert _result_pin(report) == selection["packet_results_digest"]
+    packet = _complete_evidence()
+    packet["expected_external_benchmark"] = selection
+    packet["evidence"]["external_benchmark_scores"] = _bind(report)
+
+    expected_failures = [f"external_benchmark_scores:{name}_mismatch" for name in omissions] if current else []
+    result = (external_validity_promotion_gate(packet) if consumer == "promotion" else
+              _compiler_population_replay({"external_validity_evidence": packet}))
+    assert result.metrics["evidence_domains"]["external_benchmark_scores"]["selected_results_reconciled"] is True
+    assert result.accepted is (not expected_failures), result.failures
+    assert result.failures == expected_failures
