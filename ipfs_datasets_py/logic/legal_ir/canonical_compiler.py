@@ -1507,7 +1507,9 @@ def _project_source_legal_norms(
                 excluded_norms.add(index)
             elif begin in wrapped_exclusive_scopes:
                 wrapped_scope_norms[index] = (wrapped_exclusive_scopes[begin], finish)
-            elif (limit_end := wrapped_scope_limit_end(source, finish, quoted=quoted)) is not None:
+            elif (limit_end := wrapped_scope_limit_end(
+                source, finish, quoted=quoted, after_condition=bool(_many_values(data.get("conditions"))),
+            )) is not None:
                 wrapped_scope_norms[index] = (begin, limit_end)
             owned.append((start, end))
         for field in ("conditions", "exceptions", "temporal_constraints", "overrides", "procedure"):

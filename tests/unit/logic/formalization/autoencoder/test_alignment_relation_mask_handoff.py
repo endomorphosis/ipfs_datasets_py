@@ -1111,6 +1111,7 @@ def test_reviewed_v4_train_requires_consistent_declared_split_jurisdiction(
 @pytest.mark.parametrize("enrollment", [
     "protected_dependency", "train_dependency", "unrelated_protected",
     "protected_dependency_alias", "train_dependency_alias",
+    "protected_dependency_subspan", "train_dependency_subspan",
 ])
 def test_reviewed_pair_masks_respect_enrolled_governing_definition(request, version, enrollment):
     from dataclasses import replace
@@ -1121,13 +1122,24 @@ def test_reviewed_pair_masks_respect_enrolled_governing_definition(request, vers
     body = inputs["body"]
     entry = next(iter(inputs["endpoint_admissions"].values()))
     declared = entry["kwargs"]["preparation_inputs"]["declaration"]["units"]
-    definition_id = next(unit["unit_id"] for unit in declared if unit["kind"] == "definition")
+    declared_definition = next(unit for unit in declared if unit["kind"] == "definition")
+    definition_id = declared_definition["unit_id"]
     definition = next(unit for unit in entry["report"]["units"] if unit["unit_id"] == definition_id)
     assert definition_id not in {endpoint["unit_id"] for side in ("source", "formal")
                                  for endpoint in body[side + "_endpoints"]}
     manifest = splits.LegalIRSplitManifest.from_mapping(inputs["split_manifest"])
     source_text = ("Zebras migrate across grasslands." if enrollment == "unrelated_protected"
                    else definition["source_text"])
+    span = {}
+    if enrollment.endswith("_subspan"):
+        occurrence = declared_definition["occurrence"]
+        start, end = occurrence["start_char"] + 1, occurrence["end_char"] - 1
+        assert start < end
+        view = entry["kwargs"]["preparation_inputs"]["source_inputs"][definition_id]["extracted_text"]
+        source_text = view[start:end]
+        assert source_text != definition["source_text"]
+        span = {"source_document_id": declared_definition["source_version"]["record_cid"],
+                "source_span": {"start": start, "end": end}}
     if enrollment.endswith("_alias"):
         source_text += "!"
         metadata = {**manifest.metadata, "near_duplicate_jaccard_threshold": 0.82,
@@ -1146,6 +1158,7 @@ def test_reviewed_pair_masks_respect_enrolled_governing_definition(request, vers
         "source_text": source_text,
         "lineage_group_id": "fixture:independently-enrolled-lineage",
         "jurisdiction": definition["canonical_ir"]["governing_context"]["jurisdiction"],
+        **span,
     })
     assert example.content_hash not in {sample.content_hash for sample in manifest.examples}
     partition = "train" if enrollment.startswith("train_dependency") else "holdout"

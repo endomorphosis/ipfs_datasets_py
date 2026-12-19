@@ -414,6 +414,27 @@ def _reviewed_component_crosses_training_split(endpoint_admissions, split_manife
     nontraining_hashes = {row["content_hash"] for row in nontraining}
     if any(splits._content_hash(text) in nontraining_hashes for text in sources):
         return True
+
+    # The endpoint replay also verified exact source versions and character
+    # ranges. A held-out excerpt can overlap a governing unit without
+    # containing the same text or registering in either vector lane.
+    component_spans = {}
+    for entry in endpoint_admissions.values():
+        declaration = entry["kwargs"]["preparation_inputs"]["declaration"]
+        for unit in declaration["units"]:
+            version = unit["source_version"]["record_cid"]
+            occurrence = unit["occurrence"]
+            component_spans.setdefault(version, []).append((occurrence["start_char"], occurrence["end_char"]))
+    for row in nontraining:
+        key = row["source_span_key"]
+        if key in component_spans:
+            return True
+        interval = splits._source_interval(key)
+        if interval is not None:
+            version, start, end = interval
+            if any(start < unit_end and unit_start < end for unit_start, unit_end in component_spans.get(version, ())):
+                return True
+
     metadata = split_manifest["metadata"]
     threshold = metadata.get("near_duplicate_jaccard_threshold")
     if threshold is None:

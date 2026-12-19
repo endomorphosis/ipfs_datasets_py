@@ -3802,3 +3802,56 @@ def test_quantified_actor_ownership_leaves_a_quoted_title_opaque():
     assert result.canonical_ir == CanonicalRoundTripIR((
         CanonicalRule("O", "officers", "file", object_atom),
     ))
+
+
+@pytest.mark.parametrize("tail", [
+    ", and only then",
+    ", but only then",
+    "; and only then",
+    ", only then",
+    ",\r\nand only then",
+    ", and not only then",
+    ". Only then",
+    "\r\nOnly then",
+])
+def test_attached_necessity_tail_cannot_be_dropped_from_a_condition(tail):
+    adjacent = "The clerk must retain record."
+    affected = f"The agency may file notice if approved{tail}."
+    source = f"{adjacent} {affected} The clerk may inspect register."
+    vocabulary = _vocabulary(
+        actors=("agency", "clerk"), actions=("file", "retain", "inspect"),
+        objects=("notice", "record", "register"), qualifiers=("approved",),
+    )
+    compiler = TypedDeonticCanonicalCompiler()
+    strict = compiler.compile(_request(source, vocabulary=vocabulary))
+
+    assert strict.status is OperationStatus.ABSTAINED
+    assert strict.canonical_ir is None
+    issue, = strict.unsupported_semantics
+    assert issue.code == "typed_deontic.unrepresented_condition_direction"
+    assert affected[:-1] == source[issue.start:issue.end]
+
+    partial = compiler.compile(_request(source, vocabulary=vocabulary, allow_explicit_partial=True))
+    assert partial.status is OperationStatus.SUCCESS
+    assert partial.canonical_ir.rules == (
+        CanonicalRule("O", "clerk", "retain", "record"),
+        CanonicalRule("P", "clerk", "inspect", "register"),
+    )
+    issue, = partial.unsupported_semantics
+    assert issue.disposition is UnsupportedDisposition.EXPLICIT_PARTIAL
+    assert affected[:-1] == source[issue.start:issue.end]
+
+
+@pytest.mark.parametrize(("source", "object_atom", "conditions"), [
+    ("The agency may file notice if approved.", "notice", ("approved",)),
+    ('The agency may file notice titled "Only Then".', 'notice_titled_"only_then"', ()),
+])
+def test_attached_necessity_tail_preserves_plain_conditions_and_quoted_words(source, object_atom, conditions):
+    vocabulary = _vocabulary(
+        actors=("agency",), actions=("file",), objects=(object_atom,), qualifiers=("approved",),
+    )
+    result = TypedDeonticCanonicalCompiler().compile(_request(source, vocabulary=vocabulary))
+
+    assert result.status is OperationStatus.SUCCESS
+    assert result.unsupported_semantics == ()
+    assert result.canonical_ir.rules == (CanonicalRule("P", "agency", "file", object_atom, conditions=conditions),)

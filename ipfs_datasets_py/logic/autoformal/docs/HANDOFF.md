@@ -15008,3 +15008,13 @@ Saved token IDs show a separate decoder error. In the latest compact comparison 
 The existing decoder now accepts an opt-in prompt with public LegalIR field layouts. The original prompt is unchanged. The saved comparison requires the same source rows, checkpoint and limits. All 29 selected policy, frame and saved-comparison cases passed locally.
 
 Both managed arms used the same zero-step vendor checkpoint and the same three fictional held-out inputs, with a 20-second stop per row. The standard prompt produced 2 allowed first keys and 0 exact typed outputs. The public layouts prompt produced 1 allowed first keys and 0 exact typed outputs. Their evaluation CPU times were 49.00 and 51.32 seconds. The earlier capacity and instrumentation refusals remain in the evidence. The profile is experimental and its fixture results leave independently reviewed statutory evaluation open.
+
+### Check proof selectors, held-out spans, conditions, and release URLs
+
+A proof-cache selector now reopens the persisted index when authority returns to it after a local write. A selector also refuses a result if authority changes or becomes unreadable during record verification. The three lookup surfaces have regressions for both cases, stable local selection, and exact historical access.
+
+The reviewed contrastive mask now checks protected source coordinates against every source unit in each replayed endpoint component, including governing definitions outside the two vector lanes. A differently worded held-out excerpt of the same source range can no longer enter the TRAIN mask through that dependency. An overlapping TRAIN excerpt retains its existing disposition. The signed fixtures cover reviewed V2, V3, and V4.
+
+The flat compiler preserves a trailing necessity clause such as “if approved, and only then” as unsupported. It retains the source range even when the terminal fragment is separated by punctuation or a line break. Partial compilation still retains independent neighboring rules. The source-withheld decompiler refuses the equivalent opaque condition and leaves quoted titles intact.
+
+Physical V4 identity-text release replay checks a supplied viewer URL against the captured physical source row. A sibling URL fails even when the text, checksum, and reviewed crosswalk agree. A matching or omitted URL retains the previous behavior. These admission, reconstruction, and cache controls use authored fixtures. The available Title 10 reviewer returns remain pending.

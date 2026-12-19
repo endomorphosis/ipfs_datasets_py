@@ -2167,9 +2167,10 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
             unit_lookup, unit_bindings = {}, []
             unit_corpus_keys = []
             reviewed_corpus_sources = {}
-            # Both V4 profiles verify the signed raw source for each physical row.
+            # Both V4 profiles verify the signed raw source and any known URL
+            # on the captured physical row.
             reviewed_source_checksums = {} if reviewed_version == 4 else None
-            reviewed_source_urls = {} if reviewed_version == 4 and dual_view else None
+            reviewed_source_urls = {} if reviewed_version == 4 else None
             prepared_view, previous_row = [], None
             for unit, selected in zip(declaration["units"], unit_maps, strict=True):
                 _check_resource_operation_deadline()
@@ -2238,7 +2239,10 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
                     _need(reviewed_source_checksums.setdefault(key, raw_sha256) == raw_sha256,
                           "conflicting raw checksums for one reviewed source")
                 if reviewed_source_urls is not None:
-                    source_url = document["source_url"]
+                    source_metadata = document if dual_view else document["raw_row_metadata"]
+                    source_url = source_metadata.get("source_url")
+                    if type(source_url) is not str or not source_url.strip():
+                        source_url = None
                     _need(reviewed_source_urls.setdefault(key, source_url) == source_url,
                           "conflicting official URLs for one reviewed source")
                 unit_bindings.append({**selected, "legal_id": document["legal_id"],

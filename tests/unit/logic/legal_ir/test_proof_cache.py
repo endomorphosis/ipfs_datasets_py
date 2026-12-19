@@ -6181,6 +6181,65 @@ def test_warm_disk_selector_rechecks_authority_after_proof_replay(
 
 
 @pytest.mark.parametrize("lookup", ("profile", "source", "source-profile"))
+@pytest.mark.parametrize("change", ("stable", "rebind", "dual-during-replay", "unavailable-during-replay"))
+def test_promoted_proof_selector_observes_authority_changes(tmp_path, monkeypatch, lookup, change):
+    class Policy(_ShadowObservation):
+        observed_mode = "promoted"
+
+        @property
+        def mode(self):
+            if self.observed_mode == "unavailable":
+                raise RuntimeError("authority state unreadable")
+            return self.observed_mode
+
+    selected, artifact, receipt, _, context = _bound_record()
+    writer = LegalProofCache(root=tmp_path)
+    persisted = writer.put(artifact, profile=selected.profile, jurisdiction=selected.jurisdiction)
+    assert persisted.content_cid != selected.content_cid
+    reader = LegalProofCache(root=tmp_path)
+    policy = Policy()
+    reader.bind_authority_repository(policy)
+    reader.put(selected)
+
+    def select(cache):
+        if lookup == "profile":
+            return cache.get_by_profile(selected.profile)
+        profile = selected.profile if lookup == "source-profile" else None
+        return cache.get_by_source_digest(selected.source_digest, profile=profile)
+
+    index = tmp_path / "index.json"
+    saved_index = index.read_bytes()
+    assert select(reader).theorem_receipt_results(expected_context=context) == (receipt,)
+    assert select(writer).content_cid == persisted.content_cid
+    before = reader.stats()
+
+    if change == "rebind":
+        reader.bind_authority_repository(_ShadowObservation())
+        assert select(reader).content_cid == persisted.content_cid
+    elif change != "stable":
+        verify = LegalProofRecord.verify_integrity
+
+        def change_after_verification(record):
+            verified = verify(record)
+            assert record.content_cid == selected.content_cid
+            policy.observed_mode = change.removesuffix("-during-replay")
+            return verified
+
+        with monkeypatch.context() as patch:
+            patch.setattr(LegalProofRecord, "verify_integrity", change_after_verification)
+            with pytest.raises(LegalProofCacheError, match="proof index policy"):
+                select(reader)
+        assert reader.stats() == before
+        policy.observed_mode = "dual"
+        assert select(reader).content_cid == persisted.content_cid
+    else:
+        assert select(reader).content_cid == selected.content_cid
+
+    assert index.read_bytes() == saved_index
+    assert reader.get(selected.content_cid).theorem_receipt_results(expected_context=context) == (receipt,)
+
+
+@pytest.mark.parametrize("lookup", ("profile", "source", "source-profile"))
 @pytest.mark.parametrize("indexed", (False, True), ids=("inferred", "committed"))
 def test_selecting_a_proof_rechecks_the_population_used_to_infer_uniqueness(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, lookup: str, indexed: bool,
