@@ -19,6 +19,61 @@ from .modal_autoencoder_cuda import _gradient_norm
 
 require = fb.require
 CUDA_UPDATE = "paired-copy-checked-choice-cuda/v2"
+PAIRWISE = "pairwise_suffix/v1"
+SEQUENCE = "conditional_sequence/v1"
+
+
+def _sequence_policy(torch, model, selected, vocabulary):
+    """Expected reward over three complete candidate sequences per source.
+
+    Condition on the three checked alternatives. The first is worth the
+    supplied reward and the others zero. Include EOS and give padding no
+    probability or gradient contribution. There is no length normalization.
+    This estimates neither open-ended generation quality nor legal fidelity.
+    """
+    batch = fb.pointer._batch(torch, [row for options, _ in selected for row in options], vocabulary)
+    source, lengths, copied, output, mask, size, _ = batch
+    encoded, hidden = model.encode(source, lengths)
+    probabilities = model.decode(output[:, :-1], hidden, encoded, mask, copied, size)[0]
+    ids = output[:, 1:]
+    weights = probabilities.gather(-1, ids.unsqueeze(-1)).squeeze(-1)
+    # Fail closed on a zero-mass trajectory. Replacing a zero by an arbitrary
+    # floor would change the policy, particularly for long alternatives.
+    weights = weights.masked_fill(ids == 0, 1.0)
+    require(
+        bool(torch.isfinite(weights).all() and (weights > 0).all() and (weights <= 1.000001).all()),
+        "invalid complete trajectory probabilities",
+    )
+    scores = weights.log().sum(-1).reshape(len(selected), 3)
+    pi = torch.softmax(scores, dim=1)
+    reward = pi.new_tensor([value for _, value in selected])
+    return (pi[:, 0] * reward).mean(), pi, scores[:, :1] - scores[:, 1:]
+
+
+def _policy_spec(policy):
+    require(type(policy) is str and policy in (PAIRWISE, SEQUENCE), "unknown CUDA reward policy")
+    if policy == PAIRWISE:
+        return fb._policy, "same_pairs_aligned_expected_pairwise_reward"
+    return _sequence_policy, "aligned_conditional_sequence_reward/v1"
+
+
+def _measure(torch, model, selected, vocab, policy):
+    # Keep the historical pairwise diagnostic on both arms as a common scale.
+    metrics = fb._measure(torch, model, selected, vocab)
+    if policy == SEQUENCE:
+        values, margins = [], []
+        with torch.inference_mode():
+            for start in range(0, len(selected), 32):
+                group = selected[start : start + 32]
+                reward, _, delta = _sequence_policy(torch, model, group, vocab)
+                values.append(len(group) * float(reward))
+                margins.extend(delta.tolist())
+        metrics["sequence"] = {
+            "expected_reward": math.fsum(values) / len(selected),
+            "unique_wins": sum(min(row) > 0 for row in margins),
+            "decisions": len(selected),
+        }
+    return metrics
 
 
 def producer():
@@ -297,6 +352,7 @@ def cuda_updates(
     checkpoint_every=0,
     checkpoint_bytes=fb.pointer.MAX_BYTES,
     resume=None,
+    reward_policy=PAIRWISE,
 ):
     """Continue a checked, paired-copy model using one explicitly selected GPU.
 
@@ -318,6 +374,12 @@ def cuda_updates(
     checkpoint_every=0 only inference weights and the report are written.
     Reserve up to checkpoint_bytes of extra storage with the job owner. Keep
     full epoch state in trusted storage and restore only verified snapshots.
+
+    The default PAIRWISE compares mean log probabilities on disagreeing
+    suffixes. SEQUENCE optimizes the exact expected reward within each fixed
+    set of three complete trajectories. Both policies preserve the aligned
+    reconstruction loss. For SEQUENCE the history reports the new objective
+    and the initial and final diagnostics add a separate sequence summary.
     """
     import torch
 
@@ -341,6 +403,7 @@ def cuda_updates(
         and 0 < checkpoint_bytes <= fb.pointer.MAX_BYTES,
         "bounded epoch checkpoint settings required",
     )
+    policy, update = _policy_spec(reward_policy)
     require(torch.get_default_dtype() == torch.float32, "FP32 Torch default required")
     require(isinstance(budget, gpu.CudaDeviceBudget) and budget.device == 0, "owned CUDA budget required")
     start = time.monotonic()
@@ -391,7 +454,7 @@ def cuda_updates(
         choices_sha256=fb.sha(fb.raw(choices)),
         choices=len(selected),
         train_count=len(train),
-        update="same_pairs_aligned_expected_pairwise_reward",
+        update=update,
         epochs=epochs,
         learning_rate=learning_rate,
         reward_weight=reward_weight,
@@ -406,6 +469,8 @@ def cuda_updates(
         trainer=producer(),
         accelerator=info,
     )
+    if reward_policy == SEQUENCE:
+        config["reward_policy"] = reward_policy
     with (dest / "settings.json").open("xb") as stream:
         stream.write(fb.raw(config))
     history = []
@@ -429,7 +494,7 @@ def cuda_updates(
         )
         headroom()
         with torch.device(device):
-            initial = fb._measure(torch, model, selected, vocab)
+            initial = _measure(torch, model, selected, vocab, reward_policy)
         optimizer = torch.optim.Adam(params, lr=learning_rate, foreach=False)
         generator = torch.Generator(device="cpu").manual_seed(seed)
         contract = _contract(config, optimizer)
@@ -471,7 +536,7 @@ def cuda_updates(
                 optimizer.zero_grad(set_to_none=True)
                 with torch.device(device):
                     base, _, n = fb.alignment.loss(torch, model, moved, cfg["alignment_objective"])
-                    reward, pi, delta = fb._policy(torch, model, block, vocab)
+                    reward, pi, delta = policy(torch, model, block, vocab)
                     loss = base - reward_weight * reward
                 require(
                     all(
@@ -544,7 +609,7 @@ def cuda_updates(
             "unverified GPU updates",
         )
         with torch.device(device):
-            final = fb._measure(torch, model, selected, vocab)
+            final = _measure(torch, model, selected, vocab, reward_policy)
         torch.cuda.synchronize(device)
         observed = headroom()
         require(
