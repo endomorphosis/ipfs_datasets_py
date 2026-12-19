@@ -1,5 +1,14 @@
 # Current handoff
 
+## Preserve the original deadline during physical decoder replay
+
+The original parent now passes its work deadline into the physical replay after the child exits. The release coordinator and source history check that clock before starting another productive stage. Descriptor closure still runs, and the scheduler keeps its original cleanup deadline. Source, signature, admission and physical readback requirements stay in place when the replay completes.
+
+In the controlled three-row run, the child exited successfully after 259 acknowledgements, including FINISH. The parent had 1.612 seconds of work time left at replay entry. It recorded a typed timeout 0.674 seconds after the work deadline, retained the failure receipt and released the lease within the existing five-second cleanup window. The previous run spent 27.630 seconds in that replay and missed cleanup. The new run did not write a successful parent receipt. Full physical fixture qualification remains open.
+
+119 distinct local software and regression cases passed across the recorded checkouts. The later saved-loader replay check remains in place. No training or resource-profile changes were made.
+
+
 ## Assess official signed source-review returns from files
 
 Run `scripts/ops/legal_ir/check_legal_review_admission.py

@@ -4327,6 +4327,80 @@ def test_reviewed_corpus_graph_selection_refuses_incomplete_cli_inputs(tmp_path,
     assert "closure" not in result
 
 
+def test_physical_v4_checks_expired_work_before_opening_request(monkeypatch):
+    from types import SimpleNamespace
+
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import resource_scheduler as native
+
+    clock = [100.0]
+    monkeypatch.setattr(native, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    with native.resource_admission_deadline(work_deadline_monotonic=101.0, native_deadline_monotonic=106.0):
+        clock[0] = 101.0
+        with pytest.raises(native.ResourceAdmissionDeadlineError):
+            release.validate_uscode_release_closure_v4(b"unopened request", expected_request_sha256="0" * 64)
+
+
+def test_physical_v4_expiry_during_viewer_closes_both_held_files(
+        source_bound_physical_context_packet, monkeypatch):
+    from types import SimpleNamespace
+
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import resource_scheduler as native
+
+    packet = source_bound_physical_context_packet
+    control = packet["control"]
+    paths = packet["request"]["physical_inputs"]
+    tracked = {paths["law_path"], paths["entity_path"]}
+    open_fd, read_fd, close_fd = os.open, os.read, os.close
+    live, closed, seen = {}, [], []
+    clock = [100.0]
+
+    def track_open(path, *args, **kwargs):
+        fd = open_fd(path, *args, **kwargs)
+        caller = sys._getframe(1).f_code
+        if str(path) in tracked and caller.co_filename == release.__file__ and caller.co_name == "held_file":
+            live[fd] = str(path)
+        return fd
+
+    def track_read(fd, size):
+        if fd in live:
+            assert clock[0] < 110.0, "expired productive descriptor replay"
+        return read_fd(fd, size)
+
+    def track_close(fd):
+        close_fd(fd)
+        if fd in live:
+            closed.append(live.pop(fd))
+
+    monkeypatch.setattr(os, "open", track_open)
+    monkeypatch.setattr(os, "read", track_read)
+    monkeypatch.setattr(os, "close", track_close)
+    monkeypatch.setattr(native, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    _, modeled = _modeled_immutable_law_viewer_v4(packet["request"])
+    viewer = _immutable_law_viewer_receipt_wire(modeled)
+
+    def verify_original(raw, digest):
+        assert (raw, digest) == (viewer["receipt_raw"], viewer["expected_receipt_sha256"])
+        assert set(live.values()) == tracked
+        seen.append(digest)
+        clock[0] = 110.0
+        return True
+
+    with native.resource_admission_deadline(work_deadline_monotonic=110.0, native_deadline_monotonic=115.0):
+        with pytest.raises(native.ResourceAdmissionDeadlineError):
+            release.validate_uscode_release_closure_v4(
+                packet["raw"], expected_request_sha256=packet["request_sha256"],
+                current_review=_physical_v4_review_observation_inputs(control),
+                expected_reviewed_corpus_graph=(control["graph_sha"], control["graph"]["record_cid"]),
+                law_viewer_readback=viewer, verify_original_law_viewer_readback=verify_original,
+                **packet["source_options"])
+        assert not live and len(closed) == 2 and set(closed) == tracked
+        assert seen == [viewer["expected_receipt_sha256"]]
+        with native.resource_cleanup_deadline(native_deadline_monotonic=115.0):
+            assert native.resource_operation_deadline().cleanup_only
+
+
 def _change_input_on_physical_law_close(monkeypatch, packet, change):
     from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
 
