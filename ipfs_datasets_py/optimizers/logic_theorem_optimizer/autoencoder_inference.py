@@ -760,6 +760,53 @@ class _SourceBoundReplayRole:
         except (ValueError, KeyError, RuntimeError):
             return False
 
+    @staticmethod
+    def read_retained_group(providers):
+        """Reopen four internal roles between two observations of the same live root."""
+        from . import autoencoder_training_worker as worker
+        from ...logic.autoformal import training_cycle_inputs as inputs
+
+        roles = ("query_admission", "checkpoint_admission",
+                 "checkpoint_bound_component_inputs", "query_bound_component_inputs")
+        if type(providers) is not tuple or len(providers) != len(roles):
+            return None
+        original = providers[0]
+        if any(type(provider) is not _SourceBoundReplayRole or provider._role != role
+                or provider._acknowledge is not original._acknowledge
+                or provider._reserve is not original._reserve
+                or provider.__retained is None
+                for provider, role in zip(providers, roles, strict=True)):
+            return None
+
+        def identity(info):
+            return (info.st_dev, info.st_ino, info.st_mode)
+
+        def stamp(info):
+            return (*identity(info), info.st_nlink, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
+        original._acknowledge()
+        files, directories, restored = {}, {}, []
+        for provider in providers:
+            value, leaves = provider.__retained
+            for item in (provider._reference, *leaves):
+                path = Path(item.path)
+                for parent in path.parents:
+                    if parent in directories:
+                        break
+                    directories[parent] = identity(parent.lstat())
+                before = stamp(path.lstat())
+                if files.setdefault(path, before) != before:
+                    raise ValueError("source-bound role artifact changed during grouped replay")
+                worker._reviewed_decoder_artifact(item, limit=inputs.MAX_REVIEWED_ARTIFACT_BYTES, load=False)
+            restored.append(value)
+        original._acknowledge()
+        # The closing callback may change local files. Keep the same byte and
+        # directory generation verified above through that effect boundary.
+        if (any(stamp(path.lstat()) != expected for path, expected in files.items())
+                or any(identity(path.lstat()) != expected for path, expected in directories.items())):
+            raise ValueError("source-bound role artifact changed during grouped replay")
+        return tuple(_copy_source_bound_replay_value(value) for value in restored)
+
 
 def _source_bound_snapshot_size(value, max_bytes):
     """Count an ordinary role tree before retaining its independent snapshot."""
