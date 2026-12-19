@@ -1,5 +1,13 @@
 # Current handoff
 
+## Reproduce a source-boundary retry
+
+The [printed boundary guide](guides/uscode_source_coordinates.md#recovering-printed-word-boundaries) gives the three artifact pins and a local example. Keep the first successful reading. In the 1,559-row TRAIN replay the final readout recovered 637 copies and left 128 unresolved. The layout rule could copy all 128. Keep its outputs separate from learned examples.
+
+The cache records conditional proofs for the 360 new projections with an alphabetic action token. Section order is extra context for repeated wording. Review subject attachment, action, exceptions and temporal scope independently. Keep unresolved passages visible and retain the untouched evaluation population.
+
+In the guide example the digit correction recovered the reading, so the printed readout stayed idle. To exercise the printed retry, substitute `[Every Cobalt steward] shall issue retained certificates.` before hashing the source. This is one of the reserved fictional fixtures.
+
 ## Replay aggregate TRAIN context in reviewed Qwen2 v10 requests
 
 The v10 request accepts the closed aggregate TRAIN envelope with

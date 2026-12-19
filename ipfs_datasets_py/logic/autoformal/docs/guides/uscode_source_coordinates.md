@@ -1,5 +1,59 @@
 # Exact supplied-text coordinates for U.S. Code spans
 
+## Recovering printed word boundaries
+
+A space can disappear during tokenization. For example, `file(a) records` and `file (a) records` can give the byte-level GRU the same sequence of tokens. The study found 144 such training pairs with identical original logits and different reference cuts. A small readout can use the character offsets the tokenizer already supplies.
+
+### Replay a frozen parent and two optional corrections
+
+Use the [frozen checkpoint and digit program](#retrying-a-digit-refusal) below. Download [the relative readout](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/4e6fff7dd4c004405ce91930612cd89f19647bf6/experiments/20261219-ipfs-uscode-printed-boundaries-v1/fit/relative-096.json.gz) into the same private directory. Pass the exact decompressed bytes. The [model package](https://huggingface.co/Publicus/legal-ir-autoencoder/tree/4e6fff7dd4c004405ce91930612cd89f19647bf6/experiments/20261219-ipfs-uscode-printed-boundaries-v1) has index SHA-256 `554638ac5e7e143d27ed1da68ecffc329f0b424b598e00c9967cf5c3d923449a`.
+
+```python
+import gzip
+import hashlib
+from pathlib import Path
+
+from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_span_grounding import load_checkpoint
+from scripts.ops.legal_ir.check_legal_uscode_family_bridge import decode_indexed_with_printed_fallback
+
+parent = "28f5655153096e7fec15f31df76c8388807b099665e1d72db679b53df60877aa"
+digit = "5b7a9cafcd293ece75dec371b7c37cc309e6f3f148be26f64993b88dd567f6b4"
+printed = "b46e4b3904f0e5559585d7e635c184fb900117fca2afb666697118f02d059752"
+text = "The clerk shall file 3(a) records."
+source = dict(id="fictional-copy", source_text=text,
+              source_sha256=hashlib.sha256(text.encode("utf-8")).hexdigest())
+batch = decode_indexed_with_printed_fallback(
+    [source],
+    checkpoint=load_checkpoint("parent.json", expected_sha256=parent),
+    checkpoint_sha256=parent,
+    program_bytes=Path("ce-64.json").read_bytes(),
+    program_sha256=digit,
+    printed_bytes=gzip.decompress(Path("relative-096.json.gz").read_bytes()),
+    printed_sha256=printed,
+)
+before = batch["prior"]["results"][0]
+selected = batch["results"][0]
+if before["requests"]:
+    assert selected == before and 0 not in batch["retried"]
+```
+
+Supply 1 to 64 distinct source IDs. This entry accepts one literal reading per input. For paired clauses use the [two-subject route](#two-printed-subjects). The parent runs first. A digit-bearing refusal gets a digit retry. The remaining refusals get a printed retry using the unchanged parent. These corrections are never added to one another. `prior` retains earlier attempts and refusals. A retried position in `results` reports its printed attempt. Empty `requests` means the passage still needs a reading. The parent and digit route remains available unchanged.
+
+For a direct experiment, call `legal_span_printed_readout.decode_printed_program` with strings, the same parent and the printed artifact as `program_bytes` and `program_sha256`. It checks a single snapshot, arm, geometry, numerical bounds and stored optimizer shape. Check the packaged predecessor chain separately before resuming work. The readout uses 15 features with six endpoints. It adds the float64 projection to float32 logits after conversion to float32. Signed whitespace distances are relative to the predicted trigger. The function loads a private decoder and removes the hook even on failure. A change of runtime version needs fresh local measurement.
+
+### Interpreting the measurements
+
+Training used 864 fictional examples and 96 optimizer steps. Development selected the relative arm. On 432 reserved fictional cases it recovered all required cuts in 426. The parent recovered 151, the ablation that hid real gaps recovered 318 and the layout rule recovered 432. The rule is a useful baseline for exact copying.
+
+The integrated TRAIN replay used the pinned [ipfs_uscode index](https://huggingface.co/datasets/justicedao/ipfs_uscode/tree/91ca1838853ac82d7a12dd4ab47d9686f47667f9) and 1,559 saved decisions. It retained 794 earlier readings and added 637 of 765 missing copies. Using the printed readout alone would lose 17 earlier successes. Counting every unresolved passage at full length, the remaining cost fell from 311,867 to 43,722 characters. These examples were selected for diagnostic replay. They cannot estimate accuracy on new statutes.
+
+The [proof and retrieval package](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/09b09b84c4a7dc23022edd1041244490bd07abe7/experiments/20261219-ipfs-uscode-printed-proofs-v1) has index SHA-256 `2ef4bff0d6e6c8c83e0bfd7215b3032005388a66d528b3c3b6f58f355b523702`. Its standalone verifier checks prior Lean transcripts, compiled module hashes and exact coordinates offline. The two measurements overlap.
+
+* All 765 byte statements use the four printed fields, widths and cue class. The learned readout supplied 637 copies and the rule supplied 128. Lean rejected 2,295 altered claims. The proof bodies used 2,295 bytes within 1,485,941 bytes of positive source. Measure both when comparing proof lengths.
+* For 360 of the 637, the token after the cue was an ASCII alphabetic word. These projections produced 1,080 named empty axiom reports and 720 rejected changes. The inverse lookup recovered 347 exact occurrences, 351 with section context and all 360 with supplied order. It rejected 12 position swaps of identical text after order disambiguation.
+
+An alphabetic token may be an adverb. A copied remainder can contain exceptions, deadlines, other norms or cross-references. The proof results are conditional on the candidate interpretation. Check those assumptions against independently reviewed sources before granting semantic credit or reusing the example for reinforcement learning.
+
 ## Retrying a digit refusal
 
 A failed reading can omit part of a number. On the training split a temporary change to the ten ASCII digit embeddings repaired some omissions. Applying it everywhere also lost 129 previously bound readings with digits. The optional second pass therefore runs only on eligible refusals. It keeps the parent checkpoint intact.

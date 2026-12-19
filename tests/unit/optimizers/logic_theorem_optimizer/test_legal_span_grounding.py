@@ -409,3 +409,234 @@ def test_digit_program_full_batch_matches_two_direct_predictions(digit_model):
     assert run["parent_views"] == run["intervention_views"] == 1
     assert [q["rows"] for q in choice["attempts"]] == [first, second]
     assert run["training_executed"] is run["formalized"] is run["checkpoint_promoted"] is False
+
+
+@pytest.fixture(scope="module")
+def printed_model(digit_model):
+    cp, _ = digit_model
+    dec = grounded.GroundedSpanDecoder(cp)
+    h = dict(schema="source-grounded-printed-boundary-program/v1", arm="relative",
+             checkpoint=dec.checkpoint_sha256, selection="a"*64, fit_inputs="b"*64, scores="c"*64,
+             fields=["actor.start", "actor.end", "action.start", "action.end", "object.start", "object.end"],
+             optimizer=dict(betas=[.9, .999], checkpoints=[0, 32, 64, 96], eps=1e-8, l2=2e-6, lr=.28,
+                            radius=42, resume=32, seed=912725, steps=96),
+             owner="d"*64, design="e"*64, source="f"*40, train_parameters=90, legal_authority=False,
+             dtype="float64", logit_dtype="float32", torch_version=str(torch.__version__), max_norm=42,
+             frozen_parameters=sum(p.numel() for p in dec.model.parameters()))
+    delta = [0.]*90
+    # Favor the first actor token and last word before punctuation.
+    delta[0] = delta[5*15 + 2] = 9.
+    state = dict(header=h, delta=delta, step=96, optimizer=dict(step=96., exp_avg=[0.]*90, exp_avg_sq=[0.]*90))
+    return cp, dict(state=state, sha256=_program_hash(state), previous="a"*64)
+
+
+def _printed_call(cp, record, texts=("The agency shall file 1 copy.",), **changes):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_printed_readout as pr
+    blob = record if type(record) is bytes else _program_bytes(record)
+    cfg = dict(checkpoint=cp, checkpoint_sha256=grounded.checkpoint_digest(cp),
+               program_bytes=blob, program_sha256=hashlib.sha256(blob).hexdigest())
+    return pr.decode_printed_program(texts, **dict(cfg, **changes))
+
+
+def test_printed_edges_use_the_predicted_multiword_cue_and_real_offsets():
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_printed_readout as pr
+    tokens = [dict(text=word, start=start, end=start+1)
+              for word, start in zip("AB_C!DEFGH", [0, 2, 4, 6, 8, 9, 11, 13, 15, 17], strict=True)]
+    boundary = torch.zeros(2, 10)
+    boundary[0, 3] = boundary[1, 4] = 5
+    boundary[1, 0] = 8  # The individually largest right logit is before the left.
+    matrix = pr._features(torch, tokens, boundary, "relative")
+    assert matrix.dtype == torch.float64 and matrix.shape == (10, 15)
+    assert matrix[:, 8:].sum(1).tolist() == [1.]*10
+    assert (matrix[:, 8:].argmax(1)-3).tolist() == [-3, -2, -1, 0, 0, 0, 1, 2, 3, 3]
+    assert matrix[4, :8].tolist() == [0, 0, 0, 1, 0, 1, 0, 1]
+    assert matrix[5, :8].tolist() == [0, 0, 0, 0, 1, 0, 1, 0]
+    assert matrix[:, 5].sum() == 1 and matrix[:, :3].sum() == 3
+    assert torch.equal(pr._features(torch, tokens, boundary, "local"), matrix[:, :8])
+    assert not torch.equal(pr._features(torch, tokens, boundary, "shuffled"), matrix)
+    assert pr._features(torch, tokens, boundary, "position")[5, 3] == 1
+    separated = [dict(t, start=2*i, end=2*i+1) for i, t in enumerate(tokens)]
+    assert torch.equal(pr._features(torch, tokens, boundary, "position"),
+                       pr._features(torch, separated, boundary, "relative"))
+
+
+def test_printed_changes_only_six_heads_preserving_input_and_rounding():
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_printed_readout as pr
+    tok = [dict(text="a", start=0, end=1), dict(text=".", start=1, end=2)]
+    scores = dict(start=torch.arange(12.).view(1, 6, 2), end=torch.arange(40., 52.).view(1, 6, 2),
+                  trigger_boundary=torch.zeros(1, 2, 2), modality=torch.ones(1, 3))
+    before = deepcopy(scores)
+    weights = torch.zeros(6, 15, dtype=torch.float64)
+    weights[:, 0] = torch.arange(1., 7.)
+    result = pr._adjust(torch, scores, tok, weights, "relative")
+    for field in scores:
+        assert torch.equal(scores[field], before[field])
+    for i, field in enumerate(("start", "end")):
+        delta = torch.zeros_like(scores[field])
+        delta[0, :3, 0] = torch.arange(1.+i, 7.+i, 2)
+        assert torch.equal(result[field], scores[field] + delta)
+    for key in ("trigger_boundary", "modality"):
+        assert result[key] is scores[key]
+    scores["modality"][0, 1] = float("nan")
+    with pytest.raises(ValueError, match="nonfinite"):
+        pr._adjust(torch, scores, tok, weights, "relative")
+
+
+def test_printed_readout_two_forward_replay_and_unmodified_parent(printed_model):
+    cp, record = printed_model
+    old = deepcopy(printed_model)
+    texts = ["The clerk shall file 3(a) records.", "The clerk shall file 3 (a) records."]
+    dec = grounded.GroundedSpanDecoder(cp)
+    base = dec.decode_formal_logic(texts)
+    saved = torch.get_rng_state().clone()
+    real = _printed_call(cp, record, texts)
+    assert real == _printed_call(cp, record, texts) and torch.equal(saved, torch.get_rng_state())
+    assert real["state_sha256"] == record["sha256"] and real["program_sha256"] == _program_hash(record)
+    assert real["lookup_calls"] == 4 and real["model_state_unchanged"] and real["same_torch_version"]
+    assert not any(real[k] for k in ("training_history_verified", "training_executed", "target_access",
+                                     "checkpoint_promoted", "formalized", "legal_authority", "admitted"))
+    state = dict(record["state"], delta=[0.]*90, step=0, optimizer={})
+    identity = dict(state=state, sha256=_program_hash(state), previous=None)
+    assert _printed_call(cp, identity, texts)["rows"] == base["rows"]
+    assert real["rows"] != base["rows"] and dec.decode_formal_logic(texts) == base and old == printed_model
+
+
+@pytest.mark.parametrize("arm,n", [("position", 90), ("local", 48), ("shuffled", 90),
+                                    ("program", 48), ("matched_noise", 90), ("frozen", 90)])
+def test_printed_comparators_roundtrip(printed_model, arm, n):
+    cp, rec = deepcopy(printed_model)
+    state = rec["state"]
+    h = state["header"]
+    h.update(arm=arm, train_parameters=n)
+    state.update(step=0, delta=[0.]*n, optimizer={})
+    if arm in ("frozen", "program", "matched_noise"):
+        h.pop("design")
+        h.update(control_parameters=n, train_parameters=0)
+        if arm == "program":
+            state["delta"][0] = state["delta"][42] = 9.
+            state["delta"][28] = state["delta"][35] = 7.
+        if arm == "matched_noise":
+            state["delta"][21] = -.45
+    rec.update(sha256=_program_hash(state), previous=None)
+    run = _printed_call(cp, rec)
+    assert run["lookup_calls"] == 2 and run["arm"] == arm and run["step"] == 0
+    if arm in ("local", "frozen", "program"):
+        state["delta"][0] += .01
+        rec["sha256"] = _program_hash(state)
+        with pytest.raises(ValueError):
+            _printed_call(cp, rec)
+
+
+@pytest.mark.parametrize("fault", [
+    "duplicate", "deep", "nonfinite", "size", "pin", "parent", "source", "batch", "digest", "unknown",
+    "field_order", "bad_step", "bad_previous", "trainable", "geometry", "schema", "norm", "arm",
+    "epoch", "adam_step", "adam_second", "adam_shape", "policy", "width", "authority", "counts", "control",
+])
+def test_printed_rejects_invalid_snapshots_even_if_repinned(printed_model, fault):
+    cp, rec = deepcopy(printed_model)
+    state, changes = rec["state"], {}
+    h = state["header"]
+    if fault == "unknown":
+        rec["extra"] = "ignore"
+    elif fault == "duplicate":
+        rec = b'{"sha256":null,' + _program_bytes(rec)[1:]
+    elif fault == "deep":
+        rec = b"["*5000+b"]"*5000
+    elif fault == "nonfinite":
+        rec = _program_bytes(rec).replace(b"9.0", b"NaN", 1)
+    elif fault == "size":
+        rec = b" "*(1024**2)+b"{}"
+    elif fault == "pin":
+        changes["program_sha256"] = "0"*64
+    elif fault == "parent":
+        changes["checkpoint_sha256"] = "0"*64
+    elif fault == "source":
+        changes["texts"] = ["valid", 1]
+    elif fault == "batch":
+        changes["texts"] = ["valid"]*65
+    elif fault == "digest":
+        rec["sha256"] = "a"*64
+    elif fault == "field_order":
+        h["fields"].reverse()
+    elif fault == "bad_step":
+        state["step"] = True
+    elif fault == "bad_previous":
+        rec["previous"] = None
+    elif fault == "trainable":
+        h["train_parameters"] = 90.
+    elif fault == "geometry":
+        h["frozen_parameters"] += 1
+    elif fault == "schema":
+        h["schema"] += ".next"
+    elif fault == "norm":
+        state["delta"][0] = 42.1
+    elif fault == "arm":
+        h["arm"] = []
+    elif fault == "epoch":
+        h["source"] = "z"*40
+    elif fault == "adam_step":
+        state["optimizer"]["step"] = 96
+    elif fault == "adam_second":
+        state["optimizer"]["exp_avg_sq"][1] = -0.1
+    elif fault == "adam_shape":
+        state["optimizer"]["exp_avg"].pop()
+    elif fault == "policy":
+        h["optimizer"]["checkpoints"][0] = False
+    elif fault == "width":
+        state["delta"].pop()
+    elif fault == "authority":
+        h["legal_authority"] = 0
+    elif fault == "counts":
+        h["frozen_parameters"] = True
+    elif fault == "control":
+        h["control_parameters"] = 0
+    else:
+        raise AssertionError(fault)
+    if type(rec) is dict and fault != "digest":
+        rec["sha256"] = _program_hash(state)
+    with pytest.raises(ValueError):
+        _printed_call(cp, rec, **changes)
+
+
+def test_printed_reader_removes_hook_if_second_forward_fails(monkeypatch, printed_model):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_printed_readout as pr
+    cp, record = printed_model
+    observed = []
+    actual = grounded.GroundedSpanDecoder.decode_formal_logic
+    adjust = pr._adjust
+
+    def capture(self, texts):
+        observed.append((self, deepcopy(self.model.state_dict())))
+        return actual(self, texts)
+
+    calls = []
+
+    def raising(*args):
+        calls.append(1)
+        if len(calls) == 2:
+            raise RuntimeError("second forward")
+        return adjust(*args)
+
+    monkeypatch.setattr(grounded.GroundedSpanDecoder, "decode_formal_logic", capture)
+    monkeypatch.setattr(pr, "_adjust", raising)
+    with pytest.raises(RuntimeError, match="second forward"):
+        _printed_call(cp, record)
+    (dec, before), = observed
+    assert len(calls) == 2 and not dec.model._forward_hooks
+    assert all(torch.equal(p, before[k]) for k, p in dec.model.state_dict().items())
+
+
+def test_printed_cascade_matches_three_independent_decodes(printed_model, digit_model):
+    from scripts.ops.legal_ir import check_legal_uscode_family_bridge as pilot
+    cp, rec = printed_model
+    digit = digit_model[1]
+    text = "The agency shall retain 0 records."
+    src = dict(id="fixture", source_text=text, source_sha256=hashlib.sha256(text.encode()).hexdigest())
+    cfg = dict(checkpoint=cp, checkpoint_sha256=grounded.checkpoint_digest(cp),
+               program_bytes=_program_bytes(digit), program_sha256=_program_hash(digit))
+    first = pilot.decode_indexed_with_digit_fallback([src], **cfg)
+    run = pilot.decode_indexed_with_printed_fallback([src], printed_bytes=_program_bytes(rec),
+                                                    printed_sha256=_program_hash(rec), **cfg)
+    assert run["prior"] == first and run["retried"] == [0] and run["intervention"]["lookup_calls"] == 2
+    assert len(first["results"][0]["attempts"]) == 2 and not first["results"][0]["requests"]
+    assert run["results"][0]["attempts"][0]["rows"] == _printed_call(cp, rec, [text])["rows"]
