@@ -13186,6 +13186,8 @@ The calendar compiler now accepts an explicitly interpreted strict calendar-day 
 
 External benchmark reports now expose measured semantic-pair coverage, measured-pair validity and validity over the full enrolled cohort. The authored mixed fixture records one measured valid pair out of two packets, alongside its legacy acceptance count of two. Missing predictions, incomplete candidates and unavailable IR measurements have separate counts.
 
+The direct reviewed consumer now checks all source members of a signed component against the frozen training split before dispatching a selected subset. A linked held-out, validation, canary or missing member blocks the call. An all-TRAIN component can still supply a subset, and unrelated held-out rows retain their separate evaluation role. The local tests use fictional signed admissions and check the same guard at decoder staging.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer

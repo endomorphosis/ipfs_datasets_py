@@ -1215,6 +1215,70 @@ def test_reviewed_v3_explicit_apis_cannot_relabel_other_prepared_contract(offere
         validate(binding, rows, **reviewed_validation_inputs(options))
 
 
+@pytest.mark.parametrize(("version", "linked_partition"), [
+    ("v2", "train"), ("v2", "holdout"), ("v3", "train"), ("v3", "validation"),
+    ("v3", "canary"), ("v3", "holdout"), ("v3", "missing"),
+])
+def test_reviewed_training_requires_split_for_the_signed_component(version, linked_partition):
+    from tests.unit.logic.autoformal import test_legal_reviewed_norm_admission_v3 as saved_fixture
+
+    if version == "v2":
+        _, _, case, complete, options = reviewed_public_consumer_case()
+        prepare = owner.prepare_reviewed_source_span_consumer_binding_v2
+        validate = owner.validate_reviewed_source_span_consumer_binding_v2
+        consume = owner.consume_reviewed_source_span_binding_v2
+    else:
+        _, _, case, complete, options = reviewed_public_mixed_consumer_case()
+        prepare = owner.prepare_reviewed_source_span_consumer_binding_v3
+        validate = owner.validate_reviewed_source_span_consumer_binding_v3
+        consume = owner.consume_reviewed_source_span_binding_v3
+    saved_fixture.assert_signatures_valid(case)
+
+    selected, linked = complete[0], complete[-1]
+    assert any(use["use_unit_id"] == linked["unit_id"]
+               for use in selected["canonical_ir"]["definition_uses"])
+    candidates = [row for row in complete if row is not linked or linked_partition != "missing"]
+    unrelated = {"id": "fixture:unrelated-holdout", "source_text": "A distant galaxy emits blue light."}
+    candidates.append(unrelated)
+    assignments = {row["id"]: "train" for row in candidates}
+    assignments[unrelated["id"]] = "holdout"
+    if linked_partition != "missing":
+        assignments[linked["id"]] = linked_partition
+    manifest = splits.LegalIRSplitManifest(
+        examples=tuple(splits.LegalIRSplitExample.from_sample(
+            {"sample_id": row["id"], "text": row["source_text"]}) for row in candidates),
+        assignments=assignments, config_digest=source_digest("fictional reviewed component split"),
+    )
+    assert splits.validate_legal_ir_eval_splits(manifest).passed
+    rows = [selected]
+    exposures = options["exposure_records"][:1]
+    wire = manifest.to_dict()
+    options.update(expected_rows_sha256=digest(rows), exposure_records=exposures,
+                   expected_exposure_sha256=digest(exposures), split_manifest=wire,
+                   expected_split_manifest_sha256=digest(wire))
+    # Reopen the saved signed inputs without recomputing any offered pin.
+    restored = saved_fixture.decode(json.loads(json.dumps(saved_fixture.encode(options))))
+    binding = prepare(rows, **restored)
+    replay = reviewed_validation_inputs(restored)
+    assert validate(binding, rows, **replay) == binding.receipt()
+    callbacks = []
+    if linked_partition == "train":
+        assert binding.receipt()["status"] == "ready"
+        consume(binding, rows, **replay, consumer=callbacks.append)
+        assert callbacks == [rows]
+        return
+
+    with pytest.raises(owner.SourceSpanConsumerBindingError) as stopped:
+        consume(binding, rows, **replay, consumer=callbacks.append)
+    assert callbacks == []
+    receipt = stopped.value.receipt
+    reason = ("reviewed_component_source_missing_from_split_manifest"
+              if linked_partition == "missing" else "split_policy_disallowed")
+    assert receipt == binding.receipt() and receipt["status"] == "blocked"
+    assert reason in {blocker["reason"] for blocker in receipt["blockers"]}
+    assert receipt["training_mask"] == receipt["evaluation_gold_mask"] == 0
+
+
 @pytest.mark.parametrize("damage", ["revoked", "source_bytes", "ordered_roles", "typed_ast"])
 def test_reviewed_v3_current_trust_source_and_resealed_ir_mutations_block_old_ready_binding(damage):
     helper, admission, current, rows, options = reviewed_public_mixed_consumer_case()
@@ -1268,9 +1332,7 @@ def test_reviewed_v3_changed_governing_definition_dependency_blocks_old_ready_bi
     selected_id = selected_use["use_unit_id"]
     rows = [deepcopy(row) for row in all_rows if row["unit_id"] == selected_id]
     assert len(rows) == 1 and rows[0]["unit_id"] != definition["unit_id"]
-    manifest = manifest_for(rows, "train")
-    options.update(expected_rows_sha256=digest(rows), split_manifest=manifest,
-                   expected_split_manifest_sha256=digest(manifest))
+    options["expected_rows_sha256"] = digest(rows)
     options["exposure_records"] = [row for row in options["exposure_records"]
                                    if row["id"] == rows[0]["id"]]
     options["expected_exposure_sha256"] = digest(options["exposure_records"])
@@ -1571,7 +1633,10 @@ def test_reviewed_v3_saved_current_trust_binding_refuses_omitted_trust():
                          "source_text": unit["source_text"], "canonical_ir": deepcopy(unit["canonical_ir"])})
     assert len(rows) == 2
     rows, sidecars = case(rows=rows)
-    split = pair["split_manifest"]
+    selected_units = {row["unit_id"] for row in rows}
+    remaining_sources = [{"id": "fixture:remaining:" + unit_id, "source_text": unit["source_text"]}
+                         for unit_id, unit in units.items() if unit_id not in selected_units]
+    split = manifest_for([*rows, *remaining_sources], "train")
     legacy_inputs = dict(zip(("preparation", "registry", "policy", "reviews"), endpoint["args"], strict=True),
                          **endpoint["kwargs"])
     legacy_pin = owner.reviewed_admission_inputs_sha256(legacy_inputs)
@@ -1922,10 +1987,8 @@ def _nested_consumer_batch(original, operation):
         selected = {duty["unit_id"], permission["unit_id"]}
         rows = [row for row in rows if row["unit_id"] in selected]
         assert len(rows) == len(selected) == 2 and {row["unit_id"] for row in rows} == selected
-        manifest = manifest_for(rows, "train")
         exposure = [item for item in options["exposure_records"] if item["id"] in {row["id"] for row in rows}]
-        options.update(expected_rows_sha256=digest(rows), split_manifest=manifest,
-                       expected_split_manifest_sha256=digest(manifest), exposure_records=exposure,
+        options.update(expected_rows_sha256=digest(rows), exposure_records=exposure,
                        expected_exposure_sha256=digest(exposure))
     else:
         expected = {unit["unit_id"] for unit in original["declaration"]["units"]}

@@ -1863,30 +1863,9 @@ def test_full_reviewed_decoder_snapshots_cached_token_list_before_decode_can_mut
 
 @pytest.mark.parametrize("assignment", ("holdout", "validation", "canary", "missing"))
 def test_full_reviewed_decoder_groups_distinct_definition_and_linked_norm_component_before_tokenization(tmp_path, assignment):
-    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_eval_splits as splits
-    data, registry, artifact, kwargs = _reviewed_decoder_fixture(
-        tmp_path, definition_only=True, third_component_assignment=assignment)
-    document = _reviewed_doc(registry, artifact)
-    assert document["consumer_receipt"]["status"] == "ready"
-    manifest = splits.LegalIRSplitManifest.from_mapping(_reviewed_doc(registry, document["split_manifest_artifact"]))
-    assert splits.validate_legal_ir_eval_splits(manifest).passed
-    assert all(not item.citation_clusters and not item.source_span_key and not item.amendment_key
-               and not item.lineage_group_id and not item.sibling_keys for item in manifest.examples)
-    units = data.case["preparation"]["units"]
-    assert len({unit["source_text"] for unit in units}) == 3
-    assert any(use["use_unit_id"] == units[2]["unit_id"]
-               for use in data.rows[0]["canonical_ir"]["definition_uses"])
-    calls = []
-
-    class MustNotTokenize(_ReviewedDecoderByteTokenizer):
-        def encode(self, text):
-            calls.append(text)
-            pytest.fail("linked held-out or missing component reached tokenizer")
-
-    kwargs["tokenizer"] = MustNotTokenize()
-    with pytest.raises(ValueError, match="reviewed component"):
-        inputs.prepare_reviewed_decoder_training_inputs(registry, **kwargs)
-    assert calls == []
+    with pytest.raises(ValueError, match="fresh complete current reviewed admission required"):
+        _reviewed_decoder_fixture(tmp_path, definition_only=True, third_component_assignment=assignment)
+    assert not (tmp_path / "decoder-stage").exists()
 
 
 def test_full_reviewed_decoder_can_train_definition_only_when_entire_linked_component_is_frozen_train(tmp_path):
