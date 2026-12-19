@@ -42,7 +42,7 @@ _ROOT_RELATIVE = "logic/autoformal/"
 # capable paired owners. Historical pin values remain in the captured source
 # receipt; they are not an alternate allowlist or a claim of old qualification.
 _SOURCE_PINS = {
-    "legal_compact_source_context_inventory_v1": "69742c40413b6330f065fb3df0f860be4a7c2d278e90e3b27c1f0d9cd8415f0f",
+    "legal_compact_source_context_inventory_v1": "56ded937075a768b9c078e371f7573ebaac534580aa51f58ba0528926992ff3e",
     "legal_paired_manifest_inventory_v1": "f5778bbb6f2fef41a45057ce45ca2f409f0f27647c39e538b21909dd38a1990b",
     "legal_paired_payload_intake_v1": "46ba5a39dce8d37543b57794fbf0bbbd44b50e25f5cb8ad4bb895f10a65e15fb",
     "span_cache_feed": "60d515f24bec614413021f9efbf4b708e79e0a1f98d408fb686c89023aa40d8a",
@@ -50,7 +50,7 @@ _SOURCE_PINS = {
     "span_cache_exchange": "8e0ef17956770be35a4dcf7201e906ce60c530f1ce5678bb6b80af2e2b385948",
     "span_evidence": "9120ff4cd0e7bfa77bc4fa75697abd4739770808829791fe67390588a7f71185",
     "supervisor_queue": "2802b9a24618abdbd2acd58b5f475c8b634539e68d12d3cfd7a0dff0a2c05172",
-    "supervisor_todo": "e4443a7fa3826ba9709c97c00f4ea2db2c4ab48b24b4aa759eef53d1199ccf70",
+    "supervisor_todo": "12e44d904d12b4c314cacbd3a66bd4f0925e6d68613eb8530b0fec2db2ceb671",
     "corpus_contracts": "93744561d2c9b0afc64e9e754e2899ce6fb092da5ed1476672c964db9d92a205",
     "corpus_graph": "8a1dc03ee39962baf784ac780ed2c8286b8e2e3998ec6677db281e81adc04409",
     "corpus_source": "24d6e2d6b3db0dc0f71fb4ef450e2ef68a167783cdc2846f890bb29cddc91923",

@@ -472,3 +472,47 @@ def test_preview_keeps_both_changed_inputs_to_the_source_crosswalk():
     assert pins.preview(old, expected)[1] == {}
     with pytest.raises(ValueError, match="missing span-join"):
         pins.preview(old, {k: v for k, v in actual.items() if k != join})
+
+
+def test_preview_tracks_supervisor_and_inventory_changes_in_one_cache_update():
+    from hashlib import sha256
+
+    pins, (syntax, inventory, _, _), original, _, _ = _syntax_pin_snapshots()
+    todo = pins.CONSUMERS[0] + "supervisor_todo.py"
+    worker = pins.WORKER
+    cache = pins.CONSUMERS[0] + "legal_compact_source_context_cache_intake_v1.py"
+    consumer = pins.CONSUMERS[2] + "test_cache.py"
+
+    def snapshot(worker_body, rule_body):
+        def link(*values):
+            return ("SOURCES = " + repr(tuple(sha256(b).hexdigest() for b in values)) + "\n").encode()
+
+        index = link(worker_body)
+        receipt = link(index, rule_body)
+        return {syntax: original[syntax], worker: worker_body, todo: rule_body, inventory: index,
+                cache: receipt, consumer: link(receipt)}
+
+    old = snapshot(b"WINDOW = 8\n", b"RULE = 0\n")
+    current = snapshot(b"WINDOW = 9\n", b"RULE = 1\n")
+    both = old | {k: current[k] for k in (worker, todo)}
+    report, updates = pins.preview(old, both)
+    assert set(report["input_changes"]) == {todo, worker}
+    assert report["consumers"][cache]["sources"] == sorted([inventory, todo])
+    assert set(updates) == {cache, inventory, consumer}
+    assert both | updates == current
+    just_todo = old | {todo: current[todo]}
+    report, changes = pins.preview(old, just_todo)
+    assert set(changes) == {cache, consumer}
+    assert just_todo | changes == snapshot(old[worker], current[todo])
+    assert pins.preview(old, current)[1] == {}
+    with pytest.raises(ValueError, match="independent change"):
+        pins.preview(old, both | {cache: current[cache] + b"REV = 1\n"})
+
+
+@pytest.mark.parametrize("missing", ["before", "after"])
+def test_preview_refuses_one_sided_supervisor_source(missing):
+    pins, _, before, after, _ = _syntax_pin_snapshots()
+    todo = pins.CONSUMERS[0] + "supervisor_todo.py"
+    (after if missing == "before" else before)[todo] = b"RULE = 0\n"
+    with pytest.raises(ValueError, match="missing supervisor-todo"):
+        pins.preview(before, after)

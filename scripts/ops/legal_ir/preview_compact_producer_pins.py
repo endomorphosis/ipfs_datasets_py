@@ -2,8 +2,8 @@
 """Preview literal source-pin updates between two local Git commits.
 
 The first commit must already have reviewed pins. Changes to syntax_core,
-legal_ir_eval_splits, autoencoder_training_worker and the source span
-entity join seed this comparison.
+legal_ir_eval_splits, autoencoder_training_worker, supervisor_todo and
+the source span entity join seed this comparison.
 Review edits to any reached consumer separately. No checkout, ref, model, cache, checkpoint or receipt is modified.
 """
 from __future__ import annotations
@@ -26,6 +26,7 @@ SYNTAX = "ipfs_datasets_py/logic/syntax_core/"
 SPLITS = "ipfs_datasets_py/optimizers/logic_theorem_optimizer/legal_ir_eval_splits.py"
 WORKER = "ipfs_datasets_py/optimizers/logic_theorem_optimizer/autoencoder_training_worker.py"
 SPAN_JOIN = "ipfs_datasets_py/logic/autoformal/legal_source_span_entity_join_v1.py"
+SUPERVISOR_TODO = "ipfs_datasets_py/logic/autoformal/supervisor_todo.py"
 CONSUMERS = (
     "ipfs_datasets_py/logic/autoformal/",
     "ipfs_datasets_py/logic/formalization/autoencoder/",
@@ -105,7 +106,8 @@ def preview(before: dict[str, bytes], after: dict[str, bytes]) -> tuple[dict, di
     sources = {p for p in before if p.startswith(SYNTAX)}
     if not sources or sources != {p for p in after if p.startswith(SYNTAX)}:
         raise ValueError("expected matching syntax_core source paths")
-    for path, label in ((SPLITS, "split-policy"), (WORKER, "training-worker"), (SPAN_JOIN, "span-join")):
+    for path, label in ((SPLITS, "split-policy"), (WORKER, "training-worker"),
+                        (SPAN_JOIN, "span-join"), (SUPERVISOR_TODO, "supervisor-todo")):
         if (path in before) != (path in after):
             raise ValueError(f"missing {label} source")
         if path in before:
