@@ -816,11 +816,18 @@ def test_counted_roundtrip_refuses_changed_or_unsupported_cardinality(original, 
 
     reference = CanonicalRoundTripIR((CanonicalRule("O", "clerk", "file", original),))
     rendered = SourceWithheldCanonicalDecompiler().decompile(DecompilerRequest(reference, "counted-reference"))
-    assert rendered.status is OperationStatus.SUCCESS and rendered.text is not None
+    text = f"Clerk must file {original.replace('_', ' ')}."
+    if original == offered:
+        # Even the exact atom is unsupported in these cases. Exercise the
+        # forward compiler with authored prose after the inverse abstains.
+        assert rendered.status is OperationStatus.ABSTAINED and rendered.text is None
+        assert rendered.error.details == {"facet": "rule", "delimiter": "unrepresented_cardinality"}
+    else:
+        assert rendered.status is OperationStatus.SUCCESS and rendered.text == text
     vocabulary = _vocabulary(actors=("clerk",), actions=("file",), objects=(offered,))
     compiler = TypedDeonticCanonicalCompiler()
     for allow_partial in (False, True):
-        result = compiler.compile(_request(rendered.text, vocabulary=vocabulary,
+        result = compiler.compile(_request(text, vocabulary=vocabulary,
                                            allow_explicit_partial=allow_partial))
         assert result.status is OperationStatus.ABSTAINED
         assert result.canonical_ir is None

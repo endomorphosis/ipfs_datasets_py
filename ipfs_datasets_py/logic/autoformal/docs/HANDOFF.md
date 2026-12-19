@@ -15259,3 +15259,47 @@ passed 490 selected cases. The real Title 10 review kit still has six unsigned
 requests, 54 unanswered fields and 42 deferred questions. There is no new Lean build,
 statutory interpretation selection, corpus admission, or training checkpoint in this
 batch.
+
+### Distinguish adjudication readiness and preserve counted-object scope
+
+The file assessment CLI's opt-in readiness summary now identifies the verified
+source trust mode. It reports complete adjudication inputs only when both
+authenticated answer roles are present, the selected dependency observations are
+current, and source trust is externally pinned. The separate adjudication command
+still requires its own inputs and review. The normal assessment output, existing
+readiness fields, report bytes, and exit behavior were retained. All 532 selected
+response and adjudication tests passed, including the same readiness controls
+that exposed the indistinguishable synthetic and externally pinned summaries.
+
+Both reverse-rendering profiles now abstain on count ranges and on exclusive or
+compound counted objects whose flat output would afford a different scope from
+the existing forward compiler. Exact direct counts and literal decimals retain
+their covered behavior. All 1,495 selected compiler and renderer cases passed,
+including the 1,475 retained cases and the same 20 new cases. Recorded initial
+decimal regressions and the final inverse patch remain available.
+
+### Close the matched compact-context observation
+
+The existing public evaluator independently replayed all three context treatments
+for each prompt layout and compared the two compact profiles directly. The same
+frozen vendor checkpoint, tokenizer, source rows, TRAIN selection, and per-row
+budgets were used. Source exemplars omit the exemplars' formal AST from the
+model-visible context while preserving the full pre-projection review commitment.
+The field-layout compact arm completed its generation callback with 89 emitted
+tokens. The first compact standard arm hit a resource-admission deadline after
+27 completed forward calls, and its callback produced no usable token sequence.
+The exact standard controls were repeated once after its resource closure,
+yielding 101 emitted tokens. Both accepted observations were incomplete on all
+three fictional queries. The six matched source/compact/full-context panels
+produced zero exact complete payloads.
+
+| Context | Standard emitted tokens | Field-layout emitted tokens |
+| --- | ---: | ---: |
+| Source only | 256 | 224 |
+| Compact source exemplars | 101 | 89 |
+| Complete TRAIN context | 16 | 11 |
+
+These counts record output coverage under the fixed runtime and do not establish
+semantic correctness, scientific generalization, or statutory admission. The
+designated Title 10 review kit still has six blank response slots and no selected
+authenticated returns. This batch produced no new trained weights.

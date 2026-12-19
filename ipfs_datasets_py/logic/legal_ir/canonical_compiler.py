@@ -171,6 +171,7 @@ _CARDINAL_VALUE: Final = rf"(?:[0-9]+|{_CARDINAL_WORD})"
 _CARDINAL_OBJECT_START_RE: Final = re.compile(
     rf"\A(?:the )?(?:[0-9]+\b|{_CARDINAL_WORD}(?= |$)|no(?= |$)|(?:both|several|multiple)\b)"
 )
+_DECIMAL_OBJECT_START_RE: Final = re.compile(r"\A(?:the )?[0-9]+\.[0-9]+\b")
 _CARDINAL_CUE_RE: Final = re.compile(
     rf"\b(?:{_CARDINAL_COMPARATOR}|(?:between|up to|only) (?={_CARDINAL_VALUE}\b))\b"
 )
@@ -794,9 +795,12 @@ def _source_core_surface_issues(
     return tuple(issues)
 
 
-def _has_cardinality(predicate: str, object_surface: str) -> bool:
+def _has_cardinality(predicate: str, object_surface: str, *, allow_literal_decimal: bool = False) -> bool:
     """Recognize a bounded count cue without interpreting it."""
-    if _CARDINAL_OBJECT_START_RE.match(_readable_atom_key(object_surface)):
+    object_key = _readable_atom_key(object_surface)
+    if _CARDINAL_OBJECT_START_RE.match(object_key) and not (
+        allow_literal_decimal and _DECIMAL_OBJECT_START_RE.match(object_key)
+    ):
         return True
     predicate = _readable_atom_key(predicate)
     cues = tuple(_CARDINAL_CUE_RE.finditer(predicate))
@@ -806,6 +810,12 @@ def _has_cardinality(predicate: str, object_surface: str) -> bool:
 
     quoted = _quoted_mask(predicate)
     return any(not any(quoted[match.start():match.end()]) for match in cues)
+
+
+def _is_direct_counted_object(surface: str) -> bool:
+    """The flat grammar supports one direct count on the selected object."""
+    counted = _DIRECT_COUNTED_OBJECT_RE.fullmatch(_readable_atom_key(surface))
+    return counted is not None and not _has_cardinality(counted["entity"], counted["entity"])
 
 
 def _literal_counted_atom(surface: str, candidates: Sequence[str]) -> str:
@@ -1191,9 +1201,7 @@ def _project_legal_norms(
             ))
             continue
         if _has_cardinality(source_action, source_object):
-            counted = _DIRECT_COUNTED_OBJECT_RE.fullmatch(_readable_atom_key(source_object))
-            if (counted is not None
-                    and not _has_cardinality(counted["entity"], counted["entity"])
+            if (_is_direct_counted_object(source_object)
                     and _readable_atom_key(source_verb) == _readable_atom_key(_clean_text(action_verb))):
                 action = _literal_counted_atom(source_verb, action_atoms)
                 object_atom = _literal_counted_atom(source_object, object_atoms)
