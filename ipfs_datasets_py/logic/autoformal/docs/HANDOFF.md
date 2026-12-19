@@ -15177,7 +15177,7 @@ The combined producer and evaluator suite passed 67 local cases. The controls ex
 
 The pointwise preservation reader now verifies that a successful receipt retains the local Member bound and the Detail-to-Member inclusion as premises. A failed build reports that preservation remains unverified and keeps both premises visible. Three local cases reproduced the previous mismatch, and all 16 selected software checks passed after the fix. The original 23-member AArch64 packet passed the updated reader offline.
 
-The reviewed span consumer also passed four independent fictional tests of matching and crossed source-history and meaning packages in both training and held-out evaluation. The crossed packages were refused before callback despite unchanged wording, typed expression and split. Fresh Native validation, the field-layout experiment and real statutory admission remain pending.
+The reviewed span consumer also passed four independent fictional tests of matching and crossed source-history and meaning packages in both training and held-out evaluation. The crossed packages were refused before callback despite unchanged wording, typed expression and split. Fresh Native validation and real statutory admission remain pending. The completed field-layout experiment is recorded below.
 
 ### Compare two Llama layouts with and without full reviewed TRAIN context
 
@@ -15197,3 +15197,11 @@ The separate paired source-only envelope trace used a tokenizer whose canonical 
 The independent compiler and source-withheld renderer refuse selected clauses whose flat form would hide an explicit only-with-approval requirement. The guard covers the selected predicate and fronted qualification without scanning quoted titles or replacing separately represented conditions. The typed production path retained its prior behavior. All 1,455 owning cases passed.
 
 The semantic promotion gate now binds the detailed report's declared families to the complete result roster and checks the selected candidate identity per family. Dropping the single low-scoring family from a producer-generated fictional report previously allowed the saved CLI to pass. It now refuses the population mismatch. The intact low-score report stayed refused and the prior summary-only read path remains available. All 224 selected gate cases passed.
+
+### Matched rich Llama prompt layouts
+
+The two managed arms used the same three fictional held-out cases, complete reviewed training context, archived source, zero-step vendor checkpoint and approved budgets. The standard prompt used 4,179, 4,190 and 3,099 input positions. The field-layout prompt added 292 positions per row. Both runs closed cleanly. All three rows in each arm reached their generation deadline without EOS, leaving zero complete or exact LegalIR outputs.
+
+The standard arm emitted 16 tokens over 59 actual forwards and used 90.299 evaluation-process CPU seconds. The field-layout arm emitted 11 tokens over 55 forwards and used 93.031 CPU seconds. In both arms the same two rows stopped before a decode forward. The archived forward geometry records this separately from the richer per-row phase receipt available on future runs.
+
+The saved evaluator reproduced the six dispositions and exact-output counts from the retained outputs. The physical pair receipt has SHA-256 `15b9ec084191c69f55a4ae217c39ccfd94fd21787aa25a296ed531f38588f90e` and the scoring replay has SHA-256 `d8c84cf524f6f4274d3902fb7a81299fd0d3c66031a6e5b6c3fe5a5fa64479ca`. This comparison measures generation under the selected budgets. Statutory fidelity and cost per accepted formalization remain unmeasured.
