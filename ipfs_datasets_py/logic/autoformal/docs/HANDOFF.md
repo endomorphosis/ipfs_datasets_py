@@ -12287,12 +12287,18 @@ capture, so that build supplies only original proof evidence.
 
 ### Check the authored counted implication and expose reviewed row bindings
 
-The existing native preservation owner now checks the exact 114-node
-pointwise counted conditional with Lean. The ordered Detail arguments
-remain actor, object, event, and time. Both the Member bound and
-Detail-to-Member inclusion remain explicit premises for the same frame.
-The installed build checked the single theorem with an empty axiom
-report and retained the project, input readback, and compiled modules.
+The earlier installed Lean build checked closure and conditional denotation
+for the 114-node pointwise counted witness. It retained the project,
+executed inputs, compiled modules, and the empty-axiom report.
+
+The current preparer also requires the generated witness to reproduce the
+complete typed root and ordered role ledger from the pinned report. The
+single theorem includes these two exact-value obligations. The changed
+statement has a distinct module identity. Local software controls exercise
+a role reorder and a binder rename. The strengthened statement awaits
+native qualification. The ordered Detail arguments are actor, object,
+event, and time, and both the Member bound and Detail-to-Member inclusion
+are explicit premises for the same frame.
 
 An agent restoring that packet can use
 `validate_counted_relation_preservation_packet_v1` in the existing
@@ -12398,6 +12404,21 @@ Decoder continuation checks each endpoint against its own staged
 component IDs, ordered rows, declaration digests, and dependency split
 guards. The current fictional tests cover component corrections, source
 withdrawal, and readmission.
+
+Reviewed provision assembly runs inside the V4 graph source replay. The
+closing check reopens the pinned parent files after the official block
+and reviewed occurrence join. The signed fictional control refused a
+same-length parent change during assembly.
+
+Saved Qwen2 rich held-out replay reconstructs the source and TRAIN
+context token inputs from the original request and callback arguments.
+The full receipt and context selection must match before replay checks
+the emitted result.
+
+Saved numbered decoder feedback verifies the runner outcome and exact
+role table before issuing a proof-length update. Timeout, cancellation,
+unavailable and resource-exhausted records are refused even when the
+table matches.
 
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections

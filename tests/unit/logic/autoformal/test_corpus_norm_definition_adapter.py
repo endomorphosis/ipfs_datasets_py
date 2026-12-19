@@ -1643,6 +1643,41 @@ def test_reviewed_provision_detects_late_caller_change(provision_assembly_inputs
     assert blocks == options["view_report"]["document"]["blocks"][::-1]
 
 
+def test_reviewed_provision_reopens_parent_after_assembly(provision_assembly_inputs, monkeypatch):
+    operands, options, _ = provision_assembly_inputs
+    source = options["bound_component_inputs"]["preparation_inputs"]["binding_replay_inputs"]
+    history = source["history_replay_inputs"]
+    selected = history["revision_steps"][-1]["adjudication_replay_inputs"]["alignment_replay_inputs"]
+    descriptor = selected["base_replay_inputs"]["parent_text_views_inputs"]["parent_descriptor"]
+    path = Path(descriptor["local_path"])
+    raw = path.read_bytes()
+    assert sha(raw) == descriptor["sha256"]
+    inode = path.stat().st_ino
+    original = owner._assemble_provision
+    seen = []
+
+    def change_after_assembly(*args, **kwargs):
+        report = original(*args, **kwargs)
+        seen.append(report["record_cid"])
+        path.write_bytes(raw[:-1] + bytes([raw[-1] ^ 1]))
+        assert path.stat().st_ino == inode and path.stat().st_size == len(raw)
+        return report
+
+    monkeypatch.setattr(owner, "_assemble_provision", change_after_assembly)
+    try:
+        with pytest.raises(contracts.CorpusContractError) as caught:
+            owner.assemble_reviewed_provision_v1(*operands, **options)
+    finally:
+        path.write_bytes(raw)
+    reason = caught.value
+    diagnostics = []
+    while reason is not None:
+        diagnostics.append(str(reason))
+        reason = reason.__cause__
+    assert len(seen) == 1
+    assert any("independent complete parent SHA256 differs" in item for item in diagnostics)
+
+
 def test_reviewed_provision_keeps_context_and_civil_date_on_the_original_use(provision_assembly_inputs):
     operands, options, _ = provision_assembly_inputs
     result = owner.assemble_reviewed_provision_v1(*operands, **options)

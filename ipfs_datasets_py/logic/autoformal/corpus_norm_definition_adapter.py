@@ -1051,7 +1051,8 @@ def _reviewed_graph_project(admission, assessment_inputs, admission_sha256, pins
 
 
 def _reviewed_graph_operation(admission, args, kwargs, expected_admission_sha256, offered=None, *,
-                              version=2, bound_component_inputs=None, expected_bound_component_inputs_sha256=None):
+                              version=2, bound_component_inputs=None, expected_bound_component_inputs_sha256=None,
+                              observe_projected=None):
     owner = _reviewed_graph_owner(version)
     contracts.require_sha256(expected_admission_sha256, "expected_admission_sha256")
     original = {"admission": admission, "args": list(args), "kwargs": kwargs, "offered": offered}
@@ -1096,6 +1097,8 @@ def _reviewed_graph_operation(admission, args, kwargs, expected_admission_sha256
     if offered is not None:
         _need(cid_utils.canonical_dag_json_bytes(detached["offered"]) == cid_utils.canonical_dag_json_bytes(result),
               "reviewed graph differs from complete source, IR, review and dependency regeneration")
+    if observe_projected is not None:
+        observe_projected(result)
     if source_bound:
         source_inputs = source["preparation_inputs"]
         replay = source_inputs["binding_replay_inputs"]
@@ -1178,6 +1181,15 @@ def build_reviewed_source_bound_norm_graph_v4(admission, *args, expected_admissi
 def validate_reviewed_source_bound_norm_graph_v4(record, admission, *args, expected_graph_sha256,
         expected_admission_sha256, bound_component_inputs, expected_bound_component_inputs_sha256, **kwargs):
     """Regenerate the complete candidate and its source-history custody from live inputs."""
+    return _validate_reviewed_source_bound_norm_graph_v4(
+        None, record, admission, *args, expected_graph_sha256=expected_graph_sha256,
+        expected_admission_sha256=expected_admission_sha256, bound_component_inputs=bound_component_inputs,
+        expected_bound_component_inputs_sha256=expected_bound_component_inputs_sha256, **kwargs)
+
+
+def _validate_reviewed_source_bound_norm_graph_v4(observe_projected, record, admission, /, *args,
+        expected_graph_sha256, expected_admission_sha256, bound_component_inputs,
+        expected_bound_component_inputs_sha256, **kwargs):
     _check_pure()
     contracts.require_sha256(expected_graph_sha256, "expected_graph_sha256")
     contracts.require_sha256(expected_bound_component_inputs_sha256, "expected_bound_component_inputs_sha256")
@@ -1186,7 +1198,8 @@ def validate_reviewed_source_bound_norm_graph_v4(record, admission, *args, expec
           "independent complete reviewed source-bound candidate graph pin differs")
     result = _reviewed_graph_operation(admission, args, kwargs, expected_admission_sha256, checked, version=3,
         bound_component_inputs=bound_component_inputs,
-        expected_bound_component_inputs_sha256=expected_bound_component_inputs_sha256)
+        expected_bound_component_inputs_sha256=expected_bound_component_inputs_sha256,
+        observe_projected=observe_projected)
     _need(norm_definition_graph_sha256(record) == expected_graph_sha256,
           "offered reviewed source-bound candidate graph changed during validation")
     return result
@@ -1196,6 +1209,7 @@ def validate_reviewed_source_bound_norm_graph_v4(record, admission, *args, expec
 # defining function identities before that later import.
 _SOURCE_BOUND_ADMISSION_REPLAY_CODE = tuple((delegate, delegate.__code__) for delegate in (
     validate_reviewed_source_bound_norm_graph_v4,
+    _validate_reviewed_source_bound_norm_graph_v4,
     _reviewed_graph_operation,
     _reviewed_graph_owner,
 ))
@@ -1357,12 +1371,20 @@ def assemble_reviewed_provision_v1(graph, admission, *args, expected_source_vers
     view = snapshot["view"]
     _need(type(view) is dict and views.document_view_report_sha256(view) == expected_view_report_sha256,
           "independent official view pin differs")
-    checked = validate_reviewed_source_bound_norm_graph_v4(
-        snapshot["graph"], snapshot["admission"], *snapshot["args"], expected_graph_sha256=expected_graph_sha256,
-        expected_admission_sha256=expected_admission_sha256, bound_component_inputs=snapshot["bound"],
+    assembled = []
+
+    def assemble(checked):
+        assembled.append(_assemble_provision(
+            checked, view, expected_view_report_sha256, expected_source_version_cid, snapshot["bound"]))
+
+    # Use the graph's existing closing source replay after reading the
+    # official blocks and assembling their reviewed occurrences.
+    checked = _validate_reviewed_source_bound_norm_graph_v4(
+        assemble, snapshot["graph"], snapshot["admission"], *snapshot["args"],
+        expected_graph_sha256=expected_graph_sha256, expected_admission_sha256=expected_admission_sha256,
+        bound_component_inputs=snapshot["bound"],
         expected_bound_component_inputs_sha256=expected_bound_component_inputs_sha256, **snapshot["kwargs"])
-    result = _assemble_provision(checked, view, expected_view_report_sha256, expected_source_version_cid,
-        snapshot["bound"])
+    result, = assembled
     _need(norm_definition_graph_sha256(checked) == expected_graph_sha256, "assembled graph changed")
     _need(owner.norm._parent_review_fingerprint(original) == commitment
           and owner.norm._parent_review_fingerprint(snapshot) == commitment,

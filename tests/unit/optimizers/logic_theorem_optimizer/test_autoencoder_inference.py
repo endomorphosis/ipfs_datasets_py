@@ -2890,7 +2890,8 @@ def test_reviewed_inference_Qwen2_context_transport_matches_explicit_budget(dama
         with pytest.raises(ValueError):inference._check_reviewed_context_transport_policy(context,policy)
 
 
-def _reviewed_Qwen2_saved_output_case(tmp_path, *, rich=False, failure=None, complete=False, recipe_version=2):
+def _reviewed_Qwen2_saved_output_case(tmp_path, *, rich=False, failure=None, complete=False, recipe_version=2,
+                                      rich_transport="shared_json_v2", rich_expanded=False):
     from tests.unit.optimizers.logic_theorem_optimizer import test_legal_ir_evaluation_artifacts as evaluator
     from ipfs_datasets_py.logic.autoformal import training_cycle_inputs as inputs
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics as metrics
@@ -2901,6 +2902,10 @@ def _reviewed_Qwen2_saved_output_case(tmp_path, *, rich=False, failure=None, com
     worker, request, policy = _reviewed_Qwen2_parent_policy_data(tmp_path, "producer")
     if rich:
         request["schema"] = "reviewed-source-evaluation-request/v10"
+        if rich_expanded:
+            profile = worker.REVIEWED_QWEN2_EXPANDED_CONTEXT_BUDGET_PROFILE
+            request["generation_policy"]["context_budget_profile"] = profile
+            policy["generation_policy"]["context_budget_profile"] = profile
     output = tmp_path / "outputs"
     output.mkdir()
     request["output_directory"] = str(output)
@@ -2925,25 +2930,46 @@ def _reviewed_Qwen2_saved_output_case(tmp_path, *, rich=False, failure=None, com
              "canonical_ir": evaluator._producer_complete_norm()} for i in range(3)]
     request["rows_artifact"] = save(tmp_path / "rows.json", rows)
     arguments = [{"id": row["id"], "source_text": row["source_text"],
-                  "context": {"permitted": [], "retrieved": [{"id": "fictional-train"}] if rich else []}}
-                 for row in rows]
-    if not rich:
-        request["max_source_tokens"] = policy["max_source_tokens"] = 4096
-        contexts = {"profile": inputs.REVIEWED_DECODER_SOURCE_PROFILE,
-            "selection_context": {"schema": "caller-known-interpretation-selection/v1",
-                                  "selection_mode": "identifier_only", "interpretation_id": "fixture:one"},
-            "rows": [{"id": row["id"], "unit_id": row["unit_id"],
-                "governing_context": {"jurisdiction": "fictional", "instrument_id": "act",
-                    "governing_edition": "v1", "legal_as_of_utc": "2026-01-01",
-                    "valid_from_utc": "2025-01-01", "valid_until_utc": "2027-01-01"},
-                "source_binding": {"source_version_cid": "source-one", "occurrence_cid": "span-one",
-                                   "document_revision": "v1"}} for row in rows]}
-        source_context_pin = save(tmp_path / "contexts.json", contexts)
-        request["source_contexts_artifact"] = source_context_pin
-        policy["source_contexts_sha256"] = source_context_pin["sha256"]
+                  "context": {"permitted": [], "retrieved": [
+                      {"id": "fictional-train", "content": {"fixture_note": "Fictional TRAIN example."}}
+                  ] if rich else []}} for row in rows]
+    request["max_source_tokens"] = policy["max_source_tokens"] = 4096
+    contexts = {"profile": inputs.REVIEWED_DECODER_SOURCE_PROFILE,
+        "selection_context": {"schema": "caller-known-interpretation-selection/v1",
+                              "selection_mode": "identifier_only", "interpretation_id": "fixture:one"},
+        "rows": [{"id": row["id"], "unit_id": row["unit_id"],
+            "governing_context": {"jurisdiction": "fictional", "instrument_id": "act",
+                "governing_edition": "v1", "legal_as_of_utc": "2026-01-01",
+                "valid_from_utc": "2025-01-01", "valid_until_utc": "2027-01-01"},
+            "source_binding": {"source_version_cid": "source-one", "occurrence_cid": "span-one",
+                               "document_revision": "v1"}} for row in rows]}
+    source_context_pin = save(tmp_path / "contexts.json", contexts)
+    request["source_contexts_artifact"] = source_context_pin
+    policy["source_contexts_sha256"] = source_context_pin["sha256"]
     commitment = {**policy, "source_sha256": request["source_sha256"], "exposure_sha256": "a" * 64,
                   "supplied_context_supported": ("complete_replayed_TRAIN_rich_examples" if rich
                                                   else "empty_permitted_and_retrieved_only")}
+    if rich:
+        from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_span_consumer_binding import (
+            REVIEWED_V3_HELDOUT_CONTEXT_PROFILE,
+        )
+
+        request["training_context"] = {
+            "profile": REVIEWED_V3_HELDOUT_CONTEXT_PROFILE,
+            "transport": rich_transport,
+            "context_inputs_sha256": "e" * 64,
+            "context_budget_profile": request["generation_policy"]["context_budget_profile"],
+        }
+        context_records = [{"id": item["id"], "context": item["context"]} for item in arguments]
+        commitment.update(context_profile=request["training_context"]["profile"],
+            context_inputs_sha256=request["training_context"]["context_inputs_sha256"],
+            context_records_sha256=worker._digest(inputs._reviewed_wire(context_records)),
+            context_transport=request["training_context"]["transport"],
+            shared_context_schema=inputs.REVIEWED_SHARED_CONTEXT_SCHEMAS[request["training_context"]["transport"]],
+            max_context_bytes=worker.REVIEWED_GENERATION_CONTEXT_MAX_BYTES,
+            max_context_tokens=(worker.REVIEWED_QWEN2_EXPANDED_CONTEXT_MAX_TOKENS if rich_expanded
+                                else worker.REVIEWED_QWEN2_CONTEXT_MAX_TOKENS),
+            max_expanded_context_bytes=inputs.REVIEWED_SHARED_CONTEXT_MAX_EXPANDED_BYTES)
     commitment_sha = worker._digest(worker._json_bytes(commitment))
     outputs = [{"id": row["id"], "candidate": None, "outcome": "error" if failure else "incomplete"} for row in rows]
     bos, eos = special["bos_token_id"], special["eos_token_id"]
@@ -2958,19 +2984,25 @@ def _reviewed_Qwen2_saved_output_case(tmp_path, *, rich=False, failure=None, com
         raw[0].update(outputs[0], generated_token_ids=[bos, *body, eos], generated_text=text, reason=None)
         outputs[1]["outcome"] = "abstained"
         raw[1].update(outcome="abstained", generated_token_ids=[bos, eos], reason="empty_output")
-    receipt = {"tokenizer_contract": {"schema": "reviewed-decoder-tokenizer-contract/v2", **special}}
-    if not rich and failure is None:
-        decoder = inference._reviewed_generation_tokenizer(request["assets"], special, scope="v9")
-        receipt = inputs.prepare_reviewed_decoder_generation_inputs(arguments, source_contexts=contexts,
-            expected_source_contexts_sha256=policy["source_contexts_sha256"], tokenizer=decoder,
-            max_source_tokens=request["max_source_tokens"])["receipt"]
+    receipt = None
+    if failure is None:
+        decoder = inference._reviewed_generation_tokenizer(request["assets"], special, scope="v10" if rich else "v9")
+        replay_options = dict(source_contexts=contexts, expected_source_contexts_sha256=policy["source_contexts_sha256"],
+            tokenizer=decoder, max_source_tokens=request["max_source_tokens"])
+        if rich:
+            receipt = inputs.prepare_reviewed_decoder_context_generation_inputs(arguments, **replay_options,
+                expected_context_records_sha256=commitment["context_records_sha256"],
+                context_transport=request["training_context"]["transport"],
+                context_budget_profile=request["training_context"]["context_budget_profile"])["receipt"]
+        else:
+            receipt = inputs.prepare_reviewed_decoder_generation_inputs(arguments, **replay_options)["receipt"]
     call = dict(completed=failure is None, entry_pair_match=failure != "setup", exit_pair_match=True,
         exception_type="ValueError" if failure else None, raw_generation_outputs=None if failure else raw,
         producer_outputs=None if failure else outputs, input_receipt=None if failure else receipt,
         source_arguments_sha256=worker._digest(worker._json_bytes(arguments)))
     if failure == "setup":
         call.pop("source_arguments_sha256")
-    if not rich and failure is None:
+    if failure is None:
         call["source_records_sha256"] = receipt["prepared_records_sha256"]
     generation = dict(schema="reviewed-decoder-source-producer-observation/v4", input_commitment=commitment,
         input_commitment_sha256=commitment_sha, input_profile_id="reviewed-decoder-qwen2-profiled-producer/v1:" + commitment_sha,
@@ -3017,6 +3049,54 @@ def test_reviewed_inference_Qwen2_source_only_replays_the_saved_input_receipt(tm
         assert measurement["denominator"] == 3 and measurement["metric_numerators"]["full_nine_payload_exact"] == 1
     else:
         with pytest.raises(ValueError, match="v9 saved source input replay differs"):
+            inference._check_reviewed_evaluation_outputs(cycle, request)
+    assert all(_sha(Path(ref["path"])) == ref["sha256"] for ref in cycle["output_artifacts"].values())
+
+
+@pytest.mark.parametrize("changed", [None, "shared-v3", "shared-v4-expanded",
+    "tokenizer-only", "source-tokens", "target-access", "prepared-records",
+    "request-context", "wrong-transport", "removed-example"])
+def test_reviewed_inference_Qwen2_rich_replays_the_saved_input_receipt(tmp_path, changed):
+    from ipfs_datasets_py.logic.autoformal import training_cycle_inputs as inputs
+
+    transport = {"shared-v3": "shared_json_v3", "shared-v4-expanded": "shared_json_v4"}.get(changed, "shared_json_v2")
+    worker, request, generation, evaluation, write = _reviewed_Qwen2_saved_output_case(
+        tmp_path, rich=True, complete=True, recipe_version=3, rich_transport=transport,
+        rich_expanded=changed == "shared-v4-expanded")
+    call = generation["last_call"]
+    receipt = call["input_receipt"]
+    commitment = generation["input_commitment"]
+    if changed == "tokenizer-only":
+        call["input_receipt"] = {"tokenizer_contract": receipt["tokenizer_contract"]}
+    elif changed == "source-tokens":
+        receipt["row_commitments"][0]["source_token_ids_sha256"] = "0" * 64
+    elif changed == "target-access":
+        receipt["target_access_performed"] = True
+    elif changed == "prepared-records":
+        call["source_records_sha256"] = receipt["prepared_records_sha256"] = "0" * 64
+    elif changed == "request-context":
+        request["training_context"]["context_inputs_sha256"] = "0" * 64
+    elif changed == "wrong-transport":
+        # Keep the request and commitment intact. Only the offered receipt
+        # labels the token trace with a different transport.
+        receipt["context_transport"] = "shared_json_v3"
+    elif changed == "removed-example":
+        # Recommit the locally offered callback arguments after removing a
+        # TRAIN example. The live saved context commitment does not match them.
+        payload = evaluation["compiler_artifact"]["reviewed_source_span_producer_evaluation"]
+        arguments = payload["producer_arguments"]
+        arguments[0]["context"]["retrieved"].clear()
+        call["source_arguments_sha256"] = receipt["source_arguments_sha256"] = worker._digest(
+            inputs._reviewed_wire(arguments))
+        assert commitment["context_records_sha256"] != worker._digest(inputs._reviewed_wire(
+            [{"id": item["id"], "context": item["context"]} for item in arguments]))
+    cycle = write()
+    if changed in (None, "shared-v3", "shared-v4-expanded"):
+        inference._check_reviewed_evaluation_outputs(cycle, request)
+        measurement = evaluation["metrics"]["complete_norm_payload"]
+        assert measurement["denominator"] == 3 and measurement["metric_numerators"]["full_nine_payload_exact"] == 1
+    else:
+        with pytest.raises(ValueError, match="v10 saved rich generation input"):
             inference._check_reviewed_evaluation_outputs(cycle, request)
     assert all(_sha(Path(ref["path"])) == ref["sha256"] for ref in cycle["output_artifacts"].values())
 

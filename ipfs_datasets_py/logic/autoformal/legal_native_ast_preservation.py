@@ -2208,19 +2208,20 @@ POINTWISE_RELATION_PROFILE = "typed-same-frame-counted-relation-preservation/v1"
 POINTWISE_RELATION_PROJECT_ROOT = "LegalPointwiseCountedRelation"
 POINTWISE_RELATION_INPUT_SCHEMA = "legal-pointwise-counted-relation-preservation-inputs/v1"
 _POINTWISE_DECLARATION = "authored_pointwise_detail_bound"
-_POINTWISE_PROPOSITION = """(mixedWellFormed pointwiseSorts pointwisePredicates pointwiseRoles pointwiseAst = true) ∧
+_POINTWISE_PROPOSITION = """(mixedToTypedNodeValue pointwiseAst = pointwiseSourceRoot) ∧
+  (mixedRoleRowsValue pointwiseRoles = pointwiseSourceRoles) ∧
+  (mixedWellFormed pointwiseSorts pointwisePredicates pointwiseRoles pointwiseAst = true) ∧
   (∀ {Object EventFrame TimeFrame : Type}
     (i : Interpretation (MixedEntity Object EventFrame TimeFrame) Unit)
     (atoms : String → List (String × MixedEntity Object EventFrame TimeFrame) → Nat → Prop)
     (traceTime : Nat),
     mixedRoleDenote i atoms pointwiseRoles pointwiseAst emptyCountedEnvironment traceTime)"""
 _POINTWISE_PROOF = """by
-  constructor
-  · decide
-  · intro Object EventFrame TimeFrame i atoms traceTime actor event time premises x0 x1 x2 x3 detail
-    exact premises.1 x0 x1 x2 x3
-      ⟨⟨⟨premises.2 x0 detail.1.1.1, premises.2 x1 detail.1.1.2⟩,
-        premises.2 x2 detail.1.2⟩, premises.2 x3 detail.2⟩
+  refine ⟨rfl, rfl, by decide, ?_⟩
+  intro Object EventFrame TimeFrame i atoms traceTime actor event time premises x0 x1 x2 x3 detail
+  exact premises.1 x0 x1 x2 x3
+    ⟨⟨⟨premises.2 x0 detail.1.1.1, premises.2 x1 detail.1.1.2⟩,
+      premises.2 x2 detail.1.2⟩, premises.2 x3 detail.2⟩
 """
 
 
@@ -2261,11 +2262,16 @@ def prepare_counted_relation_binding_ast_preservation(
           and witness["extension_count"] == 0 and checked["source_binding"] is None,
           "exact source-unbound first-order pointwise expression required")
 
+    # Reify the pinned inputs directly, independently of the sorted witness
+    # used by closedness and denotation. Order and binder identities are data.
+    source_root = _counted_json_value(checked["typed_expression"]["root"])
+    source_roles = _counted_json_value(checked["argument_roles"])
     root = POINTWISE_RELATION_PROJECT_ROOT
     instance = root + ".Instance" + _sha(_wire({
         "profile": POINTWISE_RELATION_PROFILE, "report_sha256": expected_report_sha256,
         "request_sha256": expected_request_sha256,
         "semantics_sha256": _sha(MIXED_SEMANTICS.encode("utf-8")),
+        "statement_sha256": _sha(_POINTWISE_PROPOSITION.encode("utf-8")),
     }, MAX_RECORD_BYTES))
     modules = [root + ".Prelude", root + ".Semantics", instance, root]
     imports = {modules[0]: [], modules[1]: [modules[0]], instance: [modules[1]], root: [instance]}
@@ -2274,6 +2280,8 @@ def prepare_counted_relation_binding_ast_preservation(
         + "def pointwisePredicates : List MixedPredicate := " + witness["predicates"] + "\n"
         + "def pointwiseRoles : List MixedRoleRow := " + witness["roles"] + "\n"
         + "def pointwiseAst : MixedFormula := " + witness["source"] + "\n"
+        + "def pointwiseSourceRoot : NativeValue := " + source_root + "\n"
+        + "def pointwiseSourceRoles : NativeValue := " + source_roles + "\n"
         + "theorem " + _POINTWISE_DECLARATION + " : " + _POINTWISE_PROPOSITION
         + " := " + _POINTWISE_PROOF
         + "#print axioms " + _POINTWISE_DECLARATION + "\n"
@@ -2323,7 +2331,7 @@ def prepare_counted_relation_binding_ast_preservation(
                            "source_bound": False, "original_source_bundle_replayed": False},
         "trust_boundary": [
             "The complete original conditional and roles are replayed before project generation.",
-            "The theorem checks sorted closedness and the denotation of this exact conditional.",
+            "The theorem requires exact typed-root and ordered-role values, sorted closedness, and conditional denotation.",
             "No statutory interpretation, actual coverage premise, or modal transport is asserted.",
         ],
         "producer_pins": producers, "relation_producer_pins": relation_producers,
