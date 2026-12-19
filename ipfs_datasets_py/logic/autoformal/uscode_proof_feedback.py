@@ -8706,96 +8706,14 @@ def _negative_forecasts(model, rows, *, size=32, lexical=False):
     return _scope_forecasts(model,rows,size=size,lexical=lexical,citations=False)
 
 
-def _scope_forecasts(model, rows, *, size=32, lexical=False, citations, tiled=False, finite=False):
-    """Free generation followed by source checks. The second direction never sees the first target."""
-    from collections import Counter
-    import time
-
-    require(type(size) is int and 1<=size<=64 and rows and len({r["id"] for r in rows})==len(rows)
-            and len({r["split"] for r in rows})==1, "invalid scope batch")
-    pairs._scope_schema(citations,finite)
-    profile = "finite" if finite else ("citation" if citations else "chain")
-    start = time.monotonic()
-    counts, groups, forecasts = Counter(), {}, []
-    for pos in range(0,len(rows),size):
-        batch = rows[pos:pos+size]
-        records = _paired_cycles(model,batch,profile=profile,lexical=lexical,tiled=tiled)
-        for row,obs in zip(batch,records,strict=True):
-            item = pairs._scope_scores(row,obs,citations=citations,finite=finite)
-            group = ("links"+str(row["arity"]) if citations or finite else item["mode"]+"/"+item["determiner"])
-            for table in (counts,groups.setdefault(group,Counter())):
-                table.update({k:int(v) for k,v in item["checks"].items()})
-                table.update(("rows","encode:"+obs["encode"]["status"],"decode:"+obs["decode"]["status"],
-                              ("binding:" if citations or finite else "force:")+item["status"]))
-            forecasts.append(item)
-    elapsed = time.monotonic()-start
-    if citations or finite:
-        make = pairs._finite_pair if finite else pairs._citation_pair
-        examples = ([v for row in rows for pair in pairs._citation_segments(row,finite=finite) for v in pair]
-                    if tiled else [make(row,d) for row in rows for d in ("encode","decode")])
-        loss = _scope_loss(model,examples)
-        meta = dict(tiled=tiled)
-    else:
-        loss,meta = pairs._copy_loss(model,pairs._negative_examples(rows,lexical=lexical),None),{}
-    return dict(checkpoint=model["descriptor"]["sha256"],weights=model["training"]["final_state_sha256"],
-                counts=dict(counts),by_mode={k:dict(v) for k,v in groups.items()},lexical=lexical,batch_size=size,
-                predictions=forecasts,teacher_forced=loss,**meta,
-                inference_seconds=elapsed,target_access=False,through_cycle_on_identical_input_reused=True)
-
-
-def _scope_loss(model,examples):
-    """Token-weighted NLL with bounded batches. Preserve unavailable directions."""
-    chunks = [pairs._copy_loss(model,examples[k:k+8192],None) for k in range(0,len(examples),8192)]
-    report = {}
-    for key in ("encode","decode"):
-        metric = "unavailable_target_types_summed_by_example"
-        n = sum(c[key]["tokens"] for c in chunks)
-        missing = sum(c[key][metric] for c in chunks)
-        nll = None if missing else sum(c[key]["tokens"]*c[key]["nats_per_token"] for c in chunks)/n
-        report[key] = dict(tokens=n,nats_per_token=nll,unavailable_target_types_summed_by_example=missing)
-    return report
+# Shared free decoding and scoring also ship with the CPU-only runtime.
+_scope_forecasts = pairs._scope_forecasts
+_scope_loss = pairs._scope_loss
+_paired_cycles = pairs._paired_cycles
 
 
 def _effect_infer_group(model,items):
     return _paired_cycles(model,items,profile="effect")
-
-
-def _paired_cycles(model,items,*,profile,lexical=False,tiled=False):
-    """Free decode in each direction. Reuse an observation only on identical input."""
-    def generate(values,direction):
-        if not values:
-            return []
-        require(profile in ("effect","chain","citation","finite") and (not lexical or profile=="chain"), "unknown paired cycle profile")
-        require(type(tiled) is bool and (not tiled or profile in ("citation","finite")),"unexpected tile")
-        results = (pairs.predict_negative_subjects(model,values,direction) if lexical else
-                   pairs.predict_citations(model,values,direction) if profile=="citation" and tiled else
-                   pairs._paired_inference(model,profile,values,direction,None,batch=True,tiled=tiled)
-                   if profile=="finite" else
-                   pairs.predict_paired_batch(model,profile,values,direction))
-        require(len(results)==len(values) and all(v["profile"]==profile and v["direction"]==direction
-                and v["state_sha256"]==model["training"]["final_state_sha256"]
-                and v["artifact_sha256"]==model["descriptor"]["sha256"]
-                and v["target_access"] is v["teacher_forcing"] is v["fallback_used"] is False
-                and v["input_sha256"]==sha(x.encode()) for x,v in zip(values,results,strict=True)),
-                "changed provision inference")
-        return results
-    require(len({row["split"] for row in items})==1 and 1<=len(items)<=64,"mixed provision batch")
-    encoded = generate([r["wording"] for r in items],"encode")
-    decoded = generate([r["term"] for r in items],"decode")
-    forecasts = [dict(encode=f,decode=g) for f,g in zip(encoded,decoded,strict=True)]
-    for cycle,first,other,reference in (("through_lean","encode","decode","term"),
-                                         ("through_prose","decode","encode","wording")):
-        pending = []
-        for row,obs in zip(items,forecasts,strict=True):
-            if obs[first]["generated"]:
-                if obs[first]["value"]==row[reference]:
-                    obs[cycle] = obs[other]
-                else:
-                    pending.append(obs)
-        results = generate([o[first]["value"] for o in pending],other)
-        for obs,v in zip(pending,results,strict=True):
-            obs[cycle] = v
-    return forecasts
 
 
 def _effect_results(row,decision,observation,digest):

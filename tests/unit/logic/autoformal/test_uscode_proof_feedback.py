@@ -81,7 +81,7 @@ def test_citation_proof_reward_rejects_assistance_foreign_roles_and_unchecked_ti
                      target_access=False,teacher_forcing=False,fallback_used=False,
                      cue_check=p.inspect_citation_prediction(r["wording"],r["term"])) for x in inputs]
     monkeypatch.setattr(p,"predict_citations",forecast)
-    monkeypatch.setattr(pr,"_scope_loss",lambda *a:{})
+    monkeypatch.setattr(p,"_scope_loss",lambda *a:{})
     design,obs,attempts,unit = pr._citation_policy_data([r],model,"f"*64)
     assert design["enrolled"]==design["eligible"]==1 and len(unit["paths"])==5
     assert {k:len(v.encode()) for k,v in p._CITATION_BODIES.items()}=={
