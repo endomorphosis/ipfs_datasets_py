@@ -115,6 +115,132 @@ def test_increment_reader_keeps_relation_failure_even_when_prose_recovers(tmp_pa
         hub.read_passage(root,key)
 
 
+def _passage_release(tmp_path, monkeypatch, *, fault=None):
+    from ipfs_datasets_py.logic.autoformal import corpus_index as ci, uscode_roundtrip as rt, uscode_uslm as u
+
+    root, key, row = _passage_sample(tmp_path, monkeypatch)
+    member = "usc01.xml"
+    original = json.loads((root / "manifest.json").read_bytes())
+    original["books_sha256"] = "8" * 64
+    text = "There may not be a hearing."
+    term = rt.finite_rule(text)
+    tables = (root / "parts/usc01.xml.tsv").read_text().splitlines()
+    alt = f"{member}:8:0\t{len(text)}\tf\t0\t{u.sha(text.encode())}\toutside\t\t\t"
+    tables[2] = alt + "\topen"
+    entries = []
+    for i, (folder, attr) in enumerate(
+        zip(hub._passage_indexes(), ("_PASSAGE_INDEX", "_REFERENCE_INDEX", "_FINITE_PASSAGES"))
+    ):
+        name = folder[0]
+        base = tmp_path / "release" / name
+        for sub in ("parts", "terms"):
+            (base / sub).mkdir(parents=True)
+        parts = base / "parts/usc01.xml.tsv"
+        records = base / "terms/usc01.xml.jsonl"
+        index = dict(original)
+        if i:
+            route = "citation" if i == 1 else "finite"
+            chosen = hub._CITATION_CHECKPOINT if i == 1 else hub._FINITE_SELECTED
+            templates = {}
+            index.update(
+                subset=route, prior_index_sha256=entries[-1][1], checkpoints={route: chosen}, templates=templates
+            )
+            lines = [tables[0]]
+            if i == 2 or fault == "overlap":
+                lines.append(alt + "1\tavailable")
+            if i == 2:
+                _, single = ci._passage_constructor("finite", term, templates)
+                records.write_bytes(
+                    u.wire(
+                        dict(
+                            row,
+                            id=member + ":8:0",
+                            route=route,
+                            profile=route,
+                            text=text,
+                            lean=term,
+                            text_sha256=u.sha(text.encode()),
+                            term_sha256=u.sha(term.encode()),
+                            standalone_sha256=single,
+                            checkpoint_sha256=chosen,
+                            binding_resolved=False,
+                            origin="rule",
+                            forward_exact=False,
+                            through_lean=True,
+                            cycle_without_relation=True,
+                        )
+                    )
+                )
+                if fault == "flags":
+                    lines[1] = lines[1].replace("\tf\t0\t", "\tf\t1\t")
+                if fault == "prior":
+                    index["prior_index_sha256"] = "7" * 64
+            else:
+                records.write_bytes(b"")
+        else:
+            lines = tables
+            records.write_bytes(u.wire(row))
+        parts.write_text("\n".join(lines) + "\n")
+        index["books"] = {
+            member: dict(
+                parts_sha256=u.file_sha(parts),
+                terms_sha256=u.file_sha(records),
+                parts_bytes=parts.stat().st_size,
+                terms_bytes=records.stat().st_size,
+            )
+        }
+        manifest = base / "manifest.json"
+        manifest.write_bytes(u.wire(index))
+        monkeypatch.setattr(hub, attr, u.file_sha(manifest))
+        entries.append((name, u.file_sha(manifest), manifest.stat().st_size))
+    monkeypatch.setattr(hub, "_passage_indexes", lambda: tuple(entries))
+    return tmp_path / "release", key
+
+
+def test_resolve_passage_offline_and_fetch_exactly_one_title(tmp_path, monkeypatch, capsys):
+    repo, key = _passage_release(tmp_path, monkeypatch)
+    seen = []
+
+    def fetch(**kwargs):
+        assert kwargs["token"] is False and kwargs["revision"] == hub._PASSAGE_REVISION
+        assert kwargs["repo_type"] == "dataset" and kwargs["repo_id"] == hub._PAIRED_REPOS["dataset"]
+        name = kwargs["filename"].removeprefix(hub._PAIRED_RELEASE + "/")
+        assert name.endswith(("manifest.json", "usc01.xml.tsv", "usc01.xml.jsonl"))
+        seen.append(name)
+        return repo / name
+
+    dest = tmp_path / "books"
+    with pytest.raises(ValueError, match="member"):
+        hub.resolve_passage(dest, "../usc01.xml:8:0", fetch=True, download=fetch)
+    with pytest.raises(ValueError, match="missing"):
+        hub.resolve_passage(dest, key, download=fetch)
+    assert not seen and not dest.exists()
+    result = hub.resolve_passage(dest, "usc01.xml:8:0", fetch=True, download=fetch)
+    assert len(seen) == 7 and seen[-1] == "finite/v1/passages/terms/usc01.xml.jsonl"
+    assert result["base_status"] == "open" and result["part"]["status"] == "available"
+    assert len(result["indexes_checked"]) == 3 and result["selected"] is None
+    assert result["choices"][0]["cycle_without_relation"]
+    hub._passage_cli(["--release", str(dest), "--id", "usc01.xml:8:0", "--record", "1"])
+    assert json.loads(capsys.readouterr().out)["selected"]["profile"] == "finite"
+    assert hub.resolve_passage(dest, "usc01.xml:9:0")["part"]["status"] == "earlier_only"
+    assert hub.resolve_passage(dest, key, fetch=True, download=fetch)["index"] == "passages/v1"
+    assert len(seen) == 8
+    damaged = dest / "references/v1/passages/parts/usc01.xml.tsv"
+    damaged.write_bytes(b"x" * damaged.stat().st_size)
+    with pytest.raises(ValueError, match="SHA256"):
+        hub.resolve_passage(dest, key, fetch=True, download=fetch)
+    assert len(seen) == 8
+
+
+@pytest.mark.parametrize(
+    ("fault", "error"), [("flags", "original occurrence"), ("prior", "predecessor"), ("overlap", "overlapping")]
+)
+def test_resolve_passage_checks_chain_before_selecting(tmp_path, monkeypatch, fault, error):
+    repo, _ = _passage_release(tmp_path, monkeypatch, fault=fault)
+    with pytest.raises(ValueError, match=error):
+        hub.resolve_passage(repo, "usc01.xml:8:0", record=1)
+
+
 def test_passage_reader_produces_one_reversible_file_without_model_or_lean(tmp_path, monkeypatch, capsys):
     from ipfs_datasets_py.logic.autoformal import uscode_roundtrip as rt
     root, key, row = _passage_sample(tmp_path, monkeypatch)

@@ -1746,51 +1746,42 @@ def _paired_inventory(path, sha256, profile, *, training, library, declarations=
     return plan
 
 
-def fetch_paired_files(manifest, *, sha256, profile, out, training=False, library=False,
-                       declarations=False, grouped=False, saved_group=None, book=None, verify_only=False, download=None,
-                       saved_reading=None, saved_effect=None, proofs=False,
-                       saved_branch=None, branches=False, saved_negative=None, negatives=False,
-                       saved_citation=None, citations=False, saved_finite=None, finite=False):
-    """Fetch one or all CPU profiles from public immutable revisions, or verify offline.
-
-    Supply the download-list hash from a trusted release. Use a separate,
-    private destination for each concurrent user. Existing files must match.
-    A partial download can be resumed. This routine never executes Hub code.
-    """
+def _paired_fetcher(out, verify_only, download):
+    """Return a pinned local reader with optional public, anonymous download."""
     import os
     import tempfile
 
-    _require(all(type(v) is bool for v in (training, library, declarations, grouped, verify_only, proofs, branches, negatives, citations, finite)),
-             "invalid download flags")
-    plan = _paired_inventory(manifest, sha256, profile, training=training, library=library,
-                             declarations=declarations, grouped=grouped, saved_group=saved_group, book=book,
-                             saved_reading=saved_reading,saved_effect=saved_effect,proofs=proofs,
-                             saved_branch=saved_branch,branches=branches,saved_negative=saved_negative,negatives=negatives,
-                             saved_citation=saved_citation,citations=citations,
-                             saved_finite=saved_finite,finite=finite)
     root = Path(out).absolute()
     _require(root.resolve() == root and (not root.exists() or root.is_dir()), "canonical output required")
     if not verify_only:
         root.mkdir(parents=True, exist_ok=True, mode=0o700)
 
     def verify(path, pin):
-        _require(path.resolve() == path and path.is_file() and path.stat().st_size == pin["bytes"],
-                 "missing or changed file " + str(path))
+        _require(
+            path.resolve() == path and path.is_file() and path.stat().st_size == pin["bytes"],
+            "missing or changed file " + str(path),
+        )
         _read(path, pin["sha256"])
 
     def fetch(name, pin):
         nonlocal download
-        dest = root / name
+        dest = root / _name(name)
         _require(dest.resolve() == dest, "symlink in download path")
         if verify_only or dest.exists():
             verify(dest, pin)
             return
         if download is None:
             from huggingface_hub import hf_hub_download
+
             download = hf_hub_download
         kind = pin["kind"]
-        cached = download(repo_id=_PAIRED_REPOS[kind], repo_type=kind, token=False,
-                          filename=_PAIRED_RELEASE + "/" + name, revision=pin["revision"])
+        cached = download(
+            repo_id=_PAIRED_REPOS[kind],
+            repo_type=kind,
+            token=False,
+            filename=_PAIRED_RELEASE + "/" + name,
+            revision=pin["revision"],
+        )
         body = _read(cached, pin["sha256"])
         _require(len(body) == pin["bytes"], "unexpected response size")
         dest.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -1804,6 +1795,30 @@ def fetch_paired_files(manifest, *, sha256, profile, out, training=False, librar
             finally:
                 tmp.unlink(missing_ok=True)
         verify(dest, pin)
+
+    return root, fetch
+
+
+def fetch_paired_files(manifest, *, sha256, profile, out, training=False, library=False,
+                       declarations=False, grouped=False, saved_group=None, book=None, verify_only=False, download=None,
+                       saved_reading=None, saved_effect=None, proofs=False,
+                       saved_branch=None, branches=False, saved_negative=None, negatives=False,
+                       saved_citation=None, citations=False, saved_finite=None, finite=False):
+    """Fetch one or all CPU profiles from public immutable revisions, or verify offline.
+
+    Supply the download-list hash from a trusted release. Use a separate,
+    private destination for each concurrent user. Existing files must match.
+    A partial download can be resumed. This routine never executes Hub code.
+    """
+    _require(all(type(v) is bool for v in (training, library, declarations, grouped, verify_only, proofs, branches, negatives, citations, finite)),
+             "invalid download flags")
+    plan = _paired_inventory(manifest, sha256, profile, training=training, library=library,
+                             declarations=declarations, grouped=grouped, saved_group=saved_group, book=book,
+                             saved_reading=saved_reading,saved_effect=saved_effect,proofs=proofs,
+                             saved_branch=saved_branch,branches=branches,saved_negative=saved_negative,negatives=negatives,
+                             saved_citation=saved_citation,citations=citations,
+                             saved_finite=saved_finite,finite=finite)
+    root, fetch = _paired_fetcher(out,verify_only,download)
     for name, pin in sorted(plan.items()):
         fetch(name, pin)
     details = {}
@@ -1890,6 +1905,107 @@ _PASSAGE_FIELDS = ("id", "stop", "kind", "flags", "text_sha256", "prior", "group
                    "contexts", "records", "status")
 
 
+_PASSAGE_REVISION = "ac5a7a84def22d3ef67f7d00f0b486e017cffd84"
+
+
+def _passage_indexes():
+    # Each manifest pins all per-title tables, constructor templates and weights.
+    return (
+        ("passages/v1", _PASSAGE_INDEX, 45936),
+        ("references/v1/passages", _REFERENCE_INDEX, 25219),
+        ("finite/v1/passages", _FINITE_PASSAGES, 26832),
+    )
+
+
+def _passage_part(base, member, pins, identifier):
+    from io import BytesIO
+
+    parts = BytesIO(_group_bytes(base / "parts" / (member + ".tsv"), pins["parts_sha256"]))
+    _require(parts.readline() == ("\t".join(_PASSAGE_FIELDS) + "\n").encode(), "changed passage columns")
+    prefix = identifier.encode() + b"\t"
+    hits = [v for v in parts if v.startswith(prefix)]
+    _require(len(hits) <= 1, "ambiguous part address")
+    if hits:
+        fields = hits[0].decode().removesuffix("\n").split("\t")
+        return dict(zip(_PASSAGE_FIELDS, fields, strict=True))
+
+
+def resolve_passage(directory, identifier, *, record=None, fetch=False, download=None):
+    """Find one occurrence across the pinned base and both increments.
+
+    Use the root containing passages/, references/ and finite/. Offline by
+    default. If fetch=True, add only verified per-title files as needed.
+    Never infer an open address from a missing file or select a reading.
+    """
+    member = _effect_address(identifier)
+    _require(
+        type(fetch) is bool and (record is None or (type(record) is int and record > 0)),
+        "choose a positive physical record or request choices",
+    )
+    root, get = _paired_fetcher(directory, not fetch, download)
+
+    def ensure(name, digest, size):
+        if fetch:
+            get(name, dict(kind="dataset", revision=_PASSAGE_REVISION, sha256=digest, bytes=size))
+
+    entries = _passage_indexes()
+    chosen = None
+    indexes = []
+    for folder, pin, size in entries:
+        ensure(folder + "/manifest.json", pin, size)
+        base = root / folder
+        index = json.loads(_group_bytes(base / "manifest.json", pin))
+        _require(
+            index["schema"] == "legal-uslm-passage-index/v1"
+            and index["release"] == "119-102"
+            and member in index["books"],
+            "unknown passage book",
+        )
+        key = (index["release"], index["books_sha256"], index["flags"])
+        if indexes:
+            _require(
+                key == source and index["prior_index_sha256"] == indexes[-1],
+                "different passage source or predecessor",
+            )
+        else:
+            source = key
+        indexes.append(pin)
+        pins = index["books"][member]
+        ensure(folder + "/parts/" + member + ".tsv", pins["parts_sha256"], pins["parts_bytes"])
+        hit = _passage_part(base, member, pins, identifier)
+        if len(indexes) == 1:
+            _require(hit is not None, "no unique nonblank body part at this address")
+            original = hit
+        elif hit is None:
+            continue
+        else:
+            _require(
+                original["status"] == "open"
+                and not original["records"]
+                and hit["status"] == "available"
+                and hit["records"]
+                and all(original[k] == hit[k] for k in _PASSAGE_FIELDS[:6]),
+                "increment changed the original occurrence",
+            )
+        if hit["status"] == "available":
+            _require(chosen is None, "overlapping passage indexes")
+            chosen = (folder, pin, pins)
+    if chosen is None:
+        folder, pin, _ = entries[0]
+    else:
+        folder, pin, pins = chosen
+        ensure(folder + "/terms/" + member + ".jsonl", pins["terms_sha256"], pins["terms_bytes"])
+    result = read_passage(root / folder, identifier, record=record)
+    result.update(
+        index=folder,
+        index_sha256=pin,
+        dataset_revision=_PASSAGE_REVISION,
+        base_status=original["status"],
+        indexes_checked=indexes,
+    )
+    return result
+
+
 def read_passage(directory, identifier, *, record=None):
     """Find a normalized occurrence in the base index or a pinned increment.
 
@@ -1900,28 +2016,36 @@ def read_passage(directory, identifier, *, record=None):
 
     member = _effect_address(identifier)
     base = Path(directory).absolute()
-    raw = _group_bytes(base/"manifest.json")
+    raw = _group_bytes(base / "manifest.json")
     pin = hashlib.sha256(raw).hexdigest()
     _require(pin in (_PASSAGE_INDEX, _REFERENCE_INDEX, _FINITE_PASSAGES), "passage manifest SHA256 mismatch")
     index = json.loads(raw)
-    subset = {_REFERENCE_INDEX:("citation",_PASSAGE_INDEX,_CITATION_CHECKPOINT),
-              _FINITE_PASSAGES:("finite",_REFERENCE_INDEX,_FINITE_SELECTED)}.get(pin)
+    subset = {
+        _REFERENCE_INDEX: ("citation", _PASSAGE_INDEX, _CITATION_CHECKPOINT),
+        _FINITE_PASSAGES: ("finite", _REFERENCE_INDEX, _FINITE_SELECTED),
+    }.get(pin)
     if subset is None:
         _require("subset" not in index, "different passage index")
     else:
         route_name, prior, checkpoint = subset
-        _require(index.get("subset") == route_name and index["prior_index_sha256"] == prior
-                 and index["checkpoints"] == {route_name:checkpoint}, "different passage index")
-    _require(index["schema"] == "legal-uslm-passage-index/v1" and index["release"] == "119-102"
-             and member in index["books"], "unknown passage book")
+        _require(
+            index.get("subset") == route_name
+            and index["prior_index_sha256"] == prior
+            and index["checkpoints"] == {route_name: checkpoint},
+            "different passage index",
+        )
+    _require(
+        index["schema"] == "legal-uslm-passage-index/v1"
+        and index["release"] == "119-102"
+        and member in index["books"],
+        "unknown passage book",
+    )
     pins = index["books"][member]
-    parts = BytesIO(_group_bytes(base/"parts"/(member+".tsv"), pins["parts_sha256"]))
-    _require(parts.readline() == ("\t".join(_PASSAGE_FIELDS)+"\n").encode(), "changed passage columns")
-    prefix = identifier.encode()+b"\t"
-    hits = [v for v in parts if v.startswith(prefix)]
-    _require(len(hits) == 1, "outside the "+("reference" if route_name=="citation" else route_name)+" increment" if subset else
-             "no unique nonblank body part at this address")
-    source = dict(zip(_PASSAGE_FIELDS, hits[0].decode().removesuffix("\n").split("\t"), strict=True))
+    source = _passage_part(base, member, pins, identifier)
+    missing = "no unique nonblank body part at this address"
+    if subset:
+        missing = "outside the " + ("reference" if route_name == "citation" else route_name) + " increment"
+    _require(source is not None, missing)
     numbers = [int(n) for n in source.pop("records").split(",") if n]
     _require((record is None or (type(record) is int and record in numbers))
              and len(set(numbers)) == len(numbers) and bool(numbers) == (source["status"] == "available"),
@@ -1979,7 +2103,14 @@ def read_passage(directory, identifier, *, record=None):
 def _passage_cli(argv):
     import argparse
     p = argparse.ArgumentParser(description="Look up a USLM occurrence without loading a model")
-    p.add_argument("--index", type=Path, required=True, help="folder containing the passage manifest")
+    scope = p.add_mutually_exclusive_group(required=True)
+    scope.add_argument("--index", type=Path, help="one folder containing a passage manifest")
+    scope.add_argument(
+        "--release", type=Path, help="resolve across the base and both increments in this directory"
+    )
+    p.add_argument(
+        "--fetch", action="store_true", help="fetch missing title files from the pinned public revision"
+    )
     p.add_argument("--id", required=True, help="member:block:start, for example usc01.xml:49:0")
     p.add_argument("--record", type=int, help="one of the returned JSONL line numbers")
     p.add_argument("--lean-out", type=Path, help="create one standalone Lean 4 data file")
@@ -1988,7 +2119,12 @@ def _passage_cli(argv):
     try:
         outputs = [(f, k) for f,k in ((args.lean_out, "document"), (args.text_out, "text")) if f is not None]
         _require(not outputs or args.record is not None, "choose a record before writing")
-        result = read_passage(args.index, args.id, record=args.record)
+        _require(not args.fetch or args.release is not None, "--fetch requires --release")
+        result = (
+            read_passage(args.index, args.id, record=args.record)
+            if args.index is not None
+            else resolve_passage(args.release, args.id, record=args.record, fetch=args.fetch)
+        )
         if outputs:
             names = [f.absolute() for f,_ in outputs]
             _require(len(set(names)) == len(names) and all(f.resolve() == f and f.parent.is_dir()

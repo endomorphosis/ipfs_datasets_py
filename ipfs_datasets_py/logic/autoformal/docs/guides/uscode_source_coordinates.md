@@ -1037,6 +1037,33 @@ coverage. Its input and output hashes are in `public_group_build_v8`.
 
 ## Find a passage by occurrence
 
+### Search the base and both increments
+
+Use the current [reader](../../../formalization/autoencoder/checkpoint_hub.py)
+from the Datasets repository root. On the first lookup, `--fetch` uses
+`huggingface_hub` to download the three manifests and the part tables for
+one title. It adds the relevant JSONL file if there are declarations.
+Run the second command offline with Python 3.12. Supply fresh output paths.
+
+```bash
+reader=ipfs_datasets_py/logic/formalization/autoencoder/checkpoint_hub.py
+python "$reader" passage --release "$PWD/books" --fetch --id usc28.xml:86:0
+python -BIS "$reader" passage --release "$PWD/books" --id usc28.xml:86:0 \
+    --record 19 --lean-out Passage.lean --text-out Passage.txt
+```
+
+An ID names a normalized member, block and character offset. Inspect
+`index`, `base_status`, `part.status`, `part.open_flags` and `choices`.
+Here the base left the occurrence open. The finite-predicate increment
+adds a prediction. The one-based record number belongs to the returned
+index and title. `usc01.xml:49:0` still has two choices, 6 and 12.
+Selecting a declaration extracts its complete context without deciding
+its interpretation. Check `origin` before attributing a result to a model.
+Missing files, changed hashes and overlapping increments stop the lookup.
+Use `--index` only to reproduce a single historical index.
+
+### Reproduce the original index
+
 Use the [public walkthrough](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/dee8afb1f9263f49cd32b3d715f6eda74d16feb9/releases/uslm-119-102-files-v1/passages/v1/README.md) for lookup, inference, training and
 a rebuild from published sources. No archive extraction is required.
 Start with [Title 1 text](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/7d2f9b0d7c5f426cacc4345fcdb1bee6ee6480d4/releases/uslm-119-102-files-v1/passages/v1/example/Compare.txt), its [standalone Lean file](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/7d2f9b0d7c5f426cacc4345fcdb1bee6ee6480d4/releases/uslm-119-102-files-v1/passages/v1/example/Compare.lean)
