@@ -35,7 +35,8 @@ def test_divergent_commit_is_held_before_push(monkeypatch):
     app = worker()
     commands = Mock(side_effect=[
         SimpleNamespace(stdout="commit\n"),
-        SimpleNamespace(returncode=0, stderr="", stdout=PARENT + " commit\n"),
+        SimpleNamespace(returncode=0, stderr="", stdout=PARENT + "\n"),
+        SimpleNamespace(returncode=0, stderr="", stdout="commit\n"),
     ])
     monkeypatch.setattr(app, "git", commands)
     monkeypatch.setattr(app, "remote_tip", lambda *_: PARENT)
@@ -44,8 +45,8 @@ def test_divergent_commit_is_held_before_push(monkeypatch):
         app.github(JOB, REPOSITORIES, execute=True)
     assert commands.call_args_list == [
         call("/local/root", "cat-file", "-t", COMMIT),
-        call("/local/root", "cat-file", "--batch-check=%(objectname) %(objecttype)",
-             input=PARENT + "\n", check=False),
+        call("/local/root", "rev-parse", "--disambiguate=" + PARENT, check=False),
+        call("/local/root", "cat-file", "-t", PARENT, check=False),
     ]
 
 
@@ -53,8 +54,12 @@ def test_parent_held_until_child_and_checked_after_push(monkeypatch):
     app = worker()
     commands = Mock(side_effect=[
         SimpleNamespace(stdout="commit\n"),
+        SimpleNamespace(returncode=0, stderr="", stdout=PARENT + "\n"),
+        SimpleNamespace(returncode=0, stderr="", stdout="commit\n"),
         SimpleNamespace(stdout=b""), SimpleNamespace(stdout=b""),
         SimpleNamespace(stdout="commit\n"),
+        SimpleNamespace(returncode=0, stderr="", stdout=PARENT + "\n"),
+        SimpleNamespace(returncode=0, stderr="", stdout="commit\n"),
         SimpleNamespace(stdout=b""), SimpleNamespace(stdout=b""),
         SimpleNamespace(stdout=b"/local/root/.git/hooks/pre-push\n"),
         SimpleNamespace(returncode=0),
@@ -417,11 +422,16 @@ def test_missing_advertised_main_object_is_checked_without_publishing(
     config_before = (publisher / "config").read_bytes()
     original_git = app.git
     effects = []
+    absent_queries = []
     advanced = None
 
     def observe(repository, *args, **kwargs):
         nonlocal advanced
         assert "push" not in args, "this job may verify main but must never publish"
+        if not effects and "fetch" not in args and (
+                advertised in args or "--disambiguate=" + advertised in args
+                or kwargs.get("input") == advertised + "\n"):
+            absent_queries.append(args[0])
         if "fetch" in args:
             effects.append(args)
             result = original_git(repository, *args, **kwargs)
@@ -435,10 +445,14 @@ def test_missing_advertised_main_object_is_checked_without_publishing(
     with pytest.raises(app.Deferred, match="main needs reconciliation"):
         app.github(job, repos, execute=False, local_ci_only=True)
     assert effects == []
+    preview_queries = absent_queries.copy()
+    absent_queries.clear()
     receipt = _outbox_job(tmp_path, monkeypatch, app, repos, job)
     held = app.main()
     output = capsys.readouterr().out
     assert len(effects) == 1, output
+    # Resolving a missing tip in a partial clone can scan every promisor pack.
+    assert preview_queries == absent_queries == ["rev-parse"]
     assert effects[0][-2:] == ("origin" if partial else remote.as_uri(), advertised)
     assert ("--filter=blob:none" in effects[0]) == partial
     assert f"--negotiation-tip={job['commit']}" in effects[0]
@@ -476,10 +490,15 @@ def test_post_push_readback_can_include_a_missing_peer_descendant(
     receipt = _outbox_job(tmp_path, monkeypatch, app, repos, job)
     original = app.git
     operations = []
+    missing_checks = []
     advanced = None
 
     def observe(repository, *args, **kwargs):
         nonlocal advanced
+        if operations == ["push"] and "fetch" not in args and (
+                advanced in args or "--disambiguate=" + advanced in args
+                or kwargs.get("input") == advanced + "\n"):
+            missing_checks.append(args[0])
         result = original(repository, *args, **kwargs)
         if "push" in args:
             assert result.returncode == 0, result.stderr
@@ -498,6 +517,7 @@ def test_post_push_readback_can_include_a_missing_peer_descendant(
     monkeypatch.setattr(app, "git", observe)
     assert app.main() is False
     assert operations == ["push", "fetch"]
+    assert missing_checks == ["rev-parse"]
     assert json.loads(receipt.read_text())["remote_commit"] == advanced
     assert local_git(remote, "rev-parse", app.MAIN) == advanced
 
@@ -820,3 +840,151 @@ def test_missing_child_during_outbox_push_retries_exact_request(local_publicatio
     saved = receipt.read_bytes()
     assert json.loads(saved)["remote_commit"] == local_git(remote, "rev-parse", app.MAIN) == job["commit"]
     assert app.main() is False and len(attempts) == 2 and receipt.read_bytes() == saved
+
+
+@pytest.mark.parametrize("event", [
+    "available", "deadline", "replacement", "advance", "overrun", "registry-change", "job-change",
+])
+def test_shared_writer_wait_keeps_original_lock_and_main_checks(
+        local_publication, tmp_path, monkeypatch, capsys, event):
+    app, work, remote, base, repos = local_publication
+    # A peer can take the intermediate step during the wait. That step
+    # is still a clean ancestor, but it is not our selected base.
+    middle = selected(work)["commit"]
+    job = dict(selected(work), kind="github", base=base)
+    receipt = _outbox_job(tmp_path, monkeypatch, app, repos, job)
+    lock = tmp_path / "publisher.lock"
+    clock = [100.0]
+    sleeps = []
+
+    def pause(delay):
+        assert 0 < delay <= 1
+        sleeps.append(delay)
+        clock[0] += delay
+        if event == "deadline":
+            return
+        if event == "overrun":
+            clock[0] += 10
+        if event in ("registry-change", "job-change"):
+            relative = "repositories.json" if event == "registry-change" else "ready/one.json"
+            target = tmp_path / "queue" / relative
+            target.write_bytes(target.read_bytes() + b"\n")
+        if event == "replacement":
+            lock.unlink()
+            lock.touch()
+        if event == "advance":
+            local_git(work, "push", remote.as_uri(), middle + ":" + app.MAIN)
+        fcntl.flock(owner, fcntl.LOCK_UN)
+
+    monkeypatch.setenv("BACKUP_GITHUB_LOCK_WAIT_SECONDS", "2")
+    monkeypatch.setattr(app, "time", SimpleNamespace(monotonic=lambda: clock[0], sleep=pause),
+                        raising=False)
+    with lock.open("rb") as owner:
+        fcntl.flock(owner, fcntl.LOCK_EX)
+        held = app.main()
+    output = capsys.readouterr().out
+    assert sleeps and sum(sleeps) <= 2
+    if event == "available":
+        assert not held
+        assert json.loads(receipt.read_bytes())["remote_commit"] == job["commit"]
+        assert local_git(remote, "rev-parse", "main") == job["commit"]
+        assert app.main() is False and len(sleeps) == 1
+    else:
+        assert held and not receipt.exists()
+        assert local_git(remote, "rev-parse", "main") == (middle if event == "advance" else base)
+        if event == "deadline":
+            assert sum(sleeps) == 2
+        expected = {
+            "replacement": "lock changed", "advance": "selected base",
+            "registry-change": "inputs changed", "job-change": "inputs changed",
+        }
+        assert expected.get(event, "publisher is active") in output
+
+
+def test_writer_wait_has_one_deadline_for_all_pending_git_jobs(
+        local_publication, tmp_path, monkeypatch):
+    app, work, remote, base, repos = local_publication
+    first = dict(selected(work), kind="github", base=base)
+    receipt = _outbox_job(tmp_path, monkeypatch, app, repos, first)
+    second = dict(selected(work), kind="github", base=first["commit"])
+    folder = tmp_path / "queue"
+    (folder / "ready" / "two.json").write_text(json.dumps(second))
+    elapsed = [0.0]
+
+    def pause(delay):
+        assert 0 < delay <= 1
+        elapsed[0] += delay
+        assert elapsed[0] <= 2
+
+    monkeypatch.setenv("BACKUP_GITHUB_LOCK_WAIT_SECONDS", "2")
+    monkeypatch.setattr(app, "time", SimpleNamespace(monotonic=lambda: elapsed[0], sleep=pause),
+                        raising=False)
+    with (tmp_path / "publisher.lock").open("rb") as owner:
+        fcntl.flock(owner, fcntl.LOCK_EX)
+        assert app.main() is True
+    assert elapsed[0] == 2
+    assert not receipt.exists() and not list((folder / "published").iterdir())
+    assert local_git(remote, "rev-parse", "main") == base
+    assert app.main() is False and local_git(remote, "rev-parse", "main") == second["commit"]
+
+
+@pytest.mark.parametrize("setting", ["-1", "121", "nan", "one"])
+def test_writer_rejects_unbounded_wait_before_contact(
+        local_publication, tmp_path, monkeypatch, setting):
+    app, work, remote, base, repos = local_publication
+    receipt = _outbox_job(tmp_path, monkeypatch, app, repos,
+                          dict(selected(work), kind="github", base=base))
+    monkeypatch.setenv("BACKUP_GITHUB_LOCK_WAIT_SECONDS", setting)
+    with pytest.raises(SystemExit) as exc:
+        app.main()
+    assert exc.value.code == 2
+    assert not receipt.exists() and local_git(remote, "rev-parse", "main") == base
+
+
+@pytest.mark.parametrize("noise", ["incomplete", "other-tip", "two-rows", "error", "warning"])
+def test_ambiguous_local_index_never_authorizes_fetch_or_push(
+        local_publication, monkeypatch, noise):
+    app, work, remote, base, repos = local_publication
+    job = dict(selected(work), kind="github", base=base)
+    original = app.git
+    called = []
+
+    def lookup(repository, *args, **kwargs):
+        assert "push" not in args and "fetch" not in args
+        if args[0] != "rev-parse":
+            return original(repository, *args, **kwargs)
+        assert args[1:] == ("--disambiguate=" + base,)
+        called.append(base)
+        stdout = {"other-tip": job["commit"] + "\n", "two-rows": (base + "\n") * 2,
+                  "incomplete": base}.get(noise, "")
+        return SimpleNamespace(stdout=stdout, stderr="warning" if noise == "warning" else "",
+                               returncode=int(noise == "error"))
+
+    monkeypatch.setattr(app, "git", lookup)
+    with pytest.raises(app.Deferred, match="cannot inspect"):
+        app.github(job, repos, True)
+    assert called == [base] and local_git(remote, "rev-parse", "main") == base
+
+
+def test_advertised_noncommit_is_not_main(local_publication, monkeypatch):
+    app, work, remote, base, repos = local_publication
+    tree = local_git(work, "rev-parse", "HEAD^{tree}")
+    monkeypatch.setattr(app, "remote_tip", lambda *_: tree)
+    with pytest.raises(app.Deferred, match="expected a commit"):
+        app.github(selected(work), repos, True)
+    assert local_git(remote, "rev-parse", "main") == base
+
+
+def test_preview_does_not_wait_even_with_host_budget(
+        local_publication, tmp_path, monkeypatch, capsys):
+    app, work, remote, base, repos = local_publication
+    receipt = _outbox_job(tmp_path, monkeypatch, app, repos,
+                          dict(selected(work), kind="github", base=base))
+    sys.argv.remove("--execute")
+    monkeypatch.setenv("BACKUP_GITHUB_LOCK_WAIT_SECONDS", "60")
+    monkeypatch.setattr(app, "time", SimpleNamespace())
+    with (tmp_path / "publisher.lock").open("rb") as owner:
+        fcntl.flock(owner, fcntl.LOCK_EX)
+        assert app.main() is True
+    assert "publisher is active" in capsys.readouterr().out
+    assert not receipt.exists() and local_git(remote, "rev-parse", "main") == base

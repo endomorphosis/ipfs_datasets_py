@@ -1,5 +1,21 @@
 # Current handoff
 
+## Sharing the GitHub writer across agents
+
+The existing [publication outbox](OPERATIONS.md#share-a-qualified-checkpoint-across-worktrees)
+can now wait briefly for a busy GitHub writer. Set
+`BACKUP_GITHUB_LOCK_WAIT_SECONDS` in the existing service environment
+to opt in. The worker checks the original lock, request and repository
+registry before contacting GitHub. A changed base still holds the request.
+A commit missing from a partial clone can be fetched to verify an existing
+publication. That request cannot push a newly fetched base.
+
+A real scheduled pass delivered its Hub files but left two Git receipts
+pending during a concurrent publication. The original commands held both
+requests. One retry confirmed both as main ancestors. A local two-writer
+check now recovers during the same pass and a second read leaves the
+receipt unchanged. Keep the shared lock and original receipts in place.
+
 ## Compare complete V5 source populations against their original snapshot
 
 V5 preparation creates one private reference before tokenization. The bounded canonical copier checks it against the originally pinned bound-population digest. The caller and detached working populations are compared independently against this reference before and after each live admission check. The preparation keeps canonical digests for unsupported values and exhausted scratch capacity. Cleanup releases the reference and refunds its container charge while preserving independent charges for source openings.

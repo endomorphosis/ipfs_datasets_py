@@ -49,8 +49,16 @@ selected commit available in its configured repository until receipt.
   ancestry and links. The installed service also checks the skip marker
   before a new push. A preview creates no publication receipt.
 * Keep the same existing regular file for `--github-lock` across
-  publishing commands. A missing, symlinked or busy lock holds the Git
-  request. The temporary push hook checks exactly the expected old and
+  publishing commands. Missing or replaced locks hold the request.
+  The default wait is zero. Set `BACKUP_GITHUB_LOCK_WAIT_SECONDS=60`
+  in the existing service environment file to allow a busy writer to
+  finish. For a single invocation use `--github-lock-wait-seconds 60`.
+  Choose a whole number between 0 and 120. One window starts at the
+  first pending Git job in an execution. All Git jobs in that pass
+  share its deadline. After it expires the worker can take a free
+  lock immediately. Previews never wait. A changed request or repository
+  registry during the wait holds the job for reconciliation.
+  The temporary push hook checks exactly the expected old and
   new objects and calls the original pre-push hook if executable.
   Once that hook accepts the update, the publisher reads each changed
   child branch again from its configured repository. A missing branch,
@@ -69,9 +77,11 @@ request keeps its identity. Duplicate JSON keys, unreadable records,
 a different ref or commit, and inconsistent Hub file lists need
 reconciliation. A previously observed descendant of the selected commit
 is valid on main if Git can establish the ancestry. During publishing,
-the worker can ingest that exact advertised commit when it is missing
-locally. It rechecks the advertised ref and verifies ancestry before
-recording success. The fetch leaves refs, `FETCH_HEAD` and repository
+the worker looks up the full advertised commit ID in the local object
+index before traversing history. If missing, it can fetch the exact
+commit to confirm prior delivery. It rechecks the advertised ref and
+verifies ancestry before recording success. An unresolved or divergent
+tip leaves the request pending. The fetch leaves refs, `FETCH_HEAD` and repository
 configuration unchanged. An existing matching partial clone can
 exclude blob payloads. A named backup requires the exact commit.
 
