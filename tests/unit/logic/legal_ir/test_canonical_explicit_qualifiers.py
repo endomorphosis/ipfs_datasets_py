@@ -149,17 +149,22 @@ def test_leading_condition_and_distinct_numeric_deadlines_preserve_all_constrain
     assert rule.exceptions == ("emergency", "legal_hold")
 
 
-@pytest.mark.parametrize(("temporal_surface", "expected"), [
-    ("within 48 hours\n and  before the review deadline", ("before_the_review_deadline", "within_48_hours")),
-    ("within 48 hours and within 10 days", ("within_10_days", "within_48_hours")),
+@pytest.mark.parametrize(("temporal_surface", "expected", "source_only_requires_attachment"), [
+    ("within 48 hours\n and  before the review deadline",
+     ("before_the_review_deadline", "within_48_hours"), True),
+    ("within 48 hours and within 10 days", ("within_10_days", "within_48_hours"), False),
 ])
-def test_exact_temporal_conjunction_is_reversible_only_in_the_controlled_profile(
-        vocabulary, temporal_surface, expected):
+def test_exact_temporal_conjunction_preserves_both_bounds_in_roundtrip(
+        vocabulary, temporal_surface, expected, source_only_requires_attachment):
     from ipfs_datasets_py.logic.legal_ir.canonical_source_guards import unresolved_duration_spans
 
     source = f"If public interest, the agency must file notice {temporal_surface}, unless emergency."
-    # The ordinary source scan lacks an independent temporal segmentation.
-    assert unresolved_duration_spans(source)[0][2] == "unrepresented_deadline_attachment"
+    # A mixed qualifier still needs typed attachment. Two complete numeric
+    # deadline cues are already recognized by the ordinary source scan.
+    unresolved = unresolved_duration_spans(source)
+    assert tuple(span[2] for span in unresolved) == (
+        ("unrepresented_deadline_attachment",) if source_only_requires_attachment else ()
+    )
     result = compile_text(source, vocabulary)
     assert result.status is OperationStatus.SUCCESS
     rule, = result.canonical_ir.rules

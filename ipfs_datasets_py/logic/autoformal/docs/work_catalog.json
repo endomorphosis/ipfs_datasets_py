@@ -42287,6 +42287,17 @@
       "root": "artifact_workspace",
       "scope": "Reopened 24 TRAIN occurrences. Compared 19 aligned locations, kept eight refusals and compiled 271 conditional and shared goals separately. Six changed producers reached eleven compact consumers. All 58 focused checks passed. No admission, historical replay upgrade or legal interpretation.",
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "evidence_ordinal": 750,
+      "id": "strict-proof-source-span-deadline-selector-finite-prefix-20261219",
+      "path": "withheld-local-path-6f86db9cfd82df6751e0bbb2",
+      "observed_bytes": 8881,
+      "observed_sha256": "1cc20cd7b9b0c9103729f749202916aad348a096fbcfdcef49305d6b285c80ba",
+      "root": "artifact_workspace",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY",
+      "required_for_catalog_check": false,
+      "scope": "Local strict proof traceability, canonical deadline selectors, and finite-model-prefix guard with separate managed fictional diagnostic."
     }
   ]
 }

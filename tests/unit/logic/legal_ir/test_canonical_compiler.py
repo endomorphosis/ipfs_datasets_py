@@ -3036,6 +3036,12 @@ def test_deadline_attachment_respects_verified_neighbor(phrase):
     "within 10 days, OR within 3 days, whichever is later",
     "within 10 days, whichever occurs first",
     "within 10 days, whichever is later",
+    "within 10 days, whichever is sooner",
+    "within 10 days, whichever deadline comes first",
+    "within 10 days, whichever date is earliest",
+    "within 10 days, or within 3 days, whichever deadline is latest",
+    "within 10 days of detection, whichever comes sooner",
+    "within 10 days of detection, or within 3 days of notice, whichever date is earlier",
 ])
 @pytest.mark.parametrize("allow_partial", [False, True])
 def test_alternative_deadlines_cannot_compile_as_a_conjunction(phrase, allow_partial):
@@ -3043,7 +3049,9 @@ def test_alternative_deadlines_cannot_compile_as_a_conjunction(phrase, allow_par
 
     source = f"The agency must file notice {phrase}."
     result = CanonicalCompiler().compile(_request(
-        source, vocabulary=_vocabulary(qualifiers=("within_10_days", "within_3_days")),
+        source, vocabulary=_vocabulary(qualifiers=(
+            "within_10_days", "within_3_days", "within_10_days_of_detection", "within_3_days_of_notice",
+        )),
         allow_explicit_partial=allow_partial,
     ))
     assert result.canonical_ir is None
@@ -3057,11 +3065,15 @@ def test_alternative_deadlines_cannot_compile_as_a_conjunction(phrase, allow_par
     assert observed["raw_text"] == phrase
 
 
-def test_alternative_deadlines_do_not_remove_an_independent_duty():
-    phrase = "within 10 days, or within 3 days"
+@pytest.mark.parametrize("phrase", [
+    "within 10 days, or within 3 days",
+    "within 10 days, whichever deadline is earlier",
+    "within 10 days of detection, whichever deadline is earlier",
+])
+def test_alternative_deadlines_do_not_remove_an_independent_duty(phrase):
     source = f"The agency must file notice {phrase}; Company A shall submit backup report."
     result = CanonicalCompiler().compile(_request(
-        source, vocabulary=_vocabulary(qualifiers=("within_10_days", "within_3_days")),
+        source, vocabulary=_vocabulary(qualifiers=("within_10_days", "within_3_days", "within_10_days_of_detection")),
         allow_explicit_partial=True,
     ))
     assert result.canonical_ir.rules == (CanonicalRule("O", "company_a", "submit", "backup_report"),)
@@ -3108,10 +3120,14 @@ def test_deadline_conjunction_preserves_both_bounds_through_reconstruction():
     assert recovered.canonical_ir == original.canonical_ir
 
 
-def test_alternative_deadline_words_inside_a_quoted_title_are_literal():
-    object_atom = 'notice_titled_"within_10_days,_or_within_3_days"'
+@pytest.mark.parametrize("title", [
+    "Within 10 days, or within 3 days",
+    "Within 10 days, whichever deadline is earlier",
+])
+def test_alternative_deadline_words_inside_a_quoted_title_are_literal(title):
+    object_atom = f'notice_titled_"{title.lower().replace(" ", "_")}"'
     vocabulary = _vocabulary(objects=(object_atom,), qualifiers=("within_10_days", "within_3_days"))
-    source = 'The agency must file notice titled "Within 10 days, or within 3 days".'
+    source = f'The agency must file notice titled "{title}".'
     result = CanonicalCompiler().compile(_request(source, vocabulary=vocabulary))
     assert result.status is OperationStatus.SUCCESS
     assert result.canonical_ir.rules == (CanonicalRule("O", "agency", "file", object_atom),)

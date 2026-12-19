@@ -327,8 +327,9 @@ DEADLINE_QUANTITY_PATTERN = (
 _DEADLINE_QUANTITY = re.compile(DEADLINE_QUANTITY_PATTERN, re.IGNORECASE)
 _DEADLINE_COORDINATION = re.compile(r"\s*,?\s*(and|or)\s+", re.IGNORECASE)
 _DEADLINE_SELECTOR = re.compile(
-    r"\s*,?\s*whichever\s+(?:is|occurs|comes|ends|expires|falls)\s+"
-    r"(?:the\s+)?(?:earlier|later|first|last)\b",
+    r"\s*,?\s*whichever\s+(?:(?:date|deadline|event|time)\s+)?"
+    r"(?:is|occurs|comes|ends|expires|falls)\s+"
+    r"(?:the\s+)?(?:earlier|later|sooner|earliest|latest|first|last)\b",
     re.IGNORECASE,
 )
 _DEADLINE_BOUNDARY = re.compile(
@@ -404,8 +405,12 @@ def unresolved_duration_details(source: object, *, typed_temporal_text: str = ""
             continue
         following = matches[i + 1] if i + 1 < len(matches) else None
         limit = following.start() if following else len(syntax)
-        join = _DEADLINE_COORDINATION.fullmatch(syntax, cue.end(), limit) if following else None
-        joined_end = following.end() if join else cue.end()
+        # A selector can follow a complete event window, including its anchor.
+        cue_end = (_WITHIN_EVENT.match(syntax, cue.start()) or cue).end()
+        join = _DEADLINE_COORDINATION.fullmatch(syntax, cue_end, limit) if following else None
+        joined_end = cue_end
+        if following is not None and join:
+            joined_end = (_WITHIN_EVENT.match(syntax, following.start()) or following).end()
         selector = _DEADLINE_SELECTOR.match(syntax, joined_end)
         if selector or (join and join[1].lower() == "or"):
             coordinated_end = selector.end() if selector else joined_end
@@ -416,7 +421,7 @@ def unresolved_duration_details(source: object, *, typed_temporal_text: str = ""
                 "attachment_span": [cue.end(), coordinated_end],
             })
             continue
-        if join:
+        if join and cue_end == cue.end():
             continue
         stop = _DEADLINE_BOUNDARY.search(syntax, cue.end(), limit)
         end = stop.start() if stop else limit
