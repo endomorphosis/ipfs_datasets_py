@@ -1043,3 +1043,142 @@ def test_pending_compilation_only_seals_whole_spans_after_reopen(tmp_path):
         assert gap["reason"] == "incomplete_compilation"
     finally:
         reopened.close()
+
+
+@pytest.mark.parametrize("writer", ["census", "worker"])
+@pytest.mark.parametrize("producer", ["__init__.py", "span_agreement.py"])
+@pytest.mark.parametrize("old_pin", [None, "prior"])
+def test_pending_rechecks_stale_coverage_after_restart(tmp_path, writer, producer, old_pin):
+    from ipfs_datasets_py.logic.autoformal.span_cache import compiler_identity
+
+    path = tmp_path / "cache.duckdb"
+    owner = f"ipfs_datasets_py/logic/autoformal/{producer}"
+    current = {owner: "current", "parser": "same"}
+    prior = {"parser": "same"}
+    if old_pin is not None:
+        prior[owner] = old_pin
+    old = {**_agreed("old"), "text": "The agency shall file notice; but the clerk shall do so until further notice.",
+           "decompiled": "Agency must file notice.", "rule": {"action": "file"}}
+    cache = SpanCache(path)
+    try:
+        if writer == "census":
+            cache.apply_census({"rows": [old]}, path_hashes=prior)
+        else:
+            cache.enqueue([old])
+            assert cache.claim_batch("worker")[0]["source_span_id"] == "old"
+            cache.complete_claimed([old], path_hashes=prior, code_identity=compiler_identity(prior))
+        cache.complete_claimed([_agreed("keep")], path_hashes=current, code_identity=compiler_identity(current))
+        cache.apply_census({"rows": [_gap("gap")]})
+    finally:
+        cache.close()
+
+    calls = []
+
+    def compile_one(text):
+        calls.append(text)
+        return {"compiler_status": "compiled", "decompiled": old["decompiled"],
+                "fields": [], "compilation_complete": False}
+
+    cache = SpanCache(path)
+    try:
+        result = cache.process_pending(compile_one, path_hashes=current)
+        assert calls == [old["text"]]
+        assert result["processed"] == 1 and result["sealed_total"] == 1
+        assert cache.skip_compile("old") is None
+        assert cache.skip_compile("keep")["agrees"] is True
+        assert {row["source_span_id"]: row["reason"] for row in cache.list_gaps()} == {
+            "gap": _gap()["reason"], "old": "incomplete_compilation",
+        }
+        assert cache.process_pending(compile_one, path_hashes=current)["processed"] == 0
+    finally:
+        cache.close()
+
+
+def test_current_coverage_snapshot_does_not_hide_mixed_or_termless_seals(tmp_path):
+    path = "ipfs_datasets_py/logic/autoformal/span_agreement.py"
+    current = {path: "current"}
+    cache = SpanCache(tmp_path / "cache.duckdb")
+    try:
+        cache.apply_census({"rows": [_agreed("keep")]}, path_hashes=current)
+        cache.complete_claimed([_agreed("late")], path_hashes={path: "old"})
+        cache.complete_claimed([{**_agreed("empty"), "decompiled": "", "rule": {}}])
+        assert cache._db.execute("SELECT count(*) FROM span_terms WHERE source_span_id='empty'").fetchone() == (0,)
+        change = cache.unseal_changed(current)
+        assert change["unsealed_ids"] == ["empty", "late"]
+        assert [row["source_span_id"] for row in cache.pending()] == ["empty", "late"]
+        assert cache.skip_compile("keep")["agrees"] is True
+        assert cache.unseal_changed(current)["unsealed"] == 0
+        assert cache._db.execute(
+            "SELECT decompiled FROM span_cache WHERE source_span_id='late'"
+        ).fetchone() == (_agreed()["decompiled"],)
+    finally:
+        cache.close()
+
+
+def test_coverage_invalidation_does_not_replace_selective_term_invalidation(tmp_path):
+    producer = "ipfs_datasets_py/logic/autoformal/span_agreement.py"
+    parser = "ipfs_datasets_py/logic/deontic/utils/deontic_parser.py"
+    cache = SpanCache(tmp_path / "cache.duckdb")
+    try:
+        cache.apply_census(
+            {"rows": [_agreed("parsed"), {**_agreed("opaque"), "rule": {}}]},
+            path_hashes={producer: "same", parser: "one"},
+        )
+        change = cache.unseal_changed({producer: "same", parser: "two"})
+        assert change["unsealed_ids"] == ["parsed"]
+        assert [row["source_span_id"] for row in cache.sealed_rows()] == ["opaque"]
+    finally:
+        cache.close()
+
+
+def test_coverage_change_rolls_back_the_snapshot_and_all_batches(tmp_path, monkeypatch):
+    from ipfs_datasets_py.logic.autoformal.span_cache import MAX_BATCH, compiler_identity
+
+    producer = "ipfs_datasets_py/logic/autoformal/span_agreement.py"
+    prior, current = {producer: "before"}, {producer: "after"}
+    cache = SpanCache(tmp_path / "cache.duckdb")
+    try:
+        cache.apply_census({"rows": [_agreed("original")]}, path_hashes=prior)
+        cache._db.execute(
+            """INSERT INTO span_cache BY NAME
+               SELECT span_cache.* REPLACE ('old-' || i::VARCHAR AS source_span_id)
+               FROM span_cache, range(?) AS r(i)
+               WHERE source_span_id='original'""",
+            [MAX_BATCH],
+        )
+        before = cache._db.execute("SELECT count(*) FROM span_terms").fetchone()
+        assert before[0] > 0
+
+        def stop(key, value):
+            assert cache.stats()["sealed"] == 0
+            assert cache._db.execute("SELECT count(*) FROM span_terms").fetchone() == (0,)
+            raise OSError("snapshot failed")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(cache, "_set_meta", stop)
+            with pytest.raises(OSError, match="snapshot failed"):
+                cache.unseal_changed(current)
+        assert cache.stats()["sealed"] == MAX_BATCH + 1
+        assert cache._meta("code_identity") == compiler_identity(prior)
+        assert cache._db.execute("SELECT count(*) FROM span_terms").fetchone() == before
+        assert dict(cache._db.execute("SELECT path, sha256 FROM compiler_snapshot").fetchall()) == prior
+        assert cache.unseal_changed(current)["unsealed"] == MAX_BATCH + 1
+        assert cache.unseal_changed(current)["unsealed"] == 0
+    finally:
+        cache.close()
+
+
+@pytest.mark.parametrize("payload", [None, "{", "[]", "duplicate"])
+def test_missing_or_ambiguous_stored_coverage_returns_to_the_queue(tmp_path, payload):
+    producer = "ipfs_datasets_py/logic/autoformal/span_agreement.py"
+    current = {producer: "trusted"}
+    cache = SpanCache(tmp_path / "cache.duckdb")
+    try:
+        cache.apply_census({"rows": [_agreed()]}, path_hashes=current)
+        if payload == "duplicate":
+            payload = '{"' + producer + '":"other","' + producer + '":"trusted"}'
+        cache._db.execute("UPDATE span_cache SET path_hashes=?", [payload])
+        assert cache.unseal_changed(current)["unsealed_ids"] == ["s1"]
+        assert cache.pending()[0]["reason"] == "coverage_changed"
+    finally:
+        cache.close()

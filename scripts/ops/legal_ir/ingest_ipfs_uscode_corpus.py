@@ -545,6 +545,8 @@ def drain(
         totals["exchange_uploads"] = int(totals.get("exchange_uploads") or 0) + int(flushed.get("uploaded") or 0)
 
     _flush_exchange()  # Retry durable earlier batches even when no spans remain pending.
+    if path_hashes:
+        cache.unseal_changed(path_hashes)
     started = time.monotonic()
     pool = ProcessPoolExecutor(max_workers=totals["workers"], initializer=_init_worker)
     print(
