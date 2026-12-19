@@ -336,7 +336,7 @@ def _validate_saved_token_traces(rows, codec, *, require_decoded_tokens):
                 "saved generation token trace differs from the recorded canonical IR")
 
 
-def _generation_rows(report, name, checkpoint_sha256, control, *, latent_enabled,
+def _generation_rows(report, name, checkpoint_sha256, control, *, source_rows, latent_enabled,
                      checkpoint_codec=_UNPINNED, current_receipt=False):
     generation = report["generation"]
     require(generation.get("control") == control
@@ -377,6 +377,10 @@ def _generation_rows(report, name, checkpoint_sha256, control, *, latent_enabled
         emitted.extend(batch_rows)
     require(len(rows) == len(emitted) and all(digest(row) == digest(item) for row, item in zip(rows, emitted)),
             "saved generation rows differ from batch receipts")
+    # The latent baseline supplies an ID; position-only producers need not.
+    require(all(type(row) is dict and ("id" not in row or row["id"] == source["id"])
+                for row, source in zip(rows, source_rows)),
+            "saved generation id differs from ordered source")
     if name == "existing_latent":
         from ipfs_datasets_py.optimizers.logic_theorem_optimizer.modal_latent_formula import PROJECTION_ID
 
@@ -410,7 +414,8 @@ def _replay_visible_panel(directory, name, panel, rows, checkpoint_sha256, recor
     label = name + "/" + panel
     require(type(rows) is list and bool(rows), "complete nonempty frozen panel required: " + label)
     report = read(directory / name / (panel + ".json"))
-    predictions = _generation_rows(report, name, checkpoint_sha256, "normal", latent_enabled=latent_enabled,
+    predictions = _generation_rows(report, name, checkpoint_sha256, "normal", source_rows=rows,
+                                   latent_enabled=latent_enabled,
                                    checkpoint_codec=checkpoint_codec, current_receipt=require_decoded_tokens)
     replay = score(predictions, rows, rows)
     require(digest(report["metrics"]) == digest(replay), "saved panel measurements differ from replay: " + label)
@@ -426,7 +431,8 @@ def _challenge_metrics(directory, name, filename, challenge, targets, *, checkpo
                        checkpoint_codec=_UNPINNED, require_decoded_tokens=False):
     path = directory / name / filename
     report, artifact = _read_artifact(path)
-    predictions = _generation_rows(report, name, checkpoint_sha256, control, latent_enabled=latent_enabled,
+    predictions = _generation_rows(report, name, checkpoint_sha256, control, source_rows=challenge,
+                                   latent_enabled=latent_enabled,
                                    checkpoint_codec=checkpoint_codec, current_receipt=require_decoded_tokens)
     recorded = report["metrics"]["rows"]
     require(len(predictions) == len(recorded) == len(challenge), "prediction coverage differs: " + name)
@@ -512,7 +518,8 @@ def dataset_transfer(directory, name, sources, *, checkpoint_sha256, latent_enab
                      shared_projected_inputs=None, checkpoint_codec=_UNPINNED, require_decoded_tokens=False):
     path = directory / name / "dataset-transfer.json"
     report, artifact = _read_artifact(path)
-    rows = _generation_rows(report, name, checkpoint_sha256, "normal", latent_enabled=latent_enabled,
+    rows = _generation_rows(report, name, checkpoint_sha256, "normal", source_rows=sources,
+                            latent_enabled=latent_enabled,
                             checkpoint_codec=checkpoint_codec, current_receipt=require_decoded_tokens)
     require(len(rows) == len(sources), "dataset transfer source coverage differs")
     statuses, reasons = Counter(), Counter()

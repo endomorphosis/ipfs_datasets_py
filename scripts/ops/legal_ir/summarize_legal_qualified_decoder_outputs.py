@@ -172,6 +172,12 @@ def compare_ir(prediction, reference):
             "omitted_reference_qualifiers": omitted, "additional_predicted_qualifiers": added}
 
 
+def _models_by_name(rows, label):
+    models = {model["name"]: model for model in rows}
+    require(len(models) == len(rows), "duplicate models in " + label + " roster")
+    return models
+
+
 def summarize(run_directory, build_directory, old_build_directory, output):
     from ipfs_datasets_py.logic.autoformal import legal_qualified_lake as gate
     from ipfs_datasets_py.logic.autoformal import legal_pilot_lake as old_gate
@@ -194,14 +200,14 @@ def summarize(run_directory, build_directory, old_build_directory, output):
     require(all("canonical_ir" not in source for source in sources), "generation source inputs contain targets")
     sources_by_id = {source["id"]: source for source in sources}
     require(len(sources_by_id) == len(sources), "duplicate source ids")
-    originals = {model["name"]: model for model in original["runs"]}
-    selected_models = {model["name"]: model for model in selections}
-    model_summaries = {model["name"]: model for model in completed["models"]}
+    originals = _models_by_name(original["runs"], "original")
+    selected_models = _models_by_name(selections, "selection")
+    model_summaries = _models_by_name(completed["models"], "qualified")
     require(len(originals) == len(selected_models) == len(model_summaries) == 15
             and set(originals) == set(selected_models) == set(model_summaries), "all fifteen models required")
     require(sum(model["arm"] == "parent_source" for model in original["runs"]) == 3, "three parent controls required")
     old_summary = read(old_builds / "summary.json")
-    old_models = {model["name"]: model for model in old_summary["models"]}
+    old_models = _models_by_name(old_summary["models"], "old")
     require(set(old_models) == set(originals), "old/new model coverage differs")
     for path, wanted in old_summary["input_sha256"].items():
         require(sha(path) == wanted, "old build input pin differs")
