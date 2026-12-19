@@ -2246,17 +2246,20 @@ def prepare_counted_relation_binding_ast_preservation(
     _need(type(request_raw) is bytes and 0 < len(request_raw) <= MAX_RECORD_BYTES // 8
           and _sha(request_raw) == expected_request_sha256,
           "independent bounded pointwise request pin differs")
-    _need(_sha(_wire(report, MAX_RECORD_BYTES)) == expected_report_sha256,
-          "independent complete pointwise report pin differs")
+    report_raw = _wire(report, MAX_RECORD_BYTES)
+    _need(_sha(report_raw) == expected_report_sha256, "independent complete pointwise report pin differs")
     _need(type(toolchain) is str and len(toolchain) <= 128 and _TOOLCHAIN.fullmatch(toolchain) is not None,
           "exact version-pinned Lean toolchain required")
 
     from . import legal_counted_relation_binding_v1 as relation
 
-    checked = relation.validate_counted_relation_binding_v1(
+    replayed = relation.validate_counted_relation_binding_v1(
         report, request_raw, expected_report_sha256=expected_report_sha256,
         expected_request_sha256=expected_request_sha256,
     )
+    _need(_wire(replayed, MAX_RECORD_BYTES) == report_raw,
+          "complete pointwise preservation replay differs from the pinned report")
+    checked = _parse(report_raw, MAX_RECORD_BYTES)
     owners = _owners()
     _, emitter, contracts = owners
     producers = dict(_pins(owners))
@@ -2350,8 +2353,7 @@ def prepare_counted_relation_binding_ast_preservation(
         _wire(manifest, MAX_RECORD_BYTES).decode(), tuple(sorted(files.items())),
     )
     preparation_sha256(preparation)
-    _need(relation.counted_relation_binding_report_sha256(report) == expected_report_sha256
-          and relation.counted_relation_binding_report_sha256(checked) == expected_report_sha256
+    _need(all(_wire(value, MAX_RECORD_BYTES) == report_raw for value in (report, replayed, checked))
           and relation._relation_binding_pins() == relation_producers
           and _pins(owners) == producers,
           "pointwise inputs or producer pins changed during preparation")
@@ -3517,8 +3519,11 @@ def prepare_counted_quantity_ast_preservation(report, request_raw: bytes, *,
     _need(type(toolchain) is str and _TOOLCHAIN.fullmatch(toolchain) is not None,
           "exact version-pinned Lean toolchain required")
     from . import legal_counted_frame_threshold_v2 as counted
-    checked = counted.validate_counted_quantity_v4(report, request_raw,
+    replayed = counted.validate_counted_quantity_v4(report, request_raw,
         expected_report_sha256=expected_report_sha256, expected_request_sha256=expected_request_sha256)
+    _need(_wire(replayed, MAX_RECORD_BYTES) == report_raw,
+          "complete quantity preservation replay differs from the pinned report")
+    checked = _parse(report_raw, MAX_RECORD_BYTES)
     _need(checked["request"] == request and checked["profile"] == counted.QUANTITY_PROFILE
           and checked["source_binding"] is None and not any(checked["authority"].values()),
           "complete unreviewed positive quantity replay required")
@@ -3586,9 +3591,9 @@ def prepare_counted_quantity_ast_preservation(report, request_raw: bytes, *,
     preparation_sha256(final)
     # Compare complete bytes because Python equality can conflate a natural
     # threshold with a Boolean. Fence the caller after the final owner replay.
-    replayed = counted.validate_counted_quantity_v4(report, request_raw,
+    closing_replay = counted.validate_counted_quantity_v4(report, request_raw,
         expected_report_sha256=expected_report_sha256, expected_request_sha256=expected_request_sha256)
-    _need(_wire(replayed, MAX_RECORD_BYTES) == _wire(checked, MAX_RECORD_BYTES) == report_raw,
+    _need(all(_wire(value, MAX_RECORD_BYTES) == report_raw for value in (closing_replay, replayed, checked)),
           "quantity replay differs from the complete original report")
     _need(_wire(report, MAX_RECORD_BYTES) == report_raw,
           "offered quantity report changed during preservation preparation")

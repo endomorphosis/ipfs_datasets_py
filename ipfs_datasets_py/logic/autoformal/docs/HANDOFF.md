@@ -13633,6 +13633,12 @@ Temporal scoring keeps rule and release IDs, creation dates, source custody, and
 
 The typed primary feedback trainer checks the live sample source and parsed view before updating and before committing the paired head updates. Removing or revising the selected sample causes the transaction to roll back. Equivalent sample copies stay eligible. The checks preserve the normalized-text consistency rule and replay the selected proof without re-reading the training embedding.
 
+Pointwise relation and positive-quantity preservation compare the complete producer replay against the pinned report before preparing Lean text. Project assembly uses a detached copy of that report. Local controls exercise changed actor and object order and an exactly-two replay offered under an exactly-one report pin.
+
+Reviewed retrieval performs its input comparison, fitting, and recall calculation in the selected float32 scope under ambient CPU autocast. V2 through V4 local fixtures check the resulting checkpoint bytes and metrics. The caller's autocast setting still applies outside that scope.
+
+The bounded typed primary feedback update orders its detached formulas by the pinned source spans before selecting features. Reordering the stored formula list preserves the weight update, including when the feature cache was warmed on the reordered sample. Changing a formula's modal force still changes the selected content and prevents the update.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer
