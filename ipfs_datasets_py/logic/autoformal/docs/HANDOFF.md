@@ -1,5 +1,23 @@
 # Current handoff
 
+## Measure the full V12 reference output budget before comparing decoders
+
+The existing codec audit accepts `--reviewed-v12-request`, `--request-sha256`,
+`--parent-receipt`, `--parent-sha256`, and `--output`. Run it with the
+evaluation code from the lifecycle checkout pinned by the request. The audit
+rechecks the saved parent and child receipts and original output artifacts,
+including the physical corpus join when selected. It then losslessly encodes the
+complete canonical references with the pinned tokenizer and counts BOS and EOS.
+Only the sample IDs, token counts, budget checks and evidence identities enter
+the report. The decoder receives its original source-only inputs.
+
+The completed physical fixture used a three-token budget and returned three
+incomplete outputs. Its reference counts were 1,421, 1,647, and 2,018 tokens,
+so the selected budget covered zero of three canonical references. These
+counts establish the token capacity needed for a matched comparison. Runtime
+feasibility and decoder accuracy still need separate measurements. The audit
+reopens saved data and uses the tokenizer without restoring a model.
+
 ## Retain sample identity when importing saved guidance
 
 The direct autoencoder and the daemon reader used to extract a trusted

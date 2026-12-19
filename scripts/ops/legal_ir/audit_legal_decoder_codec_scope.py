@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Audit inherited codec ceilings without running models or assigning legal gold.
 
-Only completed, already-exposed synthetic references are admitted. Source-only
-statutory diagnostics describe input bounds and literal inventories, never
-semantic coverage. An interface checkpoint cannot enlarge its inherited codec.
+Use completed retained evaluations, or the existing exposed panels of the
+inherited codec audit. Source-only statutory diagnostics describe input bounds
+and literal inventories. Codec coverage makes no claim about legal meaning.
 """
 from __future__ import annotations
 
@@ -235,16 +235,124 @@ def audit(base):
         "statutory_semantic_accuracy": None}
 
 
+def audit_reviewed_v12(request_artifact, parent_artifact):
+    """Measure the canonical reference transport of a completed V12 run."""
+    from ipfs_datasets_py.logic.autoformal import supervisor_dispatch, training_cycle_inputs as inputs
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_inference as inference
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_training_worker as worker
+
+    def read_saved(artifact, limit=inference.REVIEWED_EVALUATION_OUTPUT_LIMIT):
+        reference = worker.CheckpointArtifact.from_dict(artifact)
+        return worker._parse_json(worker._reviewed_decoder_artifact(reference, limit=limit))
+
+    reference, _, request = inference._read_reviewed_evaluation_request(request_artifact)
+    require(request["schema"] == inference.REVIEWED_SOURCE_BOUND_EVALUATION_REQUEST_SCHEMA,
+            "reviewed V12 source-bound evaluation required")
+    output = Path(request["output_directory"])
+    parent_path, child_path = str(output / "parent-cycle.json"), str(output / "cycle.json")
+    require(type(parent_artifact) is dict and parent_artifact.get("path") == parent_path,
+            "fixed reviewed V12 parent receipt path required")
+    parent = read_saved(parent_artifact)
+    child_artifact = parent.get("child_cycle_artifact") if type(parent) is dict else None
+    require(type(child_artifact) is dict and child_artifact.get("path") == child_path,
+            "fixed reviewed V12 child receipt path required")
+    child = read_saved(child_artifact, limit=1024**2)
+    physical = "physical_corpus_handoff_sha256" in request
+    callbacks = parent.get("parent_callbacks")
+    operations = callbacks.get("operations") if type(callbacks) is dict else None
+    closeout = ("original_child_waited", "parent_FINISH_acknowledged",
+                "parent_current_admission_rechecked_after_wait", "parent_output_artifacts_rechecked_after_wait")
+    false_claims = ("training_executed", "admitted", "model_quality_qualified", "legal_meaning_verified",
+                    "proof_authority", "convergence_proved", "corpus_admitted")
+    require(type(child) is dict
+            and parent.get("schema") in (("reviewed-source-evaluation-parent/v4",) if physical
+                                        else ("reviewed-source-evaluation-parent/v1",
+                                              "reviewed-source-evaluation-parent/v2",
+                                              "reviewed-source-evaluation-parent/v3"))
+            and child.get("schema") == "reviewed-source-evaluation-cycle/v1"
+            and all(item.get("request_sha256") == reference.sha256 and item.get("completed") is True
+                    and item.get("execution_path") == "inference"
+                    and all(item.get(flag) is False for flag in false_claims) for item in (parent, child))
+            and parent.get("parent_receipt") == parent_path and parent.get("receipt") == child_path
+            and all(parent.get(field) == child.get(field) for field in (
+                "output_artifacts", "inference", "input_count", "source_bound_evaluation_inputs",
+                "current_admission_sha256"))
+            and all(parent.get(flag) is True for flag in closeout)
+            and type(callbacks) is dict and callbacks.get("finished") is True and callbacks.get("closed") is True
+            and callbacks.get("request_sha256") == reference.sha256 and callbacks.get("last_error") is None
+            and callbacks.get("pending_acknowledgement") is False
+            and type(operations) is dict and type(operations.get("FINISH")) is int and operations["FINISH"] == 1
+            and type(parent.get("original_child_identity")) is dict
+            and callbacks.get("child_identity") == parent["original_child_identity"],
+            "completed reviewed V12 parent and original child receipts required")
+    supervisor_dispatch._validate_reviewed_physical_corpus_evaluation(
+        parent, child, request, reference.sha256, child_artifact)
+    if not physical:
+        inference._check_reviewed_evaluation_outputs(child, request)
+
+    # References can enter this offline calculation only after the original
+    # source-only generation and its saved measurements have been checked.
+    generation = read_saved(child["output_artifacts"]["generation"])
+    contract = generation["last_call"]["input_receipt"]["tokenizer_contract"]
+    expected_tokens = {field: contract[field] for field in ("vocab_size", "bos_token_id", "eos_token_id")}
+    tokenizer = inference._reviewed_generation_tokenizer(request["assets"], expected_tokens, scope="v12 capacity")
+    require(inputs._reviewed_decoder_tokenizer_contract(tokenizer) == contract,
+            "reviewed V12 reference audit requires the exact generation tokenizer")
+    references = read_saved(request["rows_artifact"])
+    budget = request["max_output_tokens"]
+    measured = []
+    for row in references:
+        wire = inputs._reviewed_wire(row["canonical_ir"]).decode("utf-8")
+        tokens = inputs._reviewed_decoder_tokens(
+            tokenizer, wire, contract, inputs.MAX_REVIEWED_ARTIFACT_BYTES, "target")
+        measured.append({"id": row["id"], "reference_tokens_including_bos_eos": len(tokens),
+                         "fits_output_budget": len(tokens) <= budget})
+    return {
+        "schema": "reviewed-v12-reference-output-capacity/v1",
+        "request_artifact": request_artifact, "parent_artifact": parent_artifact,
+        "rows_artifact": request["rows_artifact"], "tokenizer_artifact": request["assets"]["tokenizer_artifact"],
+        "decoder_checkpoint_sha256": request["assets"]["model_checkpoint"]["sha256"],
+        "max_output_tokens": budget, "reference_count": len(measured),
+        "reference_fits_output_budget_count": sum(row["fits_output_budget"] for row in measured),
+        "max_reference_tokens_including_bos_eos": max(row["reference_tokens_including_bos_eos"] for row in measured),
+        "rows": measured, "model_execution_performed": False, "training_executed": False,
+    }
+
+
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--base", type=Path, required=True)
+    selection = parser.add_mutually_exclusive_group(required=True)
+    selection.add_argument("--base", type=Path)
+    selection.add_argument("--reviewed-v12-request", type=Path)
+    parser.add_argument("--request-sha256")
+    parser.add_argument("--parent-receipt", type=Path)
+    parser.add_argument("--parent-sha256")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
-    report = audit(args.base)
+    if args.reviewed_v12_request is not None:
+        if (args.parent_receipt is None or
+                not all(value and len(value) == 64 and all(c in "0123456789abcdef" for c in value)
+                        for value in (args.request_sha256, args.parent_sha256))):
+            parser.error("reviewed V12 audit requires the parent receipt and both independent lowercase SHA-256 values")
+        request_path = args.reviewed_v12_request.absolute()
+        request_artifact = {"path": str(request_path), "sha256": args.request_sha256,
+                            "bytes": request_path.lstat().st_size}
+        parent_path = args.parent_receipt.absolute()
+        report = audit_reviewed_v12(request_artifact, {"path": str(parent_path), "sha256": args.parent_sha256,
+                                                      "bytes": parent_path.lstat().st_size})
+    else:
+        if any(value is not None for value in (args.parent_receipt, args.request_sha256, args.parent_sha256)):
+            parser.error("receipt arguments apply only to the reviewed V12 audit")
+        report = audit(args.base)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with args.output.open("x") as stream:
         json.dump(report, stream, sort_keys=True, indent=2, ensure_ascii=False, allow_nan=False)
         stream.write("\n")
+    if args.reviewed_v12_request is not None:
+        print(json.dumps({key: report[key] for key in ("max_output_tokens", "reference_count",
+            "reference_fits_output_budget_count", "max_reference_tokens_including_bos_eos")}
+            | {"artifact": file_ref(args.output)}, sort_keys=True))
+        return
     print(json.dumps({"artifact": file_ref(args.output), "primary384_exact_ceiling": report["primary384"]["challenge"]["exact_target_representable"],
         "legacy8_exact_ceiling": report["legacy8"]["challenge"]["exact_target_representable"],
         "source_copy_supported": report["source_copy"]["exact_targets_supported_by_existing_training_interface"],
