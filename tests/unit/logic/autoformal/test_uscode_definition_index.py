@@ -5,6 +5,31 @@ import pytest
 from ipfs_datasets_py.logic.autoformal import corpus_index as ci, uscode_uslm as u
 
 
+def test_reference_index_requires_matching_source_and_actual_origin():
+    from ipfs_datasets_py.logic.autoformal import uscode_roundtrip as rt
+    x = "Except as provided in this section, notice is required."
+    key, term = "usc01.xml:46:3",rt.citation_rule(x)
+    site = dict(id=key, text=x, text_sha256=u.sha(x.encode()), offset=3, stop=len(x)+3,
+                status="hypothesis",member="usc01.xml", block=46, history_sha256="c"*64)
+    d = dict(id=key, module="USCodeReferences0101", line=7, links=1, views=2,
+             term_sha256=u.sha(term.encode()), source_sha256=site["text_sha256"],readback_sha256="d"*64)
+    scores = dict(forward=False, reverse=True, both=False, through_lean=True, through_prose=True,
+                  cycle_without_relation=True)
+    joined = dict(id=key, declaration=d, origin="rule",split=None, group="unbound",decision="unbound",
+                  status="different_relation_or_locator",checks=scores, graph_sha256="e"*64,
+                  meaning_selected=False,binding_resolved=False,site_sha256=u.sha(u.wire(site)),
+                  text_sha256=d["source_sha256"], term_sha256=d["term_sha256"],history_sha256=site["history_sha256"])
+    loc = dict(path="proofs/lean/USCodeReferences0101.lean",line=7,source_sha256="1"*64,checkpoint_sha256="2"*64)
+    record = ci._citation_passage(site,joined,term,loc,{})
+    assert record["reverse_exact"] and record["origin"]=="rule" and record["cycle_without_relation"]
+    for bad in (dict(joined,origin="prediction"),dict(joined,binding_resolved=True),
+                dict(joined,checks=dict(scores,cycle_without_relation=False)),dict(joined,id="usc02.xml:46:3")):
+        with pytest.raises(ValueError):
+            ci._citation_passage(site,bad,term,loc,{})
+    with pytest.raises(ValueError):
+        ci._citation_passage(site,joined,term,dict(loc,line=8),{})
+
+
 def test_reference_coverage_consumes_only_open_coordinates(tmp_path,monkeypatch):
     from ipfs_datasets_py.logic.autoformal import uscode_definitions as defs
     prior=tmp_path/"before"

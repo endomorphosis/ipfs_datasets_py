@@ -42,6 +42,40 @@ def _passage_sample(tmp_path, monkeypatch):
     return root, key, row
 
 
+def test_reference_increment_reader_keeps_cue_failure_even_when_prose_recovers(tmp_path,monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import corpus_index as ci, uscode_roundtrip as rt, uscode_uslm as u
+    root, key, row = _passage_sample(tmp_path,monkeypatch)
+    manifest = root/"manifest.json"
+    base = json.loads(manifest.read_bytes())
+    text = "Except as provided in this section, notice is required."
+    term = rt.citation_rule(text)
+    templates = {}
+    _, single = ci._passage_constructor("citation",term,templates)
+    row.update(route="citation", profile="citation", text=text, lean=term, text_sha256=u.sha(text.encode()),
+               term_sha256=u.sha(term.encode()), standalone_sha256=single, checkpoint_sha256=hub._CITATION_CHECKPOINT,
+               binding_resolved=False, origin="rule", forward_exact=False, through_lean=True, cycle_without_relation=True)
+    records, parts = root/"terms/usc01.xml.jsonl", root/"parts/usc01.xml.tsv"
+    records.write_bytes(u.wire(row))
+    parts.write_bytes(("\t".join(hub._PASSAGE_FIELDS)+"\n").encode()+
+                      f"{key}\t{len(text)}\ts\t3\t{row['text_sha256']}\toutside\t\t\t1\tavailable\n".encode())
+    base.update(subset="citation",templates=templates, prior_index_sha256=hub._PASSAGE_INDEX,
+                checkpoints={"citation":hub._CITATION_CHECKPOINT})
+    def bind():
+        base["books"]["usc01.xml"].update(parts_sha256=u.file_sha(parts),terms_sha256=u.file_sha(records))
+        manifest.write_bytes(u.wire(base))
+        monkeypatch.setattr(hub, "_REFERENCE_INDEX", u.file_sha(manifest))
+    bind()
+    result = hub.read_passage(root,key,record=1)
+    assert result["choices"][0]["cycle_without_relation"] and result["choices"][0]["origin"]=="rule"
+    assert rt.read_paired_term("citation",result["selected"]["document"])==term
+    with pytest.raises(ValueError,match="outside"):
+        hub.read_passage(root,"usc01.xml:8:0")
+    records.write_bytes(u.wire(dict(row,origin="prediction")))
+    bind()
+    with pytest.raises(ValueError,match="citation result"):
+        hub.read_passage(root,key)
+
+
 def test_passage_reader_produces_one_reversible_file_without_model_or_lean(tmp_path, monkeypatch, capsys):
     from ipfs_datasets_py.logic.autoformal import uscode_roundtrip as rt
     root, key, row = _passage_sample(tmp_path, monkeypatch)

@@ -3710,7 +3710,8 @@ def _passage_constructor(route, term, templates):
             text = rt.list_prose(term, enumeration=profile == "enumeration")
         else:
             text = {"collection": rt.collection_prose, "tree": rt.tree_prose,
-                    "effect": rt.effect_prose, "negative": rt.chain_prose}[profile](term)
+                    "effect": rt.effect_prose, "negative": rt.chain_prose,
+                    "citation": rt.citation_prose}[profile](term)
     marker = "\ndef candidate := "
     before, sep, rest = lean.partition(marker)
     require(sep and rest.startswith(term+"\n"), "ambiguous candidate declaration")
@@ -3718,6 +3719,163 @@ def _passage_constructor(route, term, templates):
                  action="branch-decode" if route == "branch" else "decode")
     require(templates.setdefault(route, frame) == frame, "variable standalone grammar")
     return text, sha(lean.encode())
+
+
+def _citation_passage(site, joined, term, location, templates):
+    """Check the actual declaration and expose all four reconstruction outcomes."""
+    from . import uscode_roundtrip as rt
+    from .uscode_uslm import require, sha, wire
+
+    text, standalone = _passage_constructor("citation", term, templates)
+    declared = joined["declaration"]
+    checks = joined["checks"]
+    key = site["id"]
+    origin = "prediction" if checks["forward"] else "rule"
+    require(site["status"] == "hypothesis" and key == declared["id"] == joined["id"]
+            and key == f'{site["member"]}:{site["block"]}:{site["offset"]}'
+            and sha(wire(site)) == joined["site_sha256"] and site["history_sha256"] == joined["history_sha256"]
+            and declared["module"]+".lean" == location["path"].rsplit("/", 1)[-1]
+            and declared["line"] == location["line"] and joined["origin"] == origin
+            and text == site["text"] and site["stop"] == site["offset"]+len(text)
+            and sha(text.encode()) == site["text_sha256"] == declared["source_sha256"] == joined["text_sha256"]
+            and sha(term.encode()) == declared["term_sha256"] == joined["term_sha256"]
+            and rt.inspect_citation_prediction(text, term)["supported"]
+            and not joined["binding_resolved"] and not joined["meaning_selected"]
+            and checks["both"] == (checks["forward"] and checks["reverse"])
+            and checks["cycle_without_relation"] == (checks["through_lean"] and not checks["forward"]),
+            "changed citation passage")
+    return dict(id=key, route="citation", profile="citation", origin=origin, split=joined["split"],
+                reverse_exact=checks["reverse"], text=text, lean=term, text_sha256=site["text_sha256"],
+                term_sha256=joined["term_sha256"], standalone_sha256=standalone,
+                path=location["path"], line=location["line"], module_sha256=location["source_sha256"],
+                checkpoint_sha256=location["checkpoint_sha256"], meaning_selected=False, training_allowed=False,
+                binding_resolved=False, group=joined["group"], decision=joined["decision"], status=joined["status"],
+                forward_exact=checks["forward"], through_lean=checks["through_lean"],
+                through_prose=checks["through_prose"], cycle_without_relation=checks["cycle_without_relation"],
+                sites=declared["links"], alternatives=declared["views"], graph_sha256=joined["graph_sha256"],
+                readback_sha256=declared["readback_sha256"])
+
+
+def export_citation_passages(directory, *, out):
+    """Export the reference-only increment, retaining the column contract of read_passage.
+
+    Consume the published native reader bytes, the emitted Lean source and the open
+    parts of v6. Do not manufacture a declaration for the other open coordinates.
+    No training, model, original task runtime or prover execution is required.
+    """
+    from collections import Counter, defaultdict
+    from pathlib import Path
+    import json
+    from . import uscode_uslm as u, uscode_roundtrip as rt, uscode_definitions as d
+    from ..formalization.autoencoder import checkpoint_hub as hub
+    from .uscode_uslm import require, sha, wire
+
+    root, out = Path(directory).absolute(), Path(out).absolute()
+    require(root.resolve() == root and out.resolve() == out and not out.exists()
+            and root not in out.parents, "fresh external passage output required")
+    bundle = root/hub._CITATION_BASE
+    folder = bundle/"proofs"
+    before = root/"evidence/coverage/v6"
+    previous = d._pinned_json(before/"summary.json", _PASSAGE_PRIOR)
+    refs = hub._citation_manifest(root, "proofs/files.json")
+    report = hub._citation_manifest(root, "proofs/receipt.json")
+    lookup = hub._citation_manifest(root, "proofs/lookup.json")
+    graph = hub._citation_manifest(root, "graph/receipt.json")
+    require(refs["prior_sha256"] == _PASSAGE_PRIOR and refs["receipt_sha256"] == lookup["receipt_sha256"] ==
+            hub._CITATION_FILES["proofs/receipt.json"] and report["passed"] and not report["meaning_selected"]
+            and refs["checkpoint_sha256"] == lookup["checkpoint_sha256"] == hub._CITATION_CHECKPOINT
+            and graph["inputs"]["coverage"] == _PASSAGE_PRIOR and not graph["meaning_selected"],
+            "changed reference release")
+    def read(key, pin=None):
+        item = refs["files"][key]
+        data = hub._group_bytes(folder/key, item["sha256"])
+        require(len(data) == item["bytes"] and (pin is None or item["sha256"] == pin), "changed proof file")
+        return data
+    gaps = {}
+    for line in hub._group_bytes(before/"remaining.tsv", previous["files"]["remaining.tsv"]).decode().splitlines()[1:]:
+        key, *facts = line.split("\t")
+        require(key not in gaps and len(facts) == 5, "invalid prior ledger")
+        gaps[key] = facts
+    require(len(gaps) == previous["counts"]["remaining"], "incomplete prior ledger")
+    sites = {}
+    for site in map(json.loads, read("sources/sites.jsonl").splitlines()):
+        key = site["id"]
+        if site["status"] == "hypothesis":
+            require(key not in sites and key in gaps, "duplicate or foreign reference")
+            sites[key] = site
+    relations = {}
+    data = hub._group_bytes(bundle/"graph/rows.jsonl", graph["rows_sha256"])
+    for raw in data.splitlines(keepends=True):
+        key = json.loads(raw)["id"]
+        require(key not in relations, "duplicate graph row")
+        relations[key] = sha(raw)
+    del data
+    templates, rows = {}, defaultdict(list)
+    entries = iter(map(json.loads, read("index.jsonl", report["index_sha256"]).splitlines()))
+    count = 0
+    for expected, stamp in zip(hub._CITATION_MODULES, report["results"], strict=True):
+        require(stamp["module"] == expected, "different reference module order")
+        if expected in hub._CITATION_MODULES[:2]:
+            continue
+        path = "lean/"+expected+".lean"
+        lines = read(path, stamp["source_sha256"]).decode().split("\n")
+        observed = read("observed/"+expected+".tsv", stamp["readback_sha256"]).splitlines(keepends=True)
+        require(len(observed) == stamp["rows"], "missing native readback")
+        for raw in observed:
+            item = next(entries, None)
+            require(item and item["index"] == count, "missing declaration")
+            loc = item["declaration"]
+            key = item["id"]
+            require(key in sites and key in relations and relations.pop(key) == item["graph_sha256"]
+                    and loc["module"] == expected and 1 <= loc["line"] <= len(lines)
+                    and sha(raw) == loc["readback_sha256"] and raw.startswith(key.encode()+b"\t")
+                    and lookup["entries"][key] == [expected, loc["line"], item["term_sha256"], item["text_sha256"],
+                        item["origin"], item["decision"], item["split"], item["checks"]["reverse"], loc["links"]],
+                    "unbound reference or readback")
+            site = sites.pop(key)
+            prior, kind, flags, pin, history = gaps.pop(key)
+            require((kind, int(flags), pin, history) == (site["kind"], site["flags"], site["text_sha256"],
+                    site["history_sha256"]), "changed prior passage")
+            term = rt._emitted_term("citation", lines[loc["line"]-1])
+            pointer = dict(path=hub._CITATION_BASE+"proofs/"+path, line=loc["line"],
+                           checkpoint_sha256=hub._CITATION_CHECKPOINT, source_sha256=stamp["source_sha256"])
+            row = _citation_passage(site, item, term, pointer, templates)
+            rows[site["member"]].append((row, site["stop"], kind, flags, prior))
+            count += 1
+    require(next(entries, None) is None and not sites and not relations and count == len(lookup["entries"])
+            == report["counts"]["checked"], "incomplete reference population")
+    out.mkdir(parents=True)
+    totals, books = Counter(), {}
+    for member in u.member_names():
+        records = bytearray()
+        parts = bytearray(d._tsv(*hub._PASSAGE_FIELDS))
+        counts = Counter()
+        for n, (row, stop, kind, flags, prior) in enumerate(rows.pop(member, []), 1):
+            records.extend(wire(row))
+            parts.extend(d._tsv(row["id"], stop, kind, flags, row["text_sha256"], prior, "", "", n, "available"))
+            counts.update(("declarations", "origin:"+row["origin"]))
+            counts.update({v:int(row[v]) for v in ("forward_exact", "reverse_exact", "through_lean", "through_prose",
+                                                   "cycle_without_relation", "sites", "alternatives")})
+        u._snapshot_write(out/"parts"/(member+".tsv"), parts)
+        u._snapshot_write(out/"terms"/(member+".jsonl"), records)
+        books[member] = dict(counts=dict(counts), parts_sha256=sha(parts), terms_sha256=sha(records),
+                             parts_bytes=len(parts), terms_bytes=len(records))
+        totals.update(counts)
+    require(not rows and totals["declarations"] == count and totals["sites"] == report["counts"]["sites"]
+            and totals["alternatives"] == report["counts"]["alternatives"]
+            and all(totals["origin:"+v] == report["counts"][v] for v in ("prediction","rule")),
+            "incomplete reference export")
+    result = dict(schema="legal-uslm-passage-index/v1", release="119-102", subset="citation",
+                  counts=dict(totals), books=books, templates=templates,
+                  checkpoints={"citation":hub._CITATION_CHECKPOINT},
+                  flags=json.loads(hub._group_bytes(root/"corpus/books.json",u._PUBLIC_BOOKS_SHA256))["flags"],
+                  prior_index_sha256=hub._PASSAGE_INDEX, prior_coverage_sha256=_PASSAGE_PRIOR,
+                  graph_sha256=hub._CITATION_FILES["graph/receipt.json"],
+                  proof_sha256=hub._CITATION_FILES["proofs/receipt.json"],
+                  books_sha256=u._PUBLIC_BOOKS_SHA256, edition_admitted=False, legal_meaning_verified=False,
+                  training_allowed=False, independent_review_required=False, model_invoked=False, lean_executed=False)
+    u._snapshot_write(out/"manifest.json", wire(result))
+    return result
 
 
 def _passage_records(directory, build, reports, reads, templates, models):

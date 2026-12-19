@@ -1627,12 +1627,13 @@ def fetch_paired_files(manifest, *, sha256, profile, out, training=False, librar
 # One normalized occurrence can be covered by several competing groups. The
 # release pin, not a file-supplied digest, commits to the templates and tables.
 _PASSAGE_INDEX = "a2402327959bb14789b4924da2d28cf3075d75bcdeda1bb98b4fe9996d3a2582"
+_REFERENCE_INDEX = "ebbaa109327d2fe25a2cbe129040457e77f3f4bf697f5db717233dd4893ac29e"
 _PASSAGE_FIELDS = ("id", "stop", "kind", "flags", "text_sha256", "prior", "groups",
                    "contexts", "records", "status")
 
 
 def read_passage(directory, identifier, *, record=None):
-    """Find every saved v7 declaration for a normalized body occurrence.
+    """Find a normalized occurrence in the base index or its reference increment.
 
     No network, Lean, training or model call. Extract only an explicitly
     selected one-based JSONL line, even when the occurrence has one match.
@@ -1641,7 +1642,14 @@ def read_passage(directory, identifier, *, record=None):
 
     member = _effect_address(identifier)
     base = Path(directory).absolute()
-    index = json.loads(_group_bytes(base/"manifest.json", _PASSAGE_INDEX))
+    raw = _group_bytes(base/"manifest.json")
+    pin = hashlib.sha256(raw).hexdigest()
+    _require(pin in (_PASSAGE_INDEX, _REFERENCE_INDEX), "passage manifest SHA256 mismatch")
+    index = json.loads(raw)
+    citation = pin == _REFERENCE_INDEX
+    _require((citation and index.get("subset") == "citation" and index["prior_index_sha256"] == _PASSAGE_INDEX
+              and index["checkpoints"] == {"citation":_CITATION_CHECKPOINT})
+             or (not citation and "subset" not in index), "different passage index")
     _require(index["schema"] == "legal-uslm-passage-index/v1" and index["release"] == "119-102"
              and member in index["books"], "unknown passage book")
     pins = index["books"][member]
@@ -1649,7 +1657,8 @@ def read_passage(directory, identifier, *, record=None):
     _require(parts.readline() == ("\t".join(_PASSAGE_FIELDS)+"\n").encode(), "changed passage columns")
     prefix = identifier.encode()+b"\t"
     hits = [v for v in parts if v.startswith(prefix)]
-    _require(len(hits) == 1, "no unique nonblank body part at this address")
+    _require(len(hits) == 1, "outside the reference increment" if citation else
+             "no unique nonblank body part at this address")
     source = dict(zip(_PASSAGE_FIELDS, hits[0].decode().removesuffix("\n").split("\t"), strict=True))
     numbers = [int(n) for n in source.pop("records").split(",") if n]
     _require((record is None or (type(record) is int and record in numbers))
@@ -1676,7 +1685,14 @@ def read_passage(directory, identifier, *, record=None):
                  and hashlib.sha256(term.encode()).hexdigest() == entry["term_sha256"]
                  and hashlib.sha256(text.encode()).hexdigest() == entry["text_sha256"],
                  "different passage or decoder")
-        if route in ("effect", "negative"):
+        if citation:
+            _require(route == "citation" and len(numbers) == 1 and not entry["binding_resolved"]
+                     and not entry["meaning_selected"] and not entry["training_allowed"]
+                     and entry["origin"] == ("prediction" if entry["forward_exact"] else "rule")
+                     and entry["cycle_without_relation"] == (entry["through_lean"] and not entry["forward_exact"])
+                     and source["stop"] == int(identifier.rsplit(":", 1)[-1])+len(text),
+                     "changed citation result")
+        if route in ("effect", "negative", "citation"):
             _require(entry["id"] == identifier, "different single-part address")
             piece = text
         else:
