@@ -13241,6 +13241,15 @@ and reconstructs the declaration bindings from the executed inputs before joinin
 them to the current verified corpus rows. The resulting observation keeps its
 conditional, historical scope. Proof authority and eligibility stay pending.
 
+Use the same archive inputs for a grouped V7 result. V4 also checks the
+ordered definition applications, signed use CIDs and the compiled
+realization artifact against the reviewed graph. Supply the original
+review selection and independent pins. V4 reassesses that selection,
+including revocation and dependency checks, and refuses a review
+snapshot that differs from the archive. The exact law, entity and paired
+cache tables can be rehydrated from retained bytes. This path performs
+no new Lean execution.
+
 Direct physical V4 release checks now recheck the selected review, viewer
 receipt and archived paired tables at the closing boundary. This keeps
 the returned observation tied to the current caller selection when file

@@ -1617,14 +1617,20 @@ existing SDK child scope from the live parent and uses whole-project
 mode. The single-theorem planner has its own premise contract. Retained
 Native replay checks the original packet and regenerates the project.
 
-The grouped checked corpus path requires the original same-thread V7
-handle before it opens the physical files. An internal live V4 replay
-checks the independently selected graph and current source-bound review.
-It compares that review and the complete component pins with the
-existing whole-project observation, then attaches each declaration and
-compiled artifact to its reviewed occurrence. The result records
-conditional evidence. Statutory proof and corpus admission retain their
-separate requirements.
+The live grouped checked corpus observer requires the original same-thread
+V7 handle before it opens the physical files. Internal V4 replay checks
+the independently selected graph and current source-bound review, then
+joins each compiled declaration to its reviewed occurrence.
+
+The V4 checked-occurrence archive can also reopen grouped evidence after
+that handle has closed. It validates the saved compiler packet and its
+executed companion, then recomputes the ordered application groups from
+the current signed graph. The same reviewed rows and realization artifact
+must match. Physical inputs can be reopened from the original paths or
+from the exact retained Parquet bodies. Replay requires the caller's
+independently selected review and trust inputs to reproduce the archived
+review snapshot. It records historical conditional evidence with proof,
+release and corpus admission still pending.
 
 ## Retained type observations and storage
 
