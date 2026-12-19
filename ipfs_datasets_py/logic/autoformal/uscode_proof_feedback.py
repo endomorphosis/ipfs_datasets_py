@@ -30,15 +30,7 @@ STRATEGIES = {
     "directions": ("constructor\n· rfl\n· intro interp\n  constructor\n"
                    "  · intro premise\n    exact premise\n  · intro conclusion\n    exact conclusion"),
 }
-_TYPE = "String × String × String × String"
-_INTERPRET = "String → String → String → String → Prop"
-# Keep generator and corpus declarations identical. Interpretations are
-# arbitrary functions, so no duality or legal assumptions are injected.
-_DECLARATIONS = [(m, "String → String → String → " + _TYPE,
-                  f'fun actor action obj => ("{m}", actor, action, obj)') for m in ("O", "P", "F")]
-_DECLARATIONS.append(("readGround", f"({_INTERPRET}) → ({_TYPE}) → Prop",
-                      "fun interp rule => interp rule.1 rule.2.1 rule.2.2.1 rule.2.2.2"))
-GROUND_PRELUDE = "".join(f"def {name} : {typ} := {body}\n" for name, typ, body in _DECLARATIONS)
+_INTERPRET, _DECLARATIONS, GROUND_PRELUDE = pairs._INTERPRET, pairs._DECLARATIONS, pairs.GROUND_PRELUDE
 
 
 def ground_goal(text, term):

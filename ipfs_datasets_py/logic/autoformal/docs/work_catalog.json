@@ -468,6 +468,51 @@
       ]
     },
     {
+      "id": "uslm-paired-files",
+      "path": "ipfs_datasets_py/logic/formalization/autoencoder/checkpoint_hub.py",
+      "owner_module": "ipfs_datasets_py.logic.formalization.autoencoder.checkpoint_hub",
+      "ownership_role": "existing_single_owner",
+      "required": true,
+      "status": "focused_tests_qualified",
+      "apis": [
+        "fetch_paired_files"
+      ],
+      "owning_tests": [
+        "tests/unit/logic/formalization/autoencoder/test_checkpoint_hub_384.py"
+      ],
+      "notes": "Verify a partial public paired decoder download and its example files without importing or evaluating code.",
+      "task_ids": [
+        "LIR-06",
+        "LIR-22"
+      ],
+      "evidence_ids": [
+        "uslm-119-102-development"
+      ]
+    },
+    {
+      "id": "paired-copy-overlay",
+      "path": "ipfs_datasets_py/optimizers/logic_theorem_optimizer/autoencoder_paired_copy_adapter.py",
+      "owner_module": "ipfs_datasets_py.optimizers.logic_theorem_optimizer.autoencoder_paired_copy_adapter",
+      "ownership_role": "existing_single_owner",
+      "required": true,
+      "status": "focused_tests_qualified",
+      "apis": [
+        "fit",
+        "load"
+      ],
+      "owning_tests": [
+        "tests/unit/optimizers/logic_theorem_optimizer/test_autoencoder_paired_copy_feedback.py"
+      ],
+      "notes": "Resume paired decoder weights with a fixed vocabulary and an explicit profile, without changing parent tensors.",
+      "task_ids": [
+        "LIR-15",
+        "LIR-22"
+      ],
+      "evidence_ids": [
+        "uslm-119-102-development"
+      ]
+    },
+    {
       "id": "paired-copy-finite-feedback",
       "path": "ipfs_datasets_py/optimizers/logic_theorem_optimizer/autoencoder_paired_copy_feedback.py",
       "owner_module": "ipfs_datasets_py.optimizers.logic_theorem_optimizer.autoencoder_paired_copy_feedback",
@@ -505,6 +550,8 @@
         "routed_contexts",
         "build_bodies",
         "body_blocks",
+        "published_body_blocks",
+        "published_body_block",
         "temporal_place",
         "temporal_rows",
         "prepare_qualifiers",
@@ -637,7 +684,16 @@
         "train_tree_model",
         "package_tree_models",
         "recover_tree_parent",
-        "evaluate_tree_models"
+        "evaluate_tree_models",
+        "paired_release_files",
+        "load_paired_release",
+        "predict_paired",
+        "standalone_lean",
+        "read_paired_term",
+        "read_paired_declaration",
+        "read_paired_examples",
+        "score_paired",
+        "train_paired_release"
       ],
       "owning_tests": [
         "tests/unit/logic/autoformal/test_uscode_roundtrip.py"

@@ -105,6 +105,118 @@ def test_pinned_training_and_no_authority_promotion(tmp_path):
         read(bad)
 
 
+def _hub_ground(*, text="The Office shall file the report.", split="train", name="x"):
+    row, status = p.weak_pair(text)
+    assert status == "complete"
+    return dict(id=name, profile="ground", split=split, cluster=name, record_sha256=p.sha(text.encode()),
+                cohort_sha256="a"*64, source_member="example", text=text, lean=row["term"],
+                reconstruction=row["normalized"], reading=None)
+
+
+def test_read_one_emitted_lean_declaration_exact_bytes_escapes_and_line(tmp_path):
+    fields = _sample_attribution()
+    fields[-2] = r'unsafe tomato "admit" \x75nsafe'
+    term = p.attribution_term(fields)
+    escaped = p._list_literal(fields[-2])
+    assert r"\x75nsafe" in escaped and r"\x61dmit" in escaped
+    proof = "def emitted : Packet := " + term.replace(p.json.dumps(fields[-2]), escaped)
+    path = tmp_path / "Sample.lean"
+    path.write_text("namespace Original\n" + proof + "\nend Original\n")
+    digest = p.file_sha(path)
+    assert p.read_paired_declaration(path, "attribution", line=2, sha256=digest) == term
+    for line in (1, 0, True, 5, 10**30):
+        with pytest.raises(ValueError):
+            p.read_paired_declaration(path, "attribution", line=line, sha256=digest)
+    for invalid in (proof + "\n#eval 1", proof.replace(r"\x75", "u", 1),
+                    proof.replace("Packet", "Ordered"), proof.replace(r"\x75", r"\x50", 1)):
+        with pytest.raises(ValueError):
+            p._emitted_term("attribution", invalid)
+    path.write_text(path.read_text() + "\n")
+    with pytest.raises(ValueError, match="different Lean source"):
+        p.read_paired_declaration(path, "attribution", line=2, sha256=digest)
+
+
+def test_paired_term_is_data_and_never_a_general_purpose_lean_file():
+    row = _hub_ground()
+    term = row["lean"]
+    doc = p.standalone_lean("ground", term)
+    assert p.read_paired_term("ground", term+"\n") == p.read_paired_term("ground",doc) == term
+    for invalid in (doc+"\n#check True\n",doc.replace("def P", "def Other"),
+                    term+"\n-- trailing input", 'include_str "reference"', "by sorry", term*5000):
+        with pytest.raises(ValueError):
+            p.read_paired_term("ground", invalid)
+    with pytest.raises(ValueError):
+        p.read_paired_term("definition", doc)
+
+
+def test_profile_and_direction_are_bound_and_inference_does_not_repair(monkeypatch):
+    row = _hub_ground()
+    fake = dict(profile="ground", training={"final_state_sha256":"f"*64}, descriptor={"sha256":"a"*64},
+                config=None, model=None)
+    with pytest.raises(ValueError, match="wrong decoder profile"):
+        p.predict_paired(fake,"action",row["text"],"encode")
+    with pytest.raises(ValueError, match="reading"):
+        p.predict_paired(fake,"ground",row["text"],"encode",reading="opaque")
+    for value, direction in (("The Board may not file the report.","encode"),
+                             ("The Board shall file if approved.","encode"),("by sorry","decode")):
+        assert p.predict_paired(fake,"ground",value,direction)["status"] == "unsupported_input"
+    def generate(*args):
+        return dict(status="generated",tokens=["O"],target_access=False,teacher_forcing=False)
+    monkeypatch.setattr(pointer,"_generate",generate)
+    out = p.predict_paired(fake,"ground",row["text"],"encode")
+    assert out["status"] == "invalid_prediction" and "value" not in out and not out["fallback_used"]
+    assert not out["formalized"] and not out["lean_checked"] and not out["target_access"]
+    monkeypatch.setattr(pointer,"_generate",lambda *a: dict(generate(),teacher_forcing=True))
+    with pytest.raises(ValueError,match="assisted"):
+        p.predict_paired(fake,"ground",row["text"],"encode")
+
+
+def test_paired_table_slices_and_partition_checks(tmp_path):
+    a = _hub_ground()
+    b = _hub_ground(text="The Board may retain the minutes.", name="y")
+    path = tmp_path/"examples.jsonl"
+    path.write_bytes(p.wire(a)+p.wire(b))
+    def read(**kw):
+        return p.read_paired_examples(path,"ground",**dict(dict(split="train",limit=1),**kw))
+    rows, pairs = train = read(offset=1)
+    assert rows == [b] and [v["direction"] for v in pairs] == ["encode","decode"]
+    for opts in (dict(offset=True), dict(offset=3), dict(split="holdout"), dict(split="validation"),
+                 dict(limit=False), dict(limit=4097)):
+        with pytest.raises(ValueError):
+            read(**opts)
+    path.write_bytes(p.wire(dict(b,split="validation",id="different",cluster="z")))
+    with pytest.raises(ValueError,match="overlap"):
+        p._check_paired_splits(train,read(split="validation"))
+    for change in (dict(text=b["text"]),dict(lean=b["lean"]),dict(reconstruction=b["reconstruction"]),
+                   dict(profile="chain"),dict(reading="opaque"),dict(more=True),dict(record_sha256="0")):
+        path.write_bytes(p.wire(dict(a,**change)))
+        with pytest.raises(ValueError):
+            read()
+    path.write_bytes(p.wire(a)*2)
+    with pytest.raises(ValueError):
+        read(limit=2)
+
+
+def test_no_training_on_an_inverted_operator_or_invented_reading():
+    sample = _sample()
+    r = dict(id=sample["id"],text=sample["wording"],lean=sample["term"],reading=sample["reading"],
+             reconstruction=sample["normalized"])
+    assert len(p._release_pair(r,"definition")) == 2
+    for swap in (dict(text=r["text"].replace("shall mean","shall not include")),
+                 dict(reading="opaque"),dict(text=r["text"].replace("item","items"))):
+        with pytest.raises(ValueError,match="definition"):
+            p._release_pair(dict(r,**swap),"definition")
+
+
+def test_offline_catalog_rejects_an_unpinned_selection(tmp_path):
+    folder = tmp_path/"checkpoints"
+    folder.mkdir()
+    (folder/"selection.json").write_bytes(p.wire({"ground":"0"*64}))
+    (folder/"index.jsonl").write_bytes(p.wire({"sha256":"0"*64}))
+    with pytest.raises(ValueError,match="different USLM catalog"):
+        p.paired_release_files(tmp_path,"ground")
+
+
 def _sample(*, op="equivalence", mode="all", source="usc02.xml:2:1", split="train",
             head="w46 item", parts=("café-au-lait", "a w46 item, too")):
     from ipfs_datasets_py.logic.autoformal import legal_source_definition_bridge_v2 as bridge

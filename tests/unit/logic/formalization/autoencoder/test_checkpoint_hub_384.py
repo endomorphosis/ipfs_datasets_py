@@ -113,3 +113,80 @@ def test_registered_development_release_is_domain_bound_and_immutable(domain):
     assert selection["domain_id"] == domain
     assert selection["repository_id"] == "Publicus/" + domain.replace("_", "-") + "-autoencoder"
     assert len(selection["revision"]) == 40 and len(selection["manifest_sha256"]) == 64
+
+
+def _paired_inventory(tmp_path):
+    h = hashlib.sha256(b"weights").hexdigest()
+    names = ["checkpoints/selection.json", "checkpoints/index.jsonl", f"checkpoints/{h}.json",
+             "runtime/LICENSE", "runtime/requirements.txt", "runtime/ipfs_datasets_py/logic/autoformal/uscode_roundtrip.py",
+             "examples/ground/Input.txt", "examples/ground/Candidate.lean", "examples/ground/Expected.txt",
+             "pairs/ground/metadata.json", "pairs/ground/train.jsonl", "pairs/ground/validation.jsonl",
+             "lean/library/lean-toolchain", "lean/library/lakefile.toml", "lean/index.jsonl", "lean/library/Proof.lean",
+             "corpus/books.json", "corpus/lakefile.toml", "corpus/Reconstruct.lean", "corpus/replay.json",
+             "corpus/emitted.jsonl", "lean/runs/proof/Predictions.lean", "evidence/enumeration/eval/E.lean"]
+    cached = tmp_path / "cached"
+    cached.write_bytes(b"weights")
+    data = dict(schema="paired-uslm-download/v1", release=hub._PAIRED_RELEASE, models={"ground":[h]},
+                revisions={"model":"a"*40,"dataset":"b"*40}, files={n:dict(bytes=7,sha256=h) for n in names})
+    return data, cached
+
+
+def test_download_paired_files_is_pinned_partial_and_resumable(tmp_path):
+    data, cached = _paired_inventory(tmp_path)
+    index = tmp_path / "downloads.json"
+    index.write_bytes(hub._raw(data))
+    calls = []
+    def get(**kwargs):
+        calls.append(kwargs)
+        assert kwargs["token"] is False and kwargs["filename"].startswith(data["release"]+"/")
+        assert kwargs["revision"] == data["revisions"][kwargs["repo_type"]]
+        return cached
+    out = tmp_path/"selected"
+    settings = dict(manifest=index, out=out, sha256=hashlib.sha256(index.read_bytes()).hexdigest(),
+                    profile="ground", download=get)
+    receipt = hub.fetch_paired_files(**settings)
+    assert len(calls) == receipt["files"] == 10 and receipt["verified"]
+    assert (out/"examples/ground/Candidate.lean").read_bytes() == b"weights"
+    assert not (out/"pairs/ground/train.jsonl").exists() and not (out/"lean").exists()
+    assert hub.fetch_paired_files(**settings, verify_only=True) == receipt and len(calls) == 10
+    with pytest.raises(ValueError, match="missing"):
+        hub.fetch_paired_files(**settings, training=True, verify_only=True)
+    assert hub.fetch_paired_files(**settings, training=True, library=True)["files"] == len(calls) == 20
+    assert (out/"corpus/books.json").exists() and not (out/"corpus/emitted.jsonl").exists()
+    result = hub.fetch_paired_files(**settings, declarations=True)
+    assert result["files"] == 13 and result["declarations"] and len(calls) == 23
+    assert (out/"lean/runs/proof/Predictions.lean").read_bytes() == b"weights"
+    local = out/"runtime/LICENSE"
+    local.write_bytes(b"corrupt")
+    with pytest.raises(ValueError, match="SHA256"):
+        hub.fetch_paired_files(**settings)
+    assert local.read_bytes() == b"corrupt" and len(calls) == 23
+    local.unlink()
+    local.symlink_to(cached)
+    with pytest.raises(ValueError, match="symlink"):
+        hub.fetch_paired_files(**settings)
+
+
+@pytest.mark.parametrize("fault", ["index","bytes","model","path","revision","missing","profile"])
+def test_bad_paired_download_cannot_replace_or_traverse(tmp_path,fault):
+    data, cached = _paired_inventory(tmp_path)
+    if fault == "bytes":
+        cached.write_bytes(b"WRONG")
+    if fault == "model":
+        for name, pin in data["files"].items():
+            if name.startswith("checkpoints/") and len(name) > 64:
+                pin["sha256"] = "b"*64
+    if fault == "path":
+        data["files"]["runtime/../escape"] = data["files"]["runtime/LICENSE"]
+    if fault == "revision":
+        data["revisions"]["dataset"] = "main"
+    if fault == "missing":
+        del data["files"]["runtime/LICENSE"]
+    index = tmp_path / "downloads.json"
+    index.write_bytes(hub._raw(data))
+    sha = "a"*64 if fault=="index" else hashlib.sha256(index.read_bytes()).hexdigest()
+    out = tmp_path/"selected"
+    with pytest.raises(ValueError):
+        hub.fetch_paired_files(index,out=out,sha256=sha,profile="ghost" if fault=="profile" else "ground",
+                               download=lambda **kwargs:cached)
+    assert not list(out.rglob("*")) and not (tmp_path/"escape").exists()

@@ -56,6 +56,17 @@ def _controlled(rule):
     return rule
 
 
+_TYPE = "String × String × String × String"
+_INTERPRET = "String → String → String → String → Prop"
+# Keep generator and corpus declarations identical. Interpretations are
+# arbitrary functions, so no duality or legal assumptions are injected.
+_DECLARATIONS = [(m, "String → String → String → " + _TYPE,
+                  f'fun actor action obj => ("{m}", actor, action, obj)') for m in ("O", "P", "F")]
+_DECLARATIONS.append(("readGround", f"({_INTERPRET}) → ({_TYPE}) → Prop",
+                      "fun interp rule => interp rule.1 rule.2.1 rule.2.2.1 rule.2.2.2"))
+GROUND_PRELUDE = "".join(f"def {name} : {typ} := {body}\n" for name, typ, body in _DECLARATIONS)
+
+
 def lean_term(rule):
     """Closed Lean term under GROUND_PRELUDE, preserving quoted atom order."""
     _controlled(rule)
@@ -91,14 +102,8 @@ _GROUND_COHORT = "34fed36ace6484721a34c1e9793b8a7dac80660c3b8c9821ecb23417e84e2a
 _GROUND_COMPILER = "a3e22e15cd670cafd4b91f30e004cc00a6b978390cd67e9615c33562920fc7b1"
 
 
-def _declared(text, *, assessments=None):
-    """Hypothesize a vocabulary from exact spans, then ask the *full-input* compiler.
-
-    The caller chooses the single leading verb and uninterpreted remainder.
-    Agreement is a syntax check. The atoms may have further internal structure.
-    """
-    from . import legal_source_representability as represent
-
+def _ground_surface(text):
+    """Reject dependencies and ambiguous heads before compiling or decoding."""
     match = _CLAUSE.fullmatch(text)
     if not match:
         return None, "surface"
@@ -110,6 +115,22 @@ def _declared(text, *, assessments=None):
     if (slots["action"] in _UNRESOLVED_HEAD or slots["action"].endswith(("ly", "ing", "ed"))
             or any(len(slots[n]) > 112 for n in ("actor", "object"))):
         return None, "head_or_length"
+    return match, "complete"
+
+
+def _declared(text, *, assessments=None):
+    """Hypothesize a vocabulary from exact spans, then ask the *full-input* compiler.
+
+    The caller chooses the single leading verb and uninterpreted remainder.
+    Agreement is a syntax check. The atoms may have further internal structure.
+    """
+    from . import legal_source_representability as represent
+
+    match, status = _ground_surface(text)
+    if match is None:
+        return None, status
+    slots = match.groupdict()
+
     def atom(slot):
         return slots[slot].lower().replace(" ", "_")
 
@@ -3602,14 +3623,19 @@ def _numbered_declaration(row,term,records,links,*,strategies=False,recipe="reus
     return "\n".join(code),targets,namespace
 
 
-def _numbered_module(rows,forecasts,links,records,*,packed=False,strategies=False,recipe="reuse"):
-    module = "USCodeNumbered.lean"
-    paths = {"USCodeNumbered."+k:module for k in ("connects","testable","guardOpen")}
-    enumeration = packed=="enumeration"
+def _numbered_header(enumeration):
     header = _LIST_LEAN
     if enumeration:
         header = header.replace("import USCodeScoped","import USCodeScoped\nimport USCodeEnumerations").replace(
             "  | conjunction | disjunction\n","  | conjunction | disjunction | unspecified\n")
+    return header
+
+
+def _numbered_module(rows,forecasts,links,records,*,packed=False,strategies=False,recipe="reuse"):
+    module = "USCodeNumbered.lean"
+    paths = {"USCodeNumbered."+k:module for k in ("connects","testable","guardOpen")}
+    enumeration = packed=="enumeration"
+    header = _numbered_header(enumeration)
     code,statements,definitions,items,attempts = [header],[],{},[],[]
     expected = bytearray()
     require(forecasts and rows and all(len(v)==len(rows) for v in forecasts.values())
@@ -8260,10 +8286,6 @@ def load_snapshot_checkpoint(directory, *, manifest_sha256, checkpoint_sha256):
     Select by exact digest, never by best score or recency. A policy is a
     distinct artifact and must be replayed with its own proof inputs.
     """
-    from ...optimizers.logic_theorem_optimizer import (
-        autoencoder_paired_copy_aligned as aligned, autoencoder_paired_copy_feedback as feedback,
-    )
-
     base, manifest, index, _ = source._snapshot_plan(directory, manifest_sha256)
     require(manifest["kind"] == "model" and checkpoint_sha256 in index["checkpoints"],
             "no such snapshot checkpoint")
@@ -8278,6 +8300,14 @@ def load_snapshot_checkpoint(directory, *, manifest_sha256, checkpoint_sha256):
     lineage = list(_snapshot_lineage(records, checkpoint_sha256))
     for item in lineage:
         source._snapshot_read(base, item["path"], item)
+
+    return _load_paired_records(base, row, lineage)
+
+
+def _load_paired_records(base, row, lineage):
+    from ...optimizers.logic_theorem_optimizer import (
+        autoencoder_paired_copy_aligned as aligned, autoencoder_paired_copy_feedback as feedback,
+    )
 
     def descriptor(item):
         return dict(path=str(base/item["path"]), schema=item["schema"], sha256=item["sha256"])
@@ -9932,3 +9962,486 @@ def _compare_trees(loaded,rows,*,adjacent=False):
     result["scope"]=("Given hierarchy and field boundaries, score alternatives to printed connectors. "
                      "The rule control reads literal cues which also define the paired references.")
     return result
+
+
+# Offline routes for the published USLM 119-102 paired evaluation checkpoints.
+# These hashes name the public catalog bytes. The files can be downloaded
+# independently without trusting a mutable Hub revision or unpickling data.
+_FILES_SELECTION = "a13409e8511dc33d671f636e06e7145ba69a06a71335cdb1c9a641d5db784d1f"
+_FILES_INDEX = "e6f5a9d9cca5889f0f3936e23a187ecec2df8b468f8309fc0ba07514fe3333d6"
+_FILES_PROFILES = ("ground", "definition", "clause", "list", "enumeration", "action",
+                   "attribution", "instrument", "quantity", "chain", "class", "noun", "tree")
+
+
+def paired_release_files(directory, profile):
+    """Resolve just the selected model and its load-time dependencies.
+
+    A continuation is self-contained. A checked update needs the actual parent
+    artifact and the evidence commitment. Earlier fits remain in the public
+    catalog but do not replace a missing selection.
+    """
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_feedback as fb
+
+    require(profile in _FILES_PROFILES, "unknown USLM profile")
+    base = Path(directory).absolute()
+    folder = base / "checkpoints"
+    selection = fb.pointer._read(folder / "selection.json", bound=8192)
+    index = fb.pointer._read(folder / "index.jsonl", bound=1 << 20)
+    require(sha(selection) == _FILES_SELECTION and sha(index) == _FILES_INDEX, "different USLM catalog")
+    choices = json.loads(selection)
+    records = {v["sha256"]: v for v in map(json.loads, index.splitlines())}
+    row = records[choices[profile]]
+    family = {"instrument": "attribution", "tree": "tree-adjacent"}.get(profile, profile)
+    require(row["kind"] == "paired_copy" and row["family"] == family, "mismatched codec")
+    lineage = [row]
+    if row["schema"] == fb.SCHEMA:
+        parent = records[row["parent_sha256"]]
+        require(parent["kind"] == "paired_copy" and parent["family"] == family
+                and parent["schema"] == fb.aligned.SCHEMA, "wrong feedback parent")
+        lineage.append(parent)
+    for entry in lineage:
+        require(fb.aligned._digest(entry["sha256"])
+                and entry["path"] == "checkpoints/" + entry["sha256"] + ".json", "invalid model address")
+    return lineage
+
+
+def load_paired_release(directory, profile, *, overlay=None):
+    """Load pinned JSON weights on CPU. No downloads, solver or external model calls."""
+    base = Path(directory).absolute()
+    selected = paired_release_files(base, profile)
+    parent = _load_paired_records(base, selected[0], selected)
+    parent["profile"] = profile
+    if overlay is None:
+        return parent
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_adapter as adapter
+    require(type(overlay) is dict and set(overlay) == {"path","sha256"}, "exact local overlay required")
+    return adapter.load(parent, **overlay, profile=profile)
+
+
+def _paired_codec(profile):
+    """Share the profile-specific reversible spellings with the scoring adapters."""
+    from functools import partial
+    require(profile in _FILES_PROFILES, "unknown USLM profile")
+    pack = "enumeration" if profile == "enumeration" else "context"
+    return {
+        "ground": (parse_lean_term, None),
+        "definition": (parse_definition_term, _definition_pair),
+        "clause": (parse_clause_term, partial(_clause_pair, compact=True)),
+        "list": (parse_list_term, partial(_list_pair, packed=pack)),
+        "enumeration": (partial(parse_list_term, enumeration=True), partial(_list_pair, packed=pack)),
+        "action": (parse_action_term, partial(_action_pair, context="runs")),
+        "attribution": (parse_attribution_term, partial(_attr_pair, runs=True)),
+        "instrument": (parse_attribution_term, _instrument_pair),
+        "quantity": (parse_quantity_term, _quantity_pair),
+        "chain": (parse_chain_term, _chain_pair),
+        "class": (parse_class_term, _class_pair),
+        "noun": (parse_noun_term, _noun_pair),
+        "tree": (parse_tree_term, partial(_tree_pair, adjacent=True)),
+    }[profile]
+
+
+def _standalone_constructors(profile):
+    """Take the input datatypes and term constructors from the proof emitters.
+
+    Names are local to the export. No USLM tables, Lean imports, theorem
+    claims or request-dependent tactics are introduced.
+    """
+    from . import legal_relational_contrast as contrast
+
+    def between(raw, start, end):
+        return raw[raw.index(start):raw.index(end, raw.index(start))].strip() + "\n\n"
+
+    mode = between(source._BOOK, "inductive Mode where", "inductive Reading where")
+    if profile == "ground":
+        return GROUND_PRELUDE
+    if profile == "definition":
+        return between(_DEFINITION_LEAN, "inductive Phrase", "structure Names")
+    if profile == "clause":
+        return (mode + between(contrast._SCOPE_LEAN, "inductive Qualifier", "def Clause.words")
+                + between(_CLAUSE_LEAN, "def lead ", "def fragments"))
+    if profile in ("list", "enumeration"):
+        return between(_numbered_header(profile == "enumeration"), "inductive Kind", "def Ordered.headPieces")
+    if profile == "action":
+        return mode + between(_ACTION_LEAN, "inductive Connective", "def word ")
+    if profile in ("attribution", "instrument"):
+        return mode + between(_ATTR_LEAN, "inductive Relation", "def Packet.prose")
+    if profile == "quantity":
+        return (between(contrast._QUANTITY_CORE, "inductive Op where", "def pairOnly")
+                + between(_QUANTITY_LEAN, "structure Packet", "def Packet.words"))
+    if profile == "chain":
+        return mode + between(_CHAIN_LEAN, "inductive Site", "def Bound.words")
+    if profile == "class":
+        return between(_CLASS_LEAN, "inductive ReadingSet", "def Packet.words")
+    if profile == "noun":
+        return (between(_NOUN_LEAN, "inductive ReadingSet", "inductive Reading where")
+                + between(_NOUN_LEAN, "inductive Relation", "inductive View")
+                + between(_NOUN_LEAN, "structure Packet", "def Packet.words"))
+    require(profile == "tree", "unknown USLM profile")
+    return between(_TREE_LEAN, "inductive Role", "def Role.word")
+
+
+def standalone_lean(profile, term):
+    """Return a single closed Lean 4 data declaration, never a proof of meaning."""
+    parser, _ = _paired_codec(profile)
+    require(type(term) is str and 0 < len(term.encode()) <= 65536 and
+            not any(ord(c) < 32 for c in term), "bounded single-line Lean term required")
+    parser(term)
+    namespace = "USLMExample" + profile.capitalize()
+    return ("-- USLM candidate data only. No legal interpretation is certified.\n"
+            "set_option autoImplicit false\nnamespace " + namespace + "\n\n"
+            + _standalone_constructors(profile).rstrip() + "\n\n"
+            + "def candidate := " + term + "\n\nend " + namespace + "\n")
+
+
+def read_paired_term(profile, value):
+    """Read a canonical term or exactly our one-declaration document. Never execute input."""
+    parser, _ = _paired_codec(profile)
+    require(type(value) is str and 0 < len(value.encode()) <= 131072, "bounded Lean input required")
+    line = value.removesuffix("\n")
+    if "\n" not in line:
+        parser(line)
+        return line
+    marker = "\ndef candidate := "
+    require(value.count(marker) == 1, "expected one USLM declaration")
+    term = value.partition(marker)[2].partition("\n")[0]
+    require(value == standalone_lean(profile, term), "different USLM declaration")
+    return term
+
+
+def _emitted_term(profile, line):
+    """Undo *only* literal escapes used by our proof writers and check the round trip."""
+    require(profile in _FILES_PROFILES and profile != "ground", "expected emitted data profile")
+    kind = {"definition": "Definition", "clause": "Clause",
+            "action": "Ordered", "list": "Ordered", "enumeration": "Ordered"}.get(profile, "Packet")
+    prefix = "def emitted : " + kind + " := "
+    require(type(line) is str and line.startswith(prefix) and "\n" not in line and
+            len(line.encode()) <= 131072, "expected one emitted data declaration")
+    expression = line[len(prefix):]
+    if profile == "definition":
+        return read_paired_term(profile, expression)
+    # Don't decode untrusted unicode escapes, expressions or arbitrary Lean strings.
+    term = re.sub(r'\\\\|\\x(61|73|75)', lambda m: m[0] if not m[1] else chr(int(m[1], 16)), expression)
+    term = read_paired_term(profile, term)
+    restored = re.sub(_LIST_STR, lambda m: _list_literal(json.loads(m[0])), term)
+    require(restored == expression, "different emitted data spelling")
+    return term
+
+
+def read_paired_declaration(path, profile, *, line, sha256):
+    """Read one numbered declaration from a pinned evaluation file without running Lean.
+
+    This checks the profile grammar and the file bytes, not proof status,
+    eligibility for training, nor the identity of the model that generated it.
+    """
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy as pointer
+    require(type(line) is int and line > 0 and type(sha256) is str and
+            re.fullmatch("[a-f0-9]{64}", sha256), "expected a positive line and SHA256")
+    raw = pointer._read(Path(path).absolute(), bound=32 << 20)
+    require(sha(raw) == sha256, "different Lean source")
+    from io import BytesIO
+    from itertools import islice
+    require(line <= len(raw), "missing declaration line")
+    selected = next(islice(BytesIO(raw), line-1, line), None)
+    require(selected is not None, "missing declaration line")
+    return _emitted_term(profile, selected.removesuffix(b"\n").decode())
+
+
+def _paired_prediction(loaded, profile, value, direction, reading):
+    from functools import partial
+    if profile == "ground":
+        from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy as pointer
+        if direction == "encode" and _ground_surface(value)[0] is None:
+            return dict(generated=False, status="unsupported_input")
+        result = pointer._generate(loaded["model"], loaded["config"], value, direction, 48)
+        require(result["target_access"] is result["teacher_forcing"] is False, "assisted prediction")
+        status, tokens = result["status"], result["tokens"]
+        if status == "generated":
+            try:
+                if direction == "encode":
+                    rendered = lean_term(term_from_tokens(tokens))
+                else:
+                    require(tokens[-1:] == ["."], "unfinished sentence")
+                    rendered = " ".join(tokens[:-1]) + "."
+                return dict(generated=True, status=status, value=rendered, target_access=False)
+            except ValueError:
+                status = "invalid_prediction"
+        return dict(generated=False, status=status)
+    if profile == "definition":
+        return _definition_generate(loaded, value, direction, reading)
+    if profile == "clause":
+        return _clause_generate(loaded, value, direction, compact=True)
+    if profile == "action":
+        return _action_generate(loaded, value, direction, context="runs")
+    if profile in ("list", "enumeration"):
+        return _list_generate(loaded, value, direction, packed="context" if profile == "list" else profile)
+    stream, emit, maximum = {
+        "attribution": (partial(_attr_stream, runs=True), partial(_attr_output, runs=True), 192),
+        "instrument": (_instrument_stream, _instrument_output, 192),
+        "quantity": (_quantity_stream, _quantity_output, 35),
+        "chain": (_chain_stream, _chain_output, 192),
+        "class": (_class_stream, _class_output, 192),
+        "noun": (_noun_stream, _noun_output, 191),
+        "tree": (*_tree_codec(True), 191),
+    }[profile]
+    return _copy_generate(loaded, value, direction, ablation=None, stream_for=stream, emit=emit, maximum=maximum)
+
+
+def predict_paired(loaded, profile, value, direction, *, reading=None):
+    """Run one free neural decode. Malformed predictions have no substitute answer."""
+    _paired_codec(profile)
+    require(loaded["profile"] == profile, "wrong decoder profile")
+    require(direction in ("encode", "decode"), "choose encode or decode")
+    require(reading in ("coordinated", "opaque") if profile == "definition" and direction == "encode"
+            else reading is None, "a reading applies only to forward definitions and is required there")
+    require(type(value) is str and 0 < len(value.encode()) <= 131072, "bounded input required")
+    result = dict(profile=profile, direction=direction, input_sha256=sha(value.encode()),
+                  state_sha256=loaded["training"]["final_state_sha256"], artifact_sha256=loaded["descriptor"]["sha256"],
+                  generated=False, target_access=False, teacher_forcing=False, fallback_used=False,
+                  lean_checked=False, reading=reading, **_LIMITS)
+    if direction == "decode":
+        try:
+            value = read_paired_term(profile, value)
+        except ValueError:
+            return dict(result, status="unsupported_input")
+    prediction = _paired_prediction(loaded, profile, value, direction, reading)
+    if not prediction["generated"]:
+        return dict(result, status=prediction["status"])
+    require(prediction["target_access"] is False, "assisted prediction")
+    if direction == "encode":
+        try:
+            read_paired_term(profile, prediction["value"])
+        except ValueError:
+            return dict(result, status="invalid_prediction")
+    return dict(result, generated=True, status="generated", value=prediction["value"])
+
+
+def _release_pair(row, profile):
+    """Validate the source side independently of the prediction path."""
+    parser, pair = _paired_codec(profile)
+    text, term, target, hint = (row[k] for k in ("text", "lean", "reconstruction", "reading"))
+    require(all(type(v) is str and 0 < len(v.encode()) <= 65536 for v in (text, term, target))
+            and (hint in ("opaque", "coordinated") if profile == "definition" else hint is None),
+            "invalid paired row or reading")
+    fields = parser(term)
+    if profile == "ground":
+        # Keep normalization explicit. A licensed modal surface is required
+        # even when the original and canonical wording differ.
+        m, _ = _ground_surface(text)
+        require(m and (_MODES[m["modality"]], m["actor"], m["action"], m["object"])
+                == (fields.modality, fields.actor, fields.action, fields.object)
+                and decompile_rule(fields) == target, "ground row is not reversible")
+        return training_pairs([dict(id=row["id"],text=text,term=term,normalized=target)])
+    if profile == "definition":
+        from . import uscode_definitions as defs
+        m = _DEF_WORDING.fullmatch(text)
+        op, head, expr, _ = fields
+        require(m and defs._OPERATORS.get(m[2]) == op and m[1] == head
+                and (expr == "atom") == (hint == "opaque")
+                and target == definition_prose(term) == f"“{head}” {_DEF_CUES[op]} {m[3]}.",
+                "changed definition, reading or reconstruction")
+    else:
+        prose = {"clause": clause_prose, "list": list_prose, "enumeration": list_prose,
+                 "action": action_prose, "instrument": attribution_prose, "attribution": attribution_prose,
+                 "quantity": quantity_prose, "chain": chain_prose, "class": class_prose,
+                 "noun": noun_prose, "tree": tree_prose}[profile]
+        restored = prose(term, enumeration=True) if profile == "enumeration" else prose(term)
+        require(text == target == restored, "training source and Lean term disagree")
+    item = dict(id=row["id"], wording=text, term=term, normalized=target, reading=hint)
+    return [pair(item, d) for d in ("encode", "decode")]
+
+
+def read_paired_examples(path, profile, *, split, limit, offset=0):
+    """Read a bounded JSONL window, without test enrollment or label substitution."""
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy as pointer
+
+    require(split in ("train", "validation") and type(limit) is int and 1 <= limit <= 4096,
+            "train or validation and a bounded example count required")
+    require(type(offset) is int and 0 <= offset < 1_000_000, "invalid pair offset")
+    path = Path(path).absolute()
+    require(path.suffix == ".jsonl" and path.is_file() and not path.is_symlink()
+            and path.resolve() == path and path.stat().st_size <= 128 << 20,
+            "bounded canonical JSONL path required")
+    rows, examples, identities = [], [], set()
+    with path.open("rb") as stream:
+        for _ in range(offset):
+            skip = stream.readline(512 << 10)
+            require(0 < len(skip) < 512 << 10, "offset outside bounded rows")
+        for _ in range(limit):
+            line = stream.readline(512 << 10)
+            if not line:
+                break
+            require(len(line) < 512 << 10, "oversized pair")
+            row = pointer._json(line)
+            require(type(row) is dict and set(row) == {
+                "profile", "split", "id", "cluster", "text", "lean", "reconstruction",
+                "reading", "source_member", "record_sha256", "cohort_sha256"}
+                and row["profile"] == profile and row["split"] == split
+                and all(type(row[k]) is str and 0 < len(row[k]) <= 480
+                        for k in ("id","cluster","source_member"))
+                and all(type(row[k]) is str and re.fullmatch("[0-9a-f]{64}", row[k])
+                        for k in ("record_sha256","cohort_sha256"))
+                and row["id"] not in identities, "wrong split, profile or row shape")
+            identities.add(row["id"])
+            rows.append(row)
+            examples.extend(_release_pair(row, profile))
+    require(rows, "no paired examples")
+    pointer.legacy._pairs(examples)
+    return rows, examples
+
+
+def _check_paired_splits(train, validation):
+    # Check raw source clusters and both normalized model inputs. A local
+    # example file alone cannot authenticate parent assignment or provenance.
+    for key in ("id", "cluster", "record_sha256", "text", "lean", "reconstruction"):
+        require({r[key] for r in train[0]}.isdisjoint(r[key] for r in validation[0]),
+                "training and validation overlap in " + key)
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy as pointer
+    def identities(examples):
+        return {(r["direction"],tuple(pointer.tokenize(r["source"]))) for r in examples}
+    require(identities(train[1]).isdisjoint(identities(validation[1])), "encoded split overlap")
+
+
+def score_paired(loaded, profile, rows, examples):
+    """Score forward, independent reverse and actual through-Lean cycles separately."""
+    counts = Counter(dict(rows=len(rows),encode_exact=0,decode_exact=0,both_exact=0,
+                          through_lean_exact=0,through_text_exact=0))
+    for row in rows:
+        f = predict_paired(loaded, profile, row["text"], "encode", reading=row["reading"])
+        r = predict_paired(loaded, profile, row["lean"], "decode")
+        correct = f.get("value") == row["lean"]
+        reverse = r.get("value") == row["reconstruction"]
+        counts["encode_exact"] += correct
+        counts["decode_exact"] += reverse
+        counts["both_exact"] += correct and reverse
+        for key, item in (("encode",f),("decode",r)):
+            counts[key+"_"+item["status"]] += 1
+        if f["generated"]:
+            cycled = predict_paired(loaded, profile, f["value"], "decode")
+            counts["through_lean_exact"] += cycled.get("value") == row["reconstruction"]
+        if r["generated"]:
+            cycled = predict_paired(loaded, profile, r["value"], "encode", reading=row["reading"])
+            counts["through_text_exact"] += cycled.get("value") == row["lean"]
+    return dict(profile=profile, counts=dict(counts), examples_sha256=sha(wire(rows)),
+                teacher_forced=_copy_loss(loaded,examples,None), checkpoint=loaded["descriptor"]["sha256"],
+                full_validation=False, **_LIMITS)
+
+
+def train_paired_release(directory, profile, *, train_file, validation_file, output,
+                         train_limit=16, validation_limit=4, train_offset=0, validation_offset=0,
+                         previous=None, **settings):
+    """Fit a fresh overlay and replay validation without passing targets to inference."""
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_adapter as adapter
+
+    train = read_paired_examples(train_file, profile, split="train", limit=train_limit, offset=train_offset)
+    validation = read_paired_examples(validation_file, profile, split="validation",
+                                      limit=validation_limit, offset=validation_offset)
+    _check_paired_splits(train, validation)
+    parent = load_paired_release(directory, profile)
+    start = parent if previous is None else adapter.load(parent, **previous, profile=profile)
+    before = score_paired(start, profile, *validation)
+    child = adapter.fit(parent, train[1], profile=profile, previous=previous, output=output, **settings)
+    loaded = adapter.load(parent, **child, profile=profile)
+    after = score_paired(loaded, profile, *validation)
+    return dict(profile=profile, overlay=child, training=loaded["training"], train_rows=len(train[0]),
+                training_rows_sha256=sha(wire(train[0])), validation_before=before, validation_after=after,
+                holdout_read=False, model_promoted=False, **_LIMITS)
+
+
+def _paired_cli(argv=None):
+    """Small offline interface used by the public model and dataset examples."""
+    import argparse
+    import sys
+
+    parser = argparse.ArgumentParser(description="Offline U.S. Code paired decoders")
+    parser.add_argument("--model-dir", type=Path, required=True, help="directory containing checkpoints/")
+    parser.add_argument("--profile", choices=_FILES_PROFILES, required=True)
+    parser.add_argument("--overlay", type=Path)
+    parser.add_argument("--overlay-sha256")
+    sub = parser.add_subparsers(dest="action", required=True)
+    sub.add_parser("files", help="list required JSON checkpoints for a partial download")
+    for direction in ("encode", "decode", "roundtrip"):
+        item = sub.add_parser(direction)
+        inputs = item.add_mutually_exclusive_group(required=True)
+        inputs.add_argument("--input")
+        inputs.add_argument("--input-file", type=Path)
+        if direction == "decode":
+            item.add_argument("--line", type=int, help="one-based def emitted line in a saved Lean file")
+            item.add_argument("--source-sha256", help="required file digest with --line")
+        else:
+            inputs.add_argument("--block", help="normalized book occurrence, e.g. usc05.xml:906")
+            item.add_argument("--reading", choices=("opaque","coordinated"))
+            item.add_argument("--lean-out", type=Path)
+    check = sub.add_parser("score")
+    fit = sub.add_parser("fit")
+    for item in (check, fit):
+        item.add_argument("--validation", type=Path, required=True)
+        item.add_argument("--validation-limit", type=int, default=4)
+        item.add_argument("--validation-offset", type=int, default=0)
+    fit.add_argument("--train", type=Path, required=True)
+    fit.add_argument("--train-limit", type=int, default=16)
+    fit.add_argument("--train-offset", type=int, default=0)
+    fit.add_argument("--scope", choices=("head", "full"), default="head")
+    fit.add_argument("--epochs", type=int, default=1)
+    fit.add_argument("--learning-rate", type=float, default=0.00015)
+    fit.add_argument("--batch-size", type=int, default=16)
+    fit.add_argument("--seed", type=int, default=1729)
+    fit.add_argument("--output", type=Path, required=True)
+    args = parser.parse_args(argv)
+    directory, profile = args.model_dir, args.profile
+    try:
+        require((args.overlay is None) == (args.overlay_sha256 is None), "supply both overlay and SHA256")
+        extra = None if args.overlay is None else dict(path=args.overlay,sha256=args.overlay_sha256)
+        if args.action == "files":
+            require(extra is None, "files describes the pretrained parent only")
+            for row in paired_release_files(directory, profile):
+                print(row["path"])
+            return 0
+        import torch
+        torch.set_num_threads(1)
+        if args.action == "fit":
+            result = train_paired_release(directory, profile, train_file=args.train,
+                validation_file=args.validation, train_limit=args.train_limit, validation_limit=args.validation_limit,
+                train_offset=args.train_offset, validation_offset=args.validation_offset,
+                previous=extra, output=args.output, epochs=args.epochs, batch_size=args.batch_size,
+                learning_rate=args.learning_rate, seed=args.seed, scope=args.scope)
+        else:
+            state = load_paired_release(directory, profile, overlay=extra)
+            if args.action == "score":
+                data = read_paired_examples(args.validation, profile, split="validation",
+                                            limit=args.validation_limit, offset=args.validation_offset)
+                result = score_paired(state, profile, *data)
+            else:
+                text, origin = args.input, None
+                if getattr(args, "block", None) is not None:
+                    member, _, block = args.block.partition(":")
+                    origin = source.published_body_block(directory, member, int(block))
+                    text = origin["text"]
+                elif getattr(args, "line", None) is not None or getattr(args, "source_sha256", None) is not None:
+                    require(args.input_file is not None, "expected --input-file with --line")
+                    text = read_paired_declaration(args.input_file, profile, line=args.line, sha256=args.source_sha256)
+                    origin = dict(line=args.line, file_sha256=args.source_sha256)
+                elif args.input_file is not None:
+                    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy as pointer
+                    text = pointer._read(args.input_file.absolute(),bound=131072).decode()
+                    if args.action != "decode":
+                        text = text.removesuffix("\n")
+                result = predict_paired(state, profile, text, "decode" if args.action == "decode" else "encode",
+                                        reading=getattr(args,"reading",None))
+                if origin is not None:
+                    result["source"] = origin
+                if args.action != "decode" and result["generated"]:
+                    if args.lean_out is not None:
+                        data = standalone_lean(profile, result["value"]).encode()
+                        with args.lean_out.open("xb") as f:
+                            f.write(data)
+                        result["lean_file_sha256"] = sha(data)
+                    if args.action == "roundtrip":
+                        result["reverse"] = predict_paired(state, profile, result["value"], "decode")
+        sys.stdout.buffer.write(wire(result))
+        return 0 if result.get("generated",True) and result.get("reverse",{}).get("generated",True) else 1
+    except (ValueError, OSError, KeyError, TypeError) as exc:
+        parser.error(str(exc))
+
+
+if __name__ == "__main__":
+    raise SystemExit(_paired_cli())

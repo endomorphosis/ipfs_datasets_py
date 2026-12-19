@@ -58,6 +58,57 @@ def test_feedback_is_active_and_directional(inputs, results, tmp_path):
         f.load_update(dict(results[0], path=str(path)), **args)
 
 
+@pytest.mark.parametrize("kind,scope", [("checked", "head"), ("matched", "full"), ("aligned", "head")])
+def test_continue_exact_paired_copy_after_feedback(inputs, results, tmp_path, kind, scope):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_paired_copy_adapter as adapter
+
+    train, _, args = inputs
+    parent = f.aligned._load_parent(args["parent_descriptor"]) if kind == "aligned" else (
+        f.load_update(results[int(kind == "checked")], **args))
+    before = f._identity(parent["model"])
+    child = adapter.fit(parent, train, profile="test", output=tmp_path/"child.json", scope=scope)
+    assert f._identity(parent["model"]) == before
+    model = adapter.load(parent, profile="test", **child)
+    assert model["training"]["initial_state_sha256"] == before
+    assert model["training"]["final_state_sha256"] != before
+    if scope == "head":
+        assert model["model"].encoder.weight_ih_l0.equal(parent["model"].encoder.weight_ih_l0)
+    assert model["model"].lexical.equal(parent["model"].lexical)
+    assert model["training"]["steps"] == 1
+    second = adapter.fit(parent, train, profile="test", output=tmp_path/"next.json", previous=child, scope=scope)
+    last = adapter.load(parent, profile="test", **second)
+    assert last["training"]["initial_state_sha256"] == model["training"]["final_state_sha256"]
+    assert last["training"]["previous_overlay"] == child["sha256"]
+    with pytest.raises(ValueError, match="SHA256"):
+        adapter.load(parent, profile="test", **dict(child, sha256="0"*64))
+    with pytest.raises(ValueError, match="lineage"):
+        adapter.load(parent, profile="other", **child)
+    with pytest.raises(ValueError, match="lineage"):
+        adapter.load(f.load_update(results[int(kind != "checked")], **args), profile="test", **child)
+    with pytest.raises(ValueError, match="new overlay"):
+        adapter.fit(parent, train, profile="test", output=tmp_path/"child.json")
+    with pytest.raises(ValueError, match="outside the fixed"):
+        adapter.fit(parent, [dict(r, target="unknownwordnotinsource") for r in train],
+                    profile="test", output=tmp_path/"bad.json")
+    record = f.pointer._json(Path(child["path"]).read_bytes())
+    assert sorted(record["tensors"]) == adapter._names(model["model"], scope)
+    for mode in ("truncated", "lexical", "wrong", "authority"):
+        data = deepcopy(record)
+        if mode == "truncated":
+            data["tensors"]["output.bias"].pop()
+        elif mode == "lexical":
+            data["tensors"]["lexical"] = []
+        elif mode == "wrong":
+            data["tensors"]["output.bias"][0] = 2.0
+        else:
+            data["proof_authority"] = True
+        malformed = f.raw(data)
+        path = tmp_path/mode
+        path.write_bytes(malformed)
+        with pytest.raises(ValueError):
+            adapter.load(parent, profile="test", path=path, sha256=f.sha(malformed))
+
+
 def test_suffix_policy_with_prefix_and_eos(inputs):
     import torch
     train, choices, args = inputs

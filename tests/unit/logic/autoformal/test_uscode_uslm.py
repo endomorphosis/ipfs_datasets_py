@@ -116,6 +116,48 @@ def test_body_context_offsets_and_damaged_partition():
         list(u._body_parts(ctx, route))
 
 
+def test_public_body_block_checks_complete_title_and_sources(tmp_path, monkeypatch):
+    name = "usc01.xml"
+    monkeypatch.setattr(u, "member_names", lambda: (name,))
+    data = b"A grower may sell fruit.\n\n"
+    entry = dict(member=name, counts=dict(blocks=2), view_sha256=u.sha(data), xml_sha256="a"*64)
+    rows = [body_row(data.decode().splitlines()[0], 1, 0, 0),
+            body_row("", 2, len(data)-1, len(data)-1)]
+    files, _, books, _ = u._book_files(rows, [entry], "leanprover/lean4:v4.34.1")
+    project = tmp_path / "lean/library"
+    (project / "USCodeBooks").mkdir(parents=True)
+    (tmp_path / "corpus").mkdir()
+    pins = {}
+    for key, value in files.items():
+        (project/key).write_text(value)
+        pins[key] = u.sha(value.encode())
+    path = tmp_path / "corpus/books.json"
+    def publish():
+        path.write_bytes(u.wire(dict(schema=u.BODY_SCHEMA, passed=True, members=books, lake=dict(sources=pins))))
+        monkeypatch.setattr(u, "_PUBLIC_BOOKS_SHA256", u.file_sha(path))
+    publish()
+    def lookup(number):
+        return u.published_body_block(tmp_path, name, number)
+    assert lookup(1)["text"] == "A grower may sell fruit."
+    assert lookup(2)["text"] == ""
+    for missing in (-1, 0, True, 3):
+        with pytest.raises(ValueError):
+            lookup(missing)
+    path.write_bytes(path.read_bytes() + b" ")
+    with pytest.raises(ValueError, match="receipt"):
+        lookup(1)
+    books[0]["view_sha256"] = "a"*64
+    publish()
+    with pytest.raises(ValueError, match="incomplete book"):
+        lookup(1)
+    (project/"USCodeBooks/T01.tsv").write_bytes(b"")
+    with pytest.raises(ValueError, match="changed book"):
+        lookup(1)
+    (project/"USCodeBooks/T01.lean").write_text("")
+    with pytest.raises(ValueError, match="changed Lean"):
+        lookup(1)
+
+
 def test_body_books_hash_bindings_and_native_reconstruction(tmp_path):
     import os
     from pathlib import Path
@@ -979,6 +1021,34 @@ def test_snapshot_handoff_out_of_space_leaves_no_request(tmp_path, monkeypatch):
     assert not list(state.glob(".uslm-stage-*")) and not (state/"uslm-payloads").exists()
 
 
+def test_lean_proof_release_is_browsable_and_no_archive_is_written(tmp_path):
+    cached = tmp_path/"old"
+    pin = _one_build(cached)
+    old = tmp_path/"previous"
+    u.restore_snapshot(cached, manifest_sha256=pin, out=old)
+    build = u.json.loads((old/"index.json").read_bytes())
+    inputs = {k:(old/k).read_bytes() for k in build["files"]}
+    inputs["first/One.lean"] = b"theorem one : True := True.intro\n"
+
+    def pack(out):
+        header = {k:build[k] for k in ("builds","closure","inputs","source_archive_sha256")}
+        return u._write_snapshot_release(out, kind="proof",release="trial",source_milestone="b"*40,
+            header=header,description="Fixture.",shards=[("first",[(k,v,{}) for k,v in sorted(inputs.items())])])
+
+    data = tmp_path/"data"
+    report = pack(data)
+    assert (data/"first/One.lean").read_bytes() == inputs["first/One.lean"]
+    assert not list(data.rglob("*.gz"))
+    assert report["checks"]["axiom_observations"] == 1
+    out = tmp_path/"restored"
+    u.restore_snapshot(data,manifest_sha256=report["manifest_sha256"],out=out)
+    assert (out/"first/One.lean").read_bytes() == inputs["first/One.lean"]
+    inputs["extra.tar.gz"] = b"archive"
+    with pytest.raises(ValueError,match="unpacked files"):
+        pack(tmp_path/"refused")
+    assert not (tmp_path/"refused").exists()
+
+
 def _pack_policy(out, *, extras=None):
     raw = u.wire(dict(schema="policy", updates=3, evidence="d"*64, holdout_read=False,
                       formalized=False, admitted=False))
@@ -994,6 +1064,16 @@ def test_snapshot_pack_stable_and_restorable(tmp_path):
     output = u.restore_snapshot(tmp_path/"first", manifest_sha256=first["manifest_sha256"], out=tmp_path/"test")
     assert output["checks"] == first["checks"] and output["members"] == 1
     assert first["files"] == 4 and output["kind"] == "model"
+    direct = tmp_path/"first"
+    manifest = u.json.loads((direct/"manifest.json").read_bytes())
+    assert manifest["schema"] == u._DIRECT_SNAPSHOT
+    assert set(manifest["files"]) == {"README.md","index.json","train/policy.json"}
+    assert (direct/"train/policy.json").read_bytes() == (tmp_path/"test/train/policy.json").read_bytes()
+    assert not list(direct.rglob("*.tar.gz"))
+    (direct/"train/policy.json").write_bytes(b"{}")
+    with pytest.raises(ValueError):
+        u.restore_snapshot(direct, manifest_sha256=first["manifest_sha256"], out=tmp_path/"changed")
+    assert not (tmp_path/"changed").exists()
     with pytest.raises(ValueError, match="separate new"):
         _pack_policy(tmp_path/"first")
 

@@ -340,3 +340,139 @@ def open_normative_cached_legal_ir_autoencoder(request, **kwargs):
     """Restore a normative decoder with independently bound retained input caches."""
     from .normative_cached_legal_ir_runtime import open_normative_cached_legal_ir_autoencoder as open_runtime
     return open_runtime(request, **kwargs)
+
+
+# Paired decoders use a separate schema from the original 384D heads above.
+# The standalone entry point only copies bytes. Importing a model and running
+# a proof assistant are always separate operations.
+_PAIRED_REPOS = {"model": "Publicus/legal-ir-autoencoder",
+                 "dataset": "Publicus/autoformalization-artifacts"}
+_PAIRED_RELEASE = "releases/uslm-119-102-files-v1"
+
+
+def _paired_inventory(path, sha256, profile, *, training, library, declarations=False):
+    _require(type(sha256) is str and SHA.fullmatch(sha256), "expected a pinned download list")
+    path = Path(path).absolute()
+    _require(path.resolve() == path and path.stat().st_size <= 2 << 20, "invalid download list")
+    record = json.loads(_read(path, sha256))
+    _require(type(record) is dict and set(record) == {"schema", "release", "files", "revisions", "models"}
+             and record["schema"] == "paired-uslm-download/v1" and record["release"] == _PAIRED_RELEASE
+             and type(record["files"]) is dict and 1 <= len(record["files"]) <= 1024
+             and type(record["revisions"]) is dict and record["revisions"].keys() == _PAIRED_REPOS.keys()
+             and all(type(v) is str and COMMIT.fullmatch(v) for v in record["revisions"].values()),
+             "expected an immutable pair of Hub revisions")
+    choices = record["models"]
+    _require(type(choices) is dict and 0 < len(choices) <= 64
+             and all(re.fullmatch("[a-z]{2,32}", k) and k != "all" and type(v) is list
+                     and 1 <= len(v) <= 2 and all(type(h) is str and SHA.fullmatch(h) for h in v)
+                     for k, v in choices.items()), "invalid checkpoint lineage")
+    _require(profile == "all" or profile in choices, "unknown profile, choose from " + ", ".join(choices))
+    selected = sorted(choices) if profile == "all" else [profile]
+    wanted = {"checkpoints/selection.json", "checkpoints/index.jsonl", "runtime/LICENSE",
+              "runtime/requirements.txt", "runtime/ipfs_datasets_py/logic/autoformal/uscode_roundtrip.py"}
+    for p in selected:
+        wanted.update("checkpoints/" + h + ".json" for h in choices[p])
+        wanted.update("examples/" + p + "/" + n for n in ("Input.txt", "Candidate.lean", "Expected.txt"))
+        wanted.add("pairs/" + p + "/metadata.json")
+        if training:
+            wanted.update("pairs/" + p + "/" + s + ".jsonl" for s in ("train", "validation"))
+    if library:
+        wanted.update(("lean/library/lean-toolchain", "lean/library/lakefile.toml", "lean/index.jsonl"))
+        wanted.update("corpus/" + name for name in ("books.json", "lakefile.toml", "Reconstruct.lean", "replay.json"))
+    if declarations:
+        wanted.add("corpus/emitted.jsonl")
+        sources = {name for name in record["files"] if name.startswith(("lean/runs/", "evidence/enumeration/"))
+                   and name.endswith(".lean")}
+        _require(sources, "no emitted sources")
+        wanted.update(sources)
+    files = record["files"]
+    _require(wanted <= files.keys(), "incomplete download list")
+    plan = {}
+    for name, pin in files.items():
+        _require(re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_./-]*", _name(name))
+                 and type(pin) is dict and set(pin) == {"bytes", "sha256"}
+                 and type(pin["bytes"]) is int and 0 <= pin["bytes"] <= MAX_FILE_BYTES
+                 and type(pin["sha256"]) is str and SHA.fullmatch(pin["sha256"]), "bad download pin")
+        if name in wanted or name.startswith("runtime/") or library and name.startswith("lean/library/"):
+            kind = "model" if name.startswith(("runtime/", "checkpoints/")) else "dataset"
+            if name.startswith("checkpoints/") and PurePosixPath(name).stem in {
+                    h for p in selected for h in choices[p]}:
+                _require(PurePosixPath(name).stem == pin["sha256"], "wrong checkpoint bytes")
+            plan[name] = dict(pin, kind=kind, revision=record["revisions"][kind])
+    _require(sum(p["bytes"] for p in plan.values()) <= 1 << 30, "oversized paired release")
+    return plan
+
+
+def fetch_paired_files(manifest, *, sha256, profile, out, training=False, library=False,
+                       declarations=False, verify_only=False, download=None):
+    """Fetch one or all CPU profiles from public immutable revisions, or verify offline.
+
+    Supply the download-list hash from a trusted release. Use a separate,
+    private destination for each concurrent user. Existing files must match.
+    A partial download can be resumed. This routine never executes Hub code.
+    """
+    import os
+    import tempfile
+
+    _require(all(type(v) is bool for v in (training, library, declarations, verify_only)), "invalid download flags")
+    plan = _paired_inventory(manifest, sha256, profile, training=training, library=library,
+                             declarations=declarations)
+    root = Path(out).absolute()
+    _require(root.resolve() == root and (not root.exists() or root.is_dir()), "canonical output required")
+    if not verify_only:
+        root.mkdir(parents=True, exist_ok=True, mode=0o700)
+
+    def verify(path, pin):
+        _require(path.resolve() == path and path.is_file() and path.stat().st_size == pin["bytes"],
+                 "missing or changed file " + str(path))
+        _read(path, pin["sha256"])
+
+    for name, pin in sorted(plan.items()):
+        dest = root / name
+        _require(dest.resolve() == dest, "symlink in download path")
+        if verify_only or dest.exists():
+            verify(dest, pin)
+            continue
+        if download is None:
+            from huggingface_hub import hf_hub_download
+            download = hf_hub_download
+        kind = pin["kind"]
+        cached = download(repo_id=_PAIRED_REPOS[kind], repo_type=kind, token=False,
+                          filename=_PAIRED_RELEASE + "/" + name, revision=pin["revision"])
+        body = _read(cached, pin["sha256"])
+        _require(len(body) == pin["bytes"], "unexpected response size")
+        dest.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=dest.parent, delete=False) as f:
+            tmp = Path(f.name)
+            try:
+                f.write(body)
+                f.flush()
+                os.fsync(f.fileno())
+                os.link(tmp, dest)
+            finally:
+                tmp.unlink(missing_ok=True)
+        verify(dest, pin)
+    return {"profile": profile, "files": len(plan), "bytes": sum(v["bytes"] for v in plan.values()),
+            "verified": True, "training": training, "library": library, "declarations": declarations,
+            "manifest_sha256": sha256}
+
+
+def _paired_download_cli():
+    import argparse
+    p = argparse.ArgumentParser(description="Download and verify USLM 119-102 paired models and examples")
+    p.add_argument("--manifest", type=Path, default=Path(__file__).with_name("downloads.json"))
+    p.add_argument("--sha256", required=True, help="expected SHA-256 of downloads.json")
+    p.add_argument("--profile", default="ground", help="one profile or all")
+    p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--training", action="store_true", help="include train and validation pairs")
+    p.add_argument("--library", action="store_true", help="also fetch source files for the full Lean build")
+    p.add_argument("--declarations", action="store_true", help="include indexed proof inputs for decoding")
+    p.add_argument("--verify-only", action="store_true", help="check a local download without network calls")
+    try:
+        print(json.dumps(fetch_paired_files(**vars(p.parse_args())), sort_keys=True))
+    except (OSError, ValueError, TypeError) as exc:
+        p.error(str(exc))
+
+
+if __name__ == "__main__":
+    _paired_download_cli()

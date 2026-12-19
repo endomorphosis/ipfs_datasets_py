@@ -13060,7 +13060,7 @@ def package_corpus_replay(proof, *, manifest_sha256, rebuilt, rebuilt_sha256, la
     header = dict(plan_sha256=sha(plan), source_archive_sha256=index["source_archive_sha256"],
                   counts=final["counts"], complete=True, completed=len(jobs), rebuilt_sha256=rebuilt_sha256)
     reports = _replay_members(index, jobs, work, final["results"], local["times"])
-    # Results are named by stage. Keep the same order in the tar stream
+    # Results are named by stage. Keep the same order in the public index
     # as the strict restore path, independent of the Lean import order.
     records = sorted(reports)
     require(all(not re.search(rb"/(?:tmp|home|var/tmp|dev/shm)/",data) for _,data,_ in parts+records),

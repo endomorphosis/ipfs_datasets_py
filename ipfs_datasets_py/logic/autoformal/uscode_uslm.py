@@ -1324,8 +1324,62 @@ def _stage_checked_files(directory, expected, *, keep=True):
     return inputs
 
 
+_PUBLIC_BOOKS_SHA256 = "5651b162f2224418e13606c9aa02955c583ae2958e105c6876174057acaf2986"
+
+
+def published_body_blocks(directory, *, member=None):
+    """Stream one title or all 58 normalized views from the public USLM files.
+
+    Each TSV and its Lean source are pinned before use. Exhaust the iterator
+    to check reconstructed view hashes and counts too. Includes empty blocks.
+    This is the same interchange as body_blocks, independent of any model.
+    """
+    base = Path(directory).absolute()
+    index = base / "corpus/books.json"
+    require(index.resolve() == index and index.is_file() and index.stat().st_size <= 1 << 20,
+            "expected corpus/books.json in the verified download")
+    data = index.read_bytes()
+    require(sha(data) == _PUBLIC_BOOKS_SHA256, "changed corpus receipt")
+    report = json.loads(data)
+    names = member_names()
+    require(member is None or member in names, "unknown USLM member")
+    rows = report["members"]
+    require(sorted(e["member"] for e in rows) == sorted(names), "missing or duplicated USLM title")
+    selected = [e for e in rows if member is None or e["member"] == member]
+    pins = report["lake"]["sources"]
+    project = base / "lean/library"
+    sources = ["USCodeBody.lean", "USCodeBooks.lean", "USCodeCorpus.lean", "lean-toolchain"]
+    for row in selected:
+        stub = "USCodeBooks/T" + row["member"][3:-4]
+        sources.append(stub + ".lean")
+        table = project / (stub + ".tsv")
+        require(table.resolve() == table and table.is_file() and
+                pins[stub + ".tsv"] == row["data_sha256"], "missing or mismatched USLM table")
+    for name in sources:
+        path = project / name
+        require(path.resolve() == path and path.is_file() and file_sha(path) == pins[name],
+                "missing or changed Lean source " + name)
+    yield from _body_blocks(project, dict(report, members=selected))
+
+
+def published_body_block(directory, member, block):
+    """Read a complete 1-based source occurrence, checking the rest of that title too."""
+    require(type(block) is int and block > 0 and type(member) is str, "expected a member and positive block")
+    result = None
+    for _, number, text, pieces in published_body_blocks(directory, member=member):
+        if block == number:
+            result = dict(member=member, block=block, text=text, parts=len(pieces),
+                          text_sha256=sha(text.encode()), books_sha256=_PUBLIC_BOOKS_SHA256)
+    require(result is not None, "missing USLM block")
+    return result
+
+
 def body_blocks(directory, report):
     """Read the checked interchange by occurrence and verify each title's denormalization."""
+    yield from _body_blocks(directory / "project", report)
+
+
+def _body_blocks(project, report):
     from itertools import groupby
 
     require(report["schema"] in (BODY_SCHEMA, "legal-uslm-lean-bodies/v1") and
@@ -1334,7 +1388,7 @@ def body_blocks(directory, report):
     for e in report["members"]:
         name = e["member"]
         require(name in member_names(), "invalid book name")
-        path = directory/"project"/"USCodeBooks"/("T"+name[3:-4]+".tsv")
+        path = project/"USCodeBooks"/("T"+name[3:-4]+".tsv")
         view, counts = hashlib.sha256(), Counter()
 
         def decode(line):
@@ -3090,6 +3144,13 @@ _RECOVERY = {
               ("execution_authority", "releasable_for_legal_use", "selection_authority", "source_semantics_verified")),
 }
 _METADATA = {"manifest.json", "index.json", "README.md", "restored.json"}
+_ARCHIVED_SNAPSHOT = "uslm-119-102-recovery-manifest/v1"
+_DIRECT_SNAPSHOT = "uslm-119-102-files-manifest/v2"
+
+
+def _direct_member(name):
+    require(not name.lower().endswith((".tar", ".tar.gz", ".zip", ".tgz", ".gz", ".xz", ".zst")),
+            "direct snapshot requires unpacked files")
 
 
 def _snapshot_name(name):
@@ -3120,19 +3181,20 @@ def _snapshot_plan(directory, manifest_sha256):
     raw = _snapshot_read(base, "manifest.json", dict(bytes=size, sha256=manifest_sha256))
     manifest = json.loads(raw)
     require(type(manifest) is dict and raw == wire(manifest)
-            and manifest.get("schema") == "uslm-119-102-recovery-manifest/v1"
+            and manifest.get("schema") in (_ARCHIVED_SNAPSHOT, _DIRECT_SNAPSHOT)
             and manifest.get("kind") in _RECOVERY
             and all(manifest.get(k) is False for k in ("current_proof_authority", "edition_verified",
                                                        "full_semantics_verified", "training_authority")),
             "invalid snapshot or authority claim")
     kind, pins = manifest["kind"], manifest["files"]
+    direct = manifest["schema"] == _DIRECT_SNAPSHOT
     repository, schema, flags = _RECOVERY[kind]
     require(manifest["repository"] == repository and re.fullmatch("[0-9a-f]{64}", manifest["archive_sha256"])
-            and type(pins) is dict and 3 <= len(pins) <= hub.MAX_FILES
+            and type(pins) is dict and 3 <= len(pins) <= hub.MAX_FILES - int(direct)
             and {"index.json", "README.md"} <= pins.keys(), "snapshot repository or files")
     for name, pin in pins.items():
         hub._pin(dict(pin, path=str(base / _snapshot_name(name))))
-        require(set(pin) == {"bytes", "sha256"} and 0 < pin["bytes"] <= (128 << 20), "snapshot size")
+        require(set(pin) == {"bytes", "sha256"} and (0 if direct and name not in _METADATA else 1) <= pin["bytes"] <= (128 << 20), "snapshot size")
     require(sum(x["bytes"] for x in pins.values()) <= hub.MAX_TOTAL_BYTES and
             max(pins[k]["bytes"] for k in ("index.json", "README.md")) <= hub.MAX_MANIFEST_BYTES,
             "oversized snapshot")
@@ -3144,8 +3206,12 @@ def _snapshot_plan(directory, manifest_sha256):
             and wire(index.get("shards")) == wire({k: v for k, v in pins.items() if k not in _METADATA})
             and not ({"manifest.json", "restored.json"} & pins.keys()), "snapshot index mismatch")
     for name in index["shards"]:
-        prefix = "checkpoints" if kind == "model" else "cache"
-        require(re.fullmatch(prefix + r"/[A-Za-z0-9_-]+\.tar\.gz", name), "invalid shard")
+        if direct:
+            _direct_member(name)
+            require(not any(p.as_posix() in pins for p in Path(name).parents), "direct snapshot path collision")
+        else:
+            prefix = "checkpoints" if kind == "model" else "cache"
+            require(re.fullmatch(prefix + r"/[A-Za-z0-9_-]+\.tar\.gz", name), "invalid shard")
     rows = index["checkpoints" if kind == "model" else "files"]
     require(isinstance(rows, dict) and 0 < len(rows) <= 8192, "empty or oversized member index")
     files = {}
@@ -3155,6 +3221,9 @@ def _snapshot_plan(directory, manifest_sha256):
                 and row["shard"] in index["shards"] and type(row["bytes"]) is int
                 and 0 <= row["bytes"] <= 128 << 20 and re.fullmatch("[0-9a-f]{64}", row["sha256"])
                 and (kind != "model" or key == row["sha256"]), "invalid snapshot member")
+        if direct:
+            require(row["shard"] == name and pins[name] == {"bytes":row["bytes"], "sha256":row["sha256"]},
+                    "direct file address or pin mismatch")
         files[name] = row
     require({x["shard"] for x in files.values()} == set(index["shards"])
             and sum(x["bytes"] for x in files.values()) <= (6 if kind == "inputs" else 3) << 30, "snapshot member coverage")
@@ -3384,8 +3453,12 @@ def restore_snapshot(directory, *, manifest_sha256, out):
         _snapshot_write(stage / "index.json", wire(index))
         _snapshot_write(stage / "README.md", _snapshot_read(base, "README.md", pins["README.md"]))
         for shard in sorted(index["shards"]):
-            entries = {k: v for k, v in files.items() if v["shard"] == shard}
-            _unpack_snapshot_shard(_snapshot_read(base, shard, pins[shard]), entries, stage)
+            raw = _snapshot_read(base, shard, pins[shard])
+            if manifest["schema"] == _DIRECT_SNAPSHOT:
+                _snapshot_write(stage / shard, raw)
+            else:
+                entries = {k: v for k, v in files.items() if v["shard"] == shard}
+                _unpack_snapshot_shard(raw, entries, stage)
         if manifest["kind"] == "proof":
             checks = _audit_snapshot_builds(stage, index)
         elif manifest["kind"] == "replay":
@@ -3414,11 +3487,10 @@ def _write_snapshot_release(out, *, kind, header, release, source_milestone, des
     """Write an explicitly selected set of portable members and install the manifest last.
 
     The caller owns the member allowlist, payloads and disclosure checks.
-    A shard is an iterator of name, bytes, and any additional index fields.
+    Shards group selected inputs only. Write each logical member directly
+    at its original relative path. The earlier v1 tar format is read-only.
     Never use directory discovery, local file metadata or pickle here.
     """
-    import gzip
-    import tarfile
     from tempfile import TemporaryDirectory
     from ...optimizers.logic_theorem_optimizer import uscode_archive_resume as custody
     from ..formalization.autoencoder import ir_model_hub_publish as hub
@@ -3440,40 +3512,37 @@ def _write_snapshot_release(out, *, kind, header, release, source_milestone, des
     with TemporaryDirectory(prefix=".uslm-pack-", dir=parent) as tmp:
         stage = Path(tmp)/"prepared"
         stage.mkdir(mode=0o700)
+        labels = set()
+        total = 0
         for label, items in shards:
-            require(re.fullmatch("[a-zA-Z0-9_-]+",label), "unsafe shard label")
-            shard = ("checkpoints/" if kind == "model" else "cache/")+label+".tar.gz"
-            require(shard not in files and len(files) < hub.MAX_FILES - 3, "duplicate or excessive snapshot shards")
-            stream = io.BytesIO()
-            last, length = "", 0
-            with gzip.GzipFile(mode="wb",fileobj=stream,compresslevel=4,mtime=0) as gz, \
-                    tarfile.open(fileobj=gz,mode="w",format=tarfile.USTAR_FORMAT) as tar:
-                for name, raw, extra in items:
-                    require(last < _snapshot_name(name) and name not in names and name.split("/")[0] not in _METADATA
-                            and type(raw) is bytes and len(raw) <= 128 << 20 and len(members) < 8192
-                            and not ({"path","bytes","sha256","shard"} & extra.keys()), "invalid snapshot member")
-                    last = name
-                    names.add(name)
-                    length += len(raw)
-                    require(length <= 256 << 20, "split this snapshot shard")
-                    item = tarfile.TarInfo(name)
-                    item.size, item.mode = len(raw), 0o644
-                    tar.addfile(item, io.BytesIO(raw))
-                    row = dict(pin(raw), shard=shard, **extra)
-                    key = row["sha256"] if kind == "model" else name
-                    if kind == "model":
-                        row["path"] = name
-                    require(key not in members, "duplicate snapshot identity")
-                    members[key] = row
-            data = stream.getvalue()
-            require(last and len(data) <= 128 << 20, "empty or oversized snapshot shard")
-            _snapshot_write(stage/shard,data)
-            files[shard] = pin(data)
+            require(re.fullmatch("[a-zA-Z0-9_-]+",label) and label not in labels, "unsafe or repeated batch")
+            labels.add(label)
+            last = ""
+            for name, raw, extra in items:
+                require(last < _snapshot_name(name) and name not in names and name.split("/")[0] not in _METADATA
+                        and type(raw) is bytes and len(raw) <= 128 << 20
+                        and not ({"path","bytes","sha256","shard"} & extra.keys()), "invalid snapshot member")
+                _direct_member(name)
+                total += len(raw)
+                require(len(files) < hub.MAX_FILES - 3 and total <= hub.MAX_TOTAL_BYTES,
+                        "split this direct release into smaller releases")
+                last = name
+                names.add(name)
+                row = dict(pin(raw), shard=name, **extra)
+                key = row["sha256"] if kind == "model" else name
+                if kind == "model":
+                    row["path"] = name
+                require(key not in members, "duplicate snapshot identity")
+                members[key] = row
+                _snapshot_write(stage/name, raw)
+                files[name] = pin(raw)
+            require(last, "empty snapshot batch")
         selected = files.copy()
         for name, data in (("index.json",wire(index)), ("README.md",description.strip().encode()+b"\n")):
             _snapshot_write(stage/name, data)
             selected[name] = pin(data)
-        manifest = dict(schema="uslm-119-102-recovery-manifest/v1", kind=kind, files=selected,
+        require(len(selected) + 1 <= hub.MAX_FILES, "too many direct files")
+        manifest = dict(schema=_DIRECT_SNAPSHOT, kind=kind, files=selected,
             release="releases/"+release, repository=repo, source_milestone=source_milestone,
             archive_sha256=index["source_archive_sha256"], current_proof_authority=False,
             edition_verified=False, full_semantics_verified=False, training_authority=False,
@@ -3481,6 +3550,8 @@ def _write_snapshot_release(out, *, kind, header, release, source_milestone, des
             inputs="https://uscode.house.gov/download/releasepoints/us/pl/119/102/xml_uscAll@119-102.zip",
             **links)
         raw = wire(manifest)
+        require(len(raw) + sum(p["bytes"] for p in selected.values()) <= hub.MAX_TOTAL_BYTES,
+                "oversized direct release")
         _snapshot_write(stage/"manifest.json",raw)
         digest = sha(raw)
         check = restore_snapshot(stage, manifest_sha256=digest, out=Path(tmp)/"checked")
