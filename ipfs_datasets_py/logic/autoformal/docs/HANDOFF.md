@@ -87,6 +87,19 @@ Legacy receipts with no duration retain their existing result shape.
 Model CPU, billing and cost per correctly accepted formalization remain
 unmeasured.
 
+### Compare two saved V12 evaluations on one held-out panel
+
+The V12 audit accepts a second original run through
+`--after-reviewed-v12-request`, `--after-request-sha256`,
+`--after-parent-receipt` and `--after-parent-sha256`. It verifies both
+parent closeouts and their child output files before the existing retention
+comparator scores the pair. Both must select the same physical corpus
+handoff, or both must use the source-only route without a physical handoff.
+The report pins each request, parent receipt and evaluation artifact.
+Its paired scores use the same reviewed cohort and budgets, including
+incomplete outputs and abstentions. A trained-decoder comparison and
+independent statutory review still require their own evidence.
+
 ## Retain sample identity when importing saved guidance
 
 The direct autoencoder and the daemon reader used to extract a trusted
