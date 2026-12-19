@@ -1,5 +1,25 @@
 # Current handoff
 
+## Keep USLM proof-strategy updates on verified training partitions
+
+The USLM proof-strategy learners now pass the verified source partition
+artifact digest to the existing policy update. The live cohort readers
+still verify each selected TRAIN parent against the pinned partition.
+This digest identifies the USLM source partition artifact. Generic
+Leanstral training continues to require its own typed partition policy.
+
+When reopening an older checked policy, independently verify its saved
+bytes and recompute its original representation. If a saved policy has a
+source partition digest, require it to match the verified partition before
+reproducing the scores. The Ground10 archive still reproduces all 64
+historical updates byte for byte from the saved observations.
+
+A saved Lean readback must provide a positive integer PID, integer zero
+exit code, successful Boolean cleanup, and Boolean absence of truncation
+and execution failures. A missing or malformed field stops the policy
+update. These controls preserve the distinction between checked proof
+recipes and statutory meaning or training permission.
+
 ## Keep the full Linux process census in decoder custody checks
 
 The daemon now parses process identities from the binary Linux stat record and uses directory names directly for the census. A valid process name can contain a right parenthesis or non-UTF-8 bytes. The previous text read failed on a real child with such a name. The census still reads the leader independently to check birth identity, enumerates every numeric entry, and totals RSS and live members of the selected group.

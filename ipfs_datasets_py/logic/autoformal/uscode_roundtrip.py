@@ -3639,7 +3639,10 @@ def evaluate_list_models(directory,*,manifest_sha256,partitions,models,out,updat
         location, = [p for p,v in models if v==target]
         data = feedback._numbered_strategy_data(directory,manifest_sha256,partitions,location,target,local,
                                                verified=(proof,inputs,exe,*verified))
-        policy = feedback._cached_list_policy(data,Path(evidence),cache_pin)
+        selected_partition = feedback._saved_policy_partition(wanted, partitions.sha256)
+        policy = feedback._cached_list_policy(
+            data, Path(evidence), cache_pin, source_partitions_sha256=selected_partition,
+        )
         require(wire(policy)==wire(wanted) and digest==sha(wire(policy)),"changed proof policy")
         recipe = policy["preferred"]
         policy = dict(cache=cache_pin,policy=digest,parent=target,updates=policy["updates"])
@@ -4384,7 +4387,10 @@ def evaluate_action_models(directory,*,manifest_sha256,partitions,models,out,upd
         location,=[p for p,v in models if v==target]
         data=feedback._action_strategy_data(directory,manifest_sha256,partitions,location,target,local,
                                           verified=(proof,inputs,exe,*verified))
-        policy=feedback._cached_list_policy(data,Path(evidence),cache_pin,actions=True)
+        selected_partition = feedback._saved_policy_partition(wanted, partitions.sha256)
+        policy=feedback._cached_list_policy(
+            data, Path(evidence), cache_pin, source_partitions_sha256=selected_partition, actions=True,
+        )
         require(wire(policy)==wire(wanted) and digest==sha(wire(policy)),"changed paired proof policy")
         recipe=policy["preferred"]
         policy=dict(cache=cache_pin,policy=digest,parent=target,updates=policy["updates"])
@@ -5429,7 +5435,10 @@ def evaluate_attribution_models(directory,*,manifest_sha256,partitions,models,ou
         require(target in parents,"unknown attribution proof parent")
         location,=[p for p,v in models if v==target]
         data=feedback._attr_strategy_data(directory,manifest_sha256,partitions,location,target,local,verified=verified)
-        policy=feedback._cached_list_policy(data,Path(evidence),cache_pin,attribution=True)
+        selected_partition = feedback._saved_policy_partition(wanted, partitions.sha256)
+        policy=feedback._cached_list_policy(
+            data, Path(evidence), cache_pin, source_partitions_sha256=selected_partition, attribution=True,
+        )
         require(wire(policy)==wire(wanted) and digest==sha(wire(policy)),"changed attribution proof policy")
         recipe=policy["preferred"]
         policy=dict(cache=cache_pin,policy=digest,parent=target,updates=policy["updates"])
@@ -5985,7 +5994,10 @@ def evaluate_quantity_models(directory,*,manifest_sha256,partitions,models,out,u
         require(target in parents,"unknown quantity strategy parent")
         location,=[p for p,v in models if v==target]
         data=feedback._quantity_strategy_data(directory,manifest_sha256,partitions,location,target,local,verified=verified)
-        rebuilt=feedback._cached_list_policy(data,Path(evidence),cache_pin,quantity=True)
+        selected_partition = feedback._saved_policy_partition(wanted, partitions.sha256)
+        rebuilt=feedback._cached_list_policy(
+            data, Path(evidence), cache_pin, source_partitions_sha256=selected_partition, quantity=True,
+        )
         require(wire(rebuilt)==wire(wanted) and digest==sha(wire(rebuilt)),"quantity strategy mismatch")
         recipe=rebuilt["preferred"]
         policy=dict(cache=cache_pin,policy=digest,parent=target,updates=rebuilt["updates"])
@@ -6680,7 +6692,10 @@ def evaluate_chain_models(directory,*,manifest_sha256,partitions,models,out,upda
         require(target in parents,"unknown chain strategy parent")
         location,=[p for p,v in models if v==target]
         data=feedback._chain_strategy_data(directory,manifest_sha256,partitions,location,target,local,verified=verified)
-        rebuilt=feedback._cached_list_policy(data,Path(evidence),cache_pin,quantity=False,chain=True)
+        selected_partition = feedback._saved_policy_partition(wanted, partitions.sha256)
+        rebuilt=feedback._cached_list_policy(
+            data, Path(evidence), cache_pin, source_partitions_sha256=selected_partition, chain=True,
+        )
         require(wire(rebuilt)==wire(wanted) and digest==sha(wire(rebuilt)),"chain strategy mismatch")
         recipe=rebuilt["preferred"]
         policy=dict(cache=cache_pin,policy=digest,parent=target,updates=rebuilt["updates"])
@@ -7761,7 +7776,10 @@ def evaluate_class_models(directory,*,manifest_sha256,partitions,models,out,upda
         require(target in parents,"unknown class strategy parent")
         location,=[p for p,v in models if v==target]
         data=feedback._class_strategy_data(directory,manifest_sha256,partitions,location,target,local,verified=verified)
-        rebuilt=feedback._cached_list_policy(data,Path(evidence),cache_pin,quantity=False,classes=True)
+        selected_partition = feedback._saved_policy_partition(wanted, partitions.sha256)
+        rebuilt=feedback._cached_list_policy(
+            data, Path(evidence), cache_pin, source_partitions_sha256=selected_partition, classes=True,
+        )
         require(wire(rebuilt)==wire(wanted) and digest==sha(wire(rebuilt)),"class strategy mismatch")
         recipe=rebuilt["preferred"]
         policy=dict(cache=cache_pin,policy=digest,parent=target,updates=rebuilt["updates"])
@@ -9189,7 +9207,10 @@ def _evaluate_outline(family,directory,manifest_sha256,partitions,models,out,upd
         location,=[p for p,v in models if v==target]
         data=feedback._noun_strategy_data(directory,manifest_sha256,partitions,location,target,local,
                                             verified=(train,valid,inputs,exe,binaries),family=family)
-        rebuilt=feedback._cached_list_policy(data,Path(evidence),cache_pin,nouns=not tree,trees=tree)
+        selected_partition = feedback._saved_policy_partition(wanted, partitions.sha256)
+        rebuilt=feedback._cached_list_policy(
+            data, Path(evidence), cache_pin, source_partitions_sha256=selected_partition, nouns=not tree,trees=tree,
+        )
         require(wire(rebuilt)==wire(wanted) and digest==sha(wire(rebuilt)),"noun strategy mismatch")
         recipe=rebuilt["preferred"]
         policy=dict(cache=cache_pin,policy=digest,parent=target,updates=rebuilt["updates"])
