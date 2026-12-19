@@ -3438,6 +3438,7 @@ def _read_retained_checked_corpus_occurrences(archive):
     from . import legal_corpus_definition_use_preservation_packet_v2 as packets
     from . import legal_corpus_shared_lake as lake
     from ..backends import process
+    from ...utils.cid_utils import canonical_dag_json_bytes
 
     contracts.require_keys(archive, {"occurrences_raw", "expected_occurrences_sha256", "review_raw",
                                    "checked_project_raw", "packet_files"}, "checked corpus archive")
@@ -3594,6 +3595,10 @@ def _read_retained_checked_corpus_occurrences(archive):
     binding_path = "definition-realization-input-bindings.json"
     bindings = contracts.load_json_bytes(contents["executed-inputs/" + binding_path],
         expected_sha256=checked["executed_source_sha256"][binding_path])
+    _need(type(bindings) is dict and all(
+        key in bindings and canonical_dag_json_bytes(bindings[key]) == canonical_dag_json_bytes(manifest[key])
+        for key in ("selection", "theorem_bindings")),
+        "retained checked corpus companion differs from its original manifest binding")
     rows = _checked_corpus_occurrence_rows(receipt["units"],
         [row["corpus_row"] for row in record["rows"]], checked, bindings)
     _need(rows == record["rows"], "retained checked corpus declaration or unit binding differs")
@@ -3842,15 +3847,30 @@ def validate_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
 def prepare_reviewed_corpus_training_handoff_v1(request_raw, *, expected_request_sha256,
         current_review, bound_component_inputs, expected_bound_component_inputs_sha256,
         expected_reviewed_corpus_graph, training_binding, training_rows, split_manifest,
-        admission_inputs, exposure_records, replay_retained_artifacts=False, retained_paired_cache_files=None):
+        admission_inputs, exposure_records, replay_retained_artifacts=False, retained_paired_cache_files=None,
+        retained_checked_corpus_archive_raw=None, expected_retained_checked_corpus_archive_sha256=None):
     """Bind current local corpus row evidence to existing reviewed V3 training rows.
 
     Replay both owners. A ready consumer must already permit training for the
     exact typed rows, split, and exposure. The returned receipt carries their
     provenance for V5 staging, which still validates its own inputs. V4 can
     reconstruct the same corpus rows from an explicitly selected archive.
+    A separately pinned checked-occurrence archive adds conditional Lean
+    evidence to the exact selected rows without changing their training scope.
     """
     from . import corpus_contracts as contracts
+
+    _need((retained_checked_corpus_archive_raw is None)
+          == (expected_retained_checked_corpus_archive_sha256 is None),
+          "paired archive bytes and independent SHA256 required")
+    checked_archive = None
+    if retained_checked_corpus_archive_raw is not None:
+        from .legal_corpus_definition_use_lake_v2 import decode_parent_replay_value_v1
+
+        checked_archive = decode_parent_replay_value_v1(
+            retained_checked_corpus_archive_raw,
+            expected_payload_sha256=expected_retained_checked_corpus_archive_sha256)
+        _need(type(checked_archive) is dict, "closed checked corpus archive required")
 
     fields, prepared = _prepare_reviewed_corpus_consumer_handoff(
         request_raw, expected_request_sha256=expected_request_sha256, current_review=current_review,
@@ -3859,7 +3879,9 @@ def prepare_reviewed_corpus_training_handoff_v1(request_raw, *, expected_request
         expected_reviewed_corpus_graph=expected_reviewed_corpus_graph, operation="training",
         consumer_binding=training_binding, consumer_rows=training_rows, split_manifest=split_manifest,
         admission_inputs=admission_inputs, exposure_records=exposure_records,
-        replay_retained_artifacts=replay_retained_artifacts, retained_paired_cache_files=retained_paired_cache_files)
+        replay_retained_artifacts=replay_retained_artifacts,
+        retained_paired_cache_files=retained_paired_cache_files, retained_checked_corpus_archive=checked_archive,
+        checked_archive_sha256=expected_retained_checked_corpus_archive_sha256)
     return contracts.seal_record({
         "schema": "legal-reviewed-corpus-training-handoff/v1", **fields,
         "training_mask": prepared["training_mask"],
@@ -3898,7 +3920,8 @@ def prepare_reviewed_corpus_evaluation_handoff_v1(request_raw, *, expected_reque
 def _prepare_reviewed_corpus_consumer_handoff(request_raw, *, expected_request_sha256,
         current_review, bound_component_inputs, expected_bound_component_inputs_sha256,
         expected_reviewed_corpus_graph, operation, consumer_binding, consumer_rows, split_manifest,
-        admission_inputs, exposure_records, replay_retained_artifacts, retained_paired_cache_files):
+        admission_inputs, exposure_records, replay_retained_artifacts, retained_paired_cache_files,
+        retained_checked_corpus_archive=None, checked_archive_sha256=None):
     from ...optimizers.logic_theorem_optimizer import legal_span_consumer_binding as consumer
 
     from ...optimizers.logic_theorem_optimizer.resource_scheduler import _check_resource_operation_deadline
@@ -3922,12 +3945,15 @@ def _prepare_reviewed_corpus_consumer_handoff(request_raw, *, expected_request_s
           f"{label} admission inputs or signed source component pin differs")
 
     _check_resource_operation_deadline()
+    checked_options = ({} if retained_checked_corpus_archive is None
+                       else {"retained_checked_corpus_archive": retained_checked_corpus_archive})
     closure = validate_uscode_release_closure_v4(
         request_raw, expected_request_sha256=expected_request_sha256, current_review=selection,
         bound_component_inputs=bound_component_inputs,
         expected_bound_component_inputs_sha256=expected_bound_component_inputs_sha256,
         expected_reviewed_corpus_graph=expected_reviewed_corpus_graph,
-        replay_retained_artifacts=replay_retained_artifacts, retained_paired_cache_files=archive)
+        replay_retained_artifacts=replay_retained_artifacts, retained_paired_cache_files=archive,
+        **checked_options)
     _check_resource_operation_deadline()
     review = closure["current_review_observation"]
     _need(prepared["admission_assessment_sha256"] == review["current_assessment_sha256"]
@@ -3958,7 +3984,7 @@ def _prepare_reviewed_corpus_consumer_handoff(request_raw, *, expected_request_s
           f"{label} consumer implementation changed during physical replay")
     _need(_physical_v4_retained_input_snapshot(replay_retained_artifacts, retained_paired_cache_files) == archive,
           f"{label} retained paired-cache selection changed during physical replay")
-    return {
+    fields = {
         "request_sha256": closure["request_sha256"],
         "reviewed_corpus_graph": closure["reviewed_corpus_graph"],
         "bound_component_identity": prepared["bound_component_identity"],
@@ -3968,7 +3994,37 @@ def _prepare_reviewed_corpus_consumer_handoff(request_raw, *, expected_request_s
         "input_sha256s": prepared["input_sha256s"],
         "provenance_kind": prepared["provenance_kind"],
         "rows": rows,
-    }, prepared
+    }
+    if retained_checked_corpus_archive is not None:
+        from ...utils.cid_utils import canonical_dag_json_bytes
+
+        retained = closure["retained_checked_corpus_occurrences"]
+        checked = retained["record"]
+        checked_rows = {row["corpus_row"]["unit_id"]: row for row in checked["rows"]}
+        units = {unit["unit_id"]: unit for unit in closure["unit_preservation_bindings"]}
+        for source_row, row in zip(offered[0], rows, strict=True):
+            unit_id = source_row["unit_id"]
+            checked_row = checked_rows.get(unit_id)
+            unit = units.get(unit_id)
+            # The checkpoint digest and the Lean manifest digest use different
+            # JSON encodings. Recompute the latter from the rechecked row.
+            ir_sha256 = hashlib.sha256(canonical_dag_json_bytes(source_row["canonical_ir"])).hexdigest()
+            _need(source_row["id"] == row["id"] and checked_row is not None and unit is not None
+                  and checked_row["corpus_row"] == row["verified_corpus_row"]
+                  and checked_row["complete_ir_sha256"] == ir_sha256
+                  and unit["source_text_sha256"] == row["source_text_sha256"],
+                  "checked corpus occurrence differs from the exact reviewed training row")
+            row["checked_occurrence"] = checked_row
+        fields["retained_checked_corpus_occurrences"] = {
+            "archive_sha256": checked_archive_sha256,
+            "occurrences_cid": checked["record_cid"],
+            **{name: retained[name] for name in ("scope", "retained_packet_sha256", "retained_receipt_sha256",
+                                                "current_review_observation_cid", "native_execution_performed",
+                                                "proof_authority")},
+            **{name: checked[name] for name in ("checked_under_explicit_hypotheses", "formal_assumptions",
+                                               "source_definition_premise_required", "fixture_only")},
+        }
+    return fields, prepared
 
 
 def _assess_release_source_bound_current_review(args, kwargs, admission, selection, *,
