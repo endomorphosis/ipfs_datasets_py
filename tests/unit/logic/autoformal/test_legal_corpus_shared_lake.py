@@ -770,6 +770,13 @@ def parent_shared_family_examples(path, family, *, donor_body_op=None):
     return {"family": family, "lake": lake, "support": support, "cases": cases}
 
 
+def copy_parent_reviews(value, *reviews):
+    # The fixture signers own opaque key handles. Keep their identities, as
+    # in test_legal_corpus_definition_use_lake_v2.copy_signed_case. All
+    # mutable review inputs and shared links still need a real deep copy.
+    return deepcopy(value, {id(s): s for review in reviews for s in review["signers"]})
+
+
 def parent_shared_arguments(cases):
     return {"component_inputs": [
                 {key: case[key] for key in ("assessment_raw", "expected_assessment_file_sha256", "review_inputs")}
@@ -969,7 +976,7 @@ def test_parent_shared_fresh_blocked_review_keeps_its_outcome_and_no_authority(p
     from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_lake_v2 as parent_owner
 
     example = parent_shared_examples["fol"]
-    cases = deepcopy(example["cases"])
+    cases = copy_parent_reviews(example["cases"], *(c["signed"] for c in example["cases"]))
     signed = cases[1]["signed"]
     signed["registry"]["mode"] = signed["policy"]["mode"] = "synthetic_fixture"
     example["support"].signing.refresh(signed)
@@ -1009,7 +1016,7 @@ def test_parent_shared_offered_mutation_during_genuine_regeneration_is_not_retur
 
 def test_parent_shared_saved_assessment_cannot_hide_a_fresh_key_revocation(parent_shared_examples):
     example = parent_shared_examples["fol"]
-    cases = deepcopy(example["cases"])
+    cases = copy_parent_reviews(example["cases"], *(c["signed"] for c in example["cases"]))
     signed = cases[1]["signed"]
     signed["registry"]["keys"][0]["revoked_at_utc"] = example["support"].signing.NOW
     example["support"].signing.refresh(signed)
@@ -1335,7 +1342,8 @@ def test_parent_shared_replay_historical_load_does_not_authorize_changed_physica
 def test_parent_shared_replay_saved_trust_cannot_hide_resigned_current_revocation(parent_shared_replay_transport):
     control = parent_shared_replay_transport
     loaded = load_parent_shared_replay_fixture(control)
-    signed = deepcopy(control["data"]["signed"])
+    original = control["data"]["signed"]
+    signed = copy_parent_reviews(original, original)
     original_reviews = deepcopy(signed["reviews"])
     signed["registry"]["keys"][0]["revoked_at_utc"] = control["support"].signing.NOW
     control["support"].signing.refresh(signed)
