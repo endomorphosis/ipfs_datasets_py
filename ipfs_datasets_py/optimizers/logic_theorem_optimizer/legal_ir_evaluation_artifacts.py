@@ -3889,32 +3889,46 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
         "heldout_generalization_established": False, "proof_authority": False}
 
     if prior_generation is not None:
-        def emitted_token_observation(panel):
+        def generation_observations(panel):
             call = panel["metadata"]["source_generation_observation"]["last_call"]
             raw = call.get("raw_generation_outputs")
             if raw is None:
-                return {"trace_row_count": 0, "emitted_token_count": None,
-                        "emitted_token_counts_by_outcome": None}
+                return ({"trace_row_count": 0, "emitted_token_count": None,
+                         "emitted_token_counts_by_outcome": None},
+                        {"trace_row_count": 0, "reason_counts": None, "rows": None})
             counts_by_outcome = Counter()
             for item in raw:
                 counts_by_outcome[item["outcome"]] += len(item["generated_token_ids"]) - 1
-            return {"trace_row_count": len(raw), "emitted_token_count": sum(counts_by_outcome.values()),
-                    "emitted_token_counts_by_outcome": dict(counts_by_outcome)}
+            disposition_rows = [{key: item[key] for key in ("id", "outcome", "reason")} for item in raw]
+            reason_counts = Counter(row["reason"] for row in disposition_rows if row["reason"] is not None)
+            return ({"trace_row_count": len(raw), "emitted_token_count": sum(counts_by_outcome.values()),
+                     "emitted_token_counts_by_outcome": dict(counts_by_outcome)},
+                    {"trace_row_count": len(raw), "reason_counts": dict(reason_counts), "rows": disposition_rows})
 
+        prior_tokens, prior_dispositions = generation_observations(previous)
+        next_tokens, next_dispositions = generation_observations(current)
         result["generation_token_observations"] = {
             "scope": "saved_emitted_token_ids_excluding_opening_bos",
             "denominator": len(cases),
-            "before": emitted_token_observation(previous),
-            "after": emitted_token_observation(current),
+            "before": prior_tokens,
+            "after": next_tokens,
+        }
+        result["generation_disposition_observations"] = {
+            "scope": "saved_generation_outcomes_and_terminal_reasons",
+            "denominator": len(cases),
+            "before": prior_dispositions,
+            "after": next_dispositions,
         }
         if compact_panel is not None:
             compact_scores, compact_typed, compact_candidate = rescore(compact, compact_payload, compact_config)
+            compact_tokens, compact_dispositions = generation_observations(compact)
+            result["generation_disposition_observations"]["compact"] = compact_dispositions
             result["compact_context"] = {
                 "artifact_sha256": compact_digest,
                 "context": _context_comparison_arm(compact_config, compact_generation),
                 "source_generation": compact_generation,
                 "runtime_observations": compact_observation,
-                "generation_token_observation": emitted_token_observation(compact),
+                "generation_token_observation": compact_tokens,
                 "complete_norm_scores": compact_scores,
                 "complete_payload_coverage": complete_payload_coverage(compact_scores),
                 "source_only_to_compact": _paired_complete_norm_scores(prior_scores, compact_scores),

@@ -1069,8 +1069,14 @@ def test_reviewed_heldout_keeps_selected_signed_meaning_reviews_through_callback
         return _producer_exact_outputs(rows)
 
     if renew_during_callback:
-        with pytest.raises(ValueError, match="signed heldout review set changed"):
+        with pytest.raises(_producer_consumer.SourceSpanConsumerBindingError,
+                           match="signed review population changed") as error:
             _producer_evaluate(options, producer)
+        refused = error.value.receipt
+        assert refused["status"] == "blocked"
+        assert refused["ready_row_count"] == refused["training_mask"] == refused["evaluation_gold_mask"] == 0
+        assert refused["blocked_row_count"] == len(rows)
+        assert all(row["status"] == "blocked" for row in refused["rows"])
     else:
         payload = _producer_payload(_producer_evaluate(options, producer))
         assert payload["configuration"]["operation"] == "heldout_evaluation"
@@ -2089,6 +2095,25 @@ def test_reviewed_source_contrast_joins_the_saved_rows_and_retains_unpaired_obse
     assert report["proof_authority"] is report["generator_invoked_by_scorer"] is False
 
 
+def test_reviewed_retention_distinguishes_output_limit_and_invalid_generation(reviewed_source_contrast_controls):
+    before = reviewed_source_contrast_controls["incomplete"]
+    after = reviewed_source_contrast_controls["invalid"]
+    ids = [row["id"] for row in _producer_payload(before)["reference_population"]]
+    report = _compare_reviewed_retention(before, after)
+
+    observations = report["generation_disposition_observations"]
+    assert observations["denominator"] == len(ids) == 3
+    for side, outcome, reason in (
+        ("before", "incomplete", "output_limit_without_eos"),
+        ("after", "invalid", "invalid_complete_norm_json"),
+    ):
+        expected = [{"id": case_id, "outcome": "complete", "reason": None} for case_id in ids]
+        expected[1].update(outcome=outcome, reason=reason)
+        assert observations[side] == {
+            "trace_row_count": 3, "reason_counts": {reason: 1}, "rows": expected,
+        }
+
+
 @pytest.mark.parametrize(("damage", "error"), [
     ("artifact-pin", "artifact commitment differs"),
     ("pair-pin", "pair commitment differs"),
@@ -2221,6 +2246,7 @@ def test_reviewed_retention_reports_observed_wall_clock_and_unmeasured_cost(revi
     assert report["denominator"] == 3
     assert report["before_outcome_counts"]["abstained"] == 3 and report["after_exact"] == 2
     assert "generation_token_observations" not in report
+    assert "generation_disposition_observations" not in report
     for side, artifact in (("before", abstained), ("after", after)):
         payload = artifact.to_dict()["compiler_artifact"]["reviewed_source_span_producer_evaluation"]
         observation = report["runtime_observations"][side]
@@ -3094,6 +3120,10 @@ def test_reviewed_mixed_retention_accepts_omitted_failed_token_trace(reviewed_mi
     report = _compare_reviewed_retention(before, omitted)
     assert report["after_artifact_sha256"] != expected["after_artifact_sha256"]
     assert report["generation_token_observations"] == expected["generation_token_observations"]
+    disposition = {"trace_row_count": 0, "reason_counts": None, "rows": None}
+    assert report["generation_disposition_observations"] == expected["generation_disposition_observations"]
+    assert report["generation_disposition_observations"]["before"] == disposition
+    assert report["generation_disposition_observations"]["after"] == disposition
     assert report["cases"] == expected["cases"]
     assert report["denominator"] == report["after_outcome_counts"]["error"] == 3
 
@@ -4161,6 +4191,26 @@ def _compare_reviewed_llama_cache_profiles(baseline, shared_prefix, **pins):
 
 def _saved_profiled_call(artifact):
     return artifact.to_dict()["metadata"]["source_generation_observation"]["last_call"]
+
+
+def test_reviewed_profiled_retention_distinguishes_deadline_and_token_cap(reviewed_profiled_retention_artifacts):
+    before, after = reviewed_profiled_retention_artifacts["normal"]
+    offered = after.to_dict()
+    rows = offered["metadata"]["source_generation_observation"]["last_call"]["raw_generation_outputs"]
+    first = rows[0]
+    assert first["outcome"] == "incomplete" and first["reason"] == "output_limit_without_eos"
+    first["generated_token_ids"] = first["generated_token_ids"][:1]
+    first["reason"] = "generation_time_limit_without_eos"
+    timed = _reseal_reviewed_retention(after, offered)
+
+    observations = _compare_reviewed_retention(before, timed)["generation_disposition_observations"]
+    assert observations["before"]["reason_counts"] == {"output_limit_without_eos": 3}
+    assert observations["after"]["reason_counts"] == {
+        "generation_time_limit_without_eos": 1, "output_limit_without_eos": 2,
+    }
+    assert observations["after"]["rows"][0] == {
+        "id": first["id"], "outcome": "incomplete", "reason": "generation_time_limit_without_eos",
+    }
 
 
 @pytest.mark.parametrize("reviewed_profiled_retention_artifacts", ("builtin-llama-shared-prefix-kv/v1",),
@@ -7337,6 +7387,13 @@ def test_reviewed_llama_context_triplet_replays_the_same_three_rows(
     assert report["denominator"] == report["compact_context"]["complete_norm_scores"]["denominator"] == 3
     assert report["compact_context"]["source_generation"]["checkpoint_pair"] == report["after_source_generation"]["checkpoint_pair"]
     assert report["compact_context"]["compact_to_full"]["cases"] == report["cases"]
+    dispositions = report["generation_disposition_observations"]
+    assert dispositions["denominator"] == 3
+    for side, artifact in (("before", source), ("compact", compact), ("after", rich)):
+        traces = _saved_profiled_call(artifact)["raw_generation_outputs"]
+        assert dispositions[side]["rows"] == [
+            {key: row[key] for key in ("id", "outcome", "reason")} for row in traces
+        ]
     assert report["current_admission_replayed"] is report["proof_authority"] is False
 
 

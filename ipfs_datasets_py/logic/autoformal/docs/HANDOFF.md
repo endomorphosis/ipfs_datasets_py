@@ -14506,3 +14506,22 @@ sentence to named action and object atoms is insufficient for these cases.
 Ordinary named qualifiers and quoted titles retain their supported readings.
 The baseline reproduced 24 incorrect successes. All 1,515 local canonical
 compilation, reconstruction and source-grounding cases passed after the fix.
+
+### Explain decoder termination in matched comparisons
+
+The saved comparison reports each observed row's terminal reason and counts
+those reasons per treatment. When a failed producer invocation leaves no
+token trace, its row reasons remain unavailable. The comparator replays the
+existing tokenizer, token-budget and terminal checks before reporting any
+reason. It preserves the earlier metrics and their denominators.
+
+A fresh managed SmolLM2 checkpoint import and three matched source-only,
+compact and full-context runs closed cleanly on the same three fictional
+heldouts. The later saved replay attributed eight incomplete outputs to
+the generation deadline and one output to invalid complete-norm JSON.
+The first full-context forward consumed 47.28 seconds for 4,179 prefill
+tokens. The row limit is cooperative around an in-progress forward.
+The matched comparison qualified 28 focused tests and preserved the
+existing generation policy and runtime bounds. The renewed-review test
+checks the canonical blocked receipt and its zero masks when the consumer
+detects a changed review population.

@@ -42129,6 +42129,17 @@
       "root": "artifact_workspace",
       "scope": "Checked 364 prefaced TRAIN lists and 965 items in three modifier placements. Global retrieval recovered 356 positions and section lookup recovered 364. All 81 model trials and 324 snapshots use the recorded sources. No held-out or legal qualification.",
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "evidence_ordinal": 736,
+      "id": "smollm-saved-generation-dispositions-20261219-v1",
+      "observed_bytes": 2780,
+      "observed_sha256": "fb090e83df1b0315cabf92c3c746f907ec36ad60682164e274c79c51947363a6",
+      "path": "/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/smollm-saved-generation-dispositions-20261219-v1.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "28 focused comparisons and retention tests. The independent replay preserved all prior fields and traced eight deadline incompletes and one invalid output across the three matched fictional arms.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
     }
   ]
 }

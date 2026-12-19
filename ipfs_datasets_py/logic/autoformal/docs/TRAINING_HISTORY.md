@@ -5169,3 +5169,26 @@ proof validity, and benefits from fine-tuning remain unmeasured.
 
 The exact zero-step pair and its restore descriptor are available in the
 [Publicus recovery kit](https://huggingface.co/Publicus/legal-ir-autoencoder/tree/33ab9b0d40d8b953c55e1cd106b38a10d6210dca/recovery/smollm2-135m-instruct-zero-step/d16e95b4-c6d0f8dc).
+
+### Matched SmolLM2 source-only, compact and full context
+
+The 1578e7bd experiment used the same bit-verified zero-step pair,
+8,192-position model, 3,500-token output limit and cooperative
+20-second generation deadline per row. The three fictional cases had
+identical ordered source bytes and canonical targets across the treatments.
+The historical fixture could not replay against the current producer.
+Fresh signatures came from the existing fictional test actors, with the
+same split and ordered TRAIN retrieval rows.
+
+| Context | Context tokens | Emitted tokens | Deadline incompletes | Invalid outputs | Exact | Evaluation seconds |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Source only | 0 | 163 | 2 | 1 | 0/3 | 58.73 |
+| Compact TRAIN source exemplars | 2,087 | 69 | 3 | 0 | 0/3 | 96.95 |
+| Full TRAIN context | 10,067 | 27 | 3 | 0 | 0/3 | 126.31 |
+
+The compact treatment used 79.3% fewer supplied context tokens than full
+context. All three treatments had zero complete outputs. Independent
+saved replay reproduced the prior comparison fields and verified the
+terminal reasons. These fictional cases measure the software route and
+recorded runtime. The [verified zero-step recovery kit](https://huggingface.co/Publicus/legal-ir-autoencoder/tree/a39be5e6d18045e3b4de30b09c930e5388198707/recovery/smollm2-135m-instruct-zero-step/1578e7bd-c4e03788)
+includes the model and empty optimizer state.
