@@ -33,8 +33,10 @@ from ipfs_datasets_py.logic.legal_ir.canonical_contracts import (
 from ipfs_datasets_py.logic.legal_ir.canonical_source_guards import (
     APPROVAL_NECESSITY_UNRESOLVED,
     DAY_COUNT_MODIFIER_UNREPRESENTED,
+    UNREPRESENTED_PERFECT_MODAL_PREDICATE,
     analyze_canonical_source,
     has_unrepresented_condition_direction,
+    has_unrepresented_perfect_modal_predicate,
     separate_scope_provisos,
     unresolved_duration_spans,
 )
@@ -311,6 +313,11 @@ def _parse_with_temporal(source, vocabulary, modal_surfaces, *, calendar_dates=F
         raise _ParseError(
             f"explicit_qualifier.{APPROVAL_NECESSITY_UNRESOLVED}",
             "The flat canonical rule cannot determine the scope of this approval requirement.",
+        )
+    if has_unrepresented_perfect_modal_predicate(body, field_spans=field_spans):
+        raise _ParseError(
+            f"explicit_qualifier.{UNREPRESENTED_PERFECT_MODAL_PREDICATE}",
+            "A modal over prior completion needs a separate interpretation.",
         )
     _, scope_proviso = separate_scope_provisos(body, field_spans=field_spans, conditions=observed_conditions)
     if scope_proviso:

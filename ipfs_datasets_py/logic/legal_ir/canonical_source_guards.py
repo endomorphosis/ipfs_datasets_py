@@ -78,6 +78,18 @@ _SUBJECT_TO = re.compile(r"subject\s+to\b", re.IGNORECASE)
 _SUBJECT_TO_DUTY = re.compile(r"(?:is|are)\s+subject\s+to\s+(?:(?:a|the)\s+)?duty\s+to", re.IGNORECASE)
 _POST_MODAL_ONLY = re.compile(r"\s+only(?=\s)", re.IGNORECASE)
 _POST_MODAL_DEEMED = re.compile(r"\s+(?:not\s+)?be\s+deemed\b", re.IGNORECASE)
+UNREPRESENTED_PERFECT_MODAL_PREDICATE = "unrepresented_perfect_modal_predicate"
+_POST_MODAL_PERFECT = re.compile(
+    r"\s+(?:(?P<leading>already|previously)\s+)?have\s+"
+    r"(?:(?P<trailing>already|previously)\s+)?"
+    r"(?:(?P<been>been)|[a-z]+ed|done|gone|paid|sent|written|withdrawn)\b",
+    re.IGNORECASE,
+)
+_PERFECT_COMPLEMENT = re.compile(
+    r"\s+(?:a|an|the|this|that|these|those|some|any|my|your|his|her|its|our|their|it|them)\b"
+    r"|\s*\Z",
+    re.IGNORECASE,
+)
 _CONDITION_HEAD_PATTERN = re.compile(rf"{_CONDITION_HEAD}\b", re.IGNORECASE)
 _ALTERNATIVE_CLAUSE = re.compile(r"\bwhether\s+or\s+not\b", re.IGNORECASE)
 _PUNCTUATED_EXCEPTION_HEAD = re.compile(r"\b(?:unless|except)(?=[,;:.!?–—-]|\s*\Z)", re.IGNORECASE)
@@ -752,6 +764,25 @@ def has_deemed_predicate(source_text: object, *, field_spans: object) -> bool:
     modal = _local_span(field_spans.get("modal"), len(source_text))
     match = _POST_MODAL_DEEMED.match(source_text, modal[1]) if modal is not None else None
     return match is not None and not any(_quoted_mask(source_text)[match.start():match.end()])
+
+
+def has_unrepresented_perfect_modal_predicate(source_text: object, *, field_spans: object) -> bool:
+    """Identify a verbal perfect without deciding what the preceding modal means."""
+    if not isinstance(source_text, str) or not isinstance(field_spans, Mapping):
+        return False
+    modal = _local_span(field_spans.get("modal"), len(source_text))
+    action = _local_span(field_spans.get("action"), len(source_text))
+    if modal is None or action is None or modal[1] > action[0]:
+        return False
+    match = _POST_MODAL_PERFECT.match(source_text, modal[1], action[1])
+    if match is None or any(_quoted_mask(source_text)[match.start():match.end()]):
+        return False
+    # Bare "have signed copies" can be an ordinary possessive construction.
+    # Require a completion marker, auxiliary "been", or a verbal complement.
+    return bool(
+        match["leading"] or match["trailing"] or match["been"]
+        or _PERFECT_COMPLEMENT.match(source_text, match.end(), action[1])
+    )
 
 
 def wrapped_scope_limit_end(

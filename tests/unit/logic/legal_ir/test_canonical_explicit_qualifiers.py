@@ -786,3 +786,26 @@ def test_independent_approval_necessity_preserves_scope_boundary(
         rule, = result.canonical_ir.rules
         assert (rule.action, rule.object) == (action, object_atom)
         assert (rule.temporal, rule.conditions, rule.exceptions) == (temporal, conditions, exceptions)
+
+
+@pytest.mark.parametrize("profile", [subject.PROFILE, subject.CALENDAR_DATE_QUALIFIER_PROFILE])
+@pytest.mark.parametrize(("predicate", "action", "object_atom", "accepted"), [
+    pytest.param("have paid the fee", "have", "paid_the_fee", False, id="completed-action"),
+    pytest.param("have a valid permit", "have", "a_valid_permit", True, id="possessive"),
+])
+def test_explicit_profile_perfect_predicate_requires_distinct_interpretation(profile, predicate, action, object_atom, accepted):
+    vocabulary = CanonicalAtomVocabulary(
+        actors=("clerk",), actions=(action,), objects=(object_atom,),
+    )
+    result = subject.ExplicitQualifierCanonicalCompiler(profile=profile).compile(
+        CompilerRequest(f"Clerk must {predicate}.", "completed-action-boundary", vocabulary)
+    )
+    if accepted:
+        assert result.status is OperationStatus.SUCCESS
+        assert result.canonical_ir.rules[0].object == object_atom
+    else:
+        assert result.status is OperationStatus.ABSTAINED
+        assert result.canonical_ir is None and result.source_map == ()
+        assert [issue.code for issue in result.unsupported_semantics] == [
+            "explicit_qualifier.unrepresented_perfect_modal_predicate",
+        ]

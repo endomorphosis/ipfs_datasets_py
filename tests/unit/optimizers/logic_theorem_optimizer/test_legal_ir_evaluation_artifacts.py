@@ -3208,10 +3208,14 @@ def test_reviewed_mixed_retention_accepts_omitted_failed_token_trace(reviewed_mi
     report = _compare_reviewed_retention(before, omitted)
     assert report["after_artifact_sha256"] != expected["after_artifact_sha256"]
     assert report["generation_token_observations"] == expected["generation_token_observations"]
-    disposition = {"trace_row_count": 0, "reason_counts": None, "rows": None}
     assert report["generation_disposition_observations"] == expected["generation_disposition_observations"]
-    assert report["generation_disposition_observations"]["before"] == disposition
-    assert report["generation_disposition_observations"]["after"] == disposition
+    for side, artifact in (("before", before), ("after", after)):
+        payload = _producer_payload(artifact)
+        reason = payload["producer_exception_type"]
+        rows = [{"id": row["id"], "outcome": "error", "reason": reason} for row in payload["reference_population"]]
+        assert report["generation_disposition_observations"][side] == {
+            "trace_row_count": 0, "reason_counts": {reason: len(rows)}, "rows": rows,
+        }
     assert report["cases"] == expected["cases"]
     assert report["denominator"] == report["after_outcome_counts"]["error"] == 3
 
@@ -7320,6 +7324,64 @@ def test_reviewed_llama_rich_layouts_compare_the_same_full_context(reviewed_llam
                   "training_review_signatures_reverified", "loaded_checkpoint_identity_verified",
                   "heldout_generalization_established", "proof_authority"):
         assert report[field] is False
+
+
+@pytest.mark.parametrize("trace_form", ("null", "omitted", "conflicting_exception"))
+def test_reviewed_llama_layouts_keep_saved_failure_distinct_from_observed_zero_tokens(
+        reviewed_llama_rich_layout_panels, trace_form):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_semantic_metrics import (
+        evaluate_complete_norm_payloads,
+    )
+
+    def reseal(artifact, data, payload):
+        examples = [dict(case_id=row["id"], reference=row["canonical_ir"],
+                         candidate=output["candidate"], outcome=output["outcome"])
+                    for row, output in zip(payload["reference_population"], payload["producer_outputs"], strict=True)]
+        payload["comparison"] = data["metrics"]["complete_norm_payload"] = evaluate_complete_norm_payloads(examples)
+        return _reseal_reviewed_retention(artifact, data)
+
+    panels = reviewed_llama_rich_layout_panels
+    before_data = panels.standard.to_dict()
+    before_call = before_data["metadata"]["source_generation_observation"]["last_call"]
+    before_payload = before_data["compiler_artifact"]["reviewed_source_span_producer_evaluation"]
+    for output, trace, observed in zip(before_payload["producer_outputs"], before_call["raw_generation_outputs"],
+                                       before_call["producer_outputs"], strict=True):
+        output["outcome"] = observed["outcome"] = trace["outcome"] = "incomplete"
+        trace["generated_token_ids"] = trace["generated_token_ids"][:1]
+        trace["reason"] = "generation_time_limit_without_eos"
+    _record_fictional_serial_deadline_duration(before_data)
+    before = reseal(panels.standard, before_data, before_payload)
+
+    after_data = panels.layouts.to_dict()
+    after_call = after_data["metadata"]["source_generation_observation"]["last_call"]
+    after_payload = after_data["compiler_artifact"]["reviewed_source_span_producer_evaluation"]
+    exception = "ReviewedDecoderInputValidationError"
+    after_call.update(completed=False, exception_type=exception, producer_outputs=None, raw_generation_outputs=None)
+    if trace_form == "omitted":
+        del after_call["raw_generation_outputs"]
+    after_payload["producer_exception_type"] = "RuntimeError" if trace_form == "conflicting_exception" else exception
+    for output in after_payload["producer_outputs"]:
+        output["outcome"] = "error"
+    after = reseal(panels.layouts, after_data, after_payload)
+    if trace_form == "conflicting_exception":
+        with pytest.raises(_producer_owner.InvalidEvaluationArtifactError, match="failed invocation"):
+            _compare_llama_rich_layouts(before, after, **panels.operands)
+        return
+
+    report = _compare_llama_rich_layouts(before, after, **panels.operands)
+    assert report["denominator"] == report["before_outcome_counts"]["incomplete"] == report["after_outcome_counts"]["error"] == 3
+    token_counts = report["generation_token_observations"]
+    assert token_counts["before"]["trace_row_count"] == 3 and token_counts["before"]["emitted_token_count"] == 0
+    assert token_counts["after"] == {
+        "trace_row_count": 0, "emitted_token_count": None, "emitted_token_counts_by_outcome": None,
+    }
+    dispositions = report["generation_disposition_observations"]
+    assert dispositions["before"]["reason_counts"] == {"generation_time_limit_without_eos": 3}
+    assert dispositions["after"] == {
+        "trace_row_count": 0, "reason_counts": {exception: 3},
+        "rows": [{"id": row["id"], "outcome": "error", "reason": exception}
+                 for row in after_payload["reference_population"]],
+    }
 
 
 def test_reviewed_llama_compact_layouts_compare_the_same_projected_context(reviewed_llama_compact_layout_panels):

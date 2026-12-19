@@ -4108,13 +4108,21 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
         }
 
     if prior_generation is not None:
-        def generation_observations(panel):
+        def generation_observations(panel, payload):
             call = panel["metadata"]["source_generation_observation"]["last_call"]
             raw = call.get("raw_generation_outputs")
             if raw is None:
+                # The validated callback failure has an ordered outcome for
+                # each case even though it left no token measurements.
+                reason = call["exception_type"]
+                disposition_rows = [
+                    {"id": output["id"], "outcome": output["outcome"], "reason": reason}
+                    for output in payload["producer_outputs"]
+                ]
                 return ({"trace_row_count": 0, "emitted_token_count": None,
                          "emitted_token_counts_by_outcome": None},
-                        {"trace_row_count": 0, "reason_counts": None, "rows": None})
+                        {"trace_row_count": 0, "reason_counts": {reason: len(disposition_rows)},
+                         "rows": disposition_rows})
             counts_by_outcome = Counter()
             for item in raw:
                 counts_by_outcome[item["outcome"]] += len(item["generated_token_ids"]) - 1
@@ -4124,8 +4132,8 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
                      "emitted_token_counts_by_outcome": dict(counts_by_outcome)},
                     {"trace_row_count": len(raw), "reason_counts": dict(reason_counts), "rows": disposition_rows})
 
-        prior_tokens, prior_dispositions = generation_observations(previous)
-        next_tokens, next_dispositions = generation_observations(current)
+        prior_tokens, prior_dispositions = generation_observations(previous, prior_payload)
+        next_tokens, next_dispositions = generation_observations(current, next_payload)
         result["generation_token_observations"] = {
             "scope": "saved_emitted_token_ids_excluding_opening_bos",
             "denominator": len(cases),
@@ -4140,7 +4148,7 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
         }
         if compact_panel is not None:
             compact_scores, compact_typed, compact_candidate = rescore(compact, compact_payload, compact_config)
-            compact_tokens, compact_dispositions = generation_observations(compact)
+            compact_tokens, compact_dispositions = generation_observations(compact, compact_payload)
             result["generation_disposition_observations"]["compact"] = compact_dispositions
             result["compact_context"] = {
                 "artifact_sha256": compact_digest,

@@ -1800,3 +1800,41 @@ def test_review_snapshot_repeated_utf8_charges_current_scalar_and_frame_budgets(
                 commit(value)
     monkeypatch.setattr(owner, "MAX_INPUT_BYTES", 57)
     assert owner._snapshot_commitment(value) == sha('l1:2j4:"é"j4:"é"'.encode())
+
+
+def test_review_snapshot_reuses_immutable_scalar_frames_with_exact_type_and_no_shared_state(owner, monkeypatch):
+    original_wire = correspondence._wire
+    calls = []
+
+    def counted_wire(value, maximum):
+        calls.append((type(value), value))
+        return original_wire(value, maximum)
+
+    monkeypatch.setattr(correspondence, "_wire", counted_wire)
+    value = [True, 1, False, 0, None, True, 1, False, 0, None, 1.0, -0.0, 0.0]
+    body = b"j4:truej1:1j5:falsej1:0j4:null"
+    expected = sha(b"l2:13" + body * 2 + b"j3:1.0j4:-0.0j3:0.0")
+    first = [(bool, True), (int, 1), (bool, False), (int, 0), (type(None), None),
+             (float, 1.0), (float, -0.0), (float, 0.0)]
+    assert owner._snapshot_commitment(value) == expected
+    assert calls == first
+    detached, commitment = owner._snapshot(value)
+    assert detached == value and detached is not value and commitment == expected
+    assert calls == first * 2
+
+    # The parent reviewer still uses its own scalar validator and framing.
+    assert owner._parent_review_fingerprint(value) == expected
+    assert calls == first * 2
+
+
+@pytest.mark.parametrize(("value", "limit", "message"), [
+    (True, 40, "complete JSON byte bound exceeded"),
+    (True, 41, "aggregate review input byte bound exceeded"),
+    (1, 34, "complete JSON byte bound exceeded"),
+    (1, 35, "aggregate review input byte bound exceeded"),
+])
+def test_review_snapshot_repeated_primitive_frames_keep_original_budget_error(owner, monkeypatch, value, limit, message):
+    monkeypatch.setattr(owner, "MAX_INPUT_BYTES", limit)
+    for snapshot in (owner._snapshot, owner._snapshot_commitment, owner._parent_review_fingerprint):
+        with pytest.raises(ValueError, match=message):
+            snapshot([value, value])

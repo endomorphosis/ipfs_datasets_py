@@ -5,6 +5,7 @@ Use prepare-official-source-review-return for a blank return template. Use
 record-official-source-response, prepare-official-source-review-claim,
 assess-official-source-response-files or assess-official-source-responses for completed returns.
 Use assess-official-source-adjudications for the retained typed source replay and signed adjudication inputs.
+Use assess-official-source-applications to replay the adjudication and assess candidate answer snapshots.
 """
 from __future__ import annotations
 
@@ -21,6 +22,7 @@ from ipfs_datasets_py.logic.autoformal.legal_review_admission import ReviewAdmis
 _OFFICIAL_COMMAND = "assess-official-source-responses"
 _ASSESS_FILES_COMMAND = "assess-official-source-response-files"
 _ASSESS_ADJUDICATIONS_COMMAND = "assess-official-source-adjudications"
+_ASSESS_APPLICATIONS_COMMAND = "assess-official-source-applications"
 _RECORD_OFFICIAL_COMMAND = "record-official-source-response"
 _PREPARE_RETURN_COMMAND = "prepare-official-source-review-return"
 _PREPARE_CLAIM_COMMAND = "prepare-official-source-review-claim"
@@ -72,6 +74,12 @@ _ADJUDICATION_SOURCE_SELECTION = {"expected_typed_response_manifest_sha256", "at
 _ADJUDICATION_SOURCE_FIELDS = _OFFICIAL_SOURCE_FIELDS | _OFFICIAL_SELECTION_FIELDS | {
     "preparation", "source_registry", "source_policy", "source_review_groups", "response_bindings",
     "source_review_limits", "typed_response_report", "expected_typed_response_manifest_sha256",
+}
+
+_APPLICATION_INPUT_FIELDS = {"application_registry", "application_policy", "application_groups", "descriptor"}
+_APPLICATION_PINS = {
+    "expected_adjudication_manifest_sha256", "expected_application_registry_sha256",
+    "expected_application_policy_sha256", "expected_application_group_pins",
 }
 
 
@@ -633,6 +641,38 @@ def _assess_official_source_response_files(argv):
     return int(counts["authenticated_typed_responses"] != counts["responses"])
 
 
+def _read_official_source_adjudication_replay(args, selection):
+    """Recover the exact official replay from the same pinned files for both stages."""
+    from ipfs_datasets_py.logic.autoformal import (
+        corpus_contracts as contracts, corpus_source_adjudication as adjudication,
+        legal_corpus_definition_use_lake_v2 as wire,
+    )
+    from ipfs_datasets_py.logic.autoformal.legal_norm_content_adjudication_v1 import (
+        SOURCE_ADJUDICATION_REPLAY_SCHEMA,
+    )
+
+    raw = _read_pinned_file(args, "source_replay", wire.MAX_PARENT_REPLAY_BYTES)
+    envelope = wire.decode_parent_replay_value_v1(raw, expected_payload_sha256=args.source_replay_sha256)
+    del raw
+    contracts.require_keys(envelope, {"schema", "source_inputs"}, "official source adjudication replay")
+    if envelope["schema"] != SOURCE_ADJUDICATION_REPLAY_SCHEMA:
+        raise contracts.CorpusContractError("official source adjudication replay schema required")
+    source_inputs = envelope["source_inputs"]
+    contracts.require_keys(source_inputs, _ADJUDICATION_SOURCE_FIELDS, "official source adjudication replay inputs")
+    if not adjudication._uses_official_preparation(source_inputs["preparation"]):
+        raise contracts.CorpusContractError("official source V2 preparation required")
+    if selection["expected_typed_response_manifest_sha256"] != source_inputs["expected_typed_response_manifest_sha256"]:
+        raise contracts.CorpusContractError("typed response root differs from selected root")
+    if selection["at_time_utc"] != source_inputs["at_time_utc"]:
+        raise contracts.CorpusContractError("evaluation time differs from selected time")
+    raw = _read_pinned_file(args, "adjudication_inputs", wire.MAX_PARENT_REPLAY_BYTES)
+    authority_inputs = wire.decode_parent_replay_value_v1(raw, expected_payload_sha256=args.adjudication_inputs_sha256)
+    del raw
+    contracts.require_keys(authority_inputs, _ADJUDICATION_AUTHORITY_FIELDS, "official source adjudication authority inputs")
+    authority_pins = {key: selection[key] for key in _ADJUDICATION_AUTHORITY_PINS}
+    return {**source_inputs, **authority_inputs, **authority_pins}
+
+
 def _assess_official_source_adjudications(argv):
     parser = argparse.ArgumentParser(
         prog=f"{Path(sys.argv[0]).name} {_ASSESS_ADJUDICATIONS_COMMAND}",
@@ -657,13 +697,7 @@ def _assess_official_source_adjudications(argv):
     parser.add_argument("--output", required=True, type=Path, help="new assessment file")
     args = parser.parse_args(argv)
 
-    from ipfs_datasets_py.logic.autoformal import (
-        corpus_contracts as contracts, corpus_source_adjudication as adjudication,
-        legal_corpus_definition_use_lake_v2 as wire,
-    )
-    from ipfs_datasets_py.logic.autoformal.legal_norm_content_adjudication_v1 import (
-        SOURCE_ADJUDICATION_REPLAY_SCHEMA,
-    )
+    from ipfs_datasets_py.logic.autoformal import corpus_contracts as contracts, corpus_source_adjudication as adjudication
     from ipfs_datasets_py.utils.cid_utils import canonical_dag_json_bytes
     from scripts.ops.legal_ir.validate_uscode_corpus_release import _write_new_handoff
 
@@ -672,26 +706,8 @@ def _assess_official_source_adjudications(argv):
         selection = contracts.load_record_bytes(selection_raw, expected_sha256=args.selection_sha256)
         contracts.require_keys(selection, _ADJUDICATION_AUTHORITY_PINS | _ADJUDICATION_SOURCE_SELECTION,
                                "official source adjudication selection")
-        raw = _read_pinned_file(args, "source_replay", wire.MAX_PARENT_REPLAY_BYTES)
-        envelope = wire.decode_parent_replay_value_v1(raw, expected_payload_sha256=args.source_replay_sha256)
-        del raw
-        contracts.require_keys(envelope, {"schema", "source_inputs"}, "official source adjudication replay")
-        if envelope["schema"] != SOURCE_ADJUDICATION_REPLAY_SCHEMA:
-            raise contracts.CorpusContractError("official source adjudication replay schema required")
-        source_inputs = envelope["source_inputs"]
-        contracts.require_keys(source_inputs, _ADJUDICATION_SOURCE_FIELDS, "official source adjudication replay inputs")
-        if not adjudication._uses_official_preparation(source_inputs["preparation"]):
-            raise contracts.CorpusContractError("official source V2 preparation required")
-        if selection["expected_typed_response_manifest_sha256"] != source_inputs["expected_typed_response_manifest_sha256"]:
-            raise contracts.CorpusContractError("typed response root differs from selected root")
-        if selection["at_time_utc"] != source_inputs["at_time_utc"]:
-            raise contracts.CorpusContractError("evaluation time differs from selected time")
-        raw = _read_pinned_file(args, "adjudication_inputs", wire.MAX_PARENT_REPLAY_BYTES)
-        authority_inputs = wire.decode_parent_replay_value_v1(raw, expected_payload_sha256=args.adjudication_inputs_sha256)
-        del raw
-        contracts.require_keys(authority_inputs, _ADJUDICATION_AUTHORITY_FIELDS, "official source adjudication authority inputs")
-        authority_pins = {key: selection[key] for key in _ADJUDICATION_AUTHORITY_PINS}
-        report = adjudication.assess_source_adjudications(**source_inputs, **authority_inputs, **authority_pins)
+        replay = _read_official_source_adjudication_replay(args, selection)
+        report = adjudication.assess_source_adjudications(**replay)
         encoded = canonical_dag_json_bytes(report)
         _write_new_handoff(args.output, encoded, maximum_bytes=adjudication.DEFAULT_LIMITS["max_collection_bytes"])
     except (OSError, ValueError, TypeError, KeyError) as error:
@@ -703,6 +719,70 @@ def _assess_official_source_adjudications(argv):
     claims = sum(len(record["authority_assessment"]["reviews"]) for record in report["records"])
     return int(counts["authenticated_authority_claims"] != claims or any(
         record["declaration_content_status"] == "rejected" for record in report["records"]
+    ))
+
+
+def _assess_official_source_applications(argv):
+    parser = argparse.ArgumentParser(
+        prog=f"{Path(sys.argv[0]).name} {_ASSESS_APPLICATIONS_COMMAND}",
+        description="Replay official adjudication to assess candidate source answer snapshots.",
+        epilog=(
+            "Use the same source replay and adjudication inputs, and the exact report from "
+            "assess-official-source-adjudications. Encode " + ", ".join(sorted(_APPLICATION_INPUT_FIELDS))
+            + " with encode_parent_replay_value_v1. The independent selection retains the source and adjudication "
+            "pins and adds " + ", ".join(sorted(_APPLICATION_PINS))
+            + ". Keep all original request groups in order. This assessment records candidate answer references "
+            "and pending groups without applying governing source or meaning decisions."
+        ),
+        allow_abbrev=False,
+    )
+    for role, description in (
+        ("source-replay", "retained adjudication-source-inputs export"),
+        ("adjudication-inputs", "original typed adjudication authority inputs"),
+        ("adjudication-report", "retained official source adjudication assessment"),
+        ("application-inputs", "typed application descriptor and authority inputs"),
+        ("selection", "independently selected source, adjudication and application pins in JSON"),
+    ):
+        parser.add_argument(f"--{role}", required=True, type=Path, help=description)
+        parser.add_argument(f"--{role}-sha256", required=True, help=f"SHA-256 of exact {role} bytes")
+    parser.add_argument("--output", required=True, type=Path, help="new candidate snapshot assessment file")
+    args = parser.parse_args(argv)
+
+    from ipfs_datasets_py.logic.autoformal import (
+        corpus_contracts as contracts, corpus_parent_occurrence_adapter as base,
+        corpus_source_application as application, corpus_source_adjudication as adjudication,
+        legal_corpus_definition_use_lake_v2 as wire,
+    )
+    from ipfs_datasets_py.utils.cid_utils import canonical_dag_json_bytes
+    from scripts.ops.legal_ir.validate_uscode_corpus_release import _write_new_handoff
+
+    try:
+        selection_raw = _read_pinned_file(args, "selection", contracts.MAX_RECORD_BYTES)
+        selection = contracts.load_record_bytes(selection_raw, expected_sha256=args.selection_sha256)
+        contracts.require_keys(selection, _ADJUDICATION_AUTHORITY_PINS | _ADJUDICATION_SOURCE_SELECTION | _APPLICATION_PINS,
+                               "official source application selection")
+        maximum = adjudication.DEFAULT_LIMITS["max_collection_bytes"]
+        adjudicated = base._load(_read_pinned_file(args, "adjudication_report", maximum), maximum)
+        replay = _read_official_source_adjudication_replay(args, selection)
+        raw = _read_pinned_file(args, "application_inputs", wire.MAX_PARENT_REPLAY_BYTES)
+        application_inputs = wire.decode_parent_replay_value_v1(raw, expected_payload_sha256=args.application_inputs_sha256)
+        del raw
+        contracts.require_keys(application_inputs, _APPLICATION_INPUT_FIELDS, "official source application inputs")
+        pins = {key: selection[key] for key in _APPLICATION_PINS}
+        report = application.assess_source_applications(
+            adjudicated, **application_inputs, adjudication_replay_inputs=replay, **pins,
+        )
+        encoded = canonical_dag_json_bytes(report)
+        _write_new_handoff(args.output, encoded, maximum_bytes=application.DEFAULT_LIMITS["max_collection_bytes"])
+    except (OSError, ValueError, TypeError, KeyError) as error:
+        parser.exit(1, f"official source application assessment failed: {error}\n")
+    counts = report["manifest"]["counts"]
+    print(json.dumps({"output": str(args.output.resolve()), "counts": counts,
+                      "assessment_sha256": sha256(encoded).hexdigest(),
+                      "adjudication_report_sha256": args.adjudication_report_sha256}))
+    claims = sum(len(record["authority_assessment"]["reviews"]) for record in report["records"])
+    return int(counts["authenticated_application_claims"] != claims or any(
+        record["application_content_status"] == "rejected" for record in report["records"]
     ))
 
 
@@ -719,6 +799,8 @@ def main() -> int:
         return _assess_official_source_response_files(sys.argv[2:])
     if sys.argv[1:2] == [_ASSESS_ADJUDICATIONS_COMMAND]:
         return _assess_official_source_adjudications(sys.argv[2:])
+    if sys.argv[1:2] == [_ASSESS_APPLICATIONS_COMMAND]:
+        return _assess_official_source_applications(sys.argv[2:])
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--packet", required=True, type=Path)
     parser.add_argument("--submission", action="append", default=[], type=Path)
