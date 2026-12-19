@@ -7504,6 +7504,7 @@ def _reidentify_heldout_expression(payload):
     "annotated-envelope", "annotated-root", "unrelated-annotated-envelope",
     "typed-content-digest", "embedded-digest", "wrong-digest", "unrelated-digest",
     "shared-quote-annotated-expression", "shared-quote-unrelated-annotation", "reidentified-expression",
+    "detached-root", "annotated-detached-root", "unrelated-detached-root", "shared-signature",
 ])
 def test_reviewed_rich_heldout_screens_JSON_text_before_producer(monkeypatch, encoding):
     import json
@@ -7528,6 +7529,11 @@ def test_reviewed_rich_heldout_screens_JSON_text_before_producer(monkeypatch, en
         payload = reference
     elif encoding == "nested-expression":
         payload = {"authored_context": [reference["typed_expression"]]}
+    elif encoding in ("detached-root", "annotated-detached-root", "unrelated-detached-root"):
+        source = populations["train"][2]["canonical_ir"] if encoding == "unrelated-detached-root" else reference
+        payload = source["typed_expression"]["root"]
+    elif encoding == "shared-signature":
+        payload = reference["typed_expression"]["signature"]
     elif encoding == "unrelated-json":
         payload = {"authored_context": ["Read independently reviewed TRAIN examples.", 1, True, None]}
     elif encoding == "shared-quote-unrelated-annotation":
@@ -7552,7 +7558,7 @@ def test_reviewed_rich_heldout_screens_JSON_text_before_producer(monkeypatch, en
         payload = reference["typed_expression"]
     text = json.dumps(payload, ensure_ascii=False,
         **({"indent": 2} if encoding == "full-canonical-ir" else {"separators": (",", ":")}))
-    if encoding == "annotated-expression":
+    if encoding in ("annotated-expression", "annotated-detached-root"):
         text = "Example from the archive.\n" + text + "\nEnd of example."
     elif encoding in ("shared-quote-annotated-expression", "shared-quote-unrelated-annotation"):
         annotation = json.dumps("Example from the archive. " + text + " End of example.")
@@ -7578,7 +7584,8 @@ def test_reviewed_rich_heldout_screens_JSON_text_before_producer(monkeypatch, en
         return [dict(id=row["id"], outcome="abstained", candidate=None) for row in arguments]
 
     if encoding in ("unrelated-json", "unrelated-digest-omitted-expression",
-                    "unrelated-annotated-envelope", "unrelated-digest", "shared-quote-unrelated-annotation"):
+                    "unrelated-annotated-envelope", "unrelated-digest", "shared-quote-unrelated-annotation",
+                    "unrelated-detached-root", "shared-signature"):
         _, options, _, _, _ = _rich_v3_heldout_case()
         result = _producer_evaluate(options, producer)
         assert len(calls) == 1
@@ -7698,7 +7705,8 @@ def test_reviewed_heldout_JSON_text_filter_keeps_parser_guards(reviewed_rich_JSO
 
 
 @pytest.mark.parametrize("encoding", ["direct", "nested", "annotated", "digest-omitted-expression",
-                                      "wrong-digest", "embedded-digest", "unrelated", "reidentified-expression"])
+                                      "wrong-digest", "embedded-digest", "unrelated", "reidentified-expression",
+                                      "detached-root"])
 def test_reviewed_aggregate_rich_retention_screens_serialized_targets_before_scoring(
         reviewed_aggregate_rich_retention_artifacts, monkeypatch, encoding):
     import json
@@ -7712,6 +7720,8 @@ def test_reviewed_aggregate_rich_retention_screens_serialized_targets_before_sco
         del target["content_digest"]
     elif encoding == "wrong-digest":
         target["content_digest"] = "f" * 64
+    elif encoding == "detached-root":
+        target = target["root"]
     text = json.dumps(target, sort_keys=True, indent=2)
     if encoding == "embedded-digest":
         text = "Retained target SHA256:" + target["content_digest"].upper() + " for comparison."

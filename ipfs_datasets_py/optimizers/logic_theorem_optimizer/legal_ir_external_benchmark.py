@@ -14,7 +14,7 @@ import math
 import re
 import unicodedata
 from collections import Counter
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -120,6 +120,19 @@ def _string(value: Any) -> str:
     return str(value or "").strip()
 
 
+def _reference_text_alias(
+    value: Mapping[str, Any], name: str, alias: str, *,
+    comparison_key: Callable[[str], str] | None = None,
+) -> str:
+    """Resolve old reference field names without discarding contradictory evidence."""
+    raw, raw_alias = value.get(name), value.get(alias)
+    primary, alternative = _string(raw), _string(raw_alias)
+    if primary and alternative and primary != alternative:
+        if comparison_key is None or comparison_key(primary) != comparison_key(alternative):
+            raise LegalIRExternalBenchmarkError(f"conflicting benchmark reference fields {name} and {alias}")
+    return primary if raw else alternative
+
+
 def _strings(value: Any) -> tuple[str, ...]:
     if value is None:
         return ()
@@ -214,12 +227,20 @@ class ExternalBenchmarkCitation:
 
     @classmethod
     def from_mapping(cls, value: Mapping[str, Any]) -> "ExternalBenchmarkCitation":
+        span, source_span = value.get("span"), value.get("source_span")
+        if span and source_span and (
+            not isinstance(span, Mapping) or not isinstance(source_span, Mapping)
+            or _citation_value_key(_json_value(span)) != _citation_value_key(_json_value(source_span))
+        ):
+            raise LegalIRExternalBenchmarkError("conflicting benchmark reference fields span and source_span")
         return cls(
-            citation=_string(value.get("citation") or value.get("text")),
-            source_id=_string(value.get("source_id") or value.get("source_document_id")),
+            citation=_reference_text_alias(
+                value, "citation", "text", comparison_key=lambda text: _citation_identity(text) or text,
+            ),
+            source_id=_reference_text_alias(value, "source_id", "source_document_id"),
             jurisdiction=_string(value.get("jurisdiction")),
-            url=_string(value.get("url") or value.get("source_url")),
-            span=dict(_mapping(value.get("span") or value.get("source_span"))),
+            url=_reference_text_alias(value, "url", "source_url"),
+            span=dict(_mapping(span or source_span)),
         )
 
     def __post_init__(self) -> None:
@@ -359,8 +380,8 @@ class ExternalLegalExpertBenchmarkPacket:
             for item in _requirement_rows(value, "proof_obligations")
         )
         packet = cls(
-            packet_id=_string(value.get("packet_id") or value.get("id")),
-            source_text=_string(value.get("source_text") or value.get("text")),
+            packet_id=_reference_text_alias(value, "packet_id", "id"),
+            source_text=_reference_text_alias(value, "source_text", "text"),
             expected_ir_families=_canonical_families(value.get("expected_ir_families")),
             citations=citations,
             proof_obligations=obligations,

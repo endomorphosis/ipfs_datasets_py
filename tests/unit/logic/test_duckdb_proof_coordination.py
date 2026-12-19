@@ -473,7 +473,9 @@ def test_coordinator_keeps_withheld_legal_rows_out_of_advisory_retry(version):
 
     key = _unified_key(backend_version=version)
     old = replace(
-        UnifiedProofEntry.from_typed_result(key, _theorem(), created_at=100.0),
+        UnifiedProofEntry.from_typed_result(
+            key, _theorem(backend_version=key.backend_version), created_at=100.0,
+        ),
         result_payload={"property": LEGAL_FORMAL_OBLIGATION_COVERAGE,
                         "complete_proof_contexts": [{"profile": "fictional"}]}, entry_digest="",
     )
@@ -726,7 +728,9 @@ def test_digest_invalidation_removes_only_exact_stored_authority():
     key = _unified_key()
     other = _unified_key(backend_version="different")
     for target in (key, other):
-        coordinator.get_or_compute(target, _theorem, now=100.0)
+        coordinator.get_or_compute(
+            target, lambda: _theorem(backend_version=target.backend_version), now=100.0,
+        )
     assert coordinator.invalidate(key.digest, now=101.0)
     assert coordinator.get(key, now=101.0) is None
     assert coordinator.get(other, now=101.0) is not None

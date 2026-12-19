@@ -1,5 +1,13 @@
 # Current handoff
 
+## Check punctuation before crediting a round trip
+
+The [separated-period comparison](guides/uscode_source_coordinates.md#preserving-a-space-before-a-final-period) reuses the parent and two frozen fallback checkpoints. The [cache](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/ef720c5604bac2876afbeff31a3b5fcc167977f0/experiments/20261219-ipfs-uscode-period-proofs-v1) includes the 8 refusals, 9,509 exact copies and 13 ambiguous section searches. Use the stored rank with the release and split. A copied phrase can still assign the wrong actor or flatten a qualification. Keep the 9,197 flagged copies out of semantic scoring and inspect the 312 unflagged hypotheses separately. No model or legal decision was promoted.
+
+## Recheck the installed compact producers before replay
+
+Use the [producer checks](guides/legal_compact_content_source_binding_v1.md#installed-producer-checks) after changes to typed terms or reconstruction. The old syntax hashes failed 94 of 133 existing checks. All 139 focused checks passed after updating the hashes and adding six drift cases. The broader local comparison had 2,896 distinct passes and 127 skips, including the separately configured native and checkpoint checks. The five compact examples kept their decoded values. The separate two-candidate example kept its Lean source. Producer records and dependent report digests changed. Keep the original checkpoint and compiler receipts with their original revisions.
+
 ## Review the role of “may” before crediting text reconstruction
 
 [The embedded cue guide](guides/uscode_source_coordinates.md#reviewing-an-embedded-may) gives the frozen inputs, example and [Lean archive](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/0b31a7516ab688d5f8b8d6a257447b8ed225b69e/experiments/20261219-ipfs-uscode-embedded-proofs-v1). Use the existing optional retry only on this narrow profile. Keep the last-cue baseline and the deterministic rule alongside the learned policy. The rule matched more reserved TRAIN layouts than the policy. None of these comparisons justifies promotion.
@@ -4188,6 +4196,23 @@ Legal corpus digest checks reuse the result of canonical CID parsing for the ind
 One unprofiled case-41 comparison passed on `b118426f` and `5ad97bc0`. Test-loop CPU time was 141.08 and 135.38 seconds. Wall time was 143.07 and 136.90 seconds. The ordered release suite requires its own qualification. [Timing evidence](/tmp/LegalIR-case41-cid-comparison-tcKrX9QG/actual-final-cid-case41-timing-closed.json)
 
 ## Reconcile durable proof-cache selectors on reload
+
+Under DQK-067 a warm disk cache could export references to damaged
+proof files when the index itself had not changed. Explicit export
+now checks each listed proof against its content ID and rechecks the
+files before replacing the live index or a separate snapshot. Reads
+by content ID and ordinary writes keep their existing behavior.
+
+On disposable copies of a two-proof fictional cache from Publicus,
+16 damaged exports previously reported success and failed to reopen.
+All 16 now preserve the previous index and refuse the export. Eight
+intact controls reopened with both proofs and the original selection.
+All 21 regression cases passed within 1,845 software checks on
+fa5315e18. With the later cache protocol and DuckDB changes on
+6c9717b45, 77 overlapping cache checks and eight store checks passed.
+The native fixture loader pins the extended unit test. Nine installed
+Lean cases and one managed SQL case were excluded. No archive changed
+and no new proof was issued.
 
 DQK-067 now keeps index exports out of a disk cache's own proof
 record directory. On disposable copies of a two-record fictional
@@ -13232,6 +13257,17 @@ The existing retrieval comparison accepts an optional independently pinned evalu
 
 Official source review can opt into package-relative producer pins with exact SHA-256 checks. Independent worktrees reproduced byte-identical preparations and blank packets for the four original Title 10 occurrences and the two §101 supplements. The original requests and questions were retained. Review subjects bind the selected producer profile. All six occurrences await independent review and an applicable trust selection.
 
+The [legacy paired review reissue](guides/corpus_source_review_packets.md#reissue-legacy-paired-packets-after-a-producer-change)
+now rebuilds the parent and alignment corpora from their pinned reports
+while checking the exact retained source population and request bodies.
+In the recovered fictional corpus, all 30 parent records and 155
+alignment records matched in order. The current source owners reissued
+and independently validated six blank packets. The lineage retains the
+two manifest generations. New review decisions must bind the current
+subjects and dependencies. The historical checked Lean archive retains
+its original scope.
+
+
 The calendar compiler now accepts an explicitly interpreted strict calendar-day deadline after a named event and emits a strict comparison against the computed cutoff. The local Lean witness matches the independent open-bound definition and refuses a closed-bound substitution. This qualification covers the authored calendar fixture and its stated trigger.
 
 External benchmark reports now expose measured semantic-pair coverage, measured-pair validity and validity over the full enrolled cohort. The authored mixed fixture records one measured valid pair out of two packets, alongside its legacy acceptance count of two. Missing predictions, incomplete candidates and unavailable IR measurements have separate counts.
@@ -13263,6 +13299,20 @@ Semantic and external benchmark reports now leave graph isomorphism unmeasured w
 The ordinary deontic bridge now uses the typed deadline recognizer to abstain when a calendar condition or exception would be reduced to an opaque atom. Typed deadline lowering and ordinary quoted literals retain their existing behavior. Twelve baseline regressions reproduced the guard gap, and 778 local bridge and temporal checks passed. The 13 installed Lean selectors were outside this qualification.
 
 The existing physical replay workflow can now preserve checked fictional fixture packets with their project manifest, prepared and executed inputs, compiled modules, and command logs. Its collector rechecks the live receipt, file roles, and bounded member digests before retaining a packet. Seven baseline regressions reproduced the retention gap, and 13 local collector checks passed. This qualification covered the collector without running installed Lean or hosted CI.
+
+The in-memory exact verification cache now shares the DuckDB store's final lookup decision. A cached result outside the caller's requested authority remains unusable for that caller and is preserved without invoking a replacement producer. An admissible candidate can still be upgraded. Three baseline cases reproduced the retention gap. The owning and adjacent suites passed 384 local cases after two adjacent test fixtures were aligned with their selected backend versions.
+
+Training-cycle receipts now record the registered candidate's base checkpoint. The feedback loop checks the reported base against the checkpoint it selected for continuation before recording a successful phase, with the declared template still selecting the initial base. Two baseline cases reproduced acceptance of missing or mismatched lineage. All 65 local feedback and training-cycle checks passed with controlled child results.
+
+Reviewed normative admission now treats a separately exported complete typed AST root or signature as review input. An exact copy, including a reformatted copy, cannot serve as independent review or definition-use process evidence. A separate process record can still cite those inputs. Twelve baseline cases reproduced the eligibility gap and all 92 selected local checks passed on signed fictional fixtures. The fixtures retain their zero production and gold masks.
+
+Rich retrieval and saved retention comparison now screen the exact standalone root of each held-out typed formula before the producer or scorer runs. A copied root in otherwise signed TRAIN material exposed the answer even when its expression envelope was absent. An unrelated formula and a shared signature remain usable. Three baseline cases reproduced the gap and all 75 selected local checks passed on fictional reviewed inputs.
+
+External benchmark packets now check conflicting explicit aliases for source text, packet identity and citation provenance before verifying the canonical digest. Matching aliases and historical alias-only inputs retain their canonical identities. Twelve baseline cases reproduced the acceptance of contradictory metadata. All 436 selected local benchmark and promotion checks passed.
+
+The profiled Llama parent now joins the saved generation and evaluation to the selected ordered source rows and checkpoint declarations. It checks recorded terminal evidence and recomputes full-target scores before accepting closeout. Ten baseline cases reproduced acceptance of inconsistent or missing evidence. All 42 local Llama and Qwen saved-output checks passed. This qualification used authored software fixtures.
+
+The finite modal comparison now retains witnessed applicability when both typed and projected observations establish the outer guard and the body exhausts its step budget. Truth stays unmeasured, while a disagreement between known observations still fails. Two baseline cases reproduced lost applicability or hidden disagreement. All 92 owning checks passed, and a separate fictional replay confirmed the unchanged 3,000,000-step limit.
 
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
@@ -13509,3 +13559,21 @@ won one of two in each. Its two highest-ranked held-out candidates were
 equivalent views with identical vectors. Rank order alone supplies no
 evidence that the model distinguished those candidates. Before measuring
 held-out relevance, obtain independent judgments on the distinct candidates.
+
+### Deliver source packets with their response preparation
+
+The official XML packet CLI now saves the matching source-only preparation
+before publishing the packet. Exact replay keeps the original preparation
+bytes. Reissue keeps the current subject and dependency identities. If the
+input includes pending interpretations, the public packet format continues
+to omit them and the custodian keeps the complete preparation separately.
+See [official review packets](guides/corpus_source_review_packets.md#official-v2-review-packets)
+for the exact response and assessment inputs.
+
+Five retained XML requests replayed with unchanged request bodies. The new
+subjects and dependencies matched the detached response guides. An independent
+readback of the six unsigned 2024 GovInfo requests also matched every current
+request, subject, dependency and source span. The reviewer delivery contains
+the two source packets and their navigation guide. The custodian retains the
+complete preparations and pinned replay inputs. Independent responses and
+substantive interpretation review remain pending.

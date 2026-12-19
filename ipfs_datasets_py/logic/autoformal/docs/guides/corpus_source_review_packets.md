@@ -60,6 +60,25 @@ custody and retained preparation as UTF-8 JSON. Duplicate object members
 in any of those files cause refusal before packet delivery, including when
 an independent digest matches the supplied bytes.
 
+For source-only inputs without pending interpretations, the CLI writes
+`review-preparation.json` before `review-packets.json`. Use the latter as the
+completion marker. Exact replay preserves the original preparation file bytes.
+Reissue saves the current preparation, including its new subjects and
+dependency manifests. The packet keeps its existing schema and fields.
+
+Match the preparation manifest SHA-256 to the independently selected current
+pin and check the packet's request, subject and dependency references before
+calling `corpus_source_review_responses.record_source_review_response`. Use the
+reviewer's explicitly supplied answers and record their actual exposure. The
+recorder returns a declared response for separate authentication.
+
+When the inputs contain pending interpretations, only the source packet is
+delivered. Its exact preparation belongs in the custodian's record because
+request bodies can expose candidate identities and expression hashes. The
+custodian can join separately authored answers to the selected preparation
+using those same pins. Independent assessment still requires the original
+replay inputs, signed responses, evidence, and selected trust inputs.
+
 Official packets retain the full extracted view of each supplied document and
 the original version, raw-input and extracted-view pins. Each unit retains the
 exact character and UTF-8 quotation, original context declaration, original
@@ -75,6 +94,26 @@ document. Paired parent, comparison, selector projection and document-part
 lists are empty. Guides retain nine blank answer slots and seven deferred
 questions per request. `validate_source_review_packets` takes the same official
 inputs and checks every offered record against complete regeneration.
+
+## Reissue legacy paired packets after a producer change
+
+Use `prepare_reissued_legacy_source_review_packets` with the complete retained
+preparation, its independent canonical SHA-256, and the original five pinned
+legacy replay inputs. Supply the independently regenerated current preparation
+manifest SHA-256. To obtain it, rebuild the parent occurrence and alignment
+corpora from the original reports, preserve the original ordered JSONL when the
+records match, and run `prepare_source_review_requests` on the rebuilt manifests
+with the same pinned context and handoff reports.
+
+Reissue checks the complete parent records, alignment pages and records, and all
+review requests in order. It allows producer lineage to change in those
+manifests. A change to a source record, question, occurrence or other review
+request content requires a separate preparation. The result returns a lineage
+record with both manifest generations, the current preparation, the current
+replay inputs and blank review packets. Use that replay input mapping with
+`validate_source_review_packets` and the current manifest pin for independent
+readback. The new subjects and dependencies are the identities for future
+review. Earlier signed decisions retain their original subjects and dependencies.
 
 ## Complete legacy evidence and request identities
 

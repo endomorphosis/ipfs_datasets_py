@@ -1998,7 +1998,7 @@ def test_nested_definition_preserves_repeated_paths_without_matching_spelling_al
 @pytest.mark.parametrize("domain", ("v2", "v3"))
 @pytest.mark.parametrize("attachment", (
     "subject", "ast", "source_binding", "context_packet", "units",
-    "unit", "canonical_ir", "typed_expression",
+    "unit", "canonical_ir", "typed_expression", "typed_root", "typed_signature",
     "producer_pins", "previous_declaration", "independent_with_reference",
 ))
 @pytest.mark.parametrize("mode", ("sole", "reformatted", "supplemental"))
@@ -2021,6 +2021,8 @@ def test_reviewed_subject_material_is_not_independent_process_evidence(
         "unit": unit,
         "canonical_ir": unit["canonical_ir"],
         "typed_expression": unit["canonical_ir"]["typed_expression"],
+        "typed_root": unit["canonical_ir"]["typed_expression"]["root"],
+        "typed_signature": unit["canonical_ir"]["typed_expression"]["signature"],
         "producer_pins": prepared["producer_pins"],
         "previous_declaration": previous,
         "independent_with_reference": {
@@ -2062,6 +2064,19 @@ def test_reviewed_subject_material_is_not_independent_process_evidence(
         "whole_body_and_independent_process_evidence_required_for_each_review_obligation"])
     assert bool(report["permitted_uses"]) is independent
     assert report["fixture_only"] and report["training_mask"] == report["evaluation_gold_mask"] == 0
+
+
+@pytest.mark.parametrize("domain", ("v2", "v3"))
+@pytest.mark.parametrize("part", ("root", "signature"))
+def test_typed_definition_use_material_is_not_independent_process_evidence(
+        sibling, v2_saved, mixed_case, domain, part):
+    case = cloned(v2_saved[0]) if domain == "v2" else mixed_case
+    definition = case["preparation"]["units"][0]["canonical_ir"]["typed_expression"]
+    raw = norm._wire(definition[part])
+    _assess_review_attachment(
+        sibling, case, domain, "typed-" + part, raw, "definition-use",
+        "definition_or_cross_reference_process_evidence_missing_or_changed",
+    )
 
 
 @pytest.mark.parametrize("domain", ("v2", "v3"))

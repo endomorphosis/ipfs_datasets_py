@@ -2757,6 +2757,68 @@ def test_put_directory_sync_failure_preserves_valid_index(tmp_path, monkeypatch,
     assert cache.put(new).to_dict() == new.to_dict()
 
 
+@pytest.mark.parametrize("mode", ["promoted", "export-only"])
+@pytest.mark.parametrize("failure", [None, "new-record", "existing-record"])
+def test_cutover_put_syncs_exact_record_before_shadow_write(tmp_path, monkeypatch, mode, failure):
+    import os
+    import stat
+
+    if os.name != "posix":
+        pytest.skip("directory descriptor sync requires POSIX")
+    cache = LegalProofCache(root=tmp_path)
+    artifact = _legal_artifact()
+    prior = cache.put(artifact, profile="legal-strict")
+    record = LegalProofRecord.build(artifact, profile=prior.profile, jurisdiction="fictional-current")
+    if failure == "existing-record":
+        cache.put(record)
+    repository = _ShadowObservation()
+    repository.mode = mode
+    cache.bind_authority_repository(repository)
+
+    index = tmp_path / "index.json"
+    index_bytes = index.read_bytes()
+    records = tmp_path / "records"
+    payload = records / f"{record.content_cid}.json"
+    directories = {(path.stat().st_dev, path.stat().st_ino): path for path in (tmp_path, records)}
+    events = []
+    sync_fd, replace_file = os.fsync, os.replace
+
+    def fsync(descriptor):
+        info = os.fstat(descriptor)
+        if stat.S_ISDIR(info.st_mode):
+            directory = directories.get((info.st_dev, info.st_ino))
+            events.append(("sync", directory))
+            if failure is not None and directory == records:
+                raise OSError("record directory sync unavailable")
+        sync_fd(descriptor)
+
+    def replace(source, target, **kwargs):
+        replace_file(source, target, **kwargs)
+        events.append(("replace", target))
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "fsync", fsync)
+        patch.setattr(os, "replace", replace)
+        patch.setattr(cache, "_shadow_write", lambda value: events.append(("shadow", value.content_cid)))
+        if failure is None:
+            assert cache.put(record) == record
+        else:
+            with pytest.raises(OSError, match="record directory sync unavailable"):
+                cache.put(record)
+    assert events[:3] == [("sync", tmp_path), ("replace", payload), ("sync", records)]
+    assert index.read_bytes() == index_bytes
+    if failure is not None:
+        assert len(events) == 3
+        assert payload.is_file() is (failure == "existing-record")
+        assert cache.get_by_profile(prior.profile) == (record if payload.is_file() else prior)
+        assert LegalProofCache.read_exact(tmp_path, prior.content_cid) == prior
+        assert cache.put(record) == record
+    else:
+        assert events[3:] == [("shadow", record.content_cid)]
+    assert LegalProofCache.read_exact(tmp_path, record.content_cid) == record
+    assert index.read_bytes() == index_bytes
+
+
 def test_interrupted_first_put_does_not_create_a_proof_selection(tmp_path, monkeypatch):
     import os
 
@@ -5291,3 +5353,71 @@ def test_compatibility_export_rechecks_directory_when_temporary_file_is_synced(
     assert not list(dest.glob("*.tmp"))
     assert not (cache.root / "records" / index.name).exists()
     assert LegalProofCache(root=cache.root).get_by_profile(current.profile) == current
+
+
+@pytest.mark.parametrize("separate", [False, True])
+@pytest.mark.parametrize("revision", ["selected", "older"])
+@pytest.mark.parametrize("change", ["identical", "missing", "truncated", "swapped", "after-sync"])
+def test_index_export_rechecks_every_listed_proof(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, separate: bool, revision: str, change: str,
+) -> None:
+    import os
+
+    cache = LegalProofCache(root=tmp_path / "proofs")
+    prior, artifact, receipt, _, context = _bound_record()
+    cache.put(prior)
+    current = cache.put(artifact, profile=prior.profile, jurisdiction=prior.jurisdiction)
+    index = cache.root / "index.json"
+    destination = tmp_path / "previous.json" if separate else index
+    if separate:
+        cache.export_index_json_compat(destination)
+    original = {p: p.read_bytes() for p in (index, destination)}
+    record, other = (current, prior) if revision == "selected" else (prior, current)
+    records = cache.root / "records"
+    path = records / f"{record.content_cid}.json"
+    saved = path.read_bytes()
+    wrong = (records / f"{other.content_cid}.json").read_bytes()
+
+    with monkeypatch.context() as patch:
+        if change == "missing":
+            path.unlink()
+        elif change == "truncated":
+            path.write_bytes(saved[:80])
+        elif change == "swapped":
+            path.write_bytes(wrong)
+        elif change == "after-sync":
+            sync = os.fsync
+
+            def replace_proof_after_sync(fd):
+                sync(fd)
+                path.write_bytes(wrong)
+
+            patch.setattr(os, "fsync", replace_proof_after_sync)
+        else:
+            path.write_bytes(saved)
+
+        if change != "identical":
+            with pytest.raises(LegalProofIntegrityError, match="proof record"):
+                cache.export_index_json_compat(destination if separate else None)
+            assert all(p.read_bytes() == data for p, data in original.items())
+            assert not list(destination.parent.glob("*.tmp"))
+            assert cache.get(record.content_cid) == record
+            path.write_bytes(saved)
+
+    result = cache.export_index_json_compat(destination if separate else None)
+    assert result["record_count"] == 2
+    assert _load_json(destination)["record_cids"] == sorted([prior.content_cid, current.content_cid])
+    if separate:
+        assert index.read_bytes() == original[index]
+    cold = LegalProofCache(root=cache.root)
+    assert cold.get_by_profile(prior.profile) == current
+    assert cold.get(prior.content_cid).theorem_receipt_results(expected_context=context) == (receipt,)
+
+
+def test_memory_index_export_needs_no_local_proof_directory(tmp_path: Path) -> None:
+    cache = LegalProofCache()
+    record = cache.put(_legal_artifact(), profile="memory-only")
+    path = tmp_path / "archive" / "index.json"
+    cache.export_index_json_compat(path)
+    assert _load_json(path)["record_cids"] == [record.content_cid]
+    assert not (path.parent / "records").exists()

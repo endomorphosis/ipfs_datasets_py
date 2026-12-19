@@ -53,6 +53,7 @@ from ..backends.cache_protocol import (
     VerificationCacheKey,
     VerificationCacheLookup,
     VerificationCacheProtocol,
+    _lookup_is_final,
     authority_rank,
     content_digest,
     identity_digest,
@@ -2276,17 +2277,7 @@ class DuckDBProofStore:
 
     @staticmethod
     def _lookup_is_final(lookup: VerificationCacheLookup) -> bool:
-        # A caller ceiling cannot turn stronger evidence into a miss. Keep
-        # withheld historical rows too. An ordinary advisory result can still
-        # be upgraded by a producer when theorem authority is required.
-        return (
-            lookup.usable
-            or lookup.reason in {CacheLookupReason.INSUFFICIENT_AUTHORITY, CacheLookupReason.REJECTED}
-            or (
-                lookup.reason is CacheLookupReason.AUTHORITY_MISMATCH
-                and (lookup.entry is None or lookup.entry.result_authority is not ResultAuthority.CANDIDATE)
-            )
-        )
+        return _lookup_is_final(lookup)
 
     def _revoked_lookup(
         self, key_digest: str, *, now: float, entry: UnifiedProofEntry | None = None,

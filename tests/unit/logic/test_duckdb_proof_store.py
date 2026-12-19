@@ -1042,11 +1042,15 @@ def test_producer_cannot_publish_a_different_serialized_key():
     assert store.get(requested, now=100.0) is None
 
 
+@pytest.mark.parametrize("cache_type", [DuckDBProofStore, ExactVerificationCache])
 @pytest.mark.parametrize("recheck", [False, True])
-def test_store_warm_ceiling_refusal_preserves_stronger_observation(recheck, monkeypatch):
-    store = DuckDBProofStore()
-    key = _unified_key()
-    entry = UnifiedProofEntry.from_typed_result(key, _theorem(), created_at=100.0)
+def test_store_warm_ceiling_refusal_preserves_stronger_observation(cache_type, recheck, monkeypatch):
+    store = cache_type()
+    unified = _unified_key()
+    key = unified.to_verification_cache_key() if cache_type is ExactVerificationCache else unified
+    entry = UnifiedProofEntry.from_typed_result(unified, _theorem(), created_at=100.0)
+    if cache_type is ExactVerificationCache:
+        entry = entry.to_verification_cache_entry()
     if recheck:
         lookup = store.lookup
 
@@ -1201,21 +1205,42 @@ def test_advisory_verification_projection_uses_target_status_polarity(status, pr
     assert entry.outcome is ProofOutcomeKind.UNKNOWN and entry.polarity is CachePolarity.NEGATIVE
 
 
-def test_candidate_request_cannot_replace_a_stored_theorem():
-    store = DuckDBProofStore()
-    key = _unified_key()
-    store.put_result(key, _theorem(), now=100.0)
-    retained = store.get(key, now=100.0)
+@pytest.mark.parametrize("cache_type", [DuckDBProofStore, ExactVerificationCache])
+@pytest.mark.parametrize("upgrade", [False, True], ids=["keep-theorem", "upgrade-candidate"])
+def test_compute_preserves_existing_theorem_authority(cache_type, upgrade):
+    store = cache_type()
+    unified = _unified_key()
+    key = unified.to_verification_cache_key() if cache_type is ExactVerificationCache else unified
     candidate = UnifiedProofEntry(
-        key=key, outcome=ProofOutcomeKind.UNKNOWN, trust_level=ProofTrustLevel.NONE,
+        key=unified, outcome=ProofOutcomeKind.UNKNOWN, trust_level=ProofTrustLevel.NONE,
         status=ResultStatus.CANDIDATE, result_authority=ResultAuthority.CANDIDATE,
         evidence_authority=EvidenceAuthority.NONE, result_payload={"candidate": True},
-        polarity=CachePolarity.NEGATIVE, created_at=101.0,
+        polarity=CachePolarity.NEGATIVE, created_at=100.0,
     )
+    if cache_type is ExactVerificationCache:
+        candidate = candidate.to_verification_cache_entry()
+    if upgrade:
+        store.put(candidate, now=100.0)
+        result = store.get_or_compute(
+            key, _theorem, require_result_authority=ResultAuthority.THEOREM, now=101.0,
+        )
+        assert result.usable and result.reason is CacheLookupReason.STORED
+        assert store.get(key, now=102.0).result_authority is ResultAuthority.THEOREM
+        return
+
+    store.put_result(key, _theorem(), now=100.0)
+    retained = store.get(key, now=100.0)
+    calls = []
+
+    def produce_candidate():
+        calls.append(True)
+        return candidate
+
     result = store.get_or_compute(
-        key, lambda: candidate, require_result_authority=ResultAuthority.CANDIDATE, now=101.0,
+        key, produce_candidate, require_result_authority=ResultAuthority.CANDIDATE, now=101.0,
     )
     assert store.get(key, now=102.0) == retained
+    assert not calls
     assert result.hit and not result.usable
     assert result.reason is CacheLookupReason.AUTHORITY_MISMATCH
 

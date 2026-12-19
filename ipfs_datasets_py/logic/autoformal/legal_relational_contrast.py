@@ -119,7 +119,10 @@ class _Finite:
 
 
 class _BudgetExceeded(ValueError):
-    pass
+    def __init__(self, *, activation, has_guard):
+        super().__init__("finite evaluation step limit")
+        self.activation = activation
+        self.has_guard = has_guard
 
 
 def _evaluate(tree, model, *, projected, steps):
@@ -140,7 +143,8 @@ def _evaluate(tree, model, *, projected, steps):
         nonlocal triggered
         steps[0] += 1
         if steps[0] > _MAX_STEPS:
-            raise _BudgetExceeded("finite evaluation step limit")
+            # A witnessed trigger remains known. Untested assignments can still activate the guard.
+            raise _BudgetExceeded(activation=True if triggered else None, has_guard=has_guard)
         if projected:
             kind = node["node_type"]
             if kind == "Variable":
@@ -213,8 +217,18 @@ def _evaluate(tree, model, *, projected, steps):
     return result, triggered, has_guard
 
 
+def _bounded_evaluation(tree, model, *, projected):
+    try:
+        return _evaluate(tree, model, projected=projected, steps=[0])
+    except _BudgetExceeded as error:
+        return None, error.activation, error.has_guard
+
+
 def compare_alternatives(requests, models, *, subject_sha256, assumptions):
     """Check a fixed pool, preserving unknowns and comparison denominators.
+
+    An exhausted evaluation leaves truth unknown. Activation remains known
+    when both representations have already established it.
 
     requests maps alternative IDs to (raw bytes, pinned SHA-256). Subject is
     an occurrence commitment supplied by the caller, never evidence that
@@ -249,14 +263,15 @@ def compare_alternatives(requests, models, *, subject_sha256, assumptions):
         values, active = [], []
         for name, report in zip(requests, reports, strict=True):
             native = report["native_ast"] or report["renderer_ast"]["root"]
-            try:
-                typed = _evaluate(report["typed_expression"]["root"], interpretation, projected=False, steps=[0])
-                lowered = _evaluate(native, interpretation, projected=True, steps=[0])
-                require(typed == lowered, "projection changes truth or activation")
-                val, hit, _ = typed
-            except _BudgetExceeded:
+            typed = _bounded_evaluation(report["typed_expression"]["root"], interpretation, projected=False)
+            lowered = _bounded_evaluation(native, interpretation, projected=True)
+            require(all(left is None or right is None or left is right
+                        for left, right in zip(typed, lowered, strict=True)),
+                    "projection changes truth or activation")
+            if typed[0] is None or lowered[0] is None:
                 errors.append({"case": model["case"], "alternative": name, "error": "evaluation_budget"})
-                val = hit = None
+            val = typed[0] if typed[0] is lowered[0] else None
+            hit = typed[1] if typed[1] is lowered[1] else None
             values.append(val)
             active.append(hit)
         rows.append({"case": model["case"], "values": values, "active": active})

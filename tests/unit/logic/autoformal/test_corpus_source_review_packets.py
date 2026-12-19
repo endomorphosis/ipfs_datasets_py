@@ -77,6 +77,149 @@ def validate(owner, bundle, data, **options):
     return owner.validate_source_review_packets(bundle, **data["arguments"], **options)
 
 
+@pytest.fixture(scope="module")
+def legacy_reissue_case(fixture_data):
+    from ipfs_datasets_py.logic.autoformal import corpus_parent_alignment_adapter as alignment
+    from ipfs_datasets_py.logic.autoformal import corpus_parent_occurrence_adapter as parent
+
+    def prepare_with_pins(*, historical):
+        inputs = {key: value for key, value in fixture_data["arguments"].items()
+                  if key != "expected_preparation_manifest_sha256"}
+        replay = dict(inputs["alignment_replay_inputs"])
+        rebuilt = parent.build_parent_occurrence_corpus(
+            replay["base_report_bytes"], expected_report_pins=replay["expected_base_report_pins"],
+            replay_inputs=replay["base_replay_inputs"],
+        )
+        parent_manifest = pretty(rebuilt["manifest"]) if historical else canonical_dag_json_bytes(rebuilt["manifest"])
+        original_parent_records = replay["base_corpus_bytes"]["records"]
+        assert rebuilt["records"] == [json.loads(raw) for raw in original_parent_records.splitlines()]
+        replay["base_corpus_bytes"] = {"manifest": parent_manifest, "records": original_parent_records}
+        replay["expected_base_corpus_pins"] = {
+            key: sha(raw) for key, raw in replay["base_corpus_bytes"].items()
+        }
+
+        rebuilt = alignment.build_parent_alignment_corpus(**replay)
+        original_alignment = inputs["alignment_corpus_bytes"]
+        for key in ("pages", "records"):
+            assert rebuilt[key] == [json.loads(raw) for raw in original_alignment[key].splitlines()]
+        alignment_manifest = pretty(rebuilt["manifest"]) if historical else canonical_dag_json_bytes(rebuilt["manifest"])
+        corpus_bytes = {**original_alignment, "manifest": alignment_manifest}
+        inputs.update(alignment_corpus_bytes=corpus_bytes,
+                      expected_alignment_corpus_pins={key: sha(raw) for key, raw in corpus_bytes.items()},
+                      alignment_replay_inputs=replay)
+        return source_review.prepare_source_review_requests(**inputs), inputs
+
+    live_pins = parent._pins
+    producer_path = str(Path(parent.__file__).resolve())
+
+    def authored_historical_pins(owners):
+        pins = live_pins(owners)
+        pins[producer_path] = sha(b"authored historical parent-occurrence producer")
+        return pins
+
+    with pytest.MonkeyPatch.context() as historical:
+        historical.setattr(parent, "_pins", authored_historical_pins)
+        retained, retained_inputs = prepare_with_pins(historical=True)
+    current, current_inputs = prepare_with_pins(historical=False)
+    assert retained["manifest"]["record_cid"] != current["manifest"]["record_cid"]
+    return retained, retained_inputs, current, current_inputs
+
+
+def _reissue_legacy(owner, retained, retained_inputs, current, **pins):
+    expected = {
+        "expected_retained_preparation_sha256": sha(canonical_dag_json_bytes(retained)),
+        "expected_current_preparation_manifest_sha256": sha(canonical_dag_json_bytes(current["manifest"])),
+        **pins,
+    }
+    return owner.prepare_reissued_legacy_source_review_packets(retained, **retained_inputs, **expected)
+
+
+def test_legacy_reissue_preserves_review_material_under_fresh_producer_bindings(owner, legacy_reissue_case):
+    retained, retained_inputs, current, current_inputs = legacy_reissue_case
+    retained_wire = canonical_dag_json_bytes(retained)
+    result = _reissue_legacy(owner, retained, retained_inputs, current)
+
+    assert result["source_review_inputs"] == current_inputs
+    assert result["preparation"] == current
+    assert canonical_dag_json_bytes(retained) == retained_wire
+    assert result["source_review_inputs"]["source_report_bytes"] == retained_inputs["source_report_bytes"]
+    for key in ("pages", "records"):
+        assert result["source_review_inputs"]["alignment_corpus_bytes"][key] == retained_inputs["alignment_corpus_bytes"][key]
+    assert result["source_review_inputs"]["alignment_replay_inputs"]["base_corpus_bytes"]["records"] == (
+        retained_inputs["alignment_replay_inputs"]["base_corpus_bytes"]["records"])
+    for previous, new in zip(retained["requests"], current["requests"], strict=True):
+        assert previous["record_cid"] != new["record_cid"]
+        assert {key: item for key, item in previous.items() if key not in {"input_bindings", "record_cid"}} == {
+            key: item for key, item in new.items() if key not in {"input_bindings", "record_cid"}}
+    assert all(previous["record_cid"] != new["record_cid"]
+               for previous, new in zip(retained["subjects"], current["subjects"], strict=True))
+
+    packet = result["packet"]
+    assert packet["manifest"]["source_preparation_ref"] == ref(current["manifest"])
+    assert packet["manifest"]["counts"]["recorded_reviews"] == 0
+    for unit, response, request, subject in zip(
+        packet["unit_packets"], packet["response_guides"], current["requests"], current["subjects"], strict=True
+    ):
+        assert unit["source_review_request"] == request
+        assert unit["source_review_subject_ref"] == ref(subject)
+        assert response["request_cid"] == request["record_cid"]
+        assert response["subject_ref"] == ref(subject)
+        assert response["status"] == "blank_not_a_review"
+        assert all(value is None or value == [] for value in response["reviewer_declaration"].values())
+        assert all(answer["disposition"] is answer["finding"] is answer["rationale"] is None
+                   for answer in response["answers"])
+        assert all(answer["answer"] is None for answer in response["deferred_questions"])
+    lineage = result["lineage"]
+    assert lineage["retained_preparation_sha256"] == sha(retained_wire)
+    assert lineage["retained_preparation_ref"] == ref(retained["manifest"])
+    assert lineage["current_preparation_ref"] == ref(current["manifest"])
+    assert lineage["current_packet_ref"] == ref(packet["manifest"])
+    assert lineage["preserved_request_count"] == len(retained["requests"])
+    assert lineage["recorded_reviews"] == 0
+
+
+@pytest.mark.parametrize(("pin", "message"), [
+    ("expected_retained_preparation_sha256", "independently pinned complete retained source preparation differs"),
+    ("expected_current_preparation_manifest_sha256", "independently pinned current source preparation manifest differs"),
+])
+def test_legacy_reissue_rejects_wrong_independent_preparation_pin(owner, legacy_reissue_case, pin, message):
+    retained, retained_inputs, current, _ = legacy_reissue_case
+    with pytest.raises(contracts.CorpusContractError, match=message):
+        _reissue_legacy(owner, retained, retained_inputs, current, **{pin: "0" * 64})
+
+
+def test_legacy_reissue_rejects_missing_retained_subject_under_its_own_pin(owner, legacy_reissue_case):
+    retained, retained_inputs, current, _ = legacy_reissue_case
+    incomplete = dict(retained, subjects=retained["subjects"][:-1])
+    with pytest.raises(contracts.CorpusContractError, match="incomplete retained request, subject or dependency population"):
+        _reissue_legacy(owner, incomplete, retained_inputs, current)
+
+
+def test_legacy_reissue_rejects_changed_source_request_even_when_resealed(owner, legacy_reissue_case):
+    retained, retained_inputs, current, _ = legacy_reissue_case
+    modified = deepcopy(retained)
+    request = modified["requests"][0]
+    request["source_observation_id"] += "-changed"
+    request = modified["requests"][0] = reseal(request)
+    _, _, dependencies, review_owner = source_review._owners()
+    manifest = modified["dependency_manifests"][0] = source_review._dependency_manifest(
+        request, modified["manifest"]["producer_pins"], dependencies)
+    modified["subjects"][0] = source_review._build_subject(request, manifest, review_owner)
+    inventory = [
+        {"ordinal": request["queue_ordinal"], "request_cid": request["record_cid"],
+         "request_sha256": sha(canonical_dag_json_bytes(request)), "subject_cid": subject["record_cid"],
+         "subject_sha256": sha(canonical_dag_json_bytes(subject)),
+         "dependency_manifest_sha256": manifest["manifest_sha256"]}
+        for request, subject, manifest in zip(
+            modified["requests"], modified["subjects"], modified["dependency_manifests"], strict=True)
+    ]
+    modified["pages"], modified["manifest"]["page_refs"] = source_review._pages(
+        inventory, modified["manifest"]["limits"])
+    modified["manifest"] = reseal(modified["manifest"])
+    with pytest.raises(contracts.CorpusContractError, match="source review request changed beyond producer lineage"):
+        _reissue_legacy(owner, modified, retained_inputs, current)
+
+
 def reseal(record):
     return contracts.seal_record({
         key: deepcopy(value) for key, value in record.items() if key not in {"record_cid", "cid_scope"}
@@ -1253,11 +1396,18 @@ def _assert_delivered_blank_packet(delivery, preparation):
 
     packet = delivery["packet"]
     assert legal_norm_content_adjudication_v1._is_review_input(pretty(delivery), set())
-    assert [r["source_review_request_ref"]["record_cid"] for r in packet["unit_packets"]] == [
-        r["record_cid"] for r in preparation["requests"]]
-    assert [r["source_review_subject_ref"]["record_cid"] for r in packet["unit_packets"]] == [
-        r["record_cid"] for r in preparation["subjects"]]
-    assert delivery["source_preparation_manifest_sha256"] == packet["manifest"]["source_preparation_ref"]["sha256"]
+    assert packet["manifest"]["source_preparation_ref"] == ref(preparation["manifest"])
+    assert delivery["source_preparation_manifest_sha256"] == ref(preparation["manifest"])["sha256"]
+    for unit, guide, request, subject, dependency in zip(
+        packet["unit_packets"], packet["response_guides"], preparation["requests"],
+        preparation["subjects"], preparation["dependency_manifests"], strict=True,
+    ):
+        assert unit["source_review_request_ref"] == ref(request)
+        assert unit["source_review_subject_ref"] == guide["subject_ref"] == ref(subject)
+        assert guide["request_sha256"] == ref(request)["sha256"]
+        assert unit["dependency_manifest_sha256"] == guide["dependency_manifest_sha256"] == (
+            subject["dependency_manifest_sha256"]
+        ) == dependency["manifest_sha256"]
     assert packet["manifest"]["counts"]["recorded_reviews"] == 0
     for guide in packet["response_guides"]:
         assert guide["status"] == "blank_not_a_review"
@@ -1266,8 +1416,39 @@ def _assert_delivered_blank_packet(delivery, preparation):
         assert all(a["answer"] is None for a in guide["deferred_questions"])
 
 
+def _official_packet_case_without_candidates(case):
+    arguments = dict(case["arguments"], pending_interpretations=[],
+                     expected_pending_interpretations_sha256=sha(canonical([])))
+    arguments.pop("expected_preparation_manifest_sha256")
+    preparation = source_review.prepare_official_source_review_requests_v2(**arguments)
+    arguments["expected_preparation_manifest_sha256"] = ref(preparation["manifest"])["sha256"]
+    return {"arguments": arguments, "preparation": preparation}
+
+
+def _assert_response_preparation_delivery(output, case, preparation, delivery):
+    companion = output / "review-preparation.json"
+    candidates = case["arguments"]["pending_interpretations"]
+    if candidates:
+        assert not companion.exists()
+        raw = (output / "review-packets.json").read_bytes()
+        for candidate in candidates:
+            assert candidate["alternative_id"].encode() not in raw
+            assert candidate["typed_expression_sha256"].encode() not in raw
+        return
+    envelope = json.loads(companion.read_bytes())
+    assert envelope == {
+        "schema": "legal-olrc-uslm-source-review-preparation/v1",
+        "preparation": preparation,
+    }
+    _assert_delivered_blank_packet(delivery, envelope["preparation"])
+
+
 @pytest.mark.parametrize("portable", [False, True], ids=["absolute", "package-relative"])
-def test_saved_official_packet_cli_preserves_exact_current_replay(tmp_path, official_packet_case, owner, portable):
+@pytest.mark.parametrize("with_candidates", [False, True], ids=["source-only", "with-candidates"])
+def test_saved_official_packet_cli_preserves_exact_current_replay(
+        tmp_path, official_packet_case, owner, portable, with_candidates):
+    if not with_candidates:
+        official_packet_case = _official_packet_case_without_candidates(official_packet_case)
     original = tmp_path / "inputs"
     original.mkdir()
     preparation = official_packet_case["preparation"]
@@ -1285,14 +1466,20 @@ def test_saved_official_packet_cli_preserves_exact_current_replay(tmp_path, offi
     assert delivery["source_preparation_file_sha256"] == retained_sha
     assert "retained_source_preparation_file_sha256" not in delivery
     _assert_delivered_blank_packet(delivery, preparation)
+    _assert_response_preparation_delivery(output, official_packet_case, preparation, delivery)
+    if not with_candidates:
+        assert sha((output / "review-preparation.json").read_bytes()) == retained_sha
     owner.validate_source_review_packets(delivery["packet"], **arguments)
     observed = source_review._producer_pin_profile(delivery["packet"]["manifest"]["producer_pins"])
     assert observed == (source_review.PACKAGE_RELATIVE_PRODUCER_PINS_V1 if portable else None)
 
 
 @pytest.mark.parametrize("portable", [False, True], ids=["absolute", "package-relative"])
+@pytest.mark.parametrize("with_candidates", [False, True], ids=["source-only", "with-candidates"])
 def test_saved_official_packet_cli_reissues_for_explicitly_pinned_current_lineage(
-        tmp_path, official_packet_case, owner, monkeypatch, portable):
+        tmp_path, official_packet_case, owner, monkeypatch, portable, with_candidates):
+    if not with_candidates:
+        official_packet_case = _official_packet_case_without_candidates(official_packet_case)
     current = official_packet_case["preparation"]
     retained = _historical_official_preparation(official_packet_case, monkeypatch)
     arguments = dict(official_packet_case["arguments"])
@@ -1323,8 +1510,57 @@ def test_saved_official_packet_cli_reissues_for_explicitly_pinned_current_lineag
     assert "source_preparation_file_sha256" not in delivery
     assert delivery["source_preparation_manifest_sha256"] == current_sha
     _assert_delivered_blank_packet(delivery, current)
+    _assert_response_preparation_delivery(output, official_packet_case, current, delivery)
+    if not with_candidates:
+        from ipfs_datasets_py.logic.autoformal.corpus_source_review_responses import record_source_review_response
+
+        companion = json.loads((output / "review-preparation.json").read_bytes())["preparation"]
+        guide = delivery["packet"]["response_guides"][0]
+        response = {
+            "review_id": "fictional-packet-response", "principal_id": "fictional-reviewer",
+            "role": "legal_review", "issued_at_utc": "2025-01-01T00:00:00Z",
+            "process_declaration": {key: guide["reviewer_declaration"][key] for key in (
+                "identity_evidence_refs", "independence_evidence_refs", "process_evidence_refs")},
+            "exposure_declaration": guide["exposure_declaration"],
+            "answers": [
+                {**answer, "disposition": "unresolved",
+                 "finding": {"status": "unavailable", "statement": "Fictional evidence unavailable."},
+                 "rationale": "Exercise detached response authoring."}
+                for answer in guide["answers"]
+            ],
+        }
+        pins = {
+            "expected_request_sha256": guide["request_sha256"],
+            "expected_subject_sha256": guide["subject_ref"]["sha256"],
+            "expected_preparation_manifest_sha256": delivery["source_preparation_manifest_sha256"],
+        }
+        request, subject = companion["requests"][0], companion["subjects"][0]
+        record = record_source_review_response(request, subject, response, **pins)
+        assert record["subject_ref"] == guide["subject_ref"]
+        assert record["dependency_manifest_sha256"] == guide["dependency_manifest_sha256"]
+        assert record["status"] == "declared_unauthenticated_source_response"
+        with pytest.raises(contracts.CorpusContractError, match="independently pinned typed response source differs"):
+            record_source_review_response(request, retained["subjects"][0], response, **pins)
     owner.validate_source_review_packets(delivery["packet"], **arguments)
     assert sha((original / "review-preparation.json").read_bytes()) == retained_sha
+
+
+def test_saved_official_packet_cli_does_not_complete_without_response_preparation(
+        tmp_path, official_packet_case, monkeypatch):
+    case = _official_packet_case_without_candidates(official_packet_case)
+    original = tmp_path / "inputs"
+    original.mkdir()
+    flags, _ = _write_saved_official_packet_inputs(original, case, case["preparation"])
+    output = tmp_path / "output"
+    main = _saved_official_packet_cli()
+
+    def fail_before_publish(*args, **kwargs):
+        raise OSError("unable to stage the preparation")
+
+    monkeypatch.setitem(main.__globals__, "_publish_olrc_batch_record", fail_before_publish)
+    with pytest.raises(OSError, match="unable to stage the preparation"):
+        main([*flags, "--output-directory", str(output)])
+    assert not (output / "review-packets.json").exists()
 
 
 @pytest.mark.parametrize("change, message", [

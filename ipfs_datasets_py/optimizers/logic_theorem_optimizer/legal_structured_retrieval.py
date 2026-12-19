@@ -513,6 +513,10 @@ def _screen_reviewed_heldout_context(value, *, heldout_evaluation, reference_row
         canonical_ir = row["canonical_ir"]
         expression = canonical_ir["typed_expression"]
         targets.update((bound._guard(canonical_ir).sha256, bound._guard(expression).sha256))
+        if type(expression) is dict and type(root := expression.get("root")) is dict:
+            # A separately exported root still contains the held-out formula.
+            # A shared signature supplies vocabulary and can stay in context.
+            targets.add(bound._guard(root).sha256)
         if type(expression) is dict and "content_digest" in expression:
             if type(expression["content_digest"]) is str:
                 # The typed reader hashes its identity fields, while the

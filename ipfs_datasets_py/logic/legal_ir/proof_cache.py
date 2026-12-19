@@ -1391,7 +1391,7 @@ class LegalProofCache:
                     self._reload_disk_cache(automatic=True)
                 created_record = None
                 try:
-                    record_path = self._record_path(record.content_cid) if legacy_index else None
+                    record_path = self._record_path(record.content_cid)
                     missing = False
                     if record_path is not None:
                         # Unknown metadata must never authorize rollback of an existing CID.
@@ -1399,7 +1399,7 @@ class LegalProofCache:
                             os.lstat(record_path)
                         except FileNotFoundError:
                             missing = True
-                        if self._disk_index_stamp is None:
+                        if legacy_index and self._disk_index_stamp is None:
                             # Preserve legacy selections in an explicit generation
                             # before a new record can appear in the directory scan.
                             # This also anchors an empty cache's first transaction.
@@ -1410,7 +1410,7 @@ class LegalProofCache:
                     if missing:
                         created_record = record_path
                     if record_path is not None:
-                        # The record must survive before a durable index can refer to it.
+                        # Cold exact-CID replay also needs this file after index cutover.
                         _sync_directory(record_path.parent)
                     # Nested dictionaries can still change during I/O, including
                     # on in-memory puts that retain the supplied record.
@@ -1430,7 +1430,7 @@ class LegalProofCache:
                         # selector. Remove only the payload of this failed put.
                         created_record.unlink(missing_ok=True)
                     raise
-                if record_path is not None:
+                if record_path is not None and legacy_index:
                     # The index already refers to the record. A sync failure
                     # leaves durability uncertain and must preserve the payload.
                     self._disk_selectors_need_reload = True
@@ -1890,6 +1890,27 @@ class LegalProofCache:
             if cache_root is not None and target.match("*.json") and directory == (cache_root / "records").resolve():
                 raise LegalProofCacheError("cannot export a proof index into the record directory")
 
+        def write_export(snapshot: Mapping[str, Any]) -> bytes:
+            # An unchanged index stamp says nothing about restored proof files.
+            # Check every listed revision, including superseded proofs, without
+            # refreshing selectors or admitting unlisted files into the export.
+            generations: dict[Path, tuple[int, ...]] = {}
+            if cache_root is not None:
+                for cid in snapshot["record_cids"]:
+                    proof = cache_root / "records" / _record_filename(cid)
+                    generation = _record_generation(proof)
+                    if self._load_record_file(proof, generation).content_cid != cid:
+                        raise LegalProofIntegrityError("proof record CID does not match exported index")
+                    generations[proof] = generation
+
+            def check_snapshot() -> None:
+                for proof, generation in generations.items():
+                    if _record_generation(proof) != generation:
+                        raise LegalProofIntegrityError("proof record changed during index export")
+                check_destination()
+
+            return _atomic_write_json(destination, snapshot, before_replace=check_snapshot)
+
         check_destination()
         writes_durable_index = (
             index_path is not None and target.name == index_path.name and directory == cache_root
@@ -1906,12 +1927,12 @@ class LegalProofCache:
             payload = self._index_snapshot()
             payload.update(export_only=True, legacy_file_authoritative=False, owner_task_id="DQK-067")
             if writes_durable_index:
-                written_index = _atomic_write_json(destination, payload, before_replace=check_destination)
+                written_index = write_export(payload)
                 self._disk_index_stamp = self._published_index_stamp(written_index)
                 if self._disk_index_stamp is None:
                     self._disk_selectors_need_reload = True
         if not writes_durable_index:
-            _atomic_write_json(destination, payload, before_replace=check_destination)
+            write_export(payload)
         return {
             "path": str(target),
             "operation": "export_index_json_compat",

@@ -11823,7 +11823,7 @@
       "successor_evidence_id": "parent-shared-native-20261020-01"
     }
   ],
-  "last_updated_at_utc": "2026-12-19T05:28:04+00:00",
+  "last_updated_at_utc": "2026-12-19T07:18:07+00:00",
   "limits": [
     "Selected current owners and selected evidence references; a curated navigation catalog, not an exhaustive audit or a second task board.",
     "Recorded hashes are historical observations. Check validates explicit paths/APIs, not numerical qualification.",
@@ -42069,6 +42069,28 @@
       "required_for_catalog_check": false,
       "root": "artifact_workspace",
       "scope": "Replayed 1955 TRAIN occurrences. Verified 1946 exact literal copies. Strict boundaries rejected 106 last-cue errors, including 102 exact strings. The 224 unmarked hypotheses yielded 672 structural checks, 448 rejected substitutions and 224 graph-assisted position matches. The 1722 marked copies remain outside family comparison. No legal acceptance, held-out result or model promotion.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "evidence_ordinal": 731,
+      "id": "ipfs-uscode-separated-period-comparison-20261219-v1",
+      "observed_bytes": 19894,
+      "observed_sha256": "507dd35b8addd1f10f254f6f96e858731f5f9891f00c7a3b145858c23da6af06",
+      "path": "/home/barberb/lift_coding/workspace/uscode-native-release-ziDJfHBK/ipfs_uscode/ipfs-uscode-period-comparison-20261219-v1.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "Reused three frozen checkpoints on 9517 training positions outside the six earlier caches. Lean checked 9509 literal copies and 936 structural statements for 312 unflagged inputs. Section search recovered 299 original positions and withheld 13. No semantic, legal or held-out credit.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "evidence_ordinal": 732,
+      "id": "typed-compact-raw-source-replay-20261219-v1",
+      "observed_bytes": 24357,
+      "observed_sha256": "7b143858ed3486acd2bd5decd6fdd38243c1dfe22404d52b940bfb2edc9add00",
+      "path": "/home/barberb/lift_coding/workspace/uscode-native-release-ziDJfHBK/ipfs_uscode/ipfs-uscode-typed-owner-replay-20261219-v1.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "Rechecked 176 producer dependencies, 177 raw-file hashes, six drift cases and the mixed implication error. Counted 2896 distinct passes and 127 skips on the exact typed syntax update. No checkpoint, native, or legal qualification.",
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
     }
   ]

@@ -657,6 +657,19 @@ class VerificationCacheLookup:
         }
 
 
+def _lookup_is_final(lookup: VerificationCacheLookup) -> bool:
+    # Preserve withheld evidence. An ordinary candidate can still be
+    # upgraded when the caller requires a different result authority.
+    return (
+        lookup.usable
+        or lookup.reason in {CacheLookupReason.INSUFFICIENT_AUTHORITY, CacheLookupReason.REJECTED}
+        or (
+            lookup.reason is CacheLookupReason.AUTHORITY_MISMATCH
+            and (lookup.entry is None or lookup.entry.result_authority is not ResultAuthority.CANDIDATE)
+        )
+    )
+
+
 @dataclass
 class _Flight:
     event: threading.Event = field(default_factory=threading.Event)
@@ -1045,7 +1058,7 @@ class ExactVerificationCache:
             max_evidence_authority=max_evidence_authority,
             now=now,
         )
-        if existing.usable:
+        if _lookup_is_final(existing):
             return existing
 
         leader = False
@@ -1058,7 +1071,7 @@ class ExactVerificationCache:
                 max_evidence_authority=max_evidence_authority,
                 now=now,
             )
-            if recheck.usable:
+            if _lookup_is_final(recheck):
                 return recheck
             existing_flight = self._flights.get(key.digest)
             if existing_flight is None:
