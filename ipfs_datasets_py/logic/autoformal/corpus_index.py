@@ -4209,7 +4209,8 @@ def _effect_role(site,lo,hi):
     if "effect" in site:
         positions = site["effect"]["positions"]
     else:
-        positions = {k+str(i):v[k] for i,v in enumerate(site["analysis"]["sites"]) for k in ("marker","locator")}
+        positions = {k+str(i):v[k] for i,v in enumerate(site["analysis"]["sites"])
+                     for k in (("marker","operator","following") if "operator" in v else ("marker","locator"))}
     matches = [(name,"whole" if (a,b)==(left,right) else "inside")
                for name,(a,b) in positions.items() if a<=left<right<=b]
     from .uscode_uslm import require

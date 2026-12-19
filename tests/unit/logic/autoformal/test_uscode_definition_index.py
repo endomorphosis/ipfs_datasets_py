@@ -19,6 +19,13 @@ def test_finite_scope_frames_preserve_distinct_verbs_utf8_and_overlapping_candid
     edges = dict(mention_candidates=[dict(range=span,candidates=[dict(definition_id=k) for k in ("a","b")])],
                  references=[dict(range=[body.index("vote"),body.index("vote")+4])])
     counts = Counter()
+    assert ci._effect_role(site,*span)==("marker0","inside")
+    assert ci._effect_role(site,*edges["references"][0]["range"])==("following0","inside")
+    start = body.index("may")
+    assert ci._effect_role(site,start,start+3)==("operator0","whole")
+    assert ci._effect_role(site,start-1,start+3)==("unassigned","boundary")
+    second = body.index("is absent")
+    assert ci._effect_role(site,second,second+2)==("operator1","whole")
     a,b = ci._finite_scope_links(site,ctx,edges,counts)
     assert a["definitions"]==["a","b"] and a["references"]["following"]==[0]
     assert a["spans"]["operator"]["text"]=="may" and a["spans"]["marker"]["utf8_start"]==6
