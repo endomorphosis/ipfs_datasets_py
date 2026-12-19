@@ -3592,3 +3592,165 @@ def test_paired_explicit_subjects_do_not_skip_disallowed_action():
            _ground_terms("may", "send", suffix="copies")]
     with pytest.raises(pilot.Refusal, match="printed_action_needs_context"):
         pilot.paired_modal_wording_options(bad, explicit_subjects=True)
+
+
+def _digit_rows(*rows):
+    return [dict(p, teacher_forcing=False, target_access=False, training_executed=False,
+                 sample_memory_used=False, latent_input_enabled=False, source_input_conditioned=True,
+                 qualified=False, admitted=False, formalized=False, roundtrip_ok=False,
+                 proof_authority=False, semantic_correctness_verified=False, publication_performed=False,
+                 promotion_performed=False) for p in rows]
+
+
+def _digit_abstain(p):
+    return dict(p, canonical_ir=None, status="abstained", reason="ambiguous")
+
+
+def test_digit_selector_retains_original_predictions_and_never_replaces_bound_rows():
+    src, pred = _literal_prediction("The agency", "shall", "retain", "3 records")
+    good = _digit_rows(pred)
+    bad = deepcopy(good)
+    bad[0]["canonical_ir"]["rules"][0]["object"] = "4 records"
+    base = deepcopy([src, good, bad])
+    a, b = "a"*64, "b"*64
+    for first, second, selected, count in (
+        (good, good, a, 1), (good, bad, a, 1), (bad, good, b, 2), (bad, bad, None, 2),
+        ([_digit_abstain(good[0])], good, b, 2),
+    ):
+        result = pilot.select_indexed_literal_prediction(src, (a, first), fallback=(b, second))
+        assert result["selected_sha256"] == selected
+        assert len(result["attempts"]) == count
+        assert result["attempts"][0]["rows"] == first
+        if count == 2:
+            assert result["attempts"][0]["reason"]
+            assert result["attempts"][1]["rows"] == second
+        assert result["formalized"] is result["admitted"] is result["source_semantics_verified"] is False
+        if selected:
+            q = pilot.indexed_request_for_prediction(src, pred, selected)
+            assert result["requests"] == [dict(q, family=f) for f in pilot.FAMILIES]
+        else:
+            assert not result["requests"]
+    assert [src, good, bad] == base
+
+
+def test_digit_selector_refuses_mixed_pairs_and_accepts_complete_atomic_pair():
+    src, both = _printed_pair(x="3 records")
+    good = _digit_rows(*both)
+    a, b = "a"*64, "b"*64
+    first = [good[0], _digit_abstain(good[1])]
+    second = [_digit_abstain(good[0]), good[1]]
+    r = pilot.select_indexed_literal_prediction(src, (a, first), fallback=(b, second), explicit_subjects=True)
+    assert not r["requests"] and r["selected_sha256"] is None
+    assert [z["reason"] for z in r["attempts"]] == ["ambiguous", "ambiguous"]
+    r = pilot.select_indexed_literal_prediction(src, (a, first), fallback=(b, good), explicit_subjects=True)
+    assert r["selected_sha256"] == b
+    expected = pilot.paired_modal_requests_for_predictions(src, good, b, explicit_subjects=True)
+    assert r["requests"] == expected["requests"] and len(r["requests"]) == 6
+
+
+@pytest.mark.parametrize("fault", ["source", "row", "grant", "typed", "missing", "abstain", "same", "empty",
+                                   "pair_flag", "prior", "extra", "target", "other"])
+def test_digit_selector_does_not_treat_invalid_inputs_as_baseline_refusals(fault):
+    src, pred = _literal_prediction("The agency", "shall", "retain", "3 records")
+    good = _digit_rows(pred)
+    p, = deepcopy(good)
+    a, b = "a"*64, "b"*64
+    if fault == "source":
+        src["source_text"] += "!"
+    elif fault == "row":
+        p["source_sha256"] = a
+    elif fault == "grant":
+        p["admitted"] = True
+    elif fault == "typed":
+        p["formalized"] = 0
+    elif fault == "missing":
+        p.pop("teacher_forcing")
+    elif fault == "abstain":
+        p["status"] = "abstained"
+    elif fault == "same":
+        b = a
+    elif fault == "prior":
+        p["checkpoint_sha256"] = b
+    elif fault == "extra":
+        src["gold"] = "not allowed"
+    elif fault == "target":
+        p["target_access"] = True
+    elif fault == "other":
+        p = _digit_abstain(p)
+        good[0]["source_input_conditioned"] = False
+    with pytest.raises(pilot.Refusal):
+        pilot.select_indexed_literal_prediction(src, (a, [] if fault == "empty" else [p]),
+                                                fallback=(b, good), explicit_subjects=1 if fault == "pair_flag" else False)
+
+
+@pytest.mark.parametrize("obj", ["records", "𝟛 records", "三 records"])
+def test_digit_selector_skips_non_ascii_quantities(obj):
+    src, pred = _literal_prediction("The agency", "shall", "retain", obj)
+    good = _digit_rows(pred)
+    p = [_digit_abstain(good[0])]
+    r = pilot.select_indexed_literal_prediction(src, ("a"*64, p), fallback=("b"*64, good))
+    assert r["selected_sha256"] is None and len(r["attempts"]) == 1
+    assert not r["requests"] and r["digit_eligible"] is False
+
+
+@pytest.mark.parametrize("paired", [False, True])
+def test_digit_batch_routes_only_eligible_refusals_in_order(monkeypatch, paired):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_grounding as g
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_digit_residual as d
+    groups = []
+    sources = []
+    for i, obj in enumerate(("3 records", "records", "4 records", "5 records")):
+        if paired:
+            s, preds = _printed_pair(x=obj)
+        else:
+            s, p = _literal_prediction("The agency", "shall", "retain", obj)
+            preds = [p]
+        groups.append(_digit_rows(*preds))
+        sources.append(dict(s, id=str(i)))
+    original = deepcopy(groups)
+    for i in (1, 2, 3):
+        original[i][-1] = _digit_abstain(original[i][-1])
+    first = [p for rows in original for p in rows]
+    later = [p for rows in groups[2:] for p in rows]
+    calls = []
+    cp = {"fictional": True}
+    a = g.checkpoint_digest(cp)
+    b = hashlib.sha256(b"fixture").hexdigest()
+
+    class Frozen:
+        def __init__(self, checkpoint):
+            assert checkpoint == cp
+
+        def decode_formal_logic(self, texts):
+            calls.append(("parent", texts))
+            return dict(checkpoint_sha256=a, rows=deepcopy(first[:len(texts)]))
+
+    def trial(texts, *, checkpoint, checkpoint_sha256, program_bytes, program_sha256):
+        calls.append(("program", texts))
+        assert checkpoint == cp and checkpoint_sha256 == a and program_bytes == b"fixture" and program_sha256 == b
+        return dict(checkpoint_sha256=a, program_sha256=b, rows=deepcopy(later), lookup_calls=2*len(texts),
+                    state_sha256="c"*64, weight_sha256="d"*64)
+
+    monkeypatch.setattr(g, "GroundedSpanDecoder", Frozen)
+    monkeypatch.setattr(d, "decode_digit_program", trial)
+    cfg = dict(checkpoint=cp, checkpoint_sha256=a, program_bytes=b"fixture",
+               program_sha256=b, explicit_subjects=paired)
+    before = deepcopy(sources)
+    r = pilot.decode_indexed_with_digit_fallback(sources, **cfg)
+    assert [q["selected_sha256"] for q in r["results"]] == [a, None, b, b]
+    assert [len(q["attempts"]) for q in r["results"]] == [1, 1, 2, 2]
+    assert r["parent_views"] == len(first) and r["intervention_views"] == len(later)
+    assert r["intervention"]["lookup_calls"] == 2*len(later)
+    assert [k for k, _ in calls] == ["parent", "program"]
+    for (_, texts), expected in zip(calls, (first, later), strict=True):
+        assert [hashlib.sha256(t.encode()).hexdigest() for t in texts] == [p["source_sha256"] for p in expected]
+    assert before == sources
+    calls.clear()
+    z = pilot.decode_indexed_with_digit_fallback(sources[:2], **cfg)
+    assert [k for k, _ in calls] == ["parent"] and not z["intervention_views"] and z["intervention"] is None
+    calls.clear()
+    for batch, change in (([], {}), (sources*17, {}), ([sources[0]]*2, {}), (sources, {"checkpoint_sha256": b}),
+                          (sources, {"program_bytes": b"edited"}), (sources, {"explicit_subjects": 1})):
+        with pytest.raises(pilot.Refusal):
+            pilot.decode_indexed_with_digit_fallback(batch, **dict(cfg, **change))
+    assert not calls

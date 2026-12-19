@@ -11,14 +11,14 @@ from . import test_legal_compact_content_completion_budget_v1 as authored
 from ipfs_datasets_py.logic.formalization.autoencoder import legal_compact_content_completion_budget_v3 as subject
 
 
-HELPER_SHA = "16bc92b658f4085b277a8d7de5285fa871f0ad666601d563330fbad13c67ef9a"
+HELPER_SHA = "62a7c9b4ebd3df3a02cec30315a02f437137cbb6ac2fb8b0bd86a195d69e8b8f"
 codec = authored.codec
 
 
 def helper_fence():
     path = Path(__file__).absolute().with_name("test_legal_compact_content_completion_budget_v1.py")
     assert type(authored.__file__) is str and Path(authored.__file__).absolute() == path
-    assert path.resolve(strict=True) == path and path.stat().st_size == 15521
+    assert path.resolve(strict=True) == path and path.stat().st_size == 15516
     assert hashlib.sha256(path.read_bytes()).hexdigest() == HELPER_SHA
 
 

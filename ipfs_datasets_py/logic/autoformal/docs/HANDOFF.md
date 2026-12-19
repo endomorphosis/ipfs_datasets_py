@@ -1,5 +1,13 @@
 # Current handoff
 
+## Recover a missed digit without changing a bound reading
+
+The [digit replay guide](guides/uscode_source_coordinates.md#retrying-a-digit-refusal) links the parent model, 13 intervention snapshots and the corresponding proof cache. Use `decode_indexed_with_digit_fallback` for source-only replay. Keep the parent first. Replacing it outright lost 129 previously bound readings with digits. A replay of 2,916 single-cue inputs and 118 two-subject inputs verified the selection rule on the installed implementation. The older Lean results stay attached to their original executable revision.
+
+The compact source and receipt paths now check the current embedding producer and worker. Read the current cache and crosswalk through both coordinate profiles. The owning tests exercise same-length changes to isolated copies and preserve the refusal for a historical producer. Keep saved dossiers paired with their original byte identities.
+
+The next comparison needs a disjoint, unopened split and independently checked scope, subjects, exceptions and references. A match to printed wording alone cannot settle any of those decisions.
+
 ## Check current V12 admission around retained role reads
 
 The original V12 child can reopen its four internally retained transports

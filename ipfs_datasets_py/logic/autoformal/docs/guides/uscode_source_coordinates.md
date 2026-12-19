@@ -1,5 +1,55 @@
 # Exact supplied-text coordinates for U.S. Code spans
 
+## Retrying a digit refusal
+
+A failed reading can omit part of a number. On the training split a temporary change to the ten ASCII digit embeddings repaired some omissions. Applying it everywhere also lost 129 previously bound readings with digits. The optional second pass therefore runs only on eligible refusals. It keeps the parent checkpoint intact.
+
+### Replay one batch
+
+Use the existing `justicedao/ipfs_uscode` GraphRAG release at `91ca1838853ac82d7a12dd4ab47d9686f47667f9`. Keep the release, section, parent record and exact span coordinates alongside each source. Pass the input identifier, unmodified text and UTF-8 digest only. The decoder receives no reference answer.
+
+1. Retrieve the [frozen checkpoint](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/e592c53f68747492d97cb1821e1c4de691b801d6/experiments/20261218-ipfs-uscode-layouts-v1/checkpoints/legal_span_grounding/28f5655153096e7fec15f31df76c8388807b099665e1d72db679b53df60877aa.json.gz) and the [digit snapshot](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/218676240649fa75c0b28625179535c333512e99/experiments/20261219-ipfs-uscode-numerals-v1/weights/ce-64.json.gz) once. The [model package](https://huggingface.co/Publicus/legal-ir-autoencoder/tree/218676240649fa75c0b28625179535c333512e99/experiments/20261219-ipfs-uscode-numerals-v1) includes an offline verifier, the control arms and the other snapshots.
+2. Check the package against index SHA-256 `c7287ff9d08288ec3ff2416dc6c095f56968634849c5d1ea8a5207af452b5286`. Decompress both files to local JSON files. The call below pins the decompressed bytes independently. It expects the existing local CPU validation environment.
+3. Supply one to 64 distinct source IDs per call. For two explicitly printed subjects, pass `explicit_subjects=True` and the complete original passage. The example uses fictional text to show the input contract.
+
+```python
+import hashlib
+from pathlib import Path
+from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_grounding
+from scripts.ops.legal_ir.check_legal_uscode_family_bridge import decode_indexed_with_digit_fallback
+
+parent = "28f5655153096e7fec15f31df76c8388807b099665e1d72db679b53df60877aa"
+program = "5b7a9cafcd293ece75dec371b7c37cc309e6f3f148be26f64993b88dd567f6b4"
+text = "The clerk shall retain 3 copies."
+source = dict(id="fictional-3", source_text=text,
+              source_sha256=hashlib.sha256(text.encode("utf-8")).hexdigest())
+batch = decode_indexed_with_digit_fallback(
+    [source],
+    checkpoint=legal_span_grounding.load_checkpoint("parent.json", expected_sha256=parent),
+    checkpoint_sha256=parent,
+    program_bytes=Path("ce-64.json").read_bytes(),
+    program_sha256=program,
+)
+selection = batch["results"][0]
+```
+
+Inspect `attempts`, `selected_sha256` and `requests` together. The first successful reading wins. Only a refusal with an ASCII digit in a view gets a second attempt. If the second attempt also fails, the requests stay empty. A pair must come from one complete attempt. Combining a parent subject with a different program's action would break that guarantee. The three family requests (`deontic_fol`, `tdfol`, `dcec`) still require their own downstream checks.
+
+### What the experiment measured
+
+The parent has 9,018 parameters. A fixed intervention touched 120 values in ten rows, using 480 fictional training examples. The chosen cross-entropy arm reached 79 of 80 digit cases on each of two synthetic evaluation sets and preserved all 160 anchors per set. The local replay restored all 13 snapshots. None replaced the parent.
+
+| Training observations | Parent bound | Fallback bound |
+| --- | ---: | ---: |
+| 103,635 single-cue passages with digits | 102,923 | 103,076 |
+| 118 candidates with two printed subjects | 117 | 118 |
+
+Out of 712 eligible single-cue refusals, 153 gained a reading. Counting each refused passage at its full character length, the loss on digit-bearing passages fell from 290,046 to 248,469 characters out of 37,235,235. This measures refusal cost. A literal match cannot establish legal equivalence. Across 175,766 single-cue training positions the policy leaves 765 refusals. The audit scored all 103,635 positions with digits and 1,024 controls. It carried forward 71,107 unaffected positions from earlier observations. The integrated replay separately checked the original requests for 2,916 single-cue inputs and all 118 pairs.
+
+The [Lean and retrieval cache](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/dd61a424fcb28b6d14abdeb526e8e5ca05216533/experiments/20261219-ipfs-uscode-digit-inverses-v1) covers the 154 additions in 141 parent records. Its index SHA-256 is `9f4c58823471d05c0ab978fc6f723133d3d6c4a7c9d92e19607b2dcdc9fdd2c0`. Lean 4.34.1 reported 478 named declarations with empty axiom lists. All 308 changed claims failed. The reverse lookup recovered 152 original locations from wording alone and all 154 with section context, covering 41,655 characters without edits. Two equal-wording substitutions pointed to other occurrences.
+
+These checks concern selected interpretations and original source locations. No held-out U.S. Code records were used. The cache records the original runs at `a4f2cc3fdbcc883a442bad627a0dc501e1ff188b`. The later source-only adapter replay at `9f6c233602a10a866b2608908485010ff091c9dc` retained the same selected requests. Neither result certifies legal meaning or a complete title.
+
 ## Two printed subjects
 
 Consider the fictional sentence “The agency shall retain notices and the records, and the clerk may send copies.” Removing the comma introduces another possible boundary before “the records”. The printed profile retains the unambiguous punctuation choices. It refuses to choose between possible subjects in the unpunctuated version.
