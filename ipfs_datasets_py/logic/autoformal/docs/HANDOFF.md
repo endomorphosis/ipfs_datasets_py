@@ -12660,6 +12660,8 @@ Direct and nested split views now refuse a malformed saved guard object, violati
 
 The official V2 response guide now points to the published signed-response CLI, history and binding assessment, and the signed fictional controls for exact source identity and revocation. The six Title 10 requests still await independently signed responses.
 
+Source-bound admission now refuses a civil date and UTC legal-as-of separated by more than one calendar day. It preserves both declarations and the existing deadline checks. Signed fictional tests exercise both sides of the date boundary, mixed admission and direct official source lineage.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer

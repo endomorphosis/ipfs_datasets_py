@@ -1939,6 +1939,46 @@ def test_bound_norm_component_fictional_positive_reaches_existing_consumer_witho
     assert binding.receipt()["training_mask"] == binding.receipt()["evaluation_gold_mask"] == 0
 
 
+@pytest.mark.parametrize(
+    "instant,consistent",
+    [
+        ("2026-10-14T23:00:00Z", True),
+        ("2026-10-16T01:00:00Z", True),
+        ("2026-10-13T23:59:59Z", False),
+        ("2026-10-17T00:00:00Z", False),
+    ],
+)
+def test_bound_norm_component_rejects_incompatible_civil_and_utc_applicability(
+        owner, lir02_complete_handoff_case, instant, consistent):
+    from ipfs_datasets_py.logic.autoformal import legal_norm_content_adjudication_v1 as admission
+
+    seed = lir02_complete_handoff_case
+    fixture = seed["norm_fixture"]
+    case = fixture.clone_source(seed["case"])
+    context = case["declaration"]["governing_context"]
+    context["legal_as_of_utc"] = instant
+    fixture.reviewed_refresh_signed_preparation_v2(admission, case)
+    assert fixture.assess_reviewed_fixture_v2(admission, case)["semantic_use_eligible"] is True
+    arguments = _lir02_arguments(seed)
+    arguments["norm_preparation_inputs"] = {
+        "declaration": case["declaration"], **fixture.reviewed_prepare_arguments_v2(case),
+    }
+    for link in arguments["unit_bindings"]:
+        assert link["legal_as_of_civil_date"] == "2026-10-15"
+        link["governing_context"] = deepcopy(context)
+    _lir02_repin(arguments)
+
+    if not consistent:
+        with pytest.raises(ValueError, match="incompatible civil and UTC legal-as-of"):
+            _lir02_prepare(owner, arguments)
+        return
+    report = _lir02_prepare(owner, arguments)
+    assert report["norm_preparation"] == case["preparation"]
+    assert all(row["declared_legal_as_of_civil_date"] == "2026-10-15"
+               and row["known_input"]["governing_context"]["legal_as_of_utc"] == instant
+               for row in report["context_bindings"])
+
+
 @pytest.mark.parametrize("cross_at", ["prepare", "callback_exit"])
 def test_bound_norm_component_refuses_at_its_signed_review_expiry(
         owner, lir02_complete_handoff_case, cross_at):

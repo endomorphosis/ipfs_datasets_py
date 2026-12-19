@@ -873,8 +873,12 @@ def _prepare_bound_norm_component(binding_report, *, binding_replay_inputs,
                 'occurrence_cid': unit['occurrence']['record_cid'],
                 'document_revision': unit['document_revision']},
             known_governing_context=context)
-        # Civil legal date and the explicit UTC context are separate declarations.
-        # Do not derive an unavailable civil date from an operational UTC clock.
+        # Preserve both declarations. A UTC offset can cross one date boundary,
+        # so do not assume a particular time zone for adjacent dates.
+        civil_as_of = date.fromisoformat(link['legal_as_of_civil_date'])
+        utc_as_of = date.fromisoformat(context['legal_as_of_utc'][:10])
+        if abs((civil_as_of - utc_as_of).days) > 1:
+            _fail('incompatible civil and UTC legal-as-of dates')
         old_context = _selected(choice['context_ref'], catalog, 'original occurrence context')
         supplied = source_records.validate_context_declaration(link['context_declaration'],
             source_occurrence=unit['occurrence'], expected_occurrence_cid=unit['occurrence']['record_cid'])
