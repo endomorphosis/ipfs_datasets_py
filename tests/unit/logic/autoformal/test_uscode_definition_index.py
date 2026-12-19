@@ -17,6 +17,48 @@ def context(text):
                     "sha256": u.sha(text.encode())}, ({"node": 1}, {"node": 3}, {"node": 10}))
 
 
+def test_grouped_source_uses_printed_depth_without_providing_labels(tmp_path, monkeypatch):
+    folder = tmp_path / "lean/library"
+    folder.mkdir(parents=True)
+    table = folder / "nested.tsv"
+    reader = folder / "USCodeNested.lean"
+    reader.write_text("namespace Test\nend Test\n")
+    table.write_text("S\tn0\t2.1.3.6,0,2.0.3.6,0,0\n"
+                     "X\tusc02.xml\t27\tn0\t-\t-\t8,3,9,5,7\n")
+    def pin(path):
+        return dict(path=str(path.relative_to(tmp_path)), bytes=path.stat().st_size, sha256=u.file_sha(path))
+    index = tmp_path / "lean/index.jsonl"
+    index.write_bytes(u.wire(dict(**pin(reader), role="library", inputs=[pin(table)])))
+    monkeypatch.setattr(ci, "_PUBLIC_LEAN_INDEX", u.file_sha(index))
+    text = ["In June—", "one; and", "in April—", "three; or", "four."]
+    def blocks(path, member):
+        for i, s in enumerate(text):
+            yield "usc02.xml", 27+i, s, [(27+i, 33+i, 100)]
+    monkeypatch.setattr(u, "published_body_blocks", blocks)
+    result = ci.published_group(tmp_path, "tree", "usc02.xml", 27)
+    assert result["text"] == "In June—\n one; and\n in April—\n  three; or\n  four."
+    assert result["nodes"] == list(range(33,38))
+    assert result["block_sha256"] == [u.sha(s.encode()) for s in text]
+    assert not result["continuation"] and result["blocks"] == 5
+    with pytest.raises(ValueError, match="missing or ambiguous"):
+        ci.published_group(tmp_path, "tree", "usc02.xml", 28)
+    with pytest.raises(ValueError, match="expected list"):
+        ci.published_group(tmp_path, "ground", "usc02.xml", 27)
+    table.write_bytes(table.read_bytes().replace(b"2.1.", b"2.0."))
+    with pytest.raises(ValueError, match="changed group"):
+        ci.published_group(tmp_path, "tree", "usc02.xml", 27)
+
+
+def test_group_ranges_keep_continuation_and_reject_repeat(tmp_path):
+    p = tmp_path / "enumerations.tsv"
+    row = "L\tusc01.xml\t84\tg0\t0,1,2\t3,19,20,15\t2\tintro\t0\t0\t0\t0\t0\t0\n"
+    p.write_text(row)
+    assert list(ci._published_group_ranges(p, "E", None)) == [("usc01.xml",84,[0]*4,True)]
+    p.write_text(row+row)
+    with pytest.raises(ValueError, match="shifted group"):
+        list(ci._published_group_ranges(p, "E", None))
+
+
 def test_unresolved_competitors_scopes_and_exact_case():
     rows = [item(11), item(12, "Fruit"), item(13, node=3), item(14, node=5)]
     labels = list(ci._scope_entries(rows))

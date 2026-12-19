@@ -12,6 +12,73 @@ from pathlib import Path
 from . import autoencoder_paired_copy as shared
 
 
+def infer_paired_copy_batch(loaded, sources, direction, *, max_new_tokens):
+    """Free greedy CPU inference with one private copy alphabet per input.
+
+    The result of a vectorized GRU is not assumed bitwise equal to a sequence
+    of single calls. Replay narrow top-two margins on the scalar reference
+    path. Report every such event, including changes. No expected outputs
+    or legal grammar enter this kernel.
+    """
+    import torch
+
+    check = shared._require
+    check(direction in ("encode", "decode"), "unknown paired direction")
+    check(type(sources) in (list, tuple) and 1 <= len(sources) <= 64, "bounded batch required")
+    check(type(max_new_tokens) is int and 1 <= max_new_tokens <= shared.MAX_TOKENS, "bounded length required")
+    model, config = loaded["model"], loaded["config"]
+    vocabulary = config["vocabulary"]
+    words = [shared.tokenize(s) for s in sources]
+    check(all(len(row) < shared.MAX_TOKENS for row in words), "source must leave room for direction token")
+    # The padding code is shared with training. Its target field stays empty.
+    inputs = [({"direction": direction}, tokens, ()) for tokens in words]
+    ids, lengths, copied, _, mask, width, _ = shared._batch(torch, inputs, vocabulary)
+    alphabets = [vocabulary + shared._source_ids(tokens, vocabulary, direction)[2] for tokens in words]
+    n = len(words)
+    model.eval()
+    with torch.inference_mode():
+        encoded, hidden = model.encode(ids, lengths)
+        active = torch.ones(n, dtype=torch.bool)
+        current = torch.ones((n, 1), dtype=torch.long)
+        history = []
+        smallest = torch.ones(n)
+        for _ in range(max_new_tokens):
+            p, hidden, gen, copy, attention, gate = model.decode(current, hidden, encoded, mask, copied, width)
+            check(all(bool(torch.isfinite(t).all()) for t in (p, gen, copy, attention, gate, hidden)),
+                  "nonfinite copy inference probabilities")
+            scores = p[:, -1]
+            two = scores.topk(2).values
+            smallest = torch.where(active, torch.minimum(smallest, two[:, 0] - two[:, 1]), smallest)
+            chosen = scores.argmax(dim=-1)
+            history.append(chosen)
+            active = active & (chosen >= len(shared.SPECIAL))
+            if not bool(active.any()):
+                break
+            current = chosen[:, None]
+    rows = []
+    for text, alphabet, path, margin in zip(sources, alphabets, torch.stack(history, dim=1).tolist(),
+                                            smallest.tolist(), strict=True):
+        tokens, ended = [], False
+        for index in path:
+            check(0 <= index < len(alphabet), "nonlocal copy slot")
+            if index == 2:
+                ended = True
+                break
+            tokens.append(alphabet[index])
+            if index < len(shared.SPECIAL):
+                break
+        valid = ended and tokens and not any(t in shared.SPECIAL for t in tokens)
+        status = "generated" if valid else "invalid_or_incomplete_output"
+        recheck, changed = n > 1 and margin <= 0.0001, False
+        if recheck:
+            ref = shared._generate(model, config, text, direction, max_new_tokens)
+            changed = (tokens, ended, status) != (ref["tokens"], ref["ended"], ref["status"])
+            tokens, ended, status = ref["tokens"], ref["ended"], ref["status"]
+        rows.append(dict(tokens=tokens, ended=ended, status=status, batch_size=n,
+                         scalar_recheck=recheck, scalar_changed=changed, teacher_forcing=False, target_access=False))
+    return rows
+
+
 def infer_paired_copy_beam(descriptor, source, direction, *, beam_width=8,
                            max_new_tokens=96, weight_ablation=None):
     """Return independently scored learned alternatives for downstream checking."""

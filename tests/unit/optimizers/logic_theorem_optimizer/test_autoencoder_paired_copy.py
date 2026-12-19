@@ -41,6 +41,42 @@ def checkpoint(tmp_path_factory):
     return descriptor
 
 
+def test_parallel_free_inference_preserves_local_unknowns_and_bounds(checkpoint):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.autoencoder_paired_search import infer_paired_copy_batch
+    loaded = copy.load_paired_copy(checkpoint)
+    lines = ["agent must inspect ocean .", "user must update apple .", "child must update glass .",
+             "agent must inspect cupboard quickly .", "agent must inspect ocean ."]
+    for direction in ("encode", "decode"):
+        result = infer_paired_copy_batch(loaded, lines, direction, max_new_tokens=50)
+        for row, value in zip(result, lines, strict=True):
+            single = copy._generate(loaded["model"],loaded["config"],value,direction,50)
+            assert all(row[k] == single[k] for k in ("status", "ended", "tokens"))
+            assert not row["teacher_forcing"] and not row["target_access"]
+            assert set(row["tokens"]) <= set(loaded["config"]["vocabulary"]) | set(copy.tokenize(value))
+        assert result[0] == result[-1]
+    for bad in ([], lines * 14, lines[0], ["<pad>"], ["word " * 192]):
+        with pytest.raises(ValueError):
+            infer_paired_copy_batch(loaded, bad, "encode", max_new_tokens=50)
+    assert not infer_paired_copy_batch(loaded, lines, "encode", max_new_tokens=1)[0]["ended"]
+
+
+def test_vectorized_near_tie_replays_on_original_input(checkpoint, monkeypatch):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.autoencoder_paired_search import infer_paired_copy_batch
+    loaded = copy.load_paired_copy(checkpoint)
+    decode = loaded["model"].decode
+    def tie(*args, **kw):
+        p, *rest = decode(*args, **kw)
+        if len(p) > 1:
+            p.fill_(1 / p.shape[-1])
+        return (p, *rest)
+    monkeypatch.setattr(loaded["model"], "decode", tie)
+    inputs = ["agent must inspect kiwi .", "user must update orange ."]
+    results = infer_paired_copy_batch(loaded, inputs, "encode", max_new_tokens=50)
+    for row, value in zip(results, inputs, strict=True):
+        assert row["scalar_recheck"] and row["scalar_changed"]
+        assert row["tokens"] == copy._generate(loaded["model"], loaded["config"], value, "encode", 50)["tokens"]
+
+
 def test_real_copy_training_uses_both_directions_and_shared_kernel(checkpoint):
     loaded = copy.load_paired_copy(checkpoint)
     training = loaded["training"]

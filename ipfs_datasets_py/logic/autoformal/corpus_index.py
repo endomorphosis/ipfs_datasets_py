@@ -2152,6 +2152,125 @@ def _flat_items(count):
             {0: tuple(range(1, count+1)), **{k: () for k in range(1, count+1)}})
 
 
+_PUBLIC_LEAN_INDEX = "e87934598b1aed7ae045ed8bf1da74012978813d0b2d87c9fdb9c0138a034723"
+_GROUP_PROFILES = {"list": ("F", "USCodeCoordination"), "tree": ("N", "USCodeNested"),
+                   "enumeration": ("E", "USCodeEnumerations")}
+
+
+def _published_group_table(directory, profile):
+    from pathlib import Path
+    import json
+    from .uscode_uslm import require, sha, file_sha
+
+    require(profile in _GROUP_PROFILES, "expected list, enumeration or tree")
+    lane, module = _GROUP_PROFILES[profile]
+    name = next(n for k, _, n in _ITEM_FAMILIES if k == lane)
+    base = Path(directory).absolute()
+    index = base / "lean/index.jsonl"
+    require(index.resolve() == index and index.is_file() and index.stat().st_size <= 1 << 20,
+            "expected the published Lean index")
+    raw = index.read_bytes()
+    require(sha(raw) == _PUBLIC_LEAN_INDEX, "different Lean index")
+    row, = (r for r in map(json.loads, raw.splitlines()) if r["path"] == "lean/library/" + module + ".lean")
+    table, = row["inputs"]
+    require(row["role"] == "library" and table["path"] == "lean/library/" + name, "different group table")
+    for pin in (row, table):
+        p = base / pin["path"]
+        require(p.resolve() == p and p.is_file() and p.stat().st_size == pin["bytes"]
+                and file_sha(p) == pin["sha256"], "changed group reader or table")
+    return lane, p, table["sha256"]
+
+
+def _published_group_ranges(path, lane, member):
+    """Use only the extent and printed hierarchy for input construction.
+
+    The historical tables also contain programs, cues, offsets and labelled
+    operators. None of those fields is rendered as an input token.
+    """
+    from .uscode_uslm import require
+    layouts = {}
+    previous = {}
+    with path.open("rb") as f:
+        for line in f:
+            if line.startswith(b"S\t"):
+                _, key, description = line.decode().removesuffix("\n").split("\t")
+                shape, children = _item_shape(description)
+                levels = [0] * len(shape)
+                for i in range(len(shape)):
+                    for j in children[i]:
+                        levels[j] = levels[i] + 1
+                require(lane == "N" and key not in layouts, "different nested selector")
+                layouts[key] = levels
+            if not line.startswith((b"L\t", b"X\t")):
+                continue
+            row = line.decode().removesuffix("\n").split("\t")
+            name, base = row[1], int(row[2])
+            if member is not None and name != member:
+                continue
+            size = len(row[6 if lane == "N" else 5].split(","))
+            require(base > previous.get(name, 0) and 3 <= size <= 4096, "shifted group selector")
+            previous[name] = base
+            continuation = False
+            if lane == "N":
+                levels = layouts.get(row[3])
+                require(levels and len(levels) == size, "missing nested layout")
+            else:
+                levels = [0] * size
+                if lane == "E":
+                    children = int(row[6])
+                    require(size - children in (1, 2), "different enumeration extent")
+                    continuation = size == children + 2
+            yield name, base, levels, continuation
+
+
+def published_groups(directory, profile, *, member=None):
+    """Recover complete 119-102 sibling groups in the released decoder spelling.
+
+    No labels or expected answers are needed for inference. Exhaust the
+    iterator to check every selected title. Indentation in a tree records
+    printed hierarchy, with one added space per level. A continuation
+    remains a separate block and cannot be used as an extra child.
+    """
+    from itertools import groupby
+    from . import uscode_uslm as u
+    from .uscode_uslm import require, sha, file_sha
+
+    lane, table, digest = _published_group_table(directory, profile)
+    ranges = _published_group_ranges(table, lane, member)
+    first = next(ranges, None)
+    books = u.published_body_blocks(directory, member=member)
+    for name, blocks in groupby(books, lambda row: row[0]):
+        if first is None or first[0] != name:
+            continue
+        material = {b: (text, parts[0][1], parts[0][2]) for _, b, text, parts in blocks}
+        while first and first[0] == name:
+            _, base, levels, continuation = first
+            lines, hashes, nodes = [], [], []
+            for j, level in enumerate(levels):
+                require(base+j in material, "group extends beyond the book")
+                text, node, owner = material[base+j]
+                require(text and material[base][2] == owner and owner > 0, "missing text or different source owner")
+                hashes.append(sha(text.encode()))
+                nodes.append(node)
+                lines.append(" " * level + text)
+            wording = "\n".join(lines)
+            yield dict(member=name, block=base, profile=profile, id=f"{name}:{base}", owner=owner,
+                       blocks=len(lines), nodes=nodes, block_sha256=hashes, text=wording,
+                       text_sha256=sha(wording.encode()), continuation=continuation,
+                       books_sha256=u._PUBLIC_BOOKS_SHA256, table_sha256=digest)
+            first = next(ranges, None)
+    require(first is None and file_sha(table) == digest, "unmatched or changed group table")
+
+
+def published_group(directory, profile, member, block):
+    """Select the lead by its 1-based book coordinate. Never trim a continuation."""
+    from .uscode_uslm import require
+    require(type(block) is int and block > 0 and type(member) is str, "expected a member and positive lead")
+    found = [row for row in published_groups(directory, profile, member=member) if row["block"] == block]
+    require(len(found) == 1, "missing or ambiguous group lead for this profile")
+    return found[0]
+
+
 def _item_cases(shape, children, join):
     """An all-AND path is necessary, an all-OR path sufficient. Test both converses.
 

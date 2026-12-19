@@ -443,6 +443,8 @@
         "build_list_graphs",
         "list_graph_rows",
         "compare_uslm_quotations",
+        "published_groups",
+        "published_group",
         "build_group_items",
         "local_group_items",
         "build_group_forces",
@@ -483,6 +485,29 @@
       "notes": "Verify a partial public paired decoder download and its example files without importing or evaluating code.",
       "task_ids": [
         "LIR-06",
+        "LIR-22"
+      ],
+      "evidence_ids": [
+        "uslm-119-102-development"
+      ]
+    },
+    {
+      "id": "paired-copy-search",
+      "path": "ipfs_datasets_py/optimizers/logic_theorem_optimizer/autoencoder_paired_search.py",
+      "owner_module": "ipfs_datasets_py.optimizers.logic_theorem_optimizer.autoencoder_paired_search",
+      "ownership_role": "existing_single_owner",
+      "required": true,
+      "status": "focused_tests_qualified",
+      "apis": [
+        "infer_paired_copy_beam",
+        "infer_paired_copy_batch"
+      ],
+      "owning_tests": [
+        "tests/unit/optimizers/logic_theorem_optimizer/test_autoencoder_paired_copy.py"
+      ],
+      "notes": "Decode privately scoped copy alphabets on CPU, retaining scalar rechecks and refusals.",
+      "task_ids": [
+        "LIR-15",
         "LIR-22"
       ],
       "evidence_ids": [
@@ -688,6 +713,8 @@
         "paired_release_files",
         "load_paired_release",
         "predict_paired",
+        "predict_paired_batch",
+        "predict_published_groups",
         "standalone_lean",
         "read_paired_term",
         "read_paired_declaration",

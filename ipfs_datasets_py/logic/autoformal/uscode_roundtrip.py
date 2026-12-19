@@ -10156,35 +10156,28 @@ def read_paired_declaration(path, profile, *, line, sha256):
     return _emitted_term(profile, selected.removesuffix(b"\n").decode())
 
 
-def _paired_prediction(loaded, profile, value, direction, reading):
+def _ground_input(value, direction):
+    require(direction == "decode" or _ground_surface(value)[0] is not None, "unsupported ground input")
+    return value, None
+
+
+def _ground_result(tokens, direction, table):
+    if direction == "encode":
+        return lean_term(term_from_tokens(tokens))
+    require(tokens[-1:] == ["."], "unfinished sentence")
+    return " ".join(tokens[:-1]) + "."
+
+
+def _inference_codec(profile, reading):
     from functools import partial
-    if profile == "ground":
-        from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy as pointer
-        if direction == "encode" and _ground_surface(value)[0] is None:
-            return dict(generated=False, status="unsupported_input")
-        result = pointer._generate(loaded["model"], loaded["config"], value, direction, 48)
-        require(result["target_access"] is result["teacher_forcing"] is False, "assisted prediction")
-        status, tokens = result["status"], result["tokens"]
-        if status == "generated":
-            try:
-                if direction == "encode":
-                    rendered = lean_term(term_from_tokens(tokens))
-                else:
-                    require(tokens[-1:] == ["."], "unfinished sentence")
-                    rendered = " ".join(tokens[:-1]) + "."
-                return dict(generated=True, status=status, value=rendered, target_access=False)
-            except ValueError:
-                status = "invalid_prediction"
-        return dict(generated=False, status=status)
-    if profile == "definition":
-        return _definition_generate(loaded, value, direction, reading)
-    if profile == "clause":
-        return _clause_generate(loaded, value, direction, compact=True)
-    if profile == "action":
-        return _action_generate(loaded, value, direction, context="runs")
     if profile in ("list", "enumeration"):
-        return _list_generate(loaded, value, direction, packed="context" if profile == "list" else profile)
-    stream, emit, maximum = {
+        pack = "context" if profile == "list" else profile
+        return partial(_numbered_stream, packed=pack), partial(_numbered_output, packed=pack), 160
+    return {
+        "ground": (_ground_input, _ground_result, 48),
+        "definition": (partial(_encode_definition_input, reading=reading), _from_model, 160),
+        "clause": (partial(_clause_stream, compact=True), _clause_output, 160),
+        "action": (partial(_action_variant, context="runs"), partial(_action_render, context="runs"), 192),
         "attribution": (partial(_attr_stream, runs=True), partial(_attr_output, runs=True), 192),
         "instrument": (_instrument_stream, _instrument_output, 192),
         "quantity": (_quantity_stream, _quantity_output, 35),
@@ -10193,36 +10186,170 @@ def _paired_prediction(loaded, profile, value, direction, reading):
         "noun": (_noun_stream, _noun_output, 191),
         "tree": (*_tree_codec(True), 191),
     }[profile]
-    return _copy_generate(loaded, value, direction, ablation=None, stream_for=stream, emit=emit, maximum=maximum)
 
 
-def predict_paired(loaded, profile, value, direction, *, reading=None):
-    """Run one free neural decode. Malformed predictions have no substitute answer."""
+def _paired_inference(loaded, profile, values, direction, reading, *, batch):
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy as pointer
+
     _paired_codec(profile)
     require(loaded["profile"] == profile, "wrong decoder profile")
     require(direction in ("encode", "decode"), "choose encode or decode")
     require(reading in ("coordinated", "opaque") if profile == "definition" and direction == "encode"
             else reading is None, "a reading applies only to forward definitions and is required there")
-    require(type(value) is str and 0 < len(value.encode()) <= 131072, "bounded input required")
-    result = dict(profile=profile, direction=direction, input_sha256=sha(value.encode()),
-                  state_sha256=loaded["training"]["final_state_sha256"], artifact_sha256=loaded["descriptor"]["sha256"],
-                  generated=False, target_access=False, teacher_forcing=False, fallback_used=False,
-                  lean_checked=False, reading=reading, **_LIMITS)
-    if direction == "decode":
+    require(type(values) in (tuple, list) and 1 <= len(values) <= 64, "expected one to 64 inputs")
+    stream, emit, maximum = _inference_codec(profile, reading)
+    results, requests, pending = [], [], []
+    for value in values:
+        require(type(value) is str and 0 < len(value.encode()) <= 131072, "bounded input required")
+        result = dict(profile=profile, direction=direction, input_sha256=sha(value.encode()),
+                      state_sha256=loaded["training"]["final_state_sha256"],
+                      artifact_sha256=loaded["descriptor"]["sha256"], generated=False,
+                      target_access=False, teacher_forcing=False, fallback_used=False,
+                      lean_checked=False, reading=reading, **_LIMITS)
+        results.append(result)
         try:
-            value = read_paired_term(profile, value)
+            if direction == "decode":
+                value = read_paired_term(profile, value)
+            text, table = stream(value, direction)
+            require(len(pointer.tokenize(text)) < pointer.MAX_TOKENS, "paired input too long")
         except ValueError:
-            return dict(result, status="unsupported_input")
-    prediction = _paired_prediction(loaded, profile, value, direction, reading)
-    if not prediction["generated"]:
-        return dict(result, status=prediction["status"])
-    require(prediction["target_access"] is False, "assisted prediction")
-    if direction == "encode":
+            result.update(status="unsupported_input")
+            continue
+        requests.append(text)
+        pending.append((result, table))
+    if not requests:
+        return results
+    if batch:
+        from ...optimizers.logic_theorem_optimizer import autoencoder_paired_search as search
+        forecasts = search.infer_paired_copy_batch(loaded, requests, direction, max_new_tokens=maximum)
+    else:
+        forecasts = [pointer._generate(loaded["model"], loaded["config"], requests[0], direction, maximum)]
+    for (row, table), pred in zip(pending, forecasts, strict=True):
+        require(pred["target_access"] is pred["teacher_forcing"] is False, "assisted prediction")
+        if batch:
+            row.update({k: pred[k] for k in ("batch_size", "scalar_recheck", "scalar_changed")})
+        row.update(status=pred["status"])
+        if pred["status"] != "generated":
+            continue
         try:
-            read_paired_term(profile, prediction["value"])
+            value = emit(pred["tokens"], direction, table)
+            if direction == "encode":
+                read_paired_term(profile, value)
         except ValueError:
-            return dict(result, status="invalid_prediction")
-    return dict(result, generated=True, status="generated", value=prediction["value"])
+            row.update(status="invalid_prediction")
+        else:
+            row.update(generated=True, value=value)
+    return results
+
+
+def predict_paired(loaded, profile, value, direction, *, reading=None):
+    """Run one free neural decode. Malformed predictions have no substitute answer."""
+    return _paired_inference(loaded, profile, [value], direction, reading, batch=False)[0]
+
+
+def predict_paired_batch(loaded, profile, values, direction, *, reading=None):
+    """Free inference on up to 64 strings. Preserve order and individual refusals.
+
+    Use one profile, direction, hint and data split per call. The caller may
+    pass the successful forward terms to a separate reverse call. No predictions
+    or copy dictionaries are shared between rows. Floating point results can
+    depend on batch composition. Use predict_paired for scalar replay.
+    """
+    return _paired_inference(loaded, profile, values, direction, reading, batch=True)
+
+
+def _source_group_checks(profile, source_text, term):
+    """Check a free prediction against a separate printed-boundary analysis.
+
+    Distinguish recovering the words from preserving operators. In particular
+    a tree verbalizes to the same text after a conjunction/disjunction flip.
+    No control term is returned or substituted for an unsuccessful prediction.
+    """
+    require(profile in ("list", "enumeration", "tree"), "expected a grouped decoder")
+    same = match = False
+    if term is not None:
+        fields = _paired_codec(profile)[0](term)
+        same = (_tree_text(fields) if profile == "tree" else _list_words(fields)) == source_text
+    try:
+        if profile == "tree":
+            reference = list(_tree_parts(source_text))
+            reference.append(_tree_controls(reference))
+            tree_term(reference)
+        else:
+            enum = profile == "enumeration"
+            reference = _list_fields(source_text, enumeration=enum)
+            require(_list_words(reference) == source_text, "unsupported source quotation")
+            list_term(reference, enumeration=enum)
+    except ValueError:
+        return dict(printed=same, comparable=False, aligned=False, operators_equal=None)
+    operators = None
+    if term is not None:
+        match = same and reference == fields
+        if profile == "tree":
+            operators = reference[-1] == fields[-1] and reference[0] == fields[0]
+        else:
+            operators = all(reference[i] == fields[i] for i in (0, 3, 4, 6, 9))
+    return dict(printed=same, comparable=True, aligned=match, operators_equal=operators)
+
+
+def _group_predictions(loaded, profile, rows):
+    texts = [r["text"] for r in rows]
+    fwd = predict_paired_batch(loaded, profile, texts, "encode")
+    emitted = [f["value"] for f in fwd if f["generated"]]
+    backwards = iter(predict_paired_batch(loaded, profile, emitted, "decode") if emitted else ())
+    for source_row, f in zip(rows, fwd, strict=True):
+        rev = next(backwards) if f["generated"] else None
+        checks = _source_group_checks(profile, source_row["text"], f.get("value"))
+        yield dict(source=source_row, forward=f, reverse=rev, checks=checks,
+                   reconstructed=bool(rev and rev.get("value") == source_row["text"]))
+    require(next(backwards, None) is None, "unconsumed reverse result")
+
+
+def predict_published_groups(directory, loaded, profile, *, member=None, batch_size=32, strata=None):
+    """Read a book or a complete grouped stream using only the supplied model.
+
+    Yield records in published book order, including explicit refusals.
+    A stratum table, when supplied, contains one group id and assigned
+    stratum per line in the same order. It only controls batching, never
+    eligibility or inference. This is a deployment replay, not a train/test
+    split or a source of training labels.
+    """
+    from itertools import groupby, islice
+    from . import corpus_index
+    require(profile in corpus_index._GROUP_PROFILES and loaded["profile"] == profile,
+            "wrong grouped decoder")
+    require(type(batch_size) is int and 1 <= batch_size <= 64, "bounded group batch required")
+    order = iter(strata) if strata is not None else None
+    def scope(row):
+        if order is None:
+            return None
+        entry = next(order, ())
+        require(type(entry) in (list, tuple) and len(entry) == 2 and row["id"] == entry[0]
+                and entry[1] in ("train", "validation", "holdout", "canary", "unresolved"),
+                "misordered group stratum")
+        return entry[1]
+    groups = corpus_index.published_groups(directory, profile, member=member)
+    for _, book in groupby(groups, lambda r:r["member"]):
+        while block := list(islice(book, 8 * batch_size)):
+            results = {}
+            tasks = defaultdict(list)
+            for j, row in enumerate(block):
+                split = scope(row)
+                if row["continuation"] or len(row["text"].encode()) > 131072:
+                    results[j] = dict(source=row, forward=None, reverse=None, checks=None, reconstructed=False,
+                                      skipped="continuation" if row["continuation"] else "byte_limit")
+                else:
+                    tasks[split].append(j)
+            for split, ids in tasks.items():
+                for i in range(0, len(ids), batch_size):
+                    keys = ids[i:i+batch_size]
+                    planned = [block[k] for k in keys]
+                    results.update(zip(keys, _group_predictions(loaded, profile, planned), strict=True))
+            for j in range(len(block)):
+                yield results[j]
+    if order is not None:
+        end = object()
+        require(next(order, end) is end, "extra group stratum")
 
 
 def _release_pair(row, profile):
@@ -10379,6 +10506,7 @@ def _paired_cli(argv=None):
             item.add_argument("--source-sha256", help="required file digest with --line")
         else:
             inputs.add_argument("--block", help="normalized book occurrence, e.g. usc05.xml:906")
+            inputs.add_argument("--group", help="complete list, enumeration or tree lead, e.g. usc01.xml:56")
             item.add_argument("--reading", choices=("opaque","coordinated"))
             item.add_argument("--lean-out", type=Path)
     check = sub.add_parser("score")
@@ -10422,7 +10550,13 @@ def _paired_cli(argv=None):
                 result = score_paired(state, profile, *data)
             else:
                 text, origin = args.input, None
-                if getattr(args, "block", None) is not None:
+                if getattr(args, "group", None) is not None:
+                    from . import corpus_index
+                    member, _, block = args.group.partition(":")
+                    origin = corpus_index.published_group(directory, profile, member, int(block))
+                    require(not origin["continuation"], "a continuation is not an extra child")
+                    text = origin["text"]
+                elif getattr(args, "block", None) is not None:
                     member, _, block = args.block.partition(":")
                     origin = source.published_body_block(directory, member, int(block))
                     text = origin["text"]

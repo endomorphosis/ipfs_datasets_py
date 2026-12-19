@@ -171,6 +171,70 @@ def test_profile_and_direction_are_bound_and_inference_does_not_repair(monkeypat
         p.predict_paired(fake,"ground",row["text"],"encode")
 
 
+def test_paired_batch_never_copies_a_rejected_input_or_promotes_a_grammar(monkeypatch):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_paired_search as search
+    row = _hub_ground()
+    fake = dict(profile="ground", training={"final_state_sha256":"f"*64}, descriptor={"sha256":"a"*64})
+    def decode(state, sources, direction, *, max_new_tokens):
+        assert state is fake and direction == "encode" and max_new_tokens == 48
+        assert sources == [row["text"], row["text"]]
+        return [dict(tokens=tokens, status="generated", target_access=False, teacher_forcing=False,
+                     batch_size=2, scalar_changed=False, scalar_recheck=False)
+                for tokens in (["O"], pointer.tokenize(row["lean"]))]
+    monkeypatch.setattr(search, "infer_paired_copy_batch", decode)
+    results = p.predict_paired_batch(fake, "ground", [row["text"], "if", row["text"]], "encode")
+    assert [r["status"] for r in results] == ["invalid_prediction", "unsupported_input", "generated"]
+    assert results[-1]["value"] == row["lean"]
+    assert not any(r["formalized"] or r["lean_checked"] or r["fallback_used"] for r in results)
+    assert "value" not in results[0] and "batch_size" not in results[1]
+    for values in ([], [row["text"]] * 65, row["text"]):
+        with pytest.raises(ValueError):
+            p.predict_paired_batch(fake,"ground",values,"encode")
+
+
+def test_identical_printed_tree_can_have_a_different_inner_operator():
+    text = "The Office shall—\n file; and\n deliver—\n  notices; or\n  reports."
+    fields = list(p._tree_parts(text))
+    fields.append(p._tree_controls(fields))
+    term = p.tree_term(fields)
+    assert p._source_group_checks("tree", text, term)["aligned"]
+    fields[3][2] = "and"
+    changed = p.tree_term(fields)
+    assert p.tree_prose(changed) == text
+    assert p._source_group_checks("tree", text, changed) == dict(
+        printed=True, comparable=True, aligned=False, operators_equal=False)
+
+
+def test_group_replay_retains_skips_and_refusals_in_order(monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import corpus_index as ci
+    text = "The Office shall—\nfile; or\nretain copies."
+    term = p.list_term(p._list_fields(text))
+    different = term.replace("Office", "Commission")
+    assert p._source_group_checks("list", text, different) == dict(
+        printed=False, comparable=True, aligned=False, operators_equal=True)
+    rows = [dict(member="usc01.xml", id=str(i), text=text, continuation=i==1) for i in range(4)]
+    monkeypatch.setattr(ci,"published_groups",lambda *a,**k:iter(rows))
+    state = dict(profile="list")
+    called = []
+    def predict(loaded, profile, values, direction):
+        called.append((direction,len(values)))
+        assert state is loaded and profile == "list"
+        if direction=="encode":
+            return [dict(generated=True,value=term)] + [dict(generated=False)] * (len(values)-1)
+        assert values == [term]
+        return [dict(generated=True,value=text)]
+    monkeypatch.setattr(p,"predict_paired_batch",predict)
+    scope = [(str(i), "train" if i<2 else "validation") for i in range(4)]
+    out = list(p.predict_published_groups(None,state,"list",strata=scope))
+    assert called == [("encode",1),("decode",1),("encode",2),("decode",1)]
+    assert out[0]["reconstructed"] and out[0]["checks"]["aligned"] and out[1]["skipped"]=="continuation"
+    assert out[2]["forward"]["generated"] and not out[3]["reconstructed"] and out[3]["reverse"] is None
+    assert [o["source"]["id"] for o in out] == list("0123")
+    for strata in (scope[:-1], scope[::-1], scope+[("4","train")]):
+        with pytest.raises(ValueError,match="stratum"):
+            list(p.predict_published_groups(None,state,"list",strata=strata))
+
+
 def test_paired_table_slices_and_partition_checks(tmp_path):
     a = _hub_ground()
     b = _hub_ground(text="The Board may retain the minutes.", name="y")
