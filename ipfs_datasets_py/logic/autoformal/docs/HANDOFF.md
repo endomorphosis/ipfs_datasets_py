@@ -1,5 +1,19 @@
 # Current handoff
 
+## Preserve the Leanstral input from encoding through feedback
+
+A reused encoder mapping could change the recorded synthesis focus after
+the model had already seen the prompt. A callback could also change the
+sample embedding while a proof of the original formula was being checked.
+The shadow runner now keeps the prompt evidence separate from caller
+edits and checks the selected sample at each of these boundaries.
+
+The 140 local software checks include 21 new cases. All 23 focused
+checks passed again with the current integration files. The compatibility
+comparison retained the task IDs and serialized task, prompt and Lean
+bytes for 19 fixtures. These checks used scripted responses. They add
+no model measurement, new Lean execution or statutory approval.
+
 ## Preserve the original deadline during physical decoder replay
 
 The original parent now passes its work deadline into the physical replay after the child exits. The release coordinator and source history check that clock before starting another productive stage. Descriptor closure still runs, and the scheduler keeps its original cleanup deadline. Source, signature, admission and physical readback requirements stay in place when the replay completes.
