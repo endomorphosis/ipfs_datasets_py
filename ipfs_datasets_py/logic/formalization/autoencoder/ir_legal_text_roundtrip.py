@@ -809,9 +809,27 @@ def _split_relational_governing_observations(value):
     return governing, observations
 
 
+def _roundtrip_input_commitments(profile, structured_bytes, candidate_bytes, original_bytes,
+        expected_input_sha256, *, capacity_profile=None):
+    commitments = {
+        "profile": profile,
+        "structured_inputs_sha256": hashlib.sha256(structured_bytes).hexdigest(),
+        "candidate_utf8_sha256": hashlib.sha256(candidate_bytes).hexdigest(),
+        "original_utf8_sha256": None if original_bytes is None else hashlib.sha256(original_bytes).hexdigest(),
+    }
+    if capacity_profile is not None:
+        commitments["capacity_profile"] = capacity_profile
+    commitments["input_sha256"] = _digest(commitments)
+    _require(expected_input_sha256 is None or (
+        _sha(expected_input_sha256) and commitments["input_sha256"] == expected_input_sha256
+    ), "independent roundtrip input commitment differs")
+    return commitments
+
+
 def score_relational_legal_text_roundtrip(reference_expression, candidate_text, *,
         reference_argument_roles, profile, original_text=None,
-        reference_governing_fields=None, candidate_governing_fields=None, capacity_profile=None):
+        reference_governing_fields=None, candidate_governing_fields=None, capacity_profile=None,
+        expected_input_sha256=None):
     """Score one complete opt-in controlled-prose prediction against typed content.
 
     Original source is optional and remains exclusively on the scoring side.
@@ -824,6 +842,8 @@ def score_relational_legal_text_roundtrip(reference_expression, candidate_text, 
     measurements appear when either side supplies the respective field.
     Mutable reference/role/governing inputs are detached and fenced; changes
     during scoring refuse the report rather than mix observation epochs.
+    An independently retained expected_input_sha256 pins this exact scoring
+    observation before either direction runs.
     """
     from ipfs_datasets_py.logic.legal_ir.extended_decompiler import (
         decompile_relational, _prose_capacity_options, _prose_capacity_json)
@@ -861,6 +881,8 @@ def score_relational_legal_text_roundtrip(reference_expression, candidate_text, 
             "candidate_governing": original_candidate_governing}
 
     frozen = input_wire(original_inputs())
+    commitments = _roundtrip_input_commitments(
+        profile, frozen, candidate_bytes, original_bytes, expected_input_sha256, capacity_profile=capacity_profile)
     detached = json.loads(frozen)
     reference_expression = ast.TypedExpression.from_dict(detached["expression"])
     reference_argument_roles = detached["roles"]
@@ -902,6 +924,7 @@ def score_relational_legal_text_roundtrip(reference_expression, candidate_text, 
     byte_exact = None if original_bytes is None else candidate_bytes == original_bytes
     result = {
         "schema": "legal-relational-text-roundtrip-score/v1", "profile": profile,
+        "input_commitments": commitments,
         "status": "complete_candidate_scored" if candidate is not None else "unsupported_candidate_abstained",
         "input_count": 1, "supported_count": int(candidate is not None),
         "abstention_count": int(candidate is None),
@@ -946,7 +969,24 @@ def _prepare_civil_deadline_context(anchor_dates, workday_calendar):
     anchors = dict(anchor_dates)
     _require(all(type(name) is str and type(value) is date for name, value in anchors.items()),
              "anchor dates must map event names to civil dates")
-    return anchors
+    # Use compact JSON lines of name and ISO date pairs, without collecting a
+    # second copy of the whole declared calendar or bounding it to the IR size.
+    anchor_hash = hashlib.sha256()
+    for name, day in sorted(anchors.items()):
+        line = json.dumps([name, day.isoformat()], separators=(",", ":"), ensure_ascii=True)
+        anchor_hash.update((line + "\n").encode("ascii"))
+    calendar = None
+    if workday_calendar is not None:
+        workday_calendar = CivilWorkdayCalendar(workday_calendar.first_date,
+            workday_calendar.last_date, workday_calendar.workdays)
+        day_hash = hashlib.sha256()
+        for day in workday_calendar.workdays:
+            day_hash.update((day.isoformat() + "\n").encode("ascii"))
+        calendar = {"first_date": workday_calendar.first_date.isoformat(),
+                    "last_date": workday_calendar.last_date.isoformat(),
+                    "workdays_sha256": day_hash.hexdigest()}
+    context = {"anchor_dates_sha256": anchor_hash.hexdigest(), "workday_calendar": calendar}
+    return anchors, workday_calendar, context
 
 
 def _score_civil_deadlines(reference, candidate, *, anchors, workday_calendar):
@@ -994,7 +1034,7 @@ def _score_civil_deadlines(reference, candidate, *, anchors, workday_calendar):
 
 
 def score_deadline_legal_text_roundtrip(reference_ir, candidate_text, *,
-        anchor_dates, workday_calendar=None, original_text=None):
+        anchor_dates, workday_calendar=None, original_text=None, expected_input_sha256=None):
     """Score controlled deadline prose and its due dates in one declared context.
 
     The inverse receives only the candidate prose and its fixed profile.
@@ -1011,14 +1051,16 @@ def score_deadline_legal_text_roundtrip(reference_ir, candidate_text, *,
     _require(type(reference_ir) is ExtendedDeadlineLegalIR, "typed deadline legal IR required")
     _require(type(candidate_text) is str, "candidate prose text required")
     _require(original_text is None or type(original_text) is str, "optional original source text required")
-    anchors = _prepare_civil_deadline_context(anchor_dates, workday_calendar)
+    anchors, workday_calendar, context = _prepare_civil_deadline_context(anchor_dates, workday_calendar)
     profile = TYPED_DEADLINE_PROSE_PROFILE
-    reference, candidate, reference_prose, candidate_prose, measurements = _compile_extended_roundtrip(
-        reference_ir, candidate_text, profile=profile, original_text=original_text)
+    reference, candidate, reference_prose, candidate_prose, measurements, commitments = _compile_extended_roundtrip(
+        reference_ir, candidate_text, profile=profile, original_text=original_text,
+        context=context, expected_input_sha256=expected_input_sha256)
     deadline = _score_civil_deadlines(reference, candidate, anchors=anchors, workday_calendar=workday_calendar)
     return {
         "schema": "legal-civil-deadline-text-roundtrip-score/v1",
         "profile": profile,
+        "input_commitments": commitments,
         "status": deadline["status"],
         "input_count": 1, "supported_count": int(candidate is not None),
         "abstention_count": int(candidate is None),
@@ -1045,7 +1087,8 @@ __all__.append("score_deadline_legal_text_roundtrip")
 
 
 
-def _compile_extended_roundtrip(reference_ir, candidate_text, *, profile, original_text):
+def _compile_extended_roundtrip(reference_ir, candidate_text, *,
+        profile, original_text, context, expected_input_sha256):
     from ipfs_datasets_py.logic.legal_ir.extended_compiler import compile_extended
     from ipfs_datasets_py.logic.legal_ir.extended_decompiler import decompile_extended
 
@@ -1058,6 +1101,9 @@ def _compile_extended_roundtrip(reference_ir, candidate_text, *, profile, origin
              "bounded candidate and optional original source text required")
     reference_wire = reference_ir.to_dict()
     reference = type(reference_ir).from_dict(reference_wire)
+    commitments = _roundtrip_input_commitments(
+        profile, _raw({"reference_ir": reference_wire, "context": context}),
+        candidate_bytes, original_bytes, expected_input_sha256)
     candidate = compile_extended(candidate_text, profile=profile) if candidate_text.strip() else None
     reference_prose = decompile_extended(reference, profile=profile)
     candidate_prose = None if candidate is None else decompile_extended(candidate, profile=profile)
@@ -1066,11 +1112,11 @@ def _compile_extended_roundtrip(reference_ir, candidate_text, *, profile, origin
         "canonical_prose_exact": candidate_prose == reference_prose,
         "complete_typed_structure_exact": candidate is not None and candidate.to_dict() == reference_wire,
     }
-    return reference, candidate, reference_prose, candidate_prose, measurements
+    return reference, candidate, reference_prose, candidate_prose, measurements, commitments
 
 
 def score_effective_date_legal_text_roundtrip(reference_ir, candidate_text, *,
-        as_of_date, original_text=None, anchor_dates=None, workday_calendar=None):
+        as_of_date, original_text=None, anchor_dates=None, workday_calendar=None, expected_input_sha256=None):
     """Score explicit inclusive norm date bounds reconstructed from controlled prose.
 
     Explicit anchor dates also enable civil deadline comparison in the same
@@ -1093,11 +1139,14 @@ def score_effective_date_legal_text_roundtrip(reference_ir, candidate_text, *,
     _require(type(as_of_date) is date, "exact civil as-of date required")
     _require(workday_calendar is None or anchor_dates is not None,
              "workday calendar requires explicit deadline anchor dates")
-    anchors = (None if anchor_dates is None else
-               _prepare_civil_deadline_context(anchor_dates, workday_calendar))
+    anchors, deadline_context = None, None
+    if anchor_dates is not None:
+        anchors, workday_calendar, deadline_context = _prepare_civil_deadline_context(anchor_dates, workday_calendar)
+    context = {"as_of_date": as_of_date.isoformat(), "deadline_context": deadline_context}
     profile = EFFECTIVE_DATE_PROSE_PROFILE
-    reference, candidate, reference_prose, candidate_prose, measurements = _compile_extended_roundtrip(
-        reference_ir, candidate_text, profile=profile, original_text=original_text)
+    reference, candidate, reference_prose, candidate_prose, measurements, commitments = _compile_extended_roundtrip(
+        reference_ir, candidate_text, profile=profile, original_text=original_text,
+        context=context, expected_input_sha256=expected_input_sha256)
 
     def dated_statements(ir):
         observations, attachments = [], []
@@ -1169,6 +1218,7 @@ def score_effective_date_legal_text_roundtrip(reference_ir, candidate_text, *,
     return {
         "schema": "legal-effective-date-text-roundtrip-score/v1",
         "profile": profile,
+        "input_commitments": commitments,
         "status": "unsupported_candidate_abstained" if candidate is None else "complete_candidate_scored",
         "input_count": 1, "supported_count": int(candidate is not None),
         "abstention_count": int(candidate is None),

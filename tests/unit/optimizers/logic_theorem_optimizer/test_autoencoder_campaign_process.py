@@ -754,6 +754,38 @@ def test_reviewed_parent_callback_rechecks_child_and_admission_after_trusted_cal
     assert channel.server.observation()["acknowledged_requests"] == 0
 
 
+
+def test_reviewed_parent_lifecycle_guard_rejects_source_change_during_policy(tmp_path, monkeypatch,
+        reviewed_callback_channel):
+    from hashlib import sha256
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_inference as inference
+
+    source = tmp_path / "source.py"
+    original = b"original bytes"
+    source.write_bytes(original)
+    monkeypatch.setattr(inference, "_reviewed_evaluation_lifecycle_source_paths", lambda **profile: (source,))
+    request = {
+        "schema": inference.REVIEWED_SOURCE_BOUND_EVALUATION_REQUEST_SCHEMA,
+        "lifecycle_source_sha256": {str(source): sha256(original).hexdigest()},
+    }
+    channel = reviewed_callback_channel
+    channel.source[0] = inference._capture_reviewed_evaluation_lifecycle(request)
+    invoked = []
+
+    def policy(_):
+        invoked.append(True)
+        source.write_bytes(b"replaced bytes")
+
+    channel.asset[0] = policy
+    os.write(channel.peer.fileno(), module.canonical(_reviewed_callback_frame(channel, "ASSET", {"fixture": "policy"})) + b"\n")
+    with pytest.raises(ValueError, match="lifecycle source changed"):
+        channel.server.poll()
+    assert invoked == [True]
+    assert channel.server.observation()["acknowledged_requests"] == 0
+    channel.peer.settimeout(1)
+    assert channel.peer.recv(4096) == b""
+
+
 def test_reviewed_parent_callback_current_admission_mismatch_sends_no_review_body(reviewed_callback_channel):
     channel = reviewed_callback_channel
     os.write(channel.peer.fileno(), module.canonical(_reviewed_callback_frame(channel, "ADMISSION", {"expected_sha256": "b" * 64})) + b"\n")

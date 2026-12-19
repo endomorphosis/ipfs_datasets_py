@@ -575,15 +575,51 @@ def _replay_slots(evidence, summary, rows, forecast, manifest_sha256):
 def learn_policy(directory, *, out, **options):
     """Use the existing small proof policy. Do not adjust any semantic status."""
     observations, runtime = replay(directory, **options)
-    result = _policy_record(observations, runtime, options["evidence_sha256"], options["report_sha256"])
+    result = _policy_record(observations, runtime, options["evidence_sha256"], options["report_sha256"],
+                            source_partitions_sha256=options["partitions"].sha256)
     out.mkdir(parents=True, exist_ok=False)
     (out/"policy.json").write_bytes(wire(result))
     return result
 
 
-def _policy_record(observations, runtime, evidence_sha256, report_sha256):
+_LEGACY_POLICY_WIRE = object()
+
+
+def _saved_policy_partition(saved, expected_sha256):
+    """Use the original wire only when verifying an independently pinned policy."""
+    from .corpus_contracts import require_sha256
+
+    state = saved["policy"]
+    if "partition_policy_sha256" not in state:
+        return _LEGACY_POLICY_WIRE
+    require_sha256(expected_sha256, "expected USLM source partitions")
+    require(state["partition_policy_sha256"] == expected_sha256, "different proof policy source partitions")
+    return expected_sha256
+
+
+def _policy_update_partition(source_partitions_sha256):
+    from .corpus_contracts import require_sha256
+
+    if source_partitions_sha256 is _LEGACY_POLICY_WIRE:
+        # Old policies are recomputed for exact comparison, without creating
+        # a partition-bound checkpoint from the archived observation.
+        return ""
+    return require_sha256(source_partitions_sha256, "USLM source partitions")
+
+
+def _proof_policy_state(policy, partition_sha256):
     from dataclasses import asdict
+
+    state = asdict(policy)
+    if partition_sha256 == "":
+        del state["partition_policy_sha256"]
+    return state
+
+
+def _policy_record(observations, runtime, evidence_sha256, report_sha256, *, source_partitions_sha256):
     from ..modal.leanstral import LeanstralProofPolicy, _update_proof_policy
+
+    partition_sha256 = _policy_update_partition(source_partitions_sha256)
 
     policy = LeanstralProofPolicy(strategies=tuple(STRATEGIES))
     before = policy.probabilities()
@@ -594,9 +630,12 @@ def _policy_record(observations, runtime, evidence_sha256, report_sha256):
             break
         require(row["split"] == "train" and row["sha256"] not in policy.source_sha256s,
                 "foreign or repeated training source")
-        policy = _update_proof_policy(policy, row["sha256"], runtime, [scores[k] for k in policy.strategies])
+        policy = _update_proof_policy(
+            policy, row["sha256"], runtime, [scores[k] for k in policy.strategies], partition_sha256=partition_sha256
+        )
         events.append({"id": row["id"], "reward": scores, "probabilities": policy.probabilities()})
-    result = {"schema": SCHEMA, "observations": len(observations), "events": events, "policy": asdict(policy),
+    result = {"schema": SCHEMA, "observations": len(observations), "events": events,
+              "policy": _proof_policy_state(policy, partition_sha256),
               "before": before, "after": policy.probabilities(), "updates": len(events),
               "evidence": evidence_sha256, "parent": report_sha256,
               "holdout_read": False, "semantic_updates": 0, **pairs._LIMITS}
@@ -1562,10 +1601,10 @@ def prove_clause_strategies(directory, *, manifest_sha256, partitions, parent_re
     return receipt
 
 
-def _strategy_policy(attempts, *, proof_pin, binary_pin, design, bodies=None):
-    from dataclasses import asdict
+def _strategy_policy(attempts, *, proof_pin, binary_pin, design, source_partitions_sha256, bodies=None):
     from ..modal.leanstral import LeanstralProofPolicy, LeanstralProofReward, _update_proof_policy
 
+    partition_sha256 = _policy_update_partition(source_partitions_sha256)
     if bodies is None:
         bodies = pairs._CLAUSE_BODIES
     require(any(bodies is v for v in (pairs._CLAUSE_BODIES,pairs._LIST_BODIES,pairs._ATTR_BODIES,
@@ -1586,12 +1625,14 @@ def _strategy_policy(attempts, *, proof_pin, binary_pin, design, bodies=None):
             size = len(bodies[k].encode())
             require(binding["proof_utf8_bytes"] == size > 0, "incomplete proof bytes")
             rewards[k] = LeanstralProofReward(comparison, binding["submitted"], 1, size)
-        policy = _update_proof_policy(policy, item["source"], binary_pin, [r.score for r in rewards.values()])
+        policy = _update_proof_policy(
+            policy, item["source"], binary_pin, [r.score for r in rewards.values()], partition_sha256=partition_sha256
+        )
         updates.append({"id": item["id"], "rewards": {k: v.to_dict() for k, v in rewards.items()},
                         "probabilities": policy.probabilities()})
     require(len(updates) == design["eligible"] > 0, "missing proof evidence")
     return {**design, "evidence": proof_pin, "before": before, "after": policy.probabilities(),
-            "policy": asdict(policy), "events": updates, "updates": len(updates)}
+            "policy": _proof_policy_state(policy, partition_sha256), "events": updates, "updates": len(updates)}
 
 
 def learn_clause_strategies(directory, *, manifest_sha256, partitions, parent_report, parent_sha256, out,
@@ -1609,7 +1650,8 @@ def learn_clause_strategies(directory, *, manifest_sha256, partitions, parent_re
             and _pinned(evidence/"predictions.json", design["predictions_sha256"]) == forecasts
             and _pinned(evidence/"attempts.json", design["attempts_sha256"]) == attempts, "incorrect proof batch")
     defs._checked_module(evidence, proof, binaries)
-    result = _strategy_policy(attempts, proof_pin=evidence_sha256, binary_pin=sha(wire(binaries)), design=design)
+    result = _strategy_policy(attempts, proof_pin=evidence_sha256, binary_pin=sha(wire(binaries)), design=design,
+                              source_partitions_sha256=partitions.sha256)
     out.mkdir(parents=True, exist_ok=False)
     (out/"policy.json").write_bytes(wire(result))
     return result
@@ -1920,19 +1962,28 @@ def _checked_numbered_readback(directory, proof, expected, executable, *, action
         script,message=pairs._tree_decoder_readback(),"checked nested expressions\n"
     result = proof["dispatch"]
     obs = _pinned(directory/"replay.json",result["process_sha256"])
+    lifecycle = obs.get("native_lifecycle")
+    pid = obs.get("pid")
+    returncode = obs.get("returncode")
     require(result["passed"] is True and result["match"] is True
+            and type(result["rows"]) is type(result["expected"]) is int
             and result["rows"]==result["expected"]==expected.count(b"\n")>0
             and result["observed_sha256"]==result["expected_sha256"]==sha(expected)==file_sha(directory/"observed.tsv")
             and result["source_sha256"]==sha(script.encode())==file_sha(directory/"Replay.lean")
             and obs["command"]==[str(executable),"--run","Replay.lean"] and obs["runtime"]=="native"
-            and obs["pid"] and obs["returncode"]==0 and not obs["stderr"] and not obs["error"]
-            and not obs["output_truncated"] and not obs["workspace_limit_exceeded"]
-            and all(obs.get(flag) is False for flag in ("timed_out", "cancelled", "unavailable", "resource_exhausted"))
-            and obs["workspace_cleaned"] and obs["native_lifecycle"]["cleanup_confirmed"]
+            and type(pid) is int and pid > 0 and type(returncode) is int and returncode == 0
+            and obs["stderr"] == obs["error"] == ""
+            and all(obs.get(flag) is False for flag in (
+                "output_truncated", "workspace_limit_exceeded", "timed_out", "cancelled",
+                "unavailable", "resource_exhausted",
+            ))
+            and obs.get("workspace_cleaned") is True and type(lifecycle) is dict
+            and lifecycle.get("cleanup_confirmed") is True
             and obs["stdout"]==message, "different argument replay")
 
 
-def _cached_list_policy(data, evidence, pin, *, actions=False, attribution=False, quantity=False,chain=False,
+def _cached_list_policy(data, evidence, pin, *, source_partitions_sha256,
+                        actions=False, attribution=False, quantity=False,chain=False,
                         classes=False,nouns=False,trees=False):
     from . import uscode_definitions as defs
 
@@ -1954,7 +2005,8 @@ def _cached_list_policy(data, evidence, pin, *, actions=False, attribution=False
     _checked_numbered_readback(evidence,receipt,expected,exe,actions=actions,attribution=attribution,
                                quantity=quantity,chain=chain,classes=classes,nouns=nouns,trees=trees)
     result = _strategy_policy(attempts,proof_pin=pin,binary_pin=sha(wire(binaries)),
-                              design=design,bodies=pairs._TREE_BODIES if trees else pairs._NOUN_BODIES if nouns else
+                              design=design,source_partitions_sha256=source_partitions_sha256,
+                              bodies=pairs._TREE_BODIES if trees else pairs._NOUN_BODIES if nouns else
                               pairs._CLASS_BODIES if classes else pairs._CHAIN_BODIES if chain else
                               pairs._QUANTITY_BODIES if quantity else
                               pairs._ATTR_BODIES if attribution else pairs._LIST_BODIES)
@@ -1966,7 +2018,9 @@ def learn_list_strategies(directory, *, manifest_sha256, partitions, parent_repo
                           evidence, evidence_sha256, **local):
     """Replay the choices and consume cached Lean checks. No weight or source updates."""
     data = _numbered_strategy_data(directory,manifest_sha256,partitions,parent_report,parent_sha256,local)
-    result = _cached_list_policy(data,evidence,evidence_sha256)
+    result = _cached_list_policy(
+        data, evidence, evidence_sha256, source_partitions_sha256=partitions.sha256,
+    )
     out.mkdir(parents=True,exist_ok=False)
     (out/"policy.json").write_bytes(wire(result))
     return result
@@ -2243,7 +2297,9 @@ def prove_action_strategies(directory,*,manifest_sha256,partitions,parent_report
 def learn_action_strategies(directory,*,manifest_sha256,partitions,parent_report,parent_sha256,out,
                             evidence,evidence_sha256,**local):
     data=_action_strategy_data(directory,manifest_sha256,partitions,parent_report,parent_sha256,local)
-    result=_cached_list_policy(data,evidence,evidence_sha256,actions=True)
+    result = _cached_list_policy(
+        data, evidence, evidence_sha256, source_partitions_sha256=partitions.sha256, actions=True,
+    )
     out.mkdir(parents=True,exist_ok=False)
     (out/"policy.json").write_bytes(wire(result))
     return result
@@ -2594,7 +2650,9 @@ def _prove_attribution_data(data,out):
 def learn_attribution_strategies(directory,*,manifest_sha256,partitions,parent_report,parent_sha256,out,
                                  evidence,evidence_sha256,**local):
     data=_attr_strategy_data(directory,manifest_sha256,partitions,parent_report,parent_sha256,local)
-    result=_cached_list_policy(data,evidence,evidence_sha256,attribution=True)
+    result = _cached_list_policy(
+        data, evidence, evidence_sha256, source_partitions_sha256=partitions.sha256, attribution=True,
+    )
     out.mkdir(parents=True,exist_ok=False)
     (out/"policy.json").write_bytes(wire(result))
     return result
@@ -2755,7 +2813,9 @@ def prove_quantity_strategies(directory,*,manifest_sha256,partitions,parent_repo
 def learn_quantity_strategies(directory,*,manifest_sha256,partitions,parent_report,parent_sha256,out,
                                evidence,evidence_sha256,**local):
     data=_quantity_strategy_data(directory,manifest_sha256,partitions,parent_report,parent_sha256,local)
-    result=_cached_list_policy(data,evidence,evidence_sha256,quantity=True)
+    result = _cached_list_policy(
+        data, evidence, evidence_sha256, source_partitions_sha256=partitions.sha256, quantity=True,
+    )
     out.mkdir(parents=True,exist_ok=False)
     (out/"policy.json").write_bytes(wire(result))
     return result
@@ -2962,7 +3022,9 @@ def prove_chain_strategies(directory,*,manifest_sha256,partitions,parent_report,
 def learn_chain_strategies(directory,*,manifest_sha256,partitions,parent_report,parent_sha256,out,
                                evidence,evidence_sha256,**local):
     data=_chain_strategy_data(directory,manifest_sha256,partitions,parent_report,parent_sha256,local)
-    result=_cached_list_policy(data,evidence,evidence_sha256,quantity=False,chain=True)
+    result = _cached_list_policy(
+        data, evidence, evidence_sha256, source_partitions_sha256=partitions.sha256, chain=True,
+    )
     out.mkdir(parents=True,exist_ok=False)
     (out/"policy.json").write_bytes(wire(result))
     return result
@@ -3158,7 +3220,9 @@ def prove_class_strategies(directory,*,manifest_sha256,partitions,parent_report,
 def learn_class_strategies(directory,*,manifest_sha256,partitions,parent_report,parent_sha256,out,
                                evidence,evidence_sha256,**local):
     data=_class_strategy_data(directory,manifest_sha256,partitions,parent_report,parent_sha256,local)
-    result=_cached_list_policy(data,evidence,evidence_sha256,quantity=False,classes=True)
+    result = _cached_list_policy(
+        data, evidence, evidence_sha256, source_partitions_sha256=partitions.sha256, classes=True,
+    )
     out.mkdir(parents=True,exist_ok=False)
     (out/"policy.json").write_bytes(wire(result))
     return result
@@ -3670,7 +3734,9 @@ def replay_snapshot_feedback(proof, *, proof_sha256, model, model_sha256, coordi
     if updated:
         _ground_cache_members(updated[0], updated[2], updated[3], summary)
     obs, runtime = _replay_slots(evidence, summary, rows, forecast, binding["cohort_sha256"])
-    regenerated = _policy_record(obs, runtime, binding["evidence_sha256"], binding["parent_report_sha256"])
+    selected_partition = _saved_policy_partition(json.loads(held), cohort["partitions"]["source_partitions_sha256"])
+    regenerated = _policy_record(obs, runtime, binding["evidence_sha256"], binding["parent_report_sha256"],
+                                 source_partitions_sha256=selected_partition)
     positive = sum(len(scores) for _, scores, _ in obs)
     negative = sum(len(controls) for _, _, controls in obs)
     require(held == wire(regenerated) and sha(held) == binding["policy_sha256"] and
@@ -4020,11 +4086,13 @@ def learn_noun_strategies(directory,*,manifest_sha256,partitions,parent_report,p
                           evidence,evidence_sha256,**local):
     """Pay length-sensitive rewards only for checked terms with exact field replay."""
     data=_noun_strategy_data(directory,manifest_sha256,partitions,parent_report,parent_sha256,local)
-    return _learn_outline(data,evidence,evidence_sha256,out,trees=False)
+    return _learn_outline(data, evidence, evidence_sha256, out, source_partitions_sha256=partitions.sha256, trees=False)
 
 
-def _learn_outline(data,evidence,pin,out,*,trees):
-    result=_cached_list_policy(data,evidence,pin,nouns=not trees,trees=trees)
+def _learn_outline(data, evidence, pin, out, *, source_partitions_sha256, trees):
+    result = _cached_list_policy(
+        data, evidence, pin, source_partitions_sha256=source_partitions_sha256, nouns=not trees, trees=trees,
+    )
     out.mkdir(parents=True,exist_ok=False)
     (out/"policy.json").write_bytes(wire(result))
     return result
@@ -4048,7 +4116,7 @@ def learn_tree_strategies(directory,*,manifest_sha256,partitions,parent_report,p
     """Update only the choice of proof after rechecking the native input, parser and proof bindings."""
     data=_noun_strategy_data(directory,manifest_sha256,partitions,parent_report,parent_sha256,local,
                              family=_nested_family(adjacent))
-    return _learn_outline(data,evidence,evidence_sha256,out,trees=True)
+    return _learn_outline(data, evidence, evidence_sha256, out, source_partitions_sha256=partitions.sha256, trees=True)
 
 
 def _feedback_snapshot(folder,pin,kind):
@@ -4195,8 +4263,15 @@ def replay_noun_snapshots(proof,*,proof_sha256,model,model_sha256,policy,policy_
               aligned._sha(aligned._raw(pairs._noun_schedule(group,chain[-1]["schedule"])))
               for key,group in zip(stages,batches,strict=True)), "different archived supervision")
     local=dict(nominals_sha256=original,rebuilt_sha256=src["rebuilt_sha256"])
-    rebuilt,obs,attempts=_replay_outline_strategy(base,p,files,train,loaded,weights,cohort,parent,local,
-                                                   evidence,saved,held)
+    expected_partition = None
+    if "cohort/manifest.json" in files:
+        require(files["cohort/manifest.json"]["sha256"] == cohort, "different archived noun cohort")
+        spec = _pinned(base/"cohort/manifest.json", cohort)
+        expected_partition = spec["partitions"]["source_partitions_sha256"]
+    rebuilt,obs,attempts=_replay_outline_strategy(
+        base,p,files,train,loaded,weights,cohort,parent,local,evidence,saved,held,
+        expected_source_partitions_sha256=expected_partition,
+    )
     folder=base/"evaluation"
     # Portable process summaries have new digests. Check their original
     # pins separately, and the digests of the new bytes in _noun_snapshot.
@@ -4216,7 +4291,8 @@ def replay_noun_snapshots(proof,*,proof_sha256,model,model_sha256,policy,policy_
         training_authority=False,proof_authority=False)
 
 
-def _replay_outline_strategy(base,p,files,train,loaded,weights,cohort,parent,local,evidence,saved,held,*,trees=False):
+def _replay_outline_strategy(base,p,files,train,loaded,weights,cohort,parent,local,evidence,saved,held,*,
+                             trees=False, expected_source_partitions_sha256=None):
     forecasts,code,paths,attempts,expected,design=_noun_predictions(train,loaded,weights,cohort,parent,local,
         family="tree-adjacent" if trees else "noun")
     obs=_pinned(base/"train/receipt.json",files["train/receipt.json"]["sha256"])
@@ -4224,11 +4300,14 @@ def _replay_outline_strategy(base,p,files,train,loaded,weights,cohort,parent,loc
             and all(obs[k]==v for k,v in design.items()) and
             files["train/predictions.json"]["sha256"]==sha(wire(forecasts)), "different archived training output")
     _noun_replay_claim(base,"train",p,files,obs,(code,paths,attempts,expected),trees=trees)
-    tool_pin=json.loads(saved)["policy"]["toolchain_hash"]
+    saved_policy = json.loads(saved)
+    selected_partition = _saved_policy_partition(saved_policy, expected_source_partitions_sha256)
+    tool_pin=saved_policy["policy"]["toolchain_hash"]
     require(type(tool_pin) is str and len(tool_pin)==64 and set(tool_pin)<=set("0123456789abcdef"),
             "invalid historical binary commitment")
-    rebuilt=_strategy_policy(attempts,proof_pin=evidence,binary_pin=tool_pin,design=design,bodies=
-                             pairs._TREE_BODIES if trees else pairs._NOUN_BODIES)
+    rebuilt=_strategy_policy(attempts,proof_pin=evidence,binary_pin=tool_pin,design=design,
+                             source_partitions_sha256=selected_partition,
+                             bodies=pairs._TREE_BODIES if trees else pairs._NOUN_BODIES)
     rebuilt["preferred"]=max(rebuilt["after"],key=rebuilt["after"].get)
     require(saved==wire(rebuilt) and sha(saved)==held, "historical noun policy changed")
     return rebuilt,obs,attempts
@@ -4541,7 +4620,8 @@ def replay_tree_snapshots(proof, *, proof_sha256, coordinates, coordinates_sha25
     controls=_tree_frames(local,archives=sources)
     loaded=pairs.load_snapshot_checkpoint(model,manifest_sha256=model_sha256,checkpoint_sha256=checkpoint)
     rebuilt,obs,attempts=_replay_outline_strategy(train,t,tfiles,groups["train"],loaded,
-        m["checkpoints"][checkpoint]["state_sha256"],cohort,parent,local,evidence,saved,held,trees=True)
+        m["checkpoints"][checkpoint]["state_sha256"],cohort,parent,local,evidence,saved,held,trees=True,
+        expected_source_partitions_sha256=spec["partitions"]["source_partitions_sha256"])
     folder=base/"evaluation"
     result=pairs._frozen_inputs(folder,files["evaluation/report.json"]["sha256"],cohort,local,
                                 trees=True,portable_files=files)
@@ -5110,7 +5190,9 @@ def train_reservations(*,previous,model,model_sha256,checkpoint_sha256,reservati
     require(proof["passed"],"failed native proof comparison")
     proof_pin = file_sha(out/"train"/"receipt.json")
     replayed = _reservation_strategy_data(groups["train"],selected,selection_pin,native)
-    policy = _cached_list_policy(replayed,out/"train",proof_pin,attribution=True)
+    policy = _cached_list_policy(
+        replayed, out/"train", proof_pin, source_partitions_sha256=partitions.sha256, attribution=True,
+    )
     policy_pin = _reservation_write(out,"policy",policy)
     lock = _reservation_lock(selection,selected,selection_pin,cohort_pin,policy_pin,policy)
     lock_pin = _reservation_write(out,"lock",lock)
@@ -5205,7 +5287,8 @@ def _reservation_replay_selection(read, models, checks, groups, retention, desig
     return current
 
 
-def _reservation_replay_policy(base,index,files,read,train,selected,selection_pin,policy):
+def _reservation_replay_policy(base,index,files,read,train,selected,selection_pin,policy,*,
+                               expected_source_partitions_sha256):
     args=_reservation_strategy_data(train,selected,selection_pin,(None,None,None))
     forecasts,code,paths,attempts,expected,design=args[3:]
     receipt=read("train/receipt.json")
@@ -5218,8 +5301,9 @@ def _reservation_replay_policy(base,index,files,read,train,selected,selection_pi
     # the recorded policy to the original binary map and receipt commitments.
     binary=index["backend_binary_map_sha256"]
     require(len(binary)==64 and set(binary)<=set("0123456789abcdef"), "missing binary commitment")
+    selected_partition = _saved_policy_partition(json.loads(policy), expected_source_partitions_sha256)
     rebuilt=_strategy_policy(attempts,proof_pin=_original_member(files,"train/receipt.json"),binary_pin=binary,
-                              design=design,bodies=pairs._ATTR_BODIES)
+                              design=design,source_partitions_sha256=selected_partition,bodies=pairs._ATTR_BODIES)
     rebuilt["preferred"]=max(rebuilt["after"],key=rebuilt["after"].get)
     require(wire(rebuilt)==policy and sha(policy)==index["policy_sha256"], "different archived instrument policy")
     return rebuilt,receipt
@@ -5347,8 +5431,11 @@ def replay_reservation_snapshots(proof, *, proof_sha256, coordinates, coordinate
     selection=_reservation_replay_selection(read,models,read("fit/selection.json"),groups,retention,design,evidence)
     winner=selection["winner"]
     selection_pin=files["fit/selection.json"]["sha256"]
-    policy,checked=_reservation_replay_policy(base,p,files,read,groups["train"],models[winner],selection_pin,
-                               u._snapshot_read(storage,"fit/policy.json",wfiles["fit/policy.json"]))
+    policy,checked=_reservation_replay_policy(
+        base,p,files,read,groups["train"],models[winner],selection_pin,
+        u._snapshot_read(storage,"fit/policy.json",wfiles["fit/policy.json"]),
+        expected_source_partitions_sha256=read("fit/cohort.json")["partitions"]["source_partitions_sha256"],
+    )
     lock=_reservation_lock(selection,models[winner],selection_pin,cohort_pin,p["policy_sha256"],policy)
     require(sha(wire(lock))==p["lock_sha256"] and lock["checkpoint_sha256"]==w["selected_checkpoint_sha256"]==
             w["selection"]["attribution"]["checkpoint"]==p["selected_checkpoint_sha256"],

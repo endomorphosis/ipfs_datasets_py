@@ -589,6 +589,97 @@ def test_relational_score_whole_input_abstentions_remain_in_denominator(candidat
     assert result["measurements"]["joint_typed_structure_original_utf8_exact"] is False
 
 
+def test_relational_score_distinguishes_exact_unsupported_prose_and_original_bytes():
+    first = _score_relational("An officer shall send a letter.", original="Original scope one.")
+    second = _score_relational("An officer may send a letter.", original="Original scope one.")
+    other_source = _score_relational("An officer shall send a letter.", original="Original scope two.")
+    assert first["status"] == second["status"] == other_source["status"] == "unsupported_candidate_abstained"
+    assert first["measurements"] == second["measurements"] == other_source["measurements"]
+    assert first != second
+    assert first != other_source
+    commitment = first["input_commitments"]
+    assert commitment["candidate_utf8_sha256"] == hashlib.sha256(b"An officer shall send a letter.").hexdigest()
+    assert commitment["original_utf8_sha256"] == hashlib.sha256(b"Original scope one.").hexdigest()
+    assert commitment["structured_inputs_sha256"] == second["input_commitments"]["structured_inputs_sha256"]
+    assert "Original scope one." not in json.dumps(first)
+    assert "An officer shall send a letter." not in json.dumps(first)
+    assert _score_relational("")["input_commitments"]["original_utf8_sha256"] is None
+    assert _score_relational("", original="")["input_commitments"]["original_utf8_sha256"] == hashlib.sha256(b"").hexdigest()
+
+
+@pytest.mark.parametrize("change", ["candidate", "original", "ordered_roles", "governing"])
+def test_relational_score_refuses_different_independent_observation_before_either_direction(monkeypatch, change):
+    from ipfs_datasets_py.logic.legal_ir import extended_compiler, extended_decompiler
+
+    reference, roles = _relational_score_reference()
+    candidate = _RELATIONAL_SCORE_TEXT
+    options = {"reference_argument_roles": roles, "profile": RELATIONAL_PROSE_PROFILE,
+        "original_text": "Every officer shall serve some person.",
+        "reference_governing_fields": {"interpretation_id": "fixture:read-a"}}
+    observed = scorer.score_relational_legal_text_roundtrip(reference, candidate, **options)
+    expected = observed["input_commitments"]["input_sha256"]
+    assert observed == scorer.score_relational_legal_text_roundtrip(
+        reference, candidate, expected_input_sha256=expected, **options)
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("roundtrip scoring must check its input pin first")
+
+    monkeypatch.setattr(extended_compiler, "compile_relational", unexpected)
+    monkeypatch.setattr(extended_decompiler, "decompile_relational", unexpected)
+    if change == "candidate":
+        candidate += " "
+    elif change == "original":
+        options["original_text"] += " "
+    elif change == "ordered_roles":
+        roles[0]["roles"].reverse()
+    else:
+        options["reference_governing_fields"]["interpretation_id"] = "fixture:read-b"
+    with pytest.raises(scorer.LegalTextRoundTripError, match="independent roundtrip input commitment differs"):
+        scorer.score_relational_legal_text_roundtrip(reference, candidate, expected_input_sha256=expected, **options)
+
+
+@pytest.mark.parametrize("effective", [False, True], ids=["deadline", "effective-date"])
+def test_temporal_scores_keep_different_calendars_distinct_at_the_same_due_date(effective):
+    from datetime import date
+    from ipfs_datasets_py.logic.TDFOL.compiler_repairs import CivilWorkdayCalendar, TemporalDeadline
+    from ipfs_datasets_py.logic.legal_ir.extended_contracts import (
+        EffectiveFrom, ExtendedDeadlineLegalIR, ExtendedEffectiveDateLegalIR, NormV2,
+    )
+    from ipfs_datasets_py.logic.legal_ir.extended_decompiler import (
+        EFFECTIVE_DATE_PROSE_PROFILE, TYPED_DEADLINE_PROSE_PROFILE, decompile_extended,
+    )
+
+    anchor = date(2030, 1, 1)
+    dates = {"filing": anchor}
+    deadline = TemporalDeadline("filing", "event", True, 1, "after", "business_days")
+    if effective:
+        norm = NormV2("O", "reviewer", "sign", "record", temporal=(EffectiveFrom("2030-01-01"), deadline))
+        reference = ExtendedEffectiveDateLegalIR((norm,))
+        source = decompile_extended(reference, profile=EFFECTIVE_DATE_PROSE_PROFILE)
+        score = scorer.score_effective_date_legal_text_roundtrip
+        options = {"as_of_date": anchor, "anchor_dates": dates}
+    else:
+        norm = NormV2("O", "reviewer", "sign", "record", temporal=(deadline,))
+        reference = ExtendedDeadlineLegalIR((norm,))
+        source = decompile_extended(reference, profile=TYPED_DEADLINE_PROSE_PROFILE)
+        score = scorer.score_deadline_legal_text_roundtrip
+        options = {"anchor_dates": dates}
+    due = date(2030, 1, 2)
+    end = date(2030, 1, 5)
+    first_calendar = CivilWorkdayCalendar(anchor, end, (due,))
+    second_calendar = CivilWorkdayCalendar(anchor, end, (due, end))
+    first = score(reference, source, workday_calendar=first_calendar, **options)
+    second = score(reference, source, workday_calendar=second_calendar, **options)
+    assert first["measurements"] == second["measurements"]
+    assert first["candidate_due_dates"] == second["candidate_due_dates"] == ["2030-01-02"]
+    assert first != second
+    assert first["input_commitments"]["candidate_utf8_sha256"] == second["input_commitments"]["candidate_utf8_sha256"]
+    expected = first["input_commitments"]["input_sha256"]
+    assert first == score(reference, source, workday_calendar=first_calendar, expected_input_sha256=expected, **options)
+    with pytest.raises(scorer.LegalTextRoundTripError, match="independent roundtrip input commitment differs"):
+        score(reference, source, workday_calendar=second_calendar, expected_input_sha256=expected, **options)
+
+
 def test_relational_score_never_passes_original_source_or_reference_to_inverse(monkeypatch):
     from ipfs_datasets_py.logic.legal_ir import extended_compiler
     observed = []

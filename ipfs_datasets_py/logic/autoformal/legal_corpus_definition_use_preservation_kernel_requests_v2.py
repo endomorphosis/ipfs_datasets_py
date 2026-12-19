@@ -609,9 +609,27 @@ def prepare_retained_source_bound_modal_kernel_request_v2(
     or proof authority. Bounds describe a future execution request.
     """
     from . import legal_corpus_definition_use_preservation_kernel_claims_v2 as owner
+    from . import legal_corpus_definition_use_preservation_elaboration_native_v2 as managed
     from ..ir_core import protocols
 
-    proposed = _bounds_snapshot(bounds)
+    proposed = _bounds_snapshot(bounds, output_limit=managed.MAX_PROJECT_BYTES)
+    output_limit = 4 * 1024**2
+    if proposed['max_output_bytes'] > output_limit:
+        from . import legal_corpus_definition_use_native_v2 as original_native
+
+        source_pin = reader_arguments.get('expected_request_sha256')
+        _pin(source_pin, 'independently selected planned whole-norm request')
+        _, source_raw = original_native._physical_whole_norm_request_wire(planned_request, source_pin)
+        source = original_native._parse(source_raw, original_native.MAX_RECORD_BYTES)
+        source_payload = source['payload']
+        _need(source_payload['schema'] == PHYSICAL_WHOLE_PROJECT_REQUEST_SCHEMA
+              and source_payload.get('resource_profile') == PHYSICAL_WHOLE_PROJECT_RESOURCE_PROFILE,
+              'larger modal replay output requires the pinned whole-project source request')
+        # This is a derived request. Its retained output can use the explicit
+        # source allowance up to the existing managed runner's own ceiling.
+        output_limit = min(source['bounds']['max_output_bytes'], managed.MAX_PROJECT_BYTES)
+        _need(proposed['max_output_bytes'] <= output_limit,
+              'modal replay output exceeds the pinned whole-project source bound')
     if expected_closure_attachment_sha256 is not None:
         _pin(expected_closure_attachment_sha256, 'selected closure attachment')
     checked = owner.validate_retained_source_bound_modal_kernel_claim_v2(
@@ -658,7 +676,7 @@ def prepare_retained_source_bound_modal_kernel_request_v2(
         query_kind=protocols.QueryKind.THEOREM_PROOF, bounds=protocols.ExecutionBounds(**proposed),
         requested_backend_id=BACKEND_ID, payload=payload)
     _need(owner.projection_sha256(projection) == owner.projection_sha256(checked) == expected_projection_sha256
-          and _bounds_snapshot(bounds) == proposed,
+          and _bounds_snapshot(bounds, output_limit=output_limit) == proposed,
           'modal kernel projection or bounds changed during request preparation')
     return request
 

@@ -1,5 +1,70 @@
 # Current handoff
 
+## Keep USLM proof-strategy updates on verified training partitions
+
+The USLM proof-strategy learners now pass the verified source partition
+artifact digest to the existing policy update. The live cohort readers
+still verify each selected TRAIN parent against the pinned partition.
+This digest identifies the USLM source partition artifact. Generic
+Leanstral training continues to require its own typed partition policy.
+
+When reopening an older checked policy, independently verify its saved
+bytes and recompute its original representation. If a saved policy has a
+source partition digest, require it to match the verified partition before
+reproducing the scores. The Ground10 archive still reproduces all 64
+historical updates byte for byte from the saved observations.
+
+A saved Lean readback must provide a positive integer PID, integer zero
+exit code, successful Boolean cleanup, and Boolean absence of truncation
+and execution failures. A missing or malformed field stops the policy
+update. These controls preserve the distinction between checked proof
+recipes and statutory meaning or training permission.
+
+## Keep the full Linux process census in decoder custody checks
+
+The daemon now parses process identities from the binary Linux stat record and uses directory names directly for the census. A valid process name can contain a right parenthesis or non-UTF-8 bytes. The previous text read failed on a real child with such a name. The census still reads the leader independently to check birth identity, enumerates every numeric entry, and totals RSS and live members of the selected group.
+
+Across seven paired batches, median CPU time per full census fell from 14.09 to 5.67 milliseconds over more than 460 stat reads per census. Both versions identified the same two live group members and refused a changed leader birth. All 278 focused resource and callback cases passed on the qualification base.
+
+The original-parent physical run reached 244 acknowledgements, including 0 FINISH acknowledgements, before its unchanged deadline. The child was reaped and the original lease released. Full physical qualification remains open.
+
+
+## Keep lifecycle source reads live in the V12 parent
+
+The original parent now captures its fixed lifecycle files after the caller-owned source guard and verifies their complete digest map against the request. Each later guard reopens every file through the same bounded reader and compares the exact bytes. The path set, request profile, callback ordering and before-and-after custody checks remain independently verified. Daemon artifact descriptions also reuse the bounded reader's path validation.
+
+All 156 focused software cases passed. The current tests check that same-size edits, a symlinked ancestor, and a changed profile or digest map are refused. A mutation inside an actual policy callback gets no acknowledgement. The startup tests preserve the original callback and its failure precedence.
+
+Across seven paired batches of guarded reads over the thirteen lifecycle files, median guard CPU time fell from 3.65 to 1.81 milliseconds. Both arms reopened all thirteen files at every check.
+
+On the qualification base, the corrected physical fixture reached 244 acknowledgements under the unchanged 120-second work limit. The original child was reaped and the scheduler released the lease. Full physical qualification remains open.
+
+
+## Sharing the GitHub writer across agents
+
+The existing [publication outbox](OPERATIONS.md#share-a-qualified-checkpoint-across-worktrees)
+can now wait briefly for a busy GitHub writer. Set
+`BACKUP_GITHUB_LOCK_WAIT_SECONDS` in the existing service environment
+to opt in. The worker checks the original lock, request and repository
+registry before contacting GitHub. A changed base still holds the request.
+A commit missing from a partial clone can be fetched to verify an existing
+publication. That request cannot push a newly fetched base.
+
+A real scheduled pass delivered its Hub files but left two Git receipts
+pending during a concurrent publication. The original commands held both
+requests. One retry confirmed both as main ancestors. A local two-writer
+check now recovers during the same pass and a second read leaves the
+receipt unchanged. Keep the shared lock and original receipts in place.
+
+## Compare complete V5 source populations against their original snapshot
+
+V5 preparation creates one private reference before tokenization. The bounded canonical copier checks it against the originally pinned bound-population digest. The caller and detached working populations are compared independently against this reference before and after each live admission check. The preparation keeps canonical digests for unsupported values and exhausted scratch capacity. Cleanup releases the reference and refunds its container charge while preserving independent charges for source openings.
+
+The signed fixture removed twelve redundant population digests. It rejected a detached-only change during tokenization and identical changes to both populations after the last live review. All 25 focused software cases passed across the tested bases. In three paired warm preparations, median CPU time fell from 18.62 to 15.59 seconds with identical output. Both arms kept five current reviews, five intermediate checks and ten source readback passes per preparation.
+
+The unchanged original-parent fixture reached 230 acknowledgements before the deadline. The child was reaped and the lease released. Full physical qualification remains open.
+
+
 ## LIR-22 proof strategy updates use a fixed training split
 
 Choose a `ProofFeedbackPartitionPolicy` before proposing proofs. Pass it
@@ -6161,6 +6226,8 @@ Reuse the retained §101 definition alternatives and §7213/§7214 dossier. The 
 The [retained §7214 full-sentence draft](../../../../docs/autoformalization/evidence/legal-ir-title10-7214-pending-composition-preparation-20261024.json) now supplies two authored same-frame modal-scope alternatives, with 11 proposed source-feature mappings and a complete inverse disposition inventory. Five bounded data checks passed, including four structurally valid assignment/purpose omission refusals. The original 49-node cap is retained; its exact 47-node inner core is shared with the new frame binders. These are unreviewed data, not complete statutory meaning: Member→Detail is proposed but Detail→Member is absent, the purpose primitive is opaque, role guards may be vacuous, and pronoun/frame/definition applicability remain open. The explicit [mixed-sort lowering](guides/legal_relational_norm_v1.md#explicit-mixed-sort-relational-profile) now retains both combined trees and has separate pure and compiler qualification. Existing Object-only and fixed-count profiles retain their own contracts. The separate [mixed parent-correspondence software profile](guides/legal_norm_scope_correspondence_v1.md#explicit-mixed-sort-parent-correspondence) reuses both typed alternatives against the fictional Clérk fixture; its separate [21-case/63-phase engineering observation](../../../../docs/autoformalization/evidence/legal-ir-mixed-sort-parent-correspondence-20261026.json) is accepted without statutory source binding. Genuine §7214 parent-source/corpus native integration and substantive review remain pending. Reuse the packet and its [guide](guides/legal_counted_frame_v1.md#retained-7214-full-sentence-proposed-compositions) rather than repeat the partial-cap preparation or add a response wrapper.
 
 The [explicit pointwise relation-binding consumer](guides/legal_counted_frame_v1.md#explicit-pointwise-relation-binding) now prepares the missing conditional `Detail(actor,object,event,time) → Member(object,event,time)` premise and the same-frame count consequence, preserving the original 49-node cap/47-node core in a closed 114-node, 12-binder schema. Its [focused qualification](../../../../docs/autoformalization/evidence/legal-ir-counted-relation-binding-20261024.json) passed 16 cases / 48 phases (12 new and four existing controls); the earlier 13-pass/3-fail test-hook generation remains separate. The original count/threshold/codec and numerical producers stay unchanged. This does not establish statutory coverage or modify/apply the retained §7214 drafts: the local inclusion, governing definition and source/meaning/application decisions remain pending. Existing subrelation proof provenance is reused as constant-frame localization data only, with no new Lean build, kernel application or permission/world transport.
+
+A later [installed Lean check](guides/legal_counted_frame_v1.md#native-check-of-the-exact-authored-conditional) qualified the authored pointwise relation in a four-module Lean 4.34.1 build. The named theorem had an empty axiom dependency report. Two separate compiler controls rejected a reordered role table and a consistently renamed actor binder against the pinned original. Both the local Member bound and the Detail-to-Member inclusion remain explicit premises. The statutory meaning and application reviews remain pending.
 
 The component must record: the exact source slices and context; a complete supported typed norm; the definition's scope; both genuinely distinct uses; each nominated alternative; independent supporting evidence; review outcomes/dissent; and the governing/application decision for each use. Authentication proves custody of a claim. Content validity, source faithfulness, applicability and permission to use the result as training/gold remain separate judgments.
 
@@ -12453,6 +12520,14 @@ Saved numbered decoder feedback verifies the runner outcome and exact
 role table before issuing a proof-length update. Timeout, cancellation,
 unavailable and resource-exhausted records are refused even when the
 table matches.
+
+Retained checked-corpus reuse now rechecks the native producer receipt binding against its archived preparation manifest before assembling any declaration. Four saved-record controls reject changed reviewed admission, context evidence, context ownership, and theorem-to-unit assignment. Compact campaign split manifests now carry their saved leakage refusals and must agree with nested membership. The successor split suite passed 115 local cases. The archive and split checks preserve the separate review and admission requirements.
+
+Reviewed multi-component training now joins a signed cross-reference to a unique ready row in another current TRAIN component. Staging and decoder preparation check the same raw IR request hash, source revision, row and occurrence. A historical-only target stays ineligible. Rich held-out context screening also rejects an extracted-view digest that points to a held-out source, even when decoding changed its digest from the physical source. The local signed fictional controls preserve unrelated archive locators and leave the statutory review state pending.
+
+Controlled relational, civil-deadline and effective-date round trips now commit to exact candidate and optional original UTF-8, structured reference inputs and declared scoring context. An independently retained input pin is checked before reconstruction. Different unsupported prose and different calendars that yield the same due date retain distinct score identities.
+
+Reviewed retention now reports unsupported rate against all rows in the frozen evaluation cohort, separately from abstention. The signed fixture records unsupported coverage changing from one to two of three while exactness stays at one of three. Compute, monetary cost and legally accepted outcomes remain unmeasured on this fixture.
 
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections

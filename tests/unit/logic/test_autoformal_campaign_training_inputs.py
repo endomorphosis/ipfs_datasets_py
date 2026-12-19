@@ -2834,15 +2834,54 @@ def test_source_only_generation_preparation_invalid_digest_uses_decoder_error_be
         inputs.prepare_reviewed_decoder_generation_inputs(arguments, **kwargs)
 
 
-def _reviewed_component_decoder_fixture(tmp_path):
+def _reviewed_component_decoder_fixture(tmp_path, *, reference_revision=None, retire_reference_target=False):
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_consumer_binding as consumer
 
     data, registry, parent, kwargs = _reviewed_decoder_fixture(tmp_path)
-    options = _reviewed_component_successor_options(data, registry, parent, tmp_path / "component-stage")
+    other = _reviewed_harbor_component(data)
+    if reference_revision is not None:
+        source = other["declaration"]["units"][1]
+        target = data.case["declaration"]["units"][1]
+        artifact_id = target["ir_artifact_id"]
+        other["evidence"][artifact_id] = data.case["relational_inputs"][target["unit_id"]]["request_raw"]
+        process_id = data.helper.REVIEWED_PROCESS_ID
+        revision = target["document_revision"] if reference_revision == "current" else reference_revision
+        other["declaration"]["cross_references"] = [{
+            "from_unit_id": source["unit_id"],
+            "dependency_artifact_id": artifact_id,
+            "dependency_sha256": target["relational_request_sha256"],
+            "version": revision,
+            "evidence_refs": [{"artifact_id": process_id, "sha256": data.helper.sha(other["evidence"][process_id])}],
+        }]
+        _reviewed_reseal_fixture(data, other)
+    options = _reviewed_component_successor_options(data, registry, parent, tmp_path / "component-stage",
+                                                   other_case=other)
     # Interleave the two components while retaining the original order in each.
     order = [index for pair in zip(range(3), range(3, 6), strict=True) for index in pair]
     for field in ("successor_rows", "exposure_records"):
         options[field] = [options[field][index] for index in order]
+    if retire_reference_target:
+        first = options["successor_components"][0]
+        key = first["component_id"]
+        target_id = next(row["id"] for row in options["successor_rows"] if row["unit_id"] == target["unit_id"])
+        first["row_ids"].remove(target_id)
+        options["transition"]["retained"].remove(target_id)
+        options["transition"]["revoked"] = [
+            {"parent_id": target_id, "reason_ref": _reviewed_reason(registry, tmp_path)}]
+        options["expected_transition_sha256"] = data.fixtures.digest(options["transition"])
+        options["expected_successor_components_sha256"] = data.fixtures.digest(options["successor_components"])
+        for field in ("successor_rows", "exposure_records"):
+            options[field] = [row for row in options[field] if row["id"] != target_id]
+        selected = [row for row in options["successor_rows"] if row["id"] in first["row_ids"]]
+        exposure = [row for row in options["exposure_records"] if row["id"] in first["row_ids"]]
+        options["successor_binding"][key] = consumer.prepare_reviewed_source_span_consumer_binding_v2(
+            selected, expected_rows_sha256=data.fixtures.digest(selected),
+            split_manifest=options["split_manifest"], expected_split_manifest_sha256=data.fixtures.digest(options["split_manifest"]),
+            admission_inputs=options["admission_inputs"][key],
+            expected_admission_inputs_sha256=first["admission_inputs_sha256"],
+            exposure_records=exposure, expected_exposure_sha256=data.fixtures.digest(exposure),
+            operation="training", allow_fictional_fixture=True)
+        assert next(row for row in options["history"]["records"] if row["id"] == target_id)["assignment"] == "train"
     rows = options["successor_rows"]
     options["expected_successor_rows_sha256"] = data.fixtures.digest(rows)
     stage = inputs.stage_reviewed_cycle_inputs(registry, **options)
@@ -2892,6 +2931,50 @@ def test_reviewed_component_decoder_prepares_exact_order_and_separate_custody(tm
         assert wire["source_text"] == row["source_text"]
         assert json.loads(record["target_json"]) == row["canonical_ir"]
     assert Path(stage["path"]).read_bytes() == original and registry.stage_calls == stage_calls
+
+
+def test_reviewed_component_decoder_replays_cross_reference_to_current_training_row(tmp_path):
+    data, registry, rows, kwargs, known = _reviewed_component_decoder_fixture(tmp_path, reference_revision="current")
+    result = inputs.prepare_reviewed_decoder_training_inputs(registry, **kwargs)
+    origin, dependent = known
+    stage = _reviewed_doc(registry, kwargs["stage_artifact"])
+    source_row, = [row for row in rows if row["canonical_ir"]["cross_references"]]
+    reference, = source_row["canonical_ir"]["cross_references"]
+    target = data.case["declaration"]["units"][1]
+    target_row, = [row for row in rows if row["unit_id"] == target["unit_id"]]
+    guards = result["receipt"]["component_split_guard"]
+    assert guards[origin]["external_cross_reference_count"] == 0
+    guard = guards[dependent]
+    assert guard == stage["consumer_receipt"]["components"][1]["component_split_guard"]
+    assert guard["external_cross_reference_count"] == 1
+    assert guard["external_cross_reference_mapping_supported"] is True
+    assert guard["external_cross_reference_links"] == [{
+        "from_unit_id": source_row["unit_id"],
+        "dependency_artifact_id": reference["dependency_artifact_id"],
+        "dependency_sha256": reference["dependency_sha256"],
+        "version": reference["version"],
+        "resolved_component_id": origin,
+        "resolved_unit_id": target["unit_id"],
+        "resolved_row_id": target_row["id"],
+        "resolved_source_version_cid": target_row["canonical_ir"]["source_binding"]["source_version_cid"],
+        "resolved_occurrence_cid": target_row["canonical_ir"]["source_binding"]["occurrence_cid"],
+    }]
+    tokens, = [row for row in result["records"] if row["id"] == source_row["id"]]
+    assert json.loads(tokens["target_json"]) == source_row["canonical_ir"]
+    assert "cross_references" not in json.loads(tokens["source_wire"])
+    assert result["receipt"]["training_mask"] == 0
+    assert result["receipt"]["training_executed"] is False
+
+
+def test_reviewed_component_decoder_rejects_mismatched_signed_cross_reference_revision(tmp_path):
+    with pytest.raises(ValueError, match="external cross-reference target revision differs"):
+        _reviewed_component_decoder_fixture(tmp_path, reference_revision="fixture:previous-revision")
+
+
+def test_reviewed_component_decoder_rejects_historical_only_cross_reference_target(tmp_path):
+    with pytest.raises(ValueError, match="external cross-reference target is absent from active frozen training rows"):
+        _reviewed_component_decoder_fixture(tmp_path, reference_revision="current", retire_reference_target=True)
+    assert not (tmp_path / "component-stage").exists()
 
 
 @pytest.mark.parametrize("damage, diagnostic", [
@@ -3528,6 +3611,110 @@ def test_reviewed_mixed_source_bound_cycle_v5_replays_signed_source_through_deco
     # fingerprint of the live caller input remains mandatory.
     assert opening_fingerprints[0].count(True) == 1
     assert opening_fingerprints[1:] == [[True]] * 4
+
+
+def test_reviewed_source_bound_v5_fences_both_complete_populations(tmp_path, monkeypatch):
+    from sys import _getframe
+
+    from ipfs_datasets_py.logic.autoformal import corpus_source_bindings
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_consumer_binding as consumer
+
+    data = _reviewed_mixed_source_bound_cycle_fixture(tmp_path)
+    scratch = corpus_source_bindings._BoundSourceOpeningReuse(inputs.MAX_REVIEWED_ARTIFACT_BYTES)
+    fixture_bound = data.bound_component_inputs
+    source_path = tmp_path / "signed-source" / "laws.parquet"
+    source_bytes = source_path.read_bytes()
+    staged = data.registry.stage_calls
+    population_hashes, checks, mutations = [], [], []
+    change_at = None
+
+    def preparation_frame(frame):
+        owner = inputs._prepare_reviewed_decoder_training_inputs.__code__
+        while frame is not None and frame.f_code is not owner:
+            frame = frame.f_back
+        assert frame is not None
+        return frame
+
+    def change_pins(frame, *, both):
+        preparation = preparation_frame(frame).f_locals
+        caller = preparation["current_bound_component_inputs"]
+        detached = preparation["bound_copy"]
+        original = detached[data.key]["expected_report_sha256"]
+        replacement = ("0" if original[0] != "0" else "1") + original[1:]
+        assert caller[data.key] is not detached[data.key]
+        detached[data.key]["expected_report_sha256"] = replacement
+        if both:
+            caller[data.key]["expected_report_sha256"] = replacement
+            assert caller == detached
+        else:
+            assert caller[data.key]["expected_report_sha256"] == original
+        mutations.append(change_at)
+
+    original_digest = consumer.reviewed_admission_inputs_sha256
+
+    def digest(value):
+        frame = _getframe(1)
+        if frame.f_code.co_name == "bound_matches":
+            frame = frame.f_back
+        if frame.f_code.co_name == "check_complete_current_inputs":
+            phase = frame.f_back.f_locals["phase"]
+            selected = preparation_frame(frame).f_locals
+            if value is selected["current_bound_component_inputs"]:
+                population_hashes.append((phase, "caller"))
+            elif value is selected["bound_copy"]:
+                population_hashes.append((phase, "detached"))
+        return original_digest(value)
+
+    original_validate = consumer.validate_reviewed_source_span_consumer_binding_v3
+
+    def validate(*args, **kwargs):
+        frame = _getframe(1)
+        result = original_validate(*args, **kwargs)
+        if frame.f_code.co_name == "check_current":
+            phase = frame.f_locals["phase"]
+            checks.append(phase)
+            if change_at == "after final validation" and phase == "during final closure":
+                change_pins(frame, both=True)
+        return result
+
+    original_tokens = inputs._reviewed_decoder_tokens
+
+    def tokens(*args, **kwargs):
+        result = original_tokens(*args, **kwargs)
+        if change_at == "during tokenization" and not mutations:
+            change_pins(_getframe(1), both=False)
+        return result
+
+    monkeypatch.setattr(consumer, "reviewed_admission_inputs_sha256", digest)
+    monkeypatch.setattr(consumer, "validate_reviewed_source_span_consumer_binding_v3", validate)
+    monkeypatch.setattr(inputs, "_reviewed_decoder_tokens", tokens)
+
+    def prepare():
+        return inputs.prepare_reviewed_mixed_source_bound_decoder_training_inputs_v5(
+            data.registry, **data.kwargs, current_bound_component_inputs=data.deepcopy(fixture_bound),
+            expected_bound_component_inputs_sha256=data.bound_component_inputs_sha256, _opening_reuse=scratch)
+
+    result = prepare()
+    preserving_phases = ["before tokenization", "during tokenization", "during final closure"]
+    assert checks == preserving_phases
+    assert len(result["records"]) == 3 and result["receipt"]["training_mask"] == 0
+    initial_hashes = list(population_hashes)
+    remaining = scratch._remaining
+    assert 0 < remaining < inputs.MAX_REVIEWED_ARTIFACT_BYTES
+    for change_at, phase, seen in (
+        ("during tokenization", "during tokenization", preserving_phases[:1]),
+        ("after final validation", "during final closure", preserving_phases),
+    ):
+        checks.clear()
+        mutations.clear()
+        with pytest.raises(inputs.ReviewedDecoderInputValidationError,
+                           match="complete current admission or bound component inputs changed " + phase):
+            prepare()
+        assert mutations == [change_at] and checks == seen
+        assert scratch._remaining == remaining
+        assert source_path.read_bytes() == source_bytes and data.registry.stage_calls == staged
+
+    assert initial_hashes == []
 
 
 def test_source_bound_v5_successor_keeps_source_trust_through_staging_and_decoder(tmp_path, monkeypatch):

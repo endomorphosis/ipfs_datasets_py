@@ -184,6 +184,33 @@ def test_descriptor_rejects_same_length_content_tamper_and_alias(tmp_path):
     with pytest.raises(contracts.DaemonInvocationError):contracts.describe(alias)
 
 
+def test_describe_checks_the_canonical_path_once_for_each_live_read(tmp_path, monkeypatch):
+    directory = tmp_path / "source"
+    directory.mkdir()
+    path = directory / "value"
+    path.write_bytes(b"data")
+    validated = []
+    original = contracts.safe_path
+
+    def checked(candidate, *, exists=True):
+        validated.append(Path(candidate))
+        return original(candidate, exists=exists)
+
+    monkeypatch.setattr(contracts, "safe_path", checked)
+    initial = contracts.describe(path, 4)
+    current_inode = path.stat().st_ino
+    path.write_bytes(b"next")
+    assert path.stat().st_ino == current_inode
+    current = contracts.describe(str(path), 4)
+    assert initial == {"path":str(path), "bytes":4, "sha256":hashlib.sha256(b"data").hexdigest()}
+    assert current == {"path":str(path), "bytes":4, "sha256":hashlib.sha256(b"next").hexdigest()}
+    alias = tmp_path / "alias"
+    alias.symlink_to(directory, target_is_directory=True)
+    with pytest.raises(contracts.DaemonInvocationError, match="without symlink aliases"):
+        contracts.describe(alias / path.name, 4)
+    assert validated == [path, path, alias / path.name]
+
+
 def test_new_json_artifact_cannot_overwrite_and_is_hash_bound(tmp_path):
     path=tmp_path/"new.json"
     ref=contracts.write_new(path,{"sample":"exact","value":-0.0})

@@ -212,7 +212,11 @@ def test_training_replays_the_exact_lean_rejection(tmp_path, monkeypatch, change
     monkeypatch.setattr(pr, "_forecast", lambda *args: ({"weights": "c"*64}, records, forecast))
     monkeypatch.setattr(pr, "native_backend", lambda *args: backend)
     evidence = tmp_path / "feedback"
-    options = dict(manifest_sha256=cohort, partitions=None, report_path=None, report_sha256="b"*64)
+    from types import SimpleNamespace
+
+    partition_pin = "7" * 64
+    options = dict(manifest_sha256=cohort, partitions=SimpleNamespace(sha256=partition_pin),
+                   report_path=None, report_sha256="b"*64)
     summary = pr.harvest(None, split="train", executable=executable, lease=None, out=evidence,
                          limit=1 if change == "selected-limit" else None, **options)
     assert summary["counts"]["bound_proofs"] == 2
@@ -342,6 +346,7 @@ def test_training_replays_the_exact_lean_rejection(tmp_path, monkeypatch, change
     if change in ("none", "selected-limit", "mixed-batch"):
         policy = pr.learn_policy(None, out=out, **options)
         assert policy["updates"] == 1 and policy["semantic_updates"] == 0
+        assert policy["policy"]["partition_policy_sha256"] == partition_pin
         assert (out / "policy.json").read_bytes() == pr.wire(policy)
     else:
         with pytest.raises(ValueError):
@@ -857,7 +862,8 @@ def test_only_the_same_checked_training_statement_can_receive_proof_length_feedb
     source, paths, attempts = build()
     assert len(paths) == 7 and "theorem reuse " in source and "theorem directions " in source
     assert source.count("whenApplied emitted c a e t s r ↔") == 2
-    kwargs = dict(proof_pin="a"*64, binary_pin="b"*64, design={"eligible": 1})
+    kwargs = dict(proof_pin="a"*64, binary_pin="b"*64, design={"eligible": 1},
+                  source_partitions_sha256="d"*64)
     policy = pr._strategy_policy(attempts, **kwargs)
     first, second = policy["events"][0]["rewards"].values()
     assert first["comparison_sha256"] == second["comparison_sha256"]
@@ -939,7 +945,8 @@ def test_numbered_training_uses_identical_goals_and_exact_forecasts_only():
     assert code.count(p._LIST_GOAL)==2 and len(paths)==8 and code.count("#print axioms ")==8
     assert len(out.splitlines())==1 and out.startswith(name.encode()+b"\t")
     assert b"fruit" in out and b"vegetable" in out and b"HeadMarker" in out
-    kwargs = dict(proof_pin="a"*64,binary_pin="b"*64,design=dict(eligible=1),bodies=p._LIST_BODIES)
+    kwargs = dict(proof_pin="a"*64,binary_pin="b"*64,design=dict(eligible=1),bodies=p._LIST_BODIES,
+                  source_partitions_sha256="d"*64)
     result = pr._strategy_policy(attempts,**kwargs)
     assert result["after"]["reuse"]>result["before"]["reuse"]
     rewards = result["events"][0]["rewards"]
@@ -999,8 +1006,24 @@ def test_numbered_proof_policy_requires_exact_native_readback(tmp_path):
 
 
 
-@pytest.mark.parametrize("failed", [None, "timed_out", "cancelled", "unavailable", "resource_exhausted"])
-def test_numbered_proof_policy_requires_successful_saved_readback(tmp_path, failed):
+@pytest.mark.parametrize("invalid", [
+    pytest.param({}, id="None"),
+    pytest.param({"timed_out": True}, id="timed_out"),
+    pytest.param({"cancelled": True}, id="cancelled"),
+    pytest.param({"unavailable": True}, id="unavailable"),
+    pytest.param({"resource_exhausted": True}, id="resource_exhausted"),
+    pytest.param({"pid": True}, id="boolean-pid"),
+    pytest.param({"pid": -1}, id="negative-pid"),
+    pytest.param({"returncode": False}, id="boolean-returncode"),
+    pytest.param({"error": None}, id="null-error"),
+    pytest.param({"stderr": []}, id="nontext-stderr"),
+    pytest.param({"workspace_cleaned": "false"}, id="text-workspace-cleanup"),
+    pytest.param({"native_lifecycle": {"cleanup_confirmed": "false"}}, id="text-lifecycle-cleanup"),
+    pytest.param({"native_lifecycle": None}, id="missing-lifecycle"),
+    pytest.param({"output_truncated": 0}, id="integer-output-flag"),
+    pytest.param({"workspace_limit_exceeded": 0}, id="integer-workspace-flag"),
+])
+def test_numbered_proof_policy_requires_successful_saved_readback(tmp_path, invalid):
     # Authored evidence for the saved-policy consumer. No Lean process or model runs.
     def put(name, value):
         raw = value if isinstance(value, bytes) else pr.wire(value)
@@ -1032,8 +1055,7 @@ def test_numbered_proof_policy_requires_successful_saved_readback(tmp_path, fail
     build = observation("'fixture' does not depend on any axioms\n", [exe, "./" + module + ".lean"])
     compiled_process = put("process.json", build)
     replay = observation("checked numbered roles\n", [exe, "--run", "Replay.lean"])
-    if failed:
-        replay[failed] = True
+    replay.update(invalid)
     expected = b"fictional case\tmarker\n"
     observed_sha256 = put("observed.tsv", expected)
     dispatch = dict(passed=True, match=True, rows=1, expected=1, observed_sha256=observed_sha256,
@@ -1045,13 +1067,54 @@ def test_numbered_proof_policy_requires_successful_saved_readback(tmp_path, fail
         source_sha256=program, imported_objects=0, theorems_sha256=theorems,
         process_sha256=compiled_process, design_sha256=design_sha256, dispatch=dispatch, **design))
     data = ({}, exe, binaries, forecasts, code, paths, cases, expected, design)
-    if failed:
+    partition_pin = "7" * 64
+    if invalid:
         with pytest.raises(ValueError, match="different argument replay"):
-            pr._cached_list_policy(data, tmp_path, pin)
+            pr._cached_list_policy(data, tmp_path, pin, source_partitions_sha256=partition_pin)
     else:
-        policy = pr._cached_list_policy(data, tmp_path, pin)
+        policy = pr._cached_list_policy(data, tmp_path, pin, source_partitions_sha256=partition_pin)
         assert policy["updates"] == 1
         assert policy["after"] != policy["before"]
+        assert policy["policy"]["partition_policy_sha256"] == partition_pin
+        assert pr._saved_policy_partition(policy, partition_pin) == partition_pin
+        with pytest.raises(ValueError, match="different proof policy source partitions"):
+            pr._saved_policy_partition(policy, "8" * 64)
+        with pytest.raises(ValueError, match="USLM source partitions must be lowercase SHA256"):
+            pr._cached_list_policy(data, tmp_path, pin, source_partitions_sha256=None)
+        policy["policy"].pop("partition_policy_sha256")
+        historical_pin = pr._saved_policy_partition(policy, partition_pin)
+        archived = pr._cached_list_policy(data, tmp_path, pin, source_partitions_sha256=historical_pin)
+        assert pr.wire(policy) == pr.wire(archived)
+
+
+@pytest.mark.parametrize("trees", [False, True], ids=["noun", "tree"])
+def test_outline_learning_passes_the_selected_source_partitions(tmp_path, monkeypatch, trees):
+    from types import SimpleNamespace
+
+    pin = "7" * 64
+    data = object()
+    evidence = tmp_path / "checked"
+    called = []
+
+    def build(directory, manifest_sha256, partitions, *args, **kwargs):
+        assert partitions.sha256 == pin
+        return data
+
+    def readback(selected, directory, cache_pin, *, source_partitions_sha256, nouns, trees):
+        assert (selected, directory, cache_pin, source_partitions_sha256) == (data, evidence, "8" * 64, pin)
+        called.append((nouns, trees))
+        return {"fixture_only": True}
+
+    monkeypatch.setattr(pr, "_noun_strategy_data", build)
+    monkeypatch.setattr(pr, "_cached_list_policy", readback)
+    options = dict(manifest_sha256="a" * 64, partitions=SimpleNamespace(sha256=pin), parent_report=None,
+                   parent_sha256="b" * 64, out=tmp_path / "out", evidence=evidence, evidence_sha256="8" * 64)
+    if trees:
+        result = pr.learn_tree_strategies(None, adjacent=True, **options)
+    else:
+        result = pr.learn_noun_strategies(None, **options)
+    assert called == [(not trees, trees)]
+    assert (options["out"] / "policy.json").read_bytes() == pr.wire(result)
 
 
 def test_operand_counterexample_preserves_genuine_alternatives():
@@ -1323,7 +1386,7 @@ def test_class_length_policy_has_a_fixed_goal_and_requires_both_directions():
             module="USCodeClassDecoder",goal=p._CLASS_GOAL,bodies=p._CLASS_BODIES)
     code,checks,attempts,expected=make(obs)
     assert len(checks)==5 and code.count(p._CLASS_GOAL)==2 and row["wording"].encode() in expected
-    policy=pr._strategy_policy(attempts,proof_pin="a"*64,binary_pin="b"*64,
+    policy=pr._strategy_policy(attempts,proof_pin="a"*64,binary_pin="b"*64,source_partitions_sha256="d"*64,
                                design={"eligible":1},bodies=p._CLASS_BODIES)
     assert policy["after"]["reuse"]>policy["after"]["unfold"] and policy["updates"]==1
     with pytest.raises(ValueError):
@@ -1333,7 +1396,7 @@ def test_class_length_policy_has_a_fixed_goal_and_requires_both_directions():
     _,checks,attempts,expected=make(dict(obs,decode=bad,decode_exact=False))
     assert not expected and not attempts[0]["bindings"] and len(checks)==3
     with pytest.raises(ValueError):
-        pr._strategy_policy(attempts,proof_pin="a"*64,binary_pin="b"*64,
+        pr._strategy_policy(attempts,proof_pin="a"*64,binary_pin="b"*64,source_partitions_sha256="d"*64,
                             design={"eligible":1},bodies=p._CLASS_BODIES)
 
 
@@ -1453,10 +1516,11 @@ def test_snapshot_policy_respects_source_bound_and_order():
                     for i in range(67)]
 
     def replay(rows):
-        return pr._policy_record(rows, "c"*64, "d"*64, "e"*64)
+        return pr._policy_record(rows, "c"*64, "d"*64, "e"*64, source_partitions_sha256="7"*64)
 
     record = replay(observations)
     assert record["observations"] == 67 and record["updates"] == 64
+    assert record["policy"]["partition_policy_sha256"] == "7"*64
     assert record["after"]["product"] > record["before"]["product"]
     assert record["semantic_updates"] == 0 and record["holdout_read"] is False
     assert pr.wire(record) == pr.wire(replay(observations))
@@ -1601,7 +1665,8 @@ def test_noun_length_signal_requires_both_directions_and_all_views(phrase):
     assert all(k in code for k in ("Except h i","Select h i","WithSome h i r","WithLive h i r","WithAll h i r"))
     assert "live : ∃ x" in code and "choices == p.readingSet.choices" in p._noun_decoder_readback()
     def policy(bodies):
-        return pr._strategy_policy(attempts,proof_pin="a"*64,binary_pin="b"*64,design={"eligible":1},bodies=bodies)
+        return pr._strategy_policy(attempts,proof_pin="a"*64,binary_pin="b"*64,design={"eligible":1},bodies=bodies,
+                                   source_partitions_sha256="d"*64)
     assert policy(p._NOUN_BODIES)["after"]["reuse"]>0.5
     with pytest.raises(ValueError):
         policy(dict(p._NOUN_BODIES,reuse="trivial"))
@@ -1834,7 +1899,8 @@ def test_nested_train_proofs_require_source_layout_and_both_directions(monkeypat
     assert not design["independent_review_required"] and not design["meaning_selected"] and expected
     assert len(paths)==3 and set(attempts[0]["bindings"])=={"reuse","induct"}
     def rank(actions=attempts):
-        return pr._strategy_policy(actions,proof_pin="8"*64,binary_pin="9"*64,design=design,bodies=p._TREE_BODIES)
+        return pr._strategy_policy(actions,proof_pin="8"*64,binary_pin="9"*64,design=design,bodies=p._TREE_BODIES,
+                                   source_partitions_sha256="d"*64)
     assert rank()["after"]["reuse"]>0.5
     with pytest.raises(ValueError):
         rank([attempts[0],attempts[0]])

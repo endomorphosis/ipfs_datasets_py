@@ -532,6 +532,9 @@ def _screen_reviewed_heldout_context(value, *, heldout_evaluation, reference_row
     digests.update(artifact["artifact_sha256"] for artifact in group["dependencies"])
     digests.update(pin["sha256"] for pin in group["legal_dependency_pins"] if pin["sha256"] is not None)
     digests.update(unit["source_raw_sha256"] for unit in group["source_units"])
+    # Decoding can give a reviewed extracted view its own archive locator.
+    digests.update(unit["source_extracted_sha256"] for unit in group["source_units"]
+                   if "source_extracted_sha256" in unit)
 
     import json
     import re

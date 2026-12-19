@@ -418,3 +418,14 @@ four Detail witnesses into Member through the supplied inclusion and
 uses the local Member bound to obtain a collision. Both premises remain
 inside the theorem. The checked artifact supplies no statutory premise,
 source interpretation, or transfer across frames.
+
+The installed Lean 4.34.1 check compiled four modules and reported no
+axiom dependencies for the named `authored_pointwise_detail_bound`
+theorem. Separate builds rejected an altered ordered role table and a
+consistently renamed actor binder when each was checked against the
+original typed value. These checks qualify the authored conditional
+with both stated premises. Statutory meaning and application still
+require independent review.
+
+The [read-back proof packet](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/78846e017146e8ecfdf9942ef658595be42bfc18/experiments/20261219-pointwise-typed-role-v1/scope.json) includes the original
+sources, compiled files, native receipt, and the two refusal logs.

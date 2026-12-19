@@ -2311,9 +2311,10 @@ def compare_reviewed_source_span_retention(before, after, *, expected_before_sha
     recomputed from each saved producer output against the identical reviewed
     reference. This is a structural retention measurement under declared
     checkpoint identities. Each panel reports shape-supported complete payload
-    coverage and abstention over the full cohort. Exactness among supported
-    complete payloads is null when none were returned. The full-cohort
-    exact-match denominator still includes every outcome. Paired transitions
+    coverage and rates for abstentions and explicit unsupported outcomes over
+    the full cohort. Exactness among supported complete payloads is null when
+    none were returned. The full-cohort exact-match denominator still
+    includes every outcome. Paired transitions
     count literal matches to the same reference for each metric. The joint
     typed-expression and source-binding metric requires both matches on the
     same case. When both observations select canonical typed-structure
@@ -3263,6 +3264,7 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
             "supported_complete_payload_count": supported,
             "supported_complete_payload_rate": supported / denominator,
             "abstention_rate": outcomes["abstained"] / denominator,
+            "unsupported_rate": outcomes["unsupported"] / denominator,
             "full_nine_payload_exact_rate_among_supported_complete_payloads": (
                 exact / supported if supported else None
             ),
