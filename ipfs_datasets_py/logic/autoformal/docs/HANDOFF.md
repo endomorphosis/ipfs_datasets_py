@@ -1,5 +1,14 @@
 # Current handoff
 
+## Check restored proofs before resuming cache writes
+
+If a cache write reports a changed file, keep both backups. Reopen the
+[proof cache](ARCHITECTURE.md#bind-reuse-to-immutable-evidence) and
+check every listed revision against its content ID, including earlier
+proofs for the same profile. Restore any missing or damaged file before
+retrying. An interrupted write may already have committed its index.
+A lookup by content ID alone does not select that revision for reuse.
+
 ## Check clause placement before assigning proof or reconstruction credit
 
 The [interposed guard comparison](guides/uscode_source_coordinates.md#conditions-and-exceptions-between-the-modal-and-action) covers one bounded `if` or `unless` clause between a modal and an action. The interruption decoder copied 38 of 42 TRAIN positions. Source comparison withheld 15 of those, leaving 23 sets of three typed terms for the local kernel. Reverse lookup recovered 12 exact locations without a section hint and 23 with one. Preserve the refusals, count each occurrence once, and keep the earlier decoder available for trailing clauses. The linked bundles include all states, compiler controls and verification commands.

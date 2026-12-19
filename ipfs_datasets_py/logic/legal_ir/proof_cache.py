@@ -181,8 +181,8 @@ def _json_ready(value: Any) -> Any:
 
 def _atomic_write_json(
     path: Path, payload: Mapping[str, Any], *, before_replace: Callable[[], None] | None = None,
-) -> bytes:
-    """Return the exact serialized bytes submitted to the atomic replacement."""
+) -> tuple[bytes, tuple[int, ...]]:
+    """Return the exact bytes and staged file identity submitted for replacement."""
     path.parent.mkdir(parents=True, exist_ok=True)
     encoded = _canonical_bytes(payload)
     fd, tmp_name = tempfile.mkstemp(
@@ -197,12 +197,13 @@ def _atomic_write_json(
                 handle.write(encoded)
                 handle.flush()
                 os.fsync(handle.fileno())
+                staged = _file_generation(os.fstat(handle.fileno()))
         finally:
             os.close(fd)
         if before_replace is not None:
             before_replace()
         os.replace(tmp_name, path)
-        return encoded
+        return encoded, staged
     except BaseException:
         # Cancellation can arrive before or just after replacement. Clean
         # only our temporary name and retain any published destination.
@@ -250,6 +251,14 @@ def _lock_cache_root(root: Path | None, *, exclusive: bool) -> Iterator[None]:
 
 def _record_filename(content_cid: str) -> str:
     return content_cid.replace("/", "_") + ".json"
+
+
+def _entry_generation(path: Path) -> tuple[int, ...] | None:
+    """Observe a directory entry without mistaking unreadable metadata for absence."""
+    try:
+        return _file_generation(os.lstat(path))
+    except FileNotFoundError:
+        return None
 
 
 def _record_generation(path: Path) -> tuple[int, ...]:
@@ -1103,6 +1112,10 @@ class LegalProofCache:
     _unlisted_cids: set[str] = field(default_factory=set, init=False, repr=False)
     _disk_selectors_need_reload: bool = field(default=False, init=False, repr=False)
     _disk_index_stamp: tuple[int, ...] | None = field(default=None, init=False, repr=False)
+    # Only generations matched to a verified CID. This memo never selects a proof.
+    _verified_record_generations: dict[Path, tuple[int, ...]] = field(
+        default_factory=dict, init=False, repr=False, compare=False
+    )
     _hits: int = field(default=0, init=False, repr=False)
     _misses: int = field(default=0, init=False, repr=False)
     _lock: threading.RLock = field(
@@ -1246,24 +1259,23 @@ class LegalProofCache:
 
     def _current_disk_index_stamp(self) -> tuple[int, ...] | None:
         path = self._index_path()
-        if path is None:
-            return None
-        try:
-            info = path.lstat()
-        except FileNotFoundError:
-            return None
-        return _file_generation(info)
+        return _entry_generation(path) if path is not None else None
 
     def _published_index_stamp(self, expected: bytes | None) -> tuple[int, ...] | None:
         """Cache a generation only if it still identifies the selectors we wrote."""
         path = self._index_path()
         if path is None:
             return None
-        stamp = self._current_disk_index_stamp()
+        return self._published_file_stamp(path, self._current_disk_index_stamp(), expected)
+
+    @staticmethod
+    def _published_file_stamp(
+        path: Path, stamp: tuple[int, ...] | None, expected: bytes | None,
+    ) -> tuple[int, ...] | None:
         if stamp is None or expected is None:
             return None
         # An independent restore can replace or rewrite the file before the
-        # first stat. Never attach its generation to our in-memory selectors.
+        # first stat. Never attach its generation to our in-memory state.
         flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
         descriptor = os.open(path, flags | getattr(os, "O_BINARY", 0))
         try:
@@ -1402,26 +1414,24 @@ class LegalProofCache:
                 created_record = None
                 try:
                     record_path = self._record_path(record.content_cid)
-                    missing = False
                     if record_path is not None:
-                        # Unknown metadata must never authorize rollback of an existing CID.
-                        try:
-                            os.lstat(record_path)
-                        except FileNotFoundError:
-                            missing = True
                         if legacy_index and self._disk_index_stamp is None:
                             # Preserve legacy selections in an explicit generation
                             # before a new record can appear in the directory scan.
                             # This also anchors an empty cache's first transaction.
                             _sync_directory(record_path.parent)
-                            self._persist_index(None)
+                            anchor = self._persist_index(None)
+                            self._disk_index_stamp = self._published_index_stamp(anchor)
+                            if self._disk_index_stamp is None:
+                                raise LegalProofIntegrityError("proof index changed during initialization")
                         _sync_directory(record_path.parent.parent)
-                    self._persist_record(record)
-                    if missing:
-                        created_record = record_path
+                    created_record = self._persist_record(record)
                     if record_path is not None:
                         # Cold exact-CID replay also needs this file after index cutover.
+                        published = self._verified_record_generations[record_path]
                         _sync_directory(record_path.parent)
+                        if _record_generation(record_path) != published:
+                            raise LegalProofIntegrityError("proof record changed during directory sync")
                     # Nested dictionaries can still change during I/O, including
                     # on in-memory puts that retain the supplied record.
                     record._checked_envelope()
@@ -1436,9 +1446,19 @@ class LegalProofCache:
                         ) = prior_indexes
                         self._disk_selectors_need_reload = True
                     if created_record is not None and isinstance(error, Exception):
-                        # A cold cache can discover a record without an explicit
-                        # selector. Remove only the payload of this failed put.
-                        created_record.unlink(missing_ok=True)
+                        # Never remove an independently restored file, or a proof
+                        # a possibly committed index could already be selecting.
+                        path, generation = created_record
+                        try:
+                            index_unchanged = (
+                                not legacy_index or self._current_disk_index_stamp() == self._disk_index_stamp
+                            )
+                            if index_unchanged and _file_generation(path.lstat()) == generation:
+                                path.unlink(missing_ok=True)
+                                self._verified_record_generations.pop(path, None)
+                        except OSError:
+                            # Uncertain ownership. Keep the original write failure.
+                            self._disk_selectors_need_reload = True
                     raise
                 if record_path is not None and legacy_index:
                     # The index already refers to the record. A sync failure
@@ -1804,6 +1824,7 @@ class LegalProofCache:
         self._source_index = source_index
         self._unresolved_profiles = unresolved
         self._unlisted_cids = loaded.keys() - inventory
+        self._verified_record_generations = generations
         self._disk_selectors_need_reload = False
         self._disk_index_stamp = index_stamp
         return len(loaded)
@@ -1817,17 +1838,65 @@ class LegalProofCache:
             self._source_index.clear()
             self._unresolved_profiles.clear()
             self._unlisted_cids.clear()
+            self._verified_record_generations.clear()
             self._disk_selectors_need_reload = self.root is not None
             self._hits = 0
             self._misses = 0
 
-    def _persist_record(self, record: LegalProofRecord) -> None:
+    def _persist_record(
+        self, record: LegalProofRecord,
+    ) -> tuple[Path, tuple[int, ...]] | None:
+        """Return a rollback token only for a newly created proof file."""
         path = self._record_path(record.content_cid)
         if path is None:
-            return
+            return None
+        previous = _entry_generation(path)
+
+        def check_previous() -> None:
+            if _entry_generation(path) != previous:
+                raise LegalProofIntegrityError("proof record changed before publication")
+
         # A writer can wait on another process after initial verification.
         # Hash and persist the same copy, including when replacing an existing CID.
-        _atomic_write_json(path, record._checked_envelope())
+        encoded, staged = _atomic_write_json(
+            path, record._checked_envelope(), before_replace=check_previous,
+        )
+        generation = _record_generation(path)
+        # Rename can change ctime. Check the staged file identity and exact
+        # published bytes before using the full generation for rollback.
+        if (
+            generation[:2] != staged[:2]
+            or self._published_file_stamp(path, generation, encoded) is None
+        ):
+            raise LegalProofIntegrityError("proof record changed during publication")
+        self._verified_record_generations[path] = generation
+        return (path, generation) if previous is None else None
+
+    def _index_record_generations(
+        self, root: Path, snapshot: Mapping[str, Any], *, reuse_verified: bool = False,
+    ) -> dict[Path, tuple[int, ...]]:
+        # The selector stamp cannot detect an independent proof restore.
+        # Include superseded revisions, but never promote unlisted payloads.
+        generations = {}
+        for cid in snapshot["record_cids"]:
+            proof = root / "records" / _record_filename(cid)
+            generation = _record_generation(proof)
+            if (
+                not reuse_verified or self._verified_record_generations.get(proof) != generation
+            ) and self._load_record_file(proof, generation).content_cid != cid:
+                raise LegalProofIntegrityError("proof record CID does not match index")
+            generations[proof] = generation
+        return generations
+
+    @staticmethod
+    def _check_index_records(generations: Mapping[Path, tuple[int, ...]]) -> None:
+        for path, generation in generations.items():
+            if _record_generation(path) != generation:
+                raise LegalProofIntegrityError("proof record changed during index publication")
+
+    def _check_index_generation(self, expected: tuple[int, ...] | None) -> None:
+        if self._current_disk_index_stamp() != expected:
+            raise LegalProofIntegrityError("proof index changed during publication")
 
     def _persist_index(self, record: LegalProofRecord | None) -> bytes | None:
         path = self._index_path()
@@ -1846,11 +1915,21 @@ class LegalProofCache:
         # DQK-067. Recheck after syncing the temporary file on each attempt.
         # The repository can switch to export-only while the writer waits.
         require_index_write()
+        expected = self._disk_index_stamp
         payload = self._index_snapshot(pending=record)
+        generations = self._index_record_generations(path.parent, payload, reuse_verified=True)
+
+        def check_snapshot() -> None:
+            require_index_write()
+            self._check_index_records(generations)
+            self._check_index_generation(expected)
+
         try:
-            return _atomic_write_json(path, payload, before_replace=require_index_write)
+            written, _ = _atomic_write_json(path, payload, before_replace=check_snapshot)
         except OSError:
-            return _atomic_write_json(path, payload, before_replace=require_index_write)
+            written, _ = _atomic_write_json(path, payload, before_replace=check_snapshot)
+        self._verified_record_generations = generations
+        return written
 
     def _index_snapshot(self, *, pending: LegalProofRecord | None = None) -> dict[str, Any]:
         cids = self._records.keys() - self._unlisted_cids
@@ -1901,25 +1980,16 @@ class LegalProofCache:
                 raise LegalProofCacheError("cannot export a proof index into the record directory")
 
         def write_export(snapshot: Mapping[str, Any]) -> bytes:
-            # An unchanged index stamp says nothing about restored proof files.
-            # Check every listed revision, including superseded proofs, without
-            # refreshing selectors or admitting unlisted files into the export.
-            generations: dict[Path, tuple[int, ...]] = {}
-            if cache_root is not None:
-                for cid in snapshot["record_cids"]:
-                    proof = cache_root / "records" / _record_filename(cid)
-                    generation = _record_generation(proof)
-                    if self._load_record_file(proof, generation).content_cid != cid:
-                        raise LegalProofIntegrityError("proof record CID does not match exported index")
-                    generations[proof] = generation
+            generations = {} if cache_root is None else self._index_record_generations(cache_root, snapshot)
 
             def check_snapshot() -> None:
-                for proof, generation in generations.items():
-                    if _record_generation(proof) != generation:
-                        raise LegalProofIntegrityError("proof record changed during index export")
+                self._check_index_records(generations)
                 check_destination()
+                if writes_durable_index:
+                    self._check_index_generation(expected)
 
-            return _atomic_write_json(destination, snapshot, before_replace=check_snapshot)
+            written, _ = _atomic_write_json(destination, snapshot, before_replace=check_snapshot)
+            return written
 
         check_destination()
         writes_durable_index = (
@@ -1928,8 +1998,10 @@ class LegalProofCache:
         disk_lock = self._disk_cache_lock(exclusive=True) if writes_durable_index else nullcontext()
         with self._lock, disk_lock:
             if writes_durable_index:
-                if self._disk_selectors_are_stale(self._legacy_index_allowed()):
+                legacy_index = self._legacy_index_allowed()
+                if self._disk_selectors_are_stale(legacy_index):
                     self._reload_disk_cache(automatic=True)
+                expected = self._disk_index_stamp if legacy_index else self._current_disk_index_stamp()
             elif self._disk_selectors_need_reload and self._legacy_index_allowed():
                 # An exact CID read can request a refresh. After cutover a
                 # snapshot must leave the live proof selection unchanged.
