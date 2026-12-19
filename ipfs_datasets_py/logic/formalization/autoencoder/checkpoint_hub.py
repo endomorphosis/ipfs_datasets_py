@@ -1439,6 +1439,107 @@ def fetch_paired_files(manifest, *, sha256, profile, out, training=False, librar
             "manifest_sha256": sha256, **details}
 
 
+# One normalized occurrence can be covered by several competing groups. The
+# release pin, not a file-supplied digest, commits to the templates and tables.
+_PASSAGE_INDEX = "a2402327959bb14789b4924da2d28cf3075d75bcdeda1bb98b4fe9996d3a2582"
+_PASSAGE_FIELDS = ("id", "stop", "kind", "flags", "text_sha256", "prior", "groups",
+                   "contexts", "records", "status")
+
+
+def read_passage(directory, identifier, *, record=None):
+    """Find every saved v7 declaration for a normalized body occurrence.
+
+    No network, Lean, training or model call. Extract only an explicitly
+    selected one-based JSONL line, even when the occurrence has one match.
+    """
+    from io import BytesIO
+
+    member = _effect_address(identifier)
+    base = Path(directory).absolute()
+    index = json.loads(_group_bytes(base/"manifest.json", _PASSAGE_INDEX))
+    _require(index["schema"] == "legal-uslm-passage-index/v1" and index["release"] == "119-102"
+             and member in index["books"], "unknown passage book")
+    pins = index["books"][member]
+    parts = BytesIO(_group_bytes(base/"parts"/(member+".tsv"), pins["parts_sha256"]))
+    _require(parts.readline() == ("\t".join(_PASSAGE_FIELDS)+"\n").encode(), "changed passage columns")
+    prefix = identifier.encode()+b"\t"
+    hits = [v for v in parts if v.startswith(prefix)]
+    _require(len(hits) == 1, "no unique nonblank body part at this address")
+    source = dict(zip(_PASSAGE_FIELDS, hits[0].decode().removesuffix("\n").split("\t"), strict=True))
+    numbers = [int(n) for n in source.pop("records").split(",") if n]
+    _require((record is None or (type(record) is int and record in numbers))
+             and len(set(numbers)) == len(numbers) and bool(numbers) == (source["status"] == "available"),
+             "record does not belong to this passage")
+    source["stop"] = int(source["stop"])
+    source["flags"] = int(source["flags"])
+    source["open_flags"] = [f for i, f in enumerate(index["flags"]) if source["flags"] & (1 << i)]
+    for field in ("groups", "contexts"):
+        source[field] = source[field].split(",") if source[field] else []
+    response = dict(part=source, choices=[], selected=None, model_invoked=False,
+                    legal_meaning_verified=False, training_allowed=False)
+    if not numbers:
+        return response
+    data = BytesIO(_group_bytes(base/"terms"/(member+".jsonl"), pins["terms_sha256"]))
+    records = {n:json.loads(line) for n,line in enumerate(data, 1) if n in numbers}
+    _require(len(records) == len(numbers), "missing passage declaration")
+    for n in numbers:
+        entry = records[n]
+        route, text, term = entry["route"], entry["text"], entry["lean"]
+        frame = index["templates"][route]
+        _require(entry["id"].partition(":")[0] == member and entry["profile"] == frame["profile"]
+                 and entry["checkpoint_sha256"] == index["checkpoints"][route]
+                 and hashlib.sha256(term.encode()).hexdigest() == entry["term_sha256"]
+                 and hashlib.sha256(text.encode()).hexdigest() == entry["text_sha256"],
+                 "different passage or decoder")
+        if route in ("effect", "negative"):
+            _require(entry["id"] == identifier, "different single-part address")
+            piece = text
+        else:
+            _, block, start = identifier.split(":")
+            offset = int(block) - int(entry["id"].split(":")[1])
+            lines = text.split("\n")
+            _require(0 <= offset < len(lines), "part outside the saved context")
+            piece = lines[offset].lstrip(" ")[int(start):source["stop"]]
+        _require(hashlib.sha256(piece.encode()).hexdigest() == source["text_sha256"],
+                 "declared wording does not include this occurrence")
+        document = frame["prefix"] + term + frame["suffix"]
+        _require(hashlib.sha256(document.encode()).hexdigest() == entry["standalone_sha256"],
+                 "different standalone data")
+        details = {k:v for k,v in entry.items() if k not in ("text", "lean")}
+        response["choices"].append(dict(details, record=n, action=frame["action"]))
+        if n == record:
+            response["selected"] = dict(record=n, action=frame["action"], profile=entry["profile"],
+                                        document=document, term=term, text=text)
+    return response
+
+
+def _passage_cli(argv):
+    import argparse
+    p = argparse.ArgumentParser(description="Look up a USLM occurrence without loading a model")
+    p.add_argument("--index", type=Path, required=True, help="folder containing the passage manifest")
+    p.add_argument("--id", required=True, help="member:block:start, for example usc01.xml:49:0")
+    p.add_argument("--record", type=int, help="one of the returned JSONL line numbers")
+    p.add_argument("--lean-out", type=Path, help="create one standalone Lean 4 data file")
+    p.add_argument("--text-out", type=Path, help="create the corresponding normalized passage")
+    args = p.parse_args(argv)
+    try:
+        outputs = [(f, k) for f,k in ((args.lean_out, "document"), (args.text_out, "text")) if f is not None]
+        _require(not outputs or args.record is not None, "choose a record before writing")
+        result = read_passage(args.index, args.id, record=args.record)
+        if outputs:
+            names = [f.absolute() for f,_ in outputs]
+            _require(len(set(names)) == len(names) and all(f.resolve() == f and f.parent.is_dir()
+                     and not f.exists() for f in names), "choose distinct fresh output paths")
+            for path, key in outputs:
+                with path.open("xb") as fp:
+                    fp.write(result["selected"][key].encode())
+            for field in ("document", "text", "term"):
+                del result["selected"][field]
+        print(json.dumps(result, sort_keys=True, ensure_ascii=False))
+    except (OSError, KeyError, TypeError, ValueError) as exc:
+        p.error(str(exc))
+
+
 def _paired_download_cli():
     import argparse
     p = argparse.ArgumentParser(description="Download and verify USLM 119-102 paired models and examples")
@@ -1483,4 +1584,8 @@ def _paired_download_cli():
 
 
 if __name__ == "__main__":
-    _paired_download_cli()
+    import sys
+    if sys.argv[1:2] == ["passage"]:
+        _passage_cli(sys.argv[2:])
+    else:
+        _paired_download_cli()

@@ -5,6 +5,77 @@ import pytest
 from ipfs_datasets_py.logic.autoformal import corpus_index as ci, uscode_uslm as u
 
 
+def _example_part():
+    from ipfs_datasets_py.logic.autoformal.uscode_definitions import _tsv
+    text = "A requirement."
+    fields = ["usc01.xml", 13, 3, 3 + len(text), 20, 2, "s", 33, u.sha(text.encode()),
+              0, 0, "leaf", "one_parent", 0, 0, 2, 0, 1, 1,
+              "list:12:item:invalid_prediction:0,recovery:12:item:reading:1"]
+    raw = _tsv(*fields)
+    row = dict(id="usc01.xml:13:3", member="usc01.xml", block=13, offset=3, stop=fields[3],
+               kind="s", flags=33, text_sha256=fields[8], prior="checked", history_sha256=u.sha(raw))
+    return row, text, raw
+
+
+def test_export_reports_failed_list_alongside_checked_recovery():
+    row, text, raw = _example_part()
+    location = ("recovery", "usc01.xml:12")
+    rec = dict(origin="prediction", reverse_exact=True, text="Items:\n   X. "+text)
+    refs, branch, labels = ci._passage_links(row, text, raw, {location:(7,rec)}, None)
+    assert refs == [7] and not branch and labels.split(",") == [
+        "list:12:item:invalid_prediction:0", "recovery:12:item:reading:1"]
+    with pytest.raises(ValueError, match="lost group"):
+        ci._passage_links(row, text, raw, {}, None)
+    with pytest.raises(ValueError, match="lost group"):
+        ci._passage_links(row, text, raw, {location:(7,rec), ("list",location[1]):(8,rec)}, None)
+    with pytest.raises(ValueError, match="wording"):
+        ci._passage_links(row, text, raw, {location:(7,dict(rec,text="Items:\n "+text))}, None)
+    with pytest.raises(ValueError, match="reconstruction"):
+        ci._passage_links(row, text, raw, {location:(7,dict(rec,reverse_exact=False))}, None)
+
+
+def test_passage_index_keeps_both_branch_origins_and_the_nearest_failure():
+    from ipfs_datasets_py.logic.autoformal.uscode_definitions import _tsv
+    row, text, _ = _example_part()
+    raw = _tsv(*(["-"]*15 + [0, 0, 0, 0, ""]))
+    row.update(prior="outside", history_sha256=u.sha(raw))
+    links, saved = [], {}
+    for n, exact in enumerate((True, False), 1):
+        key = f"usc01.xml:{10+n}"
+        saved["branch", key] = n, dict(origin="prediction" if exact else "rule", reverse_exact=True,
+                                      text="start\n"*(3-n)+"X. "+text)
+        links.append(dict(id=key, nearest=not exact, checks=dict(forward=exact, reverse=True, both=exact)))
+    delta = "branch", dict(row, links=links)
+    assert ci._passage_links(row,text,raw,saved,delta) == ([1,2],"usc01.xml:11:0,usc01.xml:12:1","")
+    with pytest.raises(ValueError, match="history"):
+        ci._passage_links(row,text,raw,saved,("branch",dict(delta[1],history_sha256="a"*64)))
+    with pytest.raises(ValueError, match="lost open"):
+        ci._passage_links(row,text,raw,saved,None)
+    saved["branch","usc01.xml:12"][1]["origin"] = "prediction"
+    with pytest.raises(ValueError, match="forecast"):
+        ci._passage_links(row,text,raw,saved,delta)
+
+
+def test_passage_open_and_earlier_only_do_not_get_a_declaration(tmp_path):
+    from io import BytesIO
+    from ipfs_datasets_py.logic.autoformal.uscode_definitions import _tsv
+    data = tmp_path/"empty.jsonl"
+    data.write_bytes(b"")
+    row, text, _ = _example_part()
+    raw = _tsv(*(["-"]*15 + [0,0,0,0,""]))
+    row.update(prior="outside",history_sha256=u.sha(raw))
+    out = BytesIO()
+    counts = ci._passage_book(row["member"], [(row,text,None,raw)],data,
+                              {row["id"]:("open",{k:str(v) for k,v in row.items()})}, out)
+    assert counts["open"] == 1 and not counts["available"] and out.getvalue().endswith(b"\t\t\topen\n")
+    out = BytesIO()
+    counts = ci._passage_book(row["member"],[(dict(row,prior="direct"),text,None,raw)],data,{},out)
+    assert counts["earlier_only"] == 1 and not counts["available"] and not counts["open"]
+    assert out.getvalue().endswith(b"\t\t\tearlier_only\n")
+    with pytest.raises(ValueError,match="final open"):
+        ci._passage_links(row,text,raw,{},("open",{**{k:str(v) for k,v in row.items()}, "flags":"1"}))
+
+
 def test_negative_coordinates_bind_open_mode_and_unique_parent():
     from collections import Counter
     segment = "No member of the first committee appointed today may preside."

@@ -3517,6 +3517,374 @@ def published_provision_coverage(directory, *, coverage, out):
     return summary
 
 
+
+# The preceding releases distinguish recorded model outputs, rule fallbacks,
+# and containing layouts. Project their immutable records, not fresh labels.
+_PASSAGE_PRIOR = "506337a3d42d38dd12d15eb010ddb358c2f446d456c5c30e2b0cb1ab2a15c5eb"
+_PASSAGE_BUILD = "0e4e2adae96c22fdc53d1c797442d198deb3b0690b0e9ce7a531e9836079d697"
+
+
+def _passage_readbacks(folder, build):
+    """Key every native readback by its actual grammar and lead, never by text."""
+    from ..formalization.autoencoder import checkpoint_hub as hub
+    from .uscode_uslm import require, sha
+
+    seen = {}
+    for table in ("grouped-words", "recoveries", "effects", "branches", "negatives"):
+        name = table + ".tsv"
+        data = hub._group_bytes(folder/name, build["files"][name]["sha256"])
+        require(data.endswith(b"\n"), "incomplete passage readback")
+        for raw in data.splitlines():
+            fields = raw.split(b"\t")
+            if table == "grouped-words":
+                profile, key, *lines = fields
+                profile = profile.decode()
+            elif table == "recoveries":
+                profile, key, lines = "recovery", fields[0], fields[1:]
+            elif table == "branches":
+                profile, key = "branch", fields[0]
+                lines = fields[3:3+int(fields[1])]
+                require(len(lines) == int(fields[1]), "short branch readback")
+            else:
+                require(len(fields) == (11 if table == "effects" else 8), "changed single-part readback")
+                profile = "effect" if table == "effects" else "negative"
+                key, lines = fields[0], [fields[9] if table == "effects" else fields[-1]]
+            identity = profile, key.decode()
+            require(identity not in seen and lines, "duplicate or empty native readback")
+            seen[identity] = sha(b"\n".join(lines))
+    return seen
+
+
+def _passage_constructor(route, term, templates):
+    """Factor fixed boilerplate out of the single-file codec without inventing a second grammar."""
+    from . import uscode_roundtrip as rt
+    from .uscode_uslm import require, sha
+
+    profile = "collection" if route in ("reading", "recovery", "branch") else route
+    if route == "branch":
+        lean = rt.standalone_branch(term)
+        text = rt.branch_prose(term)
+    else:
+        lean = rt.standalone_lean(profile, term)
+        if profile in ("list", "enumeration"):
+            text = rt.list_prose(term, enumeration=profile == "enumeration")
+        else:
+            text = {"collection": rt.collection_prose, "tree": rt.tree_prose,
+                    "effect": rt.effect_prose, "negative": rt.chain_prose}[profile](term)
+    marker = "\ndef candidate := "
+    before, sep, rest = lean.partition(marker)
+    require(sep and rest.startswith(term+"\n"), "ambiguous candidate declaration")
+    frame = dict(prefix=before+sep, suffix=rest[len(term):], profile=profile,
+                 action="branch-decode" if route == "branch" else "decode")
+    require(templates.setdefault(route, frame) == frame, "variable standalone grammar")
+    return text, sha(lean.encode())
+
+
+def _passage_records(directory, build, reports, reads, templates, models):
+    """Stream one verified source module at a time. Retain prediction failures in the part table."""
+    from functools import lru_cache
+    import json
+    from . import uscode_roundtrip as rt
+    from ..formalization.autoencoder import checkpoint_hub as hub
+    from .uscode_uslm import require, sha
+
+    @lru_cache(maxsize=1)
+    def source(path, digest):
+        require(build["expected_sources"][path.name] == digest, "module outside combined build")
+        return hub._group_bytes(path, digest).split(b"\n")
+
+    def bind(route, key, folder, loc, file_hash, wording_hash, origin, exact, split):
+        module, line = loc["module"], loc["line"]
+        require(re.fullmatch(r"USCode[A-Za-z]+[0-9]{4}", module)
+                and type(line) is int and line > 1, "invalid Lean location")
+        path = folder/(module+".lean")
+        lines = source(path, file_hash)
+        profile = "collection" if route in ("reading", "recovery") else route
+        require(line <= len(lines), "missing declaration line")
+        term = rt._emitted_term(profile, lines[line-1].decode())
+        text, single = _passage_constructor(route, term, templates)
+        require(sha(term.encode()) == loc["term_sha256"] and
+                reads.pop((route, key), None) == sha(text.encode()) == wording_hash,
+                "different constructor, wording or native readback")
+        require(origin in ("prediction", "rule") and type(exact) is bool,
+                "unknown declaration source or reverse outcome")
+        return dict(id=key, route=route, profile=templates[route]["profile"], origin=origin, split=split,
+                    reverse_exact=exact, text=text, lean=term, text_sha256=wording_hash,
+                    term_sha256=loc["term_sha256"], standalone_sha256=single,
+                    path=path.relative_to(directory).as_posix(), line=line, module_sha256=file_hash,
+                    checkpoint_sha256=models[route], meaning_selected=False, training_allowed=False)
+
+    for route, summary in sorted(reports[3]["profiles"].items()):
+        folder = directory/"lean/grouped"/route
+        require(summary["lookup"] == hub._group_pin(route), "different group index")
+        guide = json.loads(hub._group_bytes(folder/"lookup.json", summary["lookup"]))
+        models[route] = guide["checkpoint_sha256"]
+        require(models[route] == summary["checkpoint"] and guide["receipt_sha256"] == summary["receipt"],
+                "different grouped checkpoint")
+        for entry in _group_books(folder, guide):
+            loc = entry["declaration"]
+            if loc is not None:
+                require(loc["id"] == entry["id"] and loc["source_sha256"] == guide["modules"][loc["module"]],
+                        "misbound group declaration")
+                yield bind(route, entry["id"], folder, loc, loc["source_sha256"], entry["text_sha256"],
+                           "prediction", entry["reconstructed"], entry["split"])
+
+    for ver, route in ((4, "effect"), (5, "branch"), (6, "negative")):
+        folder = directory/{"effect":hub._EFFECT_PROOFS, "branch":hub._BRANCH_ROOT,
+                           "negative":hub._NEGATIVE_PROOFS}[route]
+        manifest = "files.json" if route == "negative" else "index.json"
+        index = json.loads(hub._group_bytes(folder/manifest, reports[ver]["proof_index_sha256"]))
+        models[route] = index["checkpoint_sha256"]
+        require(models[route] == reports[ver]["checkpoint_sha256"], "different proof checkpoint")
+
+        def rows(name):
+            data = hub._group_bytes(folder/name, index["files"][name]["sha256"])
+            yield from map(json.loads, data.splitlines())
+
+        if route == "effect":
+            for entry, prediction in zip(rows("corpus/index.jsonl"), rows("corpus/predictions.jsonl"), strict=True):
+                forward = prediction["encode_exact"]
+                require(entry["id"] == prediction["id"] and entry["model_exact"] is forward
+                        and entry["both_exact"] is (forward and prediction["decode_exact"])
+                        and entry["declaration_origin"] == ("exact_prediction" if forward else "rule"),
+                        "different provision prediction")
+                yield bind(route, entry["id"], folder/"lean", entry, entry["source_sha256"],
+                           entry["text_sha256"], "prediction" if forward else "rule",
+                           prediction["decode_exact"], prediction["split"])
+        else:
+            for entry in rows("index.jsonl"):
+                loc = entry["declaration"] if route == "negative" else entry
+                file_hash = index["files"]["lean/"+loc["module"]+".lean"]["sha256"]
+                forward = entry["checks"]["forward"]
+                require(loc["id"] == entry["id"] and loc["term_sha256"] == entry["term_sha256"] and
+                        entry["origin"] == (("prediction" if route == "negative" else "exact_prediction")
+                                            if forward else "rule"), "different saved origin")
+                yield bind(route, entry["id"], folder/"lean", loc, file_hash, entry["text_sha256"],
+                           "prediction" if forward else "rule", entry["checks"]["reverse"], entry["split"])
+
+
+def _passage_inputs(root, coverage, project):
+    import json
+    from pathlib import Path
+    from .uscode_uslm import require, _PUBLIC_BOOKS_SHA256
+    from ..formalization.autoencoder import checkpoint_hub as hub
+
+    root = Path(root).absolute()
+    coverage = Path(coverage).absolute() if coverage is not None else root/"evidence/coverage"
+    project = Path(project).absolute() if project is not None else root/"evidence/group-project/v7"
+    require(all(p.resolve() == p and p.is_dir() for p in (root, coverage, project)),
+            "canonical evidence roots required")
+    pins = {3:_EFFECT_PRIOR, 4:_BRANCH_PRIOR, 5:_NEGATIVE_PRIOR, 6:_PASSAGE_PRIOR}
+    reports = {k: json.loads(hub._group_bytes(coverage/f"v{k}/summary.json", v)) for k, v in pins.items()}
+    build = json.loads(hub._group_bytes(project/"replay.json", _PASSAGE_BUILD))
+    require(build["clean_build"] and build["passed"] and all(
+        r["prior_sha256"] == pins.get(i-1, _CONDUCT_TSV) and r["books_sha256"] == _PUBLIC_BOOKS_SHA256
+        and not r["formalized"] for i, r in reports.items()), "broken passage history")
+    return root, coverage, project, reports, build
+
+
+_PASSAGE_NEGATIVE = ("id", "prior", "history_sha256", "group", "origin", "forward", "reverse",
+                     "through_lean", "through_prose", "cycle_without_force", "alternatives",
+                     "term_sha256", "module", "line")
+
+
+def _passage_deltas(coverage, reports):
+    from collections import Counter, defaultdict
+    from .uscode_uslm import require
+    from ..formalization.autoencoder import checkpoint_hub as hub
+
+    def cells(v, name, fields):
+        data = hub._group_bytes(coverage/f"v{v}"/name, reports[v]["files"][name])
+        lines = iter(data.decode().splitlines())
+        require(data.endswith(b"\n") and next(lines) == "\t".join(fields), "changed delta columns")
+        for raw in lines:
+            yield dict(zip(fields, raw.split("\t"), strict=True))
+
+    changes, branches = {}, defaultdict(list)
+    for row in cells(5, "contexts.tsv", ("id", "lead", "nearest", "forward", "reverse", "both")):
+        checks = {k:row[k] == "1" for k in ("forward", "reverse", "both")}
+        require(checks["both"] == (checks["forward"] and checks["reverse"]), "mixed direction mismatch")
+        branches[row["id"]].append(dict(id=row["lead"], nearest=row["nearest"] == "1", checks=checks))
+    totals = Counter()
+    for route, version, table, keys in (("effect", 4, "effects.tsv", _PROVISION_DELTA),
+                                        ("branch", 5, "parts.tsv", _BRANCH_DELTA),
+                                        ("negative", 6, "parts.tsv", _PASSAGE_NEGATIVE),
+                                        ("open", 6, "remaining.tsv", _OPEN_PARTS)):
+        for row in cells(version, table, keys):
+            key = row["id"]
+            require(key not in changes, "overlapping additions or unmatched final gap")
+            if route == "branch":
+                contexts = branches.pop(key)
+                require([row[k] for k in keys[3:]] == list(map(str, _branch_union(contexts, totals))),
+                        "changed nearest lead or alternatives")
+                row["links"] = contexts
+            changes[key] = (route, row)
+    require(not branches, "unassigned mixed leads")
+    return changes
+
+
+def _passage_links(row, piece, history, saved, delta):
+    """Return all emitted addresses, plus failures and the original nearest mixed lead."""
+    from .uscode_uslm import require
+
+    member, block, offset = row["member"], row["block"], row["offset"]
+    raw = history.decode().removesuffix("\n").split("\t")
+    refs, contexts = [], []
+
+    def bind(route, key, role):
+        line, record = saved[route, key]
+        require(line not in refs, "duplicate passage edge")
+        if role == "part":
+            require(record["text"] == piece and key == row["id"], "changed single-part wording")
+        else:
+            title, lead = key.split(":")
+            lines = record["text"].split("\n")
+            index = block-int(lead)
+            require(title == member and 0 <= index < len(lines) and
+                    lines[index].lstrip(" ")[offset:row["stop"]] == piece, "moved context or wording")
+        refs.append(line)
+        return record
+
+    groups = raw[-1].split(",") if raw[-1] else []
+    for item in groups:
+        route, lead, role, result, reverse = item.split(":")
+        key = member+":"+lead
+        expected = {"tree":"outline", "list":"numbered", "enumeration":"numbered",
+                    "collection":"collection", "reading":"reading", "recovery":"reading"}[route]
+        require(((route,key) in saved) == (result == expected), "lost group outcome")
+        if result == expected:
+            rec = bind(route, key, role)
+            require(rec["origin"] == "prediction" and rec["reverse_exact"] == (reverse == "1"),
+                    "changed group reconstruction")
+    require(len(groups) == int(raw[15]) and len(refs) == int(raw[17]),
+            "incomplete grouped incidence")
+    initial = row["prior"] in ("direct", "prior", "checked")
+    if delta is not None:
+        route, extra = delta
+        require(extra["id"] == row["id"] and extra["prior"] == row["prior"] and
+                extra["history_sha256"] == row["history_sha256"] and
+                (route == "effect" or not initial), "different passage history")
+        if route == "open":
+            require(all(extra[k] == str(row[k]) for k in _OPEN_PARTS), "changed final open part")
+        elif route == "branch":
+            for ctx in extra["links"]:
+                key, checks = ctx["id"], ctx["checks"]
+                rec = bind(route, key, "context")
+                require((rec["origin"] == "prediction") == checks["forward"]
+                        and rec["reverse_exact"] == checks["reverse"], "different mixed forecast")
+                contexts.append(f'{key}:{int(ctx["nearest"])}')
+        else:
+            rec = bind(route, extra["id"], "part")
+            learned = rec["origin"] == "prediction"
+            require(rec["term_sha256"] == extra["term_sha256"] and rec["line"] == int(extra["line"]) and
+                    rec["path"].endswith("/"+extra["module"]+".lean"), "changed part declaration")
+            if route == "effect":
+                require(extra["origin"] == ("exact_prediction" if learned else "rule") and
+                        int(extra["both_exact"]) == (learned and rec["reverse_exact"]),
+                        "different provision outcome")
+            else:
+                require(route == "negative" and extra["origin"] == rec["origin"] and
+                        int(extra["forward"]) == learned and int(extra["reverse"]) == rec["reverse_exact"],
+                        "different negative outcome")
+    require((initial or refs) or (delta and delta[0] == "open"), "lost open occurrence")
+    return refs, ",".join(contexts), raw[-1]
+
+
+def _passage_book(member, history, records, changes, stream):
+    import json
+    from collections import Counter
+    from .uscode_uslm import require
+    from .uscode_definitions import _tsv
+    from ..formalization.autoencoder.checkpoint_hub import _PASSAGE_FIELDS
+
+    index, reached, counts = {}, set(), Counter()
+    with records.open("rb") as fd:
+        for n, raw in enumerate(fd, 1):
+            record = json.loads(raw)
+            key = record["route"], record["id"]
+            require(key not in index and key[1].split(":")[0] == member, "foreign or duplicate declaration")
+            index[key] = n, record
+            counts["declarations"] += 1
+            counts["declaration:"+key[0]] += 1
+            counts["origin:"+record["origin"]] += 1
+            counts["reverse_exact"] += record["reverse_exact"]
+    stream.write(_tsv(*_PASSAGE_FIELDS))
+    for row, piece, _, raw in history:
+        require(row["member"] == member, "wrong book")
+        refs, contexts, labels = _passage_links(row, piece, raw, index, changes.pop(row["id"], None))
+        prior = row["prior"]
+        status = "available" if refs else "earlier_only" if prior in ("prior", "direct") else "open"
+        reached.update(refs)
+        counts["parts"] += 1
+        counts[status] += 1
+        counts["multiple"] += len(refs) > 1
+        counts["edges"] += len(refs)
+        stream.write(_tsv(row["id"], row["stop"], row["kind"], row["flags"], row["text_sha256"],
+                          prior, labels, contexts, ",".join(map(str, refs)), status))
+    require(len(index) == len(reached), "orphaned declaration")
+    return counts
+
+
+def export_passage_index(directory, *, out, coverage=None, project=None):
+    """Export the addressable subset of the v7 project, preserving every body part.
+
+    Use the v7 source download plus coverage v3-v6 and the v7 replay and
+    reader outputs. This is a deterministic view of published data. It
+    neither invokes a model nor assigns training rights or legal meaning.
+    A build is complete only when manifest.json exists and matches its pins.
+    """
+    from collections import Counter
+    import json
+    from contextlib import ExitStack
+    from pathlib import Path
+    from . import uscode_uslm as u
+    from ..formalization.autoencoder import checkpoint_hub as hub
+    from .uscode_uslm import require, wire
+
+    root, coverage, project, reports, build = _passage_inputs(directory, coverage, project)
+    out = Path(out).absolute()
+    require(out == out.resolve() and not out.exists() and
+            all(p not in out.parents for p in (root, coverage, project)), "fresh external output required")
+    templates, models, books, totals = {}, {}, {}, Counter()
+    reads = _passage_readbacks(project, build)
+    terms, parts = out/"terms", out/"parts"
+    terms.mkdir(parents=True)
+    parts.mkdir()
+    with ExitStack() as stack:
+        streams = {m:stack.enter_context((terms/(m+".jsonl")).open("xb")) for m in u.member_names()}
+        for record in _passage_records(root, build, reports, reads, templates, models):
+            member = record["id"].partition(":")[0]
+            streams[member].write(wire(record))
+    require(not reads, "unmatched native entries")
+    changes = _passage_deltas(coverage, reports)
+    for member, blocks, ledger in _prior_body(root, coverage/"v3", reports[3]):
+        data, table = terms/(member+".jsonl"), parts/(member+".tsv")
+        history = _part_history(member, blocks, ledger, None, Counter())
+        with table.open("xb") as stream:
+            counts = _passage_book(member, history, data, changes, stream)
+        expected = reports[6]["titles"][member]
+        require(counts["parts"] == expected["parts"] and counts["open"] == expected.get("remaining", 0)
+                and counts["available"]+counts["earlier_only"] == expected["union_with_rules"],
+                "changed source denominator")
+        books[member] = dict(counts=dict(counts), terms_sha256=u.file_sha(data), parts_sha256=u.file_sha(table),
+                            terms_bytes=data.stat().st_size, parts_bytes=table.stat().st_size)
+        totals.update(counts)
+    require(not changes and set(books) == set(u.member_names()) and
+            all(totals["declaration:"+p] == v["counts"]["checked"] for p,v in reports[3]["profiles"].items())
+            and totals["declaration:effect"] == build["effects_checked"]
+            and totals["declaration:branch"] == build["branches_checked"]
+            and totals["declaration:negative"] == build["negative_checked"], "incomplete passage inventory")
+    result = dict(schema="legal-uslm-passage-index/v1", release="119-102", counts=dict(totals),
+                  books=books, templates=templates, checkpoints=models, flags=list(
+                      json.loads(hub._group_bytes(root/"corpus/books.json", u._PUBLIC_BOOKS_SHA256))["flags"]),
+                  coverage_sha256=_PASSAGE_PRIOR, project_sha256=_PASSAGE_BUILD,
+                  downloads_sha256=build["download_manifest_sha256"], books_sha256=u._PUBLIC_BOOKS_SHA256,
+                  edition_admitted=False, legal_meaning_verified=False, training_allowed=False,
+                  independent_review_required=False, new_declarations=0, model_invoked=False, lean_executed=False)
+    u._snapshot_write(out/"manifest.json", wire(result))
+    return result
+
+
 _EFFECT_APPLICATIONS = "6bb0817a70d445e0131d625e22784e2ae5c86048260c64c60f77156b823950a0"
 
 

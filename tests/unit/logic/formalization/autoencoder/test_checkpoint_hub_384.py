@@ -10,6 +10,105 @@ import pytest
 from ipfs_datasets_py.logic.formalization.autoencoder import checkpoint_hub as hub
 
 
+def _passage_sample(tmp_path, monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import corpus_index as ci, uscode_roundtrip as rt, uscode_uslm as u
+    root = tmp_path/"sample"
+    for folder in ("terms", "parts"):
+        (root/folder).mkdir(parents=True)
+    example = "None of the documents in the office may be copied."
+    term = rt.negative_subject_term(example)
+    frames = {}
+    words, pin = ci._passage_constructor("negative", term, frames)
+    assert words == example
+    member = "usc01.xml"
+    key = member+":7:0"
+    row = dict(id=key, route="negative", profile="negative", origin="rule", split=None,
+               reverse_exact=False, text=example, text_sha256=u.sha(example.encode()),
+               lean=term, term_sha256=u.sha(term.encode()), standalone_sha256=pin,
+               path="negatives/v1/proofs/lean/Example.lean", line=8, module_sha256="a"*64,
+               checkpoint_sha256="b"*64, meaning_selected=False, training_allowed=False)
+    table, records = root/"parts"/(member+".tsv"), root/"terms"/(member+".jsonl")
+    records.write_bytes(u.wire(row))
+    lines = [hub._PASSAGE_FIELDS, (key, len(example), "s", 3, row["text_sha256"], "outside", "", "", "1", "available"),
+             (member+":8:0", 3, "f", 0, "f"*64, "outside", "", "", "", "open"),
+             (member+":9:0", 3, "f", 0, "c"*64, "direct", "", "", "", "earlier_only")]
+    table.write_bytes(b"".join(("\t".join(map(str,line))+"\n").encode() for line in lines))
+    book = dict(parts_sha256=u.file_sha(table), terms_sha256=u.file_sha(records))
+    manifest = root/"manifest.json"
+    manifest.write_bytes(u.wire(dict(schema="legal-uslm-passage-index/v1", release="119-102",
+                                    books={member:book}, templates=frames, flags=["layout", "scope"],
+                                    checkpoints={"negative":row["checkpoint_sha256"]})))
+    monkeypatch.setattr(hub, "_PASSAGE_INDEX", u.file_sha(manifest))
+    return root, key, row
+
+
+def test_passage_reader_produces_one_reversible_file_without_model_or_lean(tmp_path, monkeypatch, capsys):
+    from ipfs_datasets_py.logic.autoformal import uscode_roundtrip as rt
+    root, key, row = _passage_sample(tmp_path, monkeypatch)
+    report = hub.read_passage(root, key)
+    assert report["selected"] is None and report["part"]["open_flags"] == ["layout", "scope"]
+    assert not report["model_invoked"] and not report["legal_meaning_verified"] and not report["training_allowed"]
+    choice, = report["choices"]
+    assert choice["record"] == 1 and choice["origin"] == "rule" and choice["reverse_exact"] is False
+    assert choice["action"] == "decode" and "lean" not in choice
+    assert hub.read_passage(root, key, record=1)["selected"]["term"] == row["lean"]
+    out = tmp_path/"Candidate.lean"
+    text = tmp_path/"Text.txt"
+    cli = ["--index", str(root), "--id", key, "--lean-out", str(out), "--text-out", str(text)]
+    with pytest.raises(SystemExit):
+        hub._passage_cli(cli)
+    assert not out.exists() and not text.exists()
+    capsys.readouterr()
+    hub._passage_cli(cli+["--record", "1"])
+    assert json.loads(capsys.readouterr().out)["selected"]["profile"] == "negative"
+    assert rt.read_paired_term("negative", out.read_bytes().decode()) == row["lean"]
+    assert text.read_bytes() == row["text"].encode()
+    with pytest.raises(SystemExit):
+        hub._passage_cli(cli+["--record", "1"])
+    assert hashlib.sha256(out.read_bytes()).hexdigest() == row["standalone_sha256"]
+
+
+@pytest.mark.parametrize("bad", [0, 2, "1", -1, True])
+def test_passage_reader_never_substitutes_another_record(tmp_path, monkeypatch, bad):
+    root, key, _ = _passage_sample(tmp_path, monkeypatch)
+    with pytest.raises(ValueError, match="does not belong"):
+        hub.read_passage(root, key, record=bad)
+
+
+@pytest.mark.parametrize("bad", ["usc01.xml:0:0", "usc01.xml:07:0", "usc01.xml:7:1",
+                                 "../usc01.xml:7:0", "usc02.xml:7:0", "usc01.xml:7:0\n"])
+def test_passage_reader_requires_exact_start(tmp_path, monkeypatch, bad):
+    root, _, _ = _passage_sample(tmp_path, monkeypatch)
+    with pytest.raises(ValueError):
+        hub.read_passage(root, bad)
+
+
+@pytest.mark.parametrize("name", ["manifest.json", "parts/usc01.xml.tsv", "terms/usc01.xml.jsonl"])
+def test_passage_reader_rejects_changed_files_and_aliases(tmp_path, monkeypatch, name):
+    root, key, _ = _passage_sample(tmp_path, monkeypatch)
+    path = root/name
+    original = path.read_bytes()
+    path.write_bytes(original + b"\n")
+    with pytest.raises(ValueError, match="SHA256"):
+        hub.read_passage(root, key)
+    other = tmp_path/"other"
+    other.write_bytes(original)
+    path.unlink()
+    path.symlink_to(other)
+    with pytest.raises(ValueError, match="alias"):
+        hub.read_passage(root, key)
+
+
+def test_passage_reader_does_not_credit_open_or_earlier_only_parts(tmp_path, monkeypatch):
+    root, _, _ = _passage_sample(tmp_path, monkeypatch)
+    (root/"terms/usc01.xml.jsonl").unlink()
+    for key, status in (("usc01.xml:8:0", "open"), ("usc01.xml:9:0", "earlier_only")):
+        reply = hub.read_passage(root, key)
+        assert reply["part"]["status"] == status and not reply["choices"] and reply["selected"] is None
+        with pytest.raises(ValueError):
+            hub.read_passage(root, key, record=1)
+
+
 def descriptor(domain="intent_ir"):
     return {"schema": hub.DESCRIPTOR_SCHEMA, "domain_id": domain,
             "repository_id": "Publicus/intent-ir-autoencoder", "revision": "a" * 40,
