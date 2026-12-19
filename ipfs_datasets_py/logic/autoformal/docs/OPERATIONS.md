@@ -104,6 +104,20 @@ Keep pending legal judgments and private inputs out of public releases.
 Confirm the published bytes at the recorded revision before retiring
 local copies. Archival does not grant approval for training or legal use.
 
+### Verify a destination missing from a Hub summary
+
+The Hub can return only part of a large repository in its file summary.
+For example, a model revision with 10,085 files returned 10,000 entries.
+Preview and publication look up each omitted destination with
+`get_paths_info` at the observed commit, using the configured repository
+type. Matching bytes are reused. A conflicting file or ambiguous lookup
+stops the request. If the lookup fails, leave the request in the outbox.
+Clients must support this lookup before adding an unlisted destination.
+
+New files use the observed commit as their parent. The same path check
+runs at the returned revision before the worker records success. This
+includes both model checkpoints and datasets of Lean artifacts.
+
 ### Stage a finished U.S. Code release
 
 Start with [v5 inference and training](guides/uscode_source_coordinates.md#run-the-v5-paired-decoders-on-cpu).

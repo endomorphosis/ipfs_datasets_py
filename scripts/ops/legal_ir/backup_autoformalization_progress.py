@@ -341,6 +341,9 @@ class ExistingHubRepository:
     def model_info(self, repo_id, **kwargs):
         return self.api.repo_info(repo_id, repo_type=self.repo_type, **kwargs)
 
+    def get_paths_info(self, repo_id, paths, *, revision):
+        return self.api.get_paths_info(repo_id, paths, repo_type=self.repo_type, revision=revision)
+
     def create_repo(self, *args, **kwargs):
         raise Deferred("the configured Hub repository must already exist")
 
@@ -383,7 +386,8 @@ def huggingface(job, execute):
     if not execute:
         captured = owner._capture_plan(plan)
         payloads = owner._freeze_files(captured)
-        _, _, existing = owner._info(api, hub_id)
+        revision, _, existing = owner._info(api, hub_id)
+        owner._include_omitted_paths(api, captured, revision, existing)
         for operation in captured["operations"]:
             path = operation["path_in_repo"]
             if path in existing:

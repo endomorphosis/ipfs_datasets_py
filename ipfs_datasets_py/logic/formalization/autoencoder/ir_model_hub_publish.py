@@ -195,6 +195,25 @@ def _info(api, repository_id, revision=None):
     return sha, private, files
 
 
+def _include_omitted_paths(api, plan, revision, files):
+    """Resolve selected paths omitted by the Hub's bounded sibling listing."""
+    omitted = {op["path_in_repo"] for op in plan["operations"]} - files.keys()
+    if not omitted:
+        return
+    lookup = getattr(api, "get_paths_info", None)
+    _require(callable(lookup), "remote path lookup is required for omitted destinations")
+    # Keep this separate from the repository creation handler. A failed path
+    # lookup (including a 404) cannot establish that the repository is absent.
+    rows = lookup(plan["repository_id"], sorted(omitted), revision=revision)
+    _require(type(rows) is list, "remote path metadata is unavailable")
+    for row in rows:
+        path = _field(row, "path")
+        alias = _field(row, "rfilename")
+        _require(type(path) is str and path in omitted and path not in files and
+                 (alias is None or alias == path), "ambiguous or unexpected remote path metadata")
+        files[path] = row
+
+
 def _verify_file(row, operation, data):
     pin = operation["file_pin"]
     size = _field(row, "size")
@@ -220,6 +239,7 @@ def publish_ir_model_hub_release(plan, *, api=None, operation_factory=None):
     """Publish explicit files or reuse exact remote bytes; never overwrite a path.
 
     ``api`` follows HfApi's model_info/create_repo/create_commit contract.
+    Destinations absent from a summary require get_paths_info at the same revision.
     ``operation_factory`` follows CommitOperationAdd and enables inert tests.
     The defaults import genuine huggingface_hub lazily after local validation.
     The manifest is authenticated JSON metadata, not runtime/model qualification.
@@ -261,6 +281,7 @@ def publish_ir_model_hub_release(plan, *, api=None, operation_factory=None):
             _require(private == captured["private_new"], "new repository visibility differs")
         receipt.update(initial_revision=revision, revision=revision, repository_private=private,
                        existing_visibility_preserved=not receipt["repository_created"])
+        _include_omitted_paths(api, captured, revision, existing)
         missing = []
         for operation in captured["operations"]:
             path = operation["path_in_repo"]
@@ -290,6 +311,7 @@ def publish_ir_model_hub_release(plan, *, api=None, operation_factory=None):
         verified_revision, verified_private, files = _info(api, captured["repository_id"], revision)
         _require(verified_revision == revision and verified_private == private,
                  "returned revision or repository visibility differs")
+        _include_omitted_paths(api, captured, revision, files)
         verified = []
         for operation in captured["operations"]:
             path = operation["path_in_repo"]

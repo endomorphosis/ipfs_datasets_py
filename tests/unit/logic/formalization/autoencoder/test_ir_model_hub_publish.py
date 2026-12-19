@@ -74,6 +74,11 @@ class FakeAPI:
             rows = self.override_rows(rows)
         return SimpleNamespace(sha=revision, private=self.private, siblings=rows)
 
+    def get_paths_info(self, repo_id, paths, *, revision):
+        # The base fixture has no additional entries beyond its visible listing.
+        assert revision in self.revisions
+        return []
+
     def create_repo(self, repo_id, *, repo_type, private, exist_ok):
         assert repo_type == "model" and exist_ok is False and not self.exists
         self.calls.append(("create", repo_id))
@@ -203,6 +208,90 @@ def test_returned_commit_metadata_must_authenticate_every_file(tmp_path, problem
         invoke(plan, api)
     assert caught.value.receipt["commit_returned"] is True
     assert caught.value.receipt["files_verified"] is False
+
+
+@pytest.mark.parametrize("lfs", [False, True])
+@pytest.mark.parametrize("existing", ["both", "one", "none", "conflict"])
+def test_partial_hub_listing_checks_missing_destinations_before_and_after_commit(
+    tmp_path, lfs, existing
+):
+    plan = make_plan(tmp_path)
+    manifest, payload = [row["path_in_repo"] for row in plan["operations"]]
+    present = {manifest: (tmp_path / "manifest.json").read_bytes(),
+               payload: (tmp_path / "checkpoint.json").read_bytes()}
+    if existing in {"one", "none"}:
+        del present[payload]
+    if existing == "none":
+        del present[manifest]
+    if existing == "conflict":
+        present[payload] = b"x" * len(present[payload])
+    api = FakeAPI(files=present, lfs={payload} if lfs else ())
+    lookup = []
+    # The model summary lists only the manifest, even at the returned revision.
+    api.override_rows = lambda rows: [row for row in rows if row.rfilename == manifest]
+
+    def paths_info(repo_id, paths, *, revision):
+        assert repo_id == plan["repository_id"]
+        lookup.append((set(paths), revision))
+        rows = []
+        for path in paths:
+            data = api.revisions[revision].get(path)
+            if data is None:
+                continue
+            blob = hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest()
+            remote = SimpleNamespace(path=path, size=len(data), blob_id=blob, lfs=None)
+            if path in api.lfs:
+                remote.lfs = SimpleNamespace(size=len(data), sha256=hashlib.sha256(data).hexdigest())
+            rows.append(remote)
+        return rows
+
+    api.get_paths_info = paths_info
+    if existing == "conflict":
+        with pytest.raises(pub.HubPublicationError) as caught:
+            invoke(plan, api)
+        assert not caught.value.receipt["commit_started"]
+        assert lookup == [({payload}, "1" * 40)]
+        assert not api.commits
+        return
+    receipt = invoke(plan, api)
+    missing = [path for path in (manifest, payload) if path not in present]
+    assert receipt["files_verified"] and receipt["created_paths"] == missing
+    assert receipt["reused_paths"] == list(present)
+    assert [c["paths"] for c in api.commits] == ([missing] if missing else [])
+    assert lookup == [
+        ({manifest, payload} if existing == "none" else {payload}, "1" * 40),
+        ({payload}, "2" * 40 if missing else "1" * 40),
+    ]
+
+
+@pytest.mark.parametrize("problem", [
+    "unavailable", "not_found", "duplicate", "unrequested", "folder", "aliases", "nonlist"
+])
+def test_missing_path_observation_must_be_unambiguous_before_writing(tmp_path, problem):
+    plan = make_plan(tmp_path)
+    api = FakeAPI()
+    target = plan["operations"][0]["path_in_repo"]
+    entry = dict(path=target, size=plan["manifest_pin"]["bytes"],
+                 lfs=dict(size=plan["manifest_pin"]["bytes"], sha256=plan["manifest_pin"]["sha256"]))
+
+    def paths_info(repo_id, paths, *, revision):
+        if problem == "not_found":
+            raise NotFound()
+        if problem == "duplicate":
+            return [entry, entry]
+        if problem == "unrequested":
+            return [dict(entry, path="outside")]
+        if problem == "folder":
+            return [dict(path=target, tree_id="1" * 40)]
+        if problem == "aliases":
+            return [dict(entry, rfilename="outside")]
+        return None
+
+    api.get_paths_info = None if problem == "unavailable" else paths_info
+    with pytest.raises(pub.HubPublicationError) as caught:
+        invoke(plan, api)
+    assert not caught.value.receipt["commit_started"]
+    assert not api.commits and not api.creates
 
 
 @pytest.mark.parametrize("phase", ["initial_metadata", "after_commit", "returned_metadata"])

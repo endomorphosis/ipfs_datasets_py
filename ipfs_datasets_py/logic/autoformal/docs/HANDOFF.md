@@ -1,5 +1,16 @@
 # Current handoff
 
+## Preserve existing Hub destinations in large releases
+
+Follow the [shared outbox checks](OPERATIONS.md#verify-a-destination-missing-from-a-hub-summary).
+At an immutable Publicus model revision, 64 previously verified paths
+were missing from the repository summary. An offline replay of the old
+publisher proposed writing an occupied path even with different bytes.
+The repaired worker checked the omitted paths at that revision, reused
+the exact file and refused the changed one. The remote comparison used
+an anonymous read-only client. Existing receipts and release names stay
+unchanged.
+
 ## Recover the request behind a Lean registry receipt
 
 For LIR-14 and LIR-22, follow the [per-theorem replay procedure](ARCHITECTURE.md#reconstructing-a-registry-request).
