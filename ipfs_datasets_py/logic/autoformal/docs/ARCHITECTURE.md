@@ -466,6 +466,20 @@ This is a consistency check on saved local decisions. To establish the
 provenance of a new proof, retain the original request and checker
 evidence together with the result.
 
+## Check for a parked goal before resuming a repair
+
+[The supervisor](../supervisor_loop.py) reads task and goal states together.
+A parked goal (`analysis_inconclusive`) blocks both a ready task and a named
+attempt already in progress. Only ready tasks appear in the ready count.
+An attempt already in progress can resume under its own alias when the
+goal permits work.
+
+[Launch preflight](../../../../scripts/ops/legal_ir/run_autoformal_supervisor.py)
+checks the queue revision after reading the task packet and again after
+the dependency probe. A changed queue requires a new preflight. An explicit
+alias never selects a different task. The supervisor still owns claims
+and decisions to reopen a goal.
+
 ## Distinguish a partial rendering from a complete compilation
 
 A single rendered rule can still contain a second duty in its object.

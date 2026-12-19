@@ -234,15 +234,19 @@ def test_live_single_task_invocation_can_reach_runtime_loading(tmp_path, monkeyp
                      "--runtime-root", str(tmp_path), "supervise", "--implement", "--once"])
 
 
-def selected_queue(tmp_path):
+def selected_queue(tmp_path, *, attach_goals=False):
     from ipfs_accelerate_py.agent_supervisor.task_sources.database_task_source import DatabaseTaskSource
     from ipfs_datasets_py.logic.autoformal.supervisor_queue import enqueue_repairs, repair_packets
-    packets = repair_packets({"rows": [
+    agreement = {"rows": [
         {"id": "first", "text": "The officer shall retain records.", "agrees": False, "reason": "compiler_abstain"},
         {"id": "second", "text": "The clerk shall preserve notices.", "agrees": False, "reason": "compiler_abstain"},
-    ]}, release_id="release-1", code_identity="compiler-1", model_identity="model-1")
+    ]}
+    packets = repair_packets(agreement, release_id="release-1", code_identity="compiler-1", model_identity="model-1")
     with DatabaseTaskSource(tmp_path / "control.duckdb") as source:
         enqueue_repairs(source, packets, packet_directory=tmp_path / "packets")
+        if attach_goals:
+            from ipfs_datasets_py.logic.autoformal.supervisor_loop import attach_goal_tree
+            assert attach_goal_tree(source, agreement, release_id="release-1")["linked_tasks"] == 2
         tasks = source.ready_tasks(limit=2).tasks
         assert len(tasks) == 2
     return tasks
@@ -280,16 +284,24 @@ def test_old_absolute_python_task_fails_before_dependency_probe_or_dispatch(tmp_
             probe=lambda *a, **k: pytest.fail("invalid launcher reached dependency probe"))
 
 
-def test_task_launcher_is_accepted_by_real_native_runtime_grammar():
+def test_task_launcher_is_accepted_by_real_native_runtime_grammar(tmp_path):
     import shlex
     from ipfs_accelerate_py.agent_supervisor.validation.validation_runtime import (
-        ValidationRuntimeError, validation_shell_command,
+        ValidationRuntimeError, validation_python_executable, validation_shell_command,
     )
     args = ["scripts/ops/legal_ir/validate_autoformal_repair.py", "--packet", "/tmp/evidence.json", "--sha256", "a" * 64]
     wrapped = validation_shell_command(shlex.join(["python3", *args]))
     assert "_ipfs_accelerate_validation_python" in wrapped[-1]
+    # Accelerate retargets its own interpreter to the sealed bare launcher.
+    # The repair preflight above still requires the literal task token python3.
+    approved = str(Path(validation_python_executable()).resolve(strict=True))
+    assert validation_shell_command(shlex.join([approved, *args])) == validation_shell_command(
+        shlex.join(["python", *args])
+    )
+    other = tmp_path / "python3"
+    other.touch()
     with pytest.raises(ValidationRuntimeError, match="sealed python or python3 launcher"):
-        validation_shell_command(shlex.join(["/usr/bin/python3", *args]))
+        validation_shell_command(shlex.join([str(other), *args]))
 
 
 def test_status_change_requires_the_stored_control_receipt(tmp_path):
@@ -344,6 +356,89 @@ def test_explicit_in_progress_task_is_preflighted_for_resume(tmp_path):
     assert module.native_task_binding(report) == [
         "--execution-slice-task-cid", target.task_cid,
     ]
+
+
+@pytest.mark.parametrize("state", ["ready", "in_progress"])
+def test_parked_alias_cannot_probe_or_resume_with_other_work_ready(tmp_path, state):
+    from ipfs_accelerate_py.agent_supervisor.task_sources.database_task_source import DatabaseTaskSource
+    from ipfs_datasets_py.logic.autoformal.supervisor_loop import (
+        claim_block_for_inconclusive_goals,
+        mark_span_subgoal_review,
+        ready_task_cids_under_inconclusive_goals,
+    )
+
+    first, target = selected_queue(tmp_path, attach_goals=True)
+    module = launcher()
+    calls = []
+
+    def probe(_repo, _commands, *, task_authority):
+        calls.append(task_authority["canonical_task_cid"])
+        return {"passed": True}
+
+    with DatabaseTaskSource(tmp_path / "control.duckdb", install_schema=False) as source:
+        if state == "in_progress":
+            source.compare_and_set_status(
+                target.task_cid, target.revision, state, receipt={"operation": "database_claim"},
+            )
+        allowed = module.preflight_next_repair(source, tmp_path, probe=probe, task_id=target.task_alias)
+        assert allowed["passed"] is True and calls == [target.task_cid]
+        held = mark_span_subgoal_review(source, target.task_cid, "abc123", ["compiler"])
+        assert held["updated"] is True and held["goal_status"] == "analysis_inconclusive"
+        before = source.snapshot().to_dict()
+        report = module.preflight_next_repair(source, tmp_path, probe=probe, task_id=target.task_alias)
+        assert calls == [target.task_cid]
+        assert report["requested_task_id"] == target.task_alias
+        assert report["claim_blocked_reason"] == "goals_inconclusive"
+        assert report["eligible"] is False and report["passed"] is None
+        assert report["tasks_claimed"] is report["provider_dispatched"] is False
+        with pytest.raises(ValueError, match="passing eligible"):
+            module.native_task_binding(report)
+        assert ready_task_cids_under_inconclusive_goals(source) == (
+            {target.task_cid} if state == "ready" else set()
+        )
+        blocked = claim_block_for_inconclusive_goals(source)
+        assert blocked["claim_blocked_task_cids"] == [target.task_cid]
+        assert blocked["claimable_ready_task_cids"] == [first.task_cid]
+        other = module.preflight_next_repair(source, tmp_path, probe=probe)
+        assert other["task_cid"] == first.task_cid and calls == [target.task_cid, first.task_cid]
+        assert source.snapshot().to_dict() == before
+
+
+@pytest.mark.parametrize("when", ["packet", "probe"])
+def test_resuming_alias_rechecks_queue_around_dependency_probe(tmp_path, monkeypatch, when):
+    from ipfs_accelerate_py.agent_supervisor.task_sources.database_task_source import DatabaseTaskSource
+    from ipfs_datasets_py.logic.autoformal import supervisor_queue
+    from ipfs_datasets_py.logic.autoformal.supervisor_loop import mark_span_subgoal_review
+
+    _, target = selected_queue(tmp_path, attach_goals=True)
+    read = supervisor_queue.read_packet
+    calls = []
+    with DatabaseTaskSource(tmp_path / "control.duckdb", install_schema=False) as source:
+        source.compare_and_set_status(
+            target.task_cid, target.revision, "in_progress", receipt={"operation": "database_claim"},
+        )
+
+        def park():
+            held = mark_span_subgoal_review(source, target.task_cid, "abc123", ["parser"])
+            assert held["updated"] is True
+
+        def read_packet(*args, **kwargs):
+            packet = read(*args, **kwargs)
+            if when == "packet":
+                park()
+            return packet
+
+        def probe(_repo, _commands, *, task_authority):
+            calls.append(task_authority["canonical_task_cid"])
+            if when == "probe":
+                park()
+            return {"passed": True}
+
+        monkeypatch.setattr(supervisor_queue, "read_packet", read_packet)
+        with pytest.raises(supervisor_queue.RepairQueueError, match="queue changed"):
+            launcher().preflight_next_repair(source, tmp_path, probe=probe, task_id=target.task_alias)
+        assert calls == ([] if when == "packet" else [target.task_cid])
+        assert source.get(target.task_cid).status == "in_progress"
 
 
 def test_selected_blocked_task_never_falls_back_to_other_ready_work(tmp_path):

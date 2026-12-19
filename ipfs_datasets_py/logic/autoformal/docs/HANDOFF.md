@@ -1,5 +1,20 @@
 # Current handoff
 
+## Keep a parked repair out of launch preflight
+
+A named task in progress could reach a dependency probe after its goal
+was parked. This happened even with another ready task on the board. The
+[launch checks](../../../../tests/unit/logic/test_autoformal_supervisor_launch.py)
+cover the blocked alias, an allowed resume, and a goal parked while the
+packet is read or the probe runs. Both SQLite and the Accelerate DuckDB
+adapter report the blocked tasks. The Constitution case that exposed a
+missing task in the count now passes.
+
+The repair packet still requires the literal launcher `python3`.
+Accelerate separately maps its own approved executable to the sealed
+launcher. An unrelated path named `python3` is refused. Local checks used temporary
+queues. They did not start repairs on a live board.
+
 ## Check for lost meaning before closing a discrepancy
 
 The compiler can render “The agency shall file notice and the clerk shall
