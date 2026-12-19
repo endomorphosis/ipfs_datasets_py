@@ -37,11 +37,14 @@ from typing import Any, Final
 from ...families.models import EvidenceAuthority
 from ...ir_core.claims import FrozenMap, stable_digest
 from ...ir_core.protocols import (
+    AuthorityMismatchError,
     BackendCapabilities,
     BackendRequest,
     ExecutionBounds,
     QueryKind,
     ResourceUsage,
+    ResultStatus as ProtocolResultStatus,
+    _require_theorem_verdict_for_request,
 )
 from ..cache_protocol import authority_rank
 from ..process import (
@@ -140,6 +143,16 @@ _GENERATED_PROOF = re.compile(
 
 class LeanKernelError(ValueError):
     """Raised when a Lean kernel request or receipt violates the contract."""
+
+
+def _check_lean_verdict_request(request: BackendRequest) -> None:
+    """Apply the shared request veto even when no protocol receipt is issued."""
+    try:
+        _require_theorem_verdict_for_request(
+            ProtocolResultStatus.PROVED, request, LeanKernelBackend.backend_id
+        )
+    except AuthorityMismatchError as exc:
+        raise LeanKernelError(str(exc)) from exc
 
 
 class LeanAuthorityDisposition(StrEnum):
@@ -701,6 +714,7 @@ class LeanKernelOutcome:
         if self.request.query_kind is not QueryKind.THEOREM_PROOF:
             raise LeanKernelError("outcome request must be a theorem_proof query")
         if self.receipt.accepted:
+            _check_lean_verdict_request(self.request)
             if self.receipt.toolchain.metadata.get("verification_profile") != LEAN_KERNEL_VERIFICATION_PROFILE:
                 raise LeanKernelError("accepted outcomes require the current explicit verification profile")
             toolchain = self.receipt.toolchain
@@ -2124,6 +2138,7 @@ class LeanKernelBackend:
             )
         if request.query_kind is not QueryKind.THEOREM_PROOF:
             raise LeanKernelError("Lean kernel backend only answers theorem_proof queries")
+        _check_lean_verdict_request(request)
 
     def _native_resource_environment(self) -> dict[str, str]:
         if not self._managed_resource_runner:

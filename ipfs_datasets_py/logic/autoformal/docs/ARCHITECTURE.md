@@ -1337,10 +1337,17 @@ For LIR-14 and LIR-22, the [result and receipt owner](../../ir_core/protocols.py
 checks both the original request and the returned payload. If either
 carries `dispatch_qualified` or `execution_profile_qualified`, a proved
 or disproved result requires that field to be the Boolean `true`. A
-positive flag alone supplies no authority. Requests that predate these
-flags retain their original checks. A refused execution can still
-record an unknown result or an error. Receipt issuance checks the
-request again when a detached result is supplied.
+positive flag alone supplies no authority. Receipt issuance checks
+the request again when a detached result is supplied.
+
+The [kernel planner](../legal_corpus_definition_use_preservation_kernel_requests_v2.py)
+prepares V2 closed theorems, V4 whole norms and V7 modal requests.
+Their reserved backend, encoding, profile or request schema identifies a
+plan even if a caller omits both flags or sets them to `true`. The
+[Lean backend](../../backends/kernel/lean.py) applies the same restriction
+before probing the compiler and before accepting a reconstructed outcome.
+An unknown result or error can still document a refused attempt. Ordinary
+older requests without flags retain their existing checks.
 
 For LIR-07, LIR-14 and LIR-23, the export manifest counts emitted proof
 candidates and repair rows. A parser flag alone cannot produce a candidate.

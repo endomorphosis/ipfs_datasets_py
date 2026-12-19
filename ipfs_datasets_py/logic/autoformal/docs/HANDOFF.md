@@ -12838,11 +12838,19 @@ from the independently selected source repository and revision. Distinct
 uses of one law can share a row. The existing attachment still determines
 the V7 request, and the corpus row descriptors carry evidence only.
 
-The generic result and receipt protocol reserves the existing prospective
-kernel wire identities. Changing or omitting the qualification flags
-cannot confer theorem or disproof authority on requests with those
-identities. Native execution and release admission require their own
-qualified evidence.
+For LIR-14 and LIR-22, keep [proof plans separate from verdicts](ARCHITECTURE.md#from-proof-eligibility-to-dispatch).
+Both V4 whole-norm formats previously produced a proof receipt when a
+caller removed or replaced the qualification flags. The protocol now
+refuses those requests, including a detached result offered for either
+receipt type. The generic Lean backend checks the same restriction
+before probing and when reading an accepted outcome. It still permits
+replay of failed-proof diagnostics.
+
+The regression fixtures use signed fictional inputs and scripted
+compiler responses. They demonstrate refusal at the request boundary.
+Actual compiler checks exercise ordinary theorem requests separately.
+A plan, a verified build and an admitted legal meaning still require
+distinct evidence.
 
 ### Reuse source replay work and reopen the signed fixture in a clean CLI
 

@@ -661,6 +661,40 @@ def test_protocol_receipt_must_not_split_text_into_premise_ids():
         BackendRequest.from_dict({**request.to_dict(), "assumption_ids": "ab"})
 
 
+@pytest.mark.parametrize(("backend", "marker"), [
+    ("legal-corpus-v4-physical-project-kernel@1", {}),
+    ("fake-backend", {"encoding": "lean4-physical-project-proposition-source/v1"}),
+    ("fake-backend", {"schema": "legal-corpus-v4-planned-physical-whole-norm-request/v1"}),
+    ("fake-backend", {"schema": "legal-corpus-v4-planned-physical-whole-norm-request/v2"}),
+    ("fake-backend", {"schema": "legal-corpus-v2-planned-kernel-theorem-request-payload/v1"}),
+    ("fake-backend", {"profile": "planned-closed-kernel-theorem-requests/v1"}),
+])
+@pytest.mark.parametrize("route", ["direct", "proof-receipt", "result-receipt"])
+def test_planned_proof_identity_cannot_be_relabelled_as_a_verdict(backend, marker, route):
+    request = replace(_request(), requested_backend_id="", payload={
+        **marker, "dispatch_qualified": True, "execution_profile_qualified": True,
+    })
+    attempt = replace(_attempt(request), backend_id=backend)
+    authority = ResultAuthority(kind=AuthorityKind.THEOREM_PROOF, issuer="fixture",
+                                method="synthetic", scope_digest=request.digest)
+    diagnostic = ProofResult.for_attempt(
+        request, attempt, result_id="observation", authority=authority, status=ResultStatus.UNKNOWN,
+    )
+    assert ResultReceipt.issue(_claim(), request, attempt, diagnostic,
+                               receipt_id="diagnostic", issuer="test").status is ResultStatus.UNKNOWN
+    if route == "direct":
+        with pytest.raises(AuthorityMismatchError, match="prospective kernel request"):
+            ProofResult.for_attempt(request, attempt, result_id="proposed", authority=authority,
+                                    status=ResultStatus.DISPROVED)
+        return
+    detached = ProofResult.from_dict(dict(diagnostic.to_dict(), status=ResultStatus.PROVED.value))
+    with pytest.raises(AuthorityMismatchError, match="prospective kernel request"):
+        if route == "proof-receipt":
+            ProofReceipt.issue(_claim(), request, attempt, detached, receipt_id="proof", verifier="test")
+        else:
+            ResultReceipt.issue(_claim(), request, attempt, detached, receipt_id="result", issuer="test")
+
+
 @pytest.mark.parametrize("field", ["dispatch_qualified", "execution_profile_qualified"])
 @pytest.mark.parametrize("value", [False, 0, 1, None, "false"])
 @pytest.mark.parametrize("status", [ResultStatus.PROVED, ResultStatus.DISPROVED])

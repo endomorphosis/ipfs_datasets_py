@@ -716,6 +716,85 @@ def _bound_lean_outcome(*, source="theorem wanted : True := by trivial\n", name=
     return backend.run(request), calls, request
 
 
+@pytest.mark.parametrize("entry", ["dispatch", "replay"])
+@pytest.mark.parametrize(("fields", "denial"), [
+    ({}, None),
+    ({"dispatch_qualified": True, "execution_profile_qualified": True}, None),
+    ({"dispatch_qualified": False, "execution_profile_qualified": True}, "dispatch_qualified"),
+    ({"dispatch_qualified": True, "execution_profile_qualified": False}, "execution_profile_qualified"),
+    ({"dispatch_qualified": 1}, "dispatch_qualified"),
+    ({"execution_profile_qualified": "true"}, "execution_profile_qualified"),
+    ({"dispatch_qualified": None}, "dispatch_qualified"),
+    ({"schema": "legal-corpus-v4-planned-physical-whole-norm-request/v1"}, "prospective kernel"),
+    ({"schema": "legal-corpus-v4-planned-physical-whole-norm-request/v2"}, "prospective kernel"),
+    ({"schema": "legal-corpus-v2-planned-kernel-theorem-request-payload/v1"}, "prospective kernel"),
+    ({"profile": "planned-closed-kernel-theorem-requests/v1"}, "prospective kernel"),
+    ({"schema": "legal-corpus-source-bound-physical-modal-kernel-request/v1",
+      "dispatch_qualified": True, "execution_profile_qualified": True}, "prospective kernel"),
+])
+def test_lean_preserves_request_verdict_restrictions(entry, fields, denial):
+    """Exercise the real request and outcome constructors with an authored compiler response."""
+    from dataclasses import replace
+
+    source = "theorem wanted : True := by trivial\n"
+    original = _request(family="lean4", encoding="lean4", source=source,
+                        expected_declaration="wanted", expected_proposition="True")
+    request = replace(original, payload={**original.payload.to_dict(), **fields})
+    probes = []
+    runner, calls = _process_runner(_axiom_message("'wanted' does not depend on any axioms"))
+
+    def probe():
+        probes.append("native")
+        return _available_native("lean", "fixture-not-an-executed-compiler")
+
+    backend = LeanKernelBackend(native_identity_probe=_fictional_native_identity,
+                                runner=runner, native_probe=probe)
+    def produce():
+        if entry == "dispatch":
+            return backend.run(request)
+        return _rebind_lean_outcome(backend.run(original), request, source)
+
+    if denial:
+        with pytest.raises(LeanKernelError, match=denial):
+            actual = produce()
+            assert actual.result.status is ResultStatus.PROVED and actual.receipt.accepted
+        if entry == "dispatch":
+            assert not probes and not calls
+            return
+    else:
+        actual = produce()
+        assert actual.result.status is ResultStatus.PROVED and actual.receipt.accepted
+    assert len(calls) == 1
+
+
+def _rebind_lean_outcome(outcome, request, source):
+    """Recompute all request joins, so only the verdict restriction can refuse a matching receipt."""
+    from dataclasses import replace
+
+    from ipfs_datasets_py.logic.backends.kernel import lean
+
+    binding = lean.LeanSourceBinding.bind(request, source)
+    receipt = replace(outcome.receipt, request_digest=request.digest, source_binding=binding)
+    metadata = outcome.result.metadata.to_dict()
+    metadata.update(kernel_receipt=receipt.to_dict(), source_binding=binding.to_dict())
+    result = replace(outcome.result, result_id=lean._result_id("lean", request),
+                     metadata=metadata, witness=receipt._theorem_witness())
+    return replace(outcome, request=request, request_digest=request.digest,
+                   source_binding=binding, result=result, receipt=receipt)
+
+
+def test_lean_keeps_diagnostic_replay_for_an_unqualified_request():
+    from dataclasses import replace
+
+    source = "theorem wanted : True := by trivial\n"
+    outcome, _, request = _bound_lean_outcome(source=source, stdout="")
+    assert not outcome.receipt.accepted
+    unqualified = replace(request, payload={**request.payload.to_dict(), "dispatch_qualified": False})
+    replayed = _rebind_lean_outcome(outcome, unqualified, source)
+    assert not replayed.receipt.accepted
+    assert replayed.result.status is outcome.result.status
+
+
 def test_lean_v2_receipt_binds_expected_goal_policy_and_round_trips_strictly():
     outcome, calls, request = _bound_lean_outcome()
     assert calls and outcome.result.status is ResultStatus.PROVED
