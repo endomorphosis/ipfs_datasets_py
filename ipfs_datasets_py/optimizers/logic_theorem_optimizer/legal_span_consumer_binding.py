@@ -698,9 +698,9 @@ def _prepare_reviewed_source_span_consumer_binding(rows, *, expected_rows_sha256
                         "canonical_ir_sha256": target_sha, "exposure": exposure_row, "blockers": blockers})
 
     split_items = [{"sample_id": row["id"]} for row in rows_copy]
-    if operation == splits.TRAINING_OPERATION and len(unit_ids) < len(units):
+    if operation in (splits.TRAINING_OPERATION, splits.HPARAM_SELECTION_OPERATION) and len(unit_ids) < len(units):
         # A selected target retains dependencies on the rest of its signed
-        # component. Replay those sources against the same frozen split.
+        # component. Replay those sources against the operation's frozen split.
         examples_by_content = {}
         for example in examples.values():
             examples_by_content.setdefault(example.content_hash, []).append(example)

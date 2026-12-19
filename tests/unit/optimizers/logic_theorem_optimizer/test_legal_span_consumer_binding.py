@@ -1802,6 +1802,77 @@ def test_direct_official_history_reaches_only_permitted_consumer_uses(direct_off
         assert observed == [rows]
 
 
+@pytest.fixture(scope="module")
+def hparam_official_source_handoff():
+    from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as sources
+    from ipfs_datasets_py.logic.autoformal import legal_norm_interpretation_review_v1 as norm
+    from ipfs_datasets_py.logic.autoformal import legal_reviewed_norm_admission_v3 as admission
+    from tests.unit.logic.autoformal import test_legal_reviewed_norm_admission_v3 as fixture
+
+    current = fixture.mixed_base.__wrapped__(admission, None)
+    _, _, _, rows, options = reviewed_public_mixed_consumer_case(operation="hparam_selection", current=current)
+    inputs = fixture.official_bound_mixed_case.__wrapped__(current)
+    report = sources.prepare_bound_norm_component_v2(**inputs)
+    assert report["norm_preparation"] == current["preparation"]
+    assert inputs["binding_report"]["manifest"]["profile"] == sources.OFFICIAL_PROFILE
+    return rows, options, {"report": report, "expected_report_sha256": norm.norm_review_sha256(report),
+                           "preparation_inputs": inputs}
+
+
+@pytest.mark.parametrize("linked_partition", ["validation", "holdout", "missing"])
+def test_reviewed_hparam_requires_validation_split_for_signed_source_component(
+        hparam_official_source_handoff, linked_partition):
+    complete, original_options, handoff = hparam_official_source_handoff
+    selected, linked = complete[0], complete[-1]
+    assert any(use["use_unit_id"] == linked["unit_id"]
+               for use in selected["canonical_ir"]["definition_uses"])
+    candidates = [row for row in complete if row is not linked or linked_partition != "missing"]
+    unrelated = {"id": "fixture:unrelated-holdout", "source_text": "A distant galaxy emits blue light."}
+    candidates.append(unrelated)
+    assignments = {row["id"]: "validation" for row in candidates}
+    assignments[unrelated["id"]] = "holdout"
+    if linked_partition != "missing":
+        assignments[linked["id"]] = linked_partition
+    manifest = splits.LegalIRSplitManifest(
+        examples=tuple(splits.LegalIRSplitExample.from_sample(
+            {"sample_id": row["id"], "text": row["source_text"]}) for row in candidates),
+        assignments=assignments, config_digest=source_digest("fictional reviewed validation component split"),
+    )
+    assert splits.validate_legal_ir_eval_splits(manifest).passed
+    rows = [selected]
+    exposures = original_options["exposure_records"][:1]
+    wire = manifest.to_dict()
+    options = {**original_options, "expected_rows_sha256": digest(rows), "exposure_records": exposures,
+               "expected_exposure_sha256": digest(exposures), "split_manifest": wire,
+               "expected_split_manifest_sha256": digest(wire)}
+    binding = owner.prepare_reviewed_source_span_consumer_binding_v3(rows, **options, bound_component_inputs=handoff)
+    replay = reviewed_validation_inputs(options)
+    receipt = binding.receipt()
+    assert receipt["bound_component_identity"]["bound_component_report_sha256"] == handoff["expected_report_sha256"]
+    assert receipt["training_mask"] == receipt["evaluation_gold_mask"] == 0
+    assert "hparam_selection" in receipt["permitted_uses"]
+    callbacks = []
+
+    def consume():
+        return owner.consume_reviewed_source_span_binding_v3(
+            binding, rows, **replay, bound_component_inputs=handoff, consumer=callbacks.append)
+
+    if linked_partition == "validation":
+        consume()
+        assert callbacks == [rows]
+        assert receipt["status"] == "ready"
+        return
+
+    with pytest.raises(owner.SourceSpanConsumerBindingError) as blocked:
+        consume()
+    assert callbacks == []
+    reason = ("reviewed_component_source_missing_from_split_manifest"
+              if linked_partition == "missing" else "split_policy_disallowed")
+    assert blocked.value.receipt == receipt
+    assert receipt["status"] == "blocked"
+    assert reason in {blocker["reason"] for blocker in receipt["blockers"]}
+
+
 @pytest.mark.parametrize(
     ("attachment", "keep_process_evidence", "operation"),
     [("manifest", False, "training"), ("group", False, "heldout_evaluation"),

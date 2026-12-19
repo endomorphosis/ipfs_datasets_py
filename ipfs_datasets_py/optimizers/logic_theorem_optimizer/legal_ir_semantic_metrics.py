@@ -3693,6 +3693,7 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
             details.append(dict(query_id=qid,candidate_id=cid,candidate_payload_shape_supported=pair['candidate_payload_shape_supported'],scores=pair['scores']))
     common=None;order=None;methods={};eligible_by_query={}
     query_sources, query_inputs, raw_scores = {}, {}, {}
+    reported_endpoints = {}
     input_digest_fields = ('query_input_sha256', 'query_vector_sha256')
     input_split_fields = ('source_split', 'split_sample_id', 'source_exposure_group')
     identity_fields=('checkpoint_sha256','current_index_handoff_sha256','query_input_sha256','query_lane_bundle_sha256')
@@ -3803,6 +3804,14 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
                 if has_index:
                     need(_complete_norm_payload_wire(link) == _complete_norm_payload_wire(indexed_endpoints[key]),
                          'ranked producer endpoint differs from committed index endpoint')
+                else:
+                    # An observation may omit endpoint fields, but a field
+                    # reported for one frozen candidate cannot change by arm.
+                    observed = reported_endpoints.setdefault(key, {})
+                    for field, value in link.items():
+                        field_wire = _complete_norm_payload_wire(value)
+                        need(observed.setdefault(field, field_wire) == field_wire,
+                             "inconsistent reported retrieval endpoint for one candidate")
             need((status=='abstained' and not chosen) or (status=='retrieved' and len(chosen)==ranking_depth),
                  'fixed ranking depth or explicit abstention required')
             _check_retrieved_context(row, method, vectors, required=replay)

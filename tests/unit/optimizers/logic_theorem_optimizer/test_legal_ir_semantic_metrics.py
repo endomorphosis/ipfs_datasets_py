@@ -3072,3 +3072,49 @@ def test_complete_source_contrast_does_not_enroll_a_pure_extension_binder_rename
 
     with pytest.raises(ValueError, match="distinct canonical formula or ordered roles"):
         _score_source_contrasts(owner, rows, pairs)
+
+
+@pytest.mark.parametrize(("second_method", "field", "different"), [
+    ("raw", "admission_id", "reviewed-other-admission"),
+    ("joint", "unit_id", "reviewed-other-unit"),
+])
+def test_reported_retrieval_endpoint_refuses_inconsistent_roles(
+    fictional_retrieval_judgments, second_method, field, different,
+):
+    owner, arguments, options, ledger, digest = fictional_retrieval_judgments
+    rankings = arguments[0]
+    first = next(link for link in rankings["joint"]["rows"][0]["retrieved_endpoint_refs"]
+                 if link["id"] == "a")
+    first.update(admission_id="reviewed-admission", unit_id="reviewed-unit")
+    second = next(link for link in rankings[second_method]["rows"][1]["retrieved_endpoint_refs"]
+                  if link["id"] == "a")
+    second[field] = different
+
+    options["expected_rankings_sha256"] = ledger["input_commitments"]["rankings"] = digest(rankings)
+    with pytest.raises(ValueError, match="inconsistent reported retrieval endpoint"):
+        owner.evaluate_complete_norm_retrieval_rankings(
+            *arguments, **options, judgment_ledger=ledger, expected_judgment_ledger_sha256=digest(ledger),
+        )
+
+
+def test_reported_retrieval_endpoint_leaves_unreported_roles_unknown(fictional_retrieval_judgments):
+    owner, arguments, options, ledger, digest = fictional_retrieval_judgments
+    baseline = owner.evaluate_complete_norm_retrieval_rankings(
+        *arguments, **options, judgment_ledger=ledger, expected_judgment_ledger_sha256=digest(ledger),
+    )
+
+    rankings = arguments[0]
+    first = next(link for link in rankings["joint"]["rows"][0]["retrieved_endpoint_refs"]
+                 if link["id"] == "a")
+    second = next(link for link in rankings["raw"]["rows"][0]["retrieved_endpoint_refs"]
+                  if link["id"] == "a")
+    first.update(admission_id="reviewed-admission", unit_id="reviewed-unit")
+    second.update(admission_id="reviewed-admission", split_sample_id="reviewed-training-sample")
+
+    options["expected_rankings_sha256"] = ledger["input_commitments"]["rankings"] = digest(rankings)
+    report = owner.evaluate_complete_norm_retrieval_rankings(
+        *arguments, **options, judgment_ledger=ledger, expected_judgment_ledger_sha256=digest(ledger),
+    )
+    assert not report["candidate_bank_bound_to_producer_index"]
+    for field in ("semantic_relevance_metrics", "legal_applicability_metrics"):
+        assert report[field] == baseline[field]
