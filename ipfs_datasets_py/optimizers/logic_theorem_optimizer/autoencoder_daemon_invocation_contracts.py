@@ -116,7 +116,7 @@ def reference(value: Mapping[str, Any], limit: int, *, with_path: bool = False) 
 
 
 def describe(path: str | Path, limit: int = MAX_RESULT_BYTES) -> dict:
-    path = safe_path(path)
+    path = Path(path)
     raw = read_bytes(path, limit)
     return {"path": str(path), "sha256": hashlib.sha256(raw).hexdigest(), "bytes": len(raw)}
 
