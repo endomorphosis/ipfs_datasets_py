@@ -1,5 +1,18 @@
 # Current handoff
 
+## Check late refusals before learning from proof feedback
+
+An explicit refusal after the 64th observation could be missed when
+the autoencoder used its feature sample to decide trust. The trainer
+also missed some nested decisions, including copy penalties. Both now
+check the decision separately from the features used for learning.
+
+On isolated samples, 9 direct controls and 18 trainer controls reproduced
+unintended weight updates. The corrected checks leave the affected state
+unchanged and still accept verified repair feedback. Tests also cover
+the exact width and depth limits. These in-memory checks supply no
+model quality or statutory evidence.
+
 ## Charge exact source report bytes and wait for ready decoder callbacks
 
 Source history accounts for scalar bytes using the same bounded JSON sizing as the report serializer. It keeps the node, depth, byte and type checks and still detaches every logical occurrence. In the same signed fixture, full source-binding replay CPU fell from 2.86 to 2.44 seconds. A separate instrumented run recorded 71,783 plain encodes before the change and 6,769 afterward.

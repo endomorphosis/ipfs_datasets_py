@@ -767,6 +767,15 @@ can be smaller than the observed mean improvement when the least
 successful repeat determines the claim. The check allows for rounding
 to 12 decimal places. A benefit without a valid split remains diagnostic.
 
+The feature extractor limits which categories can become model inputs.
+Before selecting categories, it checks the full feedback decision for
+explicit refusals, report-only records and failed source-copy checks.
+The trainer also checks the configured copy penalty. The decision may
+contain up to 4,096 mapping fields and sequence entries in total, with
+the root at depth zero and containers through depth 64. If the scan
+cannot finish within either limit, the record cannot authorize an update.
+A trusted observation of a failed reconstruction can still teach repair.
+
 ### Replaying a four-arm comparison
 
 Pass the complete `legal-ir-proof-feedback-causal-ablation-v2` report

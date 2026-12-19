@@ -29380,9 +29380,9 @@ def _trusted_guidance_bool(value: Any) -> Optional[bool]:
     if isinstance(value, bool):
         return value
     if isinstance(value, (int, float)) and not isinstance(value, bool):
-        if float(value) == 1.0:
+        if value == 1:
             return True
-        if float(value) == 0.0:
+        if value == 0:
             return False
         return None
     text = str(value or "").strip().lower()
@@ -29393,39 +29393,82 @@ def _trusted_guidance_bool(value: Any) -> Optional[bool]:
     return None
 
 
+_FEEDBACK_GUARD_MAX_ENTRIES = 4096
+_FEEDBACK_GUARD_MAX_DEPTH = 64
+_SOURCE_COPY_REJECTION_MARKERS = frozenset({
+    "copied_source_span", "drafted_logic_candidate_copies_source",
+    "source_copy", "source_copy_rejected",
+})
+_SOURCE_COPY_BOOLEAN_GUARDS = frozenset({
+    "copied_source_span_rejected", "copy_source_span_rejected", "source_copy_rejected",
+})
+
+
+def _feedback_guard_block_reason(
+    item: Mapping[str, Any], *, maximum_penalty: Optional[float] = None,
+) -> str:
+    """Inspect the whole decision before limiting the features used for learning.
+
+    The trainer supplies its configured penalty threshold. Categorical
+    feature extraction checks the explicit decisions without choosing one.
+    A larger or cyclic decision must never be trusted from its prefix.
+    """
+    pending = [(item, 0)]
+    remaining = _FEEDBACK_GUARD_MAX_ENTRIES
+    while pending:
+        current, depth = pending.pop()
+        remaining -= len(current)
+        if remaining < 0 or depth > _FEEDBACK_GUARD_MAX_DEPTH:
+            return "feedback_guard_limit_exceeded"
+        entries = current.items() if isinstance(current, Mapping) else enumerate(current)
+        for key, value in entries:
+            name = str(key).lower()
+            if name in {"rejected", "draft_rejected", "report_only"}:
+                if _trusted_guidance_bool(value) is not False:
+                    return "feedback_rejected"
+            elif name in _SOURCE_COPY_BOOLEAN_GUARDS:
+                if _trusted_guidance_bool(value) is not False:
+                    return "source_copy_rejected"
+            elif name in {"source_copy_guard_passed", "source_copy_passed"}:
+                if _trusted_guidance_bool(value) is not True and str(value).strip().lower() != "passed":
+                    return "source_copy_guard_failed"
+            elif maximum_penalty is not None and name in {
+                "source_copy_penalty", "source_copy_reward_hack_penalty", "source_span_copy_ratio",
+            }:
+                try:
+                    number = float(value)
+                except (TypeError, ValueError, OverflowError):
+                    return "source_copy_metric_invalid"
+                if not math.isfinite(number) or number > float(maximum_penalty):
+                    return "source_copy_penalty_exceeded"
+            elif name in {"rejection_reason", "rejection_reasons"}:
+                if (
+                    isinstance(value, Sequence)
+                    and not isinstance(value, (str, bytes, bytearray))
+                    and len(value) > remaining
+                ):
+                    return "feedback_guard_limit_exceeded"
+                if any(
+                    _feature_atom(reason, max_tokens=6) in _SOURCE_COPY_REJECTION_MARKERS
+                    for reason in _trusted_guidance_sequence(value)
+                ):
+                    return "source_copy_rejected"
+            if isinstance(value, Mapping) or (
+                isinstance(value, Sequence) and not isinstance(value, (str, bytes, bytearray))
+            ):
+                pending.append((value, depth + 1))
+    return ""
+
+
 def _trusted_guidance_is_trusted(item: Mapping[str, Any]) -> bool:
     """Require affirmative trust evidence and honor every explicit rejection."""
 
-    rejected_keys = (
-        "copy_source_span_rejected",
-        "copied_source_span_rejected",
-        "draft_rejected",
-        "rejected",
-        "source_copy_rejected",
-    )
-    nested_rejections = _trusted_guidance_keyed_values(
-        item,
-        frozenset(rejected_keys),
-    )
-    if any(_trusted_guidance_bool(value) is True for value in nested_rejections):
-        return False
-    if ("accepted" in item and _trusted_guidance_bool(item.get("accepted")) is False) or (
-        "trusted" in item and _trusted_guidance_bool(item.get("trusted")) is False
+    if any(
+        key in item and _trusted_guidance_bool(item[key]) is not True
+        for key in ("accepted", "trusted")
     ):
         return False
-    rejection_reasons = {
-        _feature_atom(value, max_tokens=6)
-        for value in _trusted_guidance_keyed_values(
-            item,
-            frozenset({"rejection_reason", "rejection_reasons"}),
-        )
-    }
-    if rejection_reasons & {
-        "copied_source_span",
-        "drafted_logic_candidate_copies_source",
-        "source_copy",
-        "source_copy_rejected",
-    }:
+    if _feedback_guard_block_reason(item):
         return False
     return any(
         _trusted_guidance_bool(item.get(key)) is True

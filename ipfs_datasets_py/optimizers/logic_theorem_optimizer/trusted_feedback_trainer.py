@@ -41,6 +41,7 @@ from ...logic.integration.reasoning.legal_ir_proof_feedback import (
 )
 from .modal_autoencoder import (
     AdaptiveModalAutoencoder,
+    _feedback_guard_block_reason,
     build_trusted_hammer_leanstral_feature_bus,
     legal_ir_trainable_head_delta_norm_report,
 )
@@ -54,21 +55,6 @@ DEFAULT_TRUSTED_FEEDBACK_MAX_UPDATES: Final = 64
 
 _TRUE = frozenset({"1", "accepted", "passed", "proved", "true", "trusted", "verified", "yes"})
 _FALSE = frozenset({"0", "false", "failed", "no", "rejected", "untrusted"})
-_SOURCE_COPY_REJECTION_MARKERS = frozenset(
-    {
-        "copied_source_span",
-        "drafted_logic_candidate_copies_source",
-        "source_copy",
-        "source_copy_rejected",
-    }
-)
-_SOURCE_COPY_BOOLEAN_GUARDS = frozenset(
-    {
-        "copied_source_span_rejected",
-        "copy_source_span_rejected",
-        "source_copy_rejected",
-    }
-)
 _VERIFIER_KEYS = (
     "leanstral_verified",
     "verifier_confirmed",
@@ -356,16 +342,16 @@ class TrustedFeedbackTrainer:
                 ):
                     block("guardrail_blocked_count", "train_partition_not_attested")
                     continue
-                copy_reason = ""
+                guard_reason = ""
                 for layer in (item, *guard_layers):
-                    copy_reason = _source_copy_block_reason(
+                    guard_reason = _feedback_guard_block_reason(
                         layer,
                         maximum_penalty=self.config.maximum_source_copy_penalty,
                     )
-                    if copy_reason:
+                    if guard_reason:
                         break
-                if copy_reason:
-                    block("guardrail_blocked_count", copy_reason)
+                if guard_reason:
+                    block("guardrail_blocked_count", guard_reason)
                     continue
                 if not enabled:
                     block("guardrail_blocked_count", "production_weight_writes_disabled")
@@ -975,7 +961,7 @@ def _feedback_is_trusted(
     guard_layers: Iterable[Mapping[str, Any]] = (),
 ) -> bool:
     if any(
-        _truth(layer[key]) is False
+        _truth(layer[key]) is not True
         for layer in (item, *guard_layers)
         for key in ("accepted", "trusted")
         if key in layer
@@ -1012,53 +998,9 @@ def _truth(value: Any) -> Optional[bool]:
     if isinstance(value, bool):
         return value
     if isinstance(value, (int, float)) and not isinstance(value, bool):
-        return True if float(value) == 1.0 else False if float(value) == 0.0 else None
+        return True if value == 1 else False if value == 0 else None
     text = str(value or "").strip().lower()
     return True if text in _TRUE else False if text in _FALSE else None
-
-
-def _source_copy_block_reason(item: Mapping[str, Any], *, maximum_penalty: float) -> str:
-    for key, value in _walk_key_values(item):
-        lowered = key.lower()
-        if lowered in _SOURCE_COPY_BOOLEAN_GUARDS and _truth(value) is True:
-            return "source_copy_rejected"
-        if lowered in {"source_copy_guard_passed", "source_copy_passed"} and _truth(value) is False:
-            return "source_copy_guard_failed"
-        if lowered in {
-            "source_copy_penalty",
-            "source_copy_reward_hack_penalty",
-            "source_span_copy_ratio",
-        }:
-            try:
-                number = float(value)
-            except (TypeError, ValueError):
-                return "source_copy_metric_invalid"
-            if not math.isfinite(number) or number > float(maximum_penalty):
-                return "source_copy_penalty_exceeded"
-        if lowered in {"rejection_reason", "rejection_reasons"}:
-            values = (
-                value if isinstance(value, Sequence) and not isinstance(value, str) else (value,)
-            )
-            markers = {_atom(child) for child in values}
-            if markers.intersection(_SOURCE_COPY_REJECTION_MARKERS):
-                return "source_copy_rejected"
-    return ""
-
-
-def _walk_key_values(value: Any, *, depth: int = 0) -> Iterable[tuple[str, Any]]:
-    if depth > 5:
-        return
-    if isinstance(value, Mapping):
-        for key, child in value.items():
-            yield str(key), child
-            yield from _walk_key_values(child, depth=depth + 1)
-    elif isinstance(value, Sequence) and not isinstance(value, (bytes, bytearray, str)):
-        for child in value[:64]:
-            yield from _walk_key_values(child, depth=depth + 1)
-
-
-def _atom(value: Any) -> str:
-    return "_".join(str(value or "").strip().lower().replace("-", "_").split())
 
 
 def _ablation_gate(

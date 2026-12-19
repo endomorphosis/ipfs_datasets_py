@@ -2747,3 +2747,61 @@ def test_typed_ablation_accepts_higher_is_better_and_rounded_gains(after, sample
         production_weight_writes_enabled=True,
     )
     assert report.applied_count == 1
+
+
+@pytest.mark.parametrize("wrapped", [False, True], ids=["item", "outer"])
+@pytest.mark.parametrize("decision", [
+    "wide-ok", "before-limit", "after-limit", "late-failed-guard", "late-penalty",
+    "late-reason", "deep", "report", "rejected", "pending", "unknown-trust",
+])
+def test_weight_writes_require_all_feedback_guards(samples, decision, wrapped):
+    train, holdout = samples
+    versions = _versions()
+    guidance = _hammer(train.sample_id, "feedback-guards", versions)
+    envelope = {"guidance": guidance} if wrapped else guidance
+    rows = [{"source_copy_guard_passed": True} for _ in range(80)]
+    envelope["observations"] = rows
+    if decision == "before-limit":
+        rows[63]["source_copy_rejected"] = True
+    elif decision == "after-limit":
+        rows[64]["source_copy_rejected"] = True
+    elif decision == "late-failed-guard":
+        rows[-1]["source_copy_guard_passed"] = False
+    elif decision == "late-penalty":
+        rows[-1]["source_copy_penalty"] = 1.0
+    elif decision == "late-reason":
+        rows[-1]["rejection_reason"] = "drafted_logic_candidate_copies_source"
+    elif decision == "deep":
+        leaf = {"copy_source_span_rejected": True}
+        for _ in range(7):
+            leaf = {"context": leaf}
+        rows[0]["related"] = leaf
+    elif decision == "report":
+        envelope["report_only"] = True
+    elif decision == "rejected":
+        envelope["rejected"] = True
+    elif decision == "pending":
+        envelope["accepted"] = "pending"
+    elif decision == "unknown-trust":
+        envelope["trusted"] = None
+
+    autoencoder = AdaptiveModalAutoencoder()
+    trainer = TrustedFeedbackTrainer(
+        autoencoder,
+        expected_versions=versions,
+        config=TrustedFeedbackTrainerConfig(production_weight_writes_enabled=True),
+    )
+    initial = json.dumps(autoencoder.state.to_dict(), sort_keys=True)
+    report = trainer.train(
+        [envelope], {train.sample_id: train, holdout.sample_id: holdout},
+        ablation_evidence=_ablation(train.sample_id, holdout.sample_id),
+    )
+    assert report.accounted_count == report.candidate_count == 1
+    if decision == "wide-ok":
+        assert report.applied_count == 1 and report.write_to_autoencoder_weights
+        assert report.trainable_legal_ir_head_norms["nonzero_update"]
+    else:
+        assert report.applied_count == 0 and not report.write_to_autoencoder_weights
+        assert not report.trainable_legal_ir_head_norms["nonzero_update"]
+        assert not report.update_norms_by_head
+        assert json.dumps(autoencoder.state.to_dict(), sort_keys=True) == initial
