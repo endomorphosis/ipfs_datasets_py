@@ -7,6 +7,9 @@ from types import SimpleNamespace
 import pytest
 
 from scripts.ops.legal_ir import audit_legal_decoder_codec_scope as audit
+from tests.unit.optimizers.logic_theorem_optimizer.test_legal_ir_evaluation_artifacts import (
+    reviewed_retention_artifacts,
+)
 
 
 def rule(**values):
@@ -108,7 +111,24 @@ def saved_v12_capacity(tmp_path, monkeypatch):
     from tests.unit.optimizers.logic_theorem_optimizer.test_autoencoder_training_worker import _CompleteReviewedSGDBackend
     from tests.unit.optimizers.logic_theorem_optimizer.test_legal_ir_evaluation_artifacts import _producer_complete_norm
 
-    def prepare(*, physical=False):
+    output_checks = {}
+    reference_events = {}
+    read_artifact = worker._reviewed_decoder_artifact
+
+    def check_selected_outputs(value, selected, saved, *, physical_corpus_handoff):
+        return output_checks[selected["output_directory"]](value, selected, saved, physical_corpus_handoff)
+
+    def observe_read(reference, *args, **kwargs):
+        events = reference_events.get(reference.path)
+        if events is not None:
+            assert events == ["checked outputs"]
+            events.append("read references")
+        return read_artifact(reference, *args, **kwargs)
+
+    monkeypatch.setattr(inference, "_check_source_bound_evaluation_outputs", check_selected_outputs)
+    monkeypatch.setattr(worker, "_reviewed_decoder_artifact", observe_read)
+
+    def prepare(*, physical=False, handoff_sha256="1" * 64, evaluation=None):
         # Real request parsing, artifact fences and pinned byte tokenizer. The
         # final decoder-output comparison below is a test double for model I/O.
         backend = _CompleteReviewedSGDBackend()
@@ -116,7 +136,9 @@ def saved_v12_capacity(tmp_path, monkeypatch):
                                                     source_bound=True)
         identity = dict(backend.identity(), implementation_sha256=pins["worker"])
         monkeypatch.setattr(backend, "identity", lambda: identity)
-        owner = _source_bound_v12_request_data(tmp_path, backend=backend)
+        fixture_root = tmp_path / f"saved-v12-{len(output_checks)}"
+        fixture_root.mkdir()
+        owner = _source_bound_v12_request_data(fixture_root, backend=backend)
         request = owner.request
         short = dict(_producer_complete_norm(), interpretation_id="fixture:café")
         long = dict(short, interpretation_id="fixture:café!")
@@ -126,10 +148,14 @@ def saved_v12_capacity(tmp_path, monkeypatch):
         ]
         first_target = json.dumps(short, ensure_ascii=True, sort_keys=True, separators=(",", ":"), allow_nan=False)
         budget = len(first_target.encode("ascii")) + 2
+        if evaluation is not None:
+            payload = evaluation["compiler_artifact"]["reviewed_source_span_producer_evaluation"]
+            rows = payload["reference_population"]
+            budget = payload["configuration"]["input_profile"]["max_output_tokens"]
         request.update(max_output_tokens=budget, rows_artifact=owner.put("capacity-rows.json", owner.worker._json_bytes(rows)))
         handoff = None
         if physical:
-            handoff = {"receipt": {}, "sha256": "1" * 64}
+            handoff = {"receipt": {}, "sha256": handoff_sha256}
             request.update(
                 physical_corpus_handoff_sha256=handoff["sha256"],
                 lifecycle_source_sha256=inference._reviewed_evaluation_lifecycle_source_sha256(
@@ -146,8 +172,9 @@ def saved_v12_capacity(tmp_path, monkeypatch):
 
         tokenizer_contract = inputs._reviewed_decoder_tokenizer_contract(backend.tokenizer)
         generation = {"last_call": {"completed": True, "input_receipt": {"tokenizer_contract": tokenizer_contract}}}
+        evaluation = {} if evaluation is None else evaluation
         outputs = {
-            "evaluation": save("evaluation.json", {}),
+            "evaluation": save("evaluation.json", evaluation),
             "loader": save("loader.json", {}),
             "generation": save("generation.json", generation),
         }
@@ -183,23 +210,16 @@ def saved_v12_capacity(tmp_path, monkeypatch):
 
         events = []
 
-        def check_saved_outputs(value, selected, saved, *, physical_corpus_handoff):
+        def check_saved_outputs(value, selected, saved, physical_corpus_handoff):
             assert value == child and selected == request
-            assert set(saved) == set(outputs) and saved["generation"] == generation
+            assert set(saved) == set(outputs)
+            assert saved["generation"] == generation and saved["evaluation"] == evaluation
             assert physical_corpus_handoff == handoff
             events.append("checked outputs")
             return evaluation_key
 
-        read_artifact = owner.worker._reviewed_decoder_artifact
-
-        def observe_read(reference, *args, **kwargs):
-            if reference.path == request["rows_artifact"]["path"]:
-                assert events == ["checked outputs"]
-                events.append("read references")
-            return read_artifact(reference, *args, **kwargs)
-
-        monkeypatch.setattr(inference, "_check_source_bound_evaluation_outputs", check_saved_outputs)
-        monkeypatch.setattr(owner.worker, "_reviewed_decoder_artifact", observe_read)
+        output_checks[request["output_directory"]] = check_saved_outputs
+        reference_events[request["rows_artifact"]["path"]] = events
         return SimpleNamespace(request_ref=request_ref, parent=parent, parent_ref=save("parent-cycle.json", parent),
                                child=child, generation=generation, save=save, budget=budget, events=events,
                                request=request)
@@ -268,3 +288,80 @@ def test_v12_refuses_changed_reference_bytes_after_validating_outputs(saved_v12_
     with pytest.raises(ValueError, match="reviewed decoder artifact changed"):
         audit.audit_reviewed_v12(fixture.request_ref, fixture.parent_ref)
     assert fixture.events == ["checked outputs", "read references"]
+
+
+@pytest.mark.parametrize("physical,cli", [(False, False), (True, False), (True, True)],
+                         ids=["source-only", "identical-physical-handoff", "physical-cli"])
+def test_v12_paired_parent_retention_authenticates_both_arms_before_existing_comparator(
+        saved_v12_capacity, reviewed_retention_artifacts, monkeypatch, tmp_path, capsys, physical, cli):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_evaluation_artifacts as evaluator
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_evaluation_cache import stable_digest
+
+    # Stub the V12 child output checker as for the capacity audit. Use real
+    # authored evaluation artifacts to exercise the canonical comparator.
+    before_evaluation, after_evaluation, _ = reviewed_retention_artifacts
+    before = saved_v12_capacity(physical=physical, evaluation=before_evaluation.to_dict())
+    after = saved_v12_capacity(physical=physical, evaluation=after_evaluation.to_dict())
+    compare = evaluator.compare_reviewed_source_span_retention
+    observed = []
+
+    def checked_compare(left, right, **pins):
+        assert before.events == after.events == ["checked outputs"]
+        assert left.to_dict() == before_evaluation.to_dict()
+        assert right.to_dict() == after_evaluation.to_dict()
+        assert pins == {"expected_before_sha256": stable_digest(before_evaluation.to_dict()),
+                        "expected_after_sha256": stable_digest(after_evaluation.to_dict())}
+        observed.append(True)
+        return compare(left, right, **pins)
+
+    monkeypatch.setattr(evaluator, "compare_reviewed_source_span_retention", checked_compare)
+    if cli:
+        output = tmp_path / "paired-report.json"
+        argv = ["audit", "--output", str(output)]
+        for prefix, arm in (("", before), ("after-", after)):
+            argv.extend([f"--{prefix}reviewed-v12-request", arm.request_ref["path"],
+                         f"--{prefix}request-sha256", arm.request_ref["sha256"],
+                         f"--{prefix}parent-receipt", arm.parent_ref["path"],
+                         f"--{prefix}parent-sha256", arm.parent_ref["sha256"]])
+        monkeypatch.setattr(audit.sys, "argv", argv)
+        audit.main()
+        result = json.loads(output.read_bytes())
+        assert json.loads(capsys.readouterr().out)["artifact"] == audit.file_ref(output)
+    else:
+        result = audit.compare_reviewed_v12(before.request_ref, before.parent_ref, after.request_ref, after.parent_ref)
+    assert observed == [True]
+    assert result["schema"] == "reviewed-v12-parent-retention/v1"
+    assert result["physical_corpus_handoff_sha256"] == ("1" * 64 if physical else None)
+    assert result["model_execution_performed"] is result["training_executed"] is False
+    for role, fixture in (("before", before), ("after", after)):
+        assert result[role] == {"request_artifact": fixture.request_ref, "parent_artifact": fixture.parent_ref,
+                                "evaluation_artifact": fixture.child["output_artifacts"]["evaluation"]}
+    report = result["retention"]
+    assert report["schema"] == "reviewed-source-span-retention/v1" and report["denominator"] == 3
+    assert report["counts"] == {"retained": 1, "lost": 1, "gained": 1, "still_incorrect": 0}
+    assert all(report[name] is False for name in (
+        "current_admission_replayed", "loaded_checkpoint_identity_verified",
+        "heldout_generalization_established", "proof_authority"))
+
+
+@pytest.mark.parametrize("damage,message", [
+    ("same receipt", "distinct|same|repeat"),
+    ("mixed physical", "physical|handoff"),
+    ("changed handoff", "physical|handoff"),
+    ("mutated parent", "artifact.*changed"),
+])
+def test_v12_paired_parent_retention_refuses_invalid_pair_before_comparison(
+        saved_v12_capacity, monkeypatch, damage, message):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_evaluation_artifacts as evaluator
+
+    before = saved_v12_capacity(physical=damage == "changed handoff")
+    after = before if damage == "same receipt" else saved_v12_capacity(
+        physical=damage in ("mixed physical", "changed handoff"), handoff_sha256="2" * 64)
+    if damage == "mutated parent":
+        changed = after.save("parent-cycle.json", dict(after.parent, request_sha256="0" * 64))
+        assert changed["bytes"] == after.parent_ref["bytes"] and changed["sha256"] != after.parent_ref["sha256"]
+
+    monkeypatch.setattr(evaluator, "compare_reviewed_source_span_retention",
+                        lambda *args, **kwargs: pytest.fail("invalid V12 pair reached retention scoring"))
+    with pytest.raises(ValueError, match=message):
+        audit.compare_reviewed_v12(before.request_ref, before.parent_ref, after.request_ref, after.parent_ref)
