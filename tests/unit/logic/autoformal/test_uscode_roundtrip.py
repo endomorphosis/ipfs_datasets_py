@@ -2039,6 +2039,90 @@ def test_nested_literal_pair_preserves_inner_punctuation_and_levels(monkeypatch)
         p._tree_output(tokens, "decode", table)
 
 
+def test_collection_deployment_rejects_changed_strata(tmp_path,monkeypatch):
+    torch = pytest.importorskip("torch")
+    monkeypatch.setattr(torch,"get_num_threads",lambda:1)
+    monkeypatch.setattr(p,"load_paired_release",lambda *a:pytest.fail("loaded model before validating strata"))
+    path = tmp_path/"strata.tsv"
+    path.write_bytes(b"usc01.xml:61\ttrain\n")
+    with pytest.raises(ValueError,match="collection scope"):
+        p.forecast_collection_groups(tmp_path,sources=tmp_path,stratum_file=path,out=tmp_path/"scores")
+    assert not (tmp_path/"scores").exists()
+
+
+def test_collection_release_codec_cannot_mix_marked_and_original_inputs(tmp_path):
+    word = "Items—\n one; and\n two."
+    term = p.collection_term(p._collection_parts(word))
+    row = dict(profile="collection",split="train",id="group-1",cluster="near:first",
+               text=word,lean=term,reconstruction=word,reading=None,source_member="usc01.xml",
+               record_sha256="1"*64,cohort_sha256="2"*64)
+    path = tmp_path/"train.jsonl"
+    path.write_bytes(p.wire(row))
+    _, samples = p.read_paired_examples(path,"collection",split="train",limit=4)
+    _, older = p.read_paired_examples(path,"collection",split="train",limit=4,marked=False)
+    assert samples == p._release_pair(row,"collection",marked=True)
+    assert older == p._release_pair(row,"collection") and samples != older
+    assert "useBoundary" in samples[0]["source"].split()
+    with pytest.raises(ValueError,match="codec"):
+        p.score_paired({"config":{"vocabulary":["useBoundary"]}},"collection",[row],older)
+    with pytest.raises(ValueError,match="edge marker"):
+        p._release_pair(row,"tree",marked=True)
+
+
+def test_collection_catalog_resolves_only_winner_and_parent(tmp_path,monkeypatch):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_paired_copy_feedback as fb
+    root = tmp_path/"collection/v1"
+    root.mkdir(parents=True)
+    def row(key,schema,kind):
+        return dict(sha256=key,path="checkpoints/"+key+".json",schema=schema,kind=kind,family="collection-site")
+    a,b = "1"*64,"2"*64
+    left = row(a,fb.aligned.SCHEMA,"paired_copy")
+    right = dict(row(b,fb.SCHEMA,"paired_feedback"),parent_sha256=a,state_sha256="x")
+    selection = dict(manifest_sha256="group",winner="matched",arms=dict(
+        matched=dict(checkpoint_sha256=b,weights="x"),adapted=dict(checkpoint_sha256=a)))
+    lock = dict(selection_sha256=p.sha(p.wire(selection)),winner="matched",weights="x",cohort_sha256="group",
+                checkpoint_sha256=b,protected_inference=False)
+    data = {"lock.json":lock,"selection.json":selection,"site-stages.jsonl":left,"site-contrast-stages.jsonl":right}
+    pins = {k:p.sha(p.wire(v)) for k,v in data.items()}
+    for key,rec in data.items():
+        (root/key).write_bytes(p.wire(rec))
+    monkeypatch.setattr(p,"_COLLECTION_FILES",pins)
+    rows = p.paired_release_files(tmp_path,"collection")
+    assert [r["path"] for r in rows] == ["collection/v1/checkpoints/"+k+".json" for k in (b,a)]
+    (root/"lock.json").write_bytes(p.wire(dict(lock,protected_inference=True)))
+    with pytest.raises(ValueError,match="collection catalog"):
+        p.paired_release_files(tmp_path,"collection")
+    pins["lock.json"] = p.sha((root/"lock.json").read_bytes())
+    with pytest.raises(ValueError,match="collection checkpoint"):
+        p.paired_release_files(tmp_path,"collection")
+
+
+@pytest.mark.parametrize("cue",["; and","; or",";"])
+@pytest.mark.parametrize("resume",["","\nwhere applicable."])
+def test_collection_neutral_site_follows_the_last_child_not_a_label(cue,resume):
+    text = "Items—\n one"+cue+"\n two; or"+resume
+    row = dict(id="example",wording=text,term=p.collection_term(p._collection_parts(text)))
+    src, rev = p._collection_examples([row],marked=True)
+    assert src["source"]==rev["target"] and src["target"]==rev["source"]
+    tokens=src["source"].split()
+    assert tokens.count("useBoundary")==1 and tokens[6]=="useBoundary"
+    assert [k for k in tokens if k.startswith("use")]==["useBoundary"]
+    base=p._collection_examples([row])[0]
+    assert tokens[:6]+tokens[7:]==base["source"].split()
+    assert src["target"]==base["target"] and src["target"].split()[6]!="useBoundary"
+    source,table=p._collection_stream(row["term"],"decode",marked=True)
+    assert source==rev["source"]
+    assert p._collection_output(tokens,"decode",table,marked=True)==text
+    for bad in (tokens[1:],tokens[:6]+tokens[7:],tokens+["useBoundary"],
+                ["useBoundary"]+tokens[:6]+tokens[7:],src["target"].split()):
+        with pytest.raises(ValueError):
+            p._collection_output(bad,"decode",table,marked=True)
+    with pytest.raises(ValueError):
+        p._collection_output(tokens,"decode",table)
+    with pytest.raises(ValueError):
+        p._collection_pair(row,"encode",marked="no")
+
+
 @pytest.mark.parametrize("cue,join", [
     ("; and","and"), (", or","or"), (";",None), ("",None), (" and","and"), (" . or","or")])
 @pytest.mark.parametrize("tail", ["", "\nif notice is given; and"])

@@ -1244,8 +1244,10 @@ def _fit_copy(train, valid, batches, tuning, *, manifest_sha256, out, hidden, ep
                 "meaning_selected": False, "provider_calls": 0, **_LIMITS}
     if alphabet_check is not None:
         settings.update(alphabet_check=alphabet_check, slot_policy="1024 digest handles for non-control runs")
-    if schema==_COLLECTION_FIT:
+    if schema in (_COLLECTION_FIT,_COLLECTION_MARKED):
         settings["slot_policy"]+=" with child indentation, a visible continuation and no supplied join"
+        if schema == _COLLECTION_MARKED:
+            settings["slot_policy"]+=". One neutral position marker before the last child."
     if schema==_TREE_ADJACENT:
         settings["slot_policy"]+=" with ordinal indentation and operators beside the printed cue"
     if schema==_TREE_FIT:
@@ -10108,18 +10110,26 @@ def collection_prose(term):
     return _tree_text(parse_collection_term(term))
 
 
-def _collection_stream(value, direction, *, inputs=None):
+def _collection_stream(value, direction, *, inputs=None, marked=False):
     require(direction in ("encode", "decode"), "unknown group direction")
     decode = direction == "decode"
     fields = parse_collection_term(value) if decode else _collection_parts(value)
     # Do not put a computed connector into the encoder input. Reuse
     # the tree model's labelled edge immediately before the last item.
-    edges = [(_collection_edge(fields[0]), _ENUM_JOIN[fields[-1]])] if decode else []
+    require(type(marked) is bool, "unknown collection codec")
+    # The final child is visible from indentation alone. No part of the
+    # label (including whether there was a label) goes into the marker.
+    label = _ENUM_JOIN[fields[-1]] if decode else "Boundary"
+    edges = [(_collection_edge(fields[0]), label)] if decode or marked else []
     return _outline_stream(fields[:3], inputs, True, _ENUM_END, edges)
 
 
-def _collection_output(tokens, direction, table):
-    levels, stems, tails, labels = _outline_tokens(tokens, direction, table, True, _ENUM_TAGS, _ENUM_JOIN)
+def _collection_output(tokens, direction, table, *, marked=False):
+    raw = list(tokens)
+    if marked and direction=="decode":
+        require(raw.count("useBoundary")==1, "missing or duplicate boundary marker")
+        raw.remove("useBoundary")
+    levels, stems, tails, labels = _outline_tokens(raw, direction, table, True, _ENUM_TAGS, _ENUM_JOIN)
     n = _collection_edge(levels)
     if direction == "encode":
         require(len(labels) == 1 and labels[0][0] == n, "missing or shifted group connector")
@@ -10127,17 +10137,24 @@ def _collection_output(tokens, direction, table):
     else:
         result = _tree_text([levels, stems, tails])
     reverse, _ = _collection_stream(result, "decode" if direction == "encode" else "encode",
-                                    inputs={s:k for k,s in table.items()})
+                                    inputs={s:k for k,s in table.items()}, marked=marked)
     require(reverse.split() == list(tokens), "noncanonical group sequence")
     return result
 
 
-def _collection_pair(row, direction):
-    return _literal_pair(row, direction, _collection_stream, _collection_output)
+def _collection_codec(marked):
+    from functools import partial
+    require(type(marked) is bool, "unknown collection codec")
+    return partial(_collection_stream,marked=marked), partial(_collection_output,marked=marked)
+
+
+def _collection_pair(row, direction, *, marked=False):
+    return _literal_pair(row, direction, *_collection_codec(marked))
 
 
 _COLLECTION_PAIRS = "legal-uslm-collection-pairs/v1"
 _COLLECTION_FIT = "legal-uslm-collection-copy/v1"
+_COLLECTION_MARKED = "legal-uslm-collection-site-copy/v1"
 
 
 def _collection_binding(row):
@@ -10205,33 +10222,36 @@ def read_collection_pairs(directory, *, manifest_sha256, partitions, split, oper
     return rows
 
 
-def _collection_examples(rows):
-    return [_collection_pair(row,d) for row in rows for d in ("encode","decode")]
+def _collection_examples(rows, *, marked=False):
+    return [_collection_pair(row,d,marked=marked) for row in rows for d in ("encode","decode")]
 
 
-def _collection_metrics(loaded, rows, *, ablation=None, cycles=True):
+def _collection_metrics(loaded, rows, *, ablation=None, cycles=True, marked=False):
+    stream, emit = _collection_codec(marked)
     def generate(value,direction):
-        return _copy_generate(loaded, value, direction, ablation=ablation, stream_for=_collection_stream,
-                              emit=_collection_output, maximum=191)
+        return _copy_generate(loaded, value, direction, ablation=ablation, stream_for=stream,
+                              emit=emit, maximum=191)
     def strata(row):
         return ("resumed" if row["continuation"] else "closed",
                 "silent" if len(row["connector_options"]) == 2 else row["connector_options"][0],
                 "arity:"+str(row["arity"]))
-    return _copy_metrics(loaded, rows, ablation=ablation, cycles=cycles, examples=_collection_examples(rows),
+    return _copy_metrics(loaded, rows, ablation=ablation, cycles=cycles, examples=_collection_examples(rows,marked=marked),
                          generate=generate, parse=parse_collection_term, prose=collection_prose,
                          roles=("depths","stems","endings","connector"), keys=strata)
 
 
 def train_collection_model(directory, *, manifest_sha256, partitions, out, hidden=8, epochs=1, seed=1729,
-                           parent_report=None, parent_sha256=None):
+                           parent_report=None, parent_sha256=None, marked=False):
     """Fit both directions on checked, source-segmented groupings without a learned outer norm."""
+    from functools import partial
+    require(type(marked) is bool, "unknown collection codec")
     train, valid = [read_collection_pairs(directory, manifest_sha256=manifest_sha256, partitions=partitions,
                                          split=s, operation=_OPERATIONS[s]) for s in ("train","validation")]
-    batches = [_collection_examples(rows) for rows in _definition_batches(train)]
-    return _fit_copy(train, valid, batches, _collection_examples(valid), manifest_sha256=manifest_sha256,
+    batches = [_collection_examples(rows,marked=marked) for rows in _definition_batches(train)]
+    return _fit_copy(train, valid, batches, _collection_examples(valid,marked=marked), manifest_sha256=manifest_sha256,
                      out=out, hidden=hidden, epochs=epochs, seed=seed, parent_report=parent_report,
-                     parent_sha256=parent_sha256, schedule="once", schema=_COLLECTION_FIT,
-                     evaluate=_collection_metrics, alphabet_check=manifest_sha256)
+                     parent_sha256=parent_sha256, schedule="once", schema=_COLLECTION_MARKED if marked else _COLLECTION_FIT,
+                     evaluate=partial(_collection_metrics,marked=marked), alphabet_check=manifest_sha256)
 
 
 # The data constructor in standalone_lean and the checker share one grammar.
@@ -10360,8 +10380,8 @@ def _collection_declaration(row, term, *, strategies=False, recipe="reuse"):
     return "\n".join(lines)+"\n", names, ns, expected
 
 
-def _collection_module(rows, forecasts, *, strategies=False, recipe="reuse"):
-    return _packet_module(rows, forecasts, strategies, recipe, _collection_stream, _collection_output,
+def _collection_module(rows, forecasts, *, strategies=False, recipe="reuse", marked=False):
+    return _packet_module(rows, forecasts, strategies, recipe, *_collection_codec(marked),
                           quantity=False, collection=True)
 
 
@@ -10374,6 +10394,47 @@ _FILES_PROFILES = ("ground", "definition", "clause", "list", "enumeration", "act
                    "attribution", "instrument", "quantity", "chain", "class", "noun", "tree")
 
 
+_COLLECTION_FILES = {
+    "lock.json": "a16c4196bbe3e81fcdf79f9f1e48a1e31017acd9a5534a18aabe452854d86d39",
+    "selection.json": "a7ced9373f366e8d75a2bfd55357208df71f05c484c5a954b47137e09a612a39",
+    "site-stages.jsonl": "6b17535c669f8e28a6dcfe202d6d35eac58f29959e60aab7510ef9790d9fa56f",
+    "site-contrast-stages.jsonl": "31b892277588c2222bc235b1f455f20f4b2d704a00b0fc29be8488cffd465725",
+}
+
+
+def _collection_release(base):
+    """Reopen the frozen validation choice and only its required parent, without executing Hub code."""
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_feedback as fb
+    folder = "collection/v1/"
+    def read(name):
+        data = fb.pointer._read(base / folder / name, bound=1 << 20)
+        require(sha(data) == _COLLECTION_FILES[name], "different collection catalog")
+        return data
+    lock = json.loads(read("lock.json"))
+    selection = json.loads(read("selection.json"))
+    records = {}
+    for filename in ("site-stages.jsonl","site-contrast-stages.jsonl"):
+        for row in map(json.loads,read(filename).splitlines()):
+            key = row["sha256"]
+            require(key not in records and fb.aligned._digest(key) and row["family"] == "collection-site"
+                    and row["path"] == "checkpoints/"+key+".json", "invalid collection model address")
+            records[key] = dict(row,path=folder+row["path"])
+    arm = selection["arms"][selection["winner"]]
+    require(lock["selection_sha256"] == _COLLECTION_FILES["selection.json"]
+            and lock["winner"] == selection["winner"] and lock["weights"] == arm["weights"]
+            and lock["checkpoint_sha256"] == arm["checkpoint_sha256"]
+            and lock["cohort_sha256"] == selection["manifest_sha256"]
+            and lock["protected_inference"] is False, "different collection checkpoint")
+    selected = records[lock["checkpoint_sha256"]]
+    parent = records[selected["parent_sha256"]]
+    require(selected["kind"] == "paired_feedback" and selected["schema"] == fb.SCHEMA
+            and selected["state_sha256"] == lock["weights"]
+            and parent["kind"] == "paired_copy" and parent["schema"] == fb.aligned.SCHEMA
+            and parent["sha256"] == selection["arms"]["adapted"]["checkpoint_sha256"],
+            "different collection parent")
+    return [selected,parent]
+
+
 def paired_release_files(directory, profile):
     """Resolve just the selected model and its load-time dependencies.
 
@@ -10383,8 +10444,10 @@ def paired_release_files(directory, profile):
     """
     from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_feedback as fb
 
-    require(profile in _FILES_PROFILES, "unknown USLM profile")
     base = Path(directory).absolute()
+    if profile == "collection":
+        return _collection_release(base)
+    require(profile in _FILES_PROFILES, "unknown USLM profile")
     folder = base / "checkpoints"
     selection = fb.pointer._read(folder / "selection.json", bound=8192)
     index = fb.pointer._read(folder / "index.jsonl", bound=1 << 20)
@@ -10411,6 +10474,8 @@ def load_paired_release(directory, profile, *, overlay=None):
     base = Path(directory).absolute()
     selected = paired_release_files(base, profile)
     parent = _load_paired_records(base, selected[0], selected)
+    if profile == "collection":
+        require("useBoundary" in parent["config"]["vocabulary"], "missing collection edge marker")
     parent["profile"] = profile
     if overlay is None:
         return parent
@@ -10613,6 +10678,8 @@ def _paired_inference(loaded, profile, values, direction, reading, *, batch):
             else reading is None, "a reading applies only to forward definitions and is required there")
     require(type(values) in (tuple, list) and 1 <= len(values) <= 64, "expected one to 64 inputs")
     stream, emit, maximum = _inference_codec(profile, reading)
+    if profile == "collection":
+        stream, emit = _collection_codec("useBoundary" in loaded["config"]["vocabulary"])
     results, requests, pending = [], [], []
     for value in values:
         require(type(value) is str and 0 < len(value.encode()) <= 131072, "bounded input required")
@@ -10734,7 +10801,7 @@ def predict_published_groups(directory, loaded, profile, *, member=None, batch_s
     """
     from itertools import groupby, islice
     from . import corpus_index
-    require(profile in corpus_index._GROUP_PROFILES and loaded["profile"] == profile,
+    require(profile in (*corpus_index._GROUP_PROFILES,"collection") and loaded["profile"] == profile,
             "wrong grouped decoder")
     require(type(batch_size) is int and 1 <= batch_size <= 64, "bounded group batch required")
     order = iter(strata) if strata is not None else None
@@ -10753,7 +10820,7 @@ def predict_published_groups(directory, loaded, profile, *, member=None, batch_s
             tasks = defaultdict(list)
             for j, row in enumerate(block):
                 split = scope(row)
-                if row["continuation"] or len(row["text"].encode()) > 131072:
+                if (row["continuation"] and profile != "collection") or len(row["text"].encode()) > 131072:
                     results[j] = dict(source=row, forward=None, reverse=None, checks=None, reconstructed=False,
                                       skipped="continuation" if row["continuation"] else "byte_limit")
                 else:
@@ -10768,6 +10835,82 @@ def predict_published_groups(directory, loaded, profile, *, member=None, batch_s
     if order is not None:
         end = object()
         require(next(order, end) is end, "extra group stratum")
+
+
+_COLLECTION_STRATA = "6672f284f951f05db284273c3f25e70551e847155d2e13fa5ce41c909836f83a"
+
+
+def forecast_collection_groups(root, *, sources, stratum_file, out):
+    """Record every forward and reverse attempt for the frozen 119-102 collection model.
+
+    The batched reader consumes only the indexed book, segmentation and weights.
+    Splits control batch membership. A recorded prediction is never proof of a
+    declaration. This function neither trains nor calls a proof assistant.
+    """
+    import torch
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_search as search
+    from . import corpus_index
+
+    require(torch.get_num_threads() == 1 and stratum_file == stratum_file.resolve()
+            and stratum_file.stat().st_size < 2 << 20 and file_sha(stratum_file) == _COLLECTION_STRATA,
+            "different collection scope or CPU profile")
+    profile = "collection"
+    state = load_paired_release(root,profile)
+    def implementations():
+        return {name:file_sha(Path(path)) for name,path in (
+            ("roundtrip",__file__),("search",search.__file__),("index",corpus_index.__file__),
+            ("source",source.__file__))}
+    runtime = implementations()
+    entries = [s.split("\t") for s in stratum_file.read_text(encoding="utf-8").splitlines()]
+    rows = predict_published_groups(sources, state, profile, batch_size=64, strata=entries)
+    counts = Counter()
+    out.mkdir(exist_ok=False, parents=True)
+    target = out / "predictions.jsonl"
+    with target.open("xb") as predictions:
+        for n, (row, (identifier, split)) in enumerate(zip(rows, entries, strict=True), 1):
+            site, f, r = row["source"], row["forward"], row["reverse"]
+            require(site["id"] == identifier, "shifted prediction")
+            counts["groups"] += 1
+            counts["blocks_with_repetition"] += site["blocks"]
+            output = dict(id=identifier, split=split, blocks=site["blocks"], owner=site["owner"],
+                          text_sha256=site["text_sha256"], table_sha256=site["table_sha256"],
+                          books_sha256=site["books_sha256"], checks=row["checks"],
+                          skipped=row.get("skipped"), reconstructed=row["reconstructed"])
+            if not f:
+                counts["skipped_" + row["skipped"]] += 1
+            for direction, result in (("forward", f), ("reverse", r)):
+                output[direction] = None
+                if result is None:
+                    continue
+                counts[direction + "_" + result["status"]] += 1
+                counts["rechecks"] += result.get("scalar_recheck", False)
+                counts["changed"] += result.get("scalar_changed", False)
+                require(result["teacher_forcing"] is result["target_access"] is result["fallback_used"] is False,
+                        "assisted prediction")
+                output[direction] = {k: result.get(k) for k in (
+                    "status", "value", "input_sha256", "batch_size", "scalar_recheck", "scalar_changed")}
+            counts["reconstructed"] += row["reconstructed"]
+            if row["checks"]:
+                for k, v in row["checks"].items():
+                    if v is True:
+                        counts[k] += 1
+                counts["aligned_and_reconstructed"] += row["checks"]["aligned"] and row["reconstructed"]
+                counts["printed_with_wrong_operators"] += (
+                    row["checks"]["printed"] and row["checks"]["operators_equal"] is False)
+                counts["reconstructed_without_alignment"] += (row["reconstructed"] and not row["checks"]["aligned"])
+            predictions.write(wire(output))
+            if n % 5000 == 0:
+                predictions.flush()
+    require(counts["groups"] == len(entries) == 43108
+            and file_sha(stratum_file) == _COLLECTION_STRATA and implementations() == runtime,
+            "incomplete collection deployment")
+    summary = dict(schema="uslm-source-groups/v1",profile=profile,counts=dict(counts),
+        checkpoint_sha256=state["descriptor"]["sha256"],weights_sha256=state["training"]["final_state_sha256"],
+        strata_sha256=_COLLECTION_STRATA,producers=runtime,predictions_sha256=file_sha(target),
+        batch_size=64,training=False,selection=False,legal_meaning_verified=False,
+        legal_gold=False,new_test_set=False,lean_checked=False)
+    source._snapshot_write(out/"summary.json",wire(summary))
+    return summary
 
 
 # A second pass over the *frozen* grouped deployment. Keeping these pins
@@ -10904,7 +11047,10 @@ def _group_prelude(profile, records):
     """Share the checked constructors and template identities across shards."""
     name = "USLM" + profile.capitalize()
     module = "USCode" + name
-    if profile == "tree":
+    if profile == "collection":
+        source = _COLLECTION_PROOFS.replace("USCodeCollectionDecoder", name)
+        names = ["correspondence", "separated", "together"]
+    elif profile == "tree":
         source = _TREE_LEAN.replace("USCodeTreeDecoder", name)
         names = ["correspondence"]
     else:
@@ -10917,24 +11063,26 @@ def _group_prelude(profile, records):
                 paths={name+"."+k:module+".lean" for k in names})
 
 
-def _group_module(profile, records, prelude, rows, number):
+def _group_module(profile, records, prelude, rows, number, *, recipe="reuse"):
     """A regular Lean module with a unique namespace and a separate executable reader."""
     tree, enum = profile == "tree", profile == "enumeration"
     require(type(number) is int and 1 <= number <= 9999 and 1 <= len(rows) <= 512,
             "invalid group shard")
     name = prelude["namespace"]
     module = prelude["module"] + f"{number:04d}"
-    uses = ("USCodeNested" if tree else "USCodeBody USCodeLists USCodeCoordination")
+    collection = profile=="collection"
+    uses = ("USCodeNested" if tree or collection else "USCodeBody USCodeLists USCodeCoordination")
     opening = ("import USCode\nimport " + prelude["module"] + "\nnamespace " + module +
                "\nopen " + name + " " + uses + " LegalRelationalAstPreservation\nset_option autoImplicit false\n")
     code, paths, items, expected, locations = [opening], {}, [], bytearray(), []
     line = opening.count("\n") + 1
-    old = "USCodeTreeDecoder" if tree else "USCodeNumbered"
+    old = "USCodeCollectionDecoder" if collection else "USCodeTreeDecoder" if tree else "USCodeNumbered"
     for row in rows:
         key, term = row["id"], row["term"]
         require(source._clause_key(key + ":0"), "bad group ID")
-        if tree:
-            block, targets, ns, observed = _tree_declaration(row, term)
+        if tree or collection:
+            block, targets, ns, observed = (_collection_declaration(row,term,recipe=recipe) if collection
+                                             else _tree_declaration(row, term))
             items.append("(" + _list_literal(key) + ", " + ns + ".emitted)")
         else:
             block, targets, ns = _numbered_declaration(
@@ -10946,25 +11094,27 @@ def _group_module(profile, records, prelude, rows, number):
         require(not paths.keys() & set(names), "duplicate group statement")
         paths.update(dict.fromkeys(names, module + ".lean"))
         locations.append(dict(id=key, module=module, line=line+1, namespace=ns, term_sha256=sha(term.encode()),
-                              readback_sha256=sha(observed), indices=row.get("slots",{}).get("indices",[])))
+                              readback_sha256=sha(observed), indices=row["slots"] if collection else row.get("slots",{}).get("indices",[])))
         line += block.count("\n")
         code.append(block)
         expected.extend(observed)
-    kind = "String × Packet" if tree else "String × Ordered × List Choice"
+    kind = "String × Packet" if tree or collection else "String × Ordered × List Choice"
     chunks = []
     for i in range(0, len(items), 32):
         label = "block" + str(i)
         chunks.append(label)
         code.append("def " + label + " : List (" + kind + ") := [\n  " + ",\n  ".join(items[i:i+32]) + "]\n")
     code.append("def decoded : List (List (" + kind + ")) := [" + ",".join(chunks) + "]\nend " + module + "\n")
-    reader = _tree_decoder_readback() if tree else _enumeration_reader() if enum else _list_replay_source()
+    reader = (_collection_readback() if collection else _tree_decoder_readback() if tree else
+              _enumeration_reader() if enum else _list_replay_source())
     reader = reader.replace("import " + old + "\n", "import " + module + "\nopen " + module + "\n", 1)
     reader = reader.replace(old, name)
     raw = "".join(code)
-    require(len(raw.encode()) <= 32 << 20 and len(paths) == len(rows) * (1 if tree else 4),
+    require(len(raw.encode()) <= 32 << 20 and len(paths) == len(rows) * (1 if tree or collection else 4),
             "oversized or incomplete proof module")
     return dict(module=module, source=raw, paths=paths, locations=locations, expected=bytes(expected),
-                reader=reader, message="checked nested expressions\n" if tree else "checked numbered roles\n")
+                reader=reader, message=("checked group alternatives\n" if collection else
+                                        "checked nested expressions\n" if tree else "checked numbered roles\n"))
 
 
 _GROUP_ALTERNATIVES = {
@@ -11095,9 +11245,10 @@ def published_group_modules(directory, profile, *, evidence, alternatives, shard
         yield dict(observations=observations)
 
 
-def _release_pair(row, profile):
+def _release_pair(row, profile, *, marked=False):
     """Validate the source side independently of the prediction path."""
     parser, pair = _paired_codec(profile)
+    require(type(marked) is bool and (not marked or profile=="collection"), "wrong edge marker profile")
     text, term, target, hint = (row[k] for k in ("text", "lean", "reconstruction", "reading"))
     require(all(type(v) is str and 0 < len(v.encode()) <= 65536 for v in (text, term, target))
             and (hint in ("opaque", "coordinated") if profile == "definition" else hint is None),
@@ -11130,10 +11281,12 @@ def _release_pair(row, profile):
         restored = prose(term, enumeration=True) if profile == "enumeration" else prose(term)
         require(text == target == restored, "training source and Lean term disagree")
     item = dict(id=row["id"], wording=text, term=term, normalized=target, reading=hint)
+    if marked:
+        return [pair(item,d,marked=True) for d in ("encode","decode")]
     return [pair(item, d) for d in ("encode", "decode")]
 
 
-def read_paired_examples(path, profile, *, split, limit, offset=0):
+def read_paired_examples(path, profile, *, split, limit, offset=0, marked=None):
     """Read a bounded JSONL window, without test enrollment or label substitution."""
     from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy as pointer
 
@@ -11166,7 +11319,7 @@ def read_paired_examples(path, profile, *, split, limit, offset=0):
                 and row["id"] not in identities, "wrong split, profile or row shape")
             identities.add(row["id"])
             rows.append(row)
-            examples.extend(_release_pair(row, profile))
+            examples.extend(_release_pair(row,profile,marked=profile=="collection" if marked is None else marked))
     require(rows, "no paired examples")
     pointer.legacy._pairs(examples)
     return rows, examples
@@ -11186,6 +11339,10 @@ def _check_paired_splits(train, validation):
 
 def score_paired(loaded, profile, rows, examples):
     """Score forward, independent reverse and actual through-Lean cycles separately."""
+    if profile == "collection":
+        marked = "useBoundary" in loaded["config"]["vocabulary"]
+        require(examples == [item for row in rows for item in _release_pair(row,profile,marked=marked)],
+                "training examples differ from the checkpoint codec")
     counts = Counter(dict(rows=len(rows),encode_exact=0,decode_exact=0,both_exact=0,
                           through_lean_exact=0,through_text_exact=0))
     for row in rows:
@@ -11237,7 +11394,7 @@ def _paired_cli(argv=None):
 
     parser = argparse.ArgumentParser(description="Offline U.S. Code paired decoders")
     parser.add_argument("--model-dir", type=Path, required=True, help="directory containing checkpoints/")
-    parser.add_argument("--profile", choices=_FILES_PROFILES, required=True)
+    parser.add_argument("--profile", choices=(*_FILES_PROFILES,"collection"), required=True)
     parser.add_argument("--overlay", type=Path)
     parser.add_argument("--overlay-sha256")
     sub = parser.add_subparsers(dest="action", required=True)
@@ -11310,7 +11467,7 @@ def _paired_cli(argv=None):
                     from . import corpus_index
                     member, _, block = args.group.partition(":")
                     origin = corpus_index.published_group(directory, profile, member, int(block))
-                    require(not origin["continuation"], "a continuation is not an extra child")
+                    require(profile == "collection" or not origin["continuation"], "a continuation is not an extra child")
                     text = origin["text"]
                 elif getattr(args, "block", None) is not None:
                     member, _, block = args.block.partition(":")

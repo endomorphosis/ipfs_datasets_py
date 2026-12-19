@@ -86,6 +86,88 @@ def test_group_reward_keeps_silence_and_only_uses_checked_training_slots(tmp_pat
             pr._collection_frames(path,[row])
 
 
+def test_collection_choice_protects_specific_cases_cycles_bindings_and_missing_loss():
+    from copy import deepcopy
+    metrics = dict(readings=10,both_exact=6,encode_exact=7,decode_exact=7,bound=8,
+                   preserved_text_wrong_roles=0,through_lean_exact=7,through_prose_exact=8)
+    side = dict(tokens=12,nats_per_token=0.5,unavailable_target_types_summed_by_example=0)
+    arms = {name:dict(weights="w",validation=dict(counts=metrics.copy(),cycles_enabled=True,weights="w",
+            weight_ablation=None,teacher_forced=dict(encode=side.copy(),decode=side.copy())))
+            for name in pr._RESERVATION_ARMS}
+    kept = {k:set(range(6)) for k in arms}
+    kept["frozen"] = set(range(1,7))
+    for name,key in (("checked","through_lean_exact"),("half","bound")):
+        arms[name]["validation"]["counts"][key] -= 1
+    arms["matched"]["validation"]["teacher_forced"]["decode"]["nats_per_token"] = 0.4
+    decision = pr._collection_rank(arms,kept)
+    assert decision["winner"] == "matched" and decision["eligible"] == ["adapted","matched"]
+    copy = deepcopy(arms)
+    copy["matched"]["validation"]["teacher_forced"]["encode"].update(
+        nats_per_token=None,unavailable_target_types_summed_by_example=1)
+    assert pr._collection_rank(copy,kept)["winner"] == "adapted"
+    with pytest.raises(ValueError, match="coverage"):
+        pr._collection_rank(arms,dict(kept,matched=set()))
+    with pytest.raises(ValueError, match="incomplete collection"):
+        pr._collection_rank(arms,{})
+
+
+def test_collection_corrupt_lock_never_opens_protected_pairs(tmp_path,monkeypatch):
+    arms = {k:dict(checkpoint_sha256="d",weights="w") for k in pr._RESERVATION_ARMS}
+    choice = dict(arms=arms,winner="checked",holdout_predictions=False,canary_predictions=False,
+                  manifest_sha256="m",policy_sha256="p")
+    commit = pr._reservation_write(tmp_path,"selection",choice)
+    lock = dict(protected_inference=False,selection_sha256=commit,cohort_sha256="m",
+                winner="checked",checkpoint_sha256="d",weights="w",policy_sha256="p")
+    pin = pr._reservation_write(tmp_path,"lock",lock)
+    monkeypatch.setattr(pr,"_collection_selection",lambda *a,**k:(choice,lock,arms))
+    monkeypatch.setattr(pr.pairs,"read_collection_pairs",lambda *a,**k:pytest.fail("read protected data"))
+    (tmp_path/"selection.json").write_bytes(pr.wire(dict(choice,winner="half")))
+    with pytest.raises(ValueError, match="collection lock"):
+        pr.evaluate_collection_model(tmp_path,frozen=tmp_path,lock_sha256=pin,out=tmp_path/"scores")
+    assert not (tmp_path/"scores").exists()
+
+
+def test_collection_group_ranges_keep_resume_at_the_parent_and_exclude_other_lanes(tmp_path):
+    from ipfs_datasets_py.logic.autoformal import corpus_index as ci
+    raw = ("L\tusc01.xml\t4\tg9\t1,6\t2,3,4\t2\tintro\n"
+           "L\tusc01.xml\t7\tg0\t1,4,6\t1,2,3,4\t2\tgroup\n"
+           "L\tusc01.xml\t12\tg2\t4,6,7\t1,2,3,4\t3\tgroup\n")
+    table = tmp_path/"enumerations.tsv"
+    table.write_text(raw)
+    select = ci._published_group_ranges
+    assert list(select(table,"E",None,collection=True))==[
+        ("usc01.xml",7,[0,1,1,0],True),("usc01.xml",12,[0,1,1,1],False)]
+    assert len(list(select(table,"E",None)))==3
+    table.write_text(raw.replace("g0","g12").replace("1,4,6","77,8,7"))
+    assert next(select(table,"E",None,collection=True))==("usc01.xml",7,[0,1,1,0],True)
+    table.write_text(raw.replace("\t7\tg0","\t4\tg0"))
+    with pytest.raises(ValueError):
+        list(select(table,"E",None,collection=True))
+
+
+def test_collection_readback_links_emitted_lines_and_unselected_alternatives():
+    from collections import Counter
+    p = pr.pairs
+    row = _anonymous_example()
+    prelude = p._group_prelude("collection",{})
+    unit = p._group_module("collection",{},prelude,[row],2)
+    assert len(prelude["paths"])==3 and len(unit["paths"])==1
+    assert "import USCodeUSLMCollection0002\n" in unit["reader"]
+    assert unit["source"].splitlines()[6].startswith("def emitted : Packet := collectionOf ")
+    assert p._emitted_term("collection",unit["source"].splitlines()[6])==row["term"]
+    stamp = dict(module=unit["module"],source_sha256=p.sha(unit["source"].encode()))
+    item = dict(id=row["id"], outcome="collection", blocks=4, reconstructed=True, lead="group",
+                comparison=None, connector_options=row["connector_options"],profile_indices=row["slots"])
+    unit["observations"]=[item]
+    records,counts = Counter(),Counter()
+    result,=pr._group_readback_index(unit,stamp,counts,records)
+    assert counts["anonymous_alternatives"]==3 and counts["two_connectors"]==1
+    assert b'"line":7' in result and b'"numbered"' not in result
+    unit["observations"]=[dict(item,profile_indices=list(reversed(row["slots"])))]
+    with pytest.raises(ValueError):
+        list(pr._group_readback_index(unit,stamp,Counter(),Counter()))
+
+
 def test_group_decoder_proves_only_bidirectionally_exact_training_cases():
     from functools import partial
     p = pr.pairs

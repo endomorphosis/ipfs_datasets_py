@@ -2162,8 +2162,10 @@ def _published_group_table(directory, profile):
     import json
     from .uscode_uslm import require, sha, file_sha
 
-    require(profile in _GROUP_PROFILES, "expected list, enumeration or tree")
-    lane, module = _GROUP_PROFILES[profile]
+    # Anonymous collections reuse the original enumeration extents.
+    table_profile = "enumeration" if profile == "collection" else profile
+    require(table_profile in _GROUP_PROFILES, "expected list, enumeration, collection or tree")
+    lane, module = _GROUP_PROFILES[table_profile]
     name = next(n for k, _, n in _ITEM_FAMILIES if k == lane)
     base = Path(directory).absolute()
     index = base / "lean/index.jsonl"
@@ -2181,7 +2183,7 @@ def _published_group_table(directory, profile):
     return lane, p, table["sha256"]
 
 
-def _published_group_ranges(path, lane, member):
+def _published_group_ranges(path, lane, member, *, collection=False):
     """Use only the extent and printed hierarchy for input construction.
 
     The historical tables also contain programs, cues, offsets and labelled
@@ -2220,6 +2222,13 @@ def _published_group_ranges(path, lane, member):
                     children = int(row[6])
                     require(size - children in (1, 2), "different enumeration extent")
                     continuation = size == children + 2
+                    if collection:
+                        # Which rows to enroll is separate from the tokens.
+                        # The split cue, template labels and programs do not
+                        # enter the input. The resumed parent stays unindented.
+                        if row[7] != "group":
+                            continue
+                        levels = [0]+[1]*children+([0] if continuation else [])
             yield name, base, levels, continuation
 
 
@@ -2236,7 +2245,7 @@ def published_groups(directory, profile, *, member=None):
     from .uscode_uslm import require, sha, file_sha
 
     lane, table, digest = _published_group_table(directory, profile)
-    ranges = _published_group_ranges(table, lane, member)
+    ranges = _published_group_ranges(table, lane, member, collection=profile=="collection")
     first = next(ranges, None)
     books = u.published_body_blocks(directory, member=member)
     for name, blocks in groupby(books, lambda row: row[0]):
@@ -2253,6 +2262,10 @@ def published_groups(directory, profile, *, member=None):
                 hashes.append(sha(text.encode()))
                 nodes.append(node)
                 lines.append(" " * level + text)
+            if profile == "collection":
+                children = nodes[1:len(nodes)-int(continuation)]
+                require(2 <= len(children) <= 61 and len(set(children)) == len(children) and nodes[0] not in children
+                        and (not continuation or nodes[-1] == nodes[0]), "different child or parent node")
             wording = "\n".join(lines)
             yield dict(member=name, block=base, profile=profile, id=f"{name}:{base}", owner=owner,
                        blocks=len(lines), nodes=nodes, block_sha256=hashes, text=wording,
