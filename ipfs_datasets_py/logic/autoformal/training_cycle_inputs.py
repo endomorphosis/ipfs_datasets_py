@@ -2030,11 +2030,19 @@ def _reviewed_decoder_source_target_wires(rows, contexts, selection_context, *, 
             "governing_context": context["governing_context"], "source_binding": context["source_binding"],
             "selection_context": selection_context}
         source_wire = _reviewed_wire(source).decode("utf-8")
-        _reviewed_decoder_need(_target_codec in {REVIEWED_DECODER_TARGET_CODEC, REVIEWED_DECODER_DIGEST_OMITTED_TARGET_CODEC},
+        _reviewed_decoder_need(type(_target_codec) is str and _target_codec in {
+            REVIEWED_DECODER_TARGET_CODEC, REVIEWED_DECODER_DIGEST_OMITTED_TARGET_CODEC,
+            REVIEWED_DECODER_SOURCE_CONTEXT_SHARED_TARGET_CODEC},
                                "explicit supported target codec required")
-        target_json = (encode_reviewed_decoder_digest_omitted_target(target, target_codec=_target_codec)
-            if _target_codec == REVIEWED_DECODER_DIGEST_OMITTED_TARGET_CODEC
-            else _reviewed_wire(target).decode("utf-8"))
+        if _target_codec == REVIEWED_DECODER_SOURCE_CONTEXT_SHARED_TARGET_CODEC:
+            import hashlib
+            target_json = encode_reviewed_decoder_source_context_shared_target(
+                target, target_codec=_target_codec, source_wire=source_wire,
+                expected_source_wire_sha256=hashlib.sha256(source_wire.encode("utf-8")).hexdigest())
+        elif _target_codec == REVIEWED_DECODER_DIGEST_OMITTED_TARGET_CODEC:
+            target_json = encode_reviewed_decoder_digest_omitted_target(target, target_codec=_target_codec)
+        else:
+            target_json = _reviewed_wire(target).decode("utf-8")
         _reviewed_decoder_need(source_wire not in seen or seen[source_wire] == target_json,
                        "unsupported conflicting full-target relation for identical complete source/selection input; no admitted multi-target policy")
         seen[source_wire] = target_json
@@ -2094,11 +2102,13 @@ def prepare_reviewed_mixed_decoder_training_inputs_v4(registry, *, admission_pro
 
 def prepare_reviewed_mixed_source_bound_decoder_training_inputs_v5(registry, *, admission_profile,
         current_bound_component_inputs, expected_bound_component_inputs_sha256,
-        current_physical_custody_inputs=None, expected_physical_custody_inputs_sha256=None, **kwargs):
+        current_physical_custody_inputs=None, expected_physical_custody_inputs_sha256=None,
+        target_codec=REVIEWED_DECODER_TARGET_CODEC, **kwargs):
     """Replay staged source custody and separately pinned current mixed admission.
 
     Changing the bound source input snapshot requires a fresh stage. The
-    prepared records keep the existing source and full canonical target wires.
+    prepared records keep the existing source wire. The optional shared
+    target codec projects the full canonical target into a separate wire.
     Components staged with V4 physical custody require independently pinned
     current custody inputs again, including any selected checked corpus archive.
     Its conditional evidence stays in the custody receipt. The V5 receipt
@@ -2107,6 +2117,7 @@ def prepare_reviewed_mixed_source_bound_decoder_training_inputs_v5(registry, *, 
     _reviewed_decoder_need(type(admission_profile) is str and admission_profile == REVIEWED_MIXED_ADMISSION_PROFILE,
                            "explicit mixed-sort admission V3 profile required")
     return _prepare_reviewed_decoder_training_inputs(registry, _admission_version="v3", _source_bound=True,
+        _target_codec=target_codec,
         current_bound_component_inputs=current_bound_component_inputs,
         expected_bound_component_inputs_sha256=expected_bound_component_inputs_sha256,
         current_physical_custody_inputs=current_physical_custody_inputs,
@@ -2133,8 +2144,10 @@ def _prepare_reviewed_decoder_training_inputs(registry, *, stage_artifact, expec
     The selector is never filled from targets/admission labels, and identifier
     equality is not meaning resolution. Equality to admitted facts is checked;
     this function does not authenticate how the caller learned those facts.
-    All nine target fields remain in target_json. No formula, ordered roles,
-    definition uses or reference target enter the five-key v2 source_wire.
+    The default target_json retains all nine fields; explicit projected
+    profiles commit to both the model wire and the original complete target.
+    No formula, ordered roles, definition uses or reference target enter the
+    five-key v2 source_wire.
     A v3 stage requires a current admission mapping and caller-known selection
     mapping keyed by its exact signed component IDs. Its v3 preparation receipt
     retains each component's custody and guard. Row-level token wires keep v2.
@@ -2146,8 +2159,13 @@ def _prepare_reviewed_decoder_training_inputs(registry, *, stage_artifact, expec
     return is data and provenance, not an execution capability.
     """
     digest_omitted = _target_codec == REVIEWED_DECODER_DIGEST_OMITTED_TARGET_CODEC
+    shared_target = _target_codec == REVIEWED_DECODER_SOURCE_CONTEXT_SHARED_TARGET_CODEC
+    projected_target = digest_omitted or shared_target
+    _reviewed_decoder_need(not shared_target or (_source_bound and _admission_version == "v3"),
+                           "source-context shared codec requires source-bound mixed admission V5")
     _reviewed_decoder_need(type(_target_codec) is str and _target_codec in {
-        REVIEWED_DECODER_TARGET_CODEC, REVIEWED_DECODER_DIGEST_OMITTED_TARGET_CODEC}
+        REVIEWED_DECODER_TARGET_CODEC, REVIEWED_DECODER_DIGEST_OMITTED_TARGET_CODEC,
+        REVIEWED_DECODER_SOURCE_CONTEXT_SHARED_TARGET_CODEC}
         and (not digest_omitted or _admission_version == "v3"),
         "explicit digest-omitted codec requires mixed admission V3")
     for expected in (expected_stage_sha256, expected_admission_inputs_sha256,
@@ -2574,11 +2592,11 @@ def _prepare_reviewed_decoder_training_inputs(registry, *, stage_artifact, expec
             commitments.append({"id": row["id"], "unit_id": row["unit_id"],
                 "source_text_sha256": hashlib.sha256(row["source_text"].encode("utf-8")).hexdigest(),
                 "source_wire_sha256": hashlib.sha256(source_wire.encode("utf-8")).hexdigest(),
-                "canonical_ir_sha256": hashlib.sha256(_reviewed_wire(row["canonical_ir"]) if digest_omitted else target_json.encode("utf-8")).hexdigest(),
+                "canonical_ir_sha256": hashlib.sha256(_reviewed_wire(row["canonical_ir"]) if projected_target else target_json.encode("utf-8")).hexdigest(),
                 "source_tokens_sha256": hashlib.sha256(_reviewed_wire(source_ids)).hexdigest(),
                 "target_tokens_sha256": hashlib.sha256(_reviewed_wire(target_ids)).hexdigest(),
                 "target_identities": _reviewed_decoder_target_identities(row["canonical_ir"])})
-            if digest_omitted:
+            if projected_target:
                 commitments[-1]["model_target_wire_sha256"] = hashlib.sha256(target_json.encode("utf-8")).hexdigest()
         # All rows and both complete output budgets have passed before a caller
         # can obtain this data. No model restore/fit callback exists in this API.
@@ -2669,6 +2687,14 @@ def _prepare_reviewed_decoder_training_inputs(registry, *, stage_artifact, expec
                 model_target_projection={"schema": "reviewed-digest-omitted-target-projection/v1",
                     "omitted_field": "typed_expression.content_digest", "other_fields_discarded": False})
             result["schema"] = REVIEWED_DIGEST_OMITTED_INPUT_SCHEMA
+        if shared_target:
+            proof.update(schema=REVIEWED_SOURCE_CONTEXT_SHARED_INPUT_RECEIPT_SCHEMA,
+                profile=REVIEWED_SOURCE_CONTEXT_SHARED_INPUT_PROFILE, target_codec=_target_codec,
+                model_target_projection={"schema": "reviewed-source-context-shared-target-projection/v1",
+                    "source": "independently_pinned_source_wire",
+                    "source_fields": list(_REVIEWED_SOURCE_CONTEXT_SHARED_FIELDS),
+                    "derived_field": "typed_expression.content_digest", "other_fields_discarded": False})
+            result["schema"] = REVIEWED_SOURCE_CONTEXT_SHARED_INPUT_SCHEMA
         result["prepared_sha256"] = hashlib.sha256(_reviewed_wire(result)).hexdigest()
         return result
 
@@ -3792,3 +3818,67 @@ def prepare_reviewed_mixed_decoder_digest_omitted_inputs_v1(registry, *, admissi
                            "explicit mixed admission V3 required for digest-omitted targets")
     return _prepare_reviewed_decoder_training_inputs(registry, _admission_version="v3", _source_bound=False,
         _target_codec=REVIEWED_DECODER_DIGEST_OMITTED_TARGET_CODEC, **kwargs)
+
+
+REVIEWED_DECODER_SOURCE_CONTEXT_SHARED_TARGET_CODEC = "complete-reviewed-norm-source-context-shared-json/v1"
+REVIEWED_SOURCE_CONTEXT_SHARED_INPUT_SCHEMA = "reviewed-decoder-source-context-shared-training-inputs/v1"
+REVIEWED_SOURCE_CONTEXT_SHARED_INPUT_PROFILE = "complete-reviewed-source-bound-mixed-shared-training-inputs/v1"
+REVIEWED_SOURCE_CONTEXT_SHARED_INPUT_RECEIPT_SCHEMA = "reviewed-decoder-source-context-shared-training-input-receipt/v1"
+_REVIEWED_SOURCE_CONTEXT_SHARED_FIELDS = ("governing_context", "interpretation_id", "source_binding")
+
+
+def _reviewed_source_context_shared_fields(source_wire, expected_source_wire_sha256, target_codec):
+    import hashlib
+
+    _reviewed_decoder_need(type(target_codec) is str and target_codec == REVIEWED_DECODER_SOURCE_CONTEXT_SHARED_TARGET_CODEC,
+                           "explicit source-context shared target codec required")
+    _reviewed_sha(expected_source_wire_sha256)
+    _reviewed_decoder_need(type(source_wire) is str and 0 < len(source_wire) <= MAX_REVIEWED_ARTIFACT_BYTES,
+                           "bounded exact source wire required")
+    raw = source_wire.encode("utf-8")
+    _reviewed_decoder_need(hashlib.sha256(raw).hexdigest() == expected_source_wire_sha256,
+                           "independently pinned source wire SHA256 differs")
+    source = _reviewed_json(raw)
+    _reviewed_closed(source, {"profile", "source_text", "governing_context", "source_binding", "selection_context"},
+                     "complete caller-known source wire")
+    _reviewed_decoder_need(source["profile"] == REVIEWED_DECODER_SOURCE_PROFILE
+                           and type(source["source_text"]) is str and bool(source["source_text"]),
+                           "current reviewed source wire required")
+    _reviewed_decoder_selection(source["selection_context"])
+    return {"governing_context": source["governing_context"], "source_binding": source["source_binding"],
+            "interpretation_id": source["selection_context"]["interpretation_id"]}
+
+
+def encode_reviewed_decoder_source_context_shared_target(canonical_ir, *, target_codec, source_wire,
+                                                         expected_source_wire_sha256):
+    """Prepare an exact compact target using independently pinned source inputs."""
+    known = _reviewed_source_context_shared_fields(source_wire, expected_source_wire_sha256, target_codec)
+    target = _reviewed_json(encode_reviewed_decoder_digest_omitted_target(
+        canonical_ir, target_codec=REVIEWED_DECODER_DIGEST_OMITTED_TARGET_CODEC).encode("utf-8"))
+    _reviewed_decoder_need(all(_reviewed_wire(target.pop(key)) == _reviewed_wire(value)
+                                for key, value in known.items()),
+                           "independently selected source context differs from the canonical target")
+    packed = pack_reviewed_context_json_v4(target)
+    return _reviewed_wire({"profile": target_codec, "layouts": packed["layouts"],
+                           "nodes": packed["nodes"], "root": packed["root"]}).decode("utf-8")
+
+
+def assemble_reviewed_decoder_source_context_shared_target(model_wire, *, target_codec, source_wire,
+                                                           expected_source_wire_sha256):
+    """Restore the complete target with the original source, without gold or target repair."""
+    known = _reviewed_source_context_shared_fields(source_wire, expected_source_wire_sha256, target_codec)
+    _reviewed_decoder_need(type(model_wire) is str and 0 < len(model_wire) <= REVIEWED_SHARED_CONTEXT_MAX_WIRE_BYTES,
+                           "bounded source-context shared model wire required")
+    raw = model_wire.encode("utf-8")
+    _reviewed_decoder_need(len(raw) <= REVIEWED_SHARED_CONTEXT_MAX_WIRE_BYTES,
+                           "source-context shared model wire byte bound exceeded")
+    packed = _reviewed_json(raw)
+    _reviewed_closed(packed, {"profile", "layouts", "nodes", "root"}, "source-context shared model wire")
+    _reviewed_decoder_need(packed["profile"] == target_codec, "source-context shared model wire profile differs")
+    body = unpack_reviewed_context_json_v4({
+        "schema": REVIEWED_SHARED_CONTEXT_JSON_SCHEMA_V4, "references": _CONTEXT_REFERENCE_DESCRIPTION,
+        "layouts": packed["layouts"], "nodes": packed["nodes"], "root": packed["root"],
+    })
+    _reviewed_closed(body, _REVIEWED_DECODER_TARGET_FIELDS - known.keys(), "projected reviewed target body")
+    return assemble_reviewed_decoder_digest_omitted_target(
+        _reviewed_wire({**body, **known}).decode("utf-8"), target_codec=REVIEWED_DECODER_DIGEST_OMITTED_TARGET_CODEC)

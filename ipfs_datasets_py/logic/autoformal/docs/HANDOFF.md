@@ -15505,3 +15505,32 @@ The exact zero-step pair, tokenizer, configuration, recipe, redistribution
 notice and provenance passed anonymous verification for all seven files on
 [Publicus/legal-ir-autoencoder](https://huggingface.co/Publicus/legal-ir-autoencoder/tree/27d53deeafb8c0c5bb983bc7b912fc15c97fadbe/experiments/20261219-smollm-typed-record-envelope/9f94558fef18/zero-step).
 The run provides controlled fictional evidence only.
+
+### 2026-12-19 — Compact reviewed targets and exact reported formal round trips
+
+The existing source-bound V5 preparation can explicitly select
+`complete-reviewed-norm-source-context-shared-json/v1`. It returns a
+versioned model wire alongside distinct commitments to that wire and the
+complete canonical target. The complete target is reconstructed from the
+packed body and the independently pinned source input. Reconstruction
+recovers governing context, source binding and the selected interpretation
+from the input, and derives the typed expression content digest through the
+existing structural validator. The original V5 profile remains the default.
+
+On three retained fictional cases, the same saved tokenizer counted 7,619
+target body tokens for the complete JSON wires and 3,867 for the compact wires.
+All three recovered canonical targets matched byte for byte. The isolated
+source-bound preparation and context codec cohort passed 119 tests, including
+the same 119 against the composed source epoch after rebinding the newly
+published optimizer worker. The compact format is available
+in preparation and reconstruction. A model generation worker has yet to use
+it in a managed comparison.
+
+Phase 8 compares opaque reported formal IR verbatim while retaining the
+existing normalization for decompiled prose. The same 370 software fixture
+cases went from 367 passing to all 370 passing. An altered formal identifier
+left both measured external-benchmark packets in the denominator and reduced
+accepted packets to one. This is a reported surface comparison; format-only
+differences can also lose credit when no grammar is supplied. Independent
+compilation, legal interpretation approval, training, and corpus admission
+are outside these results.

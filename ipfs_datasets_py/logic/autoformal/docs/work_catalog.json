@@ -42474,6 +42474,17 @@
       "required_for_catalog_check": false,
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY",
       "scope": "Retained checkpoint identity, ordered governing uses, and source-bound decoder measurements."
+    },
+    {
+      "evidence_ordinal": 767,
+      "id": "legalir-compact-target-and-formal-round-trip-20261219",
+      "path": "/home/barberb/codex-recovery/2026-12-16/reviewed-complete-norm-target-profile-QKbSKD/legalir-compact-target-and-formal-round-trip-20261219.json",
+      "observed_bytes": 5007,
+      "observed_sha256": "1c7ff077bb7a7bf56ca2cf9acdf3eb14a5da4f06333f91ea3e3ed43973bae25c",
+      "root": "artifact_workspace",
+      "required_for_catalog_check": false,
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY",
+      "scope": "Source-context sharing in complete reviewed targets and exact reported formal round-trip comparison. Fictional fixtures."
     }
   ]
 }

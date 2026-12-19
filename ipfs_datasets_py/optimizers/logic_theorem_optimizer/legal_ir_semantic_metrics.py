@@ -1085,8 +1085,10 @@ def _legacy_round_trip_observation(value: Any) -> tuple[frozenset[str], str]:
         type(item) is not str or not item.strip() for item in sources + results
     ):
         return frozenset(), "missing_or_malformed_observation_pair"
+    # The formal surface has no declared grammar here. Case and whitespace
+    # can change identifiers, literals, or syntax, so compare it verbatim.
     return frozenset(("decompiled:" + _normalize_text(sources[0]),
-                      "recompiled_ir:" + _normalize_text(results[0]))), "reported_nonempty_pair"
+                      "recompiled_ir:" + results[0])), "reported_nonempty_pair"
 
 
 def _structural_signature(value: Any) -> frozenset[str]:

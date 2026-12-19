@@ -2181,3 +2181,24 @@ def test_external_benchmark_keeps_scenario_variables_out_of_proof_declarations(v
     assert result.detail["proof_obligations"]["missing"] == ([] if declared else [first])
     assert result.block_reasons == (() if declared else ("missing_required_proof_obligation",))
     assert report.to_dict()["measured_validity"]["consistent_accepted_measured_packet_count"] == (2 if declared else 1)
+
+
+def test_external_round_trip_facet_counts_changed_formal_identifier_in_measured_cohort():
+    from copy import deepcopy
+
+    packet, control = _packets()
+    altered = deepcopy(packet.reference_ir)
+    altered["round_trip"]["recompiled_ir"] = "O(agency, Publish_notice)"
+    report = evaluate_external_legal_expert_benchmark(
+        [packet, control], [{**_prediction(packet), "candidate_ir": altered}, _prediction(control)],
+    )
+
+    changed, retained = report.packet_results
+    assert not changed.accepted and retained.accepted
+    assert changed.block_reasons == ("semantic_equivalence_failed",)
+    assert changed.detail["semantic_equivalence"]["scores"]["decompiler_round_trip_preservation"] < 1.0
+    assert changed.detail["semantic_equivalence"]["missing_metrics"] == []
+    measured = report.to_dict()["measured_validity"]
+    assert measured["measured_pair_count"] == measured["packet_count"] == 2
+    assert measured["consistent_accepted_measured_packet_count"] == 1
+    assert measured["fixed_cohort_validity_score"] == 0.5
