@@ -1015,10 +1015,12 @@ def _near_duplicate_clusters(
 
 
 def _source_interval(key: str) -> tuple[str, int, int] | None:
+    """Parse a nonempty half-open range without conflating literal source IDs."""
     match = re.fullmatch(r"(.+):(\d+):(\d+)", key)
     if not match:
         return None
-    return match[1], int(match[2]), int(match[3])
+    start, end = int(match[2]), int(match[3])
+    return (match[1], start, end) if start < end else None
 
 
 def _source_document_groups(examples: Sequence[LegalIRSplitExample]) -> dict[str, list[str]]:
@@ -1027,9 +1029,7 @@ def _source_document_groups(examples: Sequence[LegalIRSplitExample]) -> dict[str
     for item in examples:
         interval = _source_interval(item.source_span_key)
         if interval is not None:
-            source, start, end = interval
-            if end > start:
-                excerpts[source].append(item.sample_id)
+            excerpts[interval[0]].append(item.sample_id)
 
     documents: dict[str, list[str]] = defaultdict(list)
     for item in examples:
@@ -1051,7 +1051,7 @@ def _union_overlapping_source_spans(
     spans: list[tuple[str, int, int, str]] = []
     for item in examples:
         interval = _source_interval(item.source_span_key)
-        if interval is not None and interval[2] > interval[1]:
+        if interval is not None:
             spans.append((*interval, item.sample_id))
     spans.sort()
     source, furthest_end, witness = "", -1, ""

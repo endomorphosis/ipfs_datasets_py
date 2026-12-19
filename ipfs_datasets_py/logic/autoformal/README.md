@@ -324,9 +324,10 @@ executable, original limits and thread settings. Only the rebuilt request
 can run, with the remaining time and output allowance.
 The generic kernel requires one unambiguous Lean version banner before
 compilation and checks the same observation during current receipt replay.
-The backend fixes the approved axioms and imports before observing the
-toolchain. It checks that policy again before dispatch and before returning
-success. The verifier requires one bound dependency report on stdout and
+The backend fixes the configured executable, version, native observers,
+incomplete-proof disposition, and approved axioms and imports for each
+request. A callback that changes the configuration prevents acceptance.
+The verifier requires one bound dependency report on stdout and
 checks decoded diagnostics on both streams. LF and CRLF delimit records.
 Unicode separators in JSON strings remain data. A second dependency report
 in a caption or nested field invalidates the result even when JSON escapes

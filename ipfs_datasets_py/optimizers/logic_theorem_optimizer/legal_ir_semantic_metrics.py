@@ -1399,6 +1399,8 @@ def _graph_score(left: _ReportedGraph, right: _ReportedGraph) -> float | None:
 
 def _temporal_window_signature(value: Any) -> frozenset[str]:
     windows: set[str] = set()
+    date_cue = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
+    duration_cue = re.compile(r"\bwithin\s+\d+\s+(?:day|days|month|months|year|years)\b", re.I)
 
     def visit(item: Any, key_hint: str = "") -> None:
         if isinstance(item, Mapping):
@@ -1437,27 +1439,30 @@ def _temporal_window_signature(value: Any) -> frozenset[str]:
                 parsed = _date_like(item) or _duration_like(item)
                 if parsed:
                     windows.add(parsed)
-            for match in re.finditer(r"\b\d{4}-\d{2}-\d{2}\b", item):
+            for match in date_cue.finditer(item):
                 windows.add(match.group(0))
-            for match in re.finditer(
-                r"\bwithin\s+\d+\s+(?:day|days|month|months|year|years)\b", item, re.I
-            ):
+            for match in duration_cue.finditer(item):
                 windows.add(_duration_like(match.group(0)) or _normalize_text(match.group(0)))
 
     visit(value)
 
-    # Bind each direct rule to its full reported window. Parsed dates alone
-    # lose field names, additional bounds and phrases such as "after filing".
-    # Use the existing normalization so renumbering or reordering rules is
-    # harmless. Distinguish repeated occurrences before taking the set.
+    # Parsed cues alone lose their rule, field roles and additional bounds.
+    # Preserve the complete surface when a direct rule reports a window or
+    # a recognized cue in its action or qualifier text.
     rules = value.get("rules") if isinstance(value, Mapping) else None
     if isinstance(rules, Sequence) and not isinstance(rules, (str, bytes, bytearray)):
+        temporal_text_fields = ("action", "predicate", "verb", "duty", "obligation",
+                                "condition", "unless", "if", "exception")
         counts: dict[str, int] = {}
         for rule in rules:
             if not isinstance(rule, Mapping):
                 continue
             window = rule.get("temporal_window")
-            if not isinstance(window, Mapping) or not window:
+            has_window = isinstance(window, Mapping) and bool(window)
+            if not has_window and not any(
+                type(clause) is str and (date_cue.search(clause) or duration_cue.search(clause))
+                for clause in (rule.get(field) for field in temporal_text_fields)
+            ):
                 continue
             signature = _reported_rule_signature(rule)
             counts[signature] = counts.get(signature, 0) + 1
@@ -3482,6 +3487,56 @@ def _reviewed_retrieval_cutoffs(populations, methods, cutoffs, field, lanes, pos
     return {"eligible_distinct_label_counts": eligible_counts, "methods": by_method}
 
 
+RELATIONAL_PREDICATE_PATTERN_PROFILE = "relational-predicate-pattern/v1"
+
+
+def _retrieval_predicate_pattern(payload):
+    """A closed formula modulo bound names, record IDs and bijective predicate renaming."""
+    from dataclasses import replace
+
+    from ...logic.autoformal import legal_relational_norm_v1 as relational
+    from ...logic.autoformal.legal_norm_content_adjudication_v1 import _require_legacy_modal_bool
+    from ...logic.syntax_core import ast
+    from ...logic.syntax_core.algebra import DEFAULT_ALGEBRA
+
+    if not _complete_norm_payload_shape(payload) or payload["assumptions"]:
+        raise ValueError("predicate patterns require complete relational payloads without extra premises")
+    # Check the entire fragment, including all used declarations, ordered
+    # roles and binder scopes. No source identity or review is inferred.
+    request = dict(interpretation_status="authored_unreviewed_declaration", source_binding=None,
+                   expression=payload["typed_expression"], argument_roles=payload["argument_roles"])
+    profile = payload["profile"]
+    if profile == relational.PROFILE:
+        request["schema"] = relational.REQUEST_SCHEMA
+        prepare = relational.prepare_relational_norm_v1
+    elif profile == relational.MIXED_PROFILE:
+        request.update(schema=relational.MIXED_REQUEST_SCHEMA, profile=profile)
+        prepare = relational.prepare_mixed_relational_norm_v1
+    else:
+        raise ValueError("unsupported relational predicate pattern profile")
+    raw = relational._wire(request, relational.MAX_REQUEST_BYTES)
+    fragment = prepare(raw, expected_request_sha256=hashlib.sha256(raw).hexdigest())
+    _require_legacy_modal_bool(fragment["typed_expression"])
+    root = ast.LogicNode.from_dict(fragment["typed_expression"]["root"])
+    roles = {row["symbol"]: tuple(row["roles"]) for row in fragment["argument_roles"]}
+    aliases = {}
+
+    def rename(node):
+        # First occurrence, independent of signature or role-table order.
+        # Reusing the same slot on every subsequent occurrence distinguishes
+        # e.g. A(x) -> A(y) from A(x) -> B(y).
+        if node.kind is ast.NodeKind.PREDICATE:
+            slot = aliases.setdefault(node.symbol, f"Predicate{len(aliases)}")
+            return replace(node, symbol=slot)
+        if node.extension is not None:
+            return replace(node, extension=replace(
+                node.extension, children=tuple(map(rename, node.extension.children))))
+        return replace(node, arguments=tuple(map(rename, node.arguments)))
+
+    typed = DEFAULT_ALGEBRA._typed_alpha_key(rename(root))
+    return profile, typed, tuple(roles[name] for name in aliases)
+
+
 def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidate_rows, *,
         expected_rankings_sha256, expected_reference_rows_sha256, expected_candidate_rows_sha256,
         ranking_depth, cutoffs=(1, 3), current_index_handoff=None,
@@ -3489,7 +3544,8 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
         expected_eligibility_evidence_sha256=None,
         random_order_checkpoint=None, expected_random_order_checkpoint_sha256=None,
         replay_raw_cosine=False, joint_checkpoint=None, expected_joint_checkpoint_sha256=None,
-        judgment_ledger=None, expected_judgment_ledger_sha256=None):
+        judgment_ledger=None, expected_judgment_ledger_sha256=None,
+        predicate_pattern_profile=None):
     """Posthoc exact payload diagnostics over frozen reviewed-retriever DATA.
 
     Input commitments use this owner's existing complete-payload JSON wire.
@@ -3527,6 +3583,14 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
     abstention needs no vector or split fields.
     Absent exact counterparts have no conditional-match denominator. Unknown
     semantic relevance remains unscored, even when payload fields match.
+
+    The optional relational-predicate-pattern/v1 comparison requires
+    canonical closed Object or mixed formulas without extra premises. It
+    compares ordered typed syntax and argument roles modulo bound names,
+    predicate names and record IDs. Every supplied row must be supported,
+    including excluded candidates. Source, interpretation, governing context,
+    definition use and cross-reference identity remain separate diagnostics.
+    A matching pattern need not be useful, applicable or equivalent.
 
     The optional independently pinned complete-norm-retrieval-judgments/v1
     ledger adds evaluation-only rank outcomes. Its input_commitments are the
@@ -3685,11 +3749,21 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
     pair_cases=[dict(case_id='pair:'+str(i)+':'+str(j),reference=ref,candidate=candidate,outcome='complete')
                 for i,ref in enumerate(refs.values()) for j,candidate in enumerate(bank.values())]
     pairs=evaluate_complete_norm_payloads(pair_cases);metric_names=list(pairs['metric_numerators'])
+    compare_patterns = predicate_pattern_profile is not None
+    if compare_patterns:
+        need(type(predicate_pattern_profile) is str
+             and predicate_pattern_profile == RELATIONAL_PREDICATE_PATTERN_PROFILE,
+             "explicit supported predicate pattern profile required")
+        reference_patterns = {key: _retrieval_predicate_pattern(value) for key, value in refs.items()}
+        bank_patterns = {key: _retrieval_predicate_pattern(value) for key, value in bank.items()}
+        metric_names.append("predicate_pattern_exact")
     grid={};details=[];n=len(bank)
     for i,qid in enumerate(refs):
         grid[qid]={}
         for j,cid in enumerate(bank):
             pair=pairs['cases'][i*n+j];grid[qid][cid]=pair['scores']
+            if compare_patterns:
+                grid[qid][cid]["predicate_pattern_exact"] = int(reference_patterns[qid] == bank_patterns[cid])
             details.append(dict(query_id=qid,candidate_id=cid,candidate_payload_shape_supported=pair['candidate_payload_shape_supported'],scores=pair['scores']))
     common=None;order=None;methods={};eligible_by_query={}
     query_sources, query_inputs, raw_scores = {}, {}, {}
@@ -3927,6 +4001,10 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
             evaluation_judgment_schema=_RETRIEVAL_JUDGMENT_SCHEMA,
             evaluation_review_authentication_verified=False,
         )
+    if compare_patterns:
+        result["predicate_pattern_profile"] = predicate_pattern_profile
+        result["scope"] = ("posthoc_payload_predicate_pattern_and_pinned_evaluation_judgment_comparison"
+                           if has_judgments else "posthoc_literal_payload_and_predicate_pattern_comparison")
     if replay_joint:
         commitments["joint_checkpoint"] = expected_joint_checkpoint_sha256
         result["joint_projection_replay"] = dict(
@@ -3946,7 +4024,7 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
     return result
 
 
-__all__ += ['evaluate_complete_norm_retrieval_rankings']
+__all__ += ['evaluate_complete_norm_retrieval_rankings', 'RELATIONAL_PREDICATE_PATTERN_PROFILE']
 
 
 CANONICAL_TYPED_STRUCTURE_PROFILE = "canonical-typed-expression-wire/v1"

@@ -1876,7 +1876,9 @@ def test_reviewed_hparam_requires_validation_split_for_signed_source_component(
 @pytest.mark.parametrize(
     ("attachment", "keep_process_evidence", "operation"),
     [("manifest", False, "training"), ("group", False, "heldout_evaluation"),
-     ("collection", False, "training"), ("collection", True, "heldout_evaluation")],
+     ("collection", False, "training"), ("collection", True, "heldout_evaluation"),
+     ("candidate-syntax", False, "training"), ("candidate-syntax", False, "heldout_evaluation"),
+     ("candidate-syntax", True, "heldout_evaluation")],
 )
 def test_direct_official_consumer_requires_process_evidence_separate_from_source_binding(
         direct_official_mixed_source_handoff, attachment, keep_process_evidence, operation):
@@ -1887,12 +1889,17 @@ def test_direct_official_consumer_requires_process_evidence_separate_from_source
     current = fixture.cloned(original)
     source_binding = handoff["preparation_inputs"]["binding_report"]
     assert source_binding["manifest"]["counts"]["declared_structured_bindings"] >= 3
-    document = {
-        "manifest": source_binding["manifest"],
-        "group": source_binding["records"][0],
-        "collection": source_binding,
-    }[attachment]
-    artifact_id = "fixture:source-binding-custody"
+    if attachment == "candidate-syntax":
+        documents = fixture.unreviewed_candidate_documents.__wrapped__()
+        document = documents["mixed-candidate-v3"]
+        assert document["semantic_use_eligible"] is False
+    else:
+        document = {
+            "manifest": source_binding["manifest"],
+            "group": source_binding["records"][0],
+            "collection": source_binding,
+        }[attachment]
+    artifact_id = "fixture:review-input-attachment"
     raw = norm._wire(document)
     reference = {"artifact_id": artifact_id, "sha256": fixture.fixture.sha(raw)}
     current["evidence"][artifact_id] = raw

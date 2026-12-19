@@ -2310,6 +2310,54 @@ def test_temporal_agreement_preserves_repeated_clause_windows():
     _assert_temporal_exchange_rejected(reference, candidate)
 
 
+@pytest.mark.parametrize(
+    ("field", "left", "right"),
+    [
+        ("action", "file the report by 2026-04-01", "file the report by 2026-05-01"),
+        ("condition", "after 2026-04-01", "after 2026-05-01"),
+        ("exception", "during the period before 2026-04-01", "during the period before 2026-05-01"),
+        ("predicate", "file within 30 days", "file within 60 days"),
+    ],
+    ids=["action-date", "condition-date", "exception-date", "predicate-period"],
+)
+def test_reported_temporal_prose_stays_with_its_rule(field, left, right):
+    reference = _paired_rule_window_fixture()
+    for rule, clause in zip(reference["rules"], (left, right), strict=True):
+        del rule["temporal_window"]
+        if field == "predicate":
+            del rule["action"]
+        rule[field] = clause
+    control = deepcopy(reference)
+    control["rules"].reverse()
+    for rule in control["rules"]:
+        rule["id"] = "renumbered-" + rule["id"]
+    unchanged = evaluate_legal_ir_semantic_equivalence(reference, control, family="deontic")
+    assert unchanged.complete
+    assert unchanged.scores[TEMPORAL_WINDOW_AGREEMENT] == 1.0
+
+    changed = deepcopy(reference)
+    changed["rules"][0][field], changed["rules"][1][field] = right, left
+    scored = semantic_equivalence_from_metrics(
+        {**_all_semantic_scores(), "reference_ir": reference, "candidate_ir": changed}, family="deontic",
+    )
+    assert scored.complete
+    assert scored.scores[TEMPORAL_WINDOW_AGREEMENT] < 1.0
+
+
+def test_reported_temporal_prose_keeps_condition_and_exception_roles():
+    reference = _reference_ir()
+    rule, = reference["rules"]
+    del rule["temporal_window"]
+    rule["condition"] = "from 2026-04-01"
+    rule["exception"] = "before 2026-05-01"
+    changed = deepcopy(reference)
+    offered, = changed["rules"]
+    offered["condition"], offered["exception"] = rule["exception"], rule["condition"]
+    scored = evaluate_legal_ir_semantic_equivalence(reference, changed, family="deontic")
+    assert scored.complete
+    assert scored.scores[TEMPORAL_WINDOW_AGREEMENT] < 1.0
+
+
 
 def _exception_scope_raw_pair(condition_field="condition", exception_field="exception"):
     return {
@@ -3143,3 +3191,178 @@ def test_reported_retrieval_endpoint_leaves_unreported_roles_unknown(fictional_r
     assert not report["candidate_bank_bound_to_producer_index"]
     for field in ("semantic_relevance_metrics", "legal_applicability_metrics"):
         assert report[field] == baseline[field]
+
+# This diagnostic compares only typed predicate patterns in frozen rankings.
+_PATTERN = "relational-predicate-pattern/v1"
+
+
+def _predicate_pattern_payload(prefix, *, modal="O", mutation=None):
+    from tests.unit.logic.autoformal import test_legal_relational_norm_v1 as fixtures
+
+    builder = fixtures.Builder()
+    if prefix == "Train":
+        builder.count = 100
+    actor, recipient = prefix.lower() + "Actor", prefix.lower() + "Recipient"
+    sender, guard = prefix + "Delivers", prefix + "Receives"
+    first = builder.atom(sender, actor, recipient)
+    condition = builder.atom(guard, actor, recipient)
+    if mutation == "exception":
+        condition = fixtures.ast.mk_not(builder.nid(), condition)
+    premise = builder.binary("and", first, condition)
+    ordered = (actor, recipient) if mutation == "arguments" else (recipient, actor)
+    result = builder.atom(guard if mutation == "repeat" else sender, *ordered)
+    body = builder.binary("implies", premise, builder.modal(modal, result))
+    declarations = [(sender, ["actor", "recipient"]), (guard, ["actor", "recipient"])]
+    if mutation == "roles":
+        declarations[0][1].reverse()
+    if prefix == "Train":
+        declarations.reverse()
+    binders = [(actor, "forall"), (recipient, "forall" if mutation == "quantifier" else "exists")]
+    request = fixtures.request_for(builder, body, declarations, binders)
+    payload = _complete_norm_payload_fixture()
+    payload.update(profile=fixtures.bridge.PROFILE, typed_expression=request["expression"],
+                   argument_roles=request["argument_roles"], definition_uses=[], cross_references=[],
+                   interpretation_id="fixture:" + prefix)
+    return payload
+
+
+def _bind_pattern_endpoints(rankings, bank):
+    import hashlib
+    import json
+
+    for producer in rankings.values():
+        for row in producer["rows"]:
+            for endpoint in row["retrieved_endpoint_refs"]:
+                ir = next(r["canonical_ir"] for r in bank if r["id"] == endpoint["id"])
+                raw = json.dumps(ir, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()
+                endpoint["formal_view_sha256"] = hashlib.sha256(raw).hexdigest()
+
+
+def _pattern_comparison(mutation=None):
+    owner, rankings, references, bank, options = _retrieved_payload_case()
+    references[0]["canonical_ir"] = _predicate_pattern_payload("Query")
+    references[1]["canonical_ir"] = _predicate_pattern_payload("Query", modal="P")
+    bank[0]["canonical_ir"] = _predicate_pattern_payload("Train", mutation=mutation)
+    bank[1]["canonical_ir"] = deepcopy(bank[0]["canonical_ir"])
+    bank[2]["canonical_ir"] = _predicate_pattern_payload("Train", modal="P")
+    _bind_pattern_endpoints(rankings, bank)
+    return owner, rankings, references, bank, options
+
+
+def test_retrieval_pattern_preserves_binding_and_aliases_without_semantic_credit():
+    owner, rankings, references, bank, options = _pattern_comparison()
+    args = rankings, references, bank
+    original = owner.evaluate_complete_norm_retrieval_rankings(*args, **options())
+    report = owner.evaluate_complete_norm_retrieval_rankings(
+        *args, **options(), predicate_pattern_profile=_PATTERN)
+    key = "predicate_pattern_exact"
+    assert report["predicate_pattern_profile"] == _PATTERN
+    assert report["input_commitments"] == original["input_commitments"]
+    assert report["semantic_relevance_metrics"] is report["legal_applicability_metrics"] is None
+    assert report["structural_usefulness_proved"] is report["semantic_equivalence_proved"] is False
+    assert report["legal_admission_or_proof_authority"] is False
+    assert [r["scores"][key] for r in report["pair_diagnostics"]] == [1, 1, 0, 0, 0, 1]
+    for before, after in zip(original["pair_diagnostics"], report["pair_diagnostics"], strict=True):
+        assert {k: v for k, v in after["scores"].items() if k != key} == before["scores"]
+        assert after["scores"]["local_structural_payload_exact"] == 0
+    assert "predicate_pattern_profile" not in original
+    assert key not in original["methods"]["joint"]["cutoffs"]["1"]["metric_numerators"]
+    assert report["methods"]["joint"]["cutoffs"]["1"]["metric_numerators"][key] == 2
+    cuts = report["methods"]["raw"]["cutoffs"]
+    assert [cut["metric_numerators"][key] for cut in cuts.values()] == [0, 1, 2]
+    assert cuts["1"]["conditional_exact_match_rates"][key] is None
+
+
+@pytest.mark.parametrize("mutation", ["roles", "arguments", "repeat", "exception", "quantifier"])
+def test_retrieval_pattern_rejects_changed_structure_even_with_identical_arity(mutation):
+    owner, rankings, references, bank, options = _pattern_comparison(mutation)
+    report = owner.evaluate_complete_norm_retrieval_rankings(
+        rankings, references, bank, **options(), predicate_pattern_profile=_PATTERN)
+    scores = [r["scores"]["predicate_pattern_exact"] for r in report["pair_diagnostics"]]
+    assert scores == [0, 0, 0, 0, 0, 1]
+
+
+def test_retrieval_pattern_respects_exclusions_and_retains_abstentions():
+    owner, rankings, references, bank, options = _pattern_comparison()
+    for producer in rankings.values():
+        first, second = producer["rows"]
+        first.update(status="abstained", retrieved_ids=[], retrieved_endpoint_refs=[])
+        second.update(status="abstained", retrieved_ids=[], retrieved_endpoint_refs=[],
+                      eligible_rows=2, excluded_examples=[dict(id="b", reason="reference_source_family")])
+    report = owner.evaluate_complete_norm_retrieval_rankings(
+        rankings, references, bank, **options(), predicate_pattern_profile=_PATTERN)
+    for method in report["methods"].values():
+        assert method["abstention_count"] == 2
+        for cut in method["cutoffs"].values():
+            assert cut["denominator"] == 2
+            assert cut["eligible_candidate_bank_match_counts"]["predicate_pattern_exact"] == 1
+            assert cut["candidate_bank_conditional_exact_match_rates"]["predicate_pattern_exact"] == 0
+
+
+@pytest.mark.parametrize("damage", ["digest", "roles", "extra-role", "premise", "profile", "switch"])
+def test_retrieval_pattern_requires_a_closed_supported_input_population(damage):
+    owner, rankings, references, bank, options = _pattern_comparison()
+    payload = references[1]["canonical_ir"]
+    if damage == "digest":
+        payload["typed_expression"].pop("content_digest")
+    elif damage == "roles":
+        payload["argument_roles"][0]["roles"] = ["actor", "actor"]
+    elif damage == "extra-role":
+        payload["argument_roles"].append(deepcopy(payload["argument_roles"][0]))
+    elif damage == "premise":
+        payload["assumptions"].append("opaque premise")
+    elif damage == "profile":
+        payload["profile"] = "unrecognized"
+    with pytest.raises(ValueError):
+        owner.evaluate_complete_norm_retrieval_rankings(
+            rankings, references, bank, **options(),
+            predicate_pattern_profile=True if damage == "switch" else _PATTERN)
+
+
+@pytest.mark.parametrize("change", ["rename", "different-sort", "modal-sort", "parametric-bool"])
+def test_retrieval_pattern_preserves_mixed_binder_and_modal_sorts(change):
+    from tests.unit.logic.autoformal import test_legal_reviewed_norm_admission_v3 as fixtures
+
+    owner, rankings, references, bank, options = _pattern_comparison()
+    request = fixtures.mixed_request(predicate_prefix="Query")
+    reference = references[0]["canonical_ir"]
+    reference.update(profile=request["profile"], typed_expression=request["expression"],
+                     argument_roles=request["argument_roles"])
+    train = fixtures.mixed_request(
+        predicate_prefix="Train", covered_sort="EventFrame" if change == "different-sort" else "Object")
+    if change in ("modal-sort", "parametric-bool"):
+        helper = fixtures.relational_fixture
+        modal = next(node for _, node in helper._mixed_typed_nodes(train["expression"]["root"])
+                     if node["kind"] == "extension")
+        modal["sort"] = (helper.OBJECT if change == "modal-sort" else
+                         fixtures.signatures.LogicSort("Bool", kind="parametric", arguments=(helper.OBJECT,))).to_dict()
+        helper._mixed_reseal_expression(train)
+    bank[0]["canonical_ir"].update(profile=train["profile"], typed_expression=train["expression"],
+                                    argument_roles=train["argument_roles"])
+    _bind_pattern_endpoints(rankings, bank)
+    if change in ("modal-sort", "parametric-bool"):
+        reason = "valid exact mixed TypedExpression required" if change == "modal-sort" else "exact Bool"
+        with pytest.raises(ValueError, match=reason):
+            owner.evaluate_complete_norm_retrieval_rankings(
+                rankings, references, bank, **options(), predicate_pattern_profile=_PATTERN)
+        return
+    report = owner.evaluate_complete_norm_retrieval_rankings(
+        rankings, references, bank, **options(), predicate_pattern_profile=_PATTERN)
+    assert report["pair_diagnostics"][0]["scores"]["predicate_pattern_exact"] == int(change == "rename")
+
+
+def test_retrieval_pattern_closes_over_unranked_inputs(monkeypatch):
+    owner, rankings, references, bank, options = _pattern_comparison()
+    for result in rankings.values():
+        for row in result["rows"]:
+            row.update(status="abstained", retrieved_ids=[], retrieved_endpoint_refs=[])
+    original = owner._retrieval_predicate_pattern
+
+    def change_after_capture(payload):
+        bank[-1]["canonical_ir"]["interpretation_id"] = "fixture:replaced"
+        return original(payload)
+
+    monkeypatch.setattr(owner, "_retrieval_predicate_pattern", change_after_capture)
+    with pytest.raises(ValueError, match="changed during scoring"):
+        owner.evaluate_complete_norm_retrieval_rankings(
+            rankings, references, bank, **options(), predicate_pattern_profile=_PATTERN)

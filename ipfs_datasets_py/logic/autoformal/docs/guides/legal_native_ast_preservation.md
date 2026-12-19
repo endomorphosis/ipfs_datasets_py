@@ -426,6 +426,11 @@ caller report, detached input, validator return, and project input
 with the entry commitment. The original report SHA-256 therefore
 cannot accompany a different emitted Lean body.
 
+Parametric counted-threshold preparation also checks the complete replay
+against the independently pinned report before selecting its cardinality.
+It constructs the witness from those pinned bytes and rechecks the caller
+report, regenerated report and detached input after hashing the project.
+
 
 
 

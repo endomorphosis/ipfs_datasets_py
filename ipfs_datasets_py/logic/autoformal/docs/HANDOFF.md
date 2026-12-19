@@ -13587,6 +13587,26 @@ Keep the native proof-cache fixture digest synchronized with its owning file. Th
 
 Historical replay checks compiler schema, version commitments and exact obligation before classifying a worker result. Mismatched new results stay out of the cache. Earlier stored mismatches remain readable for inspection and supply no feedback. Three local regressions reproduced the failure and all 258 owning tests passed.
 
+Reviewed admission treats known-input receipts, identifier-only interpretation selections and candidate syntax reports as inputs to review. Fourteen signed fictional admission controls formerly treated these attachments as process evidence. Two downstream controls reported training and held-out evaluation batches ready. The current owner requires separate process evidence and allows the attachments to accompany it. All 767 admission cases, seven downstream consumer cases and three composed physical-release cases passed locally.
+
+Reported time cues in actions, conditions and exceptions stay attached to their rules. Five controls reproduced perfect temporal scores after exchanging dates, periods or qualifier roles. The 293 selected local cases passed and the five focused cases passed again after upstream reconciliation. The metric measures reported wording. Legal applicability remains a separate determination.
+
+Physical release validates each nonempty graph viewer instrument label against the independently reviewed governing instrument. Two controls formerly accepted unrelated labels on a node or edge despite the exact reviewed payload. Eight V4 and thirteen older-profile cases passed locally. Blank labels remain valid.
+
+A Lean request keeps the selected executable, version, native observers and incomplete-proof disposition throughout its callbacks. Seven controls reproduced an unexpected configuration change without refusal. All 1,631 ordinary kernel and proof-cache tests passed locally. All nine selected native CI cases passed with installed Lean 4.34.1 across two runs. The first run retains four failed cases during resource-admission interruptions, each passed on the separate retry.
+
+Counted-threshold preparation binds the original report, validator replay and detached source through final project hashing. Three controls reproduced substituted or late-changed cardinality. All 350 owning software cases and ten focused cases on the newer upstream passed. The generated Lean files stayed byte-identical for four matching inputs.
+
+Historical guidance replay preserves every physical report in the audit. Duplicate signed candidate payloads stop the replay inventory before revalidation. Exact copies and reformatted JSON each reproduced duplicate updates. All 39 local replay and producer cases passed.
+
+Grouped split sealing and replay share the same nonempty source range check. Two false leakage refusals came from literal document IDs ending in empty or reversed range-like numbers. Exact document-ID grouping remains in force. All 440 local split and external benchmark tests passed.
+
+The physical consumer handoffs build training and held-out evaluation records from a detached copy of the validated receipt and verify that receipt again after physical replay. Local signed fixture regressions change a row digest and an evaluation mask at the physical law file close.
+
+Reviewed rich inference rejects a held-out formula before the producer runs even when signed TRAIN context adds unused declarations or changes their order. It compares the typed declarations used by the formula within the same logic family and profile and confirms alpha-equivalence. The source-bound control preserves unrelated signed TRAIN context.
+
+Saved matched decoder comparisons check each receipt's tokenizer pipeline kind, digest format, byte bounds, and token IDs before scoring. Qwen and Llama comparisons replay the pinned saved metadata locally.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer
@@ -14134,3 +14154,56 @@ The absolute keys changed the bound identity and admission record through
 to the graph. The source occurrences, typed ASTs and definition uses
 matched. Keep the original graph and its proof packet with the original
 producer installation while preparing a fresh destination graph.
+
+### Opt in to portable bound components and V4 graphs
+
+`prepare_bound_norm_component_v2` can now use `package_relative/v1`
+when both the original source binding and reviewed meaning use it. V4 graph
+replay inherits the bound report's profile after verifying the full report
+and its inputs. The default continues to bind producer paths to the original
+installation. New preservation and realization work opens and verifies local
+producers under their actual paths.
+
+Two separate installations replayed the same signed fictional paired fixture.
+They reproduced the exact bound report and graph bytes, with 30 and 72
+producer pins respectively. The receiving installation accepted the portable
+graph, refused the default legacy graph, and prepared 15 local preservation
+obligations. In a separate installed Lean run, a fresh project built 10 modules
+and checked 30 conditional declarations with empty axiom lists. Those checks
+leave independent review, proof admission, and training eligibility pending.
+
+### Verify subprocess output capture before using Lean results
+
+A plain subprocess could report success after a zero exit even when
+an output reader had failed or its bounded join had expired. The shared
+runner now checks both reader lifecycles, EOF and capture errors before
+reporting success. It retains the observed exit code and captured output
+for diagnostics. Lean version probes and compiler calls already require
+a successful bounded result.
+
+Six controls reproduced the problem on stdout and stderr. The controls
+cover close errors, delayed EOF and delayed close after EOF. The two
+installed Lean 4.34.1 checks cover proposition and dependency matching,
+and exact disk-cache reuse for the fictional proof fixture.
+
+### LIR-20 · Compare predicate patterns in frozen retrieval
+
+The optional `relational-predicate-pattern/v1` comparison is part of
+`evaluate_complete_norm_retrieval_rankings`. On the same three fictional
+held-out queries and four TRAIN views, none of the twelve pairs matched
+the literal typed expression. Four matched the typed pattern, including
+two views of the same definition. An independent check replaced the
+fixture's query predicate prefixes with the training prefixes and found
+the same four pairs. Both operations used only saved outputs.
+
+| First matching pattern | Definition | Obligation | Permission | Hits at rank 1 |
+| --- | ---: | ---: | ---: | ---: |
+| Lexical | 2 | 1 | 1 | 2/3 |
+| Raw GTE | 1 | 3 | 2 | 1/3 |
+| Learned alignment | 1 | 3 | 4 | 1/3 |
+
+The learned arm returned the same order on all three queries. This
+small comparison shows no gain at rank one. The original exclusions
+were producer reports. Semantic relevance, usefulness and legal
+applicability still require independent judgments. No fitting, new
+inference, Lean execution or statutory review took place in this replay.

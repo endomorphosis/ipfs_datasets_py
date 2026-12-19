@@ -1453,14 +1453,17 @@ def test_nested_selector_requires_explicit_consistent_parent(nested_reviewed_gra
 @pytest.fixture(scope="module", params=[False, True, "nested"], ids=["complete", "unmapped-lead", "nested"])
 def provision_assembly_inputs(request, tmp_path_factory):
     """Sign a real fixture component with the two uses declared in reverse order."""
+    from ipfs_datasets_py.logic.autoformal import corpus_parent_occurrence_adapter as producer_pins
     from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as source
     from ipfs_datasets_py.logic.autoformal import legal_official_document_views as views
     from ipfs_datasets_py.logic.autoformal import legal_reviewed_norm_admission_v3 as admission
     from tests.unit.logic.autoformal import test_corpus_source_bindings as sources
     from tests.unit.logic.autoformal import test_legal_reviewed_norm_admission_v3 as mixed
 
+    profile = producer_pins.PACKAGE_RELATIVE_PRODUCER_PINS_V1 if request.param == "portable" else None
     seed = sources._lir02_complete_case(tmp_path_factory.mktemp("provision"), source,
-        mixed=True, nested=request.param == "nested", unselected_lead=request.param is True)
+        mixed=True, nested=request.param == "nested", unselected_lead=request.param is True,
+        producer_pin_profile=profile)
     original = seed["binding_data"]["data"]["arguments"]["alignment_replay_inputs"]
     view = json.loads(original["alignment_report_bytes"])["official_documents"][0]["view_report"]
     inputs = sources._lir02_arguments(seed)
@@ -1474,7 +1477,7 @@ def provision_assembly_inputs(request, tmp_path_factory):
     inputs["norm_preparation_inputs"] = {"declaration": declaration,
         **mixed.fixture.reviewed_prepare_arguments_v2(case)}
     sources._lir02_repin(inputs)
-    report = source.prepare_bound_norm_component_v2(**inputs)
+    report = source.prepare_bound_norm_component_v2(**inputs, producer_pin_profile=profile)
     bound = {"report": report, "expected_report_sha256": admission.norm.norm_review_sha256(report),
         "preparation_inputs": inputs}
     args, options = mixed.fixture.reviewed_assessment_arguments_v2(admission, case)
@@ -1489,6 +1492,72 @@ def provision_assembly_inputs(request, tmp_path_factory):
         expected_source_version_cid=graph["source_versions"][0]["record_cid"],
         view_report=view, expected_view_report_sha256=views.document_view_report_sha256(view))
     return (graph, reviewed, *args), options, request.param is True
+
+
+@pytest.mark.parametrize("provision_assembly_inputs", ["portable"], indirect=True)
+def test_reviewed_provision_replays_package_relative_graph(provision_assembly_inputs):
+    from ipfs_datasets_py.logic.autoformal import corpus_parent_occurrence_adapter as producer_pins
+
+    operands, options, _ = provision_assembly_inputs
+    graph = operands[0]
+    assert producer_pins._producer_pin_profile(graph["producer_pins"]) == (
+        producer_pins.PACKAGE_RELATIVE_PRODUCER_PINS_V1)
+    report = owner.assemble_reviewed_provision_v1(*operands, **options)
+    assert [row["declaration_ordinal"] for row in report["units"]] == [0, 2, 1]
+    assert owner.validate_reviewed_provision_v1(
+        report, *operands, expected_assembly_sha256=owner.norm_definition_graph_sha256(report), **options) == report
+
+
+@pytest.mark.parametrize("provision_assembly_inputs", ["portable"], indirect=True)
+@pytest.mark.parametrize("boundary", ["admission-return", "after-projection", "projection-observer"])
+def test_portable_reviewed_graph_refuses_mutable_replay_and_projection_results(
+        provision_assembly_inputs, monkeypatch, boundary):
+    from ipfs_datasets_py.logic.autoformal import legal_reviewed_norm_admission_v3 as admission
+
+    (graph, reviewed, *args), original_options, _ = provision_assembly_inputs
+    options = {key: value for key, value in original_options.items() if key not in {
+        "expected_source_version_cid", "view_report", "expected_view_report_sha256"}}
+    checked = []
+    validate = admission.validate_reviewed_norm_admission_v3
+    project = owner._reviewed_graph_project
+
+    def change_actor_roles(report):
+        roles = next(row["roles"] for unit in report["units"]
+                     for row in unit["canonical_ir"]["argument_roles"]
+                     if len(row["roles"]) > 1)
+        assert roles != list(reversed(roles))
+        roles.reverse()
+
+    def replay(*operands, **kwargs):
+        report = validate(*operands, **kwargs)
+        assert admission.norm_content_adjudication_sha256(report) == options["expected_admission_sha256"]
+        checked.append(report)
+        if boundary == "admission-return":
+            change_actor_roles(report)
+        return report
+
+    def project_then_change(*operands, **kwargs):
+        result = project(*operands, **kwargs)
+        change_actor_roles(checked[0])
+        return result
+
+    def observe(projected):
+        assert owner.norm_definition_graph_sha256(projected) == options["expected_graph_sha256"]
+        projected["counts"]["norms"] += 1
+
+    monkeypatch.setattr(admission, "validate_reviewed_norm_admission_v3", replay)
+    if boundary == "after-projection":
+        monkeypatch.setattr(owner, "_reviewed_graph_project", project_then_change)
+    if boundary == "projection-observer":
+        with pytest.raises(ValueError, match="reviewed graph projection changed"):
+            owner._validate_reviewed_source_bound_norm_graph_v4(
+                observe, graph, reviewed, *args, **options)
+    else:
+        with pytest.raises(ValueError, match="reviewed graph admission replay"):
+            build_options = {key: value for key, value in options.items()
+                             if key != "expected_graph_sha256"}
+            owner.build_reviewed_source_bound_norm_graph_v4(reviewed, *args, **build_options)
+    assert len(checked) == 1
 
 
 def test_reviewed_provision_preserves_declaration_and_official_source_order(provision_assembly_inputs):

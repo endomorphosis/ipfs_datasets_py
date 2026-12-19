@@ -1320,6 +1320,14 @@ def _physical_closure_request(material, *, map_damage=None, reviewed_version=2, 
                      if row["semantic_graph_node"]["node_type"] == "scope")
         assert scope["legal_id"] == case["declaration"]["governing_context"]["instrument_id"]
         scope["legal_id"] = "fixture:different-instrument"
+    elif packaged_graph_variant in ("non-scope-instrument-label", "edge-instrument-label"):
+        if packaged_graph_variant == "non-scope-instrument-label":
+            row = next(row for row in family_rows["graph_nodes"]
+                       if row["semantic_graph_node"]["node_type"] != "scope")
+        else:
+            row = family_rows["graph_edges"][0]
+        assert row["legal_id"] == case["declaration"]["governing_context"]["instrument_id"]
+        row["legal_id"] = "fixture:different-instrument"
     elif packaged_graph_variant == "blank-legal-id":
         scope = next(row for row in family_rows["graph_nodes"]
                      if row["semantic_graph_node"]["node_type"] == "scope")
@@ -4643,7 +4651,26 @@ def test_heldout_parent_checks_retained_table_selection_before_dispatch(selectio
         inference._check_parent_physical_corpus_selection({}, physical)
 
 
-@pytest.mark.parametrize("selection", ["current", "split-blocked", "other-clock", "changed-admission"])
+def _change_consumer_receipt_on_physical_law_close(monkeypatch, packet, consumer, change):
+    validate = consumer.validate_reviewed_source_span_consumer_binding_v3
+    prepared = []
+
+    def retain_receipt(*args, **kwargs):
+        receipt = validate(*args, **kwargs)
+        prepared.append(receipt)
+        return receipt
+
+    def change_receipt():
+        assert len(prepared) == 1
+        change(prepared[0])
+
+    monkeypatch.setattr(consumer, "validate_reviewed_source_span_consumer_binding_v3", retain_receipt)
+    return _change_input_on_physical_law_close(monkeypatch, packet, change_receipt)
+
+
+@pytest.mark.parametrize("selection", [
+    "current", "split-blocked", "other-clock", "changed-admission", "changed-consumer-receipt",
+])
 def test_physical_v4_corpus_row_handoff_requires_the_same_current_training_binding(
         source_bound_physical_context_packet, selection, monkeypatch):
     from inspect import signature
@@ -4681,17 +4708,23 @@ def test_physical_v4_corpus_row_handoff_requires_the_same_current_training_bindi
             admitted["at_time_utc"] = _physical_v4_review_time_offset(current["at_time_utc"], 1)
 
         closed = _change_input_on_physical_law_close(monkeypatch, packet, change_admission)
+    elif selection == "changed-consumer-receipt":
+        def change_row(receipt):
+            receipt["rows"][0]["canonical_ir_sha256"] = "0" * 64
+
+        closed = _change_consumer_receipt_on_physical_law_close(monkeypatch, packet, consumer, change_row)
     if selection != "current":
         error = {
             "split-blocked": "ready reviewed training consumer binding required",
             "other-clock": "physical review and training admission evaluation times differ",
             "changed-admission": "training consumer admission inputs changed during physical replay",
+            "changed-consumer-receipt": "training consumer receipt changed during physical replay",
         }[selection]
         try:
             with pytest.raises(ValueError, match=error):
                 prepare()
         finally:
-            if selection == "changed-admission":
+            if selection in ("changed-admission", "changed-consumer-receipt"):
                 assert len(closed) == 1
         return
 
@@ -4723,6 +4756,7 @@ def test_physical_v4_corpus_row_handoff_requires_the_same_current_training_bindi
     ("other-clock", "physical review and heldout admission evaluation times differ"),
     ("other-graph", "reviewed corpus selection belongs to a different reviewed graph CID or digest"),
     ("changed-exposure", "heldout evaluation consumer exposure changed during physical replay"),
+    ("changed-consumer-receipt", "heldout evaluation consumer receipt changed during physical replay"),
     ("changed-review", "current review selection changed during physical replay"),
     ("changed-split-policy", "split implementation changed since import"),
 ])
@@ -4786,12 +4820,18 @@ def test_physical_v4_corpus_row_handoff_requires_the_same_current_heldout_bindin
                 monkeypatch.setattr(Path, "read_bytes", read_changed_split_policy)
 
         closed = _change_input_on_physical_law_close(monkeypatch, packet, change_heldout_inputs)
+    elif selection == "changed-consumer-receipt":
+        def change_mask(receipt):
+            assert receipt["evaluation_gold_mask"] == 0
+            receipt["evaluation_gold_mask"] = 1
+
+        closed = _change_consumer_receipt_on_physical_law_close(monkeypatch, packet, consumer, change_mask)
     if error is not None:
         try:
             with pytest.raises(ValueError, match=error):
                 prepare()
         finally:
-            if selection in changed:
+            if selection in (*changed, "changed-consumer-receipt"):
                 assert len(closed) == 1
         if selection == "changed-split-policy":
             assert policy_reads == [consumer._SPLIT_SOURCE_PATH]
@@ -5740,6 +5780,27 @@ def test_source_bound_physical_context_replays_both_independent_inputs(source_bo
         unit["occurrence"]["record_cid"] for unit in declaration["units"]]
     assert len({row["law_row_ordinal"] for row in rows}) == 1
     assert context["dependency_role"] == "physical-source-cache-crosswalk-evidence-only/v1"
+    assert context["release_ready"] is context["proof_verified"] is context["native_execution_performed"] is False
+
+
+def test_source_bound_physical_context_replays_package_relative_graph(tmp_path_factory):
+    from ipfs_datasets_py.logic.autoformal import (
+        corpus_parent_occurrence_adapter as producer_pins,
+        legal_release_coordinator_v1 as release,
+    )
+    from tests.unit.logic.autoformal import test_corpus_source_bindings as sources
+
+    history = sources.portable_complete_mixed_handoff_case.__wrapped__(tmp_path_factory)
+    profile = producer_pins.PACKAGE_RELATIVE_PRODUCER_PINS_V1
+    history["arguments"]["producer_pin_profile"] = profile
+    packet = _source_bound_physical_context_packet(
+        tmp_path_factory.mktemp("physical-portable-graph"), source_history_case=history)
+    graph = packet["control"]["graph"]
+    assert producer_pins._producer_pin_profile(graph["producer_pins"]) == profile
+    context = release.validate_reviewed_physical_realization_context_v2(
+        packet["raw"], expected_request_sha256=packet["request_sha256"], **packet["source_options"])
+    assert context["graph_sha256"] == packet["request"]["pins"]["graph"]
+    assert context["bound_component_inputs_sha256"] == packet["source_options"]["expected_bound_component_inputs_sha256"]
     assert context["release_ready"] is context["proof_verified"] is context["native_execution_performed"] is False
 
 
@@ -6817,6 +6878,7 @@ def test_physical_replay_requires_the_reviewed_hf_graph_and_law(
 
 @pytest.mark.parametrize("damage", [
     "node-companion", "edge-identity", "flat-edge-endpoint", "scope-instrument-label",
+    "non-scope-instrument-label", "edge-instrument-label",
 ])
 def test_physical_v4_refuses_hf_graph_different_from_independently_reviewed_graph(
         physical_closure_material_v3, damage):

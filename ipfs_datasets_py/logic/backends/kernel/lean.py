@@ -1997,12 +1997,18 @@ class LeanKernelBackend:
             raise LeanKernelError("native identity observation cancelled before version execution")
         if deadline is not None and time.monotonic() >= deadline:
             raise LeanKernelError("native identity observation exhausted the request deadline")
-        if self._native_identity_probe is not None:
-            identity = self._native_identity_probe()
+        if check_policy is not None:
+            check_policy()
+        configured_version = self.backend_version
+        identity_probe = self._native_identity_probe
+        if identity_probe is not None:
+            identity = identity_probe()
             if not isinstance(identity, LeanNativeIdentity):
                 raise LeanKernelError("trusted native identity probe must return LeanNativeIdentity")
         else:
             probe = self._runner.probe(self.executable, runtime=ToolRuntime.NATIVE)
+            if check_policy is not None:
+                check_policy()
             if not probe.available:
                 raise LeanKernelError("native Lean executable is unavailable")
             path, digest, size, before = _native_executable_snapshot(probe.executable_path)
@@ -2050,7 +2056,7 @@ class LeanKernelBackend:
                 self._native_identity_cache = identity
         if _unambiguous_lean_version(identity.version_stdout) != identity.actual_version:
             raise LeanKernelError("native identity requires one unambiguous Lean version observation")
-        if self.backend_version not in {"lean", "lean4", "unknown"} and self.backend_version != identity.actual_version:
+        if configured_version not in {"lean", "lean4", "unknown"} and configured_version != identity.actual_version:
             raise LeanKernelError("configured Lean version does not match the observed native version")
         return identity
 
@@ -2192,8 +2198,10 @@ class LeanKernelBackend:
         self._validate_request(request)
         execution_started = time.monotonic()
         request_deadline = execution_started + request.bounds.timeout_ms / 1000
-        # One policy governs source screening, native dispatch, the dependency
-        # report and the published receipt, even when probes call back into us.
+        # Keep one configuration and policy across the request's callbacks.
+        executable, configured_version = self.executable, self.backend_version
+        native_probe, identity_probe = self._native_probe, self._native_identity_probe
+        incomplete_disposition = self.incomplete_disposition
         approved_axioms = _approved_axioms(self.approved_axioms)
         approved_imports = _approved_imports(self.approved_imports)
         policy_digest = lean_axiom_policy_digest(approved_axioms, approved_imports)
@@ -2205,6 +2213,10 @@ class LeanKernelBackend:
         child_slots = runner.child_process_slots if managed else None
 
         def require_current_policy() -> None:
+            if (self.executable != executable or self.backend_version != configured_version
+                    or self._native_probe is not native_probe or self._native_identity_probe is not identity_probe
+                    or self.incomplete_disposition is not incomplete_disposition):
+                raise LeanKernelError("Lean compiler configuration changed during the request")
             if (self._runner is not runner or self._managed_resource_runner is not managed
                     or self._require_native_lifecycle is not require_lifecycle):
                 raise LeanKernelError("Lean runner or resource profile changed during the request")
@@ -2222,6 +2234,7 @@ class LeanKernelBackend:
         source, _source_format, translation = _payload_source(request)
         binding = LeanSourceBinding.bind(request, source)
         pre_cancelled = _tool_is_cancelled(cancellation)
+        require_current_policy()
         capability = (DualPlaneCapability(kernel_id=self.backend_id,
             native=KernelCapabilityState.unavailable(plane=CapabilityPlane.NATIVE, kernel_id=self.backend_id,
                 reason="request cancelled before native identity or proof execution"),
@@ -2276,7 +2289,7 @@ class LeanKernelBackend:
                 identity = None
                 capability = replace(capability, native=KernelCapabilityState.unavailable(
                     plane=CapabilityPlane.NATIVE, kernel_id=self.backend_id,
-                    reason=str(error), executable=self.executable))
+                    reason=str(error), executable=executable))
         require_current_policy()
         if resolved_plane is CapabilityPlane.NATIVE:
             plane_state = capability.native
@@ -2293,11 +2306,11 @@ class LeanKernelBackend:
                     cpu_slots, child_slots, request.bounds.max_memory_bytes,
                 )
             toolchain = KernelToolchainBinding(
-                toolchain_id=f"toolchain:lean:native:{self.backend_version}",
+                toolchain_id=f"toolchain:lean:native:{configured_version}",
                 kernel_id=self.backend_id,
                 plane=CapabilityPlane.NATIVE,
-                executable=identity.resolved_executable if identity is not None else plane_state.executable or self.executable,
-                version=identity.actual_version if identity is not None else plane_state.version or self.backend_version,
+                executable=identity.resolved_executable if identity is not None else plane_state.executable or executable,
+                version=identity.actual_version if identity is not None else plane_state.version or configured_version,
                 command_template=" ".join(_native_compiler_argv("{lean}", "{source_file}", cpu_slots)),
                 metadata=FrozenMap(metadata),
             )
@@ -2308,12 +2321,12 @@ class LeanKernelBackend:
                 else capability.browser or capability.wasm
             )
             toolchain = KernelToolchainBinding(
-                toolchain_id=f"toolchain:lean:{resolved_plane.value}:{self.backend_version}",
+                toolchain_id=f"toolchain:lean:{resolved_plane.value}:{configured_version}",
                 kernel_id=self.backend_id,
                 plane=resolved_plane,
                 executable=plane_state.executable,
                 module_id=plane_state.module_id or "lean4-wasm",
-                version=plane_state.version or self.backend_version,
+                version=plane_state.version or configured_version,
                 command_template="wasm-kernel://{module_id}",
             )
 
@@ -2370,7 +2383,7 @@ class LeanKernelBackend:
             return finish_without_compile(ResultStatus.UNAVAILABLE, reason)
 
         if incomplete:
-            disposition = self.incomplete_disposition
+            disposition = incomplete_disposition
             reason = "; ".join(incomplete)
             receipt = LeanKernelReceipt(
                 **receipt_bindings,
@@ -2496,6 +2509,7 @@ class LeanKernelBackend:
             cpu_seconds=min(limits.cpu_seconds or remaining_seconds, remaining_seconds),
             max_output_bytes=remaining_output_bytes))
         process = runner.run(tool_request, cancellation=cancellation, runtime=ToolRuntime.NATIVE)
+        require_current_policy()
         usage = _usage_from_process(process)
         if process.command != tool_request.argv:
             accepted, axiom_report = False, None
@@ -2549,7 +2563,7 @@ class LeanKernelBackend:
             reason = "aggregate backend request output allowance exceeded"
         elif not accepted:
             if axiom_report is not None and axiom_report.contains_sorry_ax:
-                if self.incomplete_disposition is LeanAuthorityDisposition.DOWNGRADE:
+                if incomplete_disposition is LeanAuthorityDisposition.DOWNGRADE:
                     status = ResultStatus.CANDIDATE
                     reason = "lean axiom report contains sorryAx"
                 else:

@@ -1246,15 +1246,15 @@ def _reviewed_source_bound_preservation_policy():
         _fail("fixed source-bound reviewed preservation domain required")
 
 
-def _reviewed_bound_preservation_pins(baseline, graph):
+def _reviewed_bound_preservation_pins(baseline, graph, bound_component_inputs):
     """Retain the validated graph and source replayers through child preparation."""
+    from . import corpus_norm_definition_adapter as graph_owner
+
     pins = dict(baseline)
-    identity = graph["admission_record"]["bound_component_identity"]
-    for producer_pins in (graph["producer_pins"], identity["producer_pins"]):
-        for path, digest in producer_pins.items():
-            if (path in pins and pins[path] != digest) or _sha(Path(path).read_bytes()) != digest:
-                _fail("source-bound preservation producer observations disagree or changed")
-            pins[path] = digest
+    for path, digest in graph_owner._reviewed_source_bound_graph_local_pins(graph, bound_component_inputs).items():
+        if (path in pins and pins[path] != digest) or _sha(Path(path).read_bytes()) != digest:
+            _fail("source-bound preservation producer observations disagree or changed")
+        pins[path] = digest
     return pins
 
 
@@ -1591,7 +1591,7 @@ def _reviewed_mixed_preservation_operation(graph, admission, args, kwargs, *, ex
             ("bound_component_identity", "bound_component_inputs_sha256")}
         if offered is not None:
             project_options["offered"] = offered
-        pins = _reviewed_bound_preservation_pins(baseline_pins, checked_graph)
+        pins = _reviewed_bound_preservation_pins(baseline_pins, checked_graph, detached["bound_component_inputs"])
     result = _reviewed_mixed_preservation_project(checked_graph, detached["admission"], bound.arguments,
         owners, pins, commitment, expected_graph_sha256, expected_admission_sha256, toolchain, **project_options)
     if offered is not None and result != offered:
@@ -1600,7 +1600,8 @@ def _reviewed_mixed_preservation_operation(graph, admission, args, kwargs, *, ex
             or admission_owner.norm._parent_review_fingerprint(detached) != commitment
             or _reviewed_preservation_pins(owners) != baseline_pins
             or (source_bound and (graph_owner.norm_definition_graph_sha256(checked_graph) != expected_graph_sha256
-                or _reviewed_bound_preservation_pins(baseline_pins, checked_graph) != pins))
+                or _reviewed_bound_preservation_pins(
+                    baseline_pins, checked_graph, detached["bound_component_inputs"]) != pins))
             or (offered is not None and admission_owner.norm._parent_review_fingerprint(
                 _reviewed_preservation_offered(offered)) != offered_commitment)):
         _fail("mixed preservation inputs, project or producer changed during operation")
@@ -2334,7 +2335,8 @@ def _reviewed_definition_realization_callbacks(owners, *, definition_application
         functions += (prepare_reviewed_source_bound_definition_realization_corpus_v2,
             validate_reviewed_source_bound_definition_realization_corpus_v2,
             validate_reviewed_source_bound_norm_preservation_corpus_v4, _reviewed_source_bound_preservation_policy,
-            _reviewed_bound_preservation_pins, owners[0].validate_reviewed_source_bound_norm_graph_v4,
+            _reviewed_bound_preservation_pins, owners[0]._reviewed_source_bound_graph_local_pins,
+            owners[0].validate_reviewed_source_bound_norm_graph_v4,
             corpus_source_bindings.validate_bound_norm_component_for_admission_v1)
     if definition_application_profile is not None:
         from ..syntax_core import algebra, ast
@@ -2465,7 +2467,8 @@ def _reviewed_definition_realization_operation(preservation, graph, admission, a
         if (fingerprint(original_inputs()) != commitment or fingerprint(detached) != commitment
                 or _reviewed_definition_application_pins(owners, definition_application_profile) != baseline_pins
                 or (source_pins is not None
-                    and _reviewed_bound_preservation_pins(baseline_pins, detached["graph"]) != source_pins)
+                    and _reviewed_bound_preservation_pins(
+                        baseline_pins, detached["graph"], detached["bound_component_inputs"]) != source_pins)
                 or _reviewed_definition_realization_callbacks(owners, **callback_options) != callbacks
                 or owners[2].AUTHORITY != authority or owners[2].FALSE_FLAGS != false_flags
                 or (offered is not None and fingerprint(_reviewed_preservation_offered(offered)) != offered_commitment)):
@@ -2521,7 +2524,8 @@ def _reviewed_definition_realization_operation(preservation, graph, admission, a
             _fail("source-bound graph differs from independent bound component pin")
         project_options["source_binding"] = {key: admission_record[key] for key in
             ("bound_component_identity", "bound_component_inputs_sha256")}
-        source_pins = _reviewed_bound_preservation_pins(baseline_pins, detached["graph"])
+        source_pins = _reviewed_bound_preservation_pins(
+            baseline_pins, detached["graph"], detached["bound_component_inputs"])
         fence()
     signature = inspect.signature(owners[1].assess_reviewed_norm_admission_v3)
     bound = signature.bind(*detached["args"], **detached["kwargs"])

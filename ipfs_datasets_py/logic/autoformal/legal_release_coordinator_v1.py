@@ -432,8 +432,10 @@ def _require_hf_reviewed_graph_v4(release, descriptors, reviewed_graph, *, revie
                           and (legal_id or "") == row["legal_id"]
                           and body["entry_cid"] == entry_cid and body["family"] == family
                           and _canonical(body[companion]) == _canonical(expected), error)
-                    if family == "graph_nodes" and expected["node_type"] == "scope" and legal_id:
-                        _need(legal_id == reviewed_instrument_id, error + ": scope instrument label differs")
+                    # Every row belongs to the same reviewed instrument. The
+                    # optional label is also used outside the graph payload.
+                    if legal_id:
+                        _need(legal_id == reviewed_instrument_id, error + ": graph instrument label differs")
     _need(not any(remaining.values()), error)
 
 
@@ -1706,7 +1708,7 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
     core_validator = selected_core()
     bound_source_pins = None
     if _bound_source_options is not None:
-        from . import corpus_source_bindings as sources
+        from . import corpus_parent_occurrence_adapter as producer_profiles, corpus_source_bindings as sources
 
         bound_source_pins = sources._pins()
 
@@ -2085,7 +2087,10 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
                 opened = core_replay(captured_context)
                 _need(len(captured_context) == 1, "one complete checked physical replay context required")
             if bound_source_pins is not None:
-                _need(opened["bound_component_identity"]["producer_pins"] == bound_source_pins,
+                bound_wire = opened["bound_component_identity"]["producer_pins"]
+                pin_profile = producer_profiles._producer_pin_profile(bound_wire, label="bound component producer")
+                _need(bound_wire == producer_profiles._scope_producer_pins(
+                    bound_source_pins, pin_profile, owner_file=__file__),
                       "bound source producer pins differ from the opened component")
             if dual_view:
                 join = _load_dual_view_join(artifact("source_span_entity_join", "source_span_entity_join"),
@@ -4154,9 +4159,13 @@ def _prepare_reviewed_corpus_consumer_handoff(request_raw, *, expected_request_s
     # The consumer and physical replay each validate their inputs. They may
     # use the same bounded source opening within this one handoff.
     openings = _physical_source_openings()
-    prepared = consumer.validate_reviewed_source_span_consumer_binding_v3(
+    validated_receipt = consumer.validate_reviewed_source_span_consumer_binding_v3(
         consumer_binding, consumer_rows, split_manifest=split_manifest, admission_inputs=admitted,
         exposure_records=exposure_records, bound_component_inputs=bound_component_inputs, _opening_reuse=openings)
+    # Physical replay has its own reads and observers. Build the handoff from
+    # the validated consumer receipt as it stood before that work.
+    receipt_raw = consumer._preflight(validated_receipt)
+    prepared = json.loads(receipt_raw)
     _need(prepared["status"] == "ready" and prepared["operation"] == operation
           and operation in prepared["permitted_uses"], f"ready reviewed {label} consumer binding required")
     _need(prepared["admission_inputs_sha256"] == admission_inputs_sha256
@@ -4258,6 +4267,8 @@ def _prepare_reviewed_corpus_consumer_handoff(request_raw, *, expected_request_s
             **{name: checked[name] for name in ("checked_under_explicit_hypotheses", "formal_assumptions",
                                                "source_definition_premise_required", "fixture_only")},
         }
+    _need(consumer._preflight(validated_receipt) == receipt_raw,
+          f"{label} consumer receipt changed during physical replay")
     return fields, prepared
 
 

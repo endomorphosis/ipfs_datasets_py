@@ -706,21 +706,28 @@ def prepare_bound_norm_component_v1(binding_report, *, binding_replay_inputs,
 
 def prepare_bound_norm_component_v2(binding_report, *, binding_replay_inputs,
         expected_binding_manifest_sha256, unit_bindings, expected_unit_bindings_sha256,
-        norm_preparation_inputs, expected_norm_preparation_inputs_sha256):
+        norm_preparation_inputs, expected_norm_preparation_inputs_sha256, producer_pin_profile=None):
     """Replay current declared source tuples against exact mixed-sort V3 preparation.
 
     This profile retains the original unresolved source contexts and requires the
     same complete explicit replacement context as V1. It yields preparation
     evidence without granting review, proof or application authority.
+    The package-relative option requires portable source and meaning reports.
     """
     return _prepare_bound_norm_component(binding_report, binding_replay_inputs=binding_replay_inputs,
         expected_binding_manifest_sha256=expected_binding_manifest_sha256, unit_bindings=unit_bindings,
         expected_unit_bindings_sha256=expected_unit_bindings_sha256, norm_preparation_inputs=norm_preparation_inputs,
-        expected_norm_preparation_inputs_sha256=expected_norm_preparation_inputs_sha256, mixed_sort=True)
+        expected_norm_preparation_inputs_sha256=expected_norm_preparation_inputs_sha256, mixed_sort=True,
+        producer_pin_profile=producer_pin_profile)
 
 
 def _bound_norm_source_pins(official):
     return _pins(official=True) if official else _pins()
+
+
+def _bound_norm_input_producer_pins(preparation_inputs):
+    history_replay = preparation_inputs['binding_replay_inputs']['history_replay_inputs']
+    return _bound_norm_source_pins(_replay_is_official(history_replay))
 
 
 def _require_bound_context(old_context, supplied, *, official):
@@ -769,7 +776,8 @@ def _require_operative_source_region(choice, occurrence, catalog):
 def _prepare_bound_norm_component(binding_report, *, binding_replay_inputs,
         expected_binding_manifest_sha256, unit_bindings, expected_unit_bindings_sha256,
         norm_preparation_inputs, expected_norm_preparation_inputs_sha256, mixed_sort,
-        check_detached_source=None, observe_verified_opening=None, read_verified_opening=None):
+        producer_pin_profile=None, check_detached_source=None, observe_verified_opening=None,
+        read_verified_opening=None):
     from . import legal_norm_content_adjudication_v1 as admission
     from . import legal_norm_interpretation_review_v1 as norm
 
@@ -785,6 +793,10 @@ def _prepare_bound_norm_component(binding_report, *, binding_replay_inputs,
         norm_pins = admission._reviewed_pins
         schema = 'legal-bound-norm-component-preparation/v1'
         profile = 'declared-source-binding-to-complete-norm-preparation/v1'
+
+    if producer_pin_profile is not None and (not mixed_sort or type(producer_pin_profile) is not str
+            or producer_pin_profile != base.PACKAGE_RELATIVE_PRODUCER_PINS_V1):
+        _fail('unsupported bound component producer pin profile')
 
     replay_fields = {'history_report', 'history_replay_inputs', 'binding_registry',
         'binding_policy', 'binding_groups', 'expected_history_manifest_sha256',
@@ -811,6 +823,9 @@ def _prepare_bound_norm_component(binding_report, *, binding_replay_inputs,
         checked = read_verified_opening()
     if _digest(checked['manifest']) != expected_binding_manifest_sha256:
         _fail('current source binding manifest differs from independently selected root')
+    if (producer_pin_profile is not None
+            and base._producer_pin_profile(checked['manifest']['producer_pins']) != producer_pin_profile):
+        _fail('portable bound component requires a portable source binding report')
     if observe_verified_opening is not None:
         observe_verified_opening(checked)
     inputs = detached['norm_preparation_inputs']
@@ -929,6 +944,8 @@ def _prepare_bound_norm_component(binding_report, *, binding_replay_inputs,
         from . import legal_relational_report_transport as transport
 
         pin_profile = base._producer_pin_profile(prepared_norm_pins, label='reviewed norm producer')
+        if producer_pin_profile is not None and pin_profile != producer_pin_profile:
+            _fail('portable bound component requires a portable reviewed meaning preparation')
         expected_norm_pins = transport.scoped_producer_pins(original_norm_pins, pin_profile)
     else:
         original_norm_pins = expected_norm_pins = prepared_norm_pins
@@ -944,7 +961,8 @@ def _prepare_bound_norm_component(binding_report, *, binding_replay_inputs,
         'norm_preparation_inputs_sha256': expected_norm_preparation_inputs_sha256,
         'context_bindings': context_bindings, 'norm_preparation': prepared,
         'norm_preparation_sha256': admission.norm_content_adjudication_sha256(prepared),
-        'producer_pins': pins, 'original_binding_report_unchanged': True,
+        'producer_pins': base._scope_producer_pins(pins, producer_pin_profile, owner_file=__file__),
+        'original_binding_report_unchanged': True,
         'context_scope': ('original official contexts or explicit references for unavailable requirements'
             if official else 'new explicit source context declarations only; original unavailable contexts retained'),
         'semantic_use_eligible': False, 'training_mask': 0, 'evaluation_gold_mask': 0,
@@ -968,14 +986,19 @@ def validate_bound_norm_component_v1(report, *args, expected_report_sha256, **kw
 def validate_bound_norm_component_v2(report, *args, expected_report_sha256, **kwargs):
     """Regenerate complete V3 preparation and its current source binding."""
     return _validate_bound_norm_component(prepare_bound_norm_component_v2, report, *args,
-        expected_report_sha256=expected_report_sha256, **kwargs)
+        expected_report_sha256=expected_report_sha256, _allow_portable_pins=True, **kwargs)
 
 
-def _validate_bound_norm_component(prepare, report, *args, expected_report_sha256, **kwargs):
+def _validate_bound_norm_component(prepare, report, *args, expected_report_sha256,
+        _allow_portable_pins=False, **kwargs):
     from . import legal_norm_interpretation_review_v1 as norm
     contracts.require_sha256(expected_report_sha256, 'independent bound component report FULL SHA256')
     if norm.norm_review_sha256(report) != expected_report_sha256:
         _fail('bound component report commitment differs')
+    if _allow_portable_pins:
+        profile = base._producer_pin_profile(report['producer_pins'], label='bound component producer')
+        if kwargs.setdefault('producer_pin_profile', profile) != profile:
+            _fail('selected bound component producer pin profile differs from report')
     expected = prepare(*args, **kwargs)
     if not norm._same(report, expected):
         _fail('bound component preparation differs from complete current regeneration')
@@ -1785,7 +1808,8 @@ def validate_bound_norm_component_for_admission_v1(bound_component_inputs, admis
             and application._replay_profile(history_inputs['genesis_inputs']['adjudication_replay_inputs'])
             and all(application._replay_profile(step['adjudication_replay_inputs']) for step in steps))
         checked = _validate_bound_norm_component(prepare_from_detached_source, detached['report'],
-            expected_report_sha256=report_sha, **detached['preparation_inputs'])
+            expected_report_sha256=report_sha, _allow_portable_pins=admission_version == 'v3',
+            **detached['preparation_inputs'])
     except (ValueError, TypeError, KeyError, IndexError, OverflowError, RecursionError) as error:
         raise contracts.CorpusContractError('bound component current replay failed: ' + str(error)) from error
 
@@ -1823,7 +1847,9 @@ def validate_bound_norm_component_for_admission_v1(bound_component_inputs, admis
     if (fingerprint(current_source_binding_trust) != trust_commitment
             or fingerprint(current_trust) != trust_commitment):
         _fail('current source binding trust changed during validation')
-    if checked['producer_pins'] != pins or _bound_norm_source_pins(official) != pins:
+    profile = base._producer_pin_profile(checked['producer_pins'], label='bound component producer')
+    if (checked['producer_pins'] != base._scope_producer_pins(pins, profile, owner_file=__file__)
+            or _bound_norm_source_pins(official) != pins):
         _fail('source binding producers changed during bound component validation')
 
     identity = {key: checked[key] for key in ('schema', 'profile', 'binding_manifest_sha256',

@@ -7148,6 +7148,48 @@ def test_reviewed_llama_replays_matched_source_and_TRAIN_context(reviewed_llama_
         _compare_qwen_context(source, rich, **operands)
 
 
+@pytest.mark.parametrize("family", ("qwen", "llama"))
+@pytest.mark.parametrize("damage", (
+    "missing_pipeline", "malformed_digest", "boolean_size", "oversized_pipeline",
+    "unsupported_kind", "extra_field",
+))
+def test_reviewed_context_comparison_refuses_shared_invalid_tokenizer_contract(
+        request, family, damage, monkeypatch):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics
+
+    if family == "qwen":
+        panels = request.getfixturevalue("reviewed_Qwen2_context_comparison_panels")
+        source, rich, operands = panels.source, panels.rich, panels.splits
+        compare = _compare_qwen_context
+    else:
+        source, rich, operands = request.getfixturevalue("reviewed_llama_context_replay_panels")
+        compare = _compare_llama_context
+
+    forged = []
+    for artifact in (source, rich):
+        offered = artifact.to_dict()
+        call = offered["metadata"]["source_generation_observation"]["last_call"]
+        tokenizer = call["input_receipt"]["tokenizer_contract"]
+        if damage == "missing_pipeline":
+            del tokenizer["pipeline_sha256"]
+        elif damage == "malformed_digest":
+            tokenizer["pipeline_sha256"] = "not-a-digest"
+        elif damage == "boolean_size":
+            tokenizer["pipeline_bytes"] = True
+        elif damage == "oversized_pipeline":
+            tokenizer["pipeline_bytes"] = 32 * 1024**2 + 1
+        elif damage == "unsupported_kind":
+            tokenizer["pipeline_kind"] = "unreviewed"
+        else:
+            tokenizer["extra_field"] = False
+        forged.append(_reseal_reviewed_retention(artifact, offered))
+
+    monkeypatch.setattr(legal_ir_semantic_metrics, "evaluate_complete_norm_payloads",
+                        lambda *_: pytest.fail("invalid matched tokenizer contract reached scoring"))
+    with pytest.raises(_producer_owner.InvalidEvaluationArtifactError, match="saved tokenizer contract"):
+        compare(*forged, **operands)
+
+
 @pytest.mark.parametrize(("damage", "diagnostic"), (
     ("cross_family", "matched source preparation"),
     ("deadline", "matched source preparation"),

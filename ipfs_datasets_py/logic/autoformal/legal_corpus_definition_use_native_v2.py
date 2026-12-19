@@ -4759,13 +4759,22 @@ def _reviewed_realization_source_binding(manifest, *, source_bound):
     return {key: manifest[key] for key in _REVIEWED_SOURCE_BOUND_REALIZATION_BINDINGS}
 
 
+def _require_native_bound_producer_pins(pins, identity):
+    from . import corpus_parent_occurrence_adapter as producers
+
+    wire = identity["producer_pins"]
+    profile = producers._producer_pin_profile(wire, label="bound component producer")
+    scoped = producers._scope_producer_pins(pins, profile, owner_file=__file__)
+    for path, digest in wire.items():
+        _need(scoped.get(path) == digest, "source-bound native producer pin differs: " + path)
+
+
 def _reviewed_source_bound_definition_realization_native_pins(owners, manifest, *, instance_identity_profile=None,
         definition_application_profile=None):
     selected = _reviewed_realization_kwargs(instance_identity_profile, definition_application_profile)
     _reviewed_definition_realization_native_manifest(manifest, owners[4], source_bound=True, **selected)
     pins = _observed_producer_pins(owners, manifest, reviewed=True)
-    for path, digest in manifest["bound_component_identity"]["producer_pins"].items():
-        _need(pins.get(path) == digest, "source-bound native producer pin differs: " + path)
+    _require_native_bound_producer_pins(pins, manifest["bound_component_identity"])
     key = (instance_identity_profile, definition_application_profile)
     expected = _REVIEWED_SOURCE_BOUND_REALIZATION_OPERATION_PINS.setdefault(key, dict(pins))
     _need(pins == expected, "source-bound native realization producers changed since first use")
@@ -5455,8 +5464,7 @@ def _reviewed_physical_definition_realization_native_pins(owners, manifest, *, i
     pins = _observed_producer_pins(owners, manifest, reviewed=True)
     current = shared._reviewed_preservation_pins(shared._reviewed_mixed_preservation_owners())
     if source_bound:
-        for path, digest in manifest["bound_component_identity"]["producer_pins"].items():
-            _need(pins.get(path) == digest, "source-bound physical native producer pin differs: " + path)
+        _require_native_bound_producer_pins(pins, manifest["bound_component_identity"])
     from . import legal_release_coordinator_v1 as physical_owner
     physical_pin = _sha(Path(physical_owner.__file__).read_bytes())
     _need(physical_pin == manifest["physical_context_owner_sha256"], "physical context owner differs from current Source")

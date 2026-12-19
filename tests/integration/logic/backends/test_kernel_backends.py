@@ -4509,6 +4509,72 @@ def test_lean_capability_observation_cannot_reselect_proof_policy(change):
     assert calls == []
 
 
+@pytest.mark.parametrize(("field", "phase"), [
+    ("unchanged", "availability"),
+    ("executable", "availability"),
+    ("backend_version", "availability"),
+    ("backend_version", "identity"),
+    ("executable", "compiler"),
+    ("_native_identity_probe", "compiler"),
+    ("backend_version", "after-compile"),
+    ("incomplete_disposition", "availability"),
+])
+def test_lean_request_keeps_one_compiler_configuration(field, phase):
+    """Modeled callbacks exercise configuration checks at request boundaries."""
+    from ipfs_datasets_py.logic.backends.process import BoundedToolRunner
+
+    modeled, calls = _process_runner(_axiom_message("'wanted' does not depend on any axioms"))
+    probes = []
+    replacement_calls = []
+    identity = _fictional_native_identity()
+
+    def observe_replacement():
+        replacement_calls.append(True)
+        return identity
+
+    replacements = {
+        "executable": "another-configured-lean",
+        "backend_version": "unknown",
+        "_native_identity_probe": observe_replacement,
+        "incomplete_disposition": LeanAuthorityDisposition.DOWNGRADE,
+    }
+
+    def change_at(boundary):
+        if field != "unchanged" and phase == boundary:
+            setattr(backend, field, replacements[field])
+
+    def availability():
+        change_at("availability")
+        return _available_native("lean", "lean")
+
+    def observe_identity():
+        probes.append(True)
+        change_at("identity" if len(probes) == 1 else "after-compile")
+        return identity
+
+    class SelectedRunner(BoundedToolRunner):
+        def run(self, request, **kwargs):
+            result = modeled.run(request, **kwargs)
+            change_at("compiler")
+            return result
+
+    backend = LeanKernelBackend(
+        executable="selected-lean", backend_version=identity.actual_version,
+        runner=SelectedRunner(), native_probe=availability, native_identity_probe=observe_identity,
+    )
+    request = _request(family="lean4", encoding="lean4", source="theorem wanted : True := by trivial\n",
+        expected_declaration="wanted", expected_proposition="True")
+    if field == "unchanged":
+        outcome = backend.run(request)
+        assert outcome.receipt.accepted and len(calls) == 1 and len(probes) == 2
+        assert outcome.receipt.native_identity == identity
+        return
+    with pytest.raises(LeanKernelError, match="compiler configuration"):
+        backend.run(request)
+    assert len(calls) == int(phase in {"compiler", "after-compile"})
+    assert replacement_calls == []
+
+
 @pytest.mark.parametrize("field", ["unchanged", "command", "source", "extra-file", "memory", "threads"])
 def test_lean_dispatch_checks_the_prepared_request_against_the_selected_proof(field):
     """Both the modeled compiler and the returned command follow the prepared request."""

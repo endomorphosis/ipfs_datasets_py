@@ -564,6 +564,58 @@ def test_subprocess_executor_is_explicitly_injectable(tmp_path: Path) -> None:
     assert result.stdout.strip() == "explicit"
 
 
+@pytest.mark.parametrize("pipe_name", ["stdout", "stderr"])
+@pytest.mark.parametrize(("fault", "diagnostic"), [
+    ("close_error", "native pipe close failed: OSError"),
+    ("eof_pending", "native pipe EOF was not observed"),
+    ("close_pending", "native pipe reader did not finish"),
+])
+def test_plain_subprocess_refuses_incomplete_pipe_capture(tmp_path, pipe_name, fault, diagnostic):
+    release = threading.Event()
+    closed = threading.Event()
+
+    class ObservedPipe:
+        def __init__(self, pipe):
+            self.pipe = pipe
+
+        def read(self, size):
+            data = self.pipe.read(size)
+            if not data and fault == "eof_pending":
+                release.wait(timeout=5)
+            return data
+
+        def close(self):
+            try:
+                if fault == "close_pending":
+                    release.wait(timeout=5)
+                self.pipe.close()
+                if fault == "close_error":
+                    raise OSError("injected pipe close failure")
+            finally:
+                closed.set()
+
+    def spawn(*args, **kwargs):
+        process = subprocess.Popen(*args, **kwargs)
+        setattr(process, pipe_name, ObservedPipe(getattr(process, pipe_name)))
+        return process
+
+    runner = _runner(tmp_path, SubprocessExecutor(popen=spawn))
+    try:
+        result = runner.run(ToolRunRequest(
+            argv=(PYTHON, "-c", "import sys; print('out'); print('err', file=sys.stderr)"),
+            limits=ToolRunLimits(timeout_seconds=5, termination_grace_seconds=0.05),
+        ))
+    finally:
+        release.set()
+        assert closed.wait(timeout=5)
+
+    assert result.returncode == 0
+    assert (result.stdout, result.stderr) == ("out\n", "err\n")
+    assert result.workspace_cleaned
+    assert not result.ok
+    assert diagnostic in result.error
+
+
 @pytest.mark.skipif(not Path('/proc/self/stat').is_file(), reason='Linux RSS guard')
 @pytest.mark.parametrize('spawn_child', [False, True])
 def test_resident_memory_guard_terminates_whole_tree(tmp_path, spawn_child):

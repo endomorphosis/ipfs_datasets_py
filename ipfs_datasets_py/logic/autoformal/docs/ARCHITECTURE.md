@@ -760,6 +760,27 @@ in the population. It provides no vector or retrieval measurement. Older
 cohorts can omit the optional fields consistently. Rankings and scores may
 differ between methods.
 
+To ask whether an example has the same formula pattern, pass
+`predicate_pattern_profile="relational-predicate-pattern/v1"`. The
+default report stays unchanged. This option checks the closed Object
+and mixed relational fragments with their original typed expressions
+and complete role tables. Unsupported inputs, including nonempty extra
+premises or a malformed excluded row, stop the comparison.
+
+`predicate_pattern_exact` numbers predicates by first occurrence, keeps
+each occurrence in the same slot, and uses the typed alpha key for
+bound variables. It retains quantifier and modal scope, argument order,
+variable reuse, sorts and the ordered roles of each predicate. For example,
+`A(x) → A(y)` and `C(x) → C(y)` can share a pattern under corresponding
+binders. `C(x) → D(y)` cannot match that pattern. The comparison can
+also match distinct actions with the same roles. Use separate evidence
+for meaning, definitions, source correspondence and applicability.
+
+At each cutoff an eligible match counts once per query. Abstentions
+stay in the full denominator. Conditional rates use only queries with
+an available match and remain absent when no such query exists.
+A pattern match supplies no legal label, training mask or proof credit.
+
 For V4, pass the independently pinned current index and
 `eligibility_evidence` with its `expected_eligibility_evidence_sha256`
 using the retriever's checkpoint digest. Supply the exact `preparation`,
@@ -1959,6 +1980,11 @@ evidence. The default standalone output check permits omitted admission
 telemetry. A managed runner that observes native processes must return that
 observation. A saved v3 proof receipt alone cannot reconstruct the original
 pipe or process observations.
+
+The shared subprocess runner verifies that both output readers have finished,
+observed EOF and recorded no pipe errors before reporting a successful run.
+An incomplete capture keeps the observed exit code and bounded output for
+diagnostics. It makes the result ineligible for Lean identity or proof checks.
 
 When rebuilding a `LeanKernelOutcome`, keep the capability record for
 the same kernel as the receipt. Accepted proofs require an available

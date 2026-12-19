@@ -2328,11 +2328,30 @@ def _check_reviewed_generation_terminal(item, *, vocab, bos, eos, max_output_tok
              "invalid output contradicts its terminal or transport evidence")
 
 
+def _check_observed_tokenizer_contract(tokenizer, *, scope):
+    """Validate the closed saved pipeline contract and return its token IDs."""
+    from ipfs_datasets_py.logic.autoformal.training_cycle_inputs import MAX_REVIEWED_ARTIFACT_BYTES
+
+    if (set(tokenizer) != {"schema", "vocab_size", "bos_token_id", "eos_token_id",
+                           "pipeline_kind", "pipeline_sha256", "pipeline_bytes"}
+            or tokenizer["schema"] != "reviewed-decoder-tokenizer-contract/v2"
+            or tokenizer["pipeline_kind"] not in ("huggingface_fast", "fictional_fixed_byte")
+            or type(tokenizer["pipeline_sha256"]) is not str
+            or re.fullmatch(r"[0-9a-f]{64}", tokenizer["pipeline_sha256"]) is None
+            or type(tokenizer["pipeline_bytes"]) is not int
+            or not 0 < tokenizer["pipeline_bytes"] <= MAX_REVIEWED_ARTIFACT_BYTES):
+        raise InvalidEvaluationArtifactError(scope + " requires the saved tokenizer contract")
+    vocab, bos, eos = (tokenizer[field] for field in ("vocab_size", "bos_token_id", "eos_token_id"))
+    if (type(vocab) is not int or not 3 <= vocab <= 2**31
+            or type(bos) is not int or type(eos) is not int
+            or not 0 <= bos < vocab or not 0 <= eos < vocab or bos == eos):
+        raise InvalidEvaluationArtifactError(scope + " requires the saved tokenizer contract with valid IDs")
+    return vocab, bos, eos
+
+
 def _check_digest_omitted_retention_source_receipt(receipt):
     """Validate the saved source-only contract before comparing two receipts."""
-    from ipfs_datasets_py.logic.autoformal.training_cycle_inputs import (
-        MAX_REVIEWED_ARTIFACT_BYTES, REVIEWED_DECODER_SOURCE_PROFILE,
-    )
+    from ipfs_datasets_py.logic.autoformal.training_cycle_inputs import REVIEWED_DECODER_SOURCE_PROFILE
 
     def is_sha256(value):
         return type(value) is str and re.fullmatch(r"[0-9a-f]{64}", value) is not None
@@ -2359,21 +2378,6 @@ def _check_digest_omitted_retention_source_receipt(receipt):
             or not all(is_sha256(row[field]) for field in row_hashes)
             for row in receipt["row_commitments"]):
         raise InvalidEvaluationArtifactError("normal retention source input receipt lacks exact row commitments")
-
-    tokenizer = receipt["tokenizer_contract"]
-    if (set(tokenizer) != {"schema", "vocab_size", "bos_token_id", "eos_token_id",
-                          "pipeline_kind", "pipeline_sha256", "pipeline_bytes"}
-            or tokenizer["schema"] != "reviewed-decoder-tokenizer-contract/v2"
-            or tokenizer["pipeline_kind"] not in ("huggingface_fast", "fictional_fixed_byte")
-            or not is_sha256(tokenizer["pipeline_sha256"])
-            or type(tokenizer["pipeline_bytes"]) is not int
-            or not 0 < tokenizer["pipeline_bytes"] <= MAX_REVIEWED_ARTIFACT_BYTES):
-        raise InvalidEvaluationArtifactError("normal retention source input receipt lacks an exact tokenizer contract")
-    vocab, bos, eos = (tokenizer[field] for field in ("vocab_size", "bos_token_id", "eos_token_id"))
-    if (type(vocab) is not int or not 3 <= vocab <= 2**31
-            or type(bos) is not int or type(eos) is not int
-            or not 0 <= bos < vocab or not 0 <= eos < vocab or bos == eos):
-        raise InvalidEvaluationArtifactError("normal retention source input receipt has invalid tokenizer IDs")
 
 
 def compare_reviewed_source_span_retention(before, after, *, expected_before_sha256, expected_after_sha256, cache_source_epoch_profile=None):
@@ -2409,8 +2413,10 @@ def compare_reviewed_source_span_retention(before, after, *, expected_before_sha
     Completed full-wire observations must retain the candidate's exact
     canonical generated text. Digest-omitted observations replay strict
     saved-text assembly through the pure input owner. Both checks use the
-    stored artifacts and commitments. Source-only replay checks the recorded
-    access boundary and reconstructs the source context and wire digests.
+    stored artifacts and commitments. Replay checks the saved tokenizer
+    contract, including pipeline digest format and declared byte bounds.
+    Source-only replay checks the recorded access boundary and reconstructs
+    the source context and wire digests.
     Rich TRAIN comparisons additionally freeze the complete saved examples and
     commitments to the original signed TRAIN inputs. Normal rich producers join
     those examples to their saved generation input receipts and rebuild the
@@ -3428,6 +3434,7 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
             if digest_omitted_generation:
                 require("output_derivation" not in call,
                         "normal retention digest-omitted failed invocation cannot invent row derivations")
+        scope = "Llama cache comparison" if llama_cache_profiles else "normal retention"
         receipt = call.get("input_receipt")
         if receipt is not None:
             rows = payload["reference_population"]
@@ -3450,6 +3457,9 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
                     "normal retention input receipt differs from source generation commitments")
             if digest_omitted_generation:
                 _check_digest_omitted_retention_source_receipt(receipt)
+            tokenizer_scope = scope + " source input receipt" if digest_omitted_generation else scope
+            vocab, bos, eos = _check_observed_tokenizer_contract(
+                receipt["tokenizer_contract"], scope=tokenizer_scope)
             if rich:
                 try:
                     _check_observed_rich_retention_receipt(
@@ -3461,15 +3471,8 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
         else:
             require(call.get("completed") is False, "normal retention completed generation requires its input receipt")
         if call["completed"]:
-            contract = receipt["tokenizer_contract"]
-            vocab, bos, eos = (contract.get(key) for key in ("vocab_size", "bos_token_id", "eos_token_id"))
-            scope = "Llama cache comparison" if llama_cache_profiles else "normal retention"
-            require(contract.get("schema") == "reviewed-decoder-tokenizer-contract/v2"
-                    and type(vocab) is int and 3 <= vocab <= 2**31
-                    and type(bos) is int and type(eos) is int
-                    and 0 <= bos < vocab and 0 <= eos < vocab and bos != eos
-                    and 2 <= profile["max_output_tokens"] <= 65536,
-                    scope + " requires the saved tokenizer contract")
+            require(2 <= profile["max_output_tokens"] <= 65536,
+                    scope + " requires the saved output token budget")
             for item in raw:
                 try:
                     _check_reviewed_generation_terminal(item, vocab=vocab, bos=bos, eos=eos,
