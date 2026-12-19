@@ -1665,6 +1665,92 @@ def test_ranked_context_cannot_restore_a_reference_excluded_governing_definition
         prepare(*args, **kwargs)
 
 
+@pytest.fixture(params=["v3", "v4"])
+def ranked_unindexed_governing_definitions(request, rich_fixture_owners):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_eval_splits as splits
+
+    version = request.param
+    owner, query_owner = rich_fixture_owners
+    case = getattr(owner.fixtures, "reviewed_pair_fixture_" + version)()
+    inputs = case["preparation_inputs"]
+    body = inputs["body"]
+    manifest = splits.LegalIRSplitManifest.from_mapping(inputs["split_manifest"])
+    examples = {item.sample_id: item for item in manifest.examples}
+    additional, enrollments = {}, []
+    for identity, entry in inputs["endpoint_admissions"].items():
+        endpoints = [row for row in body["formal_endpoints"] if row["admission_id"] == identity]
+        indexed_units = {row["unit_id"] for row in endpoints}
+        lineage = examples[endpoints[0]["split_sample_id"]].lineage_group_id
+        [definition] = [unit for unit in entry["report"]["units"] if unit["unit_id"] not in indexed_units]
+        assert definition["kind"] == "definition"
+        row = {"id": identity + ":definition", "unit_id": definition["unit_id"],
+            "source_text": definition["source_text"], "canonical_ir": copy.deepcopy(definition["canonical_ir"])}
+        additional[identity] = row
+        enrollments.append(splits.LegalIRSplitExample.from_sample({"sample_id": row["id"],
+            "source_text": row["source_text"], "lineage_group_id": lineage,
+            "jurisdiction": definition["canonical_ir"]["governing_context"]["jurisdiction"]}))
+    manifest = splits.LegalIRSplitManifest(examples=(*manifest.examples, *enrollments),
+        assignments={**manifest.assignments, **{item.sample_id: "train" for item in enrollments}},
+        config_digest=manifest.config_digest, protected_splits=manifest.protected_splits,
+        metadata=manifest.metadata).to_dict()
+    inputs["split_manifest"] = manifest
+    digest = structured.reviewed_context_inputs_sha256
+    split_sha = inputs["expected_split_manifest_sha256"] = body["split_manifest_sha256"] = digest(manifest)
+    artifact_id = body["ledger_id"] + ":split"
+    [artifact] = [row for row in inputs["dependency_manifest"]["artifacts"] if row["artifact_id"] == artifact_id]
+    artifact["artifact_sha256"] = case["observed_artifacts"][artifact_id] = split_sha
+    owner._refresh_reviewed_pair_ledger(case, version)
+
+    args, kwargs = _fixed_vector_ranked_call(owner, query_owner, case, version)
+    for identity, row in additional.items():
+        supplied = kwargs["example_consumer_inputs"][identity]
+        supplied["rows"].append(row)
+        supplied["exposure_records"].append({"id": row["id"],
+            "source_text_sha256": hashlib.sha256(row["source_text"].encode()).hexdigest(),
+            "canonical_ir_sha256": digest(row["canonical_ir"]),
+            "target_exposure": "declared_supervised_training", "provenance_ref": "fictional TRAIN definition"})
+        supplied["expected_rows_sha256"] = digest(supplied["rows"])
+        supplied["expected_exposure_sha256"] = digest(supplied["exposure_records"])
+    return version, args, kwargs, additional
+
+
+def test_ranked_context_preserves_unindexed_reviewed_governing_definitions(ranked_unindexed_governing_definitions):
+    version, args, kwargs, definitions = ranked_unindexed_governing_definitions
+    build = getattr(structured, "build_reviewed_rich_context_candidates_" + version)
+    with pytest.raises(ValueError, match="one complete row per current formal-index unit required"):
+        build(*args, **kwargs)
+    prepare = getattr(structured, "prepare_reviewed_ranked_training_context_" + version)
+    prepared = prepare(*args, **kwargs)
+    context = prepared["context_inputs"]
+    digest = structured.reviewed_context_inputs_sha256
+    payload = getattr(structured, "consume_reviewed_contexts_" + version)(**context,
+        expected_query_rows_sha256=digest(context["query_rows"]),
+        expected_retrieval_rows_sha256=digest(context["retrieval_rows"]), consumer=lambda value: value)
+    assert prepared["selection_provenance"]["context_payload_sha256"] == digest(payload)
+    [query] = payload["rows"]
+    supplemental = {row["id"]: row for row in query["examples"]
+                    if row["selection_role"] == "governing_definition_of_training_example"}
+    assert set(supplemental) == {definition["id"] for definition in definitions.values()}
+    for definition in definitions.values():
+        actual = supplemental[definition["id"]]
+        assert actual["canonical_ir"] == definition["canonical_ir"]
+        assert actual["source_text"] == definition["source_text"]
+    assert not payload["legal_applicability_established"]
+
+
+def test_ranked_context_respects_reference_exclusion_for_unindexed_definition(ranked_unindexed_governing_definitions):
+    from ipfs_datasets_py.logic.autoformal.legal_norm_content_adjudication_v1 import norm_content_adjudication_sha256
+
+    version, args, kwargs, definitions = ranked_unindexed_governing_definitions
+    definition = next(iter(definitions.values()))
+    forbidden = {query["id"]: [norm_content_adjudication_sha256(definition["canonical_ir"])] for query in args[1]}
+    kwargs["retrieval_inputs"].update(forbidden_reference_formal_sha256s=forbidden,
+        expected_forbidden_reference_sha256=structured.joint.checkpoint_digest(forbidden))
+    prepare = getattr(structured, "prepare_reviewed_ranked_training_context_" + version)
+    with pytest.raises(ValueError, match="ranked context contains a reference-excluded TRAIN unit"):
+        prepare(*args, **kwargs)
+
+
 def test_rich_v4_live_joint_ranking_and_replay_ignore_ambient_cpu_autocast(rich_fixture_owners):
     torch = pytest.importorskip("torch")
     owner, query_owner = rich_fixture_owners

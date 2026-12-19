@@ -13453,6 +13453,26 @@ The saved comparison checks its current per-panel dataset-transfer
 metrics against the per-run summaries, keeping reference-free transfer
 diagnostics distinct from reviewed scoring.
 
+The physical checked-corpus collector replays each occurrence's exact
+preservation and companion declaration assignment from the executed Lean
+bindings. It verifies the build's formal assumptions and the two distinct
+uses of the shared corpus entry. The local collector rechecked all 94 files
+from the retained fictional build.
+
+The finite relational comparator retains the interpretations and truth
+observations actually evaluated. The installed Lean role witness proves
+both directional results with empty axiom lists. Conflating the two
+generated argument orders fails the corresponding proof check.
+
+Ordinary job preparation rechecks the selected ledger roots and limit
+after scheduler inspection and before exporting the request. Unrelated
+reservation changes within that scope remain valid.
+
+Ranked V3 and V4 context can use explicitly enrolled TRAIN definitions
+from the reviewed component even when those definitions have no ranking
+entry. Ranking still selects the indexed rows. Definition expansion keeps
+the original provenance and enforces the same reference exclusions.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer

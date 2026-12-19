@@ -1402,6 +1402,10 @@ jobs:
                 raise SystemExit(f"cannot retain the selected fixture packet: {error}") from error
 
         def read_checked_corpus(case, directory, receipt, packet):
+            from ipfs_datasets_py.logic.autoformal.legal_release_coordinator_v1 import (
+                _checked_corpus_occurrence_rows,
+            )
+
             pins = case.findall("./properties/property[@name='physical_checked_corpus_sha256']")
             try:
                 raw = read_selected_file(directory.parent / "checked-corpus-occurrences.json", 1024**2)
@@ -1422,34 +1426,34 @@ jobs:
                 if ([row["kind"] for row in rows] != ["definition", "norm", "norm"]
                         or units != json.loads(packet["project/corpus-manifest.json"])["units"]):
                     raise ValueError("unexpected whole-norm occurrence roster")
-                declarations = []
-                artifacts = {path: (receipt["artifact_bytes"][name], receipt["artifact_sha256"][name])
-                             for name, path in receipt["artifact_files"].items()}
-                for row, unit in zip(rows, units, strict=True):
-                    if (any(row[key] != unit[key] for key in ("kind", "complete_ir_sha256",
-                            "graph_ast_record_cid", "graph_unit_record_cid", "interpretation_record_cid"))
-                            or any(row["corpus_row"][key] != unit[key] for key in (
-                                "unit_id", "source_occurrence_cid", "source_version_cid", "document_revision"))):
-                        raise ValueError("occurrence differs from its compiled unit")
-                    checked = row["checked_declarations"]
-                    names = [proof["declaration"] for proof in checked]
-                    if not set(unit["preservation_obligations"]).issubset(names):
-                        raise ValueError("occurrence is missing preservation declarations")
-                    declarations.extend(names)
-                    for proof in checked:
-                        artifact = proof["compiled_artifact"]
-                        module = proof["declaration"].rpartition(".")[0].replace(".", "/")
-                        if (proof["axiom_dependencies"] != []
-                                or artifact["path"] != f"compiled/{module}.olean"
-                                or type(artifact["bytes"]) is not int
-                                or (artifact["bytes"], artifact["sha256"]) != artifacts[artifact["path"]]):
-                            raise ValueError("declaration differs from its checked artifact")
+                if corpus["formal_assumptions"] != receipt["formal_assumptions"]:
+                    raise ValueError("occurrence assumptions differ from the checked build")
+                # Include the companion declarations owned by the exact
+                # executed definition bindings, as well as each unit's
+                # preservation obligations.
+                bindings = json.loads(packet["executed-inputs/definition-realization-input-bindings.json"])
+                checked = {
+                    "ordered_unit_ids": [unit["unit_id"] for unit in units],
+                    "obligations": [
+                        {"declaration": name, "axiom_dependencies": dependencies}
+                        for name, dependencies in receipt["theorem_axiom_dependencies"].items()
+                    ],
+                    "compiled_artifacts": [
+                        {"path": path, "bytes": receipt["artifact_bytes"][name],
+                         "sha256": receipt["artifact_sha256"][name]}
+                        for name, path in receipt["artifact_files"].items()
+                    ],
+                }
+                expected_rows = _checked_corpus_occurrence_rows(
+                    units, [row["corpus_row"] for row in rows], checked, bindings,
+                )
+                if json.dumps(rows, sort_keys=True, allow_nan=False) != json.dumps(
+                        expected_rows, sort_keys=True, allow_nan=False):
+                    raise ValueError("checked occurrence declaration assignment differs from the executed project")
                 left, right = (row["corpus_row"] for row in rows[1:])
                 if (left["entry_cid"] != right["entry_cid"]
-                        or left["source_occurrence_cid"] == right["source_occurrence_cid"]
-                        or len(declarations) != len(receipt["conditional_theorems"])
-                        or set(declarations) != set(receipt["conditional_theorems"])):
-                    raise ValueError("repeated-use or checked declaration roster differs")
+                        or left["source_occurrence_cid"] == right["source_occurrence_cid"]):
+                    raise ValueError("repeated-use occurrence roster differs")
                 return raw
             except (KeyError, OSError, TypeError, ValueError) as error:
                 raise SystemExit(f"cannot retain the checked corpus: {error}") from error

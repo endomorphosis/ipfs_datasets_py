@@ -2542,6 +2542,19 @@ def _ordinary_preparation_binding_fields(binding):
     return root_paths, ledger, state, limit
 
 
+def _ordinary_preparation_ledger_snapshot(host, path, roots, limit):
+    raw = snapshot(path, host.MAX_LEDGER_BYTES)
+    ledger = _ordinary_preparation_decode(raw, 'existing ledger')
+    _ordinary_preparation_need(type(ledger) is dict
+        and set(ledger) == {'schema', 'roots', 'limit_bytes', 'reservations'}
+        and ledger['schema'] == host.SCHEMA and ledger['roots'] == roots
+        and all(type(root['device']) is int and type(root['inode']) is int for root in ledger['roots'])
+        and type(ledger['limit_bytes']) is int and ledger['limit_bytes'] == limit
+        and type(ledger['reservations']) is dict,
+        'selected existing ledger root or limit scope differs')
+    return raw
+
+
 def _ordinary_default_operator_config_path():
     # Worker owners deliberately replace HOME for isolated jobs. Use the
     # operating-system account home so a fresh agent sees the same selection.
@@ -2674,16 +2687,7 @@ def create_ordinary_validation_binding(binding_path, *, resource_ledger,
     for path, identity in zip(roots, binding['expected_roots']):
         _ordinary_preparation_need(host._root_identity(host._safe_path(path, directory=True)) == identity,
             'selected existing root identity differs')
-    ledger_raw = snapshot(ledger, host.MAX_LEDGER_BYTES)
-    stored = _ordinary_preparation_decode(ledger_raw, 'existing ledger')
-    _ordinary_preparation_need(type(stored) is dict
-        and set(stored) == {'schema', 'roots', 'limit_bytes', 'reservations'}
-        and stored['schema'] == host.SCHEMA and stored['roots'] == binding['expected_roots']
-         and all(type(root['device']) is int and type(root['inode']) is int
-             for root in stored['roots'])
-        and type(stored['limit_bytes']) is int and stored['limit_bytes'] == limit
-        and type(stored['reservations']) is dict,
-        'selected existing ledger root or limit scope differs')
+    ledger_raw = _ordinary_preparation_ledger_snapshot(host, ledger, binding['expected_roots'], limit)
     deadline = time.monotonic()+float(inspection_timeout_seconds)
     with native.resource_admission_deadline(
             work_deadline_monotonic=deadline, native_deadline_monotonic=deadline):
@@ -2867,13 +2871,7 @@ def prepare_ordinary_validation_request(job_path, *, expected_job_sha256,
     _ordinary_preparation_need(info.st_uid == os.geteuid()
         and not stat.S_IMODE(info.st_mode) & 0o077 and not any(attempt.iterdir()),
         'private empty attempt required')
-    ledger = _ordinary_preparation_decode(snapshot(ledger_path, host.MAX_LEDGER_BYTES), 'existing ledger')
-    _ordinary_preparation_need(type(ledger) is dict
-        and set(ledger) == {'schema', 'roots', 'limit_bytes', 'reservations'}
-        and ledger['schema'] == host.SCHEMA and ledger['roots'] == roots
-        and type(ledger['limit_bytes']) is int and ledger['limit_bytes'] == limit
-        and type(ledger['reservations']) is dict,
-        'selected existing ledger root or limit scope differs')
+    _ordinary_preparation_ledger_snapshot(host, ledger_path, roots, limit)
     deadline = time.monotonic()+float(inspection_timeout_seconds)
     with native.resource_admission_deadline(
             work_deadline_monotonic=deadline, native_deadline_monotonic=deadline):
@@ -2887,6 +2885,8 @@ def prepare_ordinary_validation_request(job_path, *, expected_job_sha256,
     for path, identity in zip(root_paths, roots):
         _ordinary_preparation_need(host._root_identity(path) == identity,
             'selected existing root changed')
+    # Recheck selected scope without requiring unrelated reservations to stand still.
+    _ordinary_preparation_ledger_snapshot(host, ledger_path, roots, limit)
     immutable_json(request_path, value)
     frozen = snapshot(request_path)
     digest = hashlib.sha256(frozen).hexdigest()

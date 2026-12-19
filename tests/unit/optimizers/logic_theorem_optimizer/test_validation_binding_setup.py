@@ -11,6 +11,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -334,3 +335,65 @@ def test_setup_integrity_recovery_still_checks_current_ledger(case):
     with pytest.raises(ValueError, match="ledger"):
         create(case)
     assert (case.out.stat().st_ino, sha(case.out)) == before
+
+
+@pytest.mark.parametrize("change", ["ledger-limit", "ledger-roster", "unrelated-reservation"])
+def test_prepare_only_rechecks_selected_ledger_scope_after_inspection(case, monkeypatch, capsys, change):
+    c = case
+    binding = create(c)
+    original_binding = c.out.read_bytes()
+    c.seen.clear()
+    workspace = c.ledger.parent
+    lifecycle = workspace / "ipfs_datasets_py/optimizers/logic_theorem_optimizer"
+    lifecycle.mkdir(parents=True)
+    monkeypatch.setattr(c.m, "ROOT", workspace)
+    pins = {str(CLI): sha(CLI)}
+    for name in c.m._LIFECYCLE_OWNER_NAMES:
+        path = lifecycle / name
+        path.write_bytes(b"# Private source guard input, never imported.\n")
+        pins[str(path)] = sha(path)
+    attempt = c.root / "attempt"
+    attempt.mkdir(mode=0o700)
+    job = workspace / "job.json"
+    job.write_text(json.dumps({
+        "schema": "owned-validation-job/v1", "argv": [sys.executable, "-B", "unused.py"],
+        "cwd": str(workspace), "selected_checks": ["metadata only"], "source_sha256": pins,
+        "timeout_seconds": 20, "storage_bytes": 4096, "memory_mb": 128, "cpu_slots": 1,
+        "child_process_slots": 1, "attempt_directory": str(attempt),
+        "process_scope": "sampled_birth_bound_descendants",
+    }))
+    output = workspace / "prepared.json"
+    args = ["--job", str(job), "--expected-job-sha256", sha(job), "--binding", str(c.out),
+        "--expected-binding-sha256", binding["binding_sha256"], "--prepared-request", str(output), "--prepare-only"]
+    inspect = c.existing.open_existing_scheduler
+
+    def inspect_then_update_ledger(*args, **kwargs):
+        inspect(*args, **kwargs)
+        ledger = json.loads(c.ledger.read_bytes())
+        if change == "ledger-limit":
+            ledger["limit_bytes"] += 4096
+        elif change == "ledger-roster":
+            other = workspace / "another-output-root"
+            other.mkdir(mode=0o700)
+            ledger["roots"].append(c.host._root_identity(other))
+        else:
+            ledger["reservations"]["another-owner"] = {"status": "retained", "storage_bytes": 42}
+        replacement = workspace / "next-ledger.json"
+        replacement.write_text(json.dumps(ledger))
+        replacement.replace(c.ledger)
+
+    monkeypatch.setattr(c.existing, "open_existing_scheduler", inspect_then_update_ledger)
+    if change == "unrelated-reservation":
+        assert c.m.main(args) == 0
+        result = json.loads(capsys.readouterr().out)
+        assert result["prepared"] is True and result["request_sha256"] == sha(output)
+        assert result["admitted"] is result["admission_attempted"] is result["authority_granted"] is False
+        assert json.loads(output.read_bytes())["expected_ledger_limit_bytes"] == c.value["limit_bytes"]
+        assert "another-owner" in json.loads(c.ledger.read_bytes())["reservations"]
+    else:
+        with pytest.raises(ValueError, match="selected existing ledger root or limit scope differs"):
+            c.m.main(args)
+        assert not output.exists()
+    assert c.out.read_bytes() == original_binding
+    assert c.seen == ["deadline_enter", ("inspection", str(c.state), "a"*64, True), "deadline_exit"]
+    assert not tuple(attempt.iterdir())
