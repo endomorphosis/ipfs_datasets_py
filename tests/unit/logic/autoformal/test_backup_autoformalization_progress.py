@@ -1,11 +1,15 @@
 import fcntl
 import importlib.util
 import json
+import os
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import subprocess
 import sys
+from threading import Thread
 from types import SimpleNamespace
 from unittest.mock import Mock, call
+from urllib.parse import urlsplit
 
 import pytest
 
@@ -62,6 +66,7 @@ def test_parent_held_until_child_and_checked_after_push(monkeypatch):
         SimpleNamespace(returncode=0, stderr="", stdout="commit\n"),
         SimpleNamespace(stdout=b""), SimpleNamespace(stdout=b""),
         SimpleNamespace(stdout=b"/local/root/.git/hooks/pre-push\n"),
+        SimpleNamespace(returncode=1),
         SimpleNamespace(returncode=0),
     ])
     monkeypatch.setattr(app, "git", commands)
@@ -74,7 +79,7 @@ def test_parent_held_until_child_and_checked_after_push(monkeypatch):
     assert commands.call_args.args[:2] == ("/local/root", "-c")
     assert commands.call_args.args[2].startswith("core.hooksPath=")
     assert commands.call_args.args[3:] == (
-        "push", "--porcelain", "--no-follow-tags", "--recurse-submodules=no",
+        "push", "--porcelain", "--no-thin", "--no-follow-tags", "--recurse-submodules=no",
         REPOSITORIES["root"]["url"], COMMIT + ":refs/heads/main",
     )
 
@@ -381,6 +386,114 @@ def _outbox_job(tmp_path, monkeypatch, app, repositories, job):
     monkeypatch.setattr(sys, "argv", ["backup", "--state", str(folder), "--github-lock",
                                       str(lock), "--local-ci-only", "--execute"])
     return folder / "published" / (app.digest(raw) + ".json")
+
+
+@pytest.fixture
+def git_http_origin(tmp_path, monkeypatch):
+    monkeypatch.setenv("GIT_ALLOW_PROTOCOL", "file:http")
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    monkeypatch.setenv("no_proxy", "127.0.0.1")
+
+    class GitHTTPHandler(BaseHTTPRequestHandler):
+        def handle_git(self):
+            path = urlsplit(self.path)
+            length = self.headers.get("Content-Length", "0")
+            reply = subprocess.run(
+                ["git", "http-backend"],
+                env={**os.environ, "GIT_PROJECT_ROOT": str(tmp_path), "GIT_HTTP_EXPORT_ALL": "1",
+                     "PATH_INFO": path.path, "QUERY_STRING": path.query, "REQUEST_METHOD": self.command,
+                     "CONTENT_TYPE": self.headers.get("Content-Type", ""), "CONTENT_LENGTH": length,
+                     "HTTP_GIT_PROTOCOL": self.headers.get("Git-Protocol", ""), "REMOTE_ADDR": "127.0.0.1"},
+                input=self.rfile.read(int(length)), capture_output=True, check=True, timeout=15,
+            )
+            raw_headers, body = reply.stdout.split(b"\r\n\r\n", 1)
+            headers = dict(line.decode("ascii").split(": ", 1) for line in raw_headers.splitlines())
+            self.send_response(int(headers.pop("Status", "200").split()[0]))
+            for name, value in headers.items():
+                self.send_header(name, value)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        do_GET = do_POST = handle_git
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), GitHTTPHandler) as server:
+        thread = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
+        thread.start()
+        try:
+            yield f"http://127.0.0.1:{server.server_address[1]}/"
+        finally:
+            server.shutdown()
+            thread.join()
+
+
+@pytest.mark.parametrize("transport", ["file", "smart-http"])
+def test_partial_clone_publishes_without_hydrating_old_blobs(local_publication, tmp_path, monkeypatch,
+                                                            request, transport):
+    app, work, remote, _, repos = local_publication
+    url = repos["parent"]["url"]
+    changed = work / "handoff.txt"
+    changed.write_text("".join(f"Run {i} confirmed a unique content-addressed artifact.\n" for i in range(9000)))
+    (work / "unrelated.txt").write_text("Keep this object promised.\n")
+    local_git(work, "add", "handoff.txt", "unrelated.txt")
+    base = selected(work)["commit"]
+    local_git(work, "push", url, f"{base}:{app.MAIN}")
+    old_blobs = {local_git(work, "rev-parse", f"{base}:{file}")
+                 for file in ("handoff.txt", "unrelated.txt")}
+    local_git(remote, "config", "uploadpack.allowFilter", "true")
+    publisher = tmp_path / "partial.git"
+    local_git(tmp_path, "clone", "--bare", "--depth=1", "--filter=blob:none", url, str(publisher))
+    with changed.open("a") as stream:
+        stream.write("The new candidate appends one report.\n")
+    local_git(work, "add", "handoff.txt")
+    job = dict(selected(work), kind="github", base=base)
+    incoming = app.git(str(work), "rev-list", "--objects", "--no-object-names",
+                       job["commit"], "^" + base, raw=True).stdout
+    pack = app.git(str(work), "pack-objects", "--stdout", raw=True, input=incoming).stdout
+    app.git(str(publisher), "index-pack", "--stdin", raw=True, input=pack)
+    repos["parent"]["path"] = str(publisher)
+    if transport == "smart-http":
+        origin = request.getfixturevalue("git_http_origin")
+        local_git(remote, "config", "http.receivepack", "true")
+        url = origin + remote.name
+        monkeypatch.setattr(app, "GITHUB", origin)
+        repos["parent"]["url"] = url
+        local_git(publisher, "remote", "set-url", "origin", url)
+
+    def local_objects():
+        return set(local_git(publisher, "cat-file", "--batch-all-objects",
+                             "--batch-check=%(objectname)").splitlines())
+
+    assert old_blobs.isdisjoint(local_objects())
+    ref_before = local_git(publisher, "show-ref")
+    configuration = (publisher / "config").read_bytes()
+    (publisher / "FETCH_HEAD").write_bytes(b"prior fetch receipt\n")
+    source_git = app.git
+    pushes = []
+
+    def observe(repository, *args, **kwargs):
+        assert "fetch" not in args
+        result = source_git(repository, *args, **kwargs)
+        if "push" in args:
+            pushes.append(result)
+        return result
+
+    monkeypatch.setattr(app, "git", observe)
+    assert app.github(job, repos, execute=False)["status"] == "ready"
+    assert pushes == []
+    receipt = _outbox_job(tmp_path, monkeypatch, app, repos, job)
+    held = app.main()
+    assert len(pushes) == 1
+    assert held is False, pushes[0].stderr
+    assert ("pack.window=0" in pushes[0].args) == (transport == "smart-http")
+    assert json.loads(receipt.read_bytes())["remote_commit"] == job["commit"]
+    assert app.main() is False
+    assert len(pushes) == 1
+    assert local_git(remote, "rev-parse", app.MAIN) == job["commit"]
+    assert old_blobs.isdisjoint(local_objects())
+    assert local_git(publisher, "show-ref") == ref_before
+    assert (publisher / "config").read_bytes() == configuration
+    assert (publisher / "FETCH_HEAD").read_bytes() == b"prior fetch receipt\n"
 
 
 @pytest.mark.parametrize("scenario", ["descendant", "divergent", "changed-during-fetch"])

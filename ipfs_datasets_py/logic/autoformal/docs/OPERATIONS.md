@@ -65,6 +65,10 @@ selected commit available in its configured repository until receipt.
   changed tip or failed read stops that push. Check the current child
   and parent tips before retrying. A child can still move after its last
   check because separate repositories have independent transactions.
+  Git pushes avoid using missing old blobs as delta bases. For smart
+  HTTP, the publisher disables delta search in a configured partial
+  store because that transport can still request a thin pack. Keep the
+  new commit's objects available locally through verification.
 * If main advanced, preserve the previous evidence, reconcile on the
   new tip, and submit a fresh request. Check `published/<request-sha256>.json`
   and the destination ref before releasing a private checkout. Names
