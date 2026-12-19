@@ -2680,9 +2680,11 @@ def run_reviewed_source_inference_cycle(config, cli, *, owner, source_guard, ass
                     final_admission_provider()
                     server._guard_parent()
             # Every caller callback is finished before checking the final child bytes.
+            replay_options = {"physical_corpus_handoff": physical_handoff}
+            if context is not None and _reviewed_context_projection(context):
+                replay_options["approved_context_policy"] = json.loads(last_context_policy)
             evaluation_key = _check_reviewed_evaluation_outputs(cycle, request,
-                physical_corpus_handoff=physical_handoff,
-                approved_context_policy=json.loads(last_context_policy) if last_context_policy is not None else None)
+                                                                **replay_options)
             worker._reviewed_decoder_artifact(cycle_reference, limit=REVIEWED_EVALUATION_OUTPUT_LIMIT, load=False)
             audit_reference = candidate_audit_reference = None
             if audit_wire is not None or candidate_audit_wire is not None:

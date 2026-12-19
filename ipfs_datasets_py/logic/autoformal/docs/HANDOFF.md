@@ -14339,3 +14339,33 @@ The original signed fictional fixture reached the producer when its
 TRAIN text carried a renamed root or a renamed formula inside a typed
 wrapper. All 86 focused checks passed, including producer dispatch, saved rich-panel replay
 and a detached formula embedded in a parser-ignored annotation.
+
+### Compare compact reviewed source exemplars
+
+The managed Llama and Qwen workers can now send the same reviewed TRAIN
+selection as source exemplars. The compact projection keeps source text,
+source links and selection roles in retrieval order. The full examples still
+go through the review and held-out leakage checks. The parent and saved
+replay bind the visible projection to the independently approved full TRAIN
+selection. Full context remains the default.
+The 65 focused context checks exercise preparation, signed fixture replay,
+projected receipt validation and the original full-context contracts.
+
+The pinned SmolLM2 tokenizer reproduced both recorded input panels for the
+same three fictional reviewed queries. It measured the compact panel with the
+same selected exemplars and a 3,500-token output budget.
+
+| Input frame tokens | Query 1 | Query 2 | Query 3 |
+| --- | ---: | ---: | ---: |
+| Source only | 457 | 468 | 461 |
+| Compact exemplars | 1,256 | 1,267 | 965 |
+| Full TRAIN context | 4,179 | 4,190 | 3,099 |
+
+All three compact frames leave room for the full output budget within 8,192
+positions. The compact SmolLM2 arm has no saved generation outcomes. This
+is a tokenizer capacity measurement on a fictional fixture.
+
+The frozen decoder comparison compiler input also replays the checkpoint's
+recorded token trace against the saved source and hybrid predictions before
+preparing any versioned cases. The historical unversioned replay retains its
+original input contract. All 187 focused comparison and summary tests passed.
