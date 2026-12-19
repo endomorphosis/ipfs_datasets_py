@@ -1772,10 +1772,13 @@ cap. A quick exit can leave both samples absent. Neither a sample nor the
 cap proves the true peak. Checking an output without the original request
 can establish only internal consistency.
 
-These checks apply at the runner boundary. A managed runner that observes
-native processes must return that observation. Injected runners that omit
-optional observations retain their previous scope. A saved v3 proof receipt
-alone cannot reconstruct the original pipe or process observations.
+These checks apply at the runner boundary. Managed Lean version and compiler
+calls must return resource-admission evidence. A caller that explicitly
+requires resource admission when checking a result must also supply that
+evidence. The default standalone output check permits omitted admission
+telemetry. A managed runner that observes native processes must return that
+observation. A saved v3 proof receipt alone cannot reconstruct the original
+pipe or process observations.
 
 When rebuilding a `LeanKernelOutcome`, keep the capability record for
 the same kernel as the receipt. Accepted proofs require an available

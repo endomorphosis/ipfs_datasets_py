@@ -13120,6 +13120,8 @@ The source-withheld round trip now refuses unquoted on condition that and in the
 
 Both matched pretrained SmolLM2 arms ran locally on three signed fictional heldouts using the same zero-step checkpoint and generation policy. Source-only inference produced two incomplete outputs and one invalid output. Reviewed TRAIN-context inference produced three incomplete outputs. The complete closeouts and the exact checkpoint recovery kit are recorded in Training History.
 
+Managed Lean version and compiler calls now require an observed resource admission. The optional standalone check remains available. Local qualification covers the missing-observation regression, the Lean and proof-cache suites, and installed Lean acceptance of a matching fictional goal and rejection of an altered goal.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer
