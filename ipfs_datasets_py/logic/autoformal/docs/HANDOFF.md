@@ -13858,6 +13858,16 @@ Lean source preparation replays the complete temporal wrapper before using the e
 
 Completed reviewed retrieval abstentions retain their verified protected query and input roles. Pinned evaluation can count a no-hit for an insufficient index or an unavailable representation. Historical empty-role rows still require separate eligibility evidence for that attribution.
 
+The installed Lean 4.34.1 proof-cache round trip now pins the exact fixture after adding the omitted-address migration regressions. The fixture constructors and earlier tests are unchanged. An actual local run exercised three compiler commands with confirmed cleanup, then reused the bound disk record without launching Lean again. The compiler policy test independently exercised five fictional proof cases. These validations are scoped to the fictional artifacts and their proof contexts.
+
+Source-replayed typed SINCE now uses the existing past-time Lean interpretation while preserving the distinct continuation and witness operands. Both authored operand orders compiled with the installed Lean 4.34.1 through the existing admitted runner, with a definitional-equality check against each expected interpretation. The adjacent ordinary suite passed 1030 tests. The broader preservation sweep separately encountered six fake-toolchain version failures also present on the prechange baseline.
+
+Current saved decoder comparisons replay normalized source disjointness before opening sealed references. A fully pinned TRAIN/challenge alias under another ID previously reached the target reader. Both authored variants now refuse. All 151 saved-comparison and 16 adjacent local input/preparation controls passed.
+
+Snapshot evaluation counts exact shard redelivery once. Conflicting observations for a role and family are recorded, excluded from the metrics, and leave the aggregate incomplete. Fifteen local evaluator tests passed, including both orders of conflicting evidence. Three daemon integration cases were outside this ordinary run.
+
+The software-only preservation fixture now reports separate fictional banners for Lean and Lake. The six cases previously stopped at the toolchain check. They now reach their intended checks, and the wrong-version, wrong-command, and changed-review controls still refuse before the build.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer

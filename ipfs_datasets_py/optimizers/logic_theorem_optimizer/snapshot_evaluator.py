@@ -29,6 +29,7 @@ from typing import Any, Callable, Deque, Dict, Iterable, Mapping, Optional, Sequ
 
 
 SNAPSHOT_EVALUATION_SCHEMA_VERSION = "legal-ir-snapshot-evaluation-v1"
+_CONFLICTING_SHARD_EVIDENCE = "conflicting_shard_evidence"
 
 
 def _utc_now() -> str:
@@ -352,7 +353,9 @@ class SnapshotShardAggregate:
 
     @property
     def complete(self) -> bool:
-        return not self.missing_roles and not self.missing_families
+        return not (self.missing_roles or self.missing_families or any(
+            item.reason == _CONFLICTING_SHARD_EVIDENCE for item in self.rejected_shards
+        ))
 
     def metrics_by_role(self) -> Dict[str, Dict[str, Any]]:
         grouped: Dict[str, Dict[str, Any]] = {}
@@ -391,10 +394,12 @@ def aggregate_matching_snapshot_shards(
     """Aggregate only shards matching the exact snapshot boundary.
 
     Mismatched shards are returned as explicit rejections.  They never
-    contribute to role/family completeness or promotion metrics.
+    contribute to role/family completeness or promotion metrics. An exact
+    redelivery counts once. Conflicting observations for a role and family
+    leave the aggregate incomplete and do not contribute metrics.
     """
 
-    accepted: list[SnapshotShardEvidence] = []
+    grouped: dict[tuple[str, str], list[SnapshotShardEvidence]] = {}
     rejected: list[ResultRejection] = []
     for shard in shards:
         mismatch_fields = shard.versions.mismatch_fields(expected_versions)
@@ -409,7 +414,24 @@ def aggregate_matching_snapshot_shards(
                 )
             )
             continue
-        accepted.append(shard)
+        grouped.setdefault((shard.role, shard.family), []).append(shard)
+
+    accepted: list[SnapshotShardEvidence] = []
+    for candidates in grouped.values():
+        if len(candidates) > 1:
+            try:
+                # JSON distinguishes boolean, integer and float measurements.
+                observations = {json.dumps(row.to_dict(), sort_keys=True, allow_nan=False) for row in candidates}
+                agrees = len(observations) == 1
+            except (TypeError, ValueError, RecursionError):
+                agrees = False
+            if not agrees:
+                rejected.extend(
+                    ResultRejection(row.snapshot_id, _CONFLICTING_SHARD_EVIDENCE, shard_id=row.shard_id)
+                    for row in candidates
+                )
+                continue
+        accepted.append(candidates[0])
     return SnapshotShardAggregate(
         sequence=int(expected_sequence),
         versions=expected_versions,
@@ -446,14 +468,18 @@ class ResultRejection:
     reason: str
     mismatch_fields: tuple[str, ...] = ()
     rejected_at: str = field(default_factory=_utc_now)
+    shard_id: str = ""
 
     def to_dict(self) -> Dict[str, Any]:
-        return {
+        payload = {
             "mismatch_fields": list(self.mismatch_fields),
             "reason": self.reason,
             "rejected_at": self.rejected_at,
             "snapshot_id": self.snapshot_id,
         }
+        if self.shard_id:
+            payload["shard_id"] = self.shard_id
+        return payload
 
 
 @dataclass(frozen=True, slots=True)
