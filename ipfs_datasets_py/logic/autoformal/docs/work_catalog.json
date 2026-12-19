@@ -42463,6 +42463,17 @@
       "required_for_catalog_check": false,
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY",
       "scope": "Constrained typed output, observed EOS, and controlled governing-definition and exception replays."
+    },
+    {
+      "evidence_ordinal": 766,
+      "id": "legalir-managed-typed-envelope-and-retention-20261219",
+      "path": "/home/barberb/codex-recovery/2026-12-16/typed-record-managed-matched-zR18k6/legalir-managed-typed-envelope-and-retention-20261219.json",
+      "observed_bytes": 10445,
+      "observed_sha256": "5aae514468284144a4de31459c2123891d17a53bd7ffbad6de26e63425e81730",
+      "root": "artifact_workspace",
+      "required_for_catalog_check": false,
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY",
+      "scope": "Retained checkpoint identity, ordered governing uses, and source-bound decoder measurements."
     }
   ]
 }

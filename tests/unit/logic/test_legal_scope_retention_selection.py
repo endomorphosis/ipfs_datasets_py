@@ -286,3 +286,32 @@ assert not any(name.split('.')[0] in {'torch', 'numpy', 'transformers', 'ipfs_da
     result = subprocess.run([sys.executable, "-I", "-B", "-c", code, str(_PATH)],
                             capture_output=True, text=True, timeout=15, check=False)
     assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize("reused_step", [0, 120])
+@pytest.mark.parametrize("same_observations", [False, True])
+def test_exact_checkpoint_cannot_claim_two_completed_update_counts(reused_step, same_observations):
+    baseline = panel()
+    fallback = candidate(0, baseline)
+    earlier = fallback if reused_step == 0 else candidate(120, changed(p1=dict(whole_exact=True)))
+    later_panel = deepcopy(earlier["panel"]) if same_observations else changed(
+        p1=dict(whole_exact=True), n1=dict(emitted=False, learned_refusal=True),
+    )
+    later = candidate(240, later_panel)
+    later["checkpoint_sha256"] = earlier["checkpoint_sha256"]
+    rows = [fallback, later] if earlier is fallback else [fallback, earlier, later]
+    original = deepcopy(rows)
+    with pytest.raises(policy.RetentionSelectionError, match="checkpoint SHA256 must be unique"):
+        policy.select(rows, baseline, CONFIG)
+    assert rows == original
+
+
+def test_distinct_checkpoints_can_have_the_same_improved_measurements():
+    baseline = panel()
+    gain = changed(p1=dict(whole_exact=True), n1=dict(emitted=False, learned_refusal=True))
+    rows = [candidate(0, baseline), candidate(120, gain), candidate(240, deepcopy(gain))]
+    chosen, decision = policy.select(rows, baseline, CONFIG)
+    assert chosen is rows[1]
+    assert decision["selected_completed_updates"] == 120
+    assert decision["selected_checkpoint_sha256"] == rows[1]["checkpoint_sha256"]
+    assert decision["selected_fitted_gain"] is True

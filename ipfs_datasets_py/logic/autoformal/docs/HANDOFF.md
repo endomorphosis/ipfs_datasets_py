@@ -15459,3 +15459,43 @@ awaits independent signed meaning, governing-definition and use decisions.
 The combined decoder, evaluator and inference scope passed 63 distinct
 cases, including the original callback case after its pinned workspace
 dependency and temporal imports were restored to the test overlay.
+
+### Preserve exact checkpoint identity and signed governing-use order
+
+The retained-checkpoint selector rejects a checkpoint digest assigned to two
+different completed update counts. The selector previously treated unchanged
+checkpoint bytes as a later fitted candidate when paired with a better reported
+result. Distinct checkpoints may still have identical measured scores. The
+same 106 tests passed after correction, including four baseline failures.
+
+The official provision assembler now follows signed declaration ordinals for
+direct governing-definition uses. Nested edges retain their existing canonical
+order. The signed fictional fixtures cover both declaration orders, a nested
+use and a separate single use. Both focused cases and six prior assembly and
+rollback checks passed. Historical reports whose displayed use order differs
+require a new current replay and reissuance. Existing source and graph
+identities and historical report bytes remain preserved. Real Title 10
+meaning and admission still depend on separate independent reviewed decisions.
+
+### Managed source-only envelope observation
+
+The existing managed owner imported 134,515,008 bit-exact SmolLM2-135M
+vendor parameters on Datasets `9f94558fef18`, without
+an optimizer step or forward during import. The original JSON-envelope arm
+ran on the three pinned fictional source-only queries with the existing 20
+second row limit. The independent verifier matched all three original
+tokenized prompts at 457, 468 and 461 positions. The arm emitted
+323 body tokens and yielded three incomplete outputs,
+zero EOS observations and zero exact typed payloads. Source and resource
+custody closed.
+
+The typed-record arm did not acquire a resource lease. The final read-only
+capacity observation had 36,155 MiB available against
+38,314 MiB required under the existing policy. Both bounded
+readiness checks are retained. This observation leaves the matched
+typed-record performance and exact-output comparison open.
+
+The exact zero-step pair, tokenizer, configuration, recipe, redistribution
+notice and provenance passed anonymous verification for all seven files on
+[Publicus/legal-ir-autoencoder](https://huggingface.co/Publicus/legal-ir-autoencoder/tree/27d53deeafb8c0c5bb983bc7b912fc15c97fadbe/experiments/20261219-smollm-typed-record-envelope/9f94558fef18/zero-step).
+The run provides controlled fictional evidence only.

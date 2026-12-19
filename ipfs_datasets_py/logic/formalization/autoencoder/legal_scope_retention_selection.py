@@ -236,7 +236,7 @@ def select(candidates, baseline, config=SelectionConfig()):
     """Return the original chosen candidate and a detached scoped decision.
 
     Increasing partial schedules are allowed, beginning with the measured cold
-    zero. Only completed checkpoints at the three predeclared steps can enter.
+    zero. The three predeclared steps each require a distinct checkpoint.
     A fitted choice gains only by removing a baseline negative emission or
     gaining whole exactness; an eligible tie is not declared an improvement.
     """
@@ -244,6 +244,7 @@ def select(candidates, baseline, config=SelectionConfig()):
     _require(type(candidates) is list and 1 <= len(candidates) <= len(ALLOWED_COMPLETED_UPDATES),
              "measured cold step-zero fallback must be first")
     previous, reports, allowed = -1, [], []
+    checkpoints = set()
     for row in candidates:
         _require(type(row) is dict and set(row) == {"completed_updates", "panel", "checkpoint_sha256"},
                  "closed measured candidate required")
@@ -254,6 +255,8 @@ def select(candidates, baseline, config=SelectionConfig()):
         checkpoint = row["checkpoint_sha256"]
         _require(type(checkpoint) is str and _HASH.fullmatch(checkpoint) is not None,
                  "exact measured checkpoint SHA256 required")
+        _require(checkpoint not in checkpoints, "checkpoint SHA256 must be unique across completed updates")
+        checkpoints.add(checkpoint)
         panel = validate_panel(row["panel"], config)
         if len(reports) == 0:
             _require(step == 0 and panel == baseline,

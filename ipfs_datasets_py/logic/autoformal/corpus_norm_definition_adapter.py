@@ -1385,7 +1385,10 @@ def _assemble_provision(graph, view, expected_view_report_sha256, expected_sourc
         row["context_binding"] = context
         node_cid = assertions[row["unit_record"]["record_cid"]]
         row["assertion_node_cid"] = node_cid
-        row["uses_definition_edges"] = applications.get(node_cid, [])
+        # Direct uses carry signed declaration order. Nested definition edges
+        # have no ordinal and retain the graph's canonical order.
+        row["uses_definition_edges"] = sorted(applications.get(node_cid, ()),
+            key=lambda edge: (edge["ordinal"] is None, edge["ordinal"]))
     return contracts.seal_record({
         "schema": REVIEWED_PROVISION_SCHEMA,
         "profile": "reviewed-official-statute-paragraphs/v1",

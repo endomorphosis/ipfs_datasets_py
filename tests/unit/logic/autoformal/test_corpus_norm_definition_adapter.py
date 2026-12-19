@@ -1835,3 +1835,57 @@ def test_reviewed_provision_keeps_context_and_civil_date_on_the_original_use(pro
     with pytest.raises(ValueError, match="complete source-order replay"):
         owner.validate_reviewed_provision_v1(changed, *operands,
             expected_assembly_sha256=owner.norm_definition_graph_sha256(changed), **options)
+
+
+@pytest.mark.parametrize("reverse_duty_uses", [False, True], ids=["review-order", "reversed-review-order"])
+def test_reviewed_provision_preserves_each_dutys_signed_definition_use_order(tmp_path, reverse_duty_uses):
+    from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as bindings
+    from ipfs_datasets_py.logic.autoformal import legal_official_document_views as views
+    from ipfs_datasets_py.logic.autoformal import legal_reviewed_norm_admission_v3 as admission
+    from tests.unit.logic.autoformal import test_corpus_source_bindings as sources
+    from tests.unit.logic.autoformal.test_legal_corpus_definition_use_native_v2 import (
+        _source_bound_multi_use_source_history_case,
+    )
+
+    seed = _source_bound_multi_use_source_history_case(tmp_path, reverse_duty_uses=reverse_duty_uses)
+    case = seed["case"]
+    declaration = case["declaration"]
+    dependent, governing, duty, permission = declaration["units"]
+    current = seed["arguments"]
+    bound = bindings.prepare_bound_norm_component_v2(**current)
+    args, options = seed["norm_fixture"].reviewed_assessment_arguments_v2(admission, case)
+    reviewed = admission.assess_reviewed_norm_admission_v3(*args, **options)
+    assert reviewed["fixture_only"] is reviewed["semantic_use_eligible"] is True
+    bound_inputs = {"report": bound, "expected_report_sha256": admission.norm.norm_review_sha256(bound),
+                    "preparation_inputs": current}
+    options.update(
+        expected_admission_sha256=admission.norm_content_adjudication_sha256(reviewed),
+        bound_component_inputs=bound_inputs,
+        expected_bound_component_inputs_sha256=sources._lir02_commit(bound_inputs),
+    )
+    graph = owner.build_reviewed_source_bound_norm_graph_v4(reviewed, *args, **options)
+    alignment = seed["binding_data"]["data"]["arguments"]["alignment_replay_inputs"]
+    view = json.loads(alignment["alignment_report_bytes"])["official_documents"][0]["view_report"]
+    report = owner.assemble_reviewed_provision_v1(graph, reviewed, *args,
+        expected_graph_sha256=owner.norm_definition_graph_sha256(graph),
+        expected_source_version_cid=duty["source_version"]["record_cid"],
+        view_report=view, expected_view_report_sha256=views.document_view_report_sha256(view), **options)
+    assert report["graph_snapshot_cid"] == graph["graph"]["record_cid"]
+    assert report["statute_blocks_fully_mapped"] is True
+    assert report["semantic_use_eligible"] is False
+    assert report["training_mask"] == report["evaluation_gold_mask"] == 0
+    assert report["definition_use_records"] == graph["definition_use_records"]
+
+    rows = {row["unit_record"]["unit_id"]: row for row in report["units"]}
+    source_order = [dependent["unit_id"], governing["unit_id"], duty["unit_id"], permission["unit_id"]]
+    assert list(rows) == source_order
+    nodes = {row["assertion_node_cid"]: unit_id for unit_id, row in rows.items()}
+    signed_uses = [(index, use) for index, use in enumerate(graph["definition_use_records"])
+                   if use["use_unit_id"] == duty["unit_id"]]
+    duty_edges = rows[duty["unit_id"]]["uses_definition_edges"]
+    assert [(edge["ordinal"], nodes[edge["dst_cid"]], edge["evidence_cids"][0]) for edge in duty_edges] == [
+        (index, use["definition_unit_id"], use["record_cid"]) for index, use in signed_uses]
+    nested, = rows[dependent["unit_id"]]["uses_definition_edges"]
+    assert nested["ordinal"] is None and nodes[nested["dst_cid"]] == governing["unit_id"]
+    single, = rows[permission["unit_id"]]["uses_definition_edges"]
+    assert single["ordinal"] == 2 and nodes[single["dst_cid"]] == governing["unit_id"]
