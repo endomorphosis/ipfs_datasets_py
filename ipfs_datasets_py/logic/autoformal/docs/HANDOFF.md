@@ -1549,14 +1549,17 @@ process fixture and establish no new native or statutory result.
 
 ## USLM 119-102
 
-See [anonymous groups](guides/uscode_source_coordinates.md#check-the-anonymous-group-models)
-for a separate collection profile with an optional parent continuation.
-Its [width and feedback comparison](TRAINING_HISTORY.md#anonymous-uslm-groups)
-uses development data only. Retain failed attempts. Neither the native
-strategy check nor the prior grouped v2 release covers all these groups.
+Start with the [14-profile release](guides/uscode_source_coordinates.md#train-and-decode-with-the-collection-release).
+The v3 client adds the anonymous `collection` profile, its training
+replay and the plain Lean files for 43,030 accepted structural predictions.
+Keep the [development runs](TRAINING_HISTORY.md#anonymous-uslm-groups)
+separate from the [marked boundary runs](TRAINING_HISTORY.md#placing-the-boundary-in-anonymous-groups).
+The published default won a validation tie on reconstruction loss.
+The proof policy affects only proofs of a fixed statement. No
+independent reviewer is needed for these comparisons.
 
 [Start with the plain files](guides/uscode_source_coordinates.md#use-the-pretrained-uslm-models-and-plain-lean-sources)
-for new inference or training. The original selection has 510 files.
+to reproduce the two earlier selections. The original selection has 510 files.
 The [grouped client](guides/uscode_source_coordinates.md#run-a-saved-group-or-create-a-new-lean-file)
 verifies 958 files with all options, or 85 for the training example.
 Use its own runtime, pinned manifest and fresh destination. The same

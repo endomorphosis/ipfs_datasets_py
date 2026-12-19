@@ -40,9 +40,10 @@ retains multiple matches and does not use old flags as labels.
 
 ## Self-supervised U.S. Code formalization
 
-[Download a pretrained model, generate Lean and reconstruct the wording](docs/guides/uscode_source_coordinates.md#use-the-pretrained-uslm-models-and-plain-lean-sources).
-The [model card](https://huggingface.co/Publicus/legal-ir-autoencoder) includes verified CPU inference,
-fine-tuning and resume commands for 13 profiles. The [dataset](https://huggingface.co/datasets/Publicus/autoformalization-artifacts)
+[Download a pretrained model, generate Lean and reconstruct the wording](docs/guides/uscode_source_coordinates.md#train-and-decode-with-the-collection-release).
+The [CPU walkthrough](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/512a7ad0b7fffae08f9ef8c6e5ceb240b6680084/releases/uslm-119-102-files-v1/collection/v1/README.md)
+covers inference, fine-tuning and resuming across 14 profiles.
+It includes a full training replay for `collection`. The [dataset](https://huggingface.co/datasets/Publicus/autoformalization-artifacts)
 contains the plain Lean source tree, example pairs and reproducible
 validation. [Open a saved group or generate a new Lean file](docs/guides/uscode_source_coordinates.md#run-a-saved-group-or-create-a-new-lean-file)
 with the grouped client. The 58 normalized books have exact deterministic readback.

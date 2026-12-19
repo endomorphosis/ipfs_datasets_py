@@ -928,6 +928,65 @@ For silent groups the collective interpretation also stays open.
 The [measurements](../TRAINING_HISTORY.md#anonymous-uslm-groups) retain
 all widths, both matched arms and the interpolation.
 
+## Train and decode with the collection release
+
+Use [the public model walkthrough](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/512a7ad0b7fffae08f9ef8c6e5ceb240b6680084/releases/uslm-119-102-files-v1/collection/v1/README.md)
+for a fresh CPU environment. The [companion data guide](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/24a18d756514ee30055bd933ac67528a340b8400/releases/uslm-119-102-files-v1/collection/v1/README.md)
+explains the JSONL pairs, versioned book indexes and plain Lean files.
+The v3 client adds `collection` to all 13 earlier profiles. Use this
+client and its own manifest together in a new directory. The earlier
+v1 and v2 clients remain usable for the selections documented above.
+
+Try the [training passage](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/d01324c3c7f306af0881e76a8c2dbb32736efeb8/releases/uslm-119-102-files-v1/examples/collection/Input.txt)
+or [open its declaration](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/d01324c3c7f306af0881e76a8c2dbb32736efeb8/releases/uslm-119-102-files-v1/lean/grouped/collection/USCodeUSLMCollection0001.lean#L7).
+After the first shell block in the walkthrough, run the following
+from the same directory. Keep line breaks and indentation. Each file
+written by the client must have a fresh name.
+
+```bash
+python -m "$RT" --model-dir "$ROOT" --profile collection roundtrip \
+  --input-file "$ROOT/examples/collection/Input.txt" --lean-out example.lean
+python -m "$RT" --model-dir "$ROOT" --profile collection decode --input-file example.lean
+python -m "$RT" --model-dir "$ROOT" --profile collection decode --saved-group usc01.xml:61
+```
+
+The first command runs both directions. The second decodes the term
+inside that standalone file. The last reads a previously checked
+declaration by source occurrence. Only a supported data term goes
+through this decoder. It does not execute Lean. The title and checkpoint
+are bound to `usc01.xml:61` in the released index. This example was in
+training. An exact cycle alone cannot establish a correct boundary.
+For example, `usc08.xml:4033` recovered the wording but failed its field
+check, so the index supplies no declaration. Conversely,
+`usc16.xml:7494` has a declaration and a failed reverse reconstruction.
+
+The small selection with a saved group takes 75 files (15,613,419 bytes).
+Including the training pairs and first book takes 92 (77,464,912 bytes).
+The full selection has 1,262 files (1,001,169,956 bytes). Verification
+checks the downloaded bytes before use. See `collection_release_v1` in
+the [evidence catalog](../../../../../docs/autoformalization/evidence/legal-ir-uslm-119-102.json)
+for immutable revisions and exact validation counts. The public dataset
+also exposes a `collection` configuration. With `datasets==5.2.0` this
+recovered every published pair in order.
+
+```python
+from datasets import load_dataset
+
+pairs = load_dataset("Publicus/autoformalization-artifacts", "collection",
+                     revision="248909daa3b7d36770e9cb3a52e28d0c4adbf04a", token=False)
+assert len(pairs["train"]) == 21086 and len(pairs["validation"]) == 384
+```
+
+Training examples in the walkthrough distinguish two short head updates
+from a complete fit. `replay_collection_training` reconstructs the
+training alternatives from the proof cache, verifies the comparison
+certificates and replays the control, feedback and halfway weights.
+Set `from_scratch=True` to include the twelve earlier stages. Use a new
+output path outside the download. `use_retrained.py` loads a reproduced
+variant. Compare tensor digests separately from timestamped receipts.
+See [the observations](../TRAINING_HISTORY.md#placing-the-boundary-in-anonymous-groups)
+for the limits of the evidence.
+
 ## Restoring the U.S. Code proof and model snapshots
 
 The [release record](../../../../../docs/autoformalization/evidence/legal-ir-uslm-119-102.json)

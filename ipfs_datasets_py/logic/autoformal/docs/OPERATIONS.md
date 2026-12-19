@@ -106,6 +106,13 @@ local copies. Archival does not grant approval for training or legal use.
 
 ### Stage a finished U.S. Code release
 
+For the current plain-file client see [the collection release](guides/uscode_source_coordinates.md#train-and-decode-with-the-collection-release).
+Pin the client, manifest and payload revisions together. For a new
+release, verify anonymous restoration, both inference directions,
+continued training and the recorded source lookups in a fresh directory.
+Keep negative examples and the prediction digest. A source audit or a
+training replay alone gives no new Lean result.
+
 Use the [release tool](../../../../scripts/ops/legal_ir/run_uscode_formal_logic.py)
 for a complete versioned USLM recovery bundle. The directory must contain
 the pinned manifest, index, README and every declared file. New

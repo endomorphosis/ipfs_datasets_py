@@ -604,6 +604,61 @@ expense of reverse accuracy. This experiment did not promote a legal interpretat
 See [the source and proof guide](guides/uscode_source_coordinates.md#check-the-anonymous-group-models)
 and `collection_development_v1` in the [release record](../../../../docs/autoformalization/evidence/legal-ir-uslm-119-102.json).
 
+### Placing the boundary in anonymous groups
+
+The collection decoder now gets a single marker immediately before
+the final child. The marker comes from indentation. It carries no
+answer about which connector is present or whether the source is silent.
+During reconstruction the decoder has to emit that marker exactly once.
+The following counts use the same 384 development examples. Each pass
+has six stages and 1,320 updates. Width is the hidden state size.
+
+| Width | First pass exact both ways | Second pass exact both ways | Second pass forward | Second pass reverse |
+| ---: | ---: | ---: | ---: | ---: |
+| 16 | 344 | 365 | 367 | 365 |
+| 32 | 371 | 379 | 379 | 379 |
+| 64 | 382 | 383 | 383 | 383 |
+
+The marked width-64 model had 267,037 parameters. The earlier unmarked
+width-64 second pass had 364 exact pairs. The 383 here preceded the
+reward comparison. The two subsequent fits used the same 330 updates.
+The halfway weights were an interpolation without another fit.
+
+| Variant | Forward | Reverse | Exact both ways | Forward nats/token | Reverse nats/token |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Ordinary update | 384 | 383 | 383 | 0.025190 | 0.025133 |
+| Feedback at 0.25 | 384 | 383 | 383 | 0.025509 | 0.025635 |
+| Halfway | 384 | 383 | 383 | 0.025278 | 0.025394 |
+
+Mean training reward rose from 0.82394 to 0.96438 with feedback. The
+ordinary update won the validation tie on mean directional loss. All
+three recovered 30 of 31 silent cases and all 14 resumptions. In a
+separate proof-policy test, 46 of 64 training cases qualified for two
+proofs of the same goal. Lean returned 95 axiom reports including
+three shared theorems. Reuse took 55 bytes and induction 248. The
+length penalty moved the probability of reuse from 0.5 to 0.90090
+without changing the translation weights.
+
+After locking the selection, the selected weights recovered 142/142
+canary pairs and 182/182 holdout pairs. The first width-64 pass missed
+one holdout pair. Disabling copying and zeroing the output head each
+gave zero exact pairs. These screens use an exposed source corpus.
+
+On all 43,108 collection groups, including training, the index records
+43,030 checked declarations with 43,019 exact reverse reconstructions
+among them. There were 47 incomplete or invalid outputs, 11 invalid
+predictions and 20 field mismatches. Three of the latter recovered the
+words. The 43,033 axiom reports cover these declarations and three
+shared theorems. They do not establish a preferred legal interpretation.
+
+An anonymous download reproduced the prediction digest, every collected
+module, 12 sets of stage weights and three final weight sets. Starting from
+the second pass reproduced the same three final sets. Across 14 profiles
+the public examples ran both ways, every validation score was recovered
+and 28 small update files matched byte for byte. Profiles overlap.
+See [the commands](guides/uscode_source_coordinates.md#train-and-decode-with-the-collection-release)
+and `collection_release_v1` in the [catalog](../../../../docs/autoformalization/evidence/legal-ir-uslm-119-102.json).
+
 ### Repeating the public paired model checks
 
 The [grouped client](guides/uscode_source_coordinates.md#run-a-saved-group-or-create-a-new-lean-file)
