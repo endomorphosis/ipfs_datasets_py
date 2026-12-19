@@ -1,5 +1,18 @@
 # Current handoff
 
+## Check the full decode before crediting replay
+
+In a fictional example, the 240-character preview ended after a notice
+requirement. Compiling only the preview missed a penalty. [Replay now
+checks the full text](ARCHITECTURE.md#reuse-a-previous-repair-only-for-the-same-source)
+and leaves that translation incomplete. A missing decode cannot earn
+credit by substituting the original source.
+
+The [local checks](../../../../tests/unit/logic/test_gap_compile_replay.py)
+also cover observers editing scores and saved repairs, a compiler reusing
+one rule object, and recovery of failure goals. They use the ordinary
+compiler and temporary storage. No review, model or proof status changed.
+
 ## Recheck the source before reusing a repair
 
 A fictional notice requirement compiled. Adding a penalty under the

@@ -605,3 +605,193 @@ def test_replay_memory_standalone_capture_keeps_source_separate_from_output():
     assert row["legal_id"] == "fiction:1"
     assert row["source_sha256"] == hashlib.sha256(b"Original.").hexdigest()
     assert row["compiled"] and not row["admitted"]
+
+
+@pytest.mark.parametrize("complete", [False, True])
+def test_replay_observer_cannot_rescore_the_real_compiler(complete):
+    text = "The agency shall file notice."
+    if not complete:
+        text += " Whoever shall be imprisoned."
+    span = {"source_span_id": "one", "text": text}
+    memory = CompileReplayMemory()
+
+    def observe(row):
+        memory.observe(row)
+        row.update(compiled=not complete, loss=float(complete), admitted=True, formalized=True)
+
+    report = replay_gaps(
+        [span], str, lambda value: compile_span(AutoformalSession(), value, "one"),
+        observe=observe,
+    )
+    assert memory.attempts == 1 and memory.compiled == int(complete)
+    assert report["compiled"] == memory.compiled
+    assert report["loss"] == float(not complete)
+    row, = report["rows"]
+    assert row["compiled"] is complete and row["loss"] == report["loss"]
+    assert row["admitted"] is row["formalized"] is False
+    assert report["failure_classes"] == int(not complete)
+
+
+def test_replay_observer_cannot_rewrite_a_saved_gap(tmp_path):
+    gap = {"source_span_id": "one", "text": "Unsupported.", "legal_id": "fiction:1"}
+    cache = SpanCache(tmp_path / "replay.duckdb")
+    try:
+        cache.enqueue([gap])
+        cache._db.execute("UPDATE span_cache SET status = 'gap'")
+        observed = []
+        report = replay_gaps(cache.list_gaps(), str, _test_compiler, observe=observed.append)
+        observed[0]["repair"]["compiler"]["reason"] = "different"
+        observed[0]["repair"]["replay_source"]["legal_id"] = "fiction:2"
+        assert cache.save_gap_repairs(report["rows"]) == 1
+        saved, = cache.list_gaps()
+        assert saved["repair"]["compiler"]["reason"] == "no_parser_elements"
+        assert saved["repair"]["replay_source"]["legal_id"] == "fiction:1"
+    finally:
+        cache.close()
+
+
+def test_replay_observer_keeps_first_codec_observation_when_compiler_changes_capture():
+    captured = {"decoded_text": "Unsupported.", "citations": ["fiction:1"]}
+
+    def compiler(text):
+        captured["citations"][:] = ["fiction:2"]
+        return _test_compiler(text)
+
+    report = replay_gaps(
+        [{"source_span_id": "one", "text": "Original."}],
+        str, compiler, capture=lambda _: captured,
+    )
+    assert captured["citations"] == ["fiction:2"]
+    assert report["rows"][0]["repair"]["citations"] == ["fiction:1"]
+    assert report["failure_goals"][0]["citations"] == ["fiction:1"]
+
+
+def test_replay_observer_preserves_earlier_rule_when_compiler_reuses_a_buffer():
+    shared_rule = {"actor": {"name": ""}}
+
+    def compiler(text):
+        shared_rule["actor"]["name"] = text
+        return {**_test_compiler(text), "rule": shared_rule}
+
+    spans = [{"source_span_id": name, "text": name} for name in ("Agency", "Clerk")]
+    seen = []
+    report = replay_gaps(spans, str, compiler, observe=seen.append)
+    shared_rule["actor"]["name"] = "Registrar"
+    for rows in [seen, report["rows"]]:
+        assert [r["repair"]["compiler"]["rule"]["actor"]["name"] for r in rows] == ["Agency", "Clerk"]
+    goal, = report["failure_goals"]
+    assert goal["member_count"] == 2
+    assert goal["repair"]["compiler"]["rule"]["actor"]["name"] == "Agency"
+
+
+@pytest.mark.parametrize("boundary", ["input", "restore", "output", "report"])
+def test_replay_observer_ledger_keeps_its_own_repair(boundary):
+    ledger = FailureClassLedger()
+    report = replay_gaps(
+        [{"source_span_id": "one", "text": "Unsupported."}], str, _test_compiler, goals=ledger,
+    )
+    if boundary == "restore":
+        ledger = FailureClassLedger()
+        ledger.restore(report["failure_goals"])
+    if boundary == "input":
+        row = report["rows"][0]
+    elif boundary == "output":
+        row = ledger.public_goals()[0]
+    else:
+        row = report["failure_goals"][0]
+    row["repair"]["compiler"]["fields"].append("permission")
+    row["repair"]["replay_source"]["source_span_id"] = "other"
+    original, = ledger.public_goals()
+    assert "permission" not in original["repair"]["compiler"]["fields"]
+    assert original["repair"]["replay_source"]["source_span_id"] == "one"
+
+
+def test_replay_observer_compiles_full_repair_decode_including_the_missing_clause():
+    from ipfs_datasets_py.logic.autoformal.repair_report import repair_report
+
+    prefix = "The agency shall file notice.".ljust(240)
+    full = prefix + "Whoever shall be imprisoned."
+    captured = repair_report(autoencoder={"decoded_text": full})["autoencoder"]
+    assert captured["decoded_truncated"] is True and captured["decoded_text"] == prefix
+    seen = []
+    memory = CompileReplayMemory()
+
+    def compile_one(text):
+        seen.append(text)
+        return compile_span(AutoformalSession(), text, "one")
+
+    report = replay_gaps(
+        [{"source_span_id": "one", "text": "Fictional notice and penalty."}],
+        str, compile_one, capture=lambda _: captured, observe=memory.observe,
+    )
+    row, = report["rows"]
+    assert seen == [full]
+    assert row["output_text"] == row["autoencoder"]["decoded_text_measured"] == full
+    assert row["compiler_reason"] == "incomplete_compilation"
+    assert report["compiled"] == 0 and report["loss"] == 1.0 and not memory.accepted
+    assert report["failure_classes"] == 1
+
+
+@pytest.mark.parametrize("capture", [
+    {"decoded_text": ""},
+    {"decoded_text": "  "},
+    {"decoded_text": False},
+    {"decoded_text": ["First repair."]},
+    {"decoded_text": "First repair.", "decoded_truncated": True},
+    {"decoded_text": "First repair.", "decoded_text_measured": "Other."},
+    {"decoded_text": "First", "decoded_text_measured": "First repair.", "decoded_truncated": False},
+    {"decoded_text": "First repair.", "decoded_truncated": 0},
+    {"decoded_text_measured": None},
+])
+def test_replay_observer_does_not_substitute_source_for_missing_or_conflicting_decode(capture):
+    calls = []
+
+    def reconstruct(text):
+        calls.append("reconstruct")
+        return text
+
+    def compile_one(text):
+        calls.append("compile")
+        return {"compiler_status": "compiled", "decompiled": "First repair."}
+
+    memory = CompileReplayMemory()
+    report = replay_gaps(
+        [{"source_span_id": "one", "text": "First repair."}],
+        reconstruct, compile_one, capture=lambda _: capture, observe=memory.observe,
+    )
+    assert calls == []
+    row, = report["rows"]
+    assert row["compiler_status"] == "not_run_missing_decode"
+    assert row["compiler_reason"] == "missing_decoded_text"
+    assert not row["passed_autoencoder"] and not row["compiled"]
+    assert not report["failure_classes"] and not memory.accepted
+    assert report["loss"] == 1.0 and report["compiled"] == memory.compiled == 0
+
+
+@pytest.mark.parametrize("capture", [
+    {"decoded_text": "First repair."},
+    {"decoded_text": "First", "decoded_text_measured": "First repair.", "decoded_truncated": True},
+    {"decoded_text_measured": "First repair."},
+    {"citations": ["fiction:1"]},
+])
+def test_replay_observer_accepts_complete_decode_and_distinct_metadata_only_capture(capture):
+    report = replay_gaps(
+        [{"source_span_id": "one", "text": "Original."}],
+        lambda _: "First repair.", _test_compiler, capture=lambda _: capture,
+    )
+    row, = report["rows"]
+    assert row["output_text"] == "First repair." and report["compiled"] == 1
+    assert row["repair"]["citations"] == capture.get("citations", [])
+
+
+@pytest.mark.parametrize("output", ["", " ", None, False, 3])
+def test_replay_observer_requires_text_before_scoring_a_reconstruction(output):
+    compiled = []
+    report = replay_gaps(
+        [{"source_span_id": "one", "text": "Original."}],
+        lambda _: output, compiled.append,
+    )
+    assert compiled == []
+    row, = report["rows"]
+    assert row["compiler_status"] == "not_run_missing_decode"
+    assert row["output_text"] == "" and report["compiled"] == 0

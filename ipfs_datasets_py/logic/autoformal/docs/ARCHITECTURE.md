@@ -521,6 +521,20 @@ UTF-8 bytes. It records the original digest even if the compiler receives
 a reconstruction. The span ID and legal ID must match. A supplied entry
 CID or canonical citation also participates in the memory lookup.
 
+Use the full measured text when a capture provides a decode. A preview
+can end before a second duty or an exception. Replay uses the same
+[decode check](../span_agreement.py) as the census. It runs the
+reconstructor only when the capture has no decode fields. Empty,
+inconsistent or nontext output records `not_run_missing_decode` with
+`missing_decoded_text`. That row incurs a compile miss. There is no
+compiler call and no compiler failure to assign to a repair worker.
+
+The observer receives a copy of each scored row. It may update its own
+memory. Its changes cannot alter the report or the repair that another
+worker will save. Failure goals retain their own compiler and source
+records, including after a restore. A successful compile still measures
+only the reconstructed text.
+
 Treat a remembered reconstruction as a suggestion. Run it through the
 current compiler. If the rendering is incomplete, try the original text
 and then each different candidate in order. When none works, keep the
