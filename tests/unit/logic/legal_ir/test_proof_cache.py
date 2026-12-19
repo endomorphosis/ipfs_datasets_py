@@ -4513,6 +4513,7 @@ def test_cache_lookup_rechecks_envelope_after_bound_evidence_replay(monkeypatch,
         assert record.content_cid == original_wire["content_cid"]
         assert record.artifact[field][0] != original_wire["artifact"][field][0]
     assert reviewed == [receipt.digest]
+    assert cache.stats() == {"hits": int(field is None), "misses": 0, "size": 1}
 
 
 @pytest.mark.parametrize("kind", ["artifact-premises", "artifact-source", "assumption-source"])
@@ -6125,6 +6126,7 @@ def test_warm_disk_selector_rechecks_selected_file_without_index_change(
             with pytest.raises(LegalProofIntegrityError, match="proof record|record_cids"):
                 select()
 
+    assert reader.stats() == {"hits": 1 + int(change in {"stable", "identical"}), "misses": 0, "size": 2}
     assert reader.get(selected.content_cid).theorem_receipt_results(expected_context=context) == (receipt,)
     assert LegalProofCache.read_exact(tmp_path, prior.content_cid) == prior
     if change in {"missing", "replacement", "during-replay"}:

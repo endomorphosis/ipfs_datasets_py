@@ -1514,24 +1514,28 @@ class LegalProofCache:
 
         cid = _require_text(content_cid, "content_cid")
         with self._lock:
-            record = self._records.get(cid)
-            if record is not None:
-                self._hits += 1
-                return record.verify_integrity()
-            # A writer may still roll this payload back if its index write fails.
-            with self._disk_cache_lock(exclusive=False):
-                record = self._read_disk_record(self._record_path(cid), cid)
-            if record is None:
-                self._misses += 1
-                raise LegalProofCacheError(f"proof record not found for content_cid={cid!r}")
-            # A valid payload can outlive an interrupted index update.
-            # Only a verified index reload or a successful put may include
-            # this newly read CID in a compatibility export.
-            self._records[cid] = record
-            self._unlisted_cids.add(cid)
-            self._disk_selectors_need_reload = True
+            record = self._get_record(cid)
             self._hits += 1
             return record
+
+    def _get_record(self, cid: str) -> LegalProofRecord:
+        """Verify under the instance lock, leaving hit accounting to the caller."""
+        record = self._records.get(cid)
+        if record is not None:
+            return record.verify_integrity()
+        # A writer may still roll this payload back if its index write fails.
+        with self._disk_cache_lock(exclusive=False):
+            record = self._read_disk_record(self._record_path(cid), cid)
+        if record is None:
+            self._misses += 1
+            raise LegalProofCacheError(f"proof record not found for content_cid={cid!r}")
+        # A valid payload can outlive an interrupted index update.
+        # Only a verified index reload or a successful put may include
+        # this newly read CID in a compatibility export.
+        self._records[cid] = record
+        self._unlisted_cids.add(cid)
+        self._disk_selectors_need_reload = True
+        return record
 
     def _get_selected_proof(
         self, select_cid: Callable[[], str], *, reload_on_miss: bool = False,
@@ -1558,11 +1562,12 @@ class LegalProofCache:
                 generation = self._verified_record_generations[path]
 
             index_stamp = self._disk_index_stamp
-            record = self.get(cid)
+            record = self._get_record(cid)
             if (_entry_generation(path) != generation
                     or self._current_disk_index_stamp() != index_stamp):
                 self._disk_selectors_need_reload = True
                 raise LegalProofIntegrityError("proof record or index generation changed during selection")
+            self._hits += 1
             return record
 
     def get_by_profile(self, profile: str) -> LegalProofRecord:

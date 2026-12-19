@@ -1669,7 +1669,7 @@ def _lir02_repin(arguments):
     return arguments
 
 
-def _lir02_complete_case(tmp_path, owner, *, mixed=False, nested=False, unselected_lead=False,
+def _lir02_complete_case(tmp_path, owner, *, mixed=False, nested=False, unselected_statute_markup="",
                          fixture_namespace="lir02-handoff", source_texts=None, section=1,
                          predicate_prefix=None, last_region="statute", producer_pin_profile=None):
     from ipfs_datasets_py.logic.autoformal import corpus_source
@@ -1727,7 +1727,7 @@ def _lir02_complete_case(tmp_path, owner, *, mixed=False, nested=False, unselect
     document = alignment_fixture.redocument(alignment_fixture.document(section), (
         '<html><head><meta charset="utf-8"><title>Fictional component</title></head><body>'
         f'<h3 class="section-head">§{section}. Fictional covered officers</h3><!-- field-start:statute -->'
-        + ("<p>Except during an emergency, the following provisions apply.</p>" if unselected_lead else "")
+        + unselected_statute_markup
         + "".join("<p>" + text + "</p>" for text in section_texts)
         + '<!-- field-end:statute -->'
         + final_block

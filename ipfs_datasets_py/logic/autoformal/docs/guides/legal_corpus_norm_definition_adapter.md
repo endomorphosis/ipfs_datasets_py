@@ -404,7 +404,11 @@ The character and UTF-8 offsets address the extracted text. Raw HTML
 coordinates require the official origin map. `other_source_units` keeps
 a reference to each unit in the component from another version.
 `other_blocks` keeps non-statute locators. Every missing statute block
-retains its text and position in `unmapped_statute_blocks`. The flag
+retains its text and position in `unmapped_statute_blocks`. An unmapped
+table block also retains the official view's `table_coordinates`, including
+row and column ordinals and the original table and cell attributes. This
+preserves recorded spans and table structure for review. Table blocks
+remain outside the reviewed paragraph profile. The flag
 `statute_blocks_fully_mapped` measures only coverage within the parser's
 statute region. An omitted lead paragraph can govern every subsequent
 use. No qualifier is applied automatically, even if the remaining

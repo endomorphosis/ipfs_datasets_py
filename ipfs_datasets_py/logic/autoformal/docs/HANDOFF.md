@@ -2843,9 +2843,12 @@ reversed signed positions. The four-paragraph fixture retains the two
 direct uses and a separate nested definition edge. A second fixture
 preserves the unreviewed emergency exception at the start and reports
 incomplete coverage. Reopening the existing Parquet graph with its
-companions reproduces the view. Substituting a later capture of the same
-HTML, moving context between uses, dropping the exception or revoking
-source trust blocks replay.
+companions reproduces the view. Unmapped statute table blocks retain
+the official row and column ordinals and table and cell attributes.
+A signed fictional provision with a spanning cell exercises this
+projection. Substituting a later capture of the same HTML, moving
+context between uses, dropping the exception or revoking source trust
+blocks replay.
 
 The local checks covered 21 provision cases and 148 existing graph and
 consumer cases. This is a normalized document view. Shared qualifier
@@ -13646,6 +13649,12 @@ Physical V4 replay checks each selected published viewer row's source checksum a
 Modal prose and fLogic reconstruction ignore scope connectors inside quoted source literals. They preserve punctuation inside a quoted operand of a real condition. The original source and the explicit typed clauses retain their existing representation.
 
 External benchmark result rows commit to the captured prediction used for scoring. A missing output records a null commitment and an explicit empty output has its own digest. An independently retained promotion selection now distinguishes predictions even when their scores and semantic comparisons agree. Saved reports from before the field was added retain their original selection digests.
+
+Bounded modal reconstruction gives an explicit typed cue priority among the already recognized bridge targets. The cue-free family order and the original source text are preserved. The focused regression exercises both paths and the canonical roundtrip pilot passes its existing thresholds.
+
+The proof-cache hit counter records verified retrievals through content ID, profile and source selectors. The disk selection check completes before a hit is recorded. Local fixtures cover declined in-memory reads and a file removed during a verified lookup.
+
+Cycle throughput uses the selected summary's own elapsed time or a single whole-cycle span. Worker timing cannot contribute to the whole-cycle denominator. Mixed-cycle or repeated whole-cycle spans make the phase coverage incomplete. Metered cost per independently accepted formalization remains unmeasured.
 
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections

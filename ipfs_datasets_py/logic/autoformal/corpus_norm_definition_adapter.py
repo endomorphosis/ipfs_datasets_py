@@ -1301,6 +1301,8 @@ def _provision_blocks(graph, version, document):
         position = (block["char_start"], block["char_end"], block["utf8_byte_start"], block["utf8_byte_end"])
         row = by_position.pop(position, None)
         if row is None:
+            if block["table_coordinates"] is not None:
+                locator["table_coordinates"] = block["table_coordinates"]
             missing.append({**locator, "text": block["text"]})
             continue
         _need(block["tag"] == "p" and block["table_coordinates"] is None

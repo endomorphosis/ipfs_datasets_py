@@ -4351,14 +4351,22 @@ def _typed_ir_reconstruction_phrases(
         targets,
         key=_typed_ir_reconstruction_target_order,
     )
+    # Use declared cross-family cues before generic bridge targets in the
+    # bounded summary. Detailed reconstruction keeps its existing order.
+    declared_cue = _clean_text(formula.metadata.get("cue") or "")
+    declared_targets = {
+        target for target, _ in _cue_bridge_operator_pairs(declared_cue)
+        if target != family
+    }
+    summary_targets = sorted(ordered_targets, key=lambda target: target not in declared_targets)
     target_labels = [
         _typed_ir_target_family_label(target)
-        for target in ordered_targets
+        for target in summary_targets
         if _typed_ir_target_family_label(target)
     ]
     pair_labels = [
         _typed_ir_family_pair_reconstruction_label(family, target)
-        for target in ordered_targets
+        for target in summary_targets
         if _typed_ir_family_pair_reconstruction_label(family, target)
     ]
     atom_support_values = [_humanize_typed_ir_value(atom) for atom in semantic_atoms]

@@ -741,6 +741,75 @@ def test_cycle_cost_requires_positive_elapsed_time_per_summary(duration, other_c
         build_cycle_throughput_baseline(summaries, cache_state="cold", strict=False)
 
 
+@pytest.mark.parametrize("cycle_elapsed", [None, 500.0])
+def test_cycle_cost_does_not_use_nested_worker_elapsed_time(cycle_elapsed):
+    summary = _summary("cold")
+    del summary["latest_cycle_seconds"]
+    summary["hammer"]["elapsed_seconds"] = 0.125
+    if cycle_elapsed is None:
+        with pytest.raises(BaselineEvidenceError, match="positive cycle elapsed time"):
+            build_cycle_throughput_baseline([summary], cache_state="cold", strict=False)
+    else:
+        summary["runtime_telemetry"]["spans"].append(
+            {"phase": "cycle", "duration_seconds": cycle_elapsed}
+        )
+        result = build_cycle_throughput_baseline([summary], cache_state="cold")
+        assert result.measurements["cycle"]["total_seconds"] == cycle_elapsed
+
+
+@pytest.mark.parametrize("history", ["one-cycle", "two-cycles", "repeated-cycle", "foreign-phase"])
+@pytest.mark.parametrize("headline", [False, True], ids=["span-elapsed", "summary-elapsed"])
+def test_cycle_cost_requires_one_cycle_per_repeated_observation(history, headline):
+    import itertools
+
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.runtime_telemetry import (
+        ResourceSnapshot,
+        RuntimeTelemetry,
+    )
+
+    summary = _summary("cold")
+    resources = summary["runtime_telemetry"]["resources"]["latest"]
+    telemetry = RuntimeTelemetry(
+        "fictional-cycle-interval", clock=itertools.count().__next__,
+        resource_sample_interval_seconds=0,
+        resource_sampler=lambda **_: ResourceSnapshot(**resources),
+    )
+
+    def observe(cycle):
+        telemetry.start_cycle(cycle)
+        telemetry.finish_span(telemetry.start_span("projection_training", cycle=cycle))
+        return telemetry.end_cycle()
+
+    first = observe(1)
+    if history == "two-cycles":
+        observe(2)
+    elif history == "repeated-cycle":
+        observe(1)
+    elif history == "foreign-phase":
+        telemetry.finish_span(telemetry.start_span("projection_training", cycle=2))
+    summary["runtime_telemetry"] = telemetry.to_dict(latest_cycle=1 if history == "one-cycle" else None)
+    elapsed = first["duration_seconds"]
+    if headline:
+        summary["latest_cycle_seconds"] = elapsed
+    else:
+        del summary["latest_cycle_seconds"]
+
+    if history == "one-cycle":
+        result = build_cycle_throughput_baseline([summary], cache_state="cold")
+        assert result.complete
+        assert result.measurements["cycle"]["total_seconds"] == elapsed
+    elif not headline and history != "foreign-phase":
+        with pytest.raises(BaselineEvidenceError, match="positive cycle elapsed time"):
+            build_cycle_throughput_baseline([summary], cache_state="cold", strict=False)
+    else:
+        with pytest.raises(BaselineEvidenceError, match="cycle_population"):
+            build_cycle_throughput_baseline([summary], cache_state="cold")
+        diagnostic = build_cycle_throughput_baseline([summary], cache_state="cold", strict=False)
+        assert not diagnostic.complete
+        assert "cycle_phases.summary[0].cycle_population" in diagnostic.to_dict()["completeness"]["missing_measurements"]
+        assert diagnostic.measurements["cycle"]["total_seconds"] == elapsed
+
+
 def test_cycle_cost_recognizes_canonical_elapsed_alias_without_double_counting():
     summary = _summary("cold")
     del summary["latest_cycle_seconds"]

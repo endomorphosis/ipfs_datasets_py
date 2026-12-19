@@ -6352,15 +6352,28 @@ def _frame_intent_doxastic_sample_document() -> ModalIRDocument:
     )
 
 
-def test_decode_modal_ir_document_bridges_frame_intent_text_to_doxastic_slots() -> None:
-    decoded = decode_modal_ir_document(_frame_intent_doxastic_sample_document())
+@pytest.mark.parametrize("declared_cue", [True, False], ids=["declared-intent", "source-inference-only"])
+def test_decode_modal_ir_document_bridges_frame_intent_text_to_doxastic_slots(declared_cue) -> None:
+    from dataclasses import replace
+
+    document = _frame_intent_doxastic_sample_document()
+    if not declared_cue:
+        formula, = document.formulas
+        document = replace(document, formulas=[replace(formula, metadata={})])
+    decoded = decode_modal_ir_document(document)
     slot_map = decoded_modal_phrase_slot_text_map(decoded)
 
     assert "frame->doxastic" in slot_map["typed_decompiler_family_pair"]
     assert "frame->doxastic:with_intent_to" in slot_map["typed_decompiler_family_pair_cue"]
     assert "frame->doxastic" in slot_map["typed-decompiler-target-reconstruction-pair"]
     assert "frame->doxastic" in slot_map["typed_ir_cross_family_semantic_support"]
-    assert "belief intent knowledge state" in slot_map["typed_ir_reconstruction"][0]
+    assert decoded.text == document.normalized_text
+    summary, = [phrase for phrase in decoded.phrases if phrase.slot == "typed_ir_reconstruction"]
+    assert summary.provenance_only
+    if declared_cue:
+        assert summary.text.startswith("belief intent knowledge state")
+    else:
+        assert summary.text.startswith("conditional obligation")
 
 
 def _frame_repealed_status_sample_document() -> ModalIRDocument:
