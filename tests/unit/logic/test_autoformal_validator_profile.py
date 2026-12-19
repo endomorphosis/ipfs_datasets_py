@@ -181,3 +181,16 @@ def test_validator_uses_fresh_builtin_pytest_without_inherited_plugins(tmp_path,
     assert kwargs["env"]["PYTEST_DISABLE_PLUGIN_AUTOLOAD"] == "1"
     assert kwargs["env"]["PYTEST_ADDOPTS"] == kwargs["env"]["PYTEST_PLUGINS"] == ""
     assert kwargs["env"]["IPFS_DATASETS_AUTO_INSTALL_TEST_DEPS"] == "0"
+
+
+def test_repair_evidence_validator_seals_the_census_checks(deployment):
+    repository, packets = deployment
+    owner = "ipfs_datasets_py/logic/autoformal/span_agreement.py"
+    path = repository / owner
+    path.write_bytes(b"# initial decision rules\n")
+    install(repository, packets)
+    profile.seal_deployment(repository, packets)
+    assert profile.require_deployment(repository)["passed"]
+    path.write_bytes(b"# substituted rules\n")
+    with pytest.raises(ValueError, match="deployment drift"):
+        profile.require_deployment(repository)
