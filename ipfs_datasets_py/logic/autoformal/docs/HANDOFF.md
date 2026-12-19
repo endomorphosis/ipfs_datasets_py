@@ -1,5 +1,13 @@
 # Current handoff
 
+## Check punctuation before crediting a round trip
+
+The [separated-period comparison](guides/uscode_source_coordinates.md#preserving-a-space-before-a-final-period) reuses the parent and two frozen fallback checkpoints. The [cache](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/ef720c5604bac2876afbeff31a3b5fcc167977f0/experiments/20261219-ipfs-uscode-period-proofs-v1) includes the 8 refusals, 9,509 exact copies and 13 ambiguous section searches. Use the stored rank with the release and split. A copied phrase can still assign the wrong actor or flatten a qualification. Keep the 9,197 flagged copies out of semantic scoring and inspect the 312 unflagged hypotheses separately. No model or legal decision was promoted.
+
+## Recheck the installed compact producers before replay
+
+Use the [producer checks](guides/legal_compact_content_source_binding_v1.md#installed-producer-checks) after changes to typed terms or reconstruction. The old syntax hashes failed 94 of 133 existing checks. All 139 focused checks passed after updating the hashes and adding six drift cases. The broader local comparison had 2,896 distinct passes and 127 skips, including the separately configured native and checkpoint checks. The five compact examples kept their decoded values. The separate two-candidate example kept its Lean source. Producer records and dependent report digests changed. Keep the original checkpoint and compiler receipts with their original revisions.
+
 ## Review the role of “may” before crediting text reconstruction
 
 [The embedded cue guide](guides/uscode_source_coordinates.md#reviewing-an-embedded-may) gives the frozen inputs, example and [Lean archive](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/0b31a7516ab688d5f8b8d6a257447b8ed225b69e/experiments/20261219-ipfs-uscode-embedded-proofs-v1). Use the existing optional retry only on this narrow profile. Keep the last-cue baseline and the deterministic rule alongside the learned policy. The rule matched more reserved TRAIN layouts than the policy. None of these comparisons justifies promotion.

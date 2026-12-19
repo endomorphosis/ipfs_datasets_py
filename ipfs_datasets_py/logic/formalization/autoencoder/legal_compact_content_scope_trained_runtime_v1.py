@@ -23,11 +23,11 @@ _SELF_PATH = Path(__file__).absolute()
 _SELF_SHA = hashlib.sha256(_SELF_PATH.read_bytes()).hexdigest()
 _SPECS = (
     ("runtime", "logic/formalization/autoencoder/legal_compact_content_weighted_runtime_v1.py",
-     "eaa45ed94251deb3adc02409b447326db8913d00e4b2db1416e17a5870511223"),
+     "00cab370ed491733956fc025e373dd812cc2e05f49d07a5cd2cc02c64c388a4a"),
     ("scope", "logic/formalization/autoencoder/legal_compact_content_scope_filter_v1.py",
-     "5f57b363e5a9c00e2e54ab143a799b604ed926cbff601142831717dd54a30360"),
+     "65a474fecb4b46fb74e9f6a8a201c7bd77f7c6dbd0c881d2e233e045a942b884"),
     ("training", "logic/formalization/autoencoder/legal_compact_content_scope_training_v1.py",
-     "24eb571c10e31d5a69fe50d9302fc9501bb1865afad0e62cafe1f7a7edd8bac4"),
+     "51d58145dd11c7af4379629349e9061051aa38c582931de2f2266eb7c13a6b88"),
 )
 _POLICY = "lexically-bound-variable-predicate-arguments/v1"
 _LIMITATIONS = (

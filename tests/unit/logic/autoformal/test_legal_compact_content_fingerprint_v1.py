@@ -21,8 +21,8 @@ import types
 import unittest
 
 
-_HEAD_SHA256 = "81f11dcc9c0695f67278649f7ba1edd707cae61a7b60abc10e9628ef21fbaa07"
-_RUNTIME_SHA256 = "b3268d7c9652bd3424ab7d8d8b932d3cb6ee12c880164f81ec0e0506882e21cf"
+_HEAD_SHA256 = "51d88e563fc4e974dde3293192e2231498dfe2ed8bfe069d595d4046c7444ea8"
+_RUNTIME_SHA256 = "3d4f76076671cde444dec0d7b1dfdb7f8245ae79044b76c56a73e702a3267145"
 _LEAF_RELATIVE = Path("logic/formalization/autoencoder")
 _ALLOWED_IMPORTS = frozenset(("__future__", "hashlib", "importlib", "json",
     "json.encoder", "math", "os", "pathlib", "re", "stat", "struct"))
