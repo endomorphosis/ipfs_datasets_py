@@ -2299,6 +2299,87 @@ def test_reservation_rank_blocks_forgotten_or_role_swapped_results():
         pr._reservation_rank({"frozen":data["frozen"]})
 
 
+@pytest.mark.parametrize(("retained_ids", "winner"), [
+    ({"previous-miss"}, "frozen"),
+    ({"prior-exact", "previous-miss"}, "matched"),
+], ids=["replaced-previous-success", "retained-and-improved"])
+def test_reservation_fit_preserves_prior_two_way_exact_cases(tmp_path, monkeypatch, retained_ids, winner):
+    import json
+
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import (
+        autoencoder_paired_copy_aligned as aligned,
+        autoencoder_paired_copy_feedback as feedback,
+    )
+
+    def make_row(identity):
+        return dict(id=identity, term=f"legal term for {identity}", wording=f"source wording for {identity}")
+
+    retention = [make_row("prior-exact"), make_row("previous-miss")]
+    validation = [make_row("new-exact"), make_row("new-miss")]
+    design = dict(parameters=dict(epochs=1, seed=1729), update_rate=0.0001, reward_weight=0.1,
+                  selected_by=pr._RESERVATION_CASE_RULE)
+    monkeypatch.setattr(pr, "_reservation_design", lambda *args, **kwargs: ([], [], [], design))
+    monkeypatch.setattr(aligned, "train_paired_copy_continuation", lambda *args, **kwargs: {})
+    monkeypatch.setattr(aligned, "load_paired_copy_continuation", lambda desc: {"name": "adapted"})
+    monkeypatch.setattr(pr, "_reservation_evidence",
+                        lambda *args: dict(choices=[], counts={}, choices_sha256="choices"))
+    monkeypatch.setattr(pr, "_matched_candidates",
+                        lambda *args: {name: {"name": name, "sha256": name} for name in ("matched", "checked", "half")})
+    monkeypatch.setattr(feedback, "load_update", lambda value, **kwargs: value)
+    monkeypatch.setattr(pr, "_check_tree_blend", lambda *args: None)
+    monkeypatch.setattr(pr, "_reservation_profile", lambda name, model: {"weights": model["name"]})
+
+    def metrics(model, rows, **kwargs):
+        is_matched = model["name"] == "matched"
+        exact_ids = (retained_ids if is_matched else {"prior-exact"}) if rows is retention else (
+            {"new-exact", "new-miss"} if is_matched else {"new-exact"})
+        forecasts = []
+        for row in rows:
+            exact = row["id"] in exact_ids
+            forecasts.append(dict(id=row["id"], row_sha256=pr.sha(pr.wire(row)),
+                encode=dict(value=row["term"] if exact else None, target_access=False),
+                decode=dict(value=row["wording"] if exact else None, target_access=False),
+                encode_exact=exact, decode_exact=exact, both_exact=exact))
+        return dict(weights=model["name"], cycles_enabled=True, weight_ablation=None, seconds=0.01,
+            predictions=forecasts, counts=dict(both_exact=len(exact_ids), readings=len(rows),
+                                               preserved_text_wrong_roles=0),
+            teacher_forced={d:dict(tokens=10, nats_per_token=0.01, unavailable_target_types_summed_by_example=0)
+                            for d in ("encode", "decode")})
+
+    monkeypatch.setattr(pr.pairs, "_instrument_metrics", metrics)
+    monkeypatch.setattr(pr.pairs, "_attr_metrics", metrics)
+    models, selected, selection_pin = pr._reservation_fit(
+        tmp_path, [], [], validation, retention, {"name": "frozen", "descriptor": {}}, {}, "cohort")
+    assert selected["winner"] == winner
+    assert ("matched" in selected["eligible"]) is (winner == "matched")
+    assert pr._pinned(tmp_path / "selection.json", selection_pin) == selected
+    def read(name):
+        return json.loads((tmp_path / name.removeprefix("fit/")).read_bytes())
+
+    # Replay the exact forecasts under both the fresh rule and the older
+    # aggregate rule recorded by historical runs.
+    evidence = read("fit/certificates.json")
+    assert pr._reservation_replay_selection(
+        read, models, selected, {"validation": validation}, retention, design, evidence) == selected
+    prior_design = dict(design, selected_by=pr._RESERVATION_RULE)
+    prior = selected | pr._reservation_rank(selected["arms"]) | {"design_sha256": pr.sha(pr.wire(prior_design))}
+    assert prior["winner"] == "matched"
+    assert pr._reservation_replay_selection(
+        read, models, prior, {"validation": validation}, retention, prior_design, evidence) == prior
+
+
+@pytest.mark.parametrize("changed", ["id", "row_sha256", "both_exact", "encode", "decode"])
+def test_reservation_retention_requires_exact_forecasts(changed):
+    row = dict(id="prior", term="term", wording="wording")
+    forecast = dict(id="prior", row_sha256=pr.sha(pr.wire(row)), both_exact=True, encode_exact=True,
+                    decode_exact=True, encode=dict(value="term", target_access=False),
+                    decode=dict(value="wording", target_access=False))
+    counts = dict(readings=1, both_exact=1)
+    assert pr._reservation_retained_cases([row], [forecast], counts) == {"prior"}
+    with pytest.raises(ValueError, match="reservation retention|assisted retention"):
+        pr._reservation_retained_cases([row], [dict(forecast, **{changed: None})], counts)
+
+
 def test_reservation_lock_rejects_a_changed_policy_before_protected_inference(tmp_path):
     selection = {"winner":"matched"}
     lock = dict(selection_sha256=pr._reservation_write(tmp_path,"selection",selection),
@@ -2306,7 +2387,7 @@ def test_reservation_lock_rejects_a_changed_policy_before_protected_inference(tm
     pr._reservation_write(tmp_path,"lock",lock)
     (tmp_path/"policy.json").write_text("{}")
     with pytest.raises(ValueError,match="invalid reservation lock"):
-        pr._reservation_evaluate(tmp_path,{},None,None,selection,lock,{"recipe":"reuse"},None)
+        pr._reservation_evaluate(tmp_path,{},None,None,selection,lock,{"recipe":"reuse"},None,retention=[])
 
 
 def test_reservation_replay_membership_cannot_authorize_training():

@@ -12557,6 +12557,8 @@ Controlled relational, civil-deadline and effective-date round trips now commit 
 
 Reviewed retention now reports unsupported rate against all rows in the frozen evaluation cohort, separately from abstention. The signed fixture records unsupported coverage changing from one to two of three while exactness stays at one of three. Compute, monetary cost and legally accepted outcomes remain unmeasured on this fixture.
 
+Fresh reservation feedback preserves each previously two-way exact occurrence alongside its aggregate baseline. A replacement success cannot compensate for a lost retained occurrence. Staging and protected evaluation check saved forecasts against the whole rows. Historical replay uses its pinned selection rule. The reconciled local tests cover the published USLM partition checks and the occurrence-retention controls.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer
