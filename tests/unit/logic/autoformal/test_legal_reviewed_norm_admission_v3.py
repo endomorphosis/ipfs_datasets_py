@@ -2384,6 +2384,9 @@ def test_pending_source_review_is_not_independent_norm_review(
 
 
 def test_source_review_document_roles_remain_distinct_from_process_records():
+    from ipfs_datasets_py.logic.autoformal import corpus_source_adjudication as adjudications
+    from ipfs_datasets_py.logic.autoformal import corpus_source_application as applications
+    from ipfs_datasets_py.logic.autoformal import corpus_source_history as history
     from ipfs_datasets_py.logic.autoformal import corpus_source_review as source
     from ipfs_datasets_py.logic.autoformal import corpus_source_review_packets as packets
     from ipfs_datasets_py.logic.autoformal import corpus_source_review_responses as responses
@@ -2394,7 +2397,7 @@ def test_source_review_document_roles_remain_distinct_from_process_records():
     })
     assert not legacy._is_review_input(opaque, set())
 
-    for owner in (source, packets, responses):
+    for owner in (source, packets, responses, adjudications, applications, history):
         for name, schema in vars(owner).items():
             if name.endswith("_SCHEMA") and type(schema) is str:
                 assert legacy._is_review_input(norm._wire({"schema": schema}), set()), schema
@@ -2403,6 +2406,10 @@ def test_source_review_document_roles_remain_distinct_from_process_records():
         (source.CORPUS_KEYS, source.GROUP_MANIFEST_SCHEMA),
         (packets.COMPONENTS, packets.MANIFEST_SCHEMA),
         (responses.COMPONENTS, responses.MANIFEST_SCHEMA),
+        (adjudications.COMPONENTS, adjudications.MANIFEST_SCHEMA),
+        (applications.COMPONENTS, applications.MANIFEST_SCHEMA),
+        (applications.COMPONENTS, history.REVISION_MANIFEST_SCHEMA),
+        (history.COMPONENTS, history.MANIFEST_SCHEMA),
     ):
         bundle = {name: [] for name in fields}
         bundle["manifest"] = {"schema": schema}
@@ -2421,6 +2428,42 @@ def test_official_custody_replay_requires_independent_norm_review_evidence(
     blocker = ("whole_body_and_independent_process_evidence_required_for_each_review_obligation"
                if placement == "sole-review-attachment" else None)
     _assess_review_attachment(sibling, case, domain, "official-custody-replay", raw, placement, blocker)
+
+
+@pytest.fixture(scope="module")
+def source_activation_documents(custody_bound_mixed_case):
+    from tests.unit.logic.autoformal import test_corpus_source_history as history_fixture
+
+    inputs, _ = custody_bound_mixed_case
+    replay = inputs["binding_replay_inputs"]
+    steps = replay["history_replay_inputs"]
+    history = replay["history_report"]
+    return {
+        "adjudication": steps["genesis_inputs"]["adjudication_report"],
+        "application": steps["genesis_report"],
+        "revision": history_fixture.epoch_report(history, steps["current_epoch_id"]),
+        "history": history,
+    }
+
+
+@pytest.mark.parametrize("domain", ("v2", "v3"))
+@pytest.mark.parametrize(("stage", "placement"), [
+    *((stage, placement) for stage in ("adjudication", "application", "revision", "history")
+      for placement in ("sole-review-attachment", "supplemental")),
+    ("history", "definition-use"),
+])
+def test_source_activation_requires_independent_norm_review_evidence(
+        sibling, v2_saved, mixed_case, source_activation_documents, domain, stage, placement):
+    case = cloned(v2_saved[0]) if domain == "v2" else mixed_case
+    report = source_activation_documents[stage]
+    assert report["manifest"]["schema"] == f"legal-corpus-source-{stage}-manifest/v1"
+    assert report["pages"] and report["records"]
+    blocker = {
+        "sole-review-attachment": "whole_body_and_independent_process_evidence_required_for_each_review_obligation",
+        "definition-use": "definition_or_cross_reference_process_evidence_missing_or_changed",
+        "supplemental": None,
+    }[placement]
+    _assess_review_attachment(sibling, case, domain, stage, norm._wire(report), placement, blocker)
 
 
 @pytest.mark.parametrize("ambiguous_key", ("manifest", "schema"))

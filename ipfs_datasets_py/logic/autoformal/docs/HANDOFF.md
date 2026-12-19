@@ -14087,3 +14087,38 @@ sync. Refusal preserves the committed index and the observed files, and
 forces a selector reload. Six real file-change regressions reproduced the
 gap before the fix. The 124 selected cache tests passed on the composed
 source, including successful reopening after restoring the affected proof.
+
+### Keep source processing evidence separate from meaning review
+
+V2 and V3 now recognize the exact source adjudication, application,
+revision and history formats as review inputs. A signed source report
+can accompany an independent process record. It cannot supply that record
+for a review obligation or a governing definition use. Ten controls
+reproduced the false eligibility decision with genuine fictional
+source reports. The supplemental controls keep their eligibility under
+the supplied fictional trust. The Title 10 decisions remain pending.
+
+A mixed candidate that gives a legacy modal expression a non-Boolean
+result now reaches the unsupported disposition before a containing
+formula fails reconstruction. This keeps unsupported candidates visible
+in the syntax metrics and preserves the evaluated population.
+
+### Recheck the selected proof on warm cache reads
+
+A profile or source selection now verifies its selected file under the
+legacy cache lock even when the index has stayed in place. The checks
+cover removal, replacement, byte-identical restoration, and changes
+during proof replay. A stable selection reads the selected file's
+generation without scanning proof history. Explicit content-ID reads
+retain their archived scope.
+
+### V4 graph replay still depends on its producer installation
+
+In a separate two-installation fixture, both agents opened the same
+portable signed source and meaning inputs. The public V4 verifier then
+refused the first installation's exact graph in the second. The 30
+bound-component and 71 graph producer digests matched by package path.
+The absolute keys changed the bound identity and admission record through
+to the graph. The source occurrences, typed ASTs and definition uses
+matched. Keep the original graph and its proof packet with the original
+producer installation while preparing a fresh destination graph.

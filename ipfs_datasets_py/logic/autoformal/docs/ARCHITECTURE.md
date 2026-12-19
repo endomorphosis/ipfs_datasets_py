@@ -1462,6 +1462,12 @@ committed index and the observed files in place. The writer refuses that
 acknowledgment, and the next selector lookup reloads the disk state before
 returning evidence.
 
+The current disk-backed profile and source selectors also check the
+selected proof file before and after a warm read. A file restore can leave
+the index generation unchanged. A changed file triggers verified reload,
+and a stable selection checks the one file without scanning its history.
+An explicit content-ID lookup can still use its verified archival copy.
+
 The [store](../../common/duckdb_proof_store.py) evaluates each caller's
 trust and evidence limits against the serialized observation, including
 results produced or received while waiting. A refusal preserves the
