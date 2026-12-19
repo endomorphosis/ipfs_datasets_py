@@ -585,6 +585,10 @@ def _paired_projection(text, name, ranges):
             "pieces": mapping}
 
 
+class _AmbiguousPrintedJoin(Refusal):
+    """A join permits multiple possible second subjects."""
+
+
 def _printed_split(text, left, right):
     """Require one explicit second subject and one possible split before it."""
     possible = []
@@ -595,6 +599,8 @@ def _printed_split(text, left, right):
         # the original spelling and its own offsets, even for equal names.
         if actor and actor[0].isascii() and _PAIRED_ACTOR.fullmatch(actor[0].upper() + actor[1:]):
             possible.append((stop, start))
+    if len(possible) > 1:
+        raise _AmbiguousPrintedJoin("one_printed_subject_split_required")
     _require(len(possible) == 1, "one_printed_subject_split_required")
     return possible[0]
 
@@ -720,6 +726,8 @@ def paired_modal_wording_options(pair, *, explicit_subjects=False):
 
     Supply no heading, join, spelling hint or position. Explicit subjects
     must be printed twice, even when the two symbol addresses agree.
+    Omit a candidate join if it creates a second possible subject split.
+    Other joins can be unambiguous because of their punctuation.
     """
     _require(type(explicit_subjects) is bool, "explicit_subjects_boolean_required")
     _require(type(pair) in (tuple, list) and len(pair) == 2, "two_ground_triples_required")
@@ -731,11 +739,16 @@ def paired_modal_wording_options(pair, *, explicit_subjects=False):
         for y in right:
             for link in (" and ", ", and ", "; and ", " but ", ", but ", "; but "):
                 line = x[:-1] + link + (y if explicit_subjects else y[len(a)+1:])
-                layout = paired_modal_positions(line, explicit_subjects=explicit_subjects)
+                try:
+                    layout = paired_modal_positions(line, explicit_subjects=explicit_subjects)
+                except _AmbiguousPrintedJoin:
+                    if not explicit_subjects:
+                        raise
+                    continue
                 _require(layout["prefix"] == [0, 0] and [v["source_text"] for v in layout["views"]] == [x, y],
                          "paired_modal_projection_changed")
                 choices.append(line)
-    _require(len(choices) == len(set(choices)) <= 54, "paired_modal_ambiguous_vocabulary")
+    _require(0 < len(choices) == len(set(choices)) <= 54, "paired_modal_ambiguous_vocabulary")
     return choices
 
 

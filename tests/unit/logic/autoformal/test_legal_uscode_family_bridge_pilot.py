@@ -3560,3 +3560,35 @@ def test_paired_explicit_subjects_graph_disambiguates_only_with_correct_context(
             check(altered, answer_sha256=pilot._digest(altered), **checks, **explicit)
     with pytest.raises(pilot.Refusal):
         check(answer, answer_sha256=pin, **dict(checks, terms=[terms[::-1]]*3), **explicit)
+
+
+@pytest.mark.parametrize("link", [", and ", "; and ", ", but ", "; but "])
+@pytest.mark.parametrize("suffix", ["notices and the records", "notices and a register"])
+def test_paired_explicit_subjects_skip_only_ambiguous_inverse_joins(link, suffix):
+    src, rows = _printed_pair(link=link, x=suffix)
+    opts = {"explicit_subjects": True}
+    reqs = pilot.paired_modal_requests_for_predictions(src, rows, "1"*64, **opts)["requests"]
+    q = pilot.gate.prepare_paired_ground_comparison(reqs, toolchain="leanprover/lean4:v4.34.1", **opts)
+    terms = [pilot.gate.recover_shared_ground_terms(**x) for x in q["pairs"][0]["inverse"]]
+    saved = deepcopy(terms)
+    expected = []
+    for cue in ("must", "shall"):
+        for join in (" and ", " but "):
+            left, right = f"The agency {cue} retain {suffix}", "the clerk may send copies."
+            with pytest.raises(pilot.Refusal, match="one_printed_subject_split_required"):
+                pilot.paired_modal_positions(left + join + right, **opts)
+            for punct in (",", ";"):
+                line = left + punct + join + right
+                layout = pilot.paired_modal_positions(line, **opts)
+                assert [v["source_text"] for v in layout["views"]] == [left + ".", right]
+                expected.append(line)
+    assert len(expected) == 8 and src["source_text"] in expected
+    assert pilot.paired_modal_wording_options(terms, **opts) == expected
+    assert terms == saved
+
+
+def test_paired_explicit_subjects_do_not_skip_disallowed_action():
+    bad = [_ground_terms(suffix="notices or copies"),
+           _ground_terms("may", "send", suffix="copies")]
+    with pytest.raises(pilot.Refusal, match="printed_action_needs_context"):
+        pilot.paired_modal_wording_options(bad, explicit_subjects=True)
