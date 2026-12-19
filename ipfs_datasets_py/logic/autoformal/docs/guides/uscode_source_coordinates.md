@@ -1029,6 +1029,51 @@ variant. Compare tensor digests separately from timestamped receipts.
 See [the observations](../TRAINING_HISTORY.md#placing-the-boundary-in-anonymous-groups)
 for the limits of the evidence.
 
+## Check a previously refused list
+
+Use the [Title 7 walkthrough](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/10605d7256e6b35505f506928694fb0c4233b846/releases/uslm-119-102-files-v1/recoveries/v1/README.md)
+in an empty directory. The additional client reuses the `collection`
+checkpoint and reads the [published plain files](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/371d7746e304b551aa67cd789ffa2342e411de66/releases/uslm-119-102-files-v1/recoveries/v1/README.md).
+The base v4 manifest alone does not contain the recovery records.
+After following the setup in the walkthrough, compare the saved
+declaration with a new prediction from the source.
+
+```bash
+run_collection decode --saved-recovery usc07.xml:7456 > decoded.json
+run_collection roundtrip --list-layout usc07.xml:7456 --lean-out example.lean > generated.json
+```
+
+`usc07.xml:7456` is a book and block index. The original result was
+`invalid_or_incomplete_output`. The published example includes the
+normalized input, predicted constructor, standalone Lean and decoded
+text. The decoder consumes the constructor, without the original text.
+`usc06.xml:3110` has no saved declaration. Its lookup exits with
+`no_saved_declaration` before calling the model.
+
+The [v4 audit](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/ecb51a2344584d8abed3c4a8cc54701c39dccfae/releases/uslm-119-102-files-v1/evidence/group-project/v4/README.md)
+covers a clean Lake build of 522 modules. All 105,100 grouped
+passages matched their recorded words. Lean reported no axiom
+dependencies for 328,713 expected declarations. Replaying the logs
+checks the recorded evidence without running Lean again. This build
+precedes the follow-up. Its separate seven-module check covers
+1,525 additional readings, including one reverse mismatch.
+
+| Source parts in 58 normalized books | Distinct count |
+| --- | ---: |
+| Earlier direct and structural index | 456,915 |
+| Outside that index with a checked group | 245,397 |
+| Enrolled without a checked group outside the earlier index | 2,915 |
+| Outside both the earlier index and enrolled groups | 66,681 |
+| All classified parts | 771,908 |
+
+See `group_coverage_v3`, `list_followup_v1` and `public_group_build_v4`
+in the [evidence catalog](../../../../../docs/autoformalization/evidence/legal-ir-uslm-119-102.json).
+The follow-up reached 3,492 new parts, including 3,473 in groups
+with an exact reverse cycle. The same occurrence can carry both
+the failed attempt and its recovery. Use member, block and start
+to count it once. The direct-reading count of 354,649 is unchanged.
+Neither readback nor the axiom report settles which reading governs.
+
 ## Decode a list with a printed lead
 
 Start with the [CPU walkthrough](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/bdd8897d927e4a5a0b0d9123317ce58a1e6cebc5/releases/uslm-119-102-files-v1/readings/v1/README.md)
@@ -1096,9 +1141,9 @@ recovered wording and 74,261 in multiple checked groups.
 | No group link | 66,681 | 66,681 |
 
 These 314,993 parts have the same denominator in both versions.
-V4 reached 19,102 more of them. The 73,088 remaining parts and the
-unresolved meanings inside checked groups still need attention. The
-direct count remains 354,649. Do not add 11,326 named groups to 4,913
+V4 reached 19,102 more of them. Before the separate recovery pass,
+73,088 parts remained outside the union. Meanings inside checked
+groups can still be unresolved. The direct count remains 354,649. Do not add 11,326 named groups to 4,913
 earlier enumeration successes as if their inputs were disjoint.
 
 See `named_layouts_v1` and `group_coverage_v2` in the

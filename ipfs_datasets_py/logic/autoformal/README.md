@@ -50,6 +50,8 @@ with the grouped client. The 58 normalized books have exact deterministic readba
 The learned models cover restricted grammars.
 [Look up an occurrence](docs/guides/uscode_source_coordinates.md#audit-group-coverage-by-source-part)
 to distinguish a direct reading, a checked group and recovered wording.
+[Recover a previously refused list](docs/guides/uscode_source_coordinates.md#check-a-previously-refused-list)
+with the Title 7 example or [reproduce the clean v4 build](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/ecb51a2344584d8abed3c4a8cc54701c39dccfae/releases/uslm-119-102-files-v1/evidence/group-project/v4/README.md).
 
 [Replay the restriction decoder](docs/guides/uscode_source_coordinates.md#checking-recovery-of-instrument-restrictions)
 from seven pinned archives. The shared command checks the training

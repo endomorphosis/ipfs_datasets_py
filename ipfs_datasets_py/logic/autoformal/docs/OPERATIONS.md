@@ -113,6 +113,12 @@ continued training and the recorded source lookups in a fresh directory.
 Keep negative examples and the prediction digest. A source audit or a
 training replay alone gives no new Lean result.
 
+The [v4 build report](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/ecb51a2344584d8abed3c4a8cc54701c39dccfae/releases/uslm-119-102-files-v1/evidence/group-project/v4/README.md)
+has separate commands for checking the saved transcript and running
+Lake from source. Stage the [Title 7 example](guides/uscode_source_coordinates.md#check-a-previously-refused-list)
+with its own client. Its recovery modules are additional files and
+have their own native receipt.
+
 Use the [release tool](../../../../scripts/ops/legal_ir/run_uscode_formal_logic.py)
 for a complete versioned USLM recovery bundle. The directory must contain
 the pinned manifest, index, README and every declared file. New

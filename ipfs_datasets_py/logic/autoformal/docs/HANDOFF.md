@@ -1622,10 +1622,15 @@ keeps the same 14 model checkpoints. The [public walkthrough](https://huggingfac
 and [ordinary Lean files](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/e94cbd051ceda1b699d78675f50a44fcbf73a29e/releases/uslm-119-102-files-v1/readings/v1/README.md)
 cover inference, training and reproduction. The 11,326 checked
 declarations reuse a separate deterministic role binding. The model
-does not predict the binding. Of 771,908 parts, 73,088 remain outside
-both the earlier direct and structural index and the checked groups.
-Use `group_coverage_v2` for the next source pass. Keep `public_group_build_v3`
-separate from the v4 project.
+does not predict the binding. `public_group_build_v4` records the
+522-module clean build. [Replay the audit](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/ecb51a2344584d8abed3c4a8cc54701c39dccfae/releases/uslm-119-102-files-v1/evidence/group-project/v4/README.md).
+
+For the separate [recovery of previously refused lists](guides/uscode_source_coordinates.md#check-a-previously-refused-list)
+use `list_followup_v1` and `group_coverage_v3`. The model is unchanged.
+Of 771,908 classified parts, 69,596 remain beyond the earlier index and
+checked groups. Of these, 66,681 have no enrolled group. The remaining
+2,915 are attached to attempts without a checked declaration. Preserve
+the older observations when adding a more specific interpretation.
 
 [Count source parts before adding a new decoder](guides/uscode_source_coordinates.md#audit-group-coverage-by-source-part).
 The 58 v3 coverage tables reproduce from an anonymous download. Use

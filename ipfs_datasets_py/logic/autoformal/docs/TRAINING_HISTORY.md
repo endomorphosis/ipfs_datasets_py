@@ -716,6 +716,28 @@ top-level runs. The saved report has two runs and six matched stages
 per run. Checking that structure and loading the reproduced weights
 gave the expected forward file and reverse wording.
 
+### Testing another layout with the frozen collection model
+
+The [Title 7 walkthrough](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/10605d7256e6b35505f506928694fb0c4233b846/releases/uslm-119-102-files-v1/recoveries/v1/README.md)
+uses the same weights. The 1,556 previous refusals included 596 field
+failures, 578 invalid predictions and 382 invalid or incomplete outputs.
+The new layout produced 1,540 terms. Of these, 1,525 matched the
+printed structure and passed native Lean checks. The reverse model
+recovered 1,524 exactly. Retain all 31 unresolved attempts, including
+15 field mismatches. This is a selected follow-up across several data
+splits. Do not use it for model selection or as an independent test set.
+
+Source rules bound the 897 modal, 444 qualified and 184 definition
+leads. Across 5,463 numbered alternatives the comparisons separated
+readings at 1,493 sites and admitted opposite memberships at 152
+under the supplied assumptions. No governing interpretation was chosen.
+
+A separate CPU training example used 16 training rows. Replaying it
+produced the same update bytes, matched both targets on four examples
+and loaded the update to recover the Title 7 wording. This checks the
+training interface. The four examples give no generalization estimate.
+See `list_followup_v1` in the [catalog](../../../../docs/autoformalization/evidence/legal-ir-uslm-119-102.json).
+
 ### Repeating the public paired model checks
 
 The [grouped client](guides/uscode_source_coordinates.md#run-a-saved-group-or-create-a-new-lean-file)
