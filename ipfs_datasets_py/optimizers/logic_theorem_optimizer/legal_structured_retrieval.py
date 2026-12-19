@@ -276,7 +276,9 @@ def _require_disjoint_reviewed_dependency_sources(group, subject, dependencies, 
     from dataclasses import replace
     import re
 
-    from ...processors.legal_data.uscode_identity import logical_occurrence_provision_id, parse_legal_id
+    from ...processors.legal_data.uscode_identity import (
+        logical_occurrence_provision_id, parse_legal_id, split_section_path,
+    )
     from . import legal_span_consumer_binding as bound
 
     def logical_provision_key(identity):
@@ -340,14 +342,11 @@ def _require_disjoint_reviewed_dependency_sources(group, subject, dependencies, 
             exact.add(identity.legal_id)
             if identity.kind not in ("section", "subsection"):
                 continue
-            section = re.fullmatch(
-                r"([0-9][A-Za-z0-9]*(?:\.[A-Za-z0-9]+)*)((?:\([A-Za-z0-9]+\))*)",
-                identity.section,
-            )
+            section = split_section_path(identity.section)
             subsection = identity.subsection or ""
             if section is None or not re.fullmatch(r"[A-Za-z0-9]*", subsection):
                 continue
-            base, path = section.groups()
+            base, path = section
             if subsection:
                 path += f"({subsection})"
             key = replace(identity, section=base, subsection=None, kind="section").legal_id

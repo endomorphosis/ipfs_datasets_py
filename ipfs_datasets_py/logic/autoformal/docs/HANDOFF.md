@@ -1376,6 +1376,17 @@ subsection field now identify the same logical source occurrence.
 The use tracker keeps the signed identities unchanged. Distinct
 nested positions and source selectors still survive as separate uses.
 
+The same LIR-06 and LIR-07 check now covers hyphenated section tokens.
+V2 and V3 let one repackaged fictional use pass the distinct-use check.
+In six cross-edition cases the same subsection or its parent reached
+the held-out callback through training context. Admission and retrieval
+now split the complete token from its labels in the identity owner.
+All 24 focused cases passed after 12 initial failures. Siblings and
+distinct hyphenated sections stayed eligible for separate treatment.
+The signed IDs are unchanged. Keep historical producer pins with
+their original records and prepare fresh inputs for a current review.
+These fixtures provide no statutory decisions.
+
 The parent occurrence adapter now carries the SHA-256-verified report
 bytes through parsing, CID generation, and byte accounting. A later
 replacement of a caller's report entry cannot attach different bytes
