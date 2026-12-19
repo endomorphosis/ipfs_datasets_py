@@ -14819,3 +14819,13 @@ The archived 135M checkpoint comparison retains one verified source-only run. Th
 ### Reissue the unsigned Title 10 reviewer kit under current source identity
 
 Reissued the four operative requests and two §101 supplements with the maintained source identity producer. The six request bodies and their order are unchanged. Fifty-four answer slots remain blank and forty-two questions are deferred. The existing CLI refused eight negative cases across the two cohorts. All nine files in the reviewer ZIP matched their expected bytes, and all 32 required producer and CLI roles matched the subsequent main base. External delivery, independent signed reviews, the selected governing edition and trust binding, and resulting statutory admission remain pending.
+
+### Bind held-out retrieval, decoder tokens and feedback to current evidence
+
+Live ranking, saved retrieval eligibility replay and expanded TRAIN context use the split builder's statute-family normalization. Equivalent family labels with different case or spacing cannot move a sibling or an expanded governing definition across the holdout boundary.
+
+Completed profiled Llama source-only and rich-context observations re-tokenize the pinned source and selected TRAIN inputs before accepting saved prepared-record or token digests. This covers ordinary JSON and the shared transports. The typed proof-feedback trial holds its selected review targets through baseline, candidate and shuffled-control evaluation. A withdrawn or superseded selection prevents a report. Unrelated review changes remain allowed.
+
+The existing managed 135M SmolLM2 bounded-prefill comparison closed all three arms on the same three signed fictional holdouts, checkpoint and generation limits. Source-only yielded two incomplete and one invalid outputs. Compact and full TRAIN context each yielded three incomplete outputs. All three arms had zero full nine-field matches. The saved product comparator rechecked the paired denominator. Owner-reported evaluation CPU time was 50.62, 91.10 and 95.73 seconds, respectively. This measures the fixed fixture and deadline. A completed comparative evaluation on independently reviewed statutory examples remains pending.
+
+The canonical source-bound live Lean build and packet replay qualified one signed fictional direct-document provision with two distinct definition uses and one visible unmapped block. The installed compiler produced ten modules, verified 30 conditional obligations with empty axiom lists and returned all 39 input files unchanged. The native receipt, Source read and caller-owned SDK reservation closed cleanly. The fixture leaves statutory admission, original managed-parent qualification and training and evaluation masks outside the observation.

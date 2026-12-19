@@ -1126,6 +1126,7 @@ class ReviewedLegalJointRetriever:
                              "source_exposure_group": sample.lineage_group_id, "query_input_sha256": row["input_sha256"],
                              "query_vector_sha256": row["vector_sha256"]}
             query_jurisdiction = splits._safe_key(sample.jurisdiction)
+            query_family = splits._safe_key(sample.statute_family) or sample.statute_family
             reasons = []
             if mode != "lexical" and row["status"] != "available":
                 reasons.append("query_representation_unavailable")
@@ -1133,12 +1134,13 @@ class ReviewedLegalJointRetriever:
             excluded = []
             for index, endpoint in enumerate(endpoints):
                 candidate = examples[endpoint["split_sample_id"]]
+                candidate_family = splits._safe_key(candidate.statute_family) or candidate.statute_family
                 rule = None
                 if (endpoint["id"] == query["id"] or endpoint["split_sample_id"] == sample.sample_id
                         or endpoint["source_sha256"] == raw_source_sha256 or candidate.content_hash == sample.content_hash):
                     rule = "same_source_or_identity"
                 elif (endpoint["exposure_group"] == sample.lineage_group_id
-                        or (sample.statute_family and candidate.statute_family == sample.statute_family)):
+                        or (query_family and candidate_family == query_family)):
                     rule = "reference_source_family"
                 elif endpoint["formal_view_sha256"] in exclusions[query["id"]]:
                     rule = "forbidden_reference_artifact"

@@ -7536,17 +7536,19 @@ def test_reviewed_inference_v12_replays_live_train_custody_without_exposing_targ
     assert not Path(spec.output_directory).exists()
 
 
-def _reviewed_llama_saved_output_case(tmp_path, *, rich, bounded=False):
+def _reviewed_llama_saved_output_case(tmp_path, *, rich, bounded=False, rich_transport=None):
     from ipfs_datasets_py.logic.autoformal import training_cycle_inputs as inputs
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_consumer_binding as consumer
 
+    plain_context = rich_transport == "plain_json_v1"
     worker, request, generation, evaluation, write = _reviewed_Qwen2_saved_output_case(
         tmp_path, rich=rich, complete=True,
-        rich_transport="shared_json_v4" if bounded else "shared_json_v2")
+        rich_transport=("shared_json_v2" if plain_context else
+                        rich_transport or ("shared_json_v4" if bounded else "shared_json_v2")))
     request["schema"] = "reviewed-source-evaluation-request/v8" if rich else "reviewed-source-evaluation-request/v7"
     request["runtime_profile"] = "builtin-llama-bfloat16/v1"
-    if bounded:
-        request["max_model_bytes"] = worker.MAX_REVIEWED_DECODER_STATE_BYTES
-        request["attempt_directory"] = str(tmp_path)
+    request["attempt_directory"] = str(tmp_path)
+    request["max_model_bytes"] = worker.MAX_REVIEWED_DECODER_STATE_BYTES
     request["generation_policy"] = {
         "schema": "reviewed-decoder-generation-policy/v1",
         "generation_profile": (worker.REVIEWED_LLAMA_BOUNDED_PREFILL_GENERATION_PROFILE
@@ -7567,7 +7569,7 @@ def _reviewed_llama_saved_output_case(tmp_path, *, rich, bounded=False):
     commitment.pop("runtime_profile")
     commitment.update(schema="reviewed-decoder-source-producer-policy/v3",
                       generation_policy=request["generation_policy"])
-    if rich and bounded:
+    if rich and bounded and rich_transport is None:
         aggregate_dir = tmp_path / "aggregate"
         aggregate_dir.mkdir()
         _, _, aggregate_request, _ = _reviewed_aggregate_request_data(aggregate_dir)
@@ -7576,24 +7578,37 @@ def _reviewed_llama_saved_output_case(tmp_path, *, rich, bounded=False):
         request["lifecycle_source_sha256"] = aggregate_request["lifecycle_source_sha256"]
         commitment.update(context_profile=context["profile"], context_inputs_sha256=context["context_inputs_sha256"],
                           max_context_tokens=worker.REVIEWED_GENERATION_CONTEXT_MAX_TOKENS)
-    if bounded:
-        call = generation["last_call"]
-        payload = evaluation["compiler_artifact"]["reviewed_source_span_producer_evaluation"]
-        contexts = worker._parse_json(Path(request["source_contexts_artifact"]["path"]).read_bytes())
-        tokens = call["input_receipt"]["tokenizer_contract"]
-        decoder = inference._reviewed_generation_tokenizer(request["assets"],
-            {key: tokens[key] for key in ("vocab_size", "bos_token_id", "eos_token_id")}, scope="v8" if rich else "v7")
-        source_options = dict(source_contexts=contexts,
-            expected_source_contexts_sha256=commitment["source_contexts_sha256"],
-            tokenizer=decoder, max_source_tokens=request["max_source_tokens"])
-        if rich:
-            receipt = inputs.prepare_reviewed_decoder_context_generation_inputs(payload["producer_arguments"],
-                **source_options, expected_context_records_sha256=commitment["context_records_sha256"],
-                context_transport=context["transport"])["receipt"]
-        else:
-            receipt = inputs.prepare_reviewed_decoder_generation_inputs(
-                payload["producer_arguments"], **source_options)["receipt"]
-        call.update(input_receipt=receipt, source_records_sha256=receipt["prepared_records_sha256"])
+    if rich:
+        context = request["training_context"]
+        context.pop("context_budget_profile", None)
+        if not inference._reviewed_aggregate_training_context(context):
+            request["heldout_evaluation_purpose"] = consumer.REVIEWED_V3_HELDOUT_CONTEXT_PURPOSE
+            context["admission_inputs_sha256"] = "3" * 64
+            context.update({name: dict(request["rows_artifact"]) for name in (
+                "admission_transport_artifact", "rows_artifact", "exposure_artifact", "retrieval_rows_artifact")})
+        commitment["max_context_tokens"] = worker.REVIEWED_GENERATION_CONTEXT_MAX_TOKENS
+        if plain_context:
+            context.pop("transport")
+            for key in ("context_transport", "shared_context_schema", "max_expanded_context_bytes"):
+                commitment.pop(key)
+    request["lifecycle_source_sha256"] = inference._reviewed_evaluation_lifecycle_source_sha256(rich_context=rich)
+    call = generation["last_call"]
+    payload = evaluation["compiler_artifact"]["reviewed_source_span_producer_evaluation"]
+    contexts = worker._parse_json(Path(request["source_contexts_artifact"]["path"]).read_bytes())
+    tokens = call["input_receipt"]["tokenizer_contract"]
+    decoder = inference._reviewed_generation_tokenizer(request["assets"],
+        {key: tokens[key] for key in ("vocab_size", "bos_token_id", "eos_token_id")}, scope="v8" if rich else "v7")
+    source_options = dict(source_contexts=contexts,
+        expected_source_contexts_sha256=commitment["source_contexts_sha256"],
+        tokenizer=decoder, max_source_tokens=request["max_source_tokens"])
+    if rich:
+        receipt = inputs.prepare_reviewed_decoder_context_generation_inputs(payload["producer_arguments"],
+            **source_options, expected_context_records_sha256=commitment["context_records_sha256"],
+            context_transport=context.get("transport", "plain_json_v1"))["receipt"]
+    else:
+        receipt = inputs.prepare_reviewed_decoder_generation_inputs(
+            payload["producer_arguments"], **source_options)["receipt"]
+    call.update(input_receipt=receipt, source_records_sha256=receipt["prepared_records_sha256"])
     commitment_sha = worker._digest(worker._json_bytes(commitment))
     generation.update(schema="reviewed-decoder-source-producer-observation/v3",
         input_commitment_sha256=commitment_sha,
@@ -7674,6 +7689,43 @@ def test_reviewed_inference_llama_bounded_prefill_replays_saved_input_receipt(tm
     changed = write()
     if rich:
         changed["current_training_policy_admission_sha256"] = original["current_training_policy_admission_sha256"]
+    assert changed["output_artifacts"]["loader"] == original["output_artifacts"]["loader"]
+    assert all(changed["output_artifacts"][role]["sha256"] != original["output_artifacts"][role]["sha256"]
+               for role in ("evaluation", "generation"))
+    assert request_path.read_bytes() == request_bytes
+    with pytest.raises(ValueError, match="saved (source input replay|rich generation input receipt) differs"):
+        inference._check_reviewed_evaluation_outputs(changed, selected)
+
+
+@pytest.mark.parametrize(("bounded", "transport"), [
+    (False, None),
+    (False, "plain_json_v1"),
+    (False, "shared_json_v4"),
+    (True, "plain_json_v1"),
+    (True, "shared_json_v1"),
+    (True, "shared_json_v2"),
+    (True, "shared_json_v3"),
+])
+@pytest.mark.parametrize("damage", ["prepared-records", "row-tokens"])
+def test_reviewed_inference_llama_replays_source_and_train_context_across_profiles(
+        tmp_path, bounded, transport, damage):
+    worker, request, generation, _, write = _reviewed_llama_saved_output_case(
+        tmp_path, rich=transport is not None, bounded=bounded, rich_transport=transport)
+    request_path = tmp_path / "llama-request.json"
+    request_bytes = worker._json_bytes(request)
+    request_path.write_bytes(request_bytes)
+    _, _, selected = inference._read_reviewed_evaluation_request(
+        {"path": str(request_path), "bytes": len(request_bytes), "sha256": _sha(request_path)})
+    assert selected == request
+    original = write()
+    inference._check_reviewed_evaluation_outputs(original, selected)
+    call = generation["last_call"]
+    receipt = call["input_receipt"]
+    if damage == "prepared-records":
+        receipt["prepared_records_sha256"] = call["source_records_sha256"] = "f" * 64
+    else:
+        receipt["row_commitments"][0]["source_token_ids_sha256"] = "f" * 64
+    changed = write()
     assert changed["output_artifacts"]["loader"] == original["output_artifacts"]["loader"]
     assert all(changed["output_artifacts"][role]["sha256"] != original["output_artifacts"][role]["sha256"]
                for role in ("evaluation", "generation"))

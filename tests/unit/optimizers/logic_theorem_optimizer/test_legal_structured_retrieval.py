@@ -4,6 +4,7 @@ import hashlib
 import importlib
 import math
 import random
+from dataclasses import replace
 
 import pytest
 
@@ -1185,7 +1186,7 @@ def test_ranked_v3_selection_preserves_complete_population_and_closing_custody(r
 
 
 @pytest.fixture
-def aggregate_v4_software_case(monkeypatch):
+def aggregate_v4_software_case(monkeypatch, request):
     """Actual fictional V3 admissions; no model, ranking or pair labels consumed."""
     import builtins
     import importlib.util
@@ -1229,7 +1230,17 @@ def aggregate_v4_software_case(monkeypatch):
     example = helper.splits.LegalIRSplitExample.from_sample(dict(sample_id=query["id"],
         text=query["source_text"], statute_family="fixture:aggregate-query-family",
         lineage_group_id="fixture:aggregate-query-lineage"))
-    manifest = helper.splits.LegalIRSplitManifest(examples=(*split.examples, example),
+    train = split.examples
+    if getattr(request, "param", None) == "equivalent-definition-family":
+        definitions = {row["unit_id"] for row in admissions[identities[0]]["report"]["units"]
+                       if row["kind"] == "definition"}
+        definition_samples = {endpoint["split_sample_id"] for endpoint in inputs["body"]["formal_endpoints"]
+                              if endpoint["admission_id"] == identities[0] and endpoint["unit_id"] in definitions}
+        assert len(definition_samples) == 1
+        train = tuple(replace(row, statute_family=example.statute_family) if row.sample_id in definition_samples
+                      else row for row in train)
+        example = replace(example, statute_family="Fixture:Aggregate Query Family")
+    manifest = helper.splits.LegalIRSplitManifest(examples=(*train, example),
         assignments={**split.assignments, query["id"]: "holdout"},
         config_digest=helper.source_digest("fictional aggregate software split policy"),
         metadata={"fixture_only": True}).to_dict()
@@ -1315,6 +1326,15 @@ def test_aggregate_v4_keeps_complete_component_custody_without_numerical_executi
     for item in components:
         assert all(item["binding"].receipt()[key] is False for key in (
             "proof_authority", "lean_corpus_authority", "corpus_admitted", "training_executed"))
+
+
+@pytest.mark.parametrize("aggregate_v4_software_case", ["equivalent-definition-family"], indirect=True)
+def test_aggregate_v4_blocks_equivalent_retained_family_on_expanded_definition(aggregate_v4_software_case):
+    case = aggregate_v4_software_case
+    calls = []
+    with pytest.raises(ValueError, match="rich example shares query statute_family"):
+        _consume_aggregate_v4_software(case, calls.append)
+    assert calls == [] and case["torch_attempts"] == []
 
 
 @pytest.mark.parametrize("callback_raises", [False, True], ids=["return", "raise"])

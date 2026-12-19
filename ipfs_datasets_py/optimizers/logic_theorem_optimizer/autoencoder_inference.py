@@ -347,21 +347,15 @@ def _check_profiled_evaluation_outputs(cycle, request, evaluation, generation, c
                 or not (0 <= bos < vocab and 0 <= eos < vocab) or bos == eos):
             raise ValueError(f"{scope} saved tokenizer vocabulary and BOS/EOS differ")
         expected_tokens = {"vocab_size": vocab, "bos_token_id": bos, "eos_token_id": eos}
-        bounded_llama = (not profiled_qwen and request["generation_policy"]["generation_profile"]
-                         == worker.REVIEWED_LLAMA_BOUNDED_PREFILL_GENERATION_PROFILE)
-        if scope == "v9" or (scope == "v7" and bounded_llama):
+        if scope in ("v7", "v9"):
             contexts = worker._parse_json(worker._reviewed_decoder_artifact(
                 worker.CheckpointArtifact.from_dict(request["source_contexts_artifact"]), limit=4 * 1024**2))
             contexts_sha256 = worker._digest(inputs._reviewed_wire(contexts))
             decoder = _replay_saved_source_inputs(
                 last, request, rows, contexts, contexts_sha256, expected_tokens, scope=scope)
-        elif scope == "v10" or (scope == "v8" and (
-                _reviewed_context_projection(request["training_context"])
-                or bounded_llama and request["training_context"].get("transport") == "shared_json_v4")):
+        else:
             decoder = _replay_saved_rich_generation_inputs(last, request, payload["producer_arguments"],
                 generation["input_commitment"], expected_tokens, scope=scope)
-        else:
-            decoder = _reviewed_generation_tokenizer(request["assets"], expected_tokens, scope=scope)
         time_limit_supported = profiled_qwen or request["generation_policy"]["max_generation_seconds"] is not None
         for item in raw:
             _check_reviewed_generation_terminal(item, vocab=vocab, bos=bos, eos=eos,
@@ -1352,9 +1346,15 @@ def _replay_saved_rich_generation_inputs(call, request, arguments, commitment, e
     from . import autoencoder_training_worker as worker
 
     training = request.get("training_context")
-    if type(training) is not dict or training.get("transport") not in ("shared_json_v2", "shared_json_v3", "shared_json_v4"):
+    if type(training) is not dict:
+        raise ValueError(f"{scope} saved rich generation input requires the requested TRAIN context")
+    transport = training.get("transport")
+    if scope == "v8":
+        if "transport" in training and (
+                type(transport) is not str or transport not in inputs.REVIEWED_SHARED_CONTEXT_SCHEMAS):
+            raise ValueError(f"{scope} saved rich generation input requires a supported context transport")
+    elif transport not in ("shared_json_v2", "shared_json_v3", "shared_json_v4"):
         raise ValueError(f"{scope} saved rich generation input requires the requested lossless TRAIN context")
-    transport = training["transport"]
     budget = request["generation_policy"].get("context_budget_profile")
     projection = _reviewed_context_projection(training)
     expected_context = (inputs.REVIEWED_SOURCE_EXEMPLAR_CONTEXT_SCOPE if projection
@@ -1363,7 +1363,7 @@ def _replay_saved_rich_generation_inputs(call, request, arguments, commitment, e
             or commitment.get("context_profile") != training.get("profile")
             or commitment.get("context_inputs_sha256") != training.get("context_inputs_sha256")
             or commitment.get("context_transport") != transport
-            or commitment.get("shared_context_schema") != inputs.REVIEWED_SHARED_CONTEXT_SCHEMAS[transport]
+            or commitment.get("shared_context_schema") != inputs.REVIEWED_SHARED_CONTEXT_SCHEMAS.get(transport)
             or commitment.get("supplied_context_supported") != expected_context
             or _reviewed_context_projection(commitment) != projection):
         raise ValueError(f"{scope} saved rich generation input differs from the request-pinned TRAIN context")
@@ -1379,16 +1379,20 @@ def _replay_saved_rich_generation_inputs(call, request, arguments, commitment, e
             expected_source_contexts_sha256=commitment["source_contexts_sha256"],
             expected_context_records_sha256=commitment.get("context_records_sha256"),
             tokenizer=decoder, max_source_tokens=request["max_source_tokens"],
-            context_transport=transport, context_budget_profile=budget,
+            context_transport=transport if transport is not None else "plain_json_v1", context_budget_profile=budget,
             context_projection=projection.get("context_projection"))["receipt"]
     except inputs.ReviewedDecoderInputValidationError as error:
         raise ValueError(f"{scope} saved rich generation input differs from the original source or TRAIN records") from error
+    budget_fields = ("max_context_bytes", "max_context_tokens")
+    if transport is not None:
+        budget_fields += ("max_expanded_context_bytes",)
     if (inputs._reviewed_wire(call.get("input_receipt")) != inputs._reviewed_wire(replayed)
             or call.get("source_arguments_sha256") != replayed["source_arguments_sha256"]
             or call.get("source_records_sha256") != replayed["prepared_records_sha256"]
             or _reviewed_context_projection(replayed) != projection
             or any(type(commitment.get(key)) is not int or commitment[key] != replayed[key]
-                   for key in ("max_context_bytes", "max_context_tokens", "max_expanded_context_bytes"))):
+                   for key in budget_fields)
+            or transport is None and "max_expanded_context_bytes" in commitment):
         raise ValueError(f"{scope} saved rich generation input receipt differs from the replayed source and tokens")
     return decoder
 

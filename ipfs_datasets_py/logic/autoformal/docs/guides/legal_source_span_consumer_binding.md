@@ -419,3 +419,9 @@ V3 and V4 refuse the context before returning the decoder input recipe.
 The signed fictional source-bound controls exercise both domains with
 fixed-vector ranking and no model updates. Valid contexts keep the full
 typed examples and their definitions.
+
+Live reviewed ranking, saved eligibility replay, and full context assembly
+compare statute families using the split builder's normalized key. Retained
+labels that differ only in case or spacing still identify the same family.
+The exclusion also applies to any governing definition pulled into the
+context. Original manifest bytes and citation identities remain intact.
