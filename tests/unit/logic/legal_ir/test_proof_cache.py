@@ -5554,6 +5554,73 @@ def test_index_export_rechecks_every_listed_proof(
     assert cold.get(prior.content_cid).theorem_receipt_results(expected_context=context) == (receipt,)
 
 
+@pytest.mark.parametrize(("separate", "change"), [
+    (False, "stable"), (False, "selected"), (False, "historical"),
+    (True, "stable"), (True, "selected"), (True, "historical"), (True, "destination"),
+])
+def test_index_export_verifies_the_published_snapshot(tmp_path, monkeypatch, separate, change):
+    import os
+
+    cache = LegalProofCache(root=tmp_path / "proofs")
+    historical, artifact, receipt, _, context = _bound_record()
+    cache.put(historical)
+    index = cache.root / "index.json"
+    old_index = index.read_bytes()
+    selected = cache.put(artifact, profile=historical.profile, jurisdiction=historical.jurisdiction)
+    assert selected.content_cid != historical.content_cid
+    before = index.read_bytes()
+    destination = tmp_path / "backup.json" if separate else index
+    paths = {name: cache.root / "records" / f"{record.content_cid}.json"
+             for name, record in (("selected", selected), ("historical", historical))}
+    original = {name: path.read_bytes() for name, path in paths.items()}
+    backup = tmp_path / "held-proof.json"
+    replacement = tmp_path / "restored-index.json"
+    replacement.write_bytes(old_index)
+    actual_replace = os.replace
+    publications = []
+
+    def observe_export(source, target):
+        actual_replace(source, target)
+        if Path(target) != destination:
+            return
+        with destination.open(encoding="utf-8") as exported:
+            publications.append(json.load(exported))
+        if change in paths:
+            actual_replace(paths[change], backup)
+        elif change == "destination":
+            actual_replace(replacement, destination)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "replace", observe_export)
+        target = destination if separate else None
+        if change == "stable":
+            assert cache.export_index_json_compat(target)["record_count"] == 2
+        else:
+            message = "proof index export changed" if change == "destination" else "proof record"
+            with pytest.raises(LegalProofIntegrityError, match=message):
+                cache.export_index_json_compat(target)
+
+    published, = publications
+    assert published["profiles"] == {selected.profile: selected.content_cid}
+    assert published["record_cids"] == sorted((historical.content_cid, selected.content_cid))
+    if change in paths:
+        assert not paths[change].exists()
+        assert backup.read_bytes() == original[change]
+        actual_replace(backup, paths[change])
+    assert {name: path.read_bytes() for name, path in paths.items()} == original
+    if change == "destination":
+        assert destination.read_bytes() == old_index
+    else:
+        assert _load_json(destination) == published
+    if separate:
+        assert index.read_bytes() == before
+    assert not list(destination.parent.glob("*.tmp"))
+
+    reopened = LegalProofCache(root=cache.root)
+    assert reopened.get_by_profile(selected.profile) == selected
+    assert reopened.get(historical.content_cid).theorem_receipt_results(expected_context=context) == (receipt,)
+
+
 def test_memory_index_export_needs_no_local_proof_directory(tmp_path: Path) -> None:
     cache = LegalProofCache()
     record = cache.put(_legal_artifact(), profile="memory-only")

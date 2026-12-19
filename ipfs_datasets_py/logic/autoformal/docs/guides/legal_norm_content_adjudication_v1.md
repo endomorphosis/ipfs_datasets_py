@@ -35,6 +35,11 @@ syntax check leaves the candidate unreviewed. Attach those records alongside
 independent process evidence. They cannot supply that evidence by themselves
 or justify the governing definition or cross-reference use.
 
+Saved V2 and V3 admission assessments and their authority summaries are
+machine-generated records. They can accompany the current signed review.
+Each review obligation and each governing definition or cross-reference
+use still needs separate process evidence.
+
 The original attachment bytes still determine each signed digest. Other
 opaque evidence keeps its existing validation rules. Its contents and the
 reviewer's actual independence still require substantive review.

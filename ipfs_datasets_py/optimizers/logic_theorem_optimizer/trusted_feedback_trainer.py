@@ -35,10 +35,12 @@ from ...logic.integration.reasoning.legal_ir_proof_feedback import (
     ProofFeedbackTrainingTarget,
     ProofFeedbackTrustStatus,
     ProofFeedbackVersions,
+    _sample_identity_digest,
     carries_typed_proof_feedback,
     proof_feedback_content_digest,
     proof_feedback_sample_digest,
 )
+from .legal_samples import LegalSample
 from .modal_autoencoder import (
     AdaptiveModalAutoencoder,
     _feedback_guard_block_reason,
@@ -230,6 +232,7 @@ class TrustedFeedbackTrainer:
         )
         if type(enabled) is not bool:
             raise ValueError("production_weight_writes_enabled must be a bool")
+        live_samples = samples_by_id
         live_targets = current_proof_targets if current_proof_targets is not None else {}
         targets = dict(live_targets)
         items = _feedback_items(feedback)
@@ -409,8 +412,9 @@ class TrustedFeedbackTrainer:
                             block("guardrail_blocked_count", "proof_feedback_current_sample_mismatch")
                             continue
                         item = _proof_feedback_learning_payload(proof_record)
-                        if not _proof_target_remains_selected(proof_record, target, live_targets):
-                            block("guardrail_blocked_count", "proof_feedback_current_target_mismatch")
+                        reason = _proof_selection_block_reason(proof_record, target, live_targets, live_samples)
+                        if reason:
+                            block("guardrail_blocked_count", reason)
                             continue
                     updated = self._update_primary(
                         item,
@@ -445,11 +449,11 @@ class TrustedFeedbackTrainer:
                         next_state = self.autoencoder.state.generalizable_copy().state_identity()
                     # Check current selection while both head updates and
                     # their receipt IDs can still be discarded together.
-                    if proof_record is not None and not _proof_target_remains_selected(
-                        proof_record, target, live_targets
-                    ):
-                        block("guardrail_blocked_count", "proof_feedback_current_target_mismatch")
-                        continue
+                    if proof_record is not None:
+                        reason = _proof_selection_block_reason(proof_record, target, live_targets, live_samples)
+                        if reason:
+                            block("guardrail_blocked_count", reason)
+                            continue
                     transaction.commit()
                     if expected_state is not None:
                         expected_state = next_state
@@ -795,17 +799,40 @@ def _normalize_feedback(
     return item, record, guard_layers
 
 
-def _proof_target_remains_selected(
+def _proof_selection_block_reason(
     record: LegalIRProofFeedbackRecord,
     target: ProofFeedbackTrainingTarget,
     current_targets: Mapping[str, ProofFeedbackTrainingTarget],
+    current_samples: Mapping[str, Any],
+) -> str:
+    if record.positive and not target.selected_sample_is_current():
+        return "proof_feedback_current_target_mismatch"
+    if not _live_training_sample_matches(target, current_samples):
+        return "proof_feedback_current_sample_mismatch"
+    if record.positive and not target.selected_proof_is_current():
+        return "proof_feedback_current_target_mismatch"
+    # Proof replay may have changed the live sample or its parsed view.
+    if not _live_training_sample_matches(target, current_samples):
+        return "proof_feedback_current_sample_mismatch"
+    if current_targets.get(record.obligation_id) is not target:
+        return "proof_feedback_current_target_mismatch"
+    return ""
+
+
+def _live_training_sample_matches(
+    target: ProofFeedbackTrainingTarget, current_samples: Mapping[str, Any],
 ) -> bool:
-    # Sample and proof reads may change the caller's current selection.
-    return (
-        not record.positive or (
-            target.selected_sample_is_current() and target.selected_proof_is_current()
+    sample = current_samples.get(target.sample_id)
+    # The copied training sample has already been validated. Compare the
+    # live source and parsed view without consuming its embedding again.
+    try:
+        return (
+            type(sample) is LegalSample
+            and sample.normalized_text == sample.modal_ir.normalized_text
+            and _sample_identity_digest(sample) == target.sample_sha256
         )
-    ) and current_targets.get(record.obligation_id) is target
+    except (AttributeError, TypeError, ValueError, RecursionError):
+        return False
 
 
 def _proof_feedback_learning_payload(record: LegalIRProofFeedbackRecord) -> dict[str, Any]:

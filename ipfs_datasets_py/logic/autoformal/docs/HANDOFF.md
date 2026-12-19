@@ -13625,6 +13625,14 @@ Reviewed rich inference rejects a held-out formula before the producer runs even
 
 Saved matched decoder comparisons check each receipt's tokenizer pipeline kind, digest format, byte bounds, and token IDs before scoring. Qwen and Llama comparisons replay the pinned saved metadata locally.
 
+Compatibility proof-cache exports sync their destination directory and check each listed proof before acknowledging. A detached export also verifies the published index bytes. A concurrent live-index restore still causes selector reload.
+
+Reviewed V2 and V3 admissions treat saved assessments and authority summaries as supporting records. Each signed review obligation and governing definition or cross-reference use still needs separate process evidence. Signed fictional controls cover both sole machine evidence and separate process records.
+
+Temporal scoring keeps rule and release IDs, creation dates, source custody, and proof labels out of deadline comparisons. Dates and durations in supported rule fields still affect the score. Proof labels retain their separate score.
+
+The typed primary feedback trainer checks the live sample source and parsed view before updating and before committing the paired head updates. Removing or revising the selected sample causes the transaction to roll back. Equivalent sample copies stay eligible. The checks preserve the normalized-text consistency rule and replay the selected proof without re-reading the training embedding.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer

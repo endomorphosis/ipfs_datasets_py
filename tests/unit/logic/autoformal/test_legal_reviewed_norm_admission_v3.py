@@ -1984,6 +1984,37 @@ def test_review_preparation_does_not_substitute_for_independent_process_evidence
 
 
 @pytest.fixture(scope="module")
+def previously_assessed_review_documents(sibling, v2_saved, mixed_base):
+    reports = {
+        "v2": fixture.assess_reviewed_fixture_v2(legacy, v2_saved[0]),
+        "v3": assess(sibling, mixed_base),
+    }
+    for report in reports.values():
+        assert report["semantic_use_eligible"] is report["fixture_only"] is True
+        assert report["review_authority"]["review_prerequisites_satisfied_under_selected_trust"] is True
+    return reports
+
+
+@pytest.mark.parametrize("domain", ("v2", "v3"))
+@pytest.mark.parametrize("document", ("admission", "authority"))
+@pytest.mark.parametrize(("placement", "blocker"), [
+    (
+        "sole-review-attachment",
+        "whole_body_and_independent_process_evidence_required_for_each_review_obligation",
+    ),
+    ("definition-use", "definition_or_cross_reference_process_evidence_missing_or_changed"),
+    ("supplemental", None),
+])
+def test_prior_admission_records_require_separate_review_evidence(
+        sibling, v2_saved, mixed_case, previously_assessed_review_documents,
+        domain, document, placement, blocker):
+    case = cloned(v2_saved[0]) if domain == "v2" else mixed_case
+    report = previously_assessed_review_documents[domain]
+    raw = norm._wire(report if document == "admission" else report["review_authority"])
+    _assess_review_attachment(sibling, case, domain, document, raw, placement, blocker)
+
+
+@pytest.fixture(scope="module")
 def ordinary_review_documents():
     from ipfs_datasets_py.logic.autoformal import legal_norm_content_responses_v1 as responses
     from tests.unit.logic.autoformal import test_legal_norm_interpretation_review_v1 as review

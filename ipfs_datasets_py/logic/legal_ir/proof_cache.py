@@ -2017,7 +2017,7 @@ class LegalProofCache:
             if cache_root is not None and target.match("*.json") and directory == (cache_root / "records").resolve():
                 raise LegalProofCacheError("cannot export a proof index into the record directory")
 
-        def write_export(snapshot: Mapping[str, Any]) -> bytes:
+        def write_export(snapshot: Mapping[str, Any]) -> tuple[int, ...] | None:
             generations = {} if cache_root is None else self._index_record_generations(cache_root, snapshot)
 
             def check_snapshot() -> None:
@@ -2026,8 +2026,25 @@ class LegalProofCache:
                 if writes_durable_index:
                     self._check_index_generation(expected)
 
-            written, _ = _atomic_write_json(destination, snapshot, before_replace=check_snapshot)
-            return written
+            written, staged = _atomic_write_json(destination, snapshot, before_replace=check_snapshot)
+            _sync_directory(directory)
+            # Publication has already taken place. An independent restore
+            # during replacement or directory sync can invalidate this export.
+            generation = _entry_generation(destination)
+            stamp = (
+                self._published_file_stamp(destination, generation, written)
+                if generation is not None and generation[:2] == staged[:2]
+                else None
+            )
+            self._check_index_records(generations)
+            check_destination()
+            if stamp is None or _entry_generation(destination) != stamp:
+                if writes_durable_index:
+                    # A concurrent live-selector restore can still win.
+                    # Refresh before using selectors from the winning index.
+                    return None
+                raise LegalProofIntegrityError("proof index export changed during publication")
+            return stamp
 
         check_destination()
         writes_durable_index = (
@@ -2047,10 +2064,9 @@ class LegalProofCache:
             payload = self._index_snapshot()
             payload.update(export_only=True, legacy_file_authoritative=False, owner_task_id="DQK-067")
             if writes_durable_index:
-                written_index = write_export(payload)
-                self._disk_index_stamp = self._published_index_stamp(written_index)
-                if self._disk_index_stamp is None:
-                    self._disk_selectors_need_reload = True
+                self._disk_selectors_need_reload = True
+                self._disk_index_stamp = write_export(payload)
+                self._disk_selectors_need_reload = self._disk_index_stamp is None
         if not writes_durable_index:
             write_export(payload)
         return {

@@ -1425,7 +1425,10 @@ def _temporal_window_signature(value: Any) -> frozenset[str]:
             if start or end or duration:
                 windows.add("|".join((start or "", end or "", duration or "")))
             for key, child in item.items():
-                visit(child, _normalize_token(key))
+                key_token = _normalize_token(key)
+                # Custody metadata and proof labels are outside the temporal facet.
+                if key_token not in _IGNORED_NORMALIZATION_KEYS and key_token != "proof_obligation_ids":
+                    visit(child, key_token)
             return
         if isinstance(item, Sequence) and not isinstance(
             item,

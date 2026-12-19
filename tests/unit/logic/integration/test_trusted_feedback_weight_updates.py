@@ -2286,6 +2286,142 @@ def test_checked_feedback_requires_current_selection_through_update(samples, mon
         assert model.state.to_dict() == before
 
 
+@pytest.mark.parametrize("stage", ["copy", "before-commit"])
+@pytest.mark.parametrize("change", ["unchanged", "equivalent", "removed", "revised"])
+def test_typed_feedback_keeps_the_current_training_sample(samples, monkeypatch, stage, change):
+    from copy import deepcopy
+    from dataclasses import replace
+
+    train, holdout = samples
+    versions = _versions()
+    record, target = _current_feedback_fixture(deepcopy(train), versions)
+    current = {train.sample_id: train}
+    model = AdaptiveModalAutoencoder(compute_device="python")
+    before = model.state.to_dict()
+    changes = []
+    updates = []
+
+    def change_sample():
+        changes.append(stage)
+        if change == "equivalent":
+            current[train.sample_id] = deepcopy(train)
+        elif change == "removed":
+            del current[train.sample_id]
+        elif change == "revised":
+            revised = build_us_code_sample(
+                title=train.title, section=train.section,
+                text="The agency may publish notice only after receiving an authorization.",
+            )
+            current[train.sample_id] = replace(revised, sample_id=train.sample_id)
+
+    if stage == "copy":
+        class ObservedVector(list):
+            def __deepcopy__(self, memo):
+                change_sample()
+                return list(self)
+
+        current[train.sample_id] = replace(train, embedding_vector=ObservedVector(train.embedding_vector))
+
+    original_primary = TrustedFeedbackTrainer._update_primary
+    original_auxiliary = model.train_proof_auxiliary_heads
+
+    def primary(self, *args, **kwargs):
+        updates.append("primary")
+        return original_primary(self, *args, **kwargs)
+
+    def auxiliary(*args, **kwargs):
+        result = original_auxiliary(*args, **kwargs)
+        assert result["applied_count"] == 1
+        updates.append("auxiliary")
+        if stage == "before-commit":
+            change_sample()
+        return result
+
+    monkeypatch.setattr(TrustedFeedbackTrainer, "_update_primary", primary)
+    monkeypatch.setattr(model, "train_proof_auxiliary_heads", auxiliary)
+    report = apply_trusted_feedback_weight_updates(
+        model, [record], current, current_proof_targets={target.obligation_id: target},
+        expected_versions=versions, ablation_evidence=_ablation(train.sample_id, holdout.sample_id),
+    )
+    assert changes == [stage]
+    if change in {"unchanged", "equivalent"}:
+        assert report.applied_count == 1
+        assert updates == ["primary", "auxiliary"]
+        assert model.state.applied_leanstral_guidance_ids == [record.record_id]
+        assert model.state.applied_proof_feedback_ids == [record.record_id]
+    else:
+        assert report.applied_count == 0
+        assert report.block_reasons == {"proof_feedback_current_sample_mismatch": 1}
+        assert updates == ([] if stage == "copy" else ["primary", "auxiliary"])
+        assert model.state.to_dict() == before
+
+
+@pytest.mark.parametrize("change", ["copy-on-read", "proof-close-edit", "normalized-text"])
+def test_typed_feedback_checks_live_sample_content_after_proof_reads(samples, monkeypatch, change):
+    from collections.abc import Mapping
+    from copy import deepcopy
+    from dataclasses import replace
+
+    train, holdout = samples
+    train = deepcopy(train)
+    versions = _versions()
+    record, target = _current_feedback_fixture(deepcopy(train), versions)
+    current = {train.sample_id: train}
+    model = AdaptiveModalAutoencoder(compute_device="python")
+    before = model.state.to_dict()
+    edits = []
+
+    if change == "copy-on-read":
+        class CopyOnRead(Mapping):
+            def __getitem__(self, key):
+                return deepcopy(current[key])
+
+            def __iter__(self):
+                return iter(current)
+
+            def __len__(self):
+                return len(current)
+
+        offered = CopyOnRead()
+    else:
+        offered = current
+    if change == "proof-close-edit":
+        check_proof = ProofFeedbackTrainingTarget.selected_proof_is_current
+
+        def check_and_edit(self):
+            result = check_proof(self)
+            if model.state.applied_proof_feedback_ids == [record.record_id] and not edits:
+                train.modal_ir.metadata["review_generation"] = "changed-during-close"
+                edits.append(change)
+            return result
+
+        monkeypatch.setattr(ProofFeedbackTrainingTarget, "selected_proof_is_current", check_and_edit)
+    elif change == "normalized-text":
+        train_auxiliary = model.train_proof_auxiliary_heads
+
+        def auxiliary_and_replace(*args, **kwargs):
+            result = train_auxiliary(*args, **kwargs)
+            assert result["applied_count"] == 1
+            current[train.sample_id] = replace(train, normalized_text="A different normalized rule.")
+            edits.append(change)
+            return result
+
+        monkeypatch.setattr(model, "train_proof_auxiliary_heads", auxiliary_and_replace)
+
+    report = apply_trusted_feedback_weight_updates(
+        model, [record], offered, current_proof_targets={target.obligation_id: target},
+        expected_versions=versions, ablation_evidence=_ablation(train.sample_id, holdout.sample_id),
+    )
+    if change == "copy-on-read":
+        assert report.applied_count == 1
+        assert model.state.applied_proof_feedback_ids == [record.record_id]
+    else:
+        assert edits == [change]
+        assert report.applied_count == 0
+        assert report.block_reasons == {"proof_feedback_current_sample_mismatch": 1}
+        assert model.state.to_dict() == before
+
+
 @pytest.mark.parametrize("change", ["unchanged", "obligation", "assumptions", "sample-ir"])
 def test_current_proof_after_repeat_embedding_read(samples, change):
     from copy import deepcopy
