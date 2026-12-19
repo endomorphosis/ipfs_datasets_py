@@ -12367,6 +12367,103 @@ def _binding_derivation_cache_actual_fast_fixture(monkeypatch):
     return tokenizer, state
 
 
+def test_reviewed_fast_tokenizer_reuses_only_the_exact_fresh_backend_wire(monkeypatch):
+    tokenizer, state = _binding_derivation_cache_actual_fast_fixture(monkeypatch)
+    native = tokenizer.tokenizer.backend_tokenizer
+    native_serializations, native_parses = [], []
+    original_to_str = type(native).to_str
+    original_parse = worker._parse_json
+
+    def observe_serialization(instance, *args, **kwargs):
+        raw = original_to_str(instance, *args, **kwargs)
+        if instance is native:
+            native_serializations.append(raw)
+        return raw
+
+    def observe_parse(raw):
+        if type(raw) is str:
+            native_parses.append(raw)
+        return original_parse(raw)
+
+    monkeypatch.setattr(type(native), "to_str", observe_serialization)
+    monkeypatch.setattr(worker, "_parse_json", observe_parse)
+    monkeypatch.setattr(worker, "_REVIEWED_TOKENIZER_BACKEND_CACHE", {}, raising=False)
+    first = tokenizer.binding_metadata()
+    first_wire = state["raw"]
+    first_auth_calls = state["file_auth_calls"]
+    assert tokenizer.binding_metadata() == first
+    assert state["raw"] == first_wire
+    assert state["serializations"] == 4 and state["file_auth_calls"] == 2 * first_auth_calls > 0
+
+    encoded = tokenizer.encode("NOTICE")
+    assert tokenizer.decode(encoded) == "NOTICE"
+    backend_input = original_to_str(native)
+    assert native_serializations == [backend_input] * 6
+    assert native_parses == [backend_input]
+    pipeline = json.loads(first_wire)
+    assert pipeline["backend"]["serialization"] == json.loads(backend_input)
+    assert first_wire == worker._json_bytes(pipeline)
+
+
+@pytest.mark.parametrize("setting", ["padding", "truncation"])
+def test_reviewed_fast_tokenizer_does_not_reuse_a_changed_or_rejected_backend(monkeypatch, setting):
+    _, backend, _ = _actual_fast_reviewed_backend_fixture()
+    tokenizer = backend.tokenizer
+    native = tokenizer.tokenizer.backend_tokenizer
+    original_parse = worker._parse_json
+    parsed = []
+
+    def observe_parse(raw):
+        if type(raw) is str:
+            parsed.append(raw)
+        return original_parse(raw)
+
+    monkeypatch.setattr(worker, "_parse_json", observe_parse)
+    monkeypatch.setattr(worker, "_REVIEWED_TOKENIZER_BACKEND_CACHE", {}, raising=False)
+    accepted = native.to_str()
+    before = tokenizer.pipeline_serialization()
+    if setting == "padding":
+        native.enable_padding(pad_id=tokenizer.eos_token_id, pad_token="[EOS]")
+    else:
+        native.enable_truncation(max_length=8)
+    rejected = native.to_str()
+    assert rejected != accepted
+    with pytest.raises(worker.TrainingJobValidationError, match="without truncation or padding"):
+        tokenizer.pipeline_serialization()
+    with pytest.raises(worker.TrainingJobValidationError, match="without truncation or padding"):
+        tokenizer.encode("NOTICE")
+    if setting == "padding":
+        native.no_padding()
+    else:
+        native.no_truncation()
+    assert native.to_str() == accepted
+    assert tokenizer.pipeline_serialization() == before
+    assert parsed == [accepted, rejected, rejected]
+
+
+def test_reviewed_fast_tokenizer_backend_cache_bounds_entries_and_combined_bytes(monkeypatch):
+    from tokenizers import normalizers
+
+    _, backend, _ = _actual_fast_reviewed_backend_fixture()
+    tokenizer = backend.tokenizer
+    native = tokenizer.tokenizer.backend_tokenizer
+    cache = {}
+    monkeypatch.setattr(worker, "_REVIEWED_TOKENIZER_BACKEND_CACHE", cache, raising=False)
+    keys = []
+    for variant in (None, normalizers.Lowercase(), normalizers.NFKC()):
+        native.normalizer = variant
+        wire = tokenizer.pipeline_serialization()
+        assert wire == worker._json_bytes(json.loads(wire))
+        keys.append(native.to_str().encode("utf-8"))
+    assert list(cache) == keys[1:]
+    assert all(type(value) is bytes for value in cache.values())
+    low_limit = len(keys[-1])
+    monkeypatch.setattr(worker, "_REVIEWED_TOKENIZER_BACKEND_CACHE_MAX_BYTES", low_limit, raising=False)
+    cache.clear()
+    assert tokenizer.pipeline_serialization() == wire
+    assert not cache
+
+
 def test_reviewed_binding_derivation_cache_warm_keeps_two_actual_serializations_and_file_auth(monkeypatch):
     tokenizer, state = _binding_derivation_cache_actual_fast_fixture(monkeypatch)
     first = tokenizer.binding_metadata()

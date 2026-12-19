@@ -42162,6 +42162,17 @@
       "root": "artifact_workspace",
       "scope": "Matched 6,271 quoted readings on 5,560 TRAIN intervals to published Lean records and 60 checkpoints. Rechecked nine readings on six of those intervals and repaired both compact producer chains. Neither model comparison qualified. Legal meaning remains open.",
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "evidence_ordinal": 739,
+      "id": "tokenizer-backend-and-explicit-qualifier-20261219-v1",
+      "observed_bytes": 2640,
+      "observed_sha256": "97f36455a7dab496d4a9eede548e8154a93889fb87c18b70afc5ce9e6ca51418",
+      "path": "/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/tokenizer-backend-and-explicit-qualifier-20261219-v1.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "27 tokenizer and 1,211 explicit compiler and decompiler cases. Warm binding CPU fell from 149.15 to 50.26 ms median. The source-bound zero-step checkpoint reproduced all 134,515,008 parameter values bit for bit.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
     }
   ]
 }

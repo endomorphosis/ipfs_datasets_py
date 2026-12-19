@@ -2824,6 +2824,52 @@ def _reviewed_tokenizer_binding_derivation(raw):
     return derived
 
 
+_REVIEWED_TOKENIZER_BACKEND_CACHE_MAX_ENTRIES = 2
+_REVIEWED_TOKENIZER_BACKEND_CACHE_MAX_BYTES = 16 * 1024 * 1024
+_REVIEWED_TOKENIZER_BACKEND_CACHE = {}
+_REVIEWED_TOKENIZER_BACKEND_CACHE_LOCK = threading.RLock()
+
+
+def _reviewed_tokenizer_backend_snapshot(serialized):
+    """Validate fresh native bytes, retaining only immutable canonical fragments."""
+    if type(serialized) is not str:
+        raise TrainingJobValidationError("complete actual backend exceeds pipeline serialization capacity")
+    raw = serialized.encode("utf-8")
+    if not 0 < len(raw) <= MAX_REVIEWED_TOKENIZER_PIPELINE_BYTES:
+        raise TrainingJobValidationError("complete actual backend exceeds pipeline serialization capacity")
+    cacheable = len(raw) <= _REVIEWED_TOKENIZER_BACKEND_CACHE_MAX_BYTES // 2
+    if cacheable:
+        with _REVIEWED_TOKENIZER_BACKEND_CACHE_LOCK:
+            cached = _REVIEWED_TOKENIZER_BACKEND_CACHE.pop(raw, None)
+            if cached is not None:
+                _REVIEWED_TOKENIZER_BACKEND_CACHE[raw] = cached
+                return cached
+
+    body = _parse_json(serialized)
+    required = {"model", "normalizer", "pre_tokenizer", "added_tokens", "post_processor", "decoder", "truncation", "padding"}
+    if (type(body) is not dict or not required <= body.keys()
+            or body["truncation"] is not None or body["padding"] is not None):
+        raise TrainingJobValidationError("complete backend without truncation or padding required")
+    if not cacheable:
+        # Large valid backends still use ordinary validation during encode/decode.
+        return body
+    canonical = _json_bytes(body)
+    if len(raw) + len(canonical) <= _REVIEWED_TOKENIZER_BACKEND_CACHE_MAX_BYTES:
+        with _REVIEWED_TOKENIZER_BACKEND_CACHE_LOCK:
+            cache = _REVIEWED_TOKENIZER_BACKEND_CACHE
+            cache.pop(raw, None)
+            cache[raw] = canonical
+            while (len(cache) > _REVIEWED_TOKENIZER_BACKEND_CACHE_MAX_ENTRIES
+                   or sum(len(key) + len(value) for key, value in cache.items())
+                   > _REVIEWED_TOKENIZER_BACKEND_CACHE_MAX_BYTES):
+                del cache[next(iter(cache))]
+    return canonical
+
+
+def _reviewed_tokenizer_json_object(encoded_fields):
+    return b"{" + b",".join(_json_bytes(key) + b":" + encoded_fields[key] for key in sorted(encoded_fields)) + b"}"
+
+
 class ReviewedPretrainedTokenizer:
     """Body-only transport with a complete actual-pipeline identity.
 
@@ -2867,15 +2913,7 @@ class ReviewedPretrainedTokenizer:
             raise TrainingJobValidationError("declared vocabulary must equal the full actual backend vocabulary")
         if getattr(backend, "encode_special_tokens", None) is not False:
             raise TrainingJobValidationError("split-special-token transport is unsupported")
-        serialized = backend.to_str()
-        if type(serialized) is not str or not 0 < len(serialized.encode("utf-8")) <= MAX_REVIEWED_TOKENIZER_PIPELINE_BYTES:
-            raise TrainingJobValidationError("complete actual backend exceeds pipeline serialization capacity")
-        body = _parse_json(serialized)
-        required = {"model", "normalizer", "pre_tokenizer", "added_tokens", "post_processor", "decoder", "truncation", "padding"}
-        if (type(body) is not dict or not required <= set(body) or
-                body["truncation"] is not None or body["padding"] is not None):
-            raise TrainingJobValidationError("complete backend without truncation or padding required")
-        return backend, body
+        return backend, _reviewed_tokenizer_backend_snapshot(backend.to_str())
 
     def encode(self, text):
         if self.allow_fictional_fixture:
@@ -2905,6 +2943,7 @@ class ReviewedPretrainedTokenizer:
                  "decode": {"skip_special_tokens": False, "clean_up_tokenization_spaces": False}}
         methods = {name: _reviewed_tokenizer_method(getattr(self, name))
                    for name in ("encode", "decode", "pipeline_serialization", "binding_metadata", "_fast_backend")}
+        backend_wire = None
         if self.allow_fictional_fixture:
             raw = self.tokenizer.pipeline_serialization()
             if type(raw) is not bytes or not 0 < len(raw) <= MAX_REVIEWED_TOKENIZER_PIPELINE_BYTES:
@@ -2967,10 +3006,16 @@ class ReviewedPretrainedTokenizer:
                 if module is None:
                     raise TrainingJobValidationError("actual frontend method module unavailable")
                 module_file(module)
+            backend_fields = {
+                "encode_special_tokens": backend.encode_special_tokens,
+                "tokenizers_version": tokenizers.__version__,
+                "native_methods": {name: _reviewed_tokenizer_method(getattr(backend, name)) for name in ("encode", "decode")},
+            }
+            backend_wire = _reviewed_tokenizer_json_object({
+                **{key: _json_bytes(value) for key, value in backend_fields.items()},
+                "serialization": backend_json if type(backend_json) is bytes else _json_bytes(backend_json),
+            })
             payload = {"schema": "reviewed-decoder-tokenizer-pipeline/v1", "kind": "huggingface_fast",
-                "backend": {"serialization": backend_json, "encode_special_tokens": backend.encode_special_tokens,
-                            "tokenizers_version": tokenizers.__version__,
-                            "native_methods": {name: _reviewed_tokenizer_method(getattr(backend, name)) for name in ("encode", "decode")}},
                 "frontend": {"transport_path": "direct_actual_tokenizers_Rust_backend/v2",
                     "python_frontend_not_used_for_mapping": True,
                     "class": type(self.tokenizer).__module__ + "." + type(self.tokenizer).__qualname__,
@@ -2981,7 +3026,12 @@ class ReviewedPretrainedTokenizer:
                     "wrapper_methods": methods, "frontend_methods": front_methods},
                 "implementation": [descriptors[key] for key in sorted(descriptors)],
                 "transport": {"body_only": True, "truncation": False, "padding": False}}
-        result = _json_bytes(payload)
+        if backend_wire is None:
+            result = _json_bytes(payload)
+        else:
+            result = _reviewed_tokenizer_json_object({
+                **{key: _json_bytes(value) for key, value in payload.items()}, "backend": backend_wire,
+            })
         if not 0 < len(result) <= MAX_REVIEWED_TOKENIZER_PIPELINE_BYTES:
             raise TrainingJobValidationError("complete tokenizer pipeline exceeds explicit byte capacity")
         return result

@@ -14602,3 +14602,17 @@ can still omit fields, and separately verified proof receipts retain their
 existing authority checks. Eight inconsistent route controls failed before
 the fix. All 126 owning tests passed, including the existing proof receipt
 and assumed-result cases.
+
+### Cache exact tokenizer backend serialization and guard explicit qualifier scope
+
+The fast tokenizer path caches validated backend JSON for at most two entries
+and 16 MiB of stored input and canonical fragments. Every lookup serializes the
+live Rust tokenizer and matches the complete bytes. Binding construction still
+checks the current frontend, implementation files and tokenizer configuration.
+On the pinned SmolLM2 tokenizer, median warm binding CPU fell from 149.15 ms to
+50.26 ms over ten calls per arm. All 27 owning tokenizer tests passed.
+
+The deterministic explicit compiler rejects a condition or exception embedded
+in another qualifier slot. Twelve controls reproduced acceptance before the
+fix. All 1,211 focused compiler and decompiler tests passed, including a
+positive literal containing a named qualifier.
