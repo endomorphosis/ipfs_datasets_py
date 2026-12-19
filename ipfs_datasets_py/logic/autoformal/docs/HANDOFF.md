@@ -13551,3 +13551,21 @@ won one of two in each. Its two highest-ranked held-out candidates were
 equivalent views with identical vectors. Rank order alone supplies no
 evidence that the model distinguished those candidates. Before measuring
 held-out relevance, obtain independent judgments on the distinct candidates.
+
+### Deliver source packets with their response preparation
+
+The official XML packet CLI now saves the matching source-only preparation
+before publishing the packet. Exact replay keeps the original preparation
+bytes. Reissue keeps the current subject and dependency identities. If the
+input includes pending interpretations, the public packet format continues
+to omit them and the custodian keeps the complete preparation separately.
+See [official review packets](guides/corpus_source_review_packets.md#official-v2-review-packets)
+for the exact response and assessment inputs.
+
+Five retained XML requests replayed with unchanged request bodies. The new
+subjects and dependencies matched the detached response guides. An independent
+readback of the six unsigned 2024 GovInfo requests also matched every current
+request, subject, dependency and source span. The reviewer delivery contains
+the two source packets and their navigation guide. The custodian retains the
+complete preparations and pinned replay inputs. Independent responses and
+substantive interpretation review remain pending.
