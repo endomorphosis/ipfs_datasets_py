@@ -52,9 +52,17 @@ The physical Native V7 validator regenerates this entire project. It
 checks both original definition instances, the combined occurrence
 witnesses and the ordered source premises for each conditional theorem.
 A physical multi-use build requires the existing live SDK parent lease
+and the whole-project A physical multi-use build requires the existing live SDK parent lease
 and the whole-project mode. Its packet selects V7 and the exact
-multi-use receipt. The standalone physical release and corpus consumers
-continue to use their separately selected profiles.
+multi-use receipt.
+
+The checked component observer joins the ordered uses to the original
+compiled artifact after rechecking the current review and V7 handle.
+The checked corpus observer independently reopens the physical graph
+and corpus rows under the same current review. It retains a separate
+row for each reviewed occurrence, even when those occurrences share
+one physical entry. Each conditional declaration belongs to exactly
+one occurrence. The ordinary V4 release route keeps its own selection.
 
 ## Reproduce a source-boundary retry
 
