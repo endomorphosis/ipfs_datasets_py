@@ -3044,11 +3044,21 @@ def _branch_gaps(path, report):
 _NEGATIVE_PRIOR = "ff19dfdf743cefcd842b467f05c25047f989a4370500ef6d62b46a69d8d39439"
 
 
+_FINITE_PRIOR = "614f0d43e1cd75b4b263d304ca52bc38ffa99741a528c07ff13d08c04a406e6f"
+
+
+def _scope_prior(*, citations, finite=False):
+    from .uscode_uslm import require
+    require(type(citations) is type(finite) is bool and not (citations and finite),
+            "expected a single scope grammar")
+    return _FINITE_PRIOR if finite else (_PASSAGE_PRIOR if citations else _NEGATIVE_PRIOR)
+
+
 def _negative_part(row, part, words, parent, counters):
     return _scope_part(row,part,words,parent,counters,citations=False)
 
 
-def _scope_part(row, part, words, parent, counters, *, citations):
+def _scope_part(row, part, words, parent, counters, *, citations, finite=False):
     from . import uscode_uslm as u, uscode_definitions as d
     from .uscode_uslm import require, sha
 
@@ -3063,7 +3073,9 @@ def _scope_part(row, part, words, parent, counters, *, citations):
     if not part[2] or flags & (8 | 16 | 128 | 256):
         counters["excluded"] += 1
         return
-    reading = (u.citation_sites if citations else u.negative_subject)(text, kind=kind, flags=flags)
+    _scope_prior(citations=citations,finite=finite)
+    grammar = u.finite_sites if finite else (u.citation_sites if citations else u.negative_subject)
+    reading = grammar(text,kind=kind,flags=flags)
     if reading is None:
         counters["other"] += 1
         return
@@ -3075,17 +3087,17 @@ def _scope_part(row, part, words, parent, counters, *, citations):
         counters["open"] += 1
         counters["gap:"+reading["gap"]] += 1
         return dict(result, gap=reading["gap"])
-    if not citations:
+    if not (citations or finite):
         require(len(part) != 12 or part[-1] == reading["original_mode"], "different original mode")
     split = None
     if parent is not None and d._joint_section([parent]):
         split = parent["split"]
     counters["hypothesis"] += 1
     counters["split:"+str(split)] += 1
-    if citations:
+    if citations or finite:
         counters["links"] += len(reading["sites"])
         for entry in reading["sites"]:
-            for k in ("role","scope"):
+            for k in ("role","form" if finite else "scope"):
                 counters[k+":"+entry[k]] += 1
     else:
         for k in ("mode","original_mode","determiner"):
@@ -3107,7 +3119,12 @@ def citation_sources(directory, *, coverage, counts, crosswalk=None):
     yield from _scope_sources(directory,coverage,counts,crosswalk,citations=True)
 
 
-def _scope_sources(directory,coverage,counts,crosswalk,*,citations):
+def finite_sources(directory, *, coverage, counts, crosswalk=None):
+    """Revisit exactly the v7 residual. Only the physical crosswalk can supply a split."""
+    yield from _scope_sources(directory,coverage,counts,crosswalk,citations=False,finite=True)
+
+
+def _scope_sources(directory,coverage,counts,crosswalk,*,citations,finite=False):
     from pathlib import Path
     from . import uscode_uslm as u, uscode_definitions as d
     from .uscode_uslm import require, sha
@@ -3116,7 +3133,7 @@ def _scope_sources(directory,coverage,counts,crosswalk,*,citations):
     require(all(p.is_dir() and p.resolve()==p for p in (root,folder)) and
             (folder/"summary.json").resolve()==folder/"summary.json" and (folder/"summary.json").is_file(),
             "canonical scope source and coverage required")
-    report = d._pinned_json(folder/"summary.json", _PASSAGE_PRIOR if citations else _NEGATIVE_PRIOR)
+    report = d._pinned_json(folder/"summary.json", _scope_prior(citations=citations,finite=finite))
     require(not counts and report["books_sha256"] == u._PUBLIC_BOOKS_SHA256, "wrong scope history")
     gaps = _branch_gaps(folder/"remaining.tsv", report)
     links = None
@@ -3142,7 +3159,7 @@ def _scope_sources(directory,coverage,counts,crosswalk,*,citations):
         for row in gaps[name].pop(number):
             part = positions.pop(row[1], None)
             require(part and part[0] == number, "missing scope gap")
-            record = _scope_part(row, part, words, parent, counts, citations=citations)
+            record = _scope_part(row, part, words, parent, counts, citations=citations,finite=finite)
             if record:
                 yield record
     require((links is None or next(links,None) is None) and not any(gaps.values()) and

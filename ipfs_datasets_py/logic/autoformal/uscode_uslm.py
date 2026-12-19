@@ -4394,3 +4394,227 @@ def citation_sites(text, *, kind="s", flags=0):
     if len(sites) > 1:
         pending.add("composition")
     return dict(status="hypothesis", sites=sites, assumptions=sorted(pending), complete_clause=False)
+
+
+# Residual finite sites. These are lexical cuts, not recovered clause boundaries.
+# In particular, words between two heads need not all belong to either one.
+_FINITE_PLAIN = {
+    "is":"present", "are":"present", "was":"past", "were":"past",
+    "has":"hasForm", "have":"haveForm", "had":"hadForm",
+    "does":"doForm", "do":"doForm", "did":"didForm",
+    "means":"meaning", "includes":"inclusion", "consists of":"composition",
+    "applies":"application", "constitutes":"constitution", "comprises":"composition",
+    "refers to":"reference", "provides":"provision", "finds":"finding",
+    "determines":"determination", "establishes":"establishment", "authorizes":"authorization",
+    "permits":"permission", "requires":"requirement", "prohibits":"prohibition",
+    "excludes":"exception", "takes effect":"commencement",
+}
+_FINITE_MODAL = {"shall":"shallForm","must":"mustForm","may":"mayForm",
+                 "can":"canForm","could":"couldForm","should":"shouldForm",
+                 "would":"wouldForm","will":"willForm"}
+_FINITE_FORMS = {**_FINITE_PLAIN, **_FINITE_MODAL}
+_FINITE_OP = re.compile(r"(?<![\w'’‐‑–-])(?P<base>"+"|".join(map(re.escape,_FINITE_FORMS))+
+                        r")(?![\w'’‐‑–-])",re.I)
+_FINITE_SIGN = re.compile(r" (?P<sign>not|never|no)(?![\w‐‑–-])",re.I)
+_FINITE_SCALE = re.compile(
+    r" (?:less|more|later|earlier|longer|shorter|greater|fewer|higher|lower|sooner|"
+    r"better|worse|other|different|further|farther|larger|smaller|older|younger)\b",re.I)
+_FINITE_ASPECT = re.compile(r" (?:have been|have|be|been)\b",re.I)
+_FINITE_DECL = re.compile(r" (?:hereby )?(?:deemed|considered|regarded|known|treated|construed|"
+                          r"interpreted|designated|defined|understood|taken|referred to)\b",re.I)
+_FINITE_SUBJECT = re.compile(
+    r"(?P<det>no|every|each|all|any|some|one|at least one|the|an?|such) "
+    r"[^\W\d_]+(?:[- ][^\W\d_]+){0,6} ",re.I)
+_FINITE_INVERTED = re.compile(r"(?<![\w‐‑–-])there $",re.I)
+_FINITE_TIMER = re.compile(r"\b(?:(?:in|of|on|by|before|after|through|during) May|"
+                           r"May(?= (?:[0-9]|of\b)))\b")
+_FINITE_MAX = _CITE_MAX
+
+
+def _finite_lexemes(text):
+    """Visible input pieces, independent of the candidate force and form.
+
+    Keep original offsets even when ignoring quoted predicates and calendar
+    names. A masked gap is never part of a cue. One auxiliary sequence gives
+    one site. A bare 'have' may instead be an infinitive or possession.
+    """
+    from . import legal_flat_scope_dependencies_v3 as flat
+
+    require(type(text) is str and text.strip() and not re.search(r"[\x00-\x1f]",text),
+            "invalid finite source")
+    if len(text.encode())>flat.MAX_SOURCE_BYTES:
+        return [],"oversize"
+    if not _FINITE_OP.search(text):
+        return [],None
+    spans,issues = flat._protect(text)
+    if issues:
+        return [],"uncertain_literal"
+    mask = flat._mask(text,spans)
+    mask = _FINITE_TIMER.sub(lambda h:" "*len(h[0]),mask)
+    mask = re.sub(r"\bas the case may be\b",lambda h:" "*len(h[0]),mask,flags=re.I)
+    found, last = [], 0
+    for hit in _FINITE_OP.finditer(mask):
+        a,b = hit.span()
+        if a < last:
+            continue
+        base = hit["base"].lower()
+        # ASCII membership prevents case-fold confusables from becoming unbound form labels.
+        if base not in _FINITE_FORMS:
+            return [],"unsupported_spelling"
+        # s-final names and nouns ("means of", "other permits") are not
+        # automatically finite. Only a hypothetical reading is licensed.
+        if (text[a:b]!=hit[0] or (a and text[a-1]!=" ") or
+                (base in ("have","do") and mask[:a].lower().endswith("to ")) or
+                (base=="means" and (mask[b:].lower().startswith(" of ") or
+                                   mask[:a].lower().endswith(("by ","any ","the ","other "))))):
+            continue
+        if base=="may" and (hit[0]!="may" or re.match(r" [0-9]",mask[b:])):
+            return [],"ambiguous_month"
+        if base in ("do","have") and found and last+1==a:
+            previous = mask[found[-1][1]:last].lower().split()
+            if previous[0] in _FINITE_MODAL or previous[0] in ("do","does","did"):
+                continue
+        if b<len(text) and text[b]!=" ":
+            if not any(v.isalnum() for v in mask[b:]):
+                return [],"missing_operand"
+            continue
+        if base in _FINITE_MODAL or base in ("is","are","was","were","has","have","had","do","does","did"):
+            sign = _FINITE_SIGN.match(mask,b)
+            if sign:
+                b = sign.end()
+            if base in _FINITE_MODAL or base in ("has","have","had"):
+                aspect = _FINITE_ASPECT.match(mask,b)
+                if aspect and (base in _FINITE_MODAL or aspect[0].lower()==" been"):
+                    b = aspect.end()
+            sign = _FINITE_SIGN.match(mask,b)
+            if sign:
+                b = sign.end()
+            if base in ("is","are","was","were") or mask[a:b].lower().endswith((" be"," been")):
+                qualification = _FINITE_DECL.match(mask,b)
+                if qualification:
+                    b = qualification.end()
+                else:
+                    power = _POWER_CUE.match(mask,a)
+                    if power and power.end()>=b:
+                        b = power.end()
+        if text[a:b]!=mask[a:b] or not text[a:b].isascii():
+            return [],"masked_verb"
+        start = a
+        inv = _FINITE_INVERTED.search(mask,last,a)
+        if inv and base in (*_FINITE_MODAL,"is","are","was","were","has","have","had"):
+            start = inv.start()
+        elif last==0 and _FINITE_SUBJECT.fullmatch(mask,0,a):
+            if not (_PREDICATE_EMBED.search(mask[:a]) or _SCOPE_FINITE.search(mask[:a]) or
+                    re.search(r"\b(?:of|by|for|as|to|in|at|or|and|from|but|under|nor|not|only|than)\b",
+                              mask[:a],re.I)):
+                start = 0
+        if text[start:a]!=mask[start:a] or not text[start:a].isascii():
+            return [],"masked_subject"
+        found.append((start,a,b))
+        if len(found)>_FINITE_MAX:
+            return [],"operator_count"
+        last = b
+    return found,None
+
+
+def _finite_limit(tail):
+    return _FINITE_SCALE.match(tail) or re.match(r" (?:at least|necessarily|only|exclusively|always|solely)\b",tail,re.I)
+
+
+def _finite_tags(subject, spelling, following):
+    """Keep negative scope distinct from deontic polarity and numerical bounds."""
+    base = _FINITE_OP.match(spelling)["base"].lower()
+    form = _FINITE_FORMS[base]
+    intro = subject.lower().strip()
+    there = intro=="there"
+    neg = intro.startswith("no ")
+    cue = spelling.lower()
+    negative = re.findall(r"\b(?:not|no|never)\b",cue)
+    if len(negative)+int(neg)>1:
+        return "nestedNegative",form
+    if negative and cue.endswith((" not"," no"," never")) and _finite_limit(following):
+        return "qualified",form
+    if there:
+        if base in ("shall","must","may"):
+            return (("leave" if base=="may" else "duty")+"Existence"+("Negative" if negative else "")),form
+        if negative:
+            return "noExistence",form
+        return ("modalExistence" if base in _FINITE_MODAL else "existence"),form
+    if _FINITE_DECL.search(cue) or form in ("meaning","inclusion","composition","constitution","reference"):
+        if base in ("shall","must","may"):
+            return (("leave" if base=="may" else "duty")+"Status"+("Negative" if neg or negative else "")),form
+        return ("denyStatus" if neg or negative else "attribute"),form
+    if base in ("shall","must","may"):
+        if neg:
+            return ("denyLeave" if base=="may" else "denyDuty"),form
+        if negative:
+            return ("leaveNegative" if base=="may" else "dutyNegative"),form
+        return ("leave" if base=="may" else "duty"),form
+    power = _POWER_CUE.fullmatch(cue)
+    if power:
+        relation = _POWER_PREDICATES[power["verb"]]
+        if relation in ("permission","requirement","obligation","prohibition"):
+            if relation=="prohibition":
+                return ("denyBan" if neg or negative else "ban"),form
+            if neg or negative:
+                return ("noLeave" if relation=="permission" else "noRequirement"),form
+            return ("leave" if relation=="permission" else "duty"),form
+    if form in ("requirement","permission","prohibition"):
+        positive,denied = {"requirement":("duty","noRequirement"),"permission":("leave","noLeave"),
+                           "prohibition":("ban","denyBan")}[form]
+        return (denied if neg else positive),form
+    if neg:
+        return "excluded",form
+    if negative and negative[0]=="no":
+        return "negativeObject",form
+    quant = intro.split(" ",1)[0]
+    if quant in ("each","all","every"):
+        return ("excluded" if negative else "universal"),form
+    if quant in ("some","one") or intro.startswith("at least one "):
+        return ("counterexample" if negative else "witness"),form
+    return ("adverse" if negative else "predicated"),form
+
+
+def finite_sites(text, *, kind="s", flags=0):
+    """Nominate local relations. No assertion, selected interpretation or inferred actor.
+
+    'There' marks inversion, not a bearer. A gap is a literal interval and
+    may contain operators outside this grammar. The eventual assignment of
+    arguments, guards, modality, time and speech context is a premise.
+    """
+    require(kind in ("s","f") and type(flags) is int and 0<=flags<1<<len(_BODY_FLAGS),
+            "invalid finite part")
+    if flags & (8|16|128|256):
+        return dict(status="open",gap="owner_or_boundary")
+    raw, gap = _finite_lexemes(text)
+    if gap:
+        return dict(status="open",gap=gap)
+    if not raw:
+        return None
+    pending = {"argument_assignment","attachment","applicability","interpretation","time",
+               "speech_context","other_predicates","scope_of_negation"}
+    if kind=="f":
+        pending.add("fragment")
+    pending.update(v for j,v in enumerate(_BODY_FLAGS) if flags >> j & 1)
+    sites = []
+    for j,(a,b,c) in enumerate(raw):
+        end = raw[j+1][0] if j+1<len(raw) else len(text)
+        suffix = text[c:end]
+        if not any(v.isalnum() for v in suffix):
+            return dict(status="open",gap="missing_operand")
+        spelling, intro = text[b:c],text[a:b]
+        role, form = _finite_tags(intro,spelling,suffix)
+        if not intro:
+            pending.add("unassigned_subject")
+        if intro.lower()=="there ":
+            pending.add("postposed_subject")
+        if role in ("nestedNegative","qualified","negativeObject"):
+            pending.add("inner_scope")
+        if form in ("haveForm","hasForm","hadForm"):
+            pending.add("auxiliary_or_possession")
+        if form in ("mayForm","willForm","canForm","wouldForm","shouldForm","couldForm"):
+            pending.add("modal_or_descriptive")
+        sites.append(dict(marker=[a,b],operator=[b,c],following=[c,end],role=role,form=form))
+    if len(sites)>1:
+        pending.add("composition")
+    return dict(status="hypothesis",sites=sites,assumptions=sorted(pending),complete_clause=False)

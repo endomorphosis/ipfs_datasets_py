@@ -6386,6 +6386,34 @@ _CATEGORY_KEYS=("inclusion","exclusion","inside","outside")
 
 
 
+# A proposal designates a set of local alternatives, never a proposition by fiat.
+# Keep status and existence separate even where the same guarded schema applies.
+_FINITE_CHOICES = {
+    "predicated": ("inclusion","inside"), "adverse": ("exclusion","outside"),
+    "universal": ("inclusion",), "excluded": ("exclusion",),
+    "witness": ("inside",), "counterexample": ("outside",),
+    "existence": ("inside",), "noExistence": ("exclusion","outside"),
+    "modalExistence": ("inside","inclusion"),
+    "attribute": ("inclusion","inside"), "denyStatus": ("exclusion","outside"),
+    "qualified": ("inclusion","inside"), "negativeObject": ("inclusion","inside"),
+    "nestedNegative": ("inclusion","inside","exclusion","outside"),
+    "duty": ("required","inclusion"), "leave": ("allowed","inside"),
+    "dutyNegative": ("forbidden","requiredOmission","exclusion"),
+    "leaveNegative": ("forbidden","noPermission","allowedOmission","outside"),
+    "denyDuty": ("forbidden","requiredOmission","noDuty"),
+    "denyLeave": ("forbidden","noPermission"), "ban": ("forbidden","exclusion"),
+    "noRequirement": ("noDuty","exclusion"), "noLeave": ("noPermission","exclusion"),
+    "denyBan": ("exclusion","outside"),
+    "dutyExistence": ("required","inside"), "leaveExistence": ("allowed","inside"),
+    "dutyExistenceNegative": ("forbidden","requiredOmission","exclusion"),
+    "leaveExistenceNegative": ("forbidden","noPermission","allowedOmission","exclusion"),
+    "dutyStatus": ("required","inclusion"), "leaveStatus": ("allowed","inclusion"),
+    "dutyStatusNegative": ("forbidden","requiredOmission","noDuty","exclusion"),
+    "leaveStatusNegative": ("forbidden","noPermission","allowedOmission","exclusion"),
+}
+_FINITE_SLOTS = ("anchor","block","complement","context","form","operator","role","subject")
+
+
 # Scope diagnostics, not readings selected by frequency. All three predicates
 # are occurrence-, subject-, time- and interpretation-relative. No "shall"
 # or "may" is inferred from an isolated citation.

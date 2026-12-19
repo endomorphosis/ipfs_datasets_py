@@ -9,6 +9,49 @@ from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_pair
 
 
 @pytest.mark.parametrize("words",[
+    "Each officer shall be present and may not delegate responsibility.",
+    "Notice is required when a request has been received.",
+    "There is established an office to be known as the “A Office”.",
+    'No officer may deliver a letter marked "permitted" \\ or “shall”.',
+    "A document is valid if it is complete and it is signed.",
+])
+def test_finite_lean_has_independent_reverse_and_local_windows(words,monkeypatch):
+    term = p.finite_rule(words)
+    a = p.inspect_finite_prediction(words,term)
+    assert a["supported"] and a["recovered"] and not a["meaning_selected"]
+    assert p.read_paired_term("finite",p.standalone_lean("finite",term)) == term
+    assert p.finite_prose(term)==words
+    row = dict(wording=words,term=term,id="x",arity=a["sites"])
+    monkeypatch.setattr(p.source,"finite_sites",lambda *a,**k:pytest.fail("read a silver analysis"))
+    tiles = list(p._citation_segments(row,finite=True))
+    assert len(tiles)==a["sites"]
+    for j,d in enumerate(("encode","decode")):
+        pair = p._finite_pair(row,d)
+        for k in ("source","target"):
+            assert pair[k]==" ".join(tile[j][k] for tile in tiles)
+        assert not any(t.startswith(("role","place")) for t in pair[("source","target")[j]].split())
+    with pytest.raises(ValueError):
+        p.parse_citation_term(term)
+    with pytest.raises(ValueError):
+        p.parse_finite_term(term+" -- appended")
+
+
+def test_finite_roundtrip_does_not_certify_a_role():
+    text = "No person may vote."
+    term = p.finite_rule(text)
+    work = term.replace(".denyLeave",".leave")
+    assert work!=term and p.finite_prose(work)==text
+    assert p.inspect_finite_prediction(text,work)["status"]=="different_force_or_form"
+    obs = dict(encode={"value":work},decode={"value":text},through_lean={"value":text},
+               through_prose={"value":work})
+    row = dict(id="x",wording=text,term=term,modes=["denyLeave"],arity=1)
+    stats = p._scope_scores(row,obs,citations=False,finite=True)
+    assert stats["checks"]["cycle_without_relation"] and not stats["checks"]["both"]
+    with pytest.raises(ValueError):
+        p._scope_scores(row,obs,citations=True,finite=True)
+
+
+@pytest.mark.parametrize("words",[
     "Subject to section 45Q(a), notice is required pursuant to paragraph (1).",
     "Notwithstanding the provisions of such chapter, “§ 20” is not a heading.",
     "for purposes of this section",

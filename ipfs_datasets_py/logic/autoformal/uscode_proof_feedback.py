@@ -8568,15 +8568,16 @@ def _negative_evaluation_groups(directory, pin, partitions):
     return _scope_evaluation_groups(directory,pin,partitions,citations=False)
 
 
-def _scope_evaluation_groups(directory,pin,partitions,*,citations):
+def _scope_evaluation_groups(directory,pin,partitions,*,citations,finite=False):
     """Bind all proposals. Excluded examples are for corpus readback, never fit or validation."""
     manifest = _pinned(directory/"manifest.json",pin,canonical=True)
-    read = pairs.read_citation_pairs if citations else pairs.read_negative_pairs
+    pairs._scope_schema(citations,finite)
+    read = pairs.read_finite_pairs if finite else (pairs.read_citation_pairs if citations else pairs.read_negative_pairs)
     groups = {split:read(directory,manifest_sha256=pin,partitions=partitions,
                                                split=split,operation=op)
               for split,op in pairs._OPERATIONS.items()}
     with (directory/"decisions.jsonl").open("rb") as d, (directory/"sites.jsonl").open("rb") as sites:
-        return pairs._scope_groups(manifest,groups,map(json.loads,sites),list(map(json.loads,d)),citations=citations)
+        return pairs._scope_groups(manifest,groups,map(json.loads,sites),list(map(json.loads,d)),citations=citations,finite=finite)
 
 
 _negative_emit = pairs._negative_emit
@@ -8705,30 +8706,33 @@ def _negative_forecasts(model, rows, *, size=32, lexical=False):
     return _scope_forecasts(model,rows,size=size,lexical=lexical,citations=False)
 
 
-def _scope_forecasts(model, rows, *, size=32, lexical=False, citations, tiled=False):
+def _scope_forecasts(model, rows, *, size=32, lexical=False, citations, tiled=False, finite=False):
     """Free generation followed by source checks. The second direction never sees the first target."""
     from collections import Counter
     import time
 
     require(type(size) is int and 1<=size<=64 and rows and len({r["id"] for r in rows})==len(rows)
             and len({r["split"] for r in rows})==1, "invalid scope batch")
+    pairs._scope_schema(citations,finite)
+    profile = "finite" if finite else ("citation" if citations else "chain")
     start = time.monotonic()
     counts, groups, forecasts = Counter(), {}, []
     for pos in range(0,len(rows),size):
         batch = rows[pos:pos+size]
-        records = _paired_cycles(model,batch,profile="citation" if citations else "chain",lexical=lexical,tiled=tiled)
+        records = _paired_cycles(model,batch,profile=profile,lexical=lexical,tiled=tiled)
         for row,obs in zip(batch,records,strict=True):
-            item = pairs._scope_scores(row,obs,citations=citations)
-            group = ("links"+str(row["arity"]) if citations else item["mode"]+"/"+item["determiner"])
+            item = pairs._scope_scores(row,obs,citations=citations,finite=finite)
+            group = ("links"+str(row["arity"]) if citations or finite else item["mode"]+"/"+item["determiner"])
             for table in (counts,groups.setdefault(group,Counter())):
                 table.update({k:int(v) for k,v in item["checks"].items()})
                 table.update(("rows","encode:"+obs["encode"]["status"],"decode:"+obs["decode"]["status"],
-                              ("binding:" if citations else "force:")+item["status"]))
+                              ("binding:" if citations or finite else "force:")+item["status"]))
             forecasts.append(item)
     elapsed = time.monotonic()-start
-    if citations:
-        examples = ([v for row in rows for pair in pairs._citation_segments(row) for v in pair] if tiled
-                    else pairs._citation_examples(rows))
+    if citations or finite:
+        make = pairs._finite_pair if finite else pairs._citation_pair
+        examples = ([v for row in rows for pair in pairs._citation_segments(row,finite=finite) for v in pair]
+                    if tiled else [make(row,d) for row in rows for d in ("encode","decode")])
         loss = _scope_loss(model,examples)
         meta = dict(tiled=tiled)
     else:
@@ -8761,10 +8765,11 @@ def _paired_cycles(model,items,*,profile,lexical=False,tiled=False):
     def generate(values,direction):
         if not values:
             return []
-        require(profile in ("effect","chain","citation") and (not lexical or profile=="chain"), "unknown paired cycle profile")
-        require(type(tiled) is bool and (not tiled or profile=="citation"),"unexpected tile")
+        require(profile in ("effect","chain","citation","finite") and (not lexical or profile=="chain"), "unknown paired cycle profile")
+        require(type(tiled) is bool and (not tiled or profile in ("citation","finite")),"unexpected tile")
         results = (pairs.predict_negative_subjects(model,values,direction) if lexical else
-                   pairs.predict_citations(model,values,direction) if tiled else
+                   pairs._paired_inference(model,profile,values,direction,None,batch=True,tiled=tiled)
+                   if profile in ("finite","citation") else
                    pairs.predict_paired_batch(model,profile,values,direction))
         require(len(results)==len(values) and all(v["profile"]==profile and v["direction"]==direction
                 and v["state_sha256"]==model["training"]["final_state_sha256"]

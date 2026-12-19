@@ -19,6 +19,56 @@ DOC = """<uscDoc xmlns="http://xml.house.gov/schemas/uslm/1.0" identifier="/us/u
 </title></main></uscDoc>""".encode()
 
 
+@pytest.mark.parametrize("words,tags",[
+    ("There is established a board.",[("existence","present")]),
+    ("There shall not be a renewal.",[("dutyExistenceNegative","shallForm")]),
+    ("Each party may request notice and shall file it.",[("leave","mayForm"),("duty","shallForm")]),
+    ("The office has not been designated by rule.",[("denyStatus","hasForm")]),
+    ("The clerk need not attend unless notice is pending.",[("predicated","present")]),
+    ("Notice shall be deemed to have been received.",[("dutyStatus","shallForm")]),
+    ("The court is required to sit.",[("duty","present")]),
+    ("No person is required to stay.",[("noRequirement","present")]),
+    ("No tenant shall be denied notice.",[("denyDuty","shallForm")]),
+    ("No tenant shall not attend.",[("nestedNegative","shallForm")]),
+    ("No person may enter.",[("denyLeave","mayForm")]),
+    ("An officer may not attend.",[("leaveNegative","mayForm")]),
+    ("The rate is not more than 5 percent.",[("qualified","present")]),
+    ("The rate shall not exceed 5 percent.",[("dutyNegative","shallForm")]),
+    ("One person was present.",[("witness","past")]),
+    ("Some person was not present.",[("counterexample","past")]),
+    ("All filings are complete.",[("universal","present")]),
+    ("The term “shall” means a word.",[("attribute","meaning")]),
+    ("The notice is dated May 8, 2030.",[("predicated","present")]),
+    ("The notice is due before May 2030.",[("predicated","present")]),
+    ("The license is final, as the case may be.",[("predicated","present")]),
+])
+def test_finite_sites_are_local_and_conditional(words,tags):
+    h = u.finite_sites(words,kind="f",flags=4)
+    assert h["status"]=="hypothesis" and not h["complete_clause"]
+    assert {"fragment","interpretation","markup_or_references","argument_assignment"} <= set(h["assumptions"])
+    assert [(s["role"],s["form"]) for s in h["sites"]]==tags
+    for s in h["sites"]:
+        a,b = s["marker"]
+        assert b==s["operator"][0]<s["operator"][1]==s["following"][0]
+        assert words[slice(*s["following"])].strip()
+        if words[a:b].lower()=="there ":
+            assert "postposed_subject" in h["assumptions"]
+
+
+def test_finite_uncertain_cues_do_not_get_silent_assignments():
+    assert u.finite_sites("A record marked “shall” on May 11.") is None
+    assert u.finite_sites("There is—")["gap"]=="missing_operand"
+    assert len(u.finite_sites("If he may take an oath, he shall do so.")["sites"])==2
+    assert u.finite_sites("The word ‘is.")["gap"]=="uncertain_literal"
+    assert u.finite_sites("May I enter?")["gap"]=="ambiguous_month"
+    assert u.finite_sites("There is a chair.",flags=8)["gap"]=="owner_or_boundary"
+    assert u.finite_sites("A levy is pending. "*13)["gap"]=="operator_count"
+    assert u.finite_sites("By means of transport.") is None
+    assert u.finite_sites("A filing is valid only if a fee is paid.")["sites"][1]["marker"]==[32,32]
+    with pytest.raises(ValueError):
+        u.finite_sites("A fee is due.",flags=True)
+
+
 def test_reference_sites_follow_visible_words_and_preserve_unknowns():
     text = ('“Under section 6” is a label. Except as otherwise provided in section 45Q(b)(3)(C) '
             'of this title, a record as defined in paragraph (2) is pending.')

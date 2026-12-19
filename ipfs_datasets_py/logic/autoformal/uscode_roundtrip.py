@@ -11819,45 +11819,74 @@ _CITATION_CLAUSE = re.compile("cite " + ("("+_LIST_STR+") ")*3 + r"\.([A-Za-z]+)
 _CITATION_TAIL = re.compile(r"\] (" + _LIST_STR + ")")
 
 
+_FINITE_SCHEMA = "legal-uslm-finite-sites/v1"
+_FINITE_SCOPES = tuple(sorted(set(source._FINITE_FORMS.values())))
+_FINITE_CLAUSE = re.compile("verb " + ("("+_LIST_STR+") ")*3 + r"\.([A-Za-z]+) \.([A-Za-z]+)")
+
+
+def _finite_modes():
+    from .legal_relational_contrast import _FINITE_CHOICES
+    return tuple(sorted(_FINITE_CHOICES))
+
+
 def _citation_prose(fields):
     return "".join("".join(x[:3]) for x in fields[0]) + fields[1]
 
 
+def finite_term(fields):
+    return _site_term(fields,finite=True)
+
+
 def citation_term(fields):
+    return _site_term(fields,finite=False)
+
+
+def _site_term(fields, *, finite):
     """Render closed data. Accept competing tags. A lexical check is separate."""
     from ..formalization.autoencoder.native_family_lean_emitters import string
 
     require(type(fields) in (list, tuple) and len(fields)==2 and type(fields[0]) in (list, tuple)
-            and 1 <= len(fields[0]) <= source._CITE_MAX and type(fields[1]) is str, "invalid citation fields")
+            and 1 <= len(fields[0]) <= source._CITE_MAX and type(fields[1]) is str, "invalid predicate or reference fields")
+    modes,scopes,head,node = ((_finite_modes(),_FINITE_SCOPES,"finiteClauses","verb") if finite else
+                              (_CITATION_MODES,_CITATION_SCOPES,"citations","cite"))
     rows = []
     for site in fields[0]:
         require(type(site) in (list, tuple) and len(site)==5 and all(type(a) is str for a in site)
-                and site[2].strip() and site[3] in _CITATION_MODES and site[4] in _CITATION_SCOPES,
-                "invalid citation atom")
-        rows.append("cite " + " ".join(map(string,site[:3])) + " ."+site[3]+" ."+site[4])
+                and site[2].strip() and site[3] in modes and site[4] in scopes,
+                "invalid predicate or reference atom")
+        rows.append(node+" " + " ".join(map(string,site[:3])) + " ."+site[3]+" ."+site[4])
     text = _citation_prose(fields)
-    term = "citations [" + ", ".join(rows) + "] " + string(fields[1])
+    term = head+" [" + ", ".join(rows) + "] " + string(fields[1])
     require(not re.search(r"[\x00-\x1f]",text) and len(text.encode()) <= 40000
-            and len(term.encode()) <= 65536, "unsupported citation text")
+            and len(term.encode()) <= 65536, "unsupported packet text")
     return term
 
 
+def parse_finite_term(value):
+    return _parse_sites(value,finite=True)
+
+
 def parse_citation_term(value):
-    require(type(value) is str and len(value.encode()) <= 65536 and value.startswith("citations ["),
-            "expected one citations constructor")
-    at, rows = len("citations ["), []
+    return _parse_sites(value,finite=False)
+
+
+def _parse_sites(value, *, finite):
+    start,pattern = ("finiteClauses [",_FINITE_CLAUSE) if finite else ("citations [",_CITATION_CLAUSE)
+    require(type(value) is str and len(value.encode()) <= 65536 and value.startswith(start),
+            "expected one site packet")
+    at, rows = len(start), []
     while True:
-        hit = _CITATION_CLAUSE.match(value,at)
-        require(hit and len(rows)<source._CITE_MAX, "invalid citation entry")
+        hit = pattern.match(value,at)
+        require(hit and len(rows)<source._CITE_MAX, "invalid predicate or reference entry")
         rows.append([*map(json.loads,hit.groups()[:3]), hit[4], hit[5]])
         at = hit.end()
         if not value.startswith(", ",at):
             break
         at += 2
     tail = _CITATION_TAIL.fullmatch(value,at)
-    require(tail, "missing citation tail")
+    require(tail, "missing packet tail")
     fields = [rows, json.loads(tail[1])]
-    require(citation_term(fields)==value,"noncanonical citation term")
+    require(_site_term(fields,finite=finite)==value,"noncanonical site term")
     return fields
 
 
@@ -11865,13 +11894,17 @@ def citation_prose(value):
     return _citation_prose(parse_citation_term(value))
 
 
-def _citation_fields(text, analysis):
+def finite_prose(value):
+    return _citation_prose(parse_finite_term(value))
+
+
+def _citation_fields(text, analysis, *, finite=False):
     rows, last = [], 0
     for s in analysis["sites"]:
         a,b = s["marker"]
-        start,stop = s["locator"]
-        require(0 <= last <= a <= b == start < stop <= len(text), "misordered citation sites")
-        rows.append([text[last:a],text[a:b],text[b:stop],s["role"],s["scope"]])
+        start,stop = s["operator" if finite else "locator"]
+        require(0 <= last <= a <= b == start < stop <= len(text), "misordered printed sites")
+        rows.append([text[last:a],text[a:b],text[b:stop],s["role"],s["form" if finite else "scope"]])
         last = stop
     return [rows,text[last:]]
 
@@ -11882,21 +11915,35 @@ def citation_rule(text):
     return citation_term(_citation_fields(text,h))
 
 
+def finite_rule(text):
+    h = source.finite_sites(text)
+    require(h and h["status"]=="hypothesis","outside finite grammar")
+    return finite_term(_citation_fields(text,h,finite=True))
+
+
+def inspect_finite_prediction(text,term):
+    return _inspect_sites(text,term,finite=True)
+
+
 def inspect_citation_prediction(text,term):
+    return _inspect_sites(text,term,finite=False)
+
+
+def _inspect_sites(text,term,*,finite):
     """Exact reconstruction does not establish a faithful interpretation."""
-    actual = parse_citation_term(term)
+    actual = _parse_sites(term,finite=finite)
     observed = _citation_prose(actual)
-    h = source.citation_sites(text)
+    h = (source.finite_sites if finite else source.citation_sites)(text)
     if text != observed:
         outcome = "different_text"
     elif not h or h["status"] != "hypothesis":
         outcome = "unsupported_source"
     else:
-        expected = _citation_fields(text,h)
+        expected = _citation_fields(text,h,finite=finite)
         if ([v[:3] for v in expected[0]], expected[1]) != ([v[:3] for v in actual[0]], actual[1]):
             outcome = "different_attachment"
         elif actual != expected:
-            outcome = "different_relation_or_locator"
+            outcome = "different_force_or_form" if finite else "different_relation_or_locator"
         else:
             outcome = "open_binding"
     return dict(status=outcome, supported=outcome=="open_binding", recovered=text==observed,
@@ -11919,11 +11966,40 @@ def _citation_lex(text):
         yield last, "phrase", text[last:]
 
 
+def _finite_lex(text):
+    """Only printed words, not role tags or selected readings, are available here."""
+    bounds, issue = source._finite_lexemes(text)
+    require(bounds and not issue, "unsupported finite lexemes")
+    last = 0
+    for a,b,c in bounds:
+        if a > last:
+            yield last, "phrase", text[last:a]
+        if a < b:
+            yield a, "ink"+text[a:b].split()[0].lower(), text[a:b]
+        # Keep the fixed alphabet compositional. "is not considered" need
+        # not have appeared as one training token to encode all three words.
+        verbs = text[b:c].lower().split()
+        if verbs[-1] in ("no","not","never") and source._finite_limit(text[c:]):
+            verbs.append("bound")
+        yield b, " ".join([*("word"+v for v in verbs[1:]),"name"+verbs[0]]), text[b:c]
+        last = c
+    if last < len(text):
+        yield last, "phrase", text[last:]
+
+
+def _finite_stream(value,direction,*,inputs=None):
+    return _site_stream(value,direction,inputs,finite=True)
+
+
 def _citation_stream(value,direction,*,inputs=None):
-    require(direction in ("encode","decode"), "unknown citation direction")
-    fields = parse_citation_term(value) if direction=="decode" else None
+    return _site_stream(value,direction,inputs,finite=False)
+
+
+def _site_stream(value,direction,inputs,*,finite):
+    require(direction in ("encode","decode"), "unknown site direction")
+    fields = _parse_sites(value,finite=finite) if direction=="decode" else None
     text = _citation_prose(fields) if fields else value
-    chunks = list(_citation_lex(text))
+    chunks = list((_finite_lex if finite else _citation_lex)(text))
     if inputs is None:
         inputs,table = _literal_map([s for _,_,s in chunks],reserved=(),run_handle=True)
     else:
@@ -11940,22 +12016,33 @@ def _citation_stream(value,direction,*,inputs=None):
     tokens = []
     for start,tag,literal in chunks:
         tokens.extend(markers.pop(start,()))
-        require(literal in inputs, "unavailable citation literal")
+        require(literal in inputs, "unavailable packet literal")
         tokens.extend((tag, inputs[literal]))
-    require(not markers and 0 < len(tokens) < 192, "citation token budget")
+    require(not markers and 0 < len(tokens) < 192, "finite token budget" if finite else "citation token budget")
     return " ".join(tokens),table
 
 
+def _finite_output(tokens,direction,table):
+    return _site_output(tokens,direction,table,finite=True)
+
+
 def _citation_output(tokens,direction,table):
-    require(direction in ("encode","decode") and 0 < len(tokens) < 192, "invalid citation emission")
+    return _site_output(tokens,direction,table,finite=False)
+
+
+def _site_output(tokens,direction,table,*,finite):
+    require(direction in ("encode","decode") and 0 < len(tokens) < 192, "invalid predicate or reference emission")
     forward = direction=="encode"
     raw, entries, lead, total = list(tokens), [], "", 0
     def take(tag):
         nonlocal total
-        require(len(raw)>=2 and raw.pop(0).startswith(tag) and raw[0] in table, "invalid citation pointer")
+        if finite and tag in ("","name"):
+            while raw and raw[0].startswith("word"):
+                raw.pop(0)
+        require(len(raw)>=2 and raw.pop(0).startswith(tag) and raw[0] in table, "invalid predicate or reference pointer")
         item = table[raw.pop(0)]
         total += len(item)
-        require(total <= 40000, "oversize citation prediction")
+        require(total <= 40000, "oversize packet prediction")
         return item
     while raw:
         if not forward:
@@ -11964,16 +12051,16 @@ def _citation_output(tokens,direction,table):
         if raw[0]=="phrase":
             lead += take("phrase")
             continue
-        require(raw[0].startswith("role"),"missing reference relation")
+        require(raw[0].startswith("role"),"missing site role")
         role = raw.pop(0)[4:]
         spelling = take("ink") if raw and raw[0].startswith("ink") else ""
-        require(raw and raw[0].startswith("place"),"missing locator kind")
+        require(raw and raw[0].startswith("place"),"missing form or locator")
         scope = raw.pop(0)[5:]
         entries.append([lead,spelling,take("name"),role,scope])
         lead = ""
-    result = citation_term([entries,lead]) if forward else lead
-    check,_ = _citation_stream(result, "decode" if forward else "encode", inputs={v:k for k,v in table.items()})
-    require(check.split()==list(tokens), "noncanonical citation sequence")
+    result = _site_term([entries,lead],finite=finite) if forward else lead
+    check,_ = _site_stream(result, "decode" if forward else "encode", {v:k for k,v in table.items()}, finite=finite)
+    require(check.split()==list(tokens), "noncanonical site sequence")
     return result
 
 
@@ -11981,12 +12068,17 @@ def _citation_pair(row,direction):
     return _literal_pair(row,direction,_citation_stream,_citation_output)
 
 
-_CITATION_LEAN = """inductive Role where
-  | """ + " | ".join(_CITATION_MODES) + """
+def _finite_pair(row,direction):
+    return _literal_pair(row,direction,_finite_stream,_finite_output)
+
+
+def _site_constructors(modes,forms,packet,link,*,finite=False):
+    text = """inductive Role where
+  | """ + " | ".join(modes) + """
   deriving DecidableEq, Repr
 
 inductive Locator where
-  | """ + " | ".join(_CITATION_SCOPES) + """
+  | """ + " | ".join(forms) + """
   deriving DecidableEq, Repr
 
 structure Link where
@@ -11996,18 +12088,29 @@ structure Link where
   role : Role
   loc : Locator
 
-abbrev cite := Link.mk
+abbrev """ + link + """ := Link.mk
 
 structure Packet where
   links : List Link
   ending : String
 
-abbrev citations := Packet.mk
+abbrev """ + packet + """ := Packet.mk
 
 def Link.words (l : Link) := l.before ++ l.spelling ++ l.label
 
 def Packet.words (p : Packet) := String.join (p.links.map Link.words) ++ p.ending
 """
+    if finite:
+        return (text.replace("Locator","VerbForm").replace("loc : VerbForm","form : VerbForm")
+                    .replace("label","predicate").replace("spelling","subject"))
+    return text
+
+
+_CITATION_LEAN = _site_constructors(_CITATION_MODES,_CITATION_SCOPES,"citations","cite")
+
+
+def _finite_lean():
+    return _site_constructors(_finite_modes(),_FINITE_SCOPES,"finiteClauses","verb",finite=True)
 
 
 _CITATION_FIT = "legal-uslm-citation-development/v1"
@@ -12295,10 +12398,17 @@ def _negative_pair_record(site):
     return _scope_pair_record(site, citations=False)
 
 
-def _scope_pair_record(site, *, citations):
+def _scope_schema(citations,finite):
+    require(type(citations) is type(finite) is bool and not (citations and finite), "one scope profile required")
+    return _FINITE_SCHEMA if finite else (_CITATION_SCHEMA if citations else _NEGATIVE_SCHEMA)
+
+
+def _scope_pair_record(site, *, citations=False, finite=False):
+    _scope_schema(citations,finite)
     from . import uscode_definitions as d
     text, origin = site["text"], site["parent"]
-    reading = (source.citation_sites if citations else source.negative_subject)(text,kind=site["kind"],flags=site["flags"])
+    grammar = source.finite_sites if finite else (source.citation_sites if citations else source.negative_subject)
+    reading = grammar(text,kind=site["kind"],flags=site["flags"])
     require(sha(text.encode()) == site["text_sha256"] and site["status"] == "hypothesis"
             and site["owner"] and reading and reading == site["analysis"]
             and site["block"] == origin["block"] and site["block_sha256"] == origin["sha256"]
@@ -12306,10 +12416,11 @@ def _scope_pair_record(site, *, citations):
             and site["id"] == f'{site["member"]}:{site["block"]}:{site["offset"]}'
             and site["split"] == (origin["split"] if d._joint_section([origin]) else None),
             "different scope source or origin")
-    if citations:
-        term = citation_rule(text)
-        require(inspect_citation_prediction(text,term)["supported"] and citation_prose(term)==text,
-                "nonreversible citation hypothesis")
+    if citations or finite:
+        rule,check,prose = ((finite_rule,inspect_finite_prediction,finite_prose) if finite else
+                            (citation_rule,inspect_citation_prediction,citation_prose))
+        term = rule(text)
+        require(check(text,term)["supported"] and prose(term)==text, "nonreversible site hypothesis")
         extra = dict(modes=[v["role"] for v in reading["sites"]], arity=len(reading["sites"]), ambiguous=True)
     else:
         term = negative_subject_term(text)
@@ -12330,7 +12441,11 @@ def prepare_citation_pairs(directory, *, coverage, crosswalk, partitions, out):
     return _prepare_scope_pairs(directory,coverage,crosswalk,partitions,out,citations=True)
 
 
-def _prepare_scope_pairs(directory,coverage,crosswalk,partitions,out,*,citations):
+def prepare_finite_pairs(directory, *, coverage, crosswalk, partitions, out):
+    return _prepare_scope_pairs(directory,coverage,crosswalk,partitions,out,citations=False,finite=True)
+
+
+def _prepare_scope_pairs(directory,coverage,crosswalk,partitions,out,*,citations,finite=False):
     """Freeze before fitting. Reuse the modal-series exclusion and authorization checks."""
     from . import corpus_index as index, uscode_definitions as d
     from . import legal_relational_contrast as contrast, legal_flat_scope_dependencies_v3 as flat
@@ -12344,26 +12459,28 @@ def _prepare_scope_pairs(directory,coverage,crosswalk,partitions,out,*,citations
     original = d._pinned_json(custody._canonical(crosswalk/"manifest.json"), books["crosswalk_sha256"])
     require(partitions.verification_summary() == original["splits"], "different scope partitions")
     pool, audit, survey, counts = [], [], Counter(), Counter()
-    pair = _citation_pair if citations else _chain_pair
-    sites = index.citation_sources if citations else index.negative_sources
+    pair = _finite_pair if finite else (_citation_pair if citations else _chain_pair)
+    sites = index.finite_sources if finite else (index.citation_sources if citations else index.negative_sources)
+    budget = "finite token budget" if finite else ("citation token budget" if citations else "chain token budget")
     for site in sites(directory,coverage=coverage,crosswalk=crosswalk,counts=survey):
         audit.append(wire(site))
         if site["status"] == "hypothesis":
-            row = _scope_pair_record(site,citations=citations)
-            _screen_modal_pair(row,counts,pair,"citation token budget" if citations else "chain token budget")
+            row = _scope_pair_record(site,citations=citations,finite=finite)
+            _screen_modal_pair(row,counts,pair,budget)
             pool.append(row)
     files = _save_modal_pairs(out,partitions,pool,counts,defaultdict(list),pair,exposure=_NEGATIVE_EXPOSURE)
     require(counts["screened"] == survey["hypothesis"] and len(audit) == survey["hypothesis"]+survey["open"],
             "missing scope sites")
     source._snapshot_write(out/"sites.jsonl",b"".join(audit))
-    result = dict(schema=_CITATION_SCHEMA if citations else _NEGATIVE_SCHEMA,books_sha256=source._PUBLIC_BOOKS_SHA256,
-                  coverage_sha256=index._PASSAGE_PRIOR if citations else index._NEGATIVE_PRIOR,crosswalk_sha256=books["crosswalk_sha256"],
+    result = dict(schema=_scope_schema(citations,finite),books_sha256=source._PUBLIC_BOOKS_SHA256,
+                  coverage_sha256=index._scope_prior(citations=citations,finite=finite),crosswalk_sha256=books["crosswalk_sha256"],
                   partitions=partitions.verification_summary(),files=files,counts=dict(counts),survey=dict(survey),
                   sites=file_sha(out/"sites.jsonl"),decisions=file_sha(out/"decisions.jsonl"),
                   near_duplicate_threshold=_NEAR,exposure_titles=sorted(_NEGATIVE_EXPOSURE),
                   producers={m.__name__:file_sha(Path(m.__file__)) for m in (source,index,d,contrast,flat,routing)},
                   producer=file_sha(Path(__file__)), independent_review_required=False, meaning_selected=False,
-                  target="Reference attachments without selecting meanings or bindings." if citations else
+                  target="Finite predicate sites, without assertions or implied subjects." if finite else
+                  "Reference attachments without selecting meanings or bindings." if citations else
                   "One candidate subject restriction with all negative readings.", **_LIMITS)
     source._snapshot_write(out/"manifest.json",wire(result))
     return result
@@ -12377,17 +12494,21 @@ def read_citation_pairs(directory, *, manifest_sha256, partitions, split, operat
     return _read_scope_pairs(directory,manifest_sha256,partitions,split,operation,citations=True)
 
 
-def _read_scope_pairs(directory,manifest_sha256,partitions,split,operation,*,citations):
+def read_finite_pairs(directory, *, manifest_sha256, partitions, split, operation):
+    return _read_scope_pairs(directory,manifest_sha256,partitions,split,operation,citations=False,finite=True)
+
+
+def _read_scope_pairs(directory,manifest_sha256,partitions,split,operation,*,citations,finite=False):
     from . import corpus_index as index, uscode_definitions as d
 
     m = d._pinned_json(directory/"manifest.json",manifest_sha256)
     require(m["books_sha256"] == source._PUBLIC_BOOKS_SHA256 and m["coverage_sha256"] ==
-            (index._PASSAGE_PRIOR if citations else index._NEGATIVE_PRIOR)
+            index._scope_prior(citations=citations,finite=finite)
             and m["near_duplicate_threshold"] == _NEAR and m["exposure_titles"] == sorted(_NEGATIVE_EXPOSURE)
             and file_sha(directory/"sites.jsonl") == m["sites"]
             and file_sha(directory/"decisions.jsonl") == m["decisions"], "different scope filters")
     rows = _read_modal_pairs(directory,manifest_sha256,partitions,split,operation,
-                             _CITATION_SCHEMA if citations else _NEGATIVE_SCHEMA)
+                             _scope_schema(citations,finite))
     selected = {r["id"]:r["cluster"] for r in map(json.loads,(directory/"decisions.jsonl").read_bytes().splitlines())
                 if r["split"] == split and r["decision"] == "selected"}
     require(selected == {r["id"]:r["cluster"] for r in rows}, "different scope selection")
@@ -12402,9 +12523,13 @@ def _read_scope_pairs(directory,manifest_sha256,partitions,split,operation,*,cit
         parent, = row["parents"]
         require(row["split"] == split == parent["split"] == partitions.binding_for(parent["parent"])["split"]
                 and (split=="train" or row["member"] not in _NEGATIVE_EXPOSURE)
-                and row == dict(_scope_pair_record(row["site"],citations=citations),cluster=selected[row["id"]]),
+                and row == dict(_scope_pair_record(row["site"],citations=citations,finite=finite),cluster=selected[row["id"]]),
                 "different scope example")
     return rows
+
+
+def finite_development_split(rows):
+    return _scope_development_split(rows,_finite_pair,"finite-scope-development-v1")
 
 
 def negative_development_split(rows):
@@ -12859,15 +12984,16 @@ def _fit_negative_grid(parent, inputs, tune, controls, design, out):
     return base, auth, updates
 
 
-def _scope_check(text,term,*,citations):
-    if not citations:
+def _scope_check(text,term,*,citations,finite=False):
+    _scope_schema(citations,finite)
+    if not (citations or finite):
         return inspect_negative_prediction(text,term)
     if not term:
         return dict(status="no_prediction",supported=False,recovered=False)
-    return inspect_citation_prediction(text,term)
+    return (inspect_finite_prediction if finite else inspect_citation_prediction)(text,term)
 
 
-def _scope_scores(row,obs,*,citations):
+def _scope_scores(row,obs,*,citations,finite=False):
     """Score the two independent predictions and the two actual cycles.
 
     Recovered wording cannot certify an attachment, relation, force or
@@ -12876,15 +13002,16 @@ def _scope_scores(row,obs,*,citations):
     term = obs["encode"].get("value")
     prose = obs["decode"].get("value")
     text = row["wording"]
-    status = _scope_check(text,term,citations=citations)
+    status = _scope_check(text,term,citations=citations,finite=finite)
     a,b = term==row["term"],prose==text
     require(status["supported"] is a, "inconsistent scope binding")
     l = obs.get("through_lean",{}).get("value")==text
     r = obs.get("through_prose",{}).get("value")==row["term"]
-    spelling = bool(term and (citation_prose if citations else chain_prose)(term)==text)
+    readback = finite_prose if finite else (citation_prose if citations else chain_prose)
+    spelling = bool(term and readback(term)==text)
     checks = dict(forward=a,reverse=b,both=a and b,spelling=spelling,through_lean=l,through_prose=r)
-    checks["cycle_without_relation" if citations else "cycle_without_force"] = l and not a
-    extra = (dict(roles=row["modes"],arity=row["arity"]) if citations else
+    checks["cycle_without_relation" if citations or finite else "cycle_without_force"] = l and not a
+    extra = (dict(roles=row["modes"],arity=row["arity"]) if citations or finite else
              dict(mode=row["modes"][0],determiner=row["site"]["analysis"]["determiner"]))
     return dict(id=row["id"],row_sha256=sha(wire(row)),checks=checks,observations=obs,status=status["status"],**extra)
 
@@ -12893,16 +13020,16 @@ def _negative_matches(rows, result):
     return _scope_matches(rows,result,citations=False)
 
 
-def _scope_matches(rows,result,*,citations):
+def _scope_matches(rows,result,*,citations,finite=False):
     """Replay the direction and cycle checks against emitted bytes before using any prediction."""
     predictions = result["predictions"]
-    profile = "citation" if citations else "chain"
+    profile = "finite" if finite else ("citation" if citations else "chain")
     require(result["target_access"] is False and len(predictions)==len(rows)==result["counts"]["rows"]>0
             and len({r["id"] for r in rows})==len(rows),"incomplete scope observations")
     forecasts = []
     for r,v in zip(rows,predictions,strict=True):
         obs = v["observations"]
-        require(_scope_check(r["wording"],r["term"],citations=citations)["supported"],"changed scope record")
+        require(_scope_check(r["wording"],r["term"],citations=citations,finite=finite)["supported"],"changed scope record")
         def read(key,direction,source):
             if not source:
                 require(key not in obs,"unavailable cycle input")
@@ -12914,17 +13041,17 @@ def _scope_matches(rows,result,*,citations):
                     and item["input_sha256"]==sha(source.encode()) and
                     item["target_access"] is item["teacher_forcing"] is item["fallback_used"] is False,
                     "unbound scope prediction")
-            if citations and item["generated"]:
+            if (citations or finite) and item["generated"]:
                 a,b = (source,item["value"]) if direction=="encode" else (item["value"],source)
-                require(item.get("cue_check")==inspect_citation_prediction(a,b) and
-                        (not result["tiled"] or item.get("tile_status")==["generated"]*len(parse_citation_term(b)[0])),
+                require(item.get("cue_check")==_inspect_sites(a,b,finite=finite) and
+                        (not result["tiled"] or item.get("tile_status")==["generated"]*len(_parse_sites(b,finite=finite)[0])),
                         "different reference check")
             return item.get("value")
         forward = read("encode","encode",r["wording"])
         reverse = read("decode","decode",r["term"])
         read("through_lean","decode",forward)
         read("through_prose","encode",reverse)
-        checks = _scope_scores(r,obs,citations=citations)
+        checks = _scope_scores(r,obs,citations=citations,finite=finite)
         require(wire(v)==wire(checks),"changed scope scores")
         flags = checks["checks"]
         forecasts.append(dict(obs,id=r["id"],row_sha256=v["row_sha256"],both_exact=flags["both"],
@@ -12964,7 +13091,7 @@ def _negative_groups(manifest, groups, sites, decisions):
     return _scope_groups(manifest,groups,sites,decisions,citations=False)
 
 
-def _scope_groups(manifest,groups,sites,decisions,*,citations):
+def _scope_groups(manifest,groups,sites,decisions,*,citations,finite=False):
     """Check enrollment, omissions and exclusions in the producer and offline archive."""
     sources = {v["id"]:v for rows in groups.values() for v in rows}
     require(len(sources)==sum(map(len,groups.values())),"repeated scope example")
@@ -12986,10 +13113,10 @@ def _scope_groups(manifest,groups,sites,decisions,*,citations):
             require(key in sources and site["split"] in groups and sources[key]["split"]==site["split"],
                     "missing selected scope site")
             row = sources.pop(key)
-            require(row["site"]==site and row==dict(_scope_pair_record(site,citations=citations),cluster=decision["cluster"]),"scope source changed")
+            require(row["site"]==site and row==dict(_scope_pair_record(site,citations=citations,finite=finite),cluster=decision["cluster"]),"scope source changed")
             group = site["split"]
         else:
-            row = dict(_scope_pair_record(site,citations=citations),cluster=decision["cluster"])
+            row = dict(_scope_pair_record(site,citations=citations,finite=finite),cluster=decision["cluster"])
             group = "excluded-"+(row["split"] or "unbound")
             groups.setdefault(group,[]).append(row)
             counts["excluded:"+decision["decision"]] += 1
@@ -13575,7 +13702,7 @@ def load_paired_release(directory, profile, *, overlay=None, feedback_arm=None):
 def _paired_codec(profile):
     """Share the profile-specific reversible spellings with the scoring adapters."""
     from functools import partial
-    require(profile in (*_FILES_PROFILES, "collection", "effect", "negative", "citation"), "unknown USLM profile")
+    require(profile in (*_FILES_PROFILES, "collection", "effect", "negative", "citation", "finite"), "unknown USLM profile")
     pack = "enumeration" if profile == "enumeration" else "context"
     return {
         "ground": (parse_lean_term, None),
@@ -13592,6 +13719,7 @@ def _paired_codec(profile):
         "class": (parse_class_term, _class_pair),
         "effect": (parse_effect_term, _effect_pair),
         "citation": (parse_citation_term, _citation_pair),
+        "finite": (parse_finite_term, _finite_pair),
         "noun": (parse_noun_term, _noun_pair),
         "tree": (parse_tree_term, partial(_tree_pair, adjacent=True)),
         "collection": (parse_collection_term, _collection_pair),
@@ -13638,6 +13766,8 @@ def _standalone_constructors(profile):
         return mode + _EFFECT_LEAN
     if profile == "citation":
         return _CITATION_LEAN
+    if profile == "finite":
+        return _finite_lean()
     if profile == "collection":
         return _COLLECTION_LEAN
     require(profile == "tree", "unknown USLM profile")
@@ -13674,7 +13804,7 @@ def read_paired_term(profile, value):
 
 def _emitted_term(profile, line):
     """Undo *only* literal escapes used by our proof writers and check the round trip."""
-    require(profile in (*_FILES_PROFILES, "collection", "effect", "branch","negative","citation") and profile != "ground", "expected emitted data profile")
+    require(profile in (*_FILES_PROFILES, "collection", "effect", "branch","negative","citation","finite") and profile != "ground", "expected emitted data profile")
     kind = {"branch": "Branch", "definition": "Definition", "clause": "Clause",
             "action": "Ordered", "list": "Ordered", "enumeration": "Ordered"}.get(profile, "Packet")
     prefix = "def emitted : " + kind + " := "
@@ -13854,6 +13984,7 @@ def _inference_codec(profile, reading):
         "class": (_class_stream, _class_output, 192),
         "effect": (_effect_stream, _effect_output, 192),
         "citation": (_citation_stream, _citation_output, 192),
+        "finite": (_finite_stream, _finite_output, 192),
         "noun": (_noun_stream, _noun_output, 191),
         "tree": (*_tree_codec(True), 191),
         "collection": (_collection_stream, _collection_output, 191),
@@ -13874,40 +14005,50 @@ def _citation_tiles(stream):
     return [" ".join(words[a:b]) for a,b in zip(bounds,bounds[1:])]
 
 
-def _citation_segments(row):
+def _citation_segments(row, *, finite=False):
     """Both directions from one reversible lexical stream, no re-tokenizing cuts."""
     key = row["id"]
-    forward = _citation_pair(row,"encode")
-    backward = _citation_pair(row,"decode")
+    make = _finite_pair if finite else _citation_pair
+    forward = make(row,"encode")
+    backward = make(row,"decode")
     require(forward["source"]==backward["target"] and backward["source"]==forward["target"],
-            "citation streams disagree")
+            "site streams disagree")
     parts = [_citation_tiles(forward[k]) for k in ("source","target")]
-    require(all(len(p)==row["arity"] for p in parts), "different locator count")
+    require(all(len(p)==row["arity"] for p in parts), "different site count")
     for j,(src,dst) in enumerate(zip(*parts,strict=True)):
         require([v for v in dst.split() if not v.startswith(("role","place"))]==src.split(),
-                "nonlocal citation map")
+                "nonlocal site map")
         yield (dict(id=f"{key}/{j}/encode",direction="encode",source=src,target=dst),
                dict(id=f"{key}/{j}/decode",direction="decode",source=dst,target=src))
 
 
+def finite_training_windows(train, development):
+    return _site_windows(train,development,finite=True)
+
+
 def citation_training_windows(train, development):
+    return _site_windows(train,development,finite=False)
+
+
+def _site_windows(train,development,*,finite):
     """Restrict *new* gradients to unique TRAIN tokens absent in development.
 
     Repeated literal handles are a collision-prone model alphabet. They are
     not evidence of common legal origin. Keep all source rows and reasons,
     including occurrences lost to the shared optimizer's 8192-pair bound.
     """
+    inspector = inspect_finite_prediction if finite else inspect_citation_prediction
     used, parents, tuning, candidates = set(), set(), [], []
     for records in (development,train):
         eligible = set()
         for row in records:
             require(row["id"] not in used and row["split"]=="train" and
-                    inspect_citation_prediction(row["wording"],row["term"])["supported"] and
+                    inspector(row["wording"],row["term"])["supported"] and
                     len(row["parents"])==1 and row["parents"][0]["split"]=="train" and
-                    row["parents"][0]["result"]=="unique_literal", "expected distinct training references")
+                    row["parents"][0]["result"]=="unique_literal", "expected distinct training sites")
             used.add(row["id"])
             eligible.add(row["parents"][0]["parent"])
-            (tuning if records is development else candidates).extend(_citation_segments(row))
+            (tuning if records is development else candidates).extend(_citation_segments(row,finite=finite))
         require(not eligible.intersection(parents),"cross-development parent")
         parents.update(eligible)
     def identity(pair):
@@ -13925,11 +14066,19 @@ def citation_training_windows(train, development):
         else:
             retained.extend(pair)
             identities.update(keys)
-    require(0<len(retained)<=8192 and tuning and not identities & reserved, "no eligible reference spans")
+    require(0<len(retained)<=8192 and tuning and not identities & reserved, "no eligible site spans")
     return retained,[v for pair in sorted(tuning,key=order)[:8] for v in pair],excluded
 
 
 def train_citation_windows(train, development, *, out, parent=None, hidden=8, epochs=4, seed=1729):
+    return _train_site_windows(train,development,out,parent,hidden,epochs,seed,finite=False)
+
+
+def train_finite_windows(train, development, *, out, parent=None, hidden=8, epochs=4, seed=1729):
+    return _train_site_windows(train,development,out,parent,hidden,epochs,seed,finite=True)
+
+
+def _train_site_windows(train,development,out,parent,hidden,epochs,seed,*,finite):
     """Fit a small bidirectional local model or transfer an immutable whole model.
 
     The lexical table is derived from the whole submitted sequence before
@@ -13940,10 +14089,11 @@ def train_citation_windows(train, development, *, out, parent=None, hidden=8, ep
 
     require(type(hidden) is int and hidden in (8,16,32,64,128) and torch.get_num_threads()==1 and
             type(epochs) is int and 1<=epochs<=100, "bounded CPU training required")
-    inputs,tuning,rejected = citation_training_windows(train,development)
+    inputs,tuning,rejected = _site_windows(train,development,finite=finite)
     out = Path(out).absolute()
     out.mkdir(parents=True,exist_ok=False)
-    config = dict(schema="legal-uslm-citation-windows/v1",hidden=hidden,epochs=epochs,seed=seed,
+    schema = "legal-uslm-finite-windows/v1" if finite else "legal-uslm-citation-windows/v1"
+    config = dict(schema=schema,hidden=hidden,epochs=epochs,seed=seed,
                   parent_sha256=None if parent is None else parent["sha256"],
                   train=len(inputs),development=len(tuning),excluded=Counter(x["reason"] for x in rejected),
                   train_sha256=aligned._sha(aligned._raw(inputs)),tuning_sha256=aligned._sha(aligned._raw(tuning)),
@@ -13956,7 +14106,7 @@ def train_citation_windows(train, development, *, out, parent=None, hidden=8, ep
         descriptor = aligned.shared.train_paired_copy(inputs,tuning,hidden_size=hidden,embedding_dim=hidden,**options)
     else:
         head = aligned._load_parent(parent)
-        require(head["config"]["hidden_size"]==hidden, "wrong reference width")
+        require(head["config"]["hidden_size"]==hidden, "wrong site model width")
         descriptor = aligned.train_paired_copy_continuation(inputs,tuning,parent_descriptor=parent,
                        learning_rate=0.003,alignment_weight=0.5,coverage_weight=0.15,**options)
     loaded = aligned._load_parent(descriptor)
@@ -14012,7 +14162,7 @@ def _paired_inference(loaded, profile, values, direction, reading, *, batch, neg
     from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy as pointer
 
     _paired_codec(profile)
-    require(type(tiled) is bool and (not tiled or (profile=="citation" and batch)), "invalid citation window")
+    require(type(tiled) is bool and (not tiled or (profile in ("citation","finite") and batch)), "invalid site window")
     require(loaded["profile"] == profile, "wrong decoder profile")
     require(direction in ("encode", "decode"), "choose encode or decode")
     require(reading in ("coordinated", "opaque") if profile == "definition" and direction == "encode"
@@ -14070,19 +14220,20 @@ def _paired_inference(loaded, profile, values, direction, reading, *, batch, neg
             row.update(status="invalid_prediction")
         else:
             row.update(generated=True, value=value)
-    if profile in ("negative","citation"):
+    if profile in ("negative","citation","finite"):
         for src,row in zip(values,results,strict=True):
             if row["generated"]:
                 term = row["value"] if direction=="encode" else read_paired_term(profile,src)
                 text = src if direction=="encode" else row["value"]
-                check = inspect_citation_prediction if profile=="citation" else inspect_negative_prediction
+                check = {"citation":inspect_citation_prediction, "finite":inspect_finite_prediction,
+                         "negative":inspect_negative_prediction}[profile]
                 row["cue_check"] = check(text,term)
     return results
 
 
 def predict_paired(loaded, profile, value, direction, *, reading=None):
     """Run one free neural decode. Malformed predictions have no substitute answer."""
-    tiled = profile=="citation" and loaded.get("citation_windows",True)
+    tiled = profile in ("citation","finite") and loaded.get(profile+"_windows",True)
     return _paired_inference(loaded,profile,[value],direction,reading,batch=tiled,tiled=tiled)[0]
 
 
@@ -14094,7 +14245,7 @@ def predict_paired_batch(loaded, profile, values, direction, *, reading=None):
     or copy dictionaries are shared between rows. Floating point results can
     depend on batch composition. Use predict_paired for scalar replay.
     """
-    tiled = profile=="citation" and loaded.get("citation_windows",True)
+    tiled = profile in ("citation","finite") and loaded.get(profile+"_windows",True)
     return _paired_inference(loaded,profile,values,direction,reading,batch=True,tiled=tiled)
 
 
