@@ -1266,10 +1266,17 @@ def _assert_delivered_blank_packet(delivery, preparation):
         assert all(a["answer"] is None for a in guide["deferred_questions"])
 
 
-def test_saved_official_packet_cli_preserves_exact_current_replay(tmp_path, official_packet_case, owner):
+@pytest.mark.parametrize("portable", [False, True], ids=["absolute", "package-relative"])
+def test_saved_official_packet_cli_preserves_exact_current_replay(tmp_path, official_packet_case, owner, portable):
     original = tmp_path / "inputs"
     original.mkdir()
     preparation = official_packet_case["preparation"]
+    arguments = dict(official_packet_case["arguments"])
+    if portable:
+        arguments.pop("expected_preparation_manifest_sha256")
+        preparation = source_review.prepare_official_source_review_requests_v2(
+            **arguments, producer_pin_profile=source_review.PACKAGE_RELATIVE_PRODUCER_PINS_V1)
+        arguments["expected_preparation_manifest_sha256"] = sha(canonical(preparation["manifest"]))
     flags, retained_sha = _write_saved_official_packet_inputs(original, official_packet_case, preparation)
     output = tmp_path / "output"
     _saved_official_packet_cli()([*flags, "--output-directory", str(output)])
@@ -1278,25 +1285,37 @@ def test_saved_official_packet_cli_preserves_exact_current_replay(tmp_path, offi
     assert delivery["source_preparation_file_sha256"] == retained_sha
     assert "retained_source_preparation_file_sha256" not in delivery
     _assert_delivered_blank_packet(delivery, preparation)
-    owner.validate_source_review_packets(delivery["packet"], **official_packet_case["arguments"])
+    owner.validate_source_review_packets(delivery["packet"], **arguments)
+    observed = source_review._producer_pin_profile(delivery["packet"]["manifest"]["producer_pins"])
+    assert observed == (source_review.PACKAGE_RELATIVE_PRODUCER_PINS_V1 if portable else None)
 
 
+@pytest.mark.parametrize("portable", [False, True], ids=["absolute", "package-relative"])
 def test_saved_official_packet_cli_reissues_for_explicitly_pinned_current_lineage(
-        tmp_path, official_packet_case, owner, monkeypatch):
+        tmp_path, official_packet_case, owner, monkeypatch, portable):
     current = official_packet_case["preparation"]
     retained = _historical_official_preparation(official_packet_case, monkeypatch)
+    arguments = dict(official_packet_case["arguments"])
+    profile_args = []
+    if portable:
+        arguments.pop("expected_preparation_manifest_sha256")
+        profile = source_review.PACKAGE_RELATIVE_PRODUCER_PINS_V1
+        current = source_review.prepare_official_source_review_requests_v2(
+            **arguments, producer_pin_profile=profile)
+        arguments["expected_preparation_manifest_sha256"] = sha(canonical(current["manifest"]))
+        profile_args = ["--producer-pin-profile", profile]
     assert current["requests"] == retained["requests"] and current["subjects"] != retained["subjects"]
     original = tmp_path / "inputs"
     original.mkdir()
     flags, retained_sha = _write_saved_official_packet_inputs(original, official_packet_case, retained)
-    current_sha = official_packet_case["arguments"]["expected_preparation_manifest_sha256"]
+    current_sha = arguments["expected_preparation_manifest_sha256"]
     output = tmp_path / "output"
     main = _saved_official_packet_cli()
     with pytest.raises(ValueError, match="independent regeneration"):
         main([*flags, "--output-directory", str(output)])
     assert not output.exists()
     main([*flags, "--output-directory", str(output), "--expected-retained-preparation-file-sha256", retained_sha,
-          "--expected-current-preparation-manifest-sha256", current_sha])
+          "--expected-current-preparation-manifest-sha256", current_sha, *profile_args])
     delivery = json.loads((output / "review-packets.json").read_bytes())
     assert delivery["schema"] == "legal-olrc-uslm-source-review-packet-current-lineage/v1"
     assert delivery["retained_source_preparation_manifest_sha256"] == sha(canonical(retained["manifest"]))
@@ -1304,7 +1323,7 @@ def test_saved_official_packet_cli_reissues_for_explicitly_pinned_current_lineag
     assert "source_preparation_file_sha256" not in delivery
     assert delivery["source_preparation_manifest_sha256"] == current_sha
     _assert_delivered_blank_packet(delivery, current)
-    owner.validate_source_review_packets(delivery["packet"], **official_packet_case["arguments"])
+    owner.validate_source_review_packets(delivery["packet"], **arguments)
     assert sha((original / "review-preparation.json").read_bytes()) == retained_sha
 
 

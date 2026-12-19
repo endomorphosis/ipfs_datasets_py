@@ -608,13 +608,14 @@ _CIVIL_WORKDAYS = {
 }
 
 
-def _civil_deadline_source(unit, *, window=False):
-    deadline = f'within 2 {unit} days after event "notice"'
+def _civil_deadline_source(unit, *, window=False, inclusive=True):
+    boundary = "within" if inclusive else "less than"
+    deadline = f'{boundary} 2 {unit} days after event "notice"'
     prior = "effective through 2024-05-28; " if window else ""
     return _EFFECTIVE_NORM + " Temporal: " + prior + deadline + "."
 
 
-def _authored_civil_interpretation(row, unit):
+def _authored_civil_interpretation(row, unit, *, inclusive=True):
     from datetime import date
 
     sidecar = calendar.interpretation_skeleton(row)
@@ -623,11 +624,11 @@ def _authored_civil_interpretation(row, unit):
     temporal = formula["temporal"]
     due = "2024-05-29" if unit == "business" else "2024-05-26"
     temporal.update(
-        temporal_kind="inclusive_civil_event_deadline",
+        temporal_kind="inclusive_civil_event_deadline" if inclusive else "exclusive_civil_event_deadline",
         anchor_date=_CIVIL_TRIGGER_DATE, anchor_ordinal=date(2024, 5, 24).toordinal(),
         workday_calendar=deepcopy(_CIVIL_WORKDAYS) if unit == "business" else None,
         date=due, date_ordinal=date.fromisoformat(due).toordinal(),
-        origin="caller_supplied_evaluation_date_ordinal", lower_inclusive=False, upper_inclusive=True,
+        origin="caller_supplied_evaluation_date_ordinal", lower_inclusive=False, upper_inclusive=inclusive,
     )
     end = sidecar["formulas"][0].get("effective_through")
     if end is not None:
@@ -655,6 +656,48 @@ def test_typed_civil_deadline_keeps_named_anchor_units_and_inclusive_due_date(un
     assert f"u ≤ {date.fromisoformat(due).toordinal()}" in result["lean_body"]
     assert result["source_semantics_verified"] is result["admitted"] is False
     assert previous.reconstruct_canonical(result["native_projection"], result["reversible_mapping"]) == row["canonical_ir"]
+
+
+@pytest.mark.parametrize("window", [False, True])
+def test_typed_strict_civil_deadline_keeps_the_cutoff_and_both_open_boundaries(window):
+    source = _civil_deadline_source("calendar", window=window, inclusive=False)
+    row = calendar.candidate_from_typed_calendar_prose(source, candidate_id="calendar:strict-civil")
+    declaration = _authored_civil_interpretation(row, "calendar", inclusive=False)
+    preparation = gate.prepare_qualified_legal(
+        [{"candidate": row, "interpretation": declaration}], toolchain="leanprover/lean4:v4.34.1")
+    gate.validate_preparation(preparation)
+    manifest = preparation.to_dict()
+    assert manifest["status"] == "prepared" and manifest["backend_executed"] is False
+    lowering = manifest["candidates"][0]["lowering"]
+    temporal, = lowering["calendar_interpretations"]
+    assert temporal["formula_index"] == 0 and temporal["canonical_temporal_index"] == int(window)
+    assert temporal["date"] == "2024-05-26" and temporal["date_ordinal"] == 739032
+    assert temporal["anchor_date"] == _CIVIL_TRIGGER_DATE and temporal["anchor_ordinal"] == 739030
+    assert temporal["deadline"]["inclusive"] is temporal["lower_inclusive"] is temporal["upper_inclusive"] is False
+    assert temporal["interval"] == "origin_inclusive_trigger_exclusive_cutoff_exclusive"
+    assert "exclusive_civil_event_deadline" in lowering["operators"]
+    assert "inclusive_civil_event_deadline" not in lowering["operators"]
+    lean = dict(preparation.files)["LegalCalendar/Candidate0000.lean"]
+    assert "origin ≤ u ∧ 739030 < u ∧ u < 739032" in lean and "u ≤ 739032" not in lean
+    assert ("effectiveThroughActive_0" in lean) is window
+    assert manifest["proof_authority"] is manifest["source_semantics_verified"] is manifest["admitted"] is False
+
+
+@pytest.mark.parametrize(("field", "changed"), [
+    ("upper_inclusive", True),
+    ("upper_inclusive", 0),
+    ("lower_inclusive", True),
+    ("date", "2024-05-25"),
+    ("date_ordinal", 739031),
+    ("temporal_kind", "inclusive_civil_event_deadline"),
+])
+def test_strict_civil_deadline_refuses_replaced_endpoint_evidence(field, changed):
+    row = calendar.candidate_from_typed_calendar_prose(
+        _civil_deadline_source("calendar", inclusive=False), candidate_id="calendar:strict-endpoint")
+    declaration = _authored_civil_interpretation(row, "calendar", inclusive=False)
+    declaration["formulas"][0]["temporal"][field] = changed
+    with pytest.raises(ValueError, match="explicit civil event deadline declaration differs: " + field):
+        calendar.prepare_canonical_qualified(row, declaration)
 
 
 def test_typed_civil_deadline_cannot_disappear_into_an_undated_fallback():
@@ -727,6 +770,8 @@ def test_civil_calendar_day_deadline_does_not_consume_a_workday_schedule():
 
 @pytest.mark.parametrize("literal", [
     'less than 2 business days after event "notice"',
+    'less than 2 calendar days from event "notice"',
+    'less than 2 calendar days before event "notice"',
     'within 2 calendar days before event "notice"',
     'on or before event "notice"',
 ])
@@ -1196,8 +1241,17 @@ theorem calendarDayDeadlineMatches {E A : Type} (i : Interpretation E A) (t : Na
 theorem businessDayDeadlineMatches {E A : Type} (i : Interpretation E A) (t : Nat) :
     BusinessDays.qualifiedLegalFormula_0 i t ↔ eventDeadlineMeaning i 739035 t := Iff.rfl
 
+def strictCalendarDeadlineMeaning {E A : Type} (i : Interpretation E A) (t : Nat) : Prop :=
+  i.modal "deontic:O" [] (some "explicit-calendar:proleptic-gregorian-day1")
+    (fun origin => 0 < origin ∧ ∃ u, origin ≤ u ∧ 739030 < u ∧ u < 739032 ∧
+      i.atom "retain" [i.constant "agency", i.constant "record"] u) t
+
+theorem strictCalendarDeadlineMatches {E A : Type} (i : Interpretation E A) (t : Nat) :
+    StrictCalendarDays.qualifiedLegalFormula_0 i t ↔ strictCalendarDeadlineMeaning i t := Iff.rfl
+
 #print axioms calendarDayDeadlineMatches
 #print axioms businessDayDeadlineMatches
+#print axioms strictCalendarDeadlineMatches
 
 -- An occurrence on May 29 satisfies the business-day deadline but is too late
 -- for the calendar-day deadline. The obligation does not attest either event.
@@ -1218,15 +1272,39 @@ example : ¬ BusinessDays.qualifiedLegalFormula_0 (toy (fun _ t => t = 739030)) 
   change u = 739030 at occurs
   subst u
   exact (Nat.lt_irrefl 739030) afterTrigger
+
+-- May 25 remains admissible. May 26 is admissible only for the closed upper
+-- endpoint, and May 27 is outside the strict deadline as well.
+example : StrictCalendarDays.qualifiedLegalFormula_0 (toy (fun _ t => t = 739031)) 739030 := by
+  exact ⟨by decide, 739031, by decide, by decide, by decide, rfl⟩
+
+example : CalendarDays.qualifiedLegalFormula_0 (toy (fun _ t => t = 739032)) 739030 := by
+  exact ⟨by decide, 739032, by decide, by decide, by decide, rfl⟩
+
+example : ¬ StrictCalendarDays.qualifiedLegalFormula_0 (toy (fun _ t => t = 739032)) 739030 := by
+  intro h
+  obtain ⟨_, u, _, _, cutoff, occurs⟩ := h
+  change u = 739032 at occurs
+  subst u
+  exact (Nat.lt_irrefl 739032) cutoff
+
+example : ¬ StrictCalendarDays.qualifiedLegalFormula_0 (toy (fun _ t => t = 739033)) 739030 := by
+  intro h
+  obtain ⟨_, u, _, _, cutoff, occurs⟩ := h
+  change u = 739033 at occurs
+  subst u
+  exact (by decide : ¬ 739033 < 739032) cutoff
 """
 
 
 def civil_deadline_semantic_source():
     parts = [emitters.PRELUDE, TOY]
-    for unit, namespace in (("calendar", "CalendarDays"), ("business", "BusinessDays")):
+    for unit, namespace, inclusive in (("calendar", "CalendarDays", True), ("business", "BusinessDays", True),
+                                       ("calendar", "StrictCalendarDays", False)):
         row = calendar.candidate_from_typed_calendar_prose(
-            _civil_deadline_source(unit), candidate_id="calendar:" + unit)
-        result = calendar.prepare_canonical_qualified(row, _authored_civil_interpretation(row, unit))
+            _civil_deadline_source(unit, inclusive=inclusive), candidate_id="calendar:" + namespace)
+        result = calendar.prepare_canonical_qualified(
+            row, _authored_civil_interpretation(row, unit, inclusive=inclusive))
         parts.append(f"namespace {namespace}\n{result['lean_body']}\nend {namespace}")
     return "\n".join([*parts, _CIVIL_DEADLINE_DENOTATION])
 
@@ -1234,7 +1312,7 @@ def civil_deadline_semantic_source():
 def test_real_lake_civil_deadline_distinguishes_business_calendar_and_trigger(tmp_path):
     result = run_lake(tmp_path, civil_deadline_semantic_source())
     assert result.returncode == 0, result.stdout + result.stderr
-    for theorem in ("calendarDayDeadlineMatches", "businessDayDeadlineMatches"):
+    for theorem in ("calendarDayDeadlineMatches", "businessDayDeadlineMatches", "strictCalendarDeadlineMatches"):
         report = f"'{theorem}' does not depend on any axioms"
         logged_report = re.compile(r"(?:info: (?:[^:]*?/)?CalendarWitness\.lean:[0-9]+:[0-9]+: )?" + re.escape(report))
         assert sum(logged_report.fullmatch(line.strip()) is not None
@@ -1254,22 +1332,38 @@ def test_real_lake_civil_deadline_rejects_substitution_of_calendar_for_business_
     assert f"CalendarWitness.lean:{theorem_line + 1}:" in diagnostics and "error:" in diagnostics
 
 
+def test_real_lake_civil_deadline_rejects_closed_substitution_for_open_upper_endpoint(tmp_path):
+    body, witnesses = civil_deadline_semantic_source().split(_CIVIL_DEADLINE_DENOTATION)
+    assert body.count("u < 739032") == 1 and not witnesses
+    mutant = body.replace("u < 739032", "u ≤ 739032") + _CIVIL_DEADLINE_DENOTATION
+    result = run_lake(tmp_path, mutant)
+    assert result.returncode != 0
+    theorem_line = next(i for i, line in enumerate(mutant.splitlines(), 1)
+                        if line.startswith("theorem strictCalendarDeadlineMatches"))
+    diagnostics = result.stdout + result.stderr
+    assert f"CalendarWitness.lean:{theorem_line + 1}:" in diagnostics and "error:" in diagnostics
+
+
 def test_real_calendar_gate_builds_named_event_deadlines(tmp_path):
     executable = os.environ.get("IPFS_DATASETS_NATIVE_LAKE_TEST_EXECUTABLE")
     if not executable:
         pytest.skip("set explicit installed Lake executable")
     selected = []
-    for unit in ("calendar", "business"):
+    for unit, inclusive in (("calendar", True), ("business", True), ("calendar", False)):
         row = calendar.candidate_from_typed_calendar_prose(
-            _civil_deadline_source(unit), candidate_id="calendar:" + unit)
-        selected.append({"candidate": row, "interpretation": _authored_civil_interpretation(row, unit)})
+            _civil_deadline_source(unit, inclusive=inclusive), candidate_id=f"calendar:{unit}:{inclusive}")
+        selected.append({"candidate": row, "interpretation": _authored_civil_interpretation(
+            row, unit, inclusive=inclusive)})
     receipt = gate.build_qualified_legal(selected, toolchain="leanprover/lean4:v4.34.1",
         lake_executable=executable, output_directory=tmp_path / "build").to_dict()
     assert receipt["build_passed"] and receipt["manifest_coverage_passed"]
     assert receipt["compiled_modules"] == [
-        "LegalCalendar.Prelude", "LegalCalendar.Candidate0000", "LegalCalendar.Candidate0001", "LegalCalendar"]
+        "LegalCalendar.Prelude", "LegalCalendar.Candidate0000", "LegalCalendar.Candidate0001",
+        "LegalCalendar.Candidate0002", "LegalCalendar"]
     assert [item["lowering"]["calendar_interpretations"][0]["date"] for item in receipt["candidates"]] == [
-        "2024-05-26", "2024-05-29"]
+        "2024-05-26", "2024-05-29", "2024-05-26"]
+    assert [item["lowering"]["calendar_interpretations"][0]["upper_inclusive"] for item in receipt["candidates"]] == [
+        True, True, False]
     assert receipt["source_semantics_verified"] is receipt["proof_authority"] is receipt["admitted"] is False
 
 

@@ -696,9 +696,28 @@ def _prepare_reviewed_source_span_consumer_binding(rows, *, expected_rows_sha256
         records.append({"row_index": index, "id": row["id"], "unit_id": row["unit_id"],
                         "occurrence_cid": unit["occurrence_cid"], "source_text_sha256": source_sha,
                         "canonical_ir_sha256": target_sha, "exposure": exposure_row, "blockers": blockers})
+
+    split_items = [{"sample_id": row["id"]} for row in rows_copy]
+    if operation == splits.TRAINING_OPERATION and len(unit_ids) < len(units):
+        # A selected target retains dependencies on the rest of its signed
+        # component. Replay those sources against the same frozen split.
+        examples_by_content = {}
+        for example in examples.values():
+            examples_by_content.setdefault(example.content_hash, []).append(example)
+        for unit_id, unit in units.items():
+            if unit_id in unit_ids:
+                continue
+            source_text = unit["source_text"]
+            linked = examples_by_content.get(splits._content_hash(source_text))
+            if not linked:
+                global_blockers.append({"reason": "reviewed_component_source_missing_from_split_manifest",
+                                        "unit_id": unit_id})
+                continue
+            for example in linked:
+                _check_split_example_source(example, source_text, manifest.metadata, reviewed=True)
+            split_items.append({"sample_ids": [example.sample_id for example in linked]})
     try:
-        splits.authorize_legal_ir_split_use(manifest, operation=operation,
-                                          items=[{"sample_id": row["id"]} for row in rows_copy])
+        splits.authorize_legal_ir_split_use(manifest, operation=operation, items=split_items)
     except splits.LegalIRSplitPolicyError as error:
         for diagnostic in error.disallowed:
             matches = [record for record in records if record["id"] == diagnostic.get("sample_id")]

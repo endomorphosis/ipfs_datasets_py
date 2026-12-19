@@ -365,7 +365,8 @@ def assess_source_review_responses(preparation, registry, policy, review_groups,
     # The detached group must still equal both independent binding populations.
     _bindings(bindings, expected_response_bindings_sha256, detached, groups,
         bounds, source_bounds, verify_hashes=True)
-    producer_pins = _pins(official=True) if official else _pins()
+    profile = source._producer_pin_profile(detached['manifest']['producer_pins']) if official else None
+    producer_pins = source._scope_producer_pins(_pins(official=True), profile) if official else _pins()
     assess_source = source.assess_official_source_review_groups_v2 if official else source.assess_source_review_groups
     raw_assessment = assess_source(detached, registry, policy, groups,
         **source_inputs, limits=source_review_limits)
@@ -462,7 +463,7 @@ def assess_source_review_responses(preparation, registry, policy, review_groups,
         population_complete=True)
     if source._aggregate_size(result) > bounds['max_collection_bytes']:
         _fail("complete typed source response assessment exceeds collection byte bound")
-    current_pins = _pins(official=True) if official else _pins()
+    current_pins = source._scope_producer_pins(_pins(official=True), profile) if official else _pins()
     if current_pins != producer_pins:
         _fail("typed or inherited source review producers changed during assessment")
     return result
@@ -497,7 +498,9 @@ def validate_source_review_responses(report, *args, **kwargs):
     source._equal_components(detached, expected)
     raw_manifest_ref = expected['manifest']['raw_source_assessment_ref']
     official = raw_manifest_ref['schema'] == source.OFFICIAL_GROUP_MANIFEST_SCHEMA
-    current_pins = _pins(official=True) if official else _pins()
+    expected_pins = expected['manifest']['producer_pins']
+    profile = source._producer_pin_profile(expected_pins) if official else None
+    current_pins = source._scope_producer_pins(_pins(official=True), profile) if official else _pins()
     if current_pins != expected['manifest']['producer_pins']:
         _fail("typed response producer pins changed during final comparison")
     return detached

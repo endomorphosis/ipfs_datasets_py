@@ -5113,3 +5113,67 @@ def test_exact_reads_leave_uncommitted_proofs_out_of_exported_inventory(
     assert result["record_count"] == len(expected)
     assert cache.get_by_profile(selected.profile) == selected
     assert cache.get(bound.content_cid) == bound
+
+
+@pytest.mark.parametrize("writer", ["put", "durable-export"])
+@pytest.mark.parametrize("restore", ["stable", "replace", "rewrite"])
+@pytest.mark.parametrize("next_use", ["profile", "source", "other-write"])
+def test_cache_cannot_assign_a_restored_index_to_its_own_selection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, writer: str, restore: str, next_use: str,
+) -> None:
+    """Another restore finishes after replacement, before the writer records its stamp."""
+    import os
+
+    cache = LegalProofCache(root=tmp_path)
+    bound, artifact, receipt, _, context = _bound_record()
+    cache.put(bound)
+    pending = cache.put(artifact, profile=bound.profile, jurisdiction=bound.jurisdiction)
+    assert pending.content_cid != bound.content_cid and pending.source_digest == bound.source_digest
+    if writer == "durable-export":
+        cache.export_index_json_compat()
+    index = tmp_path / "index.json"
+    saved = index.read_bytes()
+    if writer == "durable-export":
+        cache.put(bound)
+    replace = os.replace
+    commits = []
+
+    def restore_after_commit(source, target, **kwargs):
+        replace(source, target, **kwargs)
+        if target != index:
+            return
+        commits.append(index.read_bytes())
+        assert len(commits[-1]) == len(saved) and commits[-1] != saved
+        if restore == "replace":
+            staged = tmp_path / "restored.json"
+            staged.write_bytes(saved)
+            replace(staged, index)
+        elif restore == "rewrite":
+            info = index.stat()
+            index.write_bytes(saved)
+            os.utime(index, ns=(info.st_atime_ns, info.st_mtime_ns))
+            assert index.stat().st_ino == info.st_ino
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "replace", restore_after_commit)
+        if writer == "put":
+            assert cache.put(bound) == bound
+        else:
+            cache.export_index_json_compat()
+
+    assert len(commits) == 1
+    expected = bound if restore == "stable" else pending
+    assert _load_json(index)["profiles"][bound.profile] == expected.content_cid
+    assert LegalProofCache(root=tmp_path).get_by_profile(bound.profile) == expected
+    if next_use == "other-write":
+        cache.put(artifact, profile="different-profile")
+        assert _load_json(index)["profiles"][bound.profile] == expected.content_cid
+    if next_use == "source":
+        selected = cache.get_by_source_digest(bound.source_digest)
+    else:
+        selected = cache.get_by_profile(bound.profile)
+    assert selected.theorem_receipt_results(expected_context=context) == (
+        (receipt,) if restore == "stable" else ()
+    )
+    assert selected == expected
+    assert cache.get(bound.content_cid).theorem_receipt_results(expected_context=context) == (receipt,)

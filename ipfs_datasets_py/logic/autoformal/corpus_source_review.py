@@ -15,7 +15,7 @@ import re
 from collections import Counter
 from contextlib import contextmanager
 from functools import partial
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from threading import Lock
 
 from ipfs_datasets_py.utils.cid_utils import canonical_dag_json_bytes, cid_for_bytes
@@ -729,6 +729,8 @@ def validate_source_review_assessment(report, *args, **kwargs):
 # Explicit sibling intake: original official occurrences have no Parquet parent.
 # These are source/context review subjects, never native-AST or meaning reviews.
 OFFICIAL_PROFILE = "official-source-occurrence-context-evidence-review/v2"
+PACKAGE_RELATIVE_PRODUCER_PINS_V1 = "package_relative/v1"
+_PACKAGE_PIN_PREFIX = PACKAGE_RELATIVE_PRODUCER_PINS_V1 + ":"
 OFFICIAL_MANIFEST_SCHEMA = "legal-corpus-official-source-review-manifest/v2"
 OFFICIAL_REQUEST_SCHEMA = "legal-corpus-official-source-review-request/v2"
 OFFICIAL_SUBJECT_SCHEMA = "legal-corpus-official-source-review-subject/v2"
@@ -751,6 +753,39 @@ def _official_pins(owners):
         path = Path(module.__file__).resolve()
         result[str(path)] = _sha(path.read_bytes())
     return result
+
+
+def _producer_pin_profile(pins):
+    if type(pins) is not dict or not pins or any(type(path) is not str for path in pins):
+        _fail("complete official producer pins required")
+    relative = [path.startswith(_PACKAGE_PIN_PREFIX) for path in pins]
+    if any(relative) and not all(relative):
+        _fail("mixed official producer pin profiles")
+    for key, digest in pins.items():
+        contracts.require_sha256(digest, "official producer SHA256")
+        name = key[len(_PACKAGE_PIN_PREFIX):] if relative[0] else key
+        path = PurePosixPath(name) if relative[0] else Path(name)
+        if (path.is_absolute() == relative[0] or path.as_posix() != name
+                or ".." in path.parts or path.suffix != ".py" or any(ord(char) < 32 for char in name)
+                or relative[0] and "\\" in name):
+            _fail("invalid official producer path for its pin profile")
+    return PACKAGE_RELATIVE_PRODUCER_PINS_V1 if relative[0] else None
+
+
+def _scope_producer_pins(pins, profile):
+    if profile is None:
+        return pins
+    if type(profile) is not str or profile != PACKAGE_RELATIVE_PRODUCER_PINS_V1:
+        _fail("unsupported official producer pin profile")
+    package = Path(__file__).resolve().parents[2]
+    scoped = {}
+    for path, digest in pins.items():
+        try:
+            relative = Path(path).relative_to(package)
+        except ValueError as error:
+            raise contracts.CorpusContractError("official review producers must share the same package root") from error
+        scoped[_PACKAGE_PIN_PREFIX + relative.as_posix()] = digest
+    return scoped
 
 
 def _official_inputs(document_inputs, occurrence_inputs, pending_interpretations, bounds,
@@ -870,11 +905,12 @@ def _official_inputs(document_inputs, occurrence_inputs, pending_interpretations
 
 def prepare_official_source_review_requests_v2(*, document_inputs, occurrence_inputs,
         expected_document_population_sha256, expected_occurrence_population_sha256,
-        pending_interpretations, expected_pending_interpretations_sha256, limits=None):
+        pending_interpretations, expected_pending_interpretations_sha256, limits=None,
+        producer_pin_profile=None):
     """Prepare every exact official occurrence without inventing a parent or meaning."""
     bounds = _limits(limits)
     owners = _owners()
-    producer_pins = _official_pins(owners)
+    producer_pins = _scope_producer_pins(_official_pins(owners), producer_pin_profile)
     documents, occurrences, candidates, by_version = _official_inputs(document_inputs, occurrence_inputs,
         pending_interpretations, bounds, expected_document_population_sha256,
         expected_occurrence_population_sha256, expected_pending_interpretations_sha256)
@@ -939,16 +975,19 @@ def prepare_official_source_review_requests_v2(*, document_inputs, occurrence_in
         "view": "candidate", **FALSE_FLAGS, **base.UNSELECTED})
     result = {"manifest": manifest, "pages": pages, "requests": requests, "subjects": subjects, "dependency_manifests": manifests}
     _detach_preparation(result, bounds, official=True)
-    if _official_pins(owners) != producer_pins:
+    if _scope_producer_pins(_official_pins(owners), producer_pin_profile) != producer_pins:
         _fail("official source-review producers changed during preparation")
     return result
 
 
 def validate_official_source_review_requests_v2(preparation, **inputs):
     detached = _detach_preparation(preparation, _limits(inputs.get("limits")), official=True)
-    expected = prepare_official_source_review_requests_v2(**inputs)
+    profile = _producer_pin_profile(detached["manifest"]["producer_pins"])
+    if inputs.pop("producer_pin_profile", profile) != profile:
+        _fail("selected producer pin profile differs from the official preparation")
+    expected = prepare_official_source_review_requests_v2(**inputs, producer_pin_profile=profile)
     _equal_components(detached, expected)
-    if _official_pins(_owners()) != expected["manifest"]["producer_pins"]:
+    if _scope_producer_pins(_official_pins(_owners()), profile) != expected["manifest"]["producer_pins"]:
         _fail("official source-review producers changed during final preparation comparison")
     return expected
 
@@ -1347,7 +1386,8 @@ def assess_official_source_review_groups_v2(preparation, registry, policy, revie
             "deferred_questions": len(records) * 7}, "view": "candidate", **FALSE_FLAGS, **base.UNSELECTED})
     result = {"manifest": manifest, "pages": pages, "records": records}
     _detach_assessment(result, bounds, official=True)
-    if _official_pins(owners) != checked["manifest"]["producer_pins"]:
+    producer_pins = checked["manifest"]["producer_pins"]
+    if _scope_producer_pins(_official_pins(owners), _producer_pin_profile(producer_pins)) != producer_pins:
         _fail("official source-review producers changed during grouped authentication")
     return result
 
@@ -1356,12 +1396,14 @@ def validate_official_source_review_assessment_v2(report, *args, **kwargs):
     detached = _detach_assessment(report, _limits(kwargs.get("limits")), official=True)
     expected = assess_official_source_review_groups_v2(*args, **kwargs)
     _equal_components(detached, expected)
-    if _official_pins(_owners()) != expected["manifest"]["producer_pins"]:
+    producer_pins = expected["manifest"]["producer_pins"]
+    if _scope_producer_pins(_official_pins(_owners()), _producer_pin_profile(producer_pins)) != producer_pins:
         _fail("official source-review producers changed during final assessment comparison")
     return expected
 
 
 __all__ = ["prepare_source_review_requests", "validate_source_review_requests",
+           "PACKAGE_RELATIVE_PRODUCER_PINS_V1",
            "assess_source_review_groups", "validate_source_review_assessment",
            "prepare_official_source_review_requests_v2", "validate_official_source_review_requests_v2",
            "assess_official_source_review_groups_v2", "validate_official_source_review_assessment_v2",

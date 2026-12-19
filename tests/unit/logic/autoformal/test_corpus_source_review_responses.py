@@ -1636,12 +1636,15 @@ def test_unreferenced_evidence_is_retained_as_custody_without_inventing_answer_o
 
 
 
-@pytest.fixture(scope="module")
-def official_v2_pending_typed_data():
+@pytest.fixture(scope="module", params=[None, source_owner.PACKAGE_RELATIVE_PRODUCER_PINS_V1],
+                ids=["absolute", "package-relative"])
+def official_v2_pending_typed_data(request):
     source_fixture = helper()
     arguments = source_fixture.official_occurrence_case()
     preparation, registry, policy, groups, options, raw = (
-        source_fixture.official_pending_assessment(source_owner, arguments)
+        source_fixture.official_pending_assessment(
+            source_owner, {**arguments, "producer_pin_profile": request.param}
+        )
     )
     return {
         "data": {"arguments": arguments},
@@ -1724,6 +1727,9 @@ def test_official_v2_typed_responses_keep_all_blank_groups_pending(
 ):
     data = official_v2_pending_typed_data
     report = assess(owner, data)
+    assert source_owner._producer_pin_profile(report["manifest"]["producer_pins"]) == (
+        source_owner._producer_pin_profile(data["preparation"]["manifest"]["producer_pins"])
+    )
     assert report["manifest"]["raw_source_assessment_ref"] == ref(data["raw"]["manifest"])
     assert [row["raw_source_assessment_record"] for row in report["records"]] == data["raw"]["records"]
     assert len(report["records"]) == 4

@@ -474,6 +474,94 @@ def test_legacy_candidate_alias_and_absent_reference_keep_existing_scope() -> No
     assert unscored.packet_results[0].detail["semantic_equivalence"]["available"] is False
 
 
+def test_measured_validity_keeps_reference_free_legacy_pass_in_fixed_denominator() -> None:
+    from dataclasses import replace
+
+    first, control = _packets()
+    unmeasured = replace(first, reference_ir={})
+    prediction = _prediction(unmeasured)
+    del prediction["candidate_ir"]
+    report = evaluate_external_legal_expert_benchmark([unmeasured, control], [prediction, _prediction(control)])
+    payload = report.to_dict()
+    legacy = payload["external_validity"]
+    assert report.accepted is True
+    assert legacy["accepted_packet_count"] == 2 and legacy["external_validity_score"] == 1
+    assert not external_benchmark_acceptance_consistent(legacy["packet_results"][0])
+    assert external_benchmark_acceptance_consistent(legacy["packet_results"][1])
+    assert payload["measured_validity"] == {
+        "schema_version": "legal-ir-external-benchmark-measured-validity/v1",
+        "packet_count": 2,
+        "semantic_pair_outcome_counts": {
+            "prediction_missing": 0, "prediction_not_complete": 0, "reference_ir_absent": 1,
+            "candidate_ir_absent_or_invalid": 0, "semantic_facets_unmeasured": 0, "complete_measurement": 1,
+        },
+        "measured_pair_count": 1,
+        "measured_pair_coverage": 0.5,
+        "measured_pair_mean_semantic_score": 1.0,
+        "consistent_accepted_measured_packet_count": 1,
+        "measured_pair_validity_score": 1.0,
+        "fixed_cohort_validity_score": 0.5,
+    }
+
+
+@pytest.mark.parametrize(("damage", "outcome"), [
+    ("omitted-row", "prediction_missing"),
+    ("timed-out", "prediction_not_complete"),
+    ("conflicting-status", "prediction_not_complete"),
+    ("omitted-candidate", "candidate_ir_absent_or_invalid"),
+    ("invalid-candidate", "candidate_ir_absent_or_invalid"),
+    ("missing-round-trip", "semantic_facets_unmeasured"),
+])
+def test_measured_validity_separates_unavailable_prediction_outcomes(damage, outcome) -> None:
+    selected, control = _packets()
+    prediction = _prediction(selected)
+    if damage == "timed-out":
+        prediction["status"] = "timeout"
+    elif damage == "conflicting-status":
+        prediction.update(status="decoded", outcome="incomplete")
+    elif damage == "omitted-candidate":
+        del prediction["candidate_ir"]
+    elif damage == "invalid-candidate":
+        prediction["candidate_ir"] = "not structured IR"
+    elif damage == "missing-round-trip":
+        candidate = selected.to_dict()["reference_ir"]
+        del candidate["round_trip"]
+        prediction["candidate_ir"] = candidate
+    predictions = [_prediction(control)] if damage == "omitted-row" else [prediction, _prediction(control)]
+    measured = evaluate_external_legal_expert_benchmark([selected, control], predictions).to_dict()["measured_validity"]
+    assert measured["packet_count"] == 2
+    assert measured["semantic_pair_outcome_counts"][outcome] == 1
+    assert sum(measured["semantic_pair_outcome_counts"].values()) == 2
+    assert measured["measured_pair_count"] == measured["consistent_accepted_measured_packet_count"] == 1
+    assert measured["measured_pair_validity_score"] == 1
+    assert measured["fixed_cohort_validity_score"] == 0.5
+
+
+def test_measured_validity_scores_complete_but_incorrect_pairs() -> None:
+    selected, control = _packets()
+    prediction = _prediction(selected)
+    candidate = selected.to_dict()["reference_ir"]
+    candidate["rules"][0]["action"] = "withhold notice"
+    prediction["candidate_ir"] = candidate
+    report = evaluate_external_legal_expert_benchmark([selected, control], [prediction, _prediction(control)])
+    semantic_score = report.packet_results[0].scores["semantic_equivalence"]
+    assert semantic_score < 1
+    measured = report.to_dict()["measured_validity"]
+    assert measured["semantic_pair_outcome_counts"]["complete_measurement"] == 2
+    assert measured["measured_pair_count"] == 2 and measured["measured_pair_coverage"] == 1
+    assert measured["measured_pair_mean_semantic_score"] == pytest.approx((semantic_score + 1) / 2)
+    assert measured["fixed_cohort_validity_score"] == measured["measured_pair_validity_score"] == 0.5
+
+
+def test_measured_validity_has_no_conditional_rate_without_measured_pairs() -> None:
+    packet = _packets()[0]
+    measured = evaluate_external_legal_expert_benchmark([packet], []).to_dict()["measured_validity"]
+    assert measured["semantic_pair_outcome_counts"]["prediction_missing"] == 1
+    assert measured["measured_pair_count"] == measured["consistent_accepted_measured_packet_count"] == 0
+    assert measured["measured_pair_mean_semantic_score"] is measured["measured_pair_validity_score"] is None
+    assert measured["measured_pair_coverage"] == measured["fixed_cohort_validity_score"] == 0
+
+
 def test_required_round_trip_needs_observation() -> None:
     from dataclasses import replace
 

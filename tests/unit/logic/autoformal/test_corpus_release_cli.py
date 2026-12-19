@@ -10513,3 +10513,111 @@ def test_source_bound_physical_multi_use_preserves_grouped_lean_preparation(
         release.validate_reviewed_physical_realization_context_v2(packet["raw"],
             expected_request_sha256=packet["request_sha256"],
             **dict(packet["source_options"], expected_bound_component_inputs_sha256="0" * 64))
+
+
+def test_source_bound_physical_multi_use_projects_checked_corpus_occurrences(
+        source_bound_physical_multi_use_packet):
+    from ipfs_datasets_py.logic.autoformal import (
+        legal_corpus_shared_lake as shared, legal_release_coordinator_v1 as release,
+    )
+    from tests.unit.logic.autoformal.test_corpus_source_bindings import _lir02_current_source_trust
+
+    packet = source_bound_physical_multi_use_packet
+    control = packet["control"]
+    graph = control["graph"]
+    pinned_graph = (packet["request"]["pins"]["graph"], graph["record_cid"])
+    current = _physical_v4_review_observation_inputs(control)
+    current["at_time_utc"] = _physical_v4_review_time_offset(current["at_time_utc"], 1)
+    current["current_source_binding_trust"] = _lir02_current_source_trust(
+        packet["source_options"]["bound_component_inputs"], current["at_time_utc"], revoked=False)
+    options = dict(expected_request_sha256=packet["request_sha256"],
+        current_review=current, expected_reviewed_corpus_graph=pinned_graph, **packet["source_options"])
+    report = release._replay_uscode_release_closure_v4(
+        packet["raw"], _checked_grouped_corpus=True, **options)
+    review = report["current_review_observation"]
+    assert report["reviewed_corpus_graph"] == {
+        "graph_sha256": pinned_graph[0], "graph_cid": pinned_graph[1],
+        "current_review_observation_cid": review["record_cid"],
+    }
+    assert review["request_sha256"] == report["request_sha256"] == packet["request_sha256"]
+    assert review["graph_sha256"] == report["graph_sha256"] == pinned_graph[0]
+    assert review["reviews_sha256"] == control["kwargs"]["expected_reviews_sha256"]
+    assert review["at_time_utc"] == current["at_time_utc"]
+    assert review["caller_observation_sha256"] == hashlib.sha256(release._canonical(current)).hexdigest()
+    assert review["bound_component_inputs_sha256"] == options["expected_bound_component_inputs_sha256"]
+    assert review["bound_component_identity"] == graph["admission_record"]["bound_component_identity"]
+    assert report["reviewed_crosswalk_sha256"] == packet["request"]["pins"]["reviewed_crosswalk"]
+    assert report["local_source_cache_entity_bindings_verified"] is True
+    assert report["independent_reviewed_crosswalk_verified"] is True
+    assert report["fixture_only"] is True
+    assert all(report[flag] is False for flag in (
+        "native_receipt_replayed", "model_or_compiler_execution_performed", "proof_verified",
+        "admitted", "formalized", "release_ready",
+    ))
+    assert report["training_mask"] == report["evaluation_gold_mask"] == 0
+    assert "checked_whole_project_observation" not in report
+
+    corpus_rows = report["verified_corpus_row_bindings"]
+    units = report["unit_preservation_bindings"]
+    assert len(corpus_rows) == 4
+    assert len({row["entry_cid"] for row in corpus_rows}) == 1
+    assert len({row["source_occurrence_cid"] for row in corpus_rows}) == 4
+    for field in ("unit_id", "source_version_cid", "source_occurrence_cid", "document_revision"):
+        assert [row[field] for row in corpus_rows] == [unit[field] for unit in units]
+    for row in corpus_rows:
+        assert (row["repository_id"], row["revision"]) == tuple(
+            packet["request"]["datasets"][0][field] for field in ("repository_id", "revision"))
+
+    with pytest.raises(release.ReleaseCoordinatorError, match="joint source-use whole-norm physical profile"):
+        release.validate_uscode_release_closure_v4(packet["raw"], **options)
+
+    # Real preparation and row bindings, with authored coverage metadata solely
+    # to exercise the final projection. No compiler output or handle is asserted.
+    arguments, preparation_options = source_bound_physical_realization_inputs(
+        packet, definition_application_profile=shared.REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE)
+    offered = shared.prepare_reviewed_physical_definition_realization_corpus_v2(*arguments, **preparation_options)
+    manifest = offered.to_dict()
+    assert manifest["units"] == units
+    assert manifest["lean_compilation_status"] == "not_executed"
+    bindings = json.loads(dict(offered.files)["definition-realization-input-bindings.json"])
+    obligations = manifest["preservation_obligations"]
+    coverage = {
+        "ordered_unit_ids": [unit["unit_id"] for unit in units],
+        "obligations": [{"declaration": name, "axiom_dependencies": []} for name in obligations],
+        "compiled_artifacts": [
+            {"path": "compiled/" + module.replace(".", "/") + ".olean", "bytes": 1,
+             "sha256": hashlib.sha256(("authored metadata only: " + module).encode()).hexdigest()}
+            for module in manifest["expected_modules"]
+        ],
+    }
+    rows = release._checked_corpus_occurrence_rows(units, corpus_rows, coverage, bindings)
+    assert [row["corpus_row"] for row in rows] == corpus_rows
+    names_by_unit = [[item["declaration"] for item in row["checked_declarations"]] for row in rows]
+    all_names = [name for names in names_by_unit for name in names]
+    assert len(all_names) == len(set(all_names)) == len(obligations) == 38
+    assert set(all_names) == set(obligations)
+    assert sum(name.endswith(".definition_body_source_exact") for name in names_by_unit[0]) == 1
+    assert sum(name.endswith(".governing_definition_body_source_exact") for name in names_by_unit[1]) == 1
+    for ordinal, signed_use_count in ((2, 2), (3, 1)):
+        unit_id = units[ordinal]["unit_id"]
+        uses = [row for row in graph["definition_use_records"] if row["use_unit_id"] == unit_id]
+        assert len(uses) == signed_use_count
+        signed_paths = [(use["record_cid"], path) for use in uses for path in use["target_typed_paths"]]
+        occurrences = [
+            entry for entry in bindings["theorem_bindings"]
+            if entry["binding"]["kind"] == "exact_reviewed_head_occurrence_with_source"
+            and entry["binding"]["unit_id"] == unit_id
+        ]
+        assert len(signed_paths) == 2
+        assert [(entry["binding"]["definition_use_record_cid"], entry["binding"]["source_typed_path"])
+                for entry in occurrences] == signed_paths
+        assert [name for name in names_by_unit[ordinal] if name.endswith("_source_and_body")] == [
+            entry["theorem"] for entry in occurrences]
+
+    substituted = [dict(row) for row in corpus_rows]
+    substituted[2]["source_occurrence_cid"] = corpus_rows[3]["source_occurrence_cid"]
+    with pytest.raises(release.ReleaseCoordinatorError, match="differs from the verified corpus occurrence"):
+        release._checked_corpus_occurrence_rows(units, substituted, coverage, bindings)
+    incomplete = dict(bindings, theorem_bindings=bindings["theorem_bindings"][:-1])
+    with pytest.raises(release.ReleaseCoordinatorError, match="cover every checked declaration exactly once"):
+        release._checked_corpus_occurrence_rows(units, corpus_rows, coverage, incomplete)

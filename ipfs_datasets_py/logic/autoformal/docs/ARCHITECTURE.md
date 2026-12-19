@@ -390,6 +390,15 @@ requested year stays separate from any publication date. Annual GovInfo
 files retain their year. Mixed title or release rows fail before the
 exporter opens the destination file.
 
+Keep the entire normalized U.S. Code section when comparing reviewed
+uses and separating training from evaluation. For example, the fictional
+addresses `10001a-2(A)(1)` and `10001a-2(A);subsection=1` identify the
+same subdivision. Review compares occurrences in the same revision.
+The evaluation split also keeps a parent and its descendants together
+across releases. A different token such as `10001a-3` stays distinct.
+These checks preserve the original signed fields and never expand a
+range into its endpoints.
+
 LegalIR evaluation artifacts that include a graph carry the same
 compiler payload, embedding and graph identity as the corresponding
 nodes. The runner can supply separate scores, per-view results and extra
@@ -410,6 +419,13 @@ to inspect a historical record. Exporting a compatibility snapshot keeps
 the current profile and source selections, even after that read. An
 explicit `reload()` still imports the disk selection. Use a separate
 cache instance if you need to compare that selection with the live one.
+
+A restore can also replace the index as a write completes. After a
+`put` or export to the active index, the cache compares the opened
+file with the bytes it wrote, in chunks of at most 64 KiB. It remembers
+the generation only if the contents match and the file stayed stable.
+A mismatch requires a verified reload before the next live lookup by
+source or profile, or before writing a new selection.
 
 A writer can save a proof payload and stop before updating the index.
 A lookup by exact content ID can still return the proof. That lookup
@@ -1600,6 +1616,15 @@ realization identity. Actual issuance borrows the
 existing SDK child scope from the live parent and uses whole-project
 mode. The single-theorem planner has its own premise contract. Retained
 Native replay checks the original packet and regenerates the project.
+
+The grouped checked corpus path requires the original same-thread V7
+handle before it opens the physical files. An internal live V4 replay
+checks the independently selected graph and current source-bound review.
+It compares that review and the complete component pins with the
+existing whole-project observation, then attaches each declaration and
+compiled artifact to its reviewed occurrence. The result records
+conditional evidence. Statutory proof and corpus admission retain their
+separate requirements.
 
 ## Retained type observations and storage
 

@@ -52,9 +52,17 @@ The physical Native V7 validator regenerates this entire project. It
 checks both original definition instances, the combined occurrence
 witnesses and the ordered source premises for each conditional theorem.
 A physical multi-use build requires the existing live SDK parent lease
+and the whole-project A physical multi-use build requires the existing live SDK parent lease
 and the whole-project mode. Its packet selects V7 and the exact
-multi-use receipt. The standalone physical release and corpus consumers
-continue to use their separately selected profiles.
+multi-use receipt.
+
+The checked component observer joins the ordered uses to the original
+compiled artifact after rechecking the current review and V7 handle.
+The checked corpus observer independently reopens the physical graph
+and corpus rows under the same current review. It retains a separate
+row for each reviewed occurrence, even when those occurrences share
+one physical entry. Each conditional declaration belongs to exactly
+one occurrence. The ordinary V4 release route keeps its own selection.
 
 ## Reproduce a source-boundary retry
 
@@ -1379,6 +1387,17 @@ section and the equivalent spelling with its last label in the
 subsection field now identify the same logical source occurrence.
 The use tracker keeps the signed identities unchanged. Distinct
 nested positions and source selectors still survive as separate uses.
+
+The same LIR-06 and LIR-07 check now covers hyphenated section tokens.
+V2 and V3 let one repackaged fictional use pass the distinct-use check.
+In six cross-edition cases the same subsection or its parent reached
+the held-out callback through training context. Admission and retrieval
+now split the complete token from its labels in the identity owner.
+All 24 focused cases passed after 12 initial failures. Siblings and
+distinct hyphenated sections stayed eligible for separate treatment.
+The signed IDs are unchanged. Keep historical producer pins with
+their original records and prepare fresh inputs for a current review.
+These fixtures provide no statutory decisions.
 
 The parent occurrence adapter now carries the SHA-256-verified report
 bytes through parsing, CID generation, and byte accounting. A later
@@ -4160,6 +4179,19 @@ Legal corpus digest checks reuse the result of canonical CID parsing for the ind
 One unprofiled case-41 comparison passed on `b118426f` and `5ad97bc0`. Test-loop CPU time was 141.08 and 135.38 seconds. Wall time was 143.07 and 136.90 seconds. The ordered release suite requires its own qualification. [Timing evidence](/tmp/LegalIR-case41-cid-comparison-tcKrX9QG/actual-final-cid-case41-timing-closed.json)
 
 ## Reconcile durable proof-cache selectors on reload
+
+Under DQK-067 a restore immediately after index replacement could leave
+a writer using its previous selection. In the original 18 cases, eight
+lookups returned a proof for a pending selection and four later writes
+overwrote the restored selection. Comparing the committed index bytes
+before remembering the file generation fixed all 12 failures. The checks
+cover replacement and a rewrite preserving inode, length and mtime.
+
+All 18 passed within 1,813 local software checks. The original fixture is
+an exact prefix and its loader digest was updated. Eight separate checks
+on indexes exceeding 128 KiB covered matching bytes, a late change, short
+reads and a read error after the first chunk. These used scripted proof
+receipts. Nine installed Lean cases and one managed SQL case were excluded.
 
 A separate DQK-067 fix keeps payloads from interrupted writes out of
 compatibility exports. Reading such a payload by content ID used to
@@ -13171,6 +13203,14 @@ The opt-in source-withheld relational prose profile assigns deterministic aliase
 Auxiliary proof feedback now skips records whose only signal is an unverified reconstruction. A separate checked counterexample or contract failure can still supply its own targets. The reconstruction head receives no label from the unverified attempt in either training or evaluation. The original proof-feedback records and their content addresses remain readable.
 
 The existing retrieval comparison accepts an optional independently pinned evaluation judgment ledger. It binds held-out queries and eligible candidate roles to the frozen rankings and reports semantic relevance and legal applicability separately. Unknown and analogy labels keep outcomes indeterminate where they affect the top-k result. The scorer reports label coverage and hit-rate bounds and refuses missing judgments. The earlier fictional GTE comparison remains pending independent relevance judgments. This software qualification uses authored fixture labels.
+
+Official source review can opt into package-relative producer pins with exact SHA-256 checks. Independent worktrees reproduced byte-identical preparations and blank packets for the four original Title 10 occurrences and the two §101 supplements. The original requests and questions were retained. Review subjects bind the selected producer profile. All six occurrences await independent review and an applicable trust selection.
+
+The calendar compiler now accepts an explicitly interpreted strict calendar-day deadline after a named event and emits a strict comparison against the computed cutoff. The local Lean witness matches the independent open-bound definition and refuses a closed-bound substitution. This qualification covers the authored calendar fixture and its stated trigger.
+
+External benchmark reports now expose measured semantic-pair coverage, measured-pair validity and validity over the full enrolled cohort. The authored mixed fixture records one measured valid pair out of two packets, alongside its legacy acceptance count of two. Missing predictions, incomplete candidates and unavailable IR measurements have separate counts.
+
+The direct reviewed consumer now checks all source members of a signed component against the frozen training split before dispatching a selected subset. A linked held-out, validation, canary or missing member blocks the call. An all-TRAIN component can still supply a subset, and unrelated held-out rows retain their separate evaluation role. The local tests use fictional signed admissions and check the same guard at decoder staging.
 
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections

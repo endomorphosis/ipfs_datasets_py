@@ -515,16 +515,18 @@ def _prepare_legacy_packets(*, expected_preparation_manifest_sha256, alignment_c
     return result
 
 
-def _prepare_official_packets(expected_preparation_manifest_sha256, inputs, *, source_review_limits, limits):
+def _prepare_official_packets(expected_preparation_manifest_sha256, inputs, *,
+        source_review_limits, limits, producer_pin_profile):
     bounds, source_bounds = _limits(limits), reviews._limits(source_review_limits)
     contracts.require_sha256(expected_preparation_manifest_sha256, "independent complete source preparation hash")
-    producer_pins = _pins(official=True)
+    producer_pins = reviews._scope_producer_pins(_pins(official=True), producer_pin_profile)
     documents, occurrences, alternatives, _ = reviews._official_inputs(bounds=source_bounds, **inputs)
     if len(documents) > bounds['max_source_views'] or len(occurrences) > bounds['max_units']:
         _fail("complete official source view or review request population exceeds packet bound")
     preparation = reviews.prepare_official_source_review_requests_v2(
         **{**inputs, "document_inputs": documents, "occurrence_inputs": occurrences,
-            "pending_interpretations": alternatives}, limits=source_review_limits)
+            "pending_interpretations": alternatives}, limits=source_review_limits,
+        producer_pin_profile=producer_pin_profile)
     if _digest(preparation['manifest']) != expected_preparation_manifest_sha256:
         _fail("independent complete source preparation root differs")
 
@@ -592,7 +594,7 @@ def _prepare_official_packets(expected_preparation_manifest_sha256, inputs, *, s
             "deferred_questions": len(entries) * 7, "recorded_reviews": 0})
     if reviews._aggregate_size(result) > bounds['max_collection_bytes']:
         _fail("complete source review packet collection exceeds byte bound")
-    if _pins(official=True) != producer_pins:
+    if reviews._scope_producer_pins(_pins(official=True), producer_pin_profile) != producer_pins:
         _fail("source packet or inherited producers changed during preparation")
     return result
 
@@ -606,11 +608,13 @@ def _packet_uses_official_replay(fields):
 
 
 def prepare_source_review_packets(*, expected_preparation_manifest_sha256, source_review_limits=None,
-        limits=None, **inputs):
+        limits=None, producer_pin_profile=None, **inputs):
     """Generate blank review packets from exact legacy or official source replay inputs."""
     if _packet_uses_official_replay(inputs.keys()):
         return _prepare_official_packets(expected_preparation_manifest_sha256, inputs,
-            source_review_limits=source_review_limits, limits=limits)
+            source_review_limits=source_review_limits, limits=limits, producer_pin_profile=producer_pin_profile)
+    if producer_pin_profile is not None:
+        _fail("official producer pin profile requires official source review packets")
     return _prepare_legacy_packets(expected_preparation_manifest_sha256=expected_preparation_manifest_sha256,
         source_review_limits=source_review_limits, limits=limits, **inputs)
 
@@ -649,12 +653,15 @@ def _detach(bundle, bounds, *, official=False):
 def validate_source_review_packets(bundle, **inputs):
     """Bound offered output first, then repeat complete original-source replay."""
     official = _packet_uses_official_replay(inputs.keys() -
-        {'expected_preparation_manifest_sha256', 'source_review_limits', 'limits'})
+        {'expected_preparation_manifest_sha256', 'source_review_limits', 'limits', 'producer_pin_profile'})
     detached = _detach(bundle, _limits(inputs.get('limits')), official=official)
+    profile = reviews._producer_pin_profile(detached['manifest']['producer_pins']) if official else None
+    if inputs.setdefault('producer_pin_profile', profile) != profile:
+        _fail("selected producer pin profile differs from the review packets")
     expected = prepare_source_review_packets(**inputs)
     reviews._equal_components(detached, expected)
     current_pins = _pins(official=True) if official else _pins()
-    if current_pins != expected['manifest']['producer_pins']:
+    if reviews._scope_producer_pins(current_pins, profile) != expected['manifest']['producer_pins']:
         _fail("packet or inherited producers changed during final comparison")
     return detached
 

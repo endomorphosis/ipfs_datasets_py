@@ -187,8 +187,10 @@ def _civil_deadline(literal):
 
     deadline = parse_temporal_deadline(literal)
     if (deadline is None or deadline.anchor_type != "event" or deadline.relation != "after"
-            or not deadline.inclusive or deadline.unit not in ("calendar_days", "business_days")):
-        raise ValueError("exact inclusive calendar or business deadline after a named event required")
+            or deadline.unit not in ("calendar_days", "business_days")
+            or (not deadline.inclusive and deadline.unit != "calendar_days")):
+        raise ValueError("exact inclusive calendar or business deadline, or exclusive calendar deadline, "
+                         "after a named event required")
     return deadline
 
 
@@ -485,7 +487,7 @@ def _explicit_civil_date(text):
 
 
 def _civil_deadline_interpretation(temporal, deadline):
-    from ..TDFOL.compiler_repairs import CivilWorkdayCalendar, evaluate_civil_deadline
+    from ..TDFOL.compiler_repairs import CivilWorkdayCalendar, _calendar_day_deadline_cutoff, evaluate_civil_deadline
 
     previous._closed(temporal, set(_CIVIL_DEADLINE_CHOICES) |
         {"deadline", "anchor_date", "anchor_ordinal", "date", "date_ordinal",
@@ -506,14 +508,23 @@ def _civil_deadline_interpretation(temporal, deadline):
                              "workdays": [day.isoformat() for day in calendar.workdays]}
     elif supplied is not None:
         raise ValueError("calendar-day deadline requires no workday calendar")
-    due = evaluate_civil_deadline(deadline, anchor, workday_calendar=calendar)
-    expected = {**_CIVIL_DEADLINE_CHOICES, "anchor_date": anchor.isoformat(), "anchor_ordinal": anchor.toordinal(),
-                "date": due.isoformat(), "date_ordinal": due.toordinal()}
+    choices = _CIVIL_DEADLINE_CHOICES
+    if deadline.inclusive:
+        cutoff = evaluate_civil_deadline(deadline, anchor, workday_calendar=calendar)
+        interval = "origin_inclusive_trigger_exclusive_due_inclusive"
+    elif deadline.unit == "calendar_days":
+        cutoff = _calendar_day_deadline_cutoff(anchor, deadline.offset)
+        choices = {**choices, "temporal_kind": "exclusive_civil_event_deadline", "upper_inclusive": False}
+        interval = "origin_inclusive_trigger_exclusive_cutoff_exclusive"
+    else:
+        raise ValueError("exclusive event deadlines require calendar days")
+    expected = {**choices, "anchor_date": anchor.isoformat(), "anchor_ordinal": anchor.toordinal(),
+                "date": cutoff.isoformat(), "date_ordinal": cutoff.toordinal()}
     for field, value in expected.items():
         if type(temporal[field]) is not type(value) or temporal[field] != value:
             raise ValueError("explicit civil event deadline declaration differs: " + field)
     return {**expected, "deadline": deadline.to_dict(), "workday_calendar": observed_calendar,
-            "interval": "origin_inclusive_trigger_exclusive_due_inclusive",
+            "interval": interval,
             "expired_interval": "empty_witness_set", "date_literal": temporal["source_text"],
             "origin_domain": "Nat_day_ordinals_at_least1"}
 
@@ -522,7 +533,8 @@ def _calendar_body(formula, declaration, literal_bindings, *, civil=None):
     temporal = declaration["temporal"]
     if civil is not None:
         evidence = _civil_deadline_interpretation(temporal, civil)
-        witness_bound = f"{evidence['anchor_ordinal']} < u ∧ u ≤ {evidence['date_ordinal']}"
+        upper = "≤" if evidence["upper_inclusive"] else "<"
+        witness_bound = f"{evidence['anchor_ordinal']} < u ∧ u {upper} {evidence['date_ordinal']}"
     else:
         previous._closed(temporal, set(_CALENDAR_CHOICES) | {"date", "date_ordinal", "source_index", "source_text"},
                          "calendar declaration")
@@ -662,7 +674,7 @@ def prepare_canonical_qualified(candidate, interpretation):
                 typed_temporal.append(dict(typed, formula_index=index,
                     canonical_temporal_index=native_index - len(declared["conditions"]),
                     native_condition_index=native_index))
-                kind = "inclusive_civil_event_deadline" if civil is not None else "before_calendar_date"
+                kind = typed["temporal_kind"] if civil is not None else "before_calendar_date"
                 operators.extend(["activation_all", "activation_time_waiver", kind, formula["operator"]["symbol"]])
             else:
                 body, ops = native._formula(formula, declaration, "deontic", bindings)
@@ -702,11 +714,15 @@ def prepare_canonical_qualified(candidate, interpretation):
                 "Civil days use no timezone, automatic holiday lookup, real clock attestation or inferred triggering event.",
                 "For mixed calendar/duration rules, tick/unit conversion and a shared real-world clock are not established.",
                 "Declared qualifier expressions, source semantics, predicate meanings, norm truth and actual compliance are unverified."]}
-        if any("deadline" in row for row in typed_temporal):
+        if any("deadline" in row and row["upper_inclusive"] for row in typed_temporal):
             lowered["assumptions"].append(
                 "The caller supplies the named event's civil date and, for business deadlines, the complete "
                 "workday list in its declared coverage. A witness is strictly after the trigger, at or after "
                 "the modal origin, and on or before the computed due date.")
+        if any("deadline" in row and not row["upper_inclusive"] for row in typed_temporal):
+            lowered["assumptions"].append(
+                "For an exclusive calendar-day event deadline the caller supplies the trigger date. "
+                "A witness is strictly after the trigger, at or after the modal origin, and strictly before the computed cutoff.")
         schema, profile, profile_path = SCHEMA, PROFILE, "/explicit-calendar/v1"
         evidence = {}
         if effective:
