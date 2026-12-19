@@ -3786,3 +3786,28 @@ def test_retrieval_judgments_refuse_unbound_paired_method_comparison(fictional_r
         options.update(judgment_ledger=ledger, expected_judgment_ledger_sha256=digest(ledger))
     with pytest.raises(ValueError, match="paired method comparison requires"):
         owner.evaluate_complete_norm_retrieval_rankings(*args, **options, paired_method_baseline=baseline)
+
+
+@pytest.mark.parametrize(("reference_formal", "candidate_formal", "expected"), [
+    pytest.param("O(Agency, Notify)", "O(Agency, Notify)", 1.0, id="identical"),
+    pytest.param("O(Agency, Notify)", "O(Agency, notify)", 1 / 3, id="different-identifier"),
+    pytest.param('O(Agency, "class  A")', 'O(Agency, "class A")', 1 / 3, id="different-literal"),
+])
+def test_reported_round_trip_preserves_the_formal_surface(reference_formal, candidate_formal, expected):
+    """The reported IR has no grammar-specific normalization contract."""
+    reference, candidate = _reference_ir(), _isomorphic_ir()
+    reference["round_trip"] = {
+        "decompiled": "The Agency must notify.",
+        "recompiled_ir": reference_formal,
+    }
+    candidate["round_trip"] = {
+        "decompiler": "  the agency must  notify. ",
+        "reconstructed_ir": candidate_formal,
+    }
+
+    result = evaluate_legal_ir_semantic_equivalence(reference, candidate, family="deontic")
+    assert result.complete
+    assert all(result.scores[facet] == 1.0 for facet in SEMANTIC_EQUIVALENCE_METRICS
+               if facet != DECOMPILER_ROUND_TRIP_PRESERVATION)
+    assert result.detail["round_trip_evidence"]["independently_recompiled"] is False
+    assert result.scores[DECOMPILER_ROUND_TRIP_PRESERVATION] == pytest.approx(expected)

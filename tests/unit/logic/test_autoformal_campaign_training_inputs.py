@@ -5136,6 +5136,57 @@ def test_reviewed_mixed_unicode_stage_preserves_exact_targets_in_both_codecs(tmp
             ) == row["canonical_ir"]
 
 
+def test_source_bound_v5_prepares_lossless_compact_targets_with_separate_source_commitments(tmp_path):
+    data = _reviewed_mixed_source_bound_cycle_fixture(tmp_path)
+    codec = "complete-reviewed-norm-source-context-shared-json/v1"
+    registry_writes = data.registry.stage_calls
+    ready = inputs.prepare_reviewed_mixed_source_bound_decoder_training_inputs_v5(
+        data.registry, **data.kwargs, target_codec=codec, current_bound_component_inputs=data.bound_component_inputs,
+        expected_bound_component_inputs_sha256=data.bound_component_inputs_sha256)
+    assert data.registry.stage_calls == registry_writes
+    assert ready["schema"] == "reviewed-decoder-source-context-shared-training-inputs/v1"
+    receipt = ready["receipt"]
+    assert receipt["target_codec"] == codec
+    assert receipt["current_bound_component_inputs_sha256"] == data.bound_component_inputs_sha256
+    for key in ("weights_updated", "training_executed", "production_training_eligible",
+                "backend_execution_authorized", "proof_authority", "corpus_admitted"):
+        assert receipt[key] is False
+    assert receipt["training_mask"] == 0
+    for target, record, commitment in zip(data.rows, ready["records"], receipt["row_commitments"], strict=True):
+        wire = record["source_wire"]
+        assert target["id"] == record["id"] == commitment["id"]
+        assert set(json.loads(wire)) == {"profile", "source_text", "governing_context", "source_binding", "selection_context"}
+        rebuilt = inputs.assemble_reviewed_decoder_source_context_shared_target(
+            record["target_json"], target_codec=codec, source_wire=wire,
+            expected_source_wire_sha256=commitment["source_wire_sha256"])
+        assert inputs._reviewed_wire(rebuilt) == inputs._reviewed_wire(target["canonical_ir"])
+        assert hashlib.sha256(inputs._reviewed_wire(rebuilt)).hexdigest() == commitment["canonical_ir_sha256"]
+        assert hashlib.sha256(record["target_json"].encode("utf-8")).hexdigest() == commitment["model_target_wire_sha256"]
+        assert len(record["target_json"].encode("utf-8")) < len(inputs._reviewed_wire(target["canonical_ir"]))
+
+    first = ready["records"][0]
+    first_commit = receipt["row_commitments"][0]
+    changed = json.loads(first["source_wire"])
+    changed["source_binding"]["document_revision"] = "fixture:other-revision"
+    changed_bytes = inputs._reviewed_wire(changed)
+    changed_digest = hashlib.sha256(changed_bytes).hexdigest()
+    with pytest.raises(ValueError, match="source wire SHA256 differs"):
+        inputs.assemble_reviewed_decoder_source_context_shared_target(
+            first["target_json"], target_codec=codec, source_wire=changed_bytes.decode("utf-8"),
+            expected_source_wire_sha256=first_commit["source_wire_sha256"])
+    with pytest.raises(ValueError, match="independently selected source context differs"):
+        inputs.encode_reviewed_decoder_source_context_shared_target(
+            data.rows[0]["canonical_ir"], target_codec=codec, source_wire=changed_bytes.decode("utf-8"),
+            expected_source_wire_sha256=changed_digest)
+
+    packed = json.loads(first["target_json"])
+    packed["root"] = True
+    with pytest.raises(ValueError, match="root/node population"):
+        inputs.assemble_reviewed_decoder_source_context_shared_target(
+            inputs._reviewed_wire(packed).decode("utf-8"), target_codec=codec, source_wire=first["source_wire"],
+            expected_source_wire_sha256=first_commit["source_wire_sha256"])
+
+
 def _reviewed_stage_ancestry_kwargs(data, parent, current):
     return dict(admission_profile=data.options["admission_profile"],
         stage_artifact=current[0], expected_stage_sha256=current[0]["sha256"],
