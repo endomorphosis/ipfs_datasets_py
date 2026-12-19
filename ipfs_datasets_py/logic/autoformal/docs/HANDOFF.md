@@ -14165,3 +14165,25 @@ graph, refused the default legacy graph, and prepared 15 local preservation
 obligations. In a separate installed Lean run, a fresh project built 10 modules
 and checked 30 conditional declarations with empty axiom lists. Those checks
 leave independent review, proof admission, and training eligibility pending.
+
+### LIR-20 · Compare predicate patterns in frozen retrieval
+
+The optional `relational-predicate-pattern/v1` comparison is part of
+`evaluate_complete_norm_retrieval_rankings`. On the same three fictional
+held-out queries and four TRAIN views, none of the twelve pairs matched
+the literal typed expression. Four matched the typed pattern, including
+two views of the same definition. An independent check replaced the
+fixture's query predicate prefixes with the training prefixes and found
+the same four pairs. Both operations used only saved outputs.
+
+| First matching pattern | Definition | Obligation | Permission | Hits at rank 1 |
+| --- | ---: | ---: | ---: | ---: |
+| Lexical | 2 | 1 | 1 | 2/3 |
+| Raw GTE | 1 | 3 | 2 | 1/3 |
+| Learned alignment | 1 | 3 | 4 | 1/3 |
+
+The learned arm returned the same order on all three queries. This
+small comparison shows no gain at rank one. The original exclusions
+were producer reports. Semantic relevance, usefulness and legal
+applicability still require independent judgments. No fitting, new
+inference, Lean execution or statutory review took place in this replay.
