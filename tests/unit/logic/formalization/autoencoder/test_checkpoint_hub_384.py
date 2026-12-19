@@ -336,6 +336,109 @@ def test_reading_uses_shared_collection_weights_without_changing_old_manifests(t
         plan()
 
 
+def test_effect_download_keeps_single_declaration_separate_from_replay_and_project(tmp_path):
+    data,_ = _paired_inventory(tmp_path)
+    runtime = hub._UNIFIED_RUNTIME
+    data["schema"] = hub._UNIFIED_DOWNLOAD
+    data["models"] = {"effect":[hub._EFFECT_CHECKPOINT,hub._EFFECT_PARENT],"collection":["0"*64]}
+    files = data["files"] = {}
+    dummy = dict(sha256="9"*64,bytes=1)
+    for key in ("LICENSE","requirements.txt","ORIGIN.json","ipfs_datasets_py/logic/autoformal/uscode_roundtrip.py",
+                "ipfs_datasets_py/logic/formalization/autoencoder/checkpoint_hub.py"):
+        files[runtime+key] = dummy
+    prefix = hub._EFFECT_ROOT
+    for key,pin in [("scale/thirtytwo-02.json",hub._EFFECT_PARENT),("feedback/matched.json",hub._EFFECT_CHECKPOINT),
+                    ("proofs/index.json",hub._EFFECT_PROOF_INDEX),("proofs/lookup.json",hub._EFFECT_LOOKUP)]:
+        files[prefix+key] = dict(dummy,sha256=pin)
+    for key in hub._effect_downloads(data,training=True,proofs=True,occurrence="usc02.xml:65:0"):
+        files.setdefault(key,dummy)
+    path = tmp_path/"downloads.json"
+    def plan(**options):
+        body = hub._raw(data)
+        path.write_bytes(body)
+        return hub._paired_inventory(path,hashlib.sha256(body).hexdigest(),"effect",
+                                     **{"training":False,"library":False,**options})
+    small = plan(saved_effect="usc02.xml:65:0")
+    assert small[prefix+"proofs/lookup.json"]["kind"]=="dataset"
+    assert small[prefix+"feedback/matched.json"]["kind"]=="model"
+    assert prefix+"proofs/index.json" not in small and prefix+"pairs/train.jsonl" not in small
+    assert prefix+"proofs/index.json" in plan(proofs=True)
+    assert plan(training=True)[prefix+"pairs/validation.jsonl"]["kind"]=="model"
+    assert not any(name.startswith("lean/") for name in small)
+    for invalid in ("usc02.xml:65","../usc02.xml:65:0","usc02.xml:65:-1","usc02.xml:65:00","usc02.xml:65:3.5"):
+        with pytest.raises(ValueError):
+            plan(saved_effect=invalid)
+    for options in (dict(saved_effect="usc02.xml:65:0",proofs=True),dict(saved_effect="usc02.xml:65:0",book="usc03.xml")):
+        with pytest.raises(ValueError):
+            plan(**options)
+    files[prefix+"feedback/matched.json"] = dummy
+    with pytest.raises(ValueError,match="changed provision release"):
+        plan()
+
+
+def test_effect_address_requires_bound_line_and_preserves_rule_origin(tmp_path,monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import uscode_roundtrip as rt
+    base = tmp_path/hub._EFFECT_PROOFS
+    module,key = "USCodeProvision0101","usc02.xml:65:0"
+    term = rt.effect_term(["","This section","","applies","to residents","direct","inclusion","open"])
+    lean = ("namespace Sample\ndef emitted : Packet := "+term+"\nend Sample\n").encode()
+    def save(name,b):
+        p = base/name
+        p.parent.mkdir(exist_ok=True,parents=True)
+        p.write_bytes(b)
+        return hashlib.sha256(b).hexdigest()
+    source = save("lean/"+module+".lean",lean)
+    def bind(matched=False,both=False,line=2,allowed=True):
+        detail = dict(checkpoint_sha256=hub._EFFECT_CHECKPOINT,weights="2"*64,
+                      source_semantics_verified=False,meaning_selected=False)
+        receipt = dict(**detail,schema="legal-uslm-effect-census/v1",passed=allowed,
+                       files={"index.jsonl":"b"*64},reports=[dict(module=module,source_sha256=source)])
+        pin = save("corpus/receipt.json",rt.wire(receipt))
+        guide = dict(**detail,schema="legal-uslm-effect-addresses/v1",release="119-102",receipt_sha256=pin,
+                     columns=["id","record","module","line","prior","model_exact","both_exact"],
+                     modules={module:source},entries=[[key,1,module,line,"outside",matched,both]],index_sha256="b"*64)
+        monkeypatch.setattr(hub,"_EFFECT_LOOKUP",save("lookup.json",rt.wire(guide)))
+    bind()
+    row = rt.read_published_effect(tmp_path,key)
+    assert row["term"]==term and not row["model_exact"] and row["declaration_origin"]=="rule"
+    bind(True,True)
+    assert rt.read_published_effect(tmp_path,key)["declaration_origin"]=="exact_prediction"
+    with pytest.raises(ValueError,match="no unique"):
+        rt.read_published_effect(tmp_path,"usc02.xml:65:1")
+    for change in (dict(line=3),dict(both=True),dict(allowed=False)):
+        bind(**change)
+        with pytest.raises(ValueError):
+            rt.read_published_effect(tmp_path,key)
+    bind()
+    save("lean/"+module+".lean",lean+b"--changed")
+    with pytest.raises(ValueError,match="different Lean source"):
+        rt.read_published_effect(tmp_path,key)
+
+
+def test_unified_readback_audit_rejects_duplicates_and_omissions(tmp_path,monkeypatch):
+    def digest(raw):
+        return hashlib.sha256(raw).hexdigest()
+    original = b"e1\tfoo\n"
+    data = tmp_path/hub._EFFECT_PROOFS
+    (data/"corpus").mkdir(parents=True)
+    receipt = dict(passed=True,counts={"all":{"rows":1}},reports=[dict(module="A",readback_sha256=digest(original),rows=1)])
+    raw = hub._raw(receipt)
+    (data/"corpus"/"receipt.json").write_bytes(raw)
+    files = {"corpus/receipt.json":dict(sha256=digest(raw),bytes=len(raw)),
+             "observed/A.tsv":dict(sha256=digest(original),bytes=len(original))}
+    monkeypatch.setattr(hub,"_effect_catalog",lambda _:{"files":files})
+    wanted = {("recovery","r"):digest(b"f\ng"),("reading","r"):digest(b"f\ng")}
+    def trial(x=original,y=b"r\tf\tg\n"):
+        (tmp_path/"recoveries.tsv").write_bytes(y)
+        (tmp_path/"effects.tsv").write_bytes(x)
+        return hub._effect_audit(tmp_path,tmp_path,wanted)
+    assert trial()["recoveries"]==1 and trial()["provisions"]==1
+    for value in (dict(x=original*2),dict(x=original[:-1]),dict(y=b"r\tf\tg\nr\tf\tg\n"),
+                  dict(y=b"r\tg\tf\n"),dict(y=b""),dict(x=b"z\tfoo\n")):
+        with pytest.raises(ValueError):
+            trial(**value)
+
+
 def test_reading_project_selects_new_root_without_replacing_older_inputs(tmp_path):
     options = dict(grouped=True, saved_group=None, book=None)
     record = dict(schema="paired-uslm-download/v4",files={})

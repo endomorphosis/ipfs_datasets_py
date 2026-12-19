@@ -11480,6 +11480,99 @@ def read_paired_declaration(path, profile, *, line, sha256):
     return _emitted_term(profile, selected.removesuffix(b"\n").decode())
 
 
+def read_published_effect(directory, identifier):
+    """Read one pinned constructor without a model or Lean. Keep the declaration's origin."""
+    from ..formalization.autoencoder import checkpoint_hub as hub
+    entry = hub._effect_location(directory,identifier)
+    loc = entry["declaration"]
+    path = Path(directory).absolute()/loc["path"]
+    require(path.resolve()==path,"unexpected provision alias")
+    term = read_paired_declaration(path,"effect",line=loc["line"],sha256=loc["source_sha256"])
+    return dict(entry,term=term,term_sha256=sha(term.encode()))
+
+
+def audit_published_effects(directory):
+    """Audit the public joins without running inference, Lean or the labeling grammar."""
+    from ..formalization.autoencoder import checkpoint_hub as hub
+    root = Path(directory).absolute()
+    base = root/hub._EFFECT_PROOFS
+    files = hub._effect_catalog(root)["files"]
+    def data(name):
+        item = files[name]
+        b = hub._group_bytes(base/name,item["sha256"])
+        require(len(b)==item["bytes"],"different provision file size")
+        return b
+    graph = json.loads(data("graph/receipt.json"))
+    receipt = json.loads(data("corpus/receipt.json"))
+    guide = json.loads(data("lookup.json"))
+    comparisons = json.loads(data("bank/contrasts.json"))
+    templates = json.loads(data("bank/templates.json"))
+    declarations = json.loads(data("declarations.json"))
+    require(graph["rows_sha256"]==files["graph/rows.jsonl"]["sha256"]
+            and receipt["links_sha256"]==files["graph/receipt.json"]["sha256"]
+            and receipt["files"]["index.jsonl"]==guide["index_sha256"]
+            and receipt["checkpoint_sha256"]==guide["checkpoint_sha256"]==hub._EFFECT_CHECKPOINT
+            and guide["receipt_sha256"]==files["corpus/receipt.json"]["sha256"]
+            and all(files["corpus/"+k]["sha256"]==v for k,v in receipt["files"].items()),
+            "different provision audit commitments")
+    forecasts = data("corpus/predictions.jsonl").splitlines(keepends=True)
+    frames = data("corpus/frames.flr").splitlines(keepends=True)
+    index = data("corpus/index.jsonl").splitlines(keepends=True)
+    rows = data("graph/rows.jsonl").splitlines(keepends=True)
+    seen,totals = set(),Counter()
+    cursor,module = None,None
+    matches = 0
+    for i,(address,loc_raw,body,obs_raw,frame) in enumerate(zip(guide["entries"],index,rows,forecasts,frames,
+                                                                 strict=True),1):
+        loc,row,obs = map(json.loads,(loc_raw,body,obs_raw))
+        key = row["id"]
+        require(key not in seen and key==loc["id"]==obs["id"] and not loc["semantic_resolution"]
+                and loc["row_sha256"]==sha(body) and loc["prediction_sha256"]==sha(obs_raw)
+                and loc["frame_sha256"]==sha(frame) and frame.startswith((loc["subject"]+"[").encode())
+                and loc["text_sha256"]==row["source_sha256"]==sha(row["wording"].encode())
+                and loc["context_sha256"]==row["context_sha256"]==sha(wire(row["site"]))
+                and loc["prior"]==row["site"]["prior"] and address==[key,i,loc["module"],loc["line"],
+                    loc["prior"],loc["model_exact"],loc["both_exact"]],"unbound provision graph")
+        seen.add(key)
+        if module!=loc["module"]:
+            require(cursor is None or next(cursor,None) is None,"extra provision readback")
+            module = loc["module"]
+            lean_file = "lean/"+module+".lean"
+            lines = data(lean_file).decode().split("\n")
+            cursor = iter(data("observed/"+module+".tsv").splitlines(keepends=True))
+            matches += 1
+        require(files[lean_file]["sha256"]==guide["modules"][module]==loc["source_sha256"]
+                and 2<=loc["line"]<=len(lines) and lines[loc["line"]-2]=="namespace "+loc["namespace"],
+                "different provision declaration")
+        term = _emitted_term("effect",lines[loc["line"]-1])
+        fields = parse_effect_term(term)
+        observed = next(cursor,b"")
+        text = row["wording"]
+        expected = [key,*fields[:-1],_EFFECT_MODES[fields[-1]],text,",".join(row["views"][1:])]
+        require(term==row["term"] and effect_prose(term)==text and loc["term_sha256"]==sha(term.encode())
+                and sha(observed)==loc["readback_sha256"] and observed==("\t".join(expected)+"\n").encode()
+                and row["views"]==comparisons[loc["contrasts"]]["interpretations"]
+                and all(k in templates["selectors"] or k in templates["directives"] for k in row["views"])
+                and all(declarations.get(module+"."+loc["namespace"]+"."+k)==module+".lean"
+                        for k in ("sourceBound",receipt["recipe"])),"changed provision readback or theorem")
+        fwd = obs["encode"].get("value")==term
+        inv = obs["decode"].get("value")==text
+        require(fwd==loc["model_exact"]==obs["encode_exact"] and inv==obs["decode_exact"]
+                and (fwd and inv)==loc["both_exact"]==obs["both_exact"]
+                and (loc["declaration_origin"]=="exact_prediction")==fwd
+                and obs["encode"]["target_access"] is obs["decode"]["target_access"] is False
+                and obs["encode"]["input_sha256"]==sha(text.encode())
+                and obs["decode"]["input_sha256"]==sha(term.encode()),"changed provision model origin")
+        totals.update(rows=1,encode_exact=int(fwd),decode_exact=int(inv),both_exact=int(fwd and inv),
+                      through_lean_exact=int(obs.get("through_lean",{}).get("value")==text),
+                      through_prose_exact=int(obs.get("through_prose",{}).get("value")==term))
+    require(cursor and next(cursor,None) is None and matches==len(guide["modules"])==len(receipt["reports"])
+            and totals["rows"]==graph["counts"]["sites"] and
+            all(receipt["counts"]["all"][k]==v for k,v in totals.items()),"different provision totals")
+    return dict(counts=dict(totals),modules=matches,coverage=receipt["increase"],model_invoked=False,
+                lean_executed_by_audit=False,source_semantics_verified=False,meaning_selected=False)
+
+
 def read_published_group(directory, profile, identifier):
     """Resolve a frozen grouped emission by ID, with no compiler or neural call.
 
@@ -13053,6 +13146,7 @@ def _paired_cli(argv=None):
         inputs.add_argument("--input")
         inputs.add_argument("--input-file", type=Path)
         if direction == "decode":
+            inputs.add_argument("--saved-effect",help="read one provision by member:block:start")
             inputs.add_argument("--saved-group", help="read a published grouped declaration by lead ID")
             inputs.add_argument("--saved-reading", help="recover a named layout with --profile collection")
             inputs.add_argument("--saved-recovery", help="read the separate list follow-up with --profile collection")
@@ -13090,7 +13184,12 @@ def _paired_cli(argv=None):
     try:
         require((args.overlay is None) == (args.overlay_sha256 is None), "supply both overlay and SHA256")
         extra = None if args.overlay is None else dict(path=args.overlay,sha256=args.overlay_sha256)
+        saved_effect = getattr(args,"saved_effect",None)
         arm = args.feedback_arm
+        if saved_effect is not None:
+            require(profile=="effect" and arm in (None,"locked") and extra is None
+                    and args.line is args.source_sha256 is None,"saved-effect uses its locked provision model")
+            arm = "locked"
         require(arm is None or (profile=="effect" and args.action not in ("retrain","replay-feedback")),
                 "feedback selection is for effect inference, scoring or fine-tuning")
         if args.action == "files":
@@ -13123,7 +13222,11 @@ def _paired_cli(argv=None):
                 text, origin = args.input, None
                 retry = getattr(args, "saved_recovery", None)
                 named = retry if retry is not None else getattr(args, "saved_reading", None)
-                if named is not None or getattr(args, "saved_group", None) is not None:
+                if saved_effect is not None:
+                    origin = read_published_effect(directory,saved_effect)
+                    require(origin["checkpoint_sha256"]==state["descriptor"]["sha256"],"different provision head")
+                    text = origin.pop("term")
+                elif named is not None or getattr(args, "saved_group", None) is not None:
                     require(args.line is None and args.source_sha256 is None,
                             "use a saved group or an explicit line and digest")
                     require(named is None or profile == "collection", "saved readings use collection")

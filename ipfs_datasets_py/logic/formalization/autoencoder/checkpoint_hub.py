@@ -372,6 +372,88 @@ _RECOVERY_INDEX = "181fbdf41d3d42ccc497f155494affe93a6c20a654b19e3c313ab3abdfb92
 _READING_IMPORTS = {"USCodeUSLMCollection": "collection", "USCodeUSLMEnumeration": "enumeration"}
 
 
+_EFFECT_ROOT = "effects/v1/"
+_EFFECT_PROOFS = _EFFECT_ROOT+"proofs/"
+_EFFECT_PROOF_INDEX = "bdad31f8ae09c2c2f61a1cc5279095766a5f1e65bdc3af1e275b33a609a27be2"
+_EFFECT_LOOKUP = "a4e1726309c8dd0b73a5e045ac601e4624ab11cddf16835abf40c1562799f23e"
+_EFFECT_CHECKPOINT = "239ebdbbd1fcd47500291e9a1a574fe4749c159d8253c402952cb453bd127826"
+_EFFECT_PARENT = "396f750851818976e537130ebb0641a8ea98f286fdc477bd2d477ef99750d54f"
+_UNIFIED_RUNTIME = "unified/v1/runtime/"
+_UNIFIED_DOWNLOAD = "paired-uslm-download/v5"
+_UNIFIED_PROJECT = {
+    "lakefile.toml": "255782fa1c72beb89f8d8e58a5d1d0e76a56239c13d76d5eeffa5cbbde2c6f03",
+    "USCodeUSLM.lean": "252602936ebafcb37dcc222ca360859563ebfa689e4fee308dc98241af46c42c",
+    "ReadEffects.lean": "a02228f7aecd91e623ea11f06ecb621499874dd3dc3fdd55d202356705a78f50"
+}
+_RECOVERY_IMPORTS = {"USCodeUSLMCollection":"collection","USCodeUSLMList":"list"}
+
+
+def _group_imports(profile):
+    return _RECOVERY_IMPORTS if profile=="recovery" else _READING_IMPORTS if profile=="reading" else {}
+
+
+def _effect_address(identifier):
+    _require(type(identifier) is str and re.fullmatch(
+        r"usc[0-9]{2}[Aa]?\.xml:[1-9][0-9]{0,8}:(?:0|[1-9][0-9]{0,8})", identifier),
+        "expected a provision member, block and start offset, e.g. usc02.xml:645:0")
+    return identifier.split(":")[0]
+
+
+def _effect_location(root,identifier):
+    """Resolve one source-bound constructor. Preserve the origin of rule-only declarations."""
+    _effect_address(identifier)
+    base = Path(root).absolute()/_EFFECT_PROOFS
+    guide = json.loads(_group_bytes(base/"lookup.json",_EFFECT_LOOKUP))
+    receipt = json.loads(_group_bytes(base/"corpus/receipt.json",guide["receipt_sha256"]))
+    _require(guide["schema"]=="legal-uslm-effect-addresses/v1" and guide["release"]=="119-102"
+             and guide["columns"]==["id","record","module","line","prior","model_exact","both_exact"]
+             and receipt["schema"]=="legal-uslm-effect-census/v1" and receipt["passed"] is True
+             and receipt["checkpoint_sha256"]==guide["checkpoint_sha256"]==_EFFECT_CHECKPOINT
+             and receipt["weights"]==guide["weights"] and receipt["files"]["index.jsonl"]==guide["index_sha256"]
+             and guide["source_semantics_verified"] is receipt["source_semantics_verified"] is
+                 guide["meaning_selected"] is receipt["meaning_selected"] is False,
+             "different provision inventory")
+    hits = [(i,values) for i,values in enumerate(guide["entries"],1) if values[0]==identifier]
+    _require(len(hits)==1,"no unique provision at this coordinate")
+    i,values = hits[0]
+    _,position,module,line,prior,matched,both = values
+    _require(position==i and type(line) is int and line>0 and re.fullmatch(r"USCodeProvision[0-9]{4}",module)
+             and type(matched) is type(both) is bool and (not both or matched),
+             "invalid provision offset or status")
+    sources = [r for r in receipt["reports"] if r["module"]==module]
+    _require(len(sources)==1 and sources[0]["source_sha256"]==guide["modules"][module],"unbound provision module")
+    return dict(id=identifier,profile="effect",prior=prior,record=position,checkpoint_sha256=_EFFECT_CHECKPOINT,
+                receipt_sha256=guide["receipt_sha256"],model_exact=matched,both_exact=both,meaning_selected=False,
+                declaration_origin="exact_prediction" if matched else "rule",
+                declaration=dict(path=_EFFECT_PROOFS+"lean/"+module+".lean",line=line,
+                                 source_sha256=guide["modules"][module]))
+
+
+def _effect_catalog(root):
+    base = root/_EFFECT_PROOFS
+    index = json.loads(_group_bytes(base/"index.json",_EFFECT_PROOF_INDEX))
+    _require(index["schema"]=="legal-uslm-effect-proof-files/v1" and index["release"]=="119-102"
+             and index["files"]["lookup.json"]["sha256"]==_EFFECT_LOOKUP
+             and index["checkpoint_sha256"]==_EFFECT_CHECKPOINT and not index["meaning_selected"],
+             "changed provision proof index")
+    return index
+
+
+def _effect_sources(root):
+    index = _effect_catalog(root)
+    files = {}
+    for k,mark in index["files"].items():
+        if not k.startswith(("lean/","readers/")):
+            continue
+        folder,name = _name(k).split("/",1)
+        key = name if folder=="lean" else k
+        _require(re.fullmatch(r"USCode(?:EffectCases|Effects|Provision[0-9]{4})\.lean",name)
+                 and key not in files, "changed provision source path")
+        files[key] = (root/_EFFECT_PROOFS/k,mark["sha256"])
+    _require(index["modules"]==sum(k.startswith("USCode") for k in files),"incomplete provision modules")
+    return files
+
+
 def _group_pin(profile):
     if profile == "recovery":
         return _RECOVERY_INDEX
@@ -379,6 +461,8 @@ def _group_pin(profile):
 
 
 def _group_profiles(schema):
+    if schema == _UNIFIED_DOWNLOAD:
+        return (*_GROUPED_INDEX, "reading", "recovery")
     if schema == "paired-uslm-download/v4":
         return (*_GROUPED_INDEX, "reading")
     return _GROUPED_INDEX if schema == "paired-uslm-download/v3" else _GROUPED_TABLES
@@ -491,6 +575,8 @@ def _group_bytes(path, digest=None):
 
 def _project_layout(root):
     directory = root/"lean/grouped"
+    if (directory/"v5/lakefile.toml").is_file():
+        return directory/"v5", _UNIFIED_PROJECT, _group_profiles(_UNIFIED_DOWNLOAD)
     if (directory/"v4/lakefile.toml").is_file():
         return directory/"v4", _GROUP_PROJECT_V4, _group_profiles("paired-uslm-download/v4")
     if (directory/"v3/lakefile.toml").is_file():
@@ -505,6 +591,12 @@ def _project_files(root):
     wanted = {key:(library/key, pin) for key,pin in original.items() if key != "lakefile.toml"}
     folder, project, profiles = _project_layout(root)
     wanted.update({key:(folder/key, pin) for key,pin in project.items()})
+    if "recovery" in profiles:
+        for key in ("USCodeGrouped.lean","ReadGroups.lean"):
+            wanted[key] = (directory/"v4"/key,_GROUP_PROJECT_V4[key])
+        additions = _effect_sources(root)
+        _require(not wanted.keys() & additions.keys(),"shadowed library module")
+        wanted.update(additions)
     if "collection" in profiles:
         wanted.update({key:(root/_GROUP_ITEMS/key, pin) for key,pin in _GROUP_AUXILIARY.items()})
     for profile in profiles:
@@ -515,7 +607,7 @@ def _project_files(root):
         _require(receipt["profile"] == profile and receipt["passed"] is True, "different grouped capture")
         for part in receipt["results"]:
             name = part["module"] + ".lean"
-            if profile == "reading" and part["module"] in _READING_IMPORTS:
+            if part["module"] in _group_imports(profile):
                 _require(not part["rows"] and name in wanted and wanted[name][1] == part["source_sha256"],
                          "different reading prerequisite")
                 continue
@@ -541,7 +633,7 @@ def stage_group_project(directory, project):
         with target.open("xb") as stream:
             stream.write(data)
     return dict(files=len(sources), modules=len([k for k in sources if k.endswith(".lean")
-                and not k.startswith("readers/") and k != "ReadGroups.lean"]), built=False)
+                and not k.startswith("readers/") and k not in ("ReadGroups.lean","ReadEffects.lean")]), built=False)
 
 
 def _group_reports(raw, expected):
@@ -596,11 +688,12 @@ def _group_expected(root):
         heads = {"tree": ("correspondence",), "list": ("connects","testable","guardOpen"),
                  "enumeration": ("connects","testable","guardOpen"),
                  "collection": ("correspondence","separated","together"),
-                 "reading": ("meaning","openApplicability","sameItems")}
+                 "reading": ("meaning","openApplicability","sameItems"),
+                 "recovery": ("meaning","openApplicability","sameItems")}
         modules = {}
         for part in report["results"]:
             module = part["module"]
-            if profile == "reading" and module in _READING_IMPORTS:
+            if module in _group_imports(profile):
                 modules[module] = {key:src for key,src in expected.items() if src == module+".lean"}
                 continue
             names = {} if part["rows"] else {"USLM"+profile.capitalize()+"."+key: module+".lean"
@@ -615,6 +708,7 @@ def _group_expected(root):
                     continue
                 module = loc["module"]
                 identifiers = (("translation",) if profile in ("tree","collection") else
+                               ("translation","available","semantics","explicitJoin") if profile=="recovery" else
                                ("translation","available","semantics") if profile == "reading" else
                                ("roles","items","available","semantics"))
                 for suffix in identifiers:
@@ -628,11 +722,18 @@ def _group_expected(root):
             table = modules[part["module"]]
             _require(hashlib.sha256(_raw(table)+b"\n").hexdigest() == part["paths_sha256"]
                      and len(table) == part["axiom_reports"], "different theorem table")
-            if profile == "reading" and part["module"] in _READING_IMPORTS:
+            if part["module"] in _group_imports(profile):
                 _require(bool(table) and not part["rows"], "missing reading prerequisite")
                 continue
             _require(not expected.keys() & table.keys(), "duplicate attributed theorem")
             expected.update(table)
+    if "recovery" in profiles:
+        index = _effect_catalog(root)
+        pin = index["files"]["declarations.json"]["sha256"]
+        extra = json.loads(_group_bytes(root/_EFFECT_PROOFS/"declarations.json",pin))
+        _require(len(extra)==index["axiom_reports"] and not expected.keys() & extra.keys()
+                 and all("lean/"+name in index["files"] for name in extra.values()),"different provision theorem set")
+        expected.update(extra)
     return expected, wanted
 
 
@@ -652,6 +753,67 @@ def _group_words(raw, wanted):
     return dict(counts)
 
 
+def _effect_audit(root,out,wanted):
+    """Check all compiled census and recovered-list rows against separately committed outputs."""
+    proof = root/_EFFECT_PROOFS
+    guide = _effect_catalog(root)
+    def payload(name):
+        return _group_bytes(proof/name,guide["files"][name]["sha256"])
+    result = json.loads(payload("corpus/receipt.json"))
+    data = _group_bytes(out/"effects.tsv")
+    _require(result["passed"] is True and data.endswith(b"\n"),"incomplete provision output")
+    count,start = 0,0
+    for shard in result["reports"]:
+        mark = guide["files"]["observed/"+shard["module"]+".tsv"]
+        part = data[start:start+mark["bytes"]]
+        _require(hashlib.sha256(part).hexdigest()==mark["sha256"]==shard["readback_sha256"]
+                 and part.count(b"\n")==shard["rows"],"different provision readback")
+        start += len(part)
+        count += shard["rows"]
+    _require(len(data)==start and result["counts"]["all"]["rows"]==count>0,"missing or extra provisions")
+    restored = _group_bytes(out/"recoveries.tsv")
+    recovered = {k:v for k,v in wanted.items() if k[0]=="recovery"}
+    _require(restored.endswith(b"\n") and recovered,"missing recovered lists")
+    for row in restored[:-1].split(b"\n"):
+        key,*lines = row.split(b"\t")
+        _require(lines and hashlib.sha256(b"\n".join(lines)).hexdigest()==recovered.pop(("recovery",key.decode()),None),
+                 "different recovered list")
+    _require(not recovered,"incomplete recovered list output")
+    return dict(provisions=count,recoveries=restored.count(b"\n"),effects_sha256=hashlib.sha256(data).hexdigest(),
+                recoveries_sha256=hashlib.sha256(restored).hexdigest())
+
+
+def _effect_downloads(record,*,training,proofs,occurrence):
+    """Select small CPU or training inputs without silently adding a Lake project."""
+    names = {"scale/index.json","scale/thirtytwo-02.json","feedback/selection.json","feedback/lock.json",
+             "feedback/matched.json"}
+    if training:
+        names.update({"pairs/train.jsonl","pairs/validation.jsonl","feedback/design.json",
+                      "feedback/certificates.json","feedback/policy.json","feedback/half.json","feedback/checked.json"})
+        names.update("scale/"+size+"-0"+step+".json" for size in ("eight","sixteen","thirtytwo") for step in "12")
+    result = {_EFFECT_ROOT+key for key in names}
+    if occurrence is not None:
+        _effect_address(occurrence)
+        result.update(_EFFECT_PROOFS+v for v in ("corpus/receipt.json","lookup.json"))
+    if proofs:
+        result.add(_EFFECT_PROOFS+"index.json")
+        result.update(k for k in record["files"] if k.startswith(_EFFECT_PROOFS))
+    for key,digest in [("scale/thirtytwo-02.json",_EFFECT_PARENT),("feedback/matched.json",_EFFECT_CHECKPOINT),
+                       ("proofs/index.json",_EFFECT_PROOF_INDEX),("proofs/lookup.json",_EFFECT_LOOKUP)]:
+        if _EFFECT_ROOT+key in result:
+            _require(record["files"].get(_EFFECT_ROOT+key,{}).get("sha256")==digest,
+                     "changed provision release file")
+    return result
+
+
+def _verify_effect_files(root,plan):
+    index = _effect_catalog(root)
+    _require(set(index["files"])|{"index.json"}=={k[len(_EFFECT_PROOFS):] for k in plan if k.startswith(_EFFECT_PROOFS)}
+             and all(plan[_EFFECT_PROOFS+name]["sha256"]==v["sha256"]
+                     and plan[_EFFECT_PROOFS+name]["bytes"]==v["bytes"] for name,v in index["files"].items()),
+             "incomplete provision cache")
+
+
 def audit_group_project(directory, project):
     """Compare saved clean-build output to the release. No subprocess or proof admission."""
     root, out = Path(directory).absolute(), Path(project).absolute()
@@ -661,9 +823,11 @@ def audit_group_project(directory, project):
     expected, wanted = _group_expected(root)
     reports = _group_reports(_group_bytes(out/"build.log"), expected)
     words = _group_bytes(out/"grouped-words.tsv")
-    return dict(axiom_reports=reports, checked_sources=len(sources), passages=_group_words(words, wanted),
+    extra = _effect_audit(root,out,wanted) if "USCodeUSLM.lean" in sources else {}
+    main = {k:v for k,v in wanted.items() if k[0]!="recovery"}
+    return dict(axiom_reports=reports, checked_sources=len(sources), passages=_group_words(words, main),
                 words_sha256=hashlib.sha256(words).hexdigest(), transcript_matches=True,
-                lean_executed_by_audit=False, meaning_selected=False)
+                lean_executed_by_audit=False, meaning_selected=False,**extra)
 
 
 def _paired_group_files(record, profile, *, grouped, saved_group, book):
@@ -683,7 +847,11 @@ def _paired_group_files(record, profile, *, grouped, saved_group, book):
         names.update(base + key for key in ("lookup.json", "receipt.json", "books/"+member+".jsonl"))
     if grouped and profile == "all":
         extras = [("evidence/lake/", _GROUP_AUDIT)]
-        if "reading" in available:
+        if "recovery" in available:
+            extras.extend([("lean/grouped/v5/", _UNIFIED_PROJECT), (_GROUP_ITEMS, _GROUP_AUXILIARY),
+                           ("lean/grouped/v4/", {k:v for k,v in _GROUP_PROJECT_V4.items() if k!="lakefile.toml"})])
+            names.update(k for k in record["files"] if k.startswith(_EFFECT_PROOFS))
+        elif "reading" in available:
             extras.extend([("lean/grouped/v4/", _GROUP_PROJECT_V4), (_GROUP_ITEMS, _GROUP_AUXILIARY)])
         elif "collection" in available:
             extras.extend([("lean/grouped/v3/", _GROUP_PROJECT_V3), (_GROUP_ITEMS, _GROUP_AUXILIARY)])
@@ -707,7 +875,7 @@ def _paired_group_files(record, profile, *, grouped, saved_group, book):
 
 
 def _group_checkpoint(root, profile):
-    if profile in ("collection","reading"):
+    if profile in ("collection","reading","recovery"):
         return json.loads(_read(root/_COLLECTION/"lock.json"))["checkpoint_sha256"]
     return json.loads(_read(root/"checkpoints/selection.json"))[profile]
 
@@ -739,8 +907,8 @@ def _verify_group_bundle(root, profile, plan, checkpoint):
              "changed grouped module count")
     for part in receipt["results"]:
         name = part["module"] + ".lean"
-        if profile == "reading" and part["module"] in _READING_IMPORTS:
-            shared = "lean/grouped/"+_READING_IMPORTS[part["module"]]+"/"+name
+        if part["module"] in _group_imports(profile):
+            shared = "lean/grouped/"+_group_imports(profile)[part["module"]]+"/"+name
             _require(not part["rows"] and plan.get(shared,{}).get("sha256") == part["source_sha256"],
                      "changed reading prerequisite")
             continue
@@ -754,16 +922,17 @@ def _verify_group_bundle(root, profile, plan, checkpoint):
 
 
 def _paired_inventory(path, sha256, profile, *, training, library, declarations=False,
-                      grouped=False, saved_group=None, book=None, saved_reading=None):
+                      grouped=False, saved_group=None, book=None, saved_reading=None, saved_effect=None, proofs=False):
     _require(type(sha256) is str and SHA.fullmatch(sha256), "expected a pinned download list")
     path = Path(path).absolute()
     _require(path.resolve() == path and path.stat().st_size <= 2 << 20, "invalid download list")
     record = json.loads(_read(path, sha256))
     _require(type(record) is dict and set(record) == {"schema", "release", "files", "revisions", "models"}
              and record["schema"] in ("paired-uslm-download/v1", "paired-uslm-download/v2",
-                                      "paired-uslm-download/v3", "paired-uslm-download/v4")
+                                      "paired-uslm-download/v3", "paired-uslm-download/v4", _UNIFIED_DOWNLOAD)
              and record["release"] == _PAIRED_RELEASE
-             and type(record["files"]) is dict and 1 <= len(record["files"]) <= (1024 if record["schema"] == "paired-uslm-download/v1" else 1536)
+             and type(record["files"]) is dict and 1 <= len(record["files"]) <= (2048 if record["schema"] == _UNIFIED_DOWNLOAD else
+                 1024 if record["schema"] == "paired-uslm-download/v1" else 1536)
              and type(record["revisions"]) is dict and record["revisions"].keys() == _PAIRED_REPOS.keys()
              and all(type(v) is str and COMMIT.fullmatch(v) for v in record["revisions"].values()),
              "expected an immutable pair of Hub revisions")
@@ -774,7 +943,15 @@ def _paired_inventory(path, sha256, profile, *, training, library, declarations=
                      for k, v in choices.items()), "invalid checkpoint lineage")
     _require(profile == "all" or profile in choices, "unknown profile, choose from " + ", ".join(choices))
     selected = sorted(choices) if profile == "all" else [profile]
-    readings = record["schema"] == "paired-uslm-download/v4"
+    unified = record["schema"] == _UNIFIED_DOWNLOAD
+    readings = unified or record["schema"] == "paired-uslm-download/v4"
+    _require(("effect" in choices)==unified and "recovery" not in choices and (not unified or
+             choices["effect"]==[_EFFECT_CHECKPOINT,_EFFECT_PARENT]),"changed provision checkpoint lineage")
+    _require(saved_effect is None or (profile=="effect" and not grouped and saved_group is saved_reading is None
+             and not proofs and not declarations and (book is None or _effect_address(saved_effect)==book)),
+             "choose only a single saved provision for the effect profile")
+    _require(not proofs or (unified and profile in ("all","effect") and not grouped),
+             "choose a provision proof cache or a grouped project")
     current = readings or record["schema"] == "paired-uslm-download/v3"
     extended = record["schema"] != "paired-uslm-download/v1"
     _require(current == ("collection" in choices) and "reading" not in choices,
@@ -782,11 +959,11 @@ def _paired_inventory(path, sha256, profile, *, training, library, declarations=
     _require(extended or not (grouped or saved_group is not None or book is not None), "grouped files need v2 or later")
     _require(saved_reading is None or (readings and profile == "collection" and saved_group is None and not grouped),
              "a saved reading requires v4 and only the collection model")
-    runtime = (_READING_RUNTIME if readings else _COLLECTION_RUNTIME if current else
+    runtime = (_UNIFIED_RUNTIME if unified else _READING_RUNTIME if readings else _COLLECTION_RUNTIME if current else
                _GROUPED_RUNTIME if extended else "runtime/")
     wanted = {runtime+"LICENSE", runtime+"requirements.txt",
               runtime+"ipfs_datasets_py/logic/autoformal/uscode_roundtrip.py"}
-    if profile != "collection":
+    if profile not in ("collection","effect"):
         wanted.update(("checkpoints/selection.json", "checkpoints/index.jsonl"))
     if extended:
         wanted.update((runtime + "ORIGIN.json",
@@ -795,6 +972,10 @@ def _paired_inventory(path, sha256, profile, *, training, library, declarations=
         wanted.update(_paired_group_files(record, target, grouped=grouped, book=book,
                                           saved_group=saved_reading if target == "reading" else saved_group))
     for p in selected:
+        if p=="effect":
+            wanted.update(_effect_downloads(record,training=training,proofs=proofs or grouped,
+                                             occurrence=saved_effect))
+            continue
         prefix = _COLLECTION if p == "collection" else ""
         wanted.update(prefix + "checkpoints/" + h + ".json" for h in choices[p])
         wanted.update("examples/" + p + "/" + n for n in ("Input.txt", "Candidate.lean", "Expected.txt"))
@@ -824,20 +1005,24 @@ def _paired_inventory(path, sha256, profile, *, training, library, declarations=
                  and type(pin["bytes"]) is int and 0 <= pin["bytes"] <= MAX_FILE_BYTES
                  and type(pin["sha256"]) is str and SHA.fullmatch(pin["sha256"]), "bad download pin")
         if name in wanted or name.startswith(runtime) or library and name.startswith("lean/library/"):
-            model = name.startswith((runtime, "checkpoints/")) or (current and name.startswith(_COLLECTION)
+            model = name.startswith((runtime, "checkpoints/")) or (
+                    unified and name.startswith(_EFFECT_ROOT) and not name.startswith(_EFFECT_PROOFS)
+                    ) or (current and name.startswith(_COLLECTION)
                      and not name.startswith((_COLLECTION+"pairs/", _COLLECTION+"site-proof/")))
             kind = "model" if model else "dataset"
             if name.startswith(("checkpoints/", _COLLECTION+"checkpoints/")) and PurePosixPath(name).stem in {
                     h for p in selected for h in choices[p]}:
                 _require(PurePosixPath(name).stem == pin["sha256"], "wrong checkpoint bytes")
             plan[name] = dict(pin, kind=kind, revision=record["revisions"][kind])
-    _require(sum(p["bytes"] for p in plan.values()) <= 1 << 30, "oversized paired release")
+    # v5 includes the full bidirectional training set, formal source and readback tables.
+    limit = (1152<<20) if unified else (1<<30)
+    _require(sum(p["bytes"] for p in plan.values()) <= limit, "oversized paired release")
     return plan
 
 
 def fetch_paired_files(manifest, *, sha256, profile, out, training=False, library=False,
                        declarations=False, grouped=False, saved_group=None, book=None, verify_only=False, download=None,
-                       saved_reading=None):
+                       saved_reading=None, saved_effect=None, proofs=False):
     """Fetch one or all CPU profiles from public immutable revisions, or verify offline.
 
     Supply the download-list hash from a trusted release. Use a separate,
@@ -847,11 +1032,11 @@ def fetch_paired_files(manifest, *, sha256, profile, out, training=False, librar
     import os
     import tempfile
 
-    _require(all(type(v) is bool for v in (training, library, declarations, grouped, verify_only)),
+    _require(all(type(v) is bool for v in (training, library, declarations, grouped, verify_only, proofs)),
              "invalid download flags")
     plan = _paired_inventory(manifest, sha256, profile, training=training, library=library,
                              declarations=declarations, grouped=grouped, saved_group=saved_group, book=book,
-                             saved_reading=saved_reading)
+                             saved_reading=saved_reading,saved_effect=saved_effect,proofs=proofs)
     root = Path(out).absolute()
     _require(root.resolve() == root and (not root.exists() or root.is_dir()), "canonical output required")
     if not verify_only:
@@ -903,17 +1088,33 @@ def fetch_paired_files(manifest, *, sha256, profile, out, training=False, librar
             name = declaration["path"]
             pin = record["files"].get(name)
             _require(pin and pin["sha256"] == declaration["source_sha256"]
-                     and sum(v["bytes"] for v in plan.values()) + pin["bytes"] <= 1 << 30,
+                     and sum(v["bytes"] for v in plan.values()) + pin["bytes"] <=
+                         ((1152<<20) if record["schema"]==_UNIFIED_DOWNLOAD else (1<<30)),
                      "missing or changed grouped declaration")
             plan[name] = dict(pin, kind="dataset", revision=record["revisions"]["dataset"])
             fetch(name, plan[name])
+    if saved_effect is not None:
+        group = _effect_location(root,saved_effect)
+        declaration = group["declaration"]
+        record = json.loads(_read(manifest,sha256))
+        name = declaration["path"]
+        pin = record["files"].get(name)
+        _require(pin and pin["sha256"]==declaration["source_sha256"] and
+                 sum(v["bytes"] for v in plan.values())+pin["bytes"]<=1<<30,
+                 "missing or changed provision declaration")
+        plan[name] = dict(pin,kind="dataset",revision=record["revisions"]["dataset"])
+        fetch(name,plan[name])
+        details["saved_effect"] = group
+    if _EFFECT_PROOFS+"index.json" in plan:
+        _verify_effect_files(root,plan)
+        details["provision_proofs"] = True
     if book is not None:
         details["book"] = book
     if grouped:
         record = json.loads(_read(manifest, sha256))
         available = _group_profiles(record["schema"])
         for p in available if profile == "all" else (profile,):
-            model = "collection" if p == "reading" else p
+            model = "collection" if p in ("reading","recovery") else p
             _require(model in record["models"], "missing model for grouped profile")
             _verify_group_bundle(root, p, plan, record["models"][model][0])
         details["grouped"] = True
@@ -933,6 +1134,8 @@ def _paired_download_cli():
     p.add_argument("--library", action="store_true", help="also fetch source files for the full Lean build")
     p.add_argument("--declarations", action="store_true", help="include indexed proof inputs for decoding")
     g = p.add_mutually_exclusive_group()
+    g.add_argument("--saved-effect", help="fetch an indexed provision, e.g. usc02.xml:645:0")
+    g.add_argument("--proofs",action="store_true",help="include provision sources and recorded predictions")
     g.add_argument("--saved-group", help="fetch the index and one emitted shard, e.g. usc01.xml:56")
     g.add_argument("--saved-reading", help="fetch a named enumeration for --profile collection, e.g. usc01.xml:49")
     g.add_argument("--grouped", action="store_true", help="fetch grouped sources, reader scripts and indexes")
