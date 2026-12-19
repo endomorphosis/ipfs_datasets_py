@@ -101,6 +101,13 @@ obligation matching and semantic comparison therefore use the same answer.
 A missing prediction still counts against the selected population. Keep the
 original source text intact, including trailing whitespace on typed packets.
 
+Use `generation_dispositions` to report rates over all selected packets.
+The report counts abstentions, incomplete, unsupported, invalid and error
+outcomes separately. Missing predictions, legacy predictions without an
+outcome, and conflicting or unrecognized outcome fields keep separate
+counts. An empty cohort has unavailable rates. The validity score and
+selection receipts continue to use their existing checks.
+
 When a prediction reports a citation's source ID, jurisdiction, URL
 or span, each reported value must agree with the selected reference.
 A matching row cannot clear a conflicting declaration for that label.

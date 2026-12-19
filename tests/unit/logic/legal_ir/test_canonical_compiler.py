@@ -3132,8 +3132,10 @@ def test_negative_inversion_binds_saved_source_roles_even_for_in_vocabulary_chan
     [
         pytest.param("on condition that", False, id="condition-tail"),
         pytest.param("in the event that", False, id="event-tail"),
+        pytest.param("so long as", False, id="so-long-as-tail"),
         pytest.param("on condition that", True, id="condition-fronted"),
         pytest.param("in the event that", True, id="event-fronted"),
+        pytest.param("so long as", True, id="so-long-as-fronted"),
     ],
 )
 @pytest.mark.parametrize("allow_partial", [False, True], ids=("strict", "partial"))
@@ -3157,7 +3159,7 @@ def test_flat_compiler_refuses_unrepresented_conditional_clause_with_opaque_atom
     assert issue.disposition is UnsupportedDisposition.ABSTAIN
 
 
-@pytest.mark.parametrize("head", ["on condition that", "in the event that"])
+@pytest.mark.parametrize("head", ["on condition that", "in the event that", "so long as"])
 def test_flat_compiler_preserves_quoted_conditional_title(head):
     object_atom = f'a notice titled "{head}"'
     result = TypedDeonticCanonicalCompiler().compile(_request(
@@ -3171,7 +3173,7 @@ def test_flat_compiler_preserves_quoted_conditional_title(head):
     ))
 
 
-@pytest.mark.parametrize("head", ["on condition that", "in the event that"])
+@pytest.mark.parametrize("head", ["on condition that", "in the event that", "so long as"])
 def test_partial_compiler_retains_only_independent_rule_after_unrepresented_conditional_clause(head):
     clause = f"{head} a clerk consents"
     vocabulary = _vocabulary(
@@ -3191,3 +3193,33 @@ def test_partial_compiler_retains_only_independent_rule_after_unrepresented_cond
     issue, = result.unsupported_semantics
     assert issue.code == "typed_deontic.unrepresented_condition_direction"
     assert issue.disposition is UnsupportedDisposition.EXPLICIT_PARTIAL
+
+
+@pytest.mark.parametrize(("source", "fidelity"), [
+    ("So long as emergency, the agency shall file notice.", False),
+    ("The agency shall file notice so long as emergency.", False),
+    ("The agency shall file notice if emergency.", True),
+    ('The agency shall file a notice titled "So Long As Emergency".', True),
+])
+def test_so_long_as_recompilation_requires_the_condition_to_survive(source, fidelity):
+    from ipfs_datasets_py.logic.bridge.recompilation import run_with_preservation
+    from ipfs_datasets_py.logic.bridge.translation import FidelityClaim
+
+    vocabulary = _vocabulary(
+        actors=("agency", "so long as emergency, the agency"),
+        actions=("file",),
+        objects=("notice", "notice_so_long_as_emergency", 'a notice titled "So Long As Emergency"'),
+        qualifiers=("emergency",),
+    )
+    result = run_with_preservation(_request(source, vocabulary=vocabulary))
+    assert result.admitted is fidelity
+    if fidelity:
+        assert result.fidelity_claim is FidelityClaim.SEMANTIC
+        [rule] = result.roundtrip.l1_result.canonical_ir.rules
+        assert rule.conditions == (("emergency",) if " if " in source else ())
+    else:
+        assert result.fidelity_claim is FidelityClaim.NONE and result.receipt is None
+        assert result.roundtrip.terminal_stage == "l1_compile"
+        assert [issue.code for issue in result.roundtrip.l1_result.unsupported_semantics] == [
+            "typed_deontic.unrepresented_condition_direction",
+        ]

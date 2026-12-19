@@ -28,7 +28,7 @@ _APPROVAL_REQUIREMENT = re.compile(
 _CONDITION_HEAD = r"(?:if|when(?:ever)?|where|provided\s+that)"
 _UNREPRESENTED_CONDITION = re.compile(
     rf"\b(?:(?P<additive>not)\s+)?only\s+{_CONDITION_HEAD}\b"
-    r"|\b(?:even\s+if|as\s+long\s+as|irrespective\s+of)\b"
+    r"|\b(?:even\s+if|(?:as|so)\s+long\s+as|irrespective\s+of)\b"
     r"|\b(?:on\s+condition\s+that|in\s+the\s+event\s+that)\b"
     r"|\b(?P<fronted_alternative>whether\s+or\s+not)\b",
     re.IGNORECASE,
