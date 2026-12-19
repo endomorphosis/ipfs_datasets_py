@@ -125,8 +125,9 @@ working trees, refs and recorded evidence untouched.
 
 The comparison follows exact SHA-256 literals from changed Python files in
 `logic/syntax_core`, `optimizers/logic_theorem_optimizer/legal_ir_eval_splits.py`,
-`optimizers/logic_theorem_optimizer/autoencoder_training_worker.py`
-and `logic/autoformal/legal_source_span_entity_join_v1.py`
+`optimizers/logic_theorem_optimizer/autoencoder_training_worker.py`,
+`logic/autoformal/legal_source_span_entity_join_v1.py`,
+and the direct inputs of both compact cache profiles
 into `logic/autoformal`, `logic/formalization/autoencoder`
 and `tests/unit/logic/autoformal`. It cannot discover a digest that was
 already stale at the start, a dynamically computed hash, or a consumer
@@ -176,7 +177,7 @@ and both receipt consumers through the catalog. It also checks the
 [source inventory](legal_compact_source_context_inventory_v1.md) and
 its split policy. It performs no model inference.
 
-The source binding and context inventory in the reviewed integration pin the worker
+At `4ada09ba676fd3f45aa4f8745dc9b792ef665cee`, the source binding and context inventory pinned the worker
 at `f97759e7798a9fb73b241352d602ff57082afc427ef603aad700f24a36675406`.
 The crosswalk pins the span join at
 `c64cbeec1be3587082495800718f18742417c5db55e7003a28bbb6dbb6476b93`.
@@ -186,6 +187,24 @@ Earlier recorded worker digests include
 and `cef9f9d9010567ca9f48f0940771dab6a960ba6e2751b744cf1c2013c25243eb`.
 A new worker needs a fresh check of its own callers. Keep a historical
 capture with its recorded implementation and preserve its disposition.
+
+### Review changes to both cache profiles
+
+The [cache reader](../../legal_compact_source_context_cache_intake_v1.py) always checks the span evidence producer. The coordinate profile also checks the span cache. Both profiles depend on the context inventory, which in turn checks the training worker. A change to the worker can therefore reach the same reader as an independent change to the span evidence. The crosswalk then depends on the resulting reader bytes.
+
+Compare all inputs together from a known good commit. With the current [preview](../../../../../scripts/ops/legal_ir/preview_compact_producer_pins.py), run the following commands offline from a checkout with these commits available.
+
+```bash
+before=014a2cbb093f4372dba49b9d0a73659fae9a0ce6
+pending=e82612b10f41e193744dce400ab0d2ef30ac6f91
+updated=8356a44b0a9b81fb857c87ce40eab2df3e186841
+python3 -BIS scripts/ops/legal_ir/preview_compact_producer_pins.py "$before" "$pending" --patch
+python3 -BIS scripts/ops/legal_ir/preview_compact_producer_pins.py "$before" "$updated"
+```
+
+The first command exits 1 and proposes eleven literal replacements across eight files. The second exits 0 with no pending changes. At the updated commit the worker SHA-256 is `66c41b0de273d22afd58f6863b299a39b037e1ded8ce83e04c03374f28d327d1`. The digest `742b8d60981a82431ae4547d270fda00f3b96cba2bc1f410dd51ad46688e626f` belongs to the preceding comparison.
+
+The local controls reproduced 16 failures before the repair and six with only the worker chain updated. All 58 focused checks passed with both paths included. They compare the preview’s list of direct inputs with the two runtime profiles and check that a partially edited consumer still requires review. The preview reads local Git objects. It cannot upgrade a historical checkpoint or authorize its replay.
 
 ### Follow simultaneous worker and span changes
 

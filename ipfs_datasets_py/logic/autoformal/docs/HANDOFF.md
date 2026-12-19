@@ -1,5 +1,13 @@
 # Current handoff
 
+## Check a passive status reading before assigning a modality
+
+The [source coordinate guide](guides/uscode_source_coordinates.md#review-passive-status-words-in-their-original-span) shows how to reopen one selected TRAIN occurrence in the existing `ipfs_uscode` index. The reader retains both versions of an aligned location, the original UTF-8 interval, unanswered scope questions and the reason for each refusal. In the sample, the House text helped locate three passages whose scope still prevented a reading.
+
+Use the [compact source preview](guides/legal_compact_content_source_binding_v1.md#review-changes-to-both-cache-profiles) before merging independent producer edits. A checkpoint restore guard and new span checks reached the same cache reader by different paths. The preview now covers the inputs of both cache profiles. Its 58 focused tests passed locally. Prior receipts keep their original producer identities.
+
+The offline proof records and the local compiler run are separate engineering evidence. Legal review, edition selection, held-out generalization and full coverage remain open.
+
 ## Recheck producer pins on cache restart
 
 Both a saved census and a worker completion let an incomplete rendering

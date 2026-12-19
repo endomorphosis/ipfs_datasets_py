@@ -2,8 +2,8 @@
 """Preview literal source-pin updates between two local Git commits.
 
 The first commit must already have reviewed pins. Changes to syntax_core,
-legal_ir_eval_splits, autoencoder_training_worker and the source span
-entity join seed this comparison.
+legal_ir_eval_splits, autoencoder_training_worker, the source span entity
+join and the input modules of both compact cache profiles seed this comparison.
 Review edits to any reached consumer separately. No checkout, ref, model, cache, checkpoint or receipt is modified.
 """
 from __future__ import annotations
@@ -26,10 +26,25 @@ SYNTAX = "ipfs_datasets_py/logic/syntax_core/"
 SPLITS = "ipfs_datasets_py/optimizers/logic_theorem_optimizer/legal_ir_eval_splits.py"
 WORKER = "ipfs_datasets_py/optimizers/logic_theorem_optimizer/autoencoder_training_worker.py"
 SPAN_JOIN = "ipfs_datasets_py/logic/autoformal/legal_source_span_entity_join_v1.py"
+SUPERVISOR_TODO = "ipfs_datasets_py/logic/autoformal/supervisor_todo.py"
 CONSUMERS = (
     "ipfs_datasets_py/logic/autoformal/",
     "ipfs_datasets_py/logic/formalization/autoencoder/",
     "tests/unit/logic/autoformal/",
+)
+# Keep the preview independent of the installed tree and of project imports.
+# These are direct leaves of the cache reader. The context inventory remains
+# a consumer of the training worker and split policy. An owning test compares
+# this list to the two maintained profiles.
+CACHE_INPUTS = (SUPERVISOR_TODO,) + tuple(
+    CONSUMERS[0] + name + ".py"
+    for name in (
+        "corpus_contracts", "corpus_graph", "corpus_source", "corpus_span_adapter",
+        "learned_formula_observation", "legal_paired_manifest_inventory_v1",
+        "legal_paired_payload_intake_v1", "paired_span_census", "span_cache",
+        "span_cache_exchange", "span_cache_feed", "span_evidence", "supervisor_queue",
+        "uscode_ingest",
+    )
 )
 DIGEST = re.compile(rb"(?<![\da-fA-F])[\da-f]{64}(?![\da-fA-F])")
 
@@ -105,7 +120,9 @@ def preview(before: dict[str, bytes], after: dict[str, bytes]) -> tuple[dict, di
     sources = {p for p in before if p.startswith(SYNTAX)}
     if not sources or sources != {p for p in after if p.startswith(SYNTAX)}:
         raise ValueError("expected matching syntax_core source paths")
-    for path, label in ((SPLITS, "split-policy"), (WORKER, "training-worker"), (SPAN_JOIN, "span-join")):
+    optional = [(SPLITS, "split-policy"), (WORKER, "training-worker"), (SPAN_JOIN, "span-join")]
+    optional.extend((p, Path(p).stem.replace("_", "-")) for p in CACHE_INPUTS)
+    for path, label in optional:
         if (path in before) != (path in after):
             raise ValueError(f"missing {label} source")
         if path in before:
