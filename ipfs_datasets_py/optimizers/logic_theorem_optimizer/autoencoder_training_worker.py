@@ -3100,9 +3100,12 @@ REVIEWED_GENERATION_CONTEXT_MAX_TOKENS = 4096  # Includes its own BOS/EOS; no ex
 REVIEWED_LLAMA_SHARED_PREFIX_GENERATION_PROFILE = "builtin-llama-shared-prefix-kv/v1"
 REVIEWED_LLAMA_BOUNDED_PREFILL_GENERATION_PROFILE = "builtin-llama-bounded-prefill-kv/v1"
 REVIEWED_LLAMA_JSON_ENVELOPE_GENERATION_PROFILE = "builtin-llama-json-envelope-kv/v1"
+_LLAMA_BOUNDED_PREFILL_PROFILES = frozenset({
+    REVIEWED_LLAMA_BOUNDED_PREFILL_GENERATION_PROFILE, REVIEWED_LLAMA_JSON_ENVELOPE_GENERATION_PROFILE,
+})
 _LLAMA_CACHE_GENERATION_PROFILES = {
     "builtin-llama-dynamic-kv/v1", REVIEWED_LLAMA_SHARED_PREFIX_GENERATION_PROFILE,
-    REVIEWED_LLAMA_BOUNDED_PREFILL_GENERATION_PROFILE, REVIEWED_LLAMA_JSON_ENVELOPE_GENERATION_PROFILE,
+    *_LLAMA_BOUNDED_PREFILL_PROFILES,
 }
 _LLAMA_PREFILL_CHUNK_TOKENS = 256
 _SHARED_PREFIX_MIN_TOKENS = 1024
@@ -4272,7 +4275,8 @@ class TorchReviewedDecoderBackend:
 
     def generate_batch(self, records, *, max_output_tokens, execution_guard,
                        generation_profile="full-prefix/v1", conditioning_profile="raw-source-bos/v1",
-                       max_generation_seconds=None, context_budget_profile=None, terminal_profile=None):
+                       max_generation_seconds=None, context_budget_profile=None, terminal_profile=None,
+                       _row_phase_observations=None):
         """Greedy BOS-to-EOS inference on the caller-owned model.
 
         The original five-key source-only v2 remains unchanged. A separate
@@ -4292,6 +4296,10 @@ class TorchReviewedDecoderBackend:
         slices of at most 256 query positions. Only the last slice supplies
         the first output token. An expired prefill yields an incomplete row and
         discards its cache before processing the next row.
+        The bounded-prefill producer can retain integer prompt progress and the
+        deadline phase through a separate observation list. Validated shared
+        prefix positions count toward the receiving row's prefill. Decode
+        starts when a forward consumes an already emitted token.
         Opt-in ChatML conditioning supplies a fixed public LegalIR task and the
         complete source wire as system/user messages, ending with the fixed
         assistant role header. Logical output BOS identifies that role boundary;
@@ -4356,7 +4364,12 @@ class TorchReviewedDecoderBackend:
         json_envelope = generation_profile == REVIEWED_LLAMA_JSON_ENVELOPE_GENERATION_PROFILE
         if json_envelope and (not llama_chatml or terminal_profile is not None):
             raise TrainingJobValidationError("reviewed JSON envelope requires full-wire Llama ChatML")
-        bounded_prefill = json_envelope or generation_profile == REVIEWED_LLAMA_BOUNDED_PREFILL_GENERATION_PROFILE
+        bounded_prefill = generation_profile in _LLAMA_BOUNDED_PREFILL_PROFILES
+        phase_rows = None
+        if _row_phase_observations is not None:
+            if not bounded_prefill or type(_row_phase_observations) is not list or _row_phase_observations:
+                raise TrainingJobValidationError("empty bounded-prefill row observation sink required")
+            phase_rows = []
         share_prefix = bounded_prefill or generation_profile == REVIEWED_LLAMA_SHARED_PREFIX_GENERATION_PROFILE
         if share_prefix and not llama_chatml:
             raise TrainingJobValidationError("shared prefix generation requires explicit Llama ChatML conditioning")
@@ -4539,10 +4552,10 @@ class TorchReviewedDecoderBackend:
                     raise TrainingJobValidationError("bounded prefill requires a nonempty receiving suffix")
                 prefix_epoch[0]()
                 for offset in range(0, len(input_tokens), _LLAMA_PREFILL_CHUNK_TOKENS):
-                    if row_time_expired(started):
-                        return None
-                    chunk = input_tokens[offset:offset + _LLAMA_PREFILL_CHUNK_TOKENS]
                     position = first_position + offset
+                    if row_time_expired(started):
+                        return None, position
+                    chunk = input_tokens[offset:offset + _LLAMA_PREFILL_CHUNK_TOKENS]
                     end = position + len(chunk)
                     output = model_owner(
                         input_ids=torch.tensor([chunk], dtype=torch.long, device=device),
@@ -4555,9 +4568,9 @@ class TorchReviewedDecoderBackend:
                         raise TrainingJobValidationError("native cached Llama producer replaced owned cache")
                     check_cache(cache, end)
                     if row_time_expired(started):
-                        return None
+                        return None, end
                     if end == first_position + len(input_tokens):
-                        return output
+                        return output, end
                     # Release each chunk's output before allocating the next
                     # attention workspace. Its K/V stays in the owned cache.
                     del output
@@ -4667,6 +4680,7 @@ class TorchReviewedDecoderBackend:
                 for row, outgoing_prefix in zip(owned, outgoing_prefixes, strict=True):
                     source = framed_sources[row["id"]] if chatml else row["source_token_ids"]
                     generated = [bos]
+                    prefill_tokens, decode_started = 0, False
                     envelope_state = _reviewed_envelope_initial() if envelope_pieces is not None else None
                     generation_started = time.monotonic() if max_generation_seconds is not None else None
                     waiting_prefix, waiting_tokens = sealed_prefix, sealed_tokens
@@ -4700,7 +4714,7 @@ class TorchReviewedDecoderBackend:
                             check_cache(cache, prior_tokens)
                             step_input = source[seeded_tokens:] + generated[input_offset:] if first_forward else generated[-1:]
                             if chunked_first:
-                                output = prefill_in_chunks(cache, step_input, prior_tokens, generation_started)
+                                output, prefill_tokens = prefill_in_chunks(cache, step_input, prior_tokens, generation_started)
                                 if output is None:
                                     reason = "generation_time_limit_without_eos"
                                     del cache
@@ -4722,6 +4736,8 @@ class TorchReviewedDecoderBackend:
                             if projected_model:
                                 # Keep only the next-token position's logits.
                                 arguments["logits_to_keep"] = 1
+                            if not first_forward:
+                                decode_started = True
                             output = self.model(**arguments)
                             del arguments
                         if cached_llama and (seeded_tokens or guarded_prefill):
@@ -4808,8 +4824,20 @@ class TorchReviewedDecoderBackend:
                     results.append({"id": row["id"], "unit_id": row["unit_id"], "outcome": outcome,
                                     "candidate": candidate, "generated_token_ids": list(generated),
                                     "generated_text": text, "reason": reason})
+                    if phase_rows is not None:
+                        deadline_phase = None
+                        if reason == "generation_time_limit_without_eos":
+                            if prefill_tokens < len(source):
+                                deadline_phase = "prefill"
+                            else:
+                                deadline_phase = "decode" if decode_started else "after_prefill"
+                        phase_rows.append({"id": row["id"], "prompt_tokens": len(source),
+                                           "prefill_tokens": prefill_tokens, "decode_started": decode_started,
+                                           "deadline_phase": deadline_phase})
             current()
-            return results
+        if phase_rows is not None:
+            _row_phase_observations.extend(phase_rows)
+        return results
 
 
 __all__ += ["ReviewedPretrainedTokenizer", "TorchReviewedDecoderBackend"]
@@ -5668,6 +5696,10 @@ def _make_reviewed_decoder_source_producer(runtime, *, binding, rows, split_mani
                 generation_options["context_budget_profile"] = generation_copy["context_budget_profile"]
             if generation_copy is not None and generation_copy["schema"] == REVIEWED_DIGEST_OMITTED_TERMINAL_POLICY_SCHEMA:
                 generation_options["terminal_profile"] = generation_copy["terminal_profile"]
+            phase_rows = None
+            if generation_options.get("generation_profile") in _LLAMA_BOUNDED_PREFILL_PROFILES:
+                phase_rows = []
+                generation_options["_row_phase_observations"] = phase_rows
             generated = backend.generate_batch(records, max_output_tokens=max_output_tokens, execution_guard=current,
                 **generation_options)
             need(wire(arguments) == arguments_raw and wire(records) == records_raw,
@@ -5680,6 +5712,9 @@ def _make_reviewed_decoder_source_producer(runtime, *, binding, rows, split_mani
                     "id", "unit_id", "outcome", "candidate", "generated_token_ids", "generated_text", "reason"}
                     and generated_row["id"] == row["id"] and generated_row["unit_id"] == row["unit_id"],
                      "generation identities/order or disposition fields differ")
+            if phase_rows is not None:
+                need([row["id"] for row in phase_rows] == [row["id"] for row in generated],
+                     "complete ordered bounded-prefill row observations required")
             call["raw_generation_outputs"] = generated
             if digest_omitted:
                 call["output_derivation"] = [{"id": item["id"],
@@ -5702,6 +5737,10 @@ def _make_reviewed_decoder_source_producer(runtime, *, binding, rows, split_mani
             except BaseException as error:
                 call["closeout_exception_type"] = type(error).__name__
                 raise
+        if phase_rows is not None:
+            call["row_phase_observation"] = {
+                "schema": "reviewed-bounded-prefill-row-progress/v1", "rows": copy_json(phase_rows),
+            }
         call["completed"] = True
         return copy_json(outputs)
 

@@ -2556,12 +2556,51 @@ __all__ += ["evaluate_reviewed_source_contrasts"]
 _LLAMA_CACHE_COMPARISON = ("builtin-llama-dynamic-kv/v1", "builtin-llama-shared-prefix-kv/v1")
 _LLAMA_PREFILL_COMPARISON = ("builtin-llama-shared-prefix-kv/v1", "builtin-llama-bounded-prefill-kv/v1")
 _LLAMA_ENVELOPE_COMPARISON = ("builtin-llama-bounded-prefill-kv/v1", "builtin-llama-json-envelope-kv/v1")
+_ROW_PHASE_OBSERVATION_SCHEMA = "reviewed-bounded-prefill-row-progress/v1"
+_ROW_PHASE_MAX_PROMPT_TOKENS = 262144  # Bounded Llama's maximum admitted sequence length.
 _SOURCE_CONDITIONING_COMPARISONS = {
     "Llama": ("reviewed-decoder-source-producer-policy/v3",
               ("chatml-complete-legal-ir/v1", "llama-chatml-field-layouts/v1")),
     "Qwen": ("reviewed-decoder-source-producer-policy/v4",
              ("qwen2-chatml-complete-legal-ir/v1", "qwen2-chatml-field-layouts/v1")),
 }
+
+
+def _check_observed_row_phase_progress(call, *, generation_profile):
+    """Check bounded Llama progress against the saved, ordered token traces."""
+    if "row_phase_observation" not in call:
+        return None
+    if call["completed"] is not True or generation_profile not in _LLAMA_ENVELOPE_COMPARISON:
+        raise InvalidEvaluationArtifactError("row phase observation requires a completed bounded Llama call")
+    progress = call["row_phase_observation"]
+    raw = call["raw_generation_outputs"]
+    if (type(progress) is not dict or set(progress) != {"schema", "rows"}
+            or progress["schema"] != _ROW_PHASE_OBSERVATION_SCHEMA
+            or type(progress["rows"]) is not list or len(progress["rows"]) != len(raw)):
+        raise InvalidEvaluationArtifactError("row phase observation requires every ordered generation row")
+    for row, trace in zip(progress["rows"], raw, strict=True):
+        if (type(row) is not dict or set(row) != {
+                "id", "prompt_tokens", "prefill_tokens", "decode_started", "deadline_phase"}
+                or row["id"] != trace["id"]
+                or type(row["prompt_tokens"]) is not int
+                or not 1 <= row["prompt_tokens"] <= _ROW_PHASE_MAX_PROMPT_TOKENS
+                or type(row["prefill_tokens"]) is not int
+                or not 0 <= row["prefill_tokens"] <= row["prompt_tokens"]
+                or type(row["decode_started"]) is not bool):
+            raise InvalidEvaluationArtifactError("invalid or misaligned row phase observation")
+        full_prefill = row["prefill_tokens"] == row["prompt_tokens"]
+        decode_started = row["decode_started"]
+        emitted = len(trace["generated_token_ids"]) - 1
+        deadline = trace["reason"] == "generation_time_limit_without_eos"
+        if ((not full_prefill and (emitted or decode_started or not deadline))
+                or (decode_started and not emitted) or (emitted >= 2 and not decode_started)):
+            raise InvalidEvaluationArtifactError("row phase observation contradicts saved generation progress")
+        expected_phase = None
+        if deadline:
+            expected_phase = "prefill" if not full_prefill else ("decode" if decode_started else "after_prefill")
+        if row["deadline_phase"] != expected_phase:
+            raise InvalidEvaluationArtifactError("row phase observation contradicts the saved deadline")
+    return copy.deepcopy(progress)
 
 
 def compare_reviewed_llama_cache_profiles(baseline, shared_prefix, *,
@@ -3276,7 +3315,7 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
         selected = [(prefix, contract) for prefix, contract in contracts.items()
                     if config["input_profile"]["profile_id"].startswith(prefix)]
         if observation is None and expected is None and not selected:
-            return None
+            return None, None
         require(len(selected) == 1, "normal retention requires a supported explicit source-producer profile")
         prefix, (observation_schema, policy_schema, consumer_schema, consumer_profile, admission_profile) = selected[0]
         require(type(observation) is dict
@@ -3701,17 +3740,19 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
                 deadline_rows = sum(item["reason"] == "generation_time_limit_without_eos" for item in raw)
                 require(payload["producer_callback_seconds"] >= deadline_rows * seconds,
                         scope + " generation deadlines exceed the saved producer callback duration")
+        row_phase = _check_observed_row_phase_progress(
+            call, generation_profile=generation["generation_profile"] if profiled_generation else None)
         normalized = {key: value for key, value in commitment.items()
                       if key not in pair and key not in checkpoint_sources and key != "assets"}
         normalized["assets"] = normalized_assets
-        return {"fixed_commitment": normalized, "input_receipt": receipt, "checkpoint_pair": pair,
+        return ({"fixed_commitment": normalized, "input_receipt": receipt, "checkpoint_pair": pair,
                 "input_commitment_sha256": expected, **({"checkpoint_source_commitments": checkpoint_sources}
-                                                       if checkpoint_sources else {})}
+                                                       if checkpoint_sources else {})}, row_phase)
 
     cache_profile_evidence = None
     projected_commitments = None
-    prior_generation = normal_source_observation(previous, prior_payload, prior_config)
-    next_generation = normal_source_observation(current, next_payload, next_config)
+    prior_generation, prior_row_phase = normal_source_observation(previous, prior_payload, prior_config)
+    next_generation, next_row_phase = normal_source_observation(current, next_payload, next_config)
     require((prior_generation is None) == (next_generation is None), "retention producer routes differ")
     if cache_source_epoch_profile is not None:
         require(prior_generation is not None and next_generation is not None,
@@ -3904,10 +3945,11 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
     if matched_context_inputs is not None:
         context_comparison = _compare_context_inputs(prior_generation, next_generation,
             (prior_config, next_config), (prior_payload, next_payload), *matched_context_inputs)
+    row_phases = {"before": prior_row_phase, "after": next_row_phase}
     if compact_panel is not None:
         compact_artifact, compact_digest = compact_panel
         compact, compact_payload, compact_config, compact_observation = capture(compact_artifact, compact_digest)
-        compact_generation = normal_source_observation(compact, compact_payload, compact_config)
+        compact_generation, row_phases["compact"] = normal_source_observation(compact, compact_payload, compact_config)
         validate_panel(compact_artifact, compact_payload, compact_config)
         require(context_comparison is not None and compact_generation is not None
                 and compact_generation["input_receipt"] is not None
@@ -3970,6 +4012,9 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
         }
         if llama_cache_profiles != _LLAMA_CACHE_COMPARISON:
             result["generation_profiles"] = dict(zip(("baseline", candidate_label), llama_cache_profiles, strict=True))
+        if prior_row_phase is not None or next_row_phase is not None:
+            result["row_phase_observations"] = {"scope": "saved_bounded_prefill_row_progress",
+                "denominator": len(cases), "baseline": prior_row_phase, candidate_label: next_row_phase}
         return result
     if rich_retention or context_comparison is not None:
         training_references = {}
@@ -4032,6 +4077,11 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
         "scope": "paired_full_nine_payload_exactness_on_one_declared_frozen_heldout_component",
         "current_admission_replayed": False, "loaded_checkpoint_identity_verified": False,
         "heldout_generalization_established": False, "proof_authority": False}
+
+    if any(phase is not None for phase in row_phases.values()):
+        result["row_phase_observations"] = {
+            "scope": "saved_bounded_prefill_row_progress", "denominator": len(cases), **row_phases,
+        }
 
     if prior_generation is not None:
         def generation_observations(panel):

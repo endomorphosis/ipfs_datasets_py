@@ -15154,3 +15154,13 @@ The throughput rollout gate requires each mandatory evidence domain to be an obj
 ### Matched source-only decoder envelope observation
 
 Both managed arms ran on the same three signed fictional source-only queries, frozen SmolLM2-135M weights, tokenizer and complete prompt tokens. Each row had up to 20 seconds for generation and a 3,500-token cap. Only the generation profile differed. The standard profile emitted 233 tokens (2 incomplete, 1 invalid) and matched 0 complete targets. The envelope profile emitted 312 tokens (3 incomplete) and matched 0 complete targets. An independent readback replayed every observed envelope token through the pinned ByteLevel tokenizer and grammar. The selected source predates the later literal-token indexing change. This experiment measures frozen fictional fixtures. Independent statutory review and generalization remain open.
+
+### Bounded generation progress and conditional pointwise scope
+
+The bounded-prefill Llama producer now records the complete prompt length, validated prefill positions, whether a decode forward started and where the existing deadline fired. The saved evaluator checks these fields against each ordered raw token trace before scoring. It preserves older receipts with unknown phase data. Output limits, per-row time budgets, model and source checks, and complete-prompt requirements retain their existing contracts.
+
+The combined producer and evaluator suite passed 67 local cases. The controls exercise interruption during prefill, after the final prefill chunk and during decode. The retained run had two rich-context rows time out before completing their prompt, and a third completed prefill and emitted 16 tokens before the deadline. The new contract records this distinction directly on future runs.
+
+The pointwise preservation reader now verifies that a successful receipt retains the local Member bound and the Detail-to-Member inclusion as premises. A failed build reports that preservation remains unverified and keeps both premises visible. Three local cases reproduced the previous mismatch, and all 16 selected software checks passed after the fix. The original 23-member AArch64 packet passed the updated reader offline.
+
+The reviewed span consumer also passed four independent fictional tests of matching and crossed source-history and meaning packages in both training and held-out evaluation. The crossed packages were refused before callback despite unchanged wording, typed expression and split. Fresh Native validation, the field-layout experiment and real statutory admission remain pending.

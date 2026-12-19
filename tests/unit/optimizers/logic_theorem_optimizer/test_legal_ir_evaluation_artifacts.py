@@ -4215,6 +4215,143 @@ def _recommit_profiled_retention(artifact, offered, *, prefix="reviewed-decoder-
     return _reseal_reviewed_retention(artifact,offered)
 
 
+def _profile_saved_llama_row_phases(artifact, profile="builtin-llama-bounded-prefill-kv/v1", *,
+                                  conditioning_profile="chatml-complete-legal-ir/v1"):
+    offered = artifact.to_dict()
+    observation = offered["metadata"]["source_generation_observation"]
+    observation["schema"] = "reviewed-decoder-source-producer-observation/v3"
+    observation["input_commitment"].update(schema="reviewed-decoder-source-producer-policy/v3",
+        generation_policy={"schema": "reviewed-decoder-generation-policy/v1", "generation_profile": profile,
+                           "conditioning_profile": conditioning_profile, "max_generation_seconds": 1.0})
+    return offered, observation["last_call"]
+
+
+def _add_saved_llama_row_phases(call):
+    progress = {"schema": "reviewed-bounded-prefill-row-progress/v1", "rows": [
+        {"id": row["id"], "prompt_tokens": 4179, "prefill_tokens": 4179,
+         "decode_started": len(row["generated_token_ids"]) > 2, "deadline_phase": None}
+        for row in call["raw_generation_outputs"]
+    ]}
+    call["row_phase_observation"] = progress
+    return progress
+
+
+@pytest.mark.parametrize(("phase", "emitted"), [
+    ("prefill", 0), ("after_prefill", 0), ("after_prefill", 1), ("decode", 1), ("decode", 2), (None, None),
+])
+def test_reviewed_saved_llama_retention_reports_observed_row_phases(reviewed_source_contrast_controls, phase, emitted):
+    artifact = reviewed_source_contrast_controls["incomplete"]
+    offered, call = _profile_saved_llama_row_phases(artifact)
+    baseline = _recommit_profiled_retention(artifact, offered)
+    assert "row_phase_observations" not in _compare_reviewed_retention(baseline, baseline)
+
+    progress = _add_saved_llama_row_phases(call)
+    if phase is not None:
+        trace = call["raw_generation_outputs"][1]
+        trace["generated_token_ids"] = trace["generated_token_ids"][:emitted + 1]
+        trace["reason"] = "generation_time_limit_without_eos"
+        progress["rows"][1].update(prefill_tokens=3840 if phase == "prefill" else 4179,
+                                   decode_started=phase == "decode", deadline_phase=phase)
+        _record_fictional_serial_deadline_duration(offered)
+    else:
+        progress["rows"][1].update(prompt_tokens=262144, prefill_tokens=262144)
+    observed = _recommit_profiled_retention(artifact, offered)
+    report = _compare_reviewed_retention(baseline, observed)
+    assert report["row_phase_observations"] == {
+        "scope": "saved_bounded_prefill_row_progress", "denominator": 3,
+        "before": None, "after": progress,
+    }
+    assert report["proof_authority"] is report["loaded_checkpoint_identity_verified"] is False
+    assert report["after_outcome_counts"]["incomplete"] == 1
+
+
+@pytest.mark.parametrize("profile", ["builtin-llama-bounded-prefill-kv/v1", "builtin-llama-json-envelope-kv/v1"])
+def test_reviewed_saved_llama_token_comparison_reports_row_phases(reviewed_source_contrast_controls, profile):
+    artifact = reviewed_source_contrast_controls["incomplete"]
+    if profile == "builtin-llama-bounded-prefill-kv/v1":
+        baseline_profile, label = "builtin-llama-shared-prefix-kv/v1", "bounded_prefill"
+        compare = _producer_owner.compare_reviewed_llama_prefill_profiles
+        before_pin, after_pin = "expected_unchunked_sha256", "expected_bounded_sha256"
+    else:
+        baseline_profile, label = "builtin-llama-bounded-prefill-kv/v1", "json_envelope"
+        compare = _producer_owner.compare_reviewed_llama_envelope_profiles
+        before_pin, after_pin = "expected_unconstrained_sha256", "expected_envelope_sha256"
+    before, _ = _profile_saved_llama_row_phases(artifact, baseline_profile)
+    baseline = _recommit_profiled_retention(artifact, before)
+    after, call = _profile_saved_llama_row_phases(artifact, profile)
+    progress = _add_saved_llama_row_phases(call)
+    observed = _recommit_profiled_retention(artifact, after)
+    report = compare(baseline, observed, **{
+        before_pin: _producer_digest(baseline.to_dict()), after_pin: _producer_digest(observed.to_dict()),
+    })
+    assert report["row_phase_observations"] == {
+        "scope": "saved_bounded_prefill_row_progress", "denominator": 3,
+        "baseline": None, label: progress,
+    }
+    assert report["semantic_scoring_performed"] is False
+
+
+@pytest.mark.parametrize("damage", [
+    "null", "schema", "missing", "reordered", "extra_field", "bool_prompt", "unbounded_prompt", "overshoot",
+    "integer_decode", "partial_regular", "partial_with_output", "multiple_without_decode",
+    "decode_without_output", "full_wrong_phase", "regular_deadline", "unsupported", "failed",
+])
+def test_reviewed_saved_llama_refuses_malformed_row_phases_before_scoring(
+        reviewed_source_contrast_controls, damage, monkeypatch):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics
+
+    artifact = reviewed_source_contrast_controls["incomplete"]
+    profile = ("builtin-llama-shared-prefix-kv/v1" if damage == "unsupported"
+               else "builtin-llama-bounded-prefill-kv/v1")
+    offered, call = _profile_saved_llama_row_phases(artifact, profile)
+    baseline = _recommit_profiled_retention(artifact, offered)
+    progress = _add_saved_llama_row_phases(call)
+    row = progress["rows"][1]
+    if damage in {"partial_with_output", "decode_without_output", "full_wrong_phase"}:
+        trace = call["raw_generation_outputs"][1]
+        trace["generated_token_ids"] = trace["generated_token_ids"][:2 if damage == "partial_with_output" else 1]
+        trace["reason"] = "generation_time_limit_without_eos"
+        row.update(decode_started=damage == "decode_without_output",
+                   prefill_tokens=3840 if damage == "partial_with_output" else 4179, deadline_phase="prefill")
+        _record_fictional_serial_deadline_duration(offered)
+    elif damage == "null":
+        call["row_phase_observation"] = None
+    elif damage == "schema":
+        progress["schema"] = "unrecognized-progress/v1"
+    elif damage == "missing":
+        progress["rows"].pop()
+    elif damage == "reordered":
+        progress["rows"].reverse()
+    elif damage == "extra_field":
+        row["emitted_tokens"] = 0
+    elif damage == "bool_prompt":
+        row["prompt_tokens"] = True
+    elif damage == "unbounded_prompt":
+        row.update(prompt_tokens=262145, prefill_tokens=262145)
+    elif damage == "overshoot":
+        row["prefill_tokens"] = row["prompt_tokens"] + 1
+    elif damage == "integer_decode":
+        row["decode_started"] = 1
+    elif damage == "partial_regular":
+        row.update(prefill_tokens=1, decode_started=False)
+    elif damage == "multiple_without_decode":
+        row["decode_started"] = False
+    elif damage == "regular_deadline":
+        row["deadline_phase"] = "decode"
+    elif damage == "failed":
+        call.update(completed=False, exception_type="RuntimeError", producer_outputs=None,
+                    raw_generation_outputs=None, input_receipt=None)
+        payload = offered["compiler_artifact"]["reviewed_source_span_producer_evaluation"]
+        payload["producer_exception_type"] = "RuntimeError"
+        for output in payload["producer_outputs"]:
+            output.update(outcome="error", candidate=None)
+    changed = _recommit_profiled_retention(artifact, offered)
+    monkeypatch.setattr(legal_ir_semantic_metrics, "evaluate_complete_norm_payloads",
+                        lambda *_: pytest.fail("invalid row phase observation reached retained scoring"))
+    with pytest.raises(_producer_owner.InvalidEvaluationArtifactError, match="row phase observation"):
+        _compare_reviewed_retention(baseline, changed)
+
+
 @pytest.mark.parametrize("case",("normal","errors"))
 def test_reviewed_profiled_retention_accepts_genuine_factory_checkpoint_pair(reviewed_profiled_retention_artifacts,case):
     before,after = reviewed_profiled_retention_artifacts[case]
@@ -7119,6 +7256,23 @@ def _compare_llama_rich_layouts(standard, layouts, **operands):
         standard, layouts, expected_standard_sha256=_producer_digest(standard.to_dict()),
         expected_field_layouts_sha256=_producer_digest(layouts.to_dict()), **operands,
     )
+
+
+def test_reviewed_saved_llama_rich_layouts_report_row_phases(reviewed_llama_rich_layout_panels):
+    panels = reviewed_llama_rich_layout_panels
+    before, _ = _profile_saved_llama_row_phases(panels.standard)
+    standard = _recommit_profiled_retention(panels.standard, before)
+    after, call = _profile_saved_llama_row_phases(
+        panels.layouts, conditioning_profile="llama-chatml-field-layouts/v1")
+    progress = _add_saved_llama_row_phases(call)
+    layouts = _recommit_profiled_retention(panels.layouts, after)
+    report = _compare_llama_rich_layouts(standard, layouts, **panels.operands)
+    assert report["row_phase_observations"] == {
+        "scope": "saved_bounded_prefill_row_progress", "denominator": 3,
+        "before": None, "after": progress,
+    }
+    assert {row["outcome"] for row in report["generation_disposition_observations"]["after"]["rows"]} == {"abstained"}
+    assert report["loaded_checkpoint_identity_verified"] is report["proof_authority"] is False
 
 
 def test_reviewed_llama_rich_layouts_compare_the_same_full_context(reviewed_llama_rich_layout_panels, monkeypatch):

@@ -37,6 +37,11 @@ _THRESHOLD_PREPARATION_PROFILE = "typed-many-sorted-parametric-counted-preservat
 _THRESHOLD_EXPANDED_CAPACITY = "counted-nat-expanded-capacity/v1"
 _POINTWISE_RELATION_PREPARATION_PROFILE = "typed-same-frame-counted-relation-preservation/v1"
 _POINTWISE_RELATION_THEOREMS = ("authored_pointwise_detail_bound",)
+_POINTWISE_RELATION_PROOF_SCOPE = (
+    "The exact authored same-frame conditional is closed and its ordered-role denotation holds. "
+    "The local Member bound and Detail-to-Member inclusion remain premises. "
+    "This establishes no statutory meaning, source binding, or modal transport."
+)
 _THEOREM_SUFFIXES = (
     "native_value_exact", "native_ast_closed", "denotation_matches_native",
 )
@@ -1008,9 +1013,9 @@ def _build_ast_preservation(preparation, replay, *,
         "proof_scope": (
             "Four exact concrete typed-threshold checks: complete serialized typed-expression value, sorted AST closedness, independent threshold AST denotation versus the unchanged lowering, and equivalence to the independently defined positive Fin(maximum+1) collision contract. Maximum, original request/report and explicit expanded capacity (when selected) are regenerated under the existing finite representation bounds. No fixed-three boundary counterexamples, native TDFOL/parser roundtrip, universal compiler theorem, statutory meaning, source review or model equivalence is established."
             if threshold_domain else
-            "The exact authored same-frame conditional is closed and its ordered-role denotation holds. "
-            "The local Member bound and Detail-to-Member inclusion remain premises. "
-            "This establishes no statutory meaning, source binding, or modal transport."
+            (_POINTWISE_RELATION_PROOF_SCOPE if passed else
+             "Preservation remains unverified for the exact authored same-frame conditional. "
+             "The local Member bound and Detail-to-Member inclusion remain premises.")
             if pointwise_domain else
             "Eight exact concrete positive-quantity checks: the five mixed sorted-AST/renderer/denotation/ordered-role obligations plus exact lowering to the quantity expansion, constructive equivalence to the independent injective Fin witness or enumeration contract, and source denotation versus that finite contract. Original at_least/exactly declaration, threshold, request and seven-file preparation are regenerated. No native TDFOL/parser roundtrip, universal compiler theorem, legal meaning, source review or model equivalence is established."
             if quantity_domain else

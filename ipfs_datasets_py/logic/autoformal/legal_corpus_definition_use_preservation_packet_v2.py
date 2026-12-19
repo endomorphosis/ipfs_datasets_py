@@ -482,6 +482,8 @@ def validate_counted_relation_preservation_packet_v1(
           and receipt["status"] == "concrete_native_preservation_checks_passed"
           and all(receipt[name] is value for name, value in flags.items()),
           "successful concrete counted relation receipt required")
+    _need(receipt["proof_scope"] == native._POINTWISE_RELATION_PROOF_SCOPE,
+          "counted relation proof scope differs from the checked conditional premises")
     _need(receipt["authority"] == AUTHORITY and all(value is False for value in receipt["authority"].values()),
           "counted relation receipt grants unsupported authority")
     for name in ("training_mask", "evaluation_gold_mask"):
