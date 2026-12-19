@@ -819,3 +819,156 @@ def test_proposal_main_proof_limit_counts_utf8_bytes(total_bytes):
         assert result.reasons == ("proof_too_large",)
         assert result.proof_reward is None
         assert inputs == []
+
+
+@pytest.mark.parametrize("change", [
+    "original", "saved-json", "hint", "empty", "missing", "omit-last", "repeat-first",
+    "reorder", "statement", "premises", "foreign-sample", "contract", "task-id",
+    "projection-sample", "projection-spans", "projection-loss", "spec-paths",
+])
+def test_checked_proposal_replays_the_fixed_task_before_lean(change):
+    sample = _sample()
+    task = _task()
+    if change == "saved-json":
+        task = LegalIRLeanTask(**json.loads(json.dumps(task.to_dict())))
+    elif change == "hint":
+        task = LegalIRLeanTask.from_sample(
+            sample, autoencoder_guidance={}, synthesis_hint=SimpleNamespace(
+                hint_id="fixture", action="review_projection_evidence",
+                evidence={"test_loss": 0.25}, target_component="projection.review",
+            ),
+        )
+    rows = list(task.proof_obligations)
+    assert len(rows) > 1
+    if change == "empty":
+        task = replace(task, proof_obligations=[])
+    elif change == "missing":
+        task = replace(task, proof_obligations=None)
+    elif change == "omit-last":
+        task = replace(task, proof_obligations=rows[:-1])
+    elif change == "repeat-first":
+        task = replace(task, proof_obligations=[rows[0], *rows])
+    elif change == "reorder":
+        task = replace(task, proof_obligations=[rows[1], rows[0], *rows[2:]])
+    elif change == "statement":
+        rows[0]["statement"] = "True"
+    elif change == "premises":
+        rows[0]["premise_hints"] = ["unselected_premise"]
+    elif change == "foreign-sample":
+        rows[-1]["sample_id"] = "unrelated"
+    elif change == "contract":
+        rows[0]["metadata"]["contract_id"] = "other"
+    elif change == "task-id":
+        # The proposal echoes the replacement, so checking those two strings is insufficient.
+        task = replace(task, task_id="leanstral-1234567890abcdef")
+    elif change == "projection-sample":
+        task.projection_evidence["sample_id"] = "another"
+    elif change == "projection-spans":
+        task.projection_evidence["source_span_hashes"]["f1"] = "0" * 64
+    elif change == "projection-loss":
+        task.projection_evidence["losses"]["compiler_ir_cross_entropy_loss"] = 1.75
+    elif change == "spec-paths":
+        task.compiler_change_spec["allowed_paths"] = ["other.py"]
+
+    backend, inputs, _ = _bound_registry_backend()
+    observed = validate_leanstral_proposal(
+        task, _proposal(task), proof_sample=sample, lean_kernel_backend=backend,
+        lean_kernel_bounds=_BOUND_LIMITS,
+    )
+    if change in ("original", "saved-json", "hint"):
+        assert observed.accepted and observed.proof_reward is not None
+        assert len(inputs) == len(observed.kernel_receipts) == 1
+        return
+    assert not observed.accepted, (len(inputs), observed.proof_reward)
+    assert not inputs and not observed.kernel_receipts and observed.proof_reward is None
+    assert observed.reasons == ("lean_proposal_task_binding_mismatch",)
+
+
+@pytest.mark.parametrize("change", ["unchanged", "obligation", "projection", "sample", "registry", "submission"])
+def test_proposal_rechecks_current_inputs_after_the_last_check(monkeypatch, change):
+    sample, task = _sample(), _task()
+    key = task.theorem_registry["theorems"][0]["theorem_id"]
+    proposal = _proposal(task, theorem_proofs={key: "by decide"})
+    backend, inputs, _ = _bound_registry_backend()
+    original = backend.run
+
+    def check(request):
+        result = original(request)
+        if len(inputs) == 2:
+            if change == "obligation":
+                task.proof_obligations[0]["statement"] = "another contract"
+            elif change == "projection":
+                task.projection_evidence["sample_id"] = "someone else"
+            elif change == "sample":
+                sample.modal_ir.formulas.clear()
+            elif change == "registry":
+                task.theorem_registry["theorems"].clear()
+            elif change == "submission":
+                proposal.theorem_proofs[key] = "by other_proof"
+        return result
+
+    monkeypatch.setattr(backend, "run", check)
+    observed = validate_leanstral_proposal(
+        task, proposal, proof_sample=sample, lean_kernel_backend=backend,
+        lean_kernel_bounds=_BOUND_LIMITS,
+    )
+    assert len(inputs) == len(observed.kernel_receipts) == 2
+    if change in ("unchanged", "submission"):
+        # The verifier owns its submitted proof map. Its original receipts
+        # cannot authorize the replacement body still held by the caller.
+        assert observed.accepted and observed.proof_reward is not None
+        guidance = leanstral_draft_guidance(task, proposal, observed)
+        assert guidance.trusted is (change == "unchanged")
+    else:
+        assert not observed.accepted
+        assert observed.proof_reward is None
+        assert observed.reasons == ("lean_proposal_inputs_changed",)
+
+
+@pytest.mark.parametrize("change", [
+    "original", "saved-inputs", "unbound-verdict", "missing-proposal", "foreign-task",
+    "replaced-obligation", "foreign-proof", "lost-proof", "different-hints",
+    "receipt", "reward",
+])
+def test_draft_guidance_requires_the_exact_checked_submission(change):
+    task = _task()
+    key = task.theorem_registry["theorems"][0]["theorem_id"]
+    proposal = _proposal(task, theorem_proofs={key: "by decide"})
+    backend, inputs, _ = _bound_registry_backend()
+    validation = validate_leanstral_proposal(
+        task, proposal, proof_sample=_sample(), lean_kernel_backend=backend,
+        lean_kernel_bounds=_BOUND_LIMITS,
+    )
+    assert validation.accepted and len(inputs) == len(validation.kernel_receipts) == 2
+    if change == "saved-inputs":
+        task = LegalIRLeanTask(**json.loads(json.dumps(task.to_dict())))
+        proposal = LeanstralProposal.from_mapping(json.loads(json.dumps(proposal.to_dict())))
+    elif change == "unbound-verdict":
+        validation = LeanstralProofValidation(
+            accepted=True, proof_sha256=validation.proof_sha256,
+            proof_reward=validation.proof_reward, kernel_receipts=validation.kernel_receipts,
+            python_patch_validation=validation.python_patch_validation,
+        )
+    elif change == "missing-proposal":
+        proposal = None
+    elif change == "foreign-task":
+        task = replace(task, task_id="other")
+    elif change == "replaced-obligation":
+        task.proof_obligations[-1]["statement"] = "changed"
+    elif change == "foreign-proof":
+        proposal = replace(proposal, proof="by another_tactic")
+    elif change == "lost-proof":
+        proposal.theorem_proofs.clear()
+    elif change == "different-hints":
+        proposal = replace(proposal, deterministic_rule_hints=({"action": "another_action"},))
+    elif change == "receipt":
+        validation.kernel_receipts[0]["receipt_id"] = "different"
+    elif change == "reward":
+        validation = replace(validation, proof_reward=replace(validation.proof_reward, proof_utf8_bytes=1))
+    guidance = leanstral_draft_guidance(task, proposal, validation)
+    assert len(inputs) == 2
+    if change in ("original", "saved-inputs"):
+        assert guidance.accepted and guidance.trusted
+    else:
+        assert not guidance.trusted and not guidance.accepted
+        assert "lean_proposal_guidance_binding_mismatch" in guidance.validation_reasons
