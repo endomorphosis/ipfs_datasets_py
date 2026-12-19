@@ -23,6 +23,7 @@ from ipfs_datasets_py.logic.deontic.ir import (
     duration_blockers,
 )
 from ipfs_datasets_py.logic.legal_ir.canonical_source_guards import (
+    DEADLINE_QUANTITY_PATTERN,
     DURATION_UNIT as _DURATION_UNIT,
     WITHIN_EVENT_PATTERN,
     unresolved_duration_details,
@@ -483,6 +484,12 @@ _CONSULTATION_TARGET_WORD = (
     r"(?!(?:unless|except|without|absent\s+(?:a|an|the|any|such|this)|if|when|where|provided\s+that|subject\s+to)\b)"
     r"[A-Za-z][A-Za-z0-9'’\-]*"
 )
+_DEADLINE_CLAUSE_END = (
+    rf"\s+and\s+{DEADLINE_QUANTITY_PATTERN}"
+    r"|\s+(?:unless|except|without|absent|if|when|where|provided that|subject to)\b"
+)
+_DEADLINE_END = rf"(?={_DEADLINE_CLAUSE_END}|[,.;]|$)"
+_DEADLINE_END_OR_MODIFIER = rf"(?={_DEADLINE_CLAUSE_END}|[,.;(]|$)"
 _TEMPORAL_PATTERNS = [
     ("deadline", "within_duration", WITHIN_EVENT_PATTERN),
     (
@@ -510,17 +517,20 @@ _TEMPORAL_PATTERNS = [
     (
         "deadline",
         "within_duration",
-        r"\bwithin\s+(\d+\s+(?:(?:business|calendar)\s+)?(?:days?|weeks?|months?|years?)(?:\s+after\s+.+?)?)(?=\s+(?:unless|except|without|absent|if|when|where|provided that|subject to)\b|[,.;]|$)",
+        r"\bwithin\s+(\d+\s+(?:(?:business|calendar)\s+)?(?:days?|weeks?|months?|years?)(?:\s+after\s+.+?)?)"
+        + _DEADLINE_END,
     ),
     (
         "deadline",
         "not_later_than",
-        r"\bnot\s+later\s+than\s+(\d+\s+(?:(?:business|calendar)\s+)?(?:days?|weeks?|months?|years?)(?:\s+after\s+.+?)?)(?=\s+(?:unless|except|without|absent|if|when|where|provided that|subject to)\b|[,.;]|$)",
+        r"\bnot\s+later\s+than\s+(\d+\s+(?:(?:business|calendar)\s+)?(?:days?|weeks?|months?|years?)(?:\s+after\s+.+?)?)"
+        + _DEADLINE_END,
     ),
     (
         "deadline",
         "no_later_than",
-        r"\bno\s+later\s+than\s+(\d+\s+(?:(?:business|calendar)\s+)?(?:days?|weeks?|months?|years?)(?:\s+after\s+.+?)?)(?=\s+(?:unless|except|without|absent|if|when|where|provided that|subject to)\b|[,.;]|$)",
+        r"\bno\s+later\s+than\s+(\d+\s+(?:(?:business|calendar)\s+)?(?:days?|weeks?|months?|years?)(?:\s+after\s+.+?)?)"
+        + _DEADLINE_END,
     ),
     (
         "deadline",
@@ -570,12 +580,13 @@ _TEMPORAL_PATTERNS = [
     (
         "deadline",
         "within_duration",
-        r"\bwithin\s+(\d+\s+hours?)(?=\s+(?:unless|except|without|absent|if|when|where|provided that|subject to)\b|[,.;(]|$)",
+        r"\bwithin\s+(\d+\s+hours?)" + _DEADLINE_END_OR_MODIFIER,
     ),
     (
         "deadline",
         "within_duration",
-        rf"\bwithin\s+((?:every\s+subsequent\s+term\s+of\s+)?{_SPELLED_DURATION}(?:\s*\([^)]*\))?(?:\s+(?:after|for|from|to)\s+.+?)?)(?=\s+(?:unless|except|without|absent|if|when|where|provided that|subject to)\b|[,.;(]|$)",
+        rf"\bwithin\s+((?:every\s+subsequent\s+term\s+of\s+)?{_SPELLED_DURATION}(?:\s*\([^)]*\))?(?:\s+(?:after|for|from|to)\s+.+?)?)"
+        + _DEADLINE_END_OR_MODIFIER,
     ),
 ]
 _DEFINITION_RE = re.compile(
@@ -7164,6 +7175,12 @@ def extract_temporal_constraint_inventory(sentence: str) -> Dict[str, Any]:
             prefix = re.match(r"for\s+", syntax[start:end], re.IGNORECASE)
             if prefix:
                 starts.add(start + prefix.end())
+            if item["temporal_kind"] == "unsupported_deadline_attachment":
+                # Each bound in unresolved coordination belongs to the same
+                # observation. Keep dates and independent temporal anchors.
+                starts.update(start + bound.start() for bound in re.finditer(
+                    DEADLINE_QUANTITY_PATTERN, syntax[start:end], re.IGNORECASE,
+                ))
         details = [item for item in details if item["span"][0] not in starts]
         for item in modifiers:
             start, end = item["span"]

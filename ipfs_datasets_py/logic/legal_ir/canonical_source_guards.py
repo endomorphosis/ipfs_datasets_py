@@ -308,8 +308,14 @@ WITHIN_EVENT_PATTERN = (
     r"(?=\s+(?:unless|except|if|when|where|provided\s+that|subject\s+to)\b|[,.;]|$)"
 )
 _WITHIN_EVENT = re.compile(WITHIN_EVENT_PATTERN, re.IGNORECASE)
-_DEADLINE_QUANTITY = re.compile(
-    rf"\b(?:within|(?:not|no)\s+later\s+than)\s+{_DURATION_AMOUNT}\s+{DURATION_UNIT}\b",
+DEADLINE_QUANTITY_PATTERN = (
+    rf"\b(?:within|(?:not|no)\s+later\s+than)\s+{_DURATION_AMOUNT}\s+{DURATION_UNIT}\b"
+)
+_DEADLINE_QUANTITY = re.compile(DEADLINE_QUANTITY_PATTERN, re.IGNORECASE)
+_DEADLINE_COORDINATION = re.compile(r"\s*,?\s*(and|or)\s+", re.IGNORECASE)
+_DEADLINE_SELECTOR = re.compile(
+    r"\s*,?\s*whichever\s+(?:is|occurs|comes|ends|expires|falls)\s+"
+    r"(?:the\s+)?(?:earlier|later|first|last)\b",
     re.IGNORECASE,
 )
 _DEADLINE_BOUNDARY = re.compile(
@@ -367,6 +373,9 @@ def unresolved_duration_details(source: object, *, typed_temporal_text: str = ""
     The optional temporal text comes from an exact controlled parse or the
     renderer's typed temporal field. It can establish a conjunction boundary
     that a source-only scan would have to leave unresolved.
+    Two complete duration cues joined by "and" establish a conjunction without
+    a typed field. Alternatives and deadline selectors require their own scope
+    and cannot be stored as a flat list of temporal predicates.
     """
     details = [dict(item, temporal_kind="unsupported_day_count_modifier")
                for item in day_count_modifier_details(source)]
@@ -376,10 +385,26 @@ def unresolved_duration_details(source: object, *, typed_temporal_text: str = ""
     syntax = _opaque_quoted_view(source)
     typed_starts, typed_end = _typed_deadline_conjunction(syntax, typed_temporal_text)
     matches = list(_DEADLINE_QUANTITY.finditer(syntax))
+    coordinated_end = 0
     for i, cue in enumerate(matches):
-        if cue.start() in counted:
+        if cue.start() < coordinated_end or cue.start() in counted:
             continue
-        limit = matches[i + 1].start() if i + 1 < len(matches) else len(syntax)
+        following = matches[i + 1] if i + 1 < len(matches) else None
+        limit = following.start() if following else len(syntax)
+        join = _DEADLINE_COORDINATION.fullmatch(syntax, cue.end(), limit) if following else None
+        joined_end = following.end() if join else cue.end()
+        selector = _DEADLINE_SELECTOR.match(syntax, joined_end)
+        if selector or (join and join[1].lower() == "or"):
+            coordinated_end = selector.end() if selector else joined_end
+            details.append({
+                "temporal_kind": "unsupported_deadline_attachment",
+                "span": [cue.start(), coordinated_end],
+                "duration_span": list(cue.span()),
+                "attachment_span": [cue.end(), coordinated_end],
+            })
+            continue
+        if join:
+            continue
         stop = _DEADLINE_BOUNDARY.search(syntax, cue.end(), limit)
         end = stop.start() if stop else limit
         tail = syntax[cue.end():end].rstrip()

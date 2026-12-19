@@ -79,8 +79,8 @@ MEASURED_TYPED_DEONTIC_ADAPTER_RAW_CID: Final = (
 """CIDv1/raw of the current measured typed-deontic adapter module bytes."""
 
 
-ATOM_PROJECTION_REVISION: Final = "ordered-roles-source-bound-qualifiers-citations-counts-direction-purpose-proviso-deadline-attachment-inverted-modals-declarations-source-heads/v38"
-"""Bind each inverted prohibition to the declared actor and predicate in its source."""
+ATOM_PROJECTION_REVISION: Final = "ordered-roles-source-bound-qualifiers-citations-counts-direction-purpose-proviso-deadline-attachment-inverted-modals-declarations-source-heads-temporal-coordination/v39"
+"""Require explicit conjunctive deadline bounds and surface unresolved alternatives."""
 
 
 def _compiler_configuration_payload() -> dict[str, object]:

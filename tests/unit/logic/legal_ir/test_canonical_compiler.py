@@ -3031,6 +3031,92 @@ def test_deadline_attachment_respects_verified_neighbor(phrase):
     assert text[issue.start:issue.end] == phrase
 
 
+@pytest.mark.parametrize("phrase", [
+    "within 10 days, or within 3 days",
+    "within 10 days, OR within 3 days, whichever is later",
+    "within 10 days, whichever occurs first",
+    "within 10 days, whichever is later",
+])
+@pytest.mark.parametrize("allow_partial", [False, True])
+def test_alternative_deadlines_cannot_compile_as_a_conjunction(phrase, allow_partial):
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import extract_temporal_constraint_details
+
+    source = f"The agency must file notice {phrase}."
+    result = CanonicalCompiler().compile(_request(
+        source, vocabulary=_vocabulary(qualifiers=("within_10_days", "within_3_days")),
+        allow_explicit_partial=allow_partial,
+    ))
+    assert result.canonical_ir is None
+    issue, = [
+        item for item in result.unsupported_semantics
+        if item.code == "typed_deontic.unrepresented_deadline_attachment"
+    ]
+    assert source[issue.start:issue.end] == phrase
+    observed, = extract_temporal_constraint_details(source)
+    assert observed["temporal_kind"] == "unsupported_deadline_attachment"
+    assert observed["raw_text"] == phrase
+
+
+def test_alternative_deadlines_do_not_remove_an_independent_duty():
+    phrase = "within 10 days, or within 3 days"
+    source = f"The agency must file notice {phrase}; Company A shall submit backup report."
+    result = CanonicalCompiler().compile(_request(
+        source, vocabulary=_vocabulary(qualifiers=("within_10_days", "within_3_days")),
+        allow_explicit_partial=True,
+    ))
+    assert result.canonical_ir.rules == (CanonicalRule("O", "company_a", "submit", "backup_report"),)
+    issue, = result.unsupported_semantics
+    assert issue.code == "typed_deontic.unrepresented_deadline_attachment"
+    assert source[issue.start:issue.end] == phrase
+
+
+def test_alternative_deadline_blocks_stale_projection_and_proof_readiness():
+    from dataclasses import replace
+
+    from ipfs_datasets_py.logic.deontic.formula_builder import build_deontic_formula_record_from_ir
+    from ipfs_datasets_py.logic.deontic.ir import LegalNormIR
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import extract_normative_elements
+
+    source = "The agency must file notice within 10 days, or within 3 days."
+    element, = extract_normative_elements(source)
+    norm = LegalNormIR.from_parser_element(element)
+    stale = replace(norm, field_spans={}, temporal_constraints=[], quality=replace(
+        norm.quality, parser_warnings=[], promotable_to_theorem=True, export_readiness={"blockers": []},
+    ))
+    issue = "unrepresented_deadline_attachment"
+    assert not stale.proof_ready and stale.decoder_requires_validation
+    assert issue in stale.blockers
+    assert issue in build_deontic_formula_record_from_ir(stale)["blockers"]
+    with pytest.raises(CanonicalContractError, match="unsupported semantics"):
+        project_legal_norms((stale,), _vocabulary(qualifiers=("within_10_days", "within_3_days")))
+
+
+def test_deadline_conjunction_preserves_both_bounds_through_reconstruction():
+    from ipfs_datasets_py.logic.legal_ir.canonical_decompiler import decompile_rule
+
+    compiler = CanonicalCompiler()
+    vocabulary = _vocabulary(qualifiers=("within_10_days", "within_3_days"))
+    original = compiler.compile(_request(
+        "The agency must file notice within 10 days, and within 3 days.",
+        vocabulary=vocabulary,
+    ))
+    assert original.status is OperationStatus.SUCCESS
+    rule, = original.canonical_ir.rules
+    assert rule.temporal == ("within_10_days", "within_3_days")
+    recovered = compiler.compile(_request(decompile_rule(rule), vocabulary=vocabulary))
+    assert recovered.status is OperationStatus.SUCCESS
+    assert recovered.canonical_ir == original.canonical_ir
+
+
+def test_alternative_deadline_words_inside_a_quoted_title_are_literal():
+    object_atom = 'notice_titled_"within_10_days,_or_within_3_days"'
+    vocabulary = _vocabulary(objects=(object_atom,), qualifiers=("within_10_days", "within_3_days"))
+    source = 'The agency must file notice titled "Within 10 days, or within 3 days".'
+    result = CanonicalCompiler().compile(_request(source, vocabulary=vocabulary))
+    assert result.status is OperationStatus.SUCCESS
+    assert result.canonical_ir.rules == (CanonicalRule("O", "agency", "file", object_atom),)
+
+
 @pytest.mark.parametrize("allow_partial", [False, True])
 @pytest.mark.parametrize("clause, operator", [
     ("Nor shall the officer deny access", "F"),

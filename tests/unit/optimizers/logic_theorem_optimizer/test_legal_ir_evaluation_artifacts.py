@@ -2471,6 +2471,59 @@ def test_reviewed_retention_rejects_tampered_scores_even_after_resealing(reviewe
         _compare_reviewed_retention(before, type(after).from_dict(offered))
 
 
+@pytest.mark.parametrize("field,replacement", [("denominator", 3.0), ("legal_admission_or_proof_authority", 0)])
+def test_reviewed_retention_refuses_saved_metrics_with_different_json_types(
+        reviewed_retention_artifacts, field, replacement):
+    before, after, _ = reviewed_retention_artifacts
+    offered = after.to_dict()
+    payload = offered["compiler_artifact"]["reviewed_source_span_producer_evaluation"]
+    report = payload["comparison"]
+    assert report[field] == replacement and type(report[field]) is not type(replacement)
+    report[field] = replacement
+    offered["metrics"]["complete_norm_payload"] = deepcopy(report)
+    changed = _reseal_reviewed_retention(after, offered)
+
+    with pytest.raises(ValueError, match="stored retention scores differ from complete rescoring"):
+        _compare_reviewed_retention(before, changed)
+
+
+@pytest.mark.parametrize("evidence_role", ["producer_outputs", "raw_generation_outputs"])
+def test_reviewed_retention_requires_exact_json_types_in_generation_join(
+        reviewed_source_contrast_controls, evidence_role):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_evaluation_cache import _canonical_json
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_semantic_metrics import evaluate_complete_norm_payloads
+    from tests.unit.optimizers.logic_theorem_optimizer.test_autoencoder_training_worker import _CompleteReviewedByteTokenizer
+
+    before = reviewed_source_contrast_controls["complete"]
+    offered = before.to_dict()
+    payload = offered["compiler_artifact"]["reviewed_source_span_producer_evaluation"]
+    call = offered["metadata"]["source_generation_observation"]["last_call"]
+    raw = call["raw_generation_outputs"]
+    index = min(range(len(raw)), key=lambda item: len(raw[item]["generated_token_ids"]))
+    outputs = payload["producer_outputs"]
+    outputs[index]["candidate"]["assumptions"] = [1]
+    call["producer_outputs"] = deepcopy(outputs)
+    raw[index]["candidate"] = deepcopy(outputs[index]["candidate"])
+    call[evidence_role][index]["candidate"]["assumptions"] = [True]
+    text = _canonical_json(raw[index]["candidate"])
+    tokenizer = _CompleteReviewedByteTokenizer()
+    raw[index]["generated_text"] = text
+    raw[index]["generated_token_ids"] = [
+        tokenizer.bos_token_id, *tokenizer.encode(text), tokenizer.eos_token_id,
+    ]
+    assert len(raw[index]["generated_token_ids"]) <= payload["configuration"]["input_profile"]["max_output_tokens"]
+    report = evaluate_complete_norm_payloads([
+        dict(case_id=row["id"], reference=row["canonical_ir"], candidate=output["candidate"], outcome=output["outcome"])
+        for row, output in zip(payload["reference_population"], outputs, strict=True)
+    ])
+    payload["comparison"] = report
+    offered["metrics"]["complete_norm_payload"] = deepcopy(report)
+    changed = _reseal_reviewed_retention(before, offered)
+
+    with pytest.raises(ValueError, match="normal retention outputs differ from observed generation"):
+        _compare_reviewed_retention(before, changed)
+
+
 def test_reviewed_retention_requires_independent_full_artifact_pins(reviewed_retention_artifacts):
     before, after, _ = reviewed_retention_artifacts
     with pytest.raises(ValueError, match="independent retention artifact commitment differs"):
