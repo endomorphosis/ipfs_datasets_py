@@ -1518,6 +1518,215 @@ def _indexed_comparisons(output, requests, toolchain, *, trailing_guard=False, i
     return groups
 
 
+def _definition_occurrence(release_id, interval):
+    """Keep the quoted tail separate from any leading words about scope."""
+    from ipfs_datasets_py.logic.autoformal import uscode_definitions as defs, uscode_roundtrip as rt
+
+    text = interval["source_text"]
+    matches = list(defs._CUE.finditer(text))
+    _require(len(matches) == 1 and matches[0]["curly"], "expected_one_quoted_definition")
+    match, = matches
+    start = match.start("curly") - 1
+    literal = text[start:]
+    parts = rt._DEF_WORDING.fullmatch(literal)
+    _require(parts and parts[1] == match["curly"] and parts[2] == match["cue"]
+             and parts[2] in rt._DEF_CUES.values() and not _CUE_PATTERN.search(text),
+             "unsupported_definition_surface")
+    head, cue, body = parts.groups()
+    _require(not re.search(r'[“”".;:—\r\n]', head + body)
+             and not re.search(r"(?:^| )\([A-Za-z0-9]+\)(?: |$)", body)
+             and not re.search(r"\b(?:except|unless|if|other than|subject to|notwithstanding|excluding|"
+                               r"section|subsection|chapter|paragraph|clause|title|article|includes?|"
+                               r"does not include|means|defined|referred to)\b", body, re.I)
+             and all(c["kind"] == "defined_term" for c in defs.context.source_cues(body)),
+             "definition_needs_context")
+    _require(len(body.encode()) <= defs._MAX_LITERAL_BYTES and start <= 16384 and
+             not re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", text[:start]), "unsupported_definition_literal")
+    selector = interval["selector"]
+    occurrence = selector["source_span_id"] + ":" + str(match.start("curly"))
+    readings = defs._readings(text, match.end()+1, len(text)-1)
+    record = {"id": occurrence, "end": len(text), "text_sha256": selector["source_text_sha256"],
+              "head": defs._span(text, *match.span("curly")), "cue": defs._span(text, *match.span("cue")),
+              "operator": defs._OPERATORS[cue], "readings": readings, "gaps": [],
+              "frame": _digest(dict(release=release_id, occurrence=occurrence, selector=selector)),
+              "domain": "selected_quoted_suffix_only", "governing_scope_selected": False,
+              "status_and_surroundings_verified": False}
+    for name in readings:
+        labels = [head.casefold()] + [p["text"].casefold() for p in defs._parts(record, name)]
+        _require(len(set(labels)) == len(labels), "repeated_definition_role")
+        try:
+            # Check both finite languages, including the longer counterfactuals.
+            term = rt._definition_language(literal, "encode", name)[3]
+            inverse = rt._definition_language(term, "decode")[3]
+        except ValueError as exc:
+            raise Refusal("unsupported_definition_copy_language") from exc
+        _require(inverse == literal, "nonliteral_definition_roundtrip")
+    return record, defs._span(text, start, len(text))
+
+
+_DEFINITION_NS = "LegalNativeAstPreservation.DefinitionDecoder"
+_DEFINITION_BYTES = """
+def serializedUTF8 (fragments : List String) : List UInt8 :=
+  fragments.foldr (fun s tail => s.toByteArray.data.toList ++ tail) []
+"""
+
+
+def _definition_bytes(text, start, spans, label):
+    """Recover the exact suffix from independent source cuts. Preserve the prefix as data."""
+    from ipfs_datasets_py.logic.formalization.autoencoder.native_family_lean_emitters import string
+
+    fragments, cursor = [], start
+    for span in spans:
+        left, right = span["char_start"], span["char_end"]
+        _require(cursor < left < right and text[left:right] == span["text"], "stale_definition_segment")
+        fragments.extend([text[cursor:left], span["text"]])
+        cursor = right
+    fragments.append(text[cursor:])
+    _require(b"".join(x.encode() for x in fragments) == text[start:].encode(), "different_definition_bytes")
+    suffix = "[" + ", ".join(map(string, fragments)) + "]"
+    prefix = string(text[:start])
+    return (f"namespace {label}\ndef leadingMetadata : String := {prefix}\n"
+            f"theorem suffix_bytes : serializedUTF8 (verbalize emitted) = serializedUTF8 {suffix} :=\n"
+            "  congrArg serializedUTF8 literal_roundtrip\n#print axioms suffix_bytes\n"
+            "theorem with_metadata : serializedUTF8 (leadingMetadata :: verbalize emitted) =\n"
+            f"    serializedUTF8 ({prefix} :: {suffix}) :=\n"
+            "  congrArg (fun s => serializedUTF8 (leadingMetadata :: s)) literal_roundtrip\n"
+            f"#print axioms with_metadata\nend {label}\n")
+
+
+def _definition_alternative(interval, record, suffix, name, toolchain):
+    from types import SimpleNamespace
+    from ipfs_datasets_py.logic.autoformal import uscode_definitions as defs, uscode_roundtrip as rt
+
+    text = interval["source_text"]
+    ctx = SimpleNamespace(key=interval["selector"]["source_span_id"], row=dict(text=text, sha256=record["text_sha256"]))
+    projection = defs.lower_reading(ctx, record, name)
+    _require(projection["status"] == "candidate" and defs.reconstruct(projection) == dict(
+        operator=record["operator"], head=record["head"], body=record["readings"][name]), "definition_projection_drift")
+    shared, module, meta = defs._preservation(projection, toolchain)
+    arguments = defs._parts(record, name)
+    op = record["readings"][name]["op"]
+    term = rt.definition_term(record["operator"], record["head"]["text"], op, [s["text"] for s in arguments])
+    row = dict(id=record["id"] + "/" + name, source=record["id"], instance=meta["instance"], scope=record["frame"],
+               split="train", operator=record["operator"], mode=op, reading=name, term=term, wording=suffix["text"],
+               normalized=suffix["text"], span_sha256=record["text_sha256"],
+               roles=[e["symbol"] for e in projection["occurrences"]])
+    _require(rt._binding(row, term) and rt.definition_prose(term) == suffix["text"], "unbound_definition_term")
+    section, goals = rt._definition_term_check(row, term, recovered=suffix["text"])
+    label = goals[0].split(".")[-2]
+    rivals = []
+    if name == "coordinated":
+        from ipfs_datasets_py.logic.autoformal import uscode_proof_feedback as feedback
+
+        rivals = list(feedback._rivals(row))
+        for rival in rivals:
+            proof, key = feedback._counterexample(row, label, rival)
+            section += proof
+            goals.extend((key + "_bound", key))
+    section += _definition_bytes(text, suffix["char_start"], [record["head"], *arguments], label)
+    goals.extend(f"{_DEFINITION_NS}.{label}.{k}" for k in ("suffix_bytes", "with_metadata"))
+    return shared, module, section, dict(row=row, projection=projection, preservation=meta,
+                                         rivals=rivals, goals=meta["theorems"] + goals)
+
+
+def _definition_module(programs, goals):
+    """Assemble a standalone Lean input from existing native and verbalizer modules."""
+    from ipfs_datasets_py.logic.autoformal import uscode_definitions as defs, uscode_roundtrip as rt
+
+    if not programs:
+        return None
+    common = programs[0][0]
+    prelude = common["LegalNativeAstPreservation/Prelude.lean"]
+    denotation = common["LegalNativeAstPreservation/Semantics.lean"]
+    _require(all(program[0] == common for program in programs)
+             and denotation.startswith("import LegalNativeAstPreservation.Prelude\n")
+             and rt._DEFINITION_LEAN.startswith("import USCode\nnamespace " + _DEFINITION_NS + "\n"),
+             "incompatible_definition_modules")
+    goals.extend(_DEFINITION_NS + "." + key for key in ("semantic_roundtrip", "well_scoped"))
+    lines = [prelude, denotation.partition("\n")[2], defs._WITNESS]
+    lines.extend(instance for _, instance, _ in programs)
+    lines.extend((rt._DEFINITION_LEAN.partition("\n")[2], _DEFINITION_BYTES))
+    lines.extend(section for _, _, section in programs)
+    lean = "\n".join([*lines, "end " + _DEFINITION_NS + "\n"])
+    _require(len(set(goals)) == len(goals) == lean.count("\n#print axioms "), "definition_goal_roster")
+    return lean
+
+
+def _definition_intervals(view, requested):
+    observed = {}
+    for parent in view["results"]:
+        for interval in parent["spans"]:
+            selector = interval["selector"]
+            key = (parent["entry_cid"], selector["source_span_id"])
+            if key not in requested:
+                continue
+            text = interval["source_text"]
+            _require(selector == requested[key] and key not in observed and parent["split"] == "train"
+                     and selector["shard_sha256"] == view["shard_sha256"]
+                     and selector["source_text_sha256"] == hashlib.sha256(text.encode()).hexdigest()
+                     and interval["char_end"] - interval["char_start"] == len(text)
+                     and interval["byte_end"] - interval["byte_start"] == len(text.encode()),
+                     "definition_span_drift")
+            observed[key] = dict(interval=interval, parent={k: v for k, v in parent.items() if k != "spans"})
+    _require(observed.keys() == requested.keys(), "missing_definition_occurrence")
+    return [observed[key] for key in requested]
+
+
+def prepare_indexed_definition_review(selectors, *, relative_path, revision, release_root, partitions, toolchain):
+    """Reopen up to 24 TRAIN occurrences on one local ipfs_uscode shard.
+
+    Keep all structural readings, including the unparsed predicate. A prefix
+    is literal reconstruction metadata, never a governing-scope decision.
+    Return uncompiled Lean and per-reading obligations for the existing
+    verifier. This local operation has no expert or publication authority.
+    """
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
+
+    _require(type(selectors) in (list, tuple) and 1 <= len(selectors) <= 24, "bounded_definition_selection_required")
+    _require(type(toolchain) is str and len(toolchain) <= 128 and gate.shared._TOOLCHAIN.fullmatch(toolchain),
+             "pinned_toolchain_required")
+    _require(type(revision) is str and re.fullmatch("[0-9a-f]{40}", revision), "pinned_revision_required")
+    requested = {}
+    for selector in selectors:
+        ingest.validate_uscode_span_selector(selector)
+        key = (selector["entry_cid"], selector["source_span_id"])
+        _require(key not in requested, "duplicate_definition_occurrence")
+        requested[key] = selector.copy()
+    view = ingest.inspect_local_uscode_train_shard(
+        relative_path, partitions=partitions, release_root=release_root, repo_id="justicedao/ipfs_uscode",
+        revision=revision, include_span_text=True)
+    _require(view["schema"] == "uscode-training-shard-view/v1" and view["shard"] == relative_path
+             and view["release_id"] == f"hf:justicedao/ipfs_uscode@{revision}#manifest-sha256:{view['manifest_sha256']}"
+             and view["span_text_included"] is True and view["population"]["split"] == "train"
+             and view["population"]["partitions_sha256"] == partitions.sha256
+             and view["population"]["inventory_sha256"] == partitions.inventory.sha256, "definition_source_drift")
+    rows = _definition_intervals(view, requested)
+    programs, goals = [], []
+    for item in rows:
+        interval = item["interval"]
+        item["readings"] = []
+        try:
+            record, suffix = _definition_occurrence(view["release_id"], interval)
+        except Refusal as exc:
+            item.update(status="refused", reason=str(exc))
+            continue
+        item.update(status="conditional", prefix=interval["source_text"][:suffix["char_start"]],
+                    record=record, suffix=suffix)
+        for name in sorted(record["readings"]):
+            shared, instance, section, evidence = _definition_alternative(interval, record, suffix, name, toolchain)
+            item["readings"].append(evidence)
+            programs.append((shared, instance, section))
+            goals.extend(evidence["goals"])
+    lean = _definition_module(programs, goals)
+    return dict(schema="legal-uscode-indexed-definition-readings/v1", toolchain=toolchain, index_accessed=True,
+                release_id=view["release_id"], shard=relative_path, shard_sha256=view["shard_sha256"],
+                population=view["population"], rows=rows, lean=lean, obligations=goals,
+                lean_sha256=hashlib.sha256(lean.encode()).hexdigest() if lean else None,
+                legal_authority=False, semantic_acceptance=False, governing_scope_selected=False,
+                admitted=False, proof_authority=False, training_qualified=False, lean_checked=False,
+                formalized=False, model_executed=False, house_comparison_performed=False, span_isolation_verified=False)
+
+
 def _indexed_pins():
     from ipfs_datasets_py.logic.autoformal import uscode_ingest
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import (

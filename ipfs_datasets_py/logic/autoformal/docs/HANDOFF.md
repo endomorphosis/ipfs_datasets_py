@@ -1,5 +1,11 @@
 # Current handoff
 
+## Find a quoted definition by its training rank
+
+Use the [indexed definition guide](guides/uscode_source_coordinates.md#recover-a-quoted-definition-from-the-training-index) to reopen a passage, keep its competing readings and find the Lean files. The lookup joins 6,271 readings to 5,560 distinct intervals and points to 60 model checkpoints. The longer experiment selected the control without proof rewards. Neither experiment met the development thresholds. Preserve these checkpoints as experiments.
+
+Before reusing compact source receipts after a worker or span change, [preview both dependency chains](guides/legal_compact_content_source_binding_v1.md#follow-simultaneous-worker-and-span-changes). Match the producer, its callers and the original receipt separately.
+
 ## Preserve existing Hub destinations in large releases
 
 Follow the [shared outbox checks](OPERATIONS.md#verify-a-destination-missing-from-a-hub-summary).

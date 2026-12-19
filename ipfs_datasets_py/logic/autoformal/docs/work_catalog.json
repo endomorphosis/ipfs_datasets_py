@@ -11827,7 +11827,7 @@
       "successor_evidence_id": "parent-shared-native-20261020-01"
     }
   ],
-  "last_updated_at_utc": "2026-12-19T12:20:56+00:00",
+  "last_updated_at_utc": "2026-12-19T14:24:21+00:00",
   "limits": [
     "Selected current owners and selected evidence references; a curated navigation catalog, not an exhaustive audit or a second task board.",
     "Recorded hashes are historical observations. Check validates explicit paths/APIs, not numerical qualification.",
@@ -42150,6 +42150,17 @@
       "required_for_catalog_check": false,
       "root": "artifact_workspace",
       "scope": "Six blank Title 10 returns from the two pinned packets, 54 focused current CLI tests, and 126 current saved Hammer disposition tests. Reviewer authentication, statutory decisions and native execution are outside these engineering runs.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "evidence_ordinal": 738,
+      "id": "ipfs-uscode-quoted-definitions-and-compact-replay-v1",
+      "observed_bytes": 52971,
+      "observed_sha256": "1458fee5eef592af2356aca91d403f057865810cb572cd5270c818849075e36a",
+      "path": "/home/barberb/lift_coding/workspace/uscode-native-release-ziDJfHBK/ipfs_uscode/ipfs-uscode-quoted-definitions-and-compact-replay-v1.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "Matched 6,271 quoted readings on 5,560 TRAIN intervals to published Lean records and 60 checkpoints. Rechecked nine readings on six of those intervals and repaired both compact producer chains. Neither model comparison qualified. Legal meaning remains open.",
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
     }
   ]
