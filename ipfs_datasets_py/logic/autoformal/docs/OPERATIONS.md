@@ -106,6 +106,16 @@ local copies. Archival does not grant approval for training or legal use.
 
 ### Stage a finished U.S. Code release
 
+Start with [v5 inference and training](guides/uscode_source_coordinates.md#run-the-v5-paired-decoders-on-cpu).
+Stage the pinned download with `--stage-project` outside the download
+root. Keep its build and reader outputs together. When auditing the
+provision update, preserve the v3 group tables and the separate
+[v4 coverage delta](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/cfe1443f5d25743e095670632abac49b801a7363/releases/uslm-119-102-files-v1/evidence/coverage/v4/README.md). Archive weights as JSON beside their
+parent and selection records. Publish Lean as individual UTF-8 files
+beside their indexes and readbacks. Treat every later observation as a
+new version. Verify unauthenticated retrieval and reloading before
+advancing the release links.
+
 For the v4 client see [the named layout release](guides/uscode_source_coordinates.md#decode-a-list-with-a-printed-lead).
 Pin the client, manifest and payload revisions together. For a new
 release, verify anonymous restoration, both inference directions,

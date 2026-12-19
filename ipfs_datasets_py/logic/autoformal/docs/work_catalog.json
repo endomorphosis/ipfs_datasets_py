@@ -11872,7 +11872,7 @@
     {
       "id": "uslm-119-102-development",
       "path": "docs/autoformalization/evidence/legal-ir-uslm-119-102.json",
-      "scope": "All USLM members inventoried. Narrow self-supervised development subset, explicit interpretations, finite checks and current Lean receipts. No statutory gold or corpus acceptance.",
+      "scope": "USLM 119-102 inventory and occurrence coverage, alternative readings, Lean proof receipts and 15 paired CPU profiles with reproducible training and reload checks. Legal interpretation and corpus acceptance remain open.",
       "status": "selected_development_observations_only",
       "root": "datasets_repository",
       "required_for_catalog_check": true

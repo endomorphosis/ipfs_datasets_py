@@ -768,6 +768,53 @@ can change the request fingerprints and theorem names. A matching
 byte count alone cannot transfer proof credit. Keep the original
 records and qualify any new outputs separately.
 
+## Run the v5 paired decoders on CPU
+
+Use the [single provision walkthrough](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/ae3566a53725e5eadd9af6d4e3de6a087e4b489f/releases/uslm-119-102-files-v1/unified/v1/README.md) for the smallest example.
+It downloads 69 files (10.29 MB) plus dependencies. The
+[Title 2 declaration](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/2a25136963d16c9eedc618b7508bc3847e4e81ae/releases/uslm-119-102-files-v1/unified/v1/example/Candidate.lean) is standalone Lean 4.34.1.
+The [file and lookup guide](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/2a25136963d16c9eedc618b7508bc3847e4e81ae/releases/uslm-119-102-files-v1/unified/v1/README.md) explains how the same constructor
+appears inside a [sharded proof module](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/842393f3860bb6aec0e8588b9327a221e74d8a82/releases/uslm-119-102-files-v1/effects/v1/proofs/lean). Downloading a single
+row does not require a full library, Git checkout or archive extraction.
+
+| Task | Where to start |
+|---|---|
+| Encode a sentence, extract a saved declaration, or decode a generated file | [Inference and CPU training](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/ae3566a53725e5eadd9af6d4e3de6a087e4b489f/releases/uslm-119-102-files-v1/unified/v1/README.md) |
+| Inspect the visible source and all candidate definitions for one phrase | [Ambiguous reference](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/2a25136963d16c9eedc618b7508bc3847e4e81ae/releases/uslm-119-102-files-v1/unified/v1/README.md#inspect-a-genuinely-ambiguous-reference) |
+| Fine-tune any supported profile and resume from a JSON overlay | [All 15 profiles](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/1bb54cd8240943dddb47e5a6b913082e721909a4/releases/uslm-119-102-files-v1/unified/v1/replay/README.md) |
+| Reproduce the validation scores and check the 30 example overlays | [Training and reload](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/1bb54cd8240943dddb47e5a6b913082e721909a4/releases/uslm-119-102-files-v1/unified/v1/replay/README.md#continue-training) |
+| Find missing source parts or identify a successful rule after a wrong prediction | [Coverage replay](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/cfe1443f5d25743e095670632abac49b801a7363/releases/uslm-119-102-files-v1/evidence/coverage/v4/README.md) |
+
+With the verified v5 download, use `--profile effect --feedback-arm locked`
+to select the provision checkpoint fixed before protected inference.
+Omitting the arm loads the earlier width-32 scale model. The following
+lookup uses the recorded declaration without a neural call. The inverse
+model takes only its constructor. Both model directions use the profile
+codec. They do not accept arbitrary Lean files.
+
+```python
+import os
+from pathlib import Path
+from ipfs_datasets_py.logic.autoformal import uscode_roundtrip as pairs
+
+root = Path(os.environ["ROOT"])
+saved = pairs.read_published_effect(root, "usc02.xml:645:0")
+model = pairs.load_paired_release(root, "effect", feedback_arm="locked")
+assert saved["checkpoint_sha256"] == model["descriptor"]["sha256"]
+reverse = pairs.predict_paired(model, "effect", saved["term"], "decode")
+assert reverse["generated"]
+forward = pairs.predict_paired(model, "effect", reverse["value"], "encode")
+assert forward["value"] == saved["term"]
+print(saved["declaration_origin"], reverse["value"])
+```
+
+A cycle through a wrong target can return the original words. Check
+the forward term, the independent reverse target and each cycle. A
+source-linked rule can preserve a term when a model fails. Its origin
+remains `rule` even if that term passes Lean and the reverse model.
+For the 32-wide training trajectory, proof choices and held-out results
+see [training history](../TRAINING_HISTORY.md#provision-effects-and-reload-checks).
+
 ## Use the pretrained USLM models and plain Lean sources
 
 Start from the [model card](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/84c55ea488eb49223cba3d2dee3c77b15334cdbb/README.md)
@@ -1288,6 +1335,36 @@ The native module checks literal fields, an origin-relative claim and a finite c
 The `effect` profile loads the continued 32-wide development checkpoint by SHA-256. `load_effect_scale` can select earlier widths and stages explicitly. Under `effects/v1`, use `scale/index.json` for lineage and reported metrics, `scale/*.json` for JSON tensor files and `pairs/{train,validation}.jsonl` for the fixed two-way examples. Keep `--model-dir` at the parent of `effects`. The ordinary `encode`, `decode`, `roundtrip`, `score` and `fit` commands use the same API as the other profiles. `retrain --from-scratch --output NEW_DIRECTORY` runs the initial 12 epochs and 16 aligned epochs. Omitting `--from-scratch` starts at the pinned first stage. The output must be outside the downloaded tree. Compare `exact_weights` and the 73 validation pairs. The 8- and 16-wide development controls use `replay_effect_scale(directory, out=..., from_scratch=True, hidden=8)` or `hidden=16`. These hidden sizes name GRU widths, separate from the shared semantic latent dimensions.
 
 ## Audit group coverage by source part
+
+### Count checked provision occurrences
+
+The [provision update](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/cfe1443f5d25743e095670632abac49b801a7363/releases/uslm-119-102-files-v1/evidence/coverage/v4/README.md) is a sparse join against all 58 v3
+tables. It includes `effects.tsv`, `remaining.tsv` and `summary.json`.
+Use an empty output path and keep the versioned inputs distinct.
+
+```python
+from ipfs_datasets_py.logic.autoformal.corpus_index import published_provision_coverage
+
+summary = published_provision_coverage(root, coverage=coverage_v3_dir, out=output_dir)
+c = summary["counts"]
+assert c["parts"] == c["union_with_rules"] + c["remaining"] == 771908
+assert c["declarations"] == c["added"] + c["overlap"] == 8224
+assert c["added"] == c["additional_exact_forward"] + c["additional_rule_only"] == 2112
+```
+
+The audit joins the earlier line hash, exact text, coordinates, graph,
+model prediction, Lean constructor and recorded readback. For a miss,
+compare `usc10.xml:24321:0` with `usc02.xml:645:0`. The first comes
+from a rule. The second matches the predicted term exactly. Of the
+2,112 additions, 2,051 matched both targets, four matched only the
+forward target and 57 used a rule after a forward miss. The 6,112 other
+declarations overlap prior observations. Current coverage is 704,424
+distinct occurrences, including structural and partial observations.
+Both the 64,569 remaining outside the grouped inventory and the 2,915
+enrolled without checked declarations remain visible. Even a counted
+occurrence may have unresolved legal meaning.
+
+### Reproduce the earlier grouped counts
 
 Use the [public 58-book index and replay commands](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/96ae41d76ab550cb2440db0962285930da1cffb9/releases/uslm-119-102-files-v1/evidence/coverage/v1/README.md)
 to look up one title or regenerate every TSV. Read the columns as

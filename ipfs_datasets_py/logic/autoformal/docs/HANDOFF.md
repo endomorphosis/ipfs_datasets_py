@@ -1679,6 +1679,21 @@ process fixture and establish no new native or statutory result.
 
 ## USLM 119-102
 
+Start at the [v5 CPU guide](guides/uscode_source_coordinates.md#run-the-v5-paired-decoders-on-cpu).
+The development record now includes `paired_cpu_v5`, `provision_effects_v1`
+and `provision_coverage_v4`. All 15 public examples reproduced both ways.
+The provision model matched 34 of 36 holdout pairs. The proof-feedback
+arm lost a validation match relative to the frozen parent. Keep the
+deterministic grammar and learned results separate.
+
+Use the [remaining source parts](guides/uscode_source_coordinates.md#count-checked-provision-occurrences)
+when extending the grammar. The combined occurrence ledger now counts
+704,424 of 771,908 parts. The 67,484 remaining include 2,915 prior group
+attempts without checked declarations. Occurrence coverage includes
+partial observations. For alternative definitions retain each assumption
+and the context under which opposition can occur. Neither word identity
+nor a definition lookup selects a controlling norm.
+
 [Use the named layout reader](guides/uscode_source_coordinates.md#decode-a-list-with-a-printed-lead)
 for lists with an operative lead or postposed cue. The v4 profile
 keeps the same 14 model checkpoints. The [public walkthrough](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/bdd8897d927e4a5a0b0d9123317ce58a1e6cebc5/releases/uslm-119-102-files-v1/readings/v1/README.md)
@@ -1690,7 +1705,7 @@ does not predict the binding. `public_group_build_v4` records the
 
 For the separate [recovery of previously refused lists](guides/uscode_source_coordinates.md#check-a-previously-refused-list)
 use `list_followup_v1` and `group_coverage_v3`. The model is unchanged.
-Of 771,908 classified parts, 69,596 remain beyond the earlier index and
+Before the provision update, 69,596 of 771,908 parts were beyond the earlier index and
 checked groups. Of these, 66,681 have no enrolled group. The remaining
 2,915 are attached to attempts without a checked declaration. Preserve
 the older observations when adding a more specific interpretation.

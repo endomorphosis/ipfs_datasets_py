@@ -894,6 +894,55 @@ keeps the original evaluation, lock, proof and checkpoint identities.
 
 ## USLM 119-102 conditional round trips
 
+### Provision effects and reload checks
+
+[Validation and retraining commands](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/1bb54cd8240943dddb47e5a6b913082e721909a4/releases/uslm-119-102-files-v1/unified/v1/replay/README.md) use the v5 runtime.
+Read `paired_cpu_v5`, `provision_effects_v1` and `provision_coverage_v4`
+in the [release evidence](../../../../docs/autoformalization/evidence/legal-ir-uslm-119-102.json).
+The 6,015 validation pairs cover 15 specialized decoders. Independent
+exact matches were 5,765 forward, 5,806 reverse and 5,691 in both
+directions. The two cycles matched 5,730 through Lean and 5,702 through
+text. Count validation pairs separately from corpus occurrences.
+Teacher-forced losses use each codec's tokens. The replay reloaded
+two consecutive 16-row training windows per profile. It preserved
+the released parents, including all misses.
+
+For provision effects, the source grammar produced 8,224 candidates.
+After source binding, exposure, overlap and duplicate checks, the
+splits contained 3,826 training, 73 validation, 35 canary and 36 holdout
+rows. The narrow recurrent widths here are unrelated to the 8D, 384D,
+768D and 4096D semantic encoders.
+
+| Width | Initial dual validation matches | After alignment |
+|---:|---:|---:|
+| 8 | 0 | 1 |
+| 16 | 56 | 54 |
+| 32 | 69 | 70 |
+
+Training the width-32 model from scratch reproduced the tensor hashes
+after 1,440 initial and 1,920 aligned updates. The same 73 rows served
+for development. The head-zeroed and no-copy controls at the aligned
+stage both scored zero dual matches.
+
+The cache supplied contrast pairs on 2,738 training examples. Of
+these, 497 had rival modes. Two 240-step runs compared checked feedback
+with matched continuation. A half-step parameter interpolation was
+also scored. The checked arm lost one dual match on validation (69 vs
+70 for frozen, matched and half). Matched continuation was selected
+before protected inference. All four had 35/35 on canary and 34/36 on
+holdout. Ranked decoding and the rule can exploit the same grammar as
+the targets. Their exact matches cannot validate the target semantics.
+
+Separately, the proof policy used 40 observations with the same goal
+checked before the length comparison. It preferred reuse. The 43 corpus
+shards returned 8,224 wording readbacks and 16,448 axiom reports. Of
+8,224 candidates, 8,035 matched the forward reference and 8,018 matched
+both. These descriptive counts include development data. Proof choice
+does not confer a legal interpretation or improve the reported neural
+score by substitution.
+
+### Initial ground profile
+
 [Evidence and pins](../../../../docs/autoformalization/evidence/legal-ir-uslm-119-102.json)
 and [commands](guides/uscode_source_coordinates.md#whole-us-code-release-and-self-supervised-experiments)
 cover the local experiment. Weak syntax hypotheses from 113 literal clauses

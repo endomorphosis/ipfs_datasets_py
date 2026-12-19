@@ -40,7 +40,14 @@ retains multiple matches and does not use old flags as labels.
 
 ## Self-supervised U.S. Code formalization
 
-[Download a pretrained model, generate Lean and reconstruct the wording](docs/guides/uscode_source_coordinates.md#decode-a-list-with-a-printed-lead).
+[Generate Lean and reconstruct the wording](docs/guides/uscode_source_coordinates.md#run-the-v5-paired-decoders-on-cpu).
+Use [one provision](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/ae3566a53725e5eadd9af6d4e3de6a087e4b489f/releases/uslm-119-102-files-v1/unified/v1/README.md) or [all 15 profiles](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/1bb54cd8240943dddb47e5a6b913082e721909a4/releases/uslm-119-102-files-v1/unified/v1/replay/README.md) on CPU.
+The [indexed Lean files](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/2a25136963d16c9eedc618b7508bc3847e4e81ae/releases/uslm-119-102-files-v1/unified/v1/README.md) include a standalone example,
+source coordinates and recorded proof checks. The [coverage ledger](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/cfe1443f5d25743e095670632abac49b801a7363/releases/uslm-119-102-files-v1/evidence/coverage/v4/README.md)
+separates 2,112 additions from 6,112 overlaps. It records 67,484
+remaining source parts and leaves legal meaning open.
+
+For the earlier named layouts use the [list walkthrough](docs/guides/uscode_source_coordinates.md#decode-a-list-with-a-printed-lead).
 The [CPU walkthrough](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/bdd8897d927e4a5a0b0d9123317ce58a1e6cebc5/releases/uslm-119-102-files-v1/readings/v1/README.md)
 covers inference, fine-tuning and resuming across 14 profiles.
 It includes a full training replay for `collection`. The [dataset](https://huggingface.co/datasets/Publicus/autoformalization-artifacts)
