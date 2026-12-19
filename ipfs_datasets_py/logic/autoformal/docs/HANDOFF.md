@@ -15407,6 +15407,8 @@ The verifier profile is v12. Forty-seven focused Lean software tests and 344 pro
 
 The separate installed-Lean cache round trip also passed under v12. The live compile and version probe preceded disk issuance. Cold reuse and refusals for changes to source, obligation, assumptions, declaration, proposition, toolchain, backend profile, interpretation and dependency made no compiler calls. The v12 cache receipt has SHA-256 `19e7349e326679b69611b91569be10ee344a3f052bba26af6667985fab3bf0b6`.
 
+The [pinned Lean 4.34.1 workflow](../../../../.github/workflows/legal-v2-reasoner-ci.yml) now selects the Name-literal case alongside the cache round trip. The ordinary contract step deselects the Name-literal case. The native JUnit gate requires it exactly once without skips, and artifact retention includes its JSON receipt. Local collection found nine cases in the main native step and one in the separate namespaced step, covering all ten opt-in cases exactly once. This verification collected tests without running Lean.
+
 ### Bound typed record prefixes and measure terminal EOS separately
 
 The opt-in builtin-llama-typed-record-envelope-kv/v1 generation profile
