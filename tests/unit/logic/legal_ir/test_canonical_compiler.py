@@ -3326,3 +3326,62 @@ def test_fronted_exception_ownership_preserves_save_as_the_action():
     assert result.canonical_ir == CanonicalRoundTripIR((
         CanonicalRule("O", "officer", "save", "", conditions=("the_director_approves",)),
     ))
+
+
+@pytest.mark.parametrize("prefix", [
+    "Acting jointly",
+    "Acting separately",
+    "Acting individually",
+    "In groups of two",
+    "In groups of 3",
+    "If the director approves, acting jointly",
+])
+def test_quantified_actor_ownership_refuses_an_unrepresented_participation_qualifier(prefix):
+    source = f"{prefix}, the officers must file notice."
+    vocabulary = _vocabulary(
+        actors=("officers",), actions=("file",), objects=("notice",),
+        qualifiers=("the_director_approves",),
+    )
+    result = TypedDeonticCanonicalCompiler().compile(_request(source, vocabulary=vocabulary))
+
+    assert result.status is OperationStatus.ABSTAINED
+    assert result.canonical_ir is None
+    issue, = result.unsupported_semantics
+    assert issue.code == "typed_deontic.unrepresented_actor_participation"
+    assert prefix in source[issue.start:issue.end]
+
+
+def test_quantified_actor_ownership_preserves_an_independent_plural_duty_in_partial_mode():
+    source = (
+        "The officers must file notice. "
+        "In groups of two, the officers must retain record. "
+        "The officers may file notice."
+    )
+    vocabulary = _vocabulary(
+        actors=("officers",), actions=("file", "retain"), objects=("notice", "record"), qualifiers=(),
+    )
+    result = TypedDeonticCanonicalCompiler().compile(
+        _request(source, vocabulary=vocabulary, allow_explicit_partial=True),
+    )
+
+    assert result.status is OperationStatus.SUCCESS
+    assert result.canonical_ir == CanonicalRoundTripIR((
+        CanonicalRule("O", "officers", "file", "notice"),
+        CanonicalRule("P", "officers", "file", "notice"),
+    ))
+    issue, = result.unsupported_semantics
+    assert issue.code == "typed_deontic.unrepresented_actor_participation"
+    assert issue.disposition is UnsupportedDisposition.EXPLICIT_PARTIAL
+
+
+def test_quantified_actor_ownership_leaves_a_quoted_title_opaque():
+    source = 'The officers must file notice titled "In groups of two, acting jointly".'
+    object_atom = 'notice_titled_"in_groups_of_two,_acting_jointly"'
+    vocabulary = _vocabulary(actors=("officers",), actions=("file",), objects=(object_atom,), qualifiers=())
+    result = TypedDeonticCanonicalCompiler().compile(_request(source, vocabulary=vocabulary))
+
+    assert result.status is OperationStatus.SUCCESS
+    assert result.unsupported_semantics == ()
+    assert result.canonical_ir == CanonicalRoundTripIR((
+        CanonicalRule("O", "officers", "file", object_atom),
+    ))

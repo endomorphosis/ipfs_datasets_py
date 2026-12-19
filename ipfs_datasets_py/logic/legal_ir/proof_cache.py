@@ -1122,10 +1122,11 @@ class LegalProofCache:
     ) -> None:
         """Bind this legal proof cache to the unified shadow repository (DQK-065)."""
 
-        object.__setattr__(self, "_shadow_repository", repository)
-        object.__setattr__(self, "_shadow_backend", backend)
         if repository is not None:
             repository.register_backend(backend)
+        with self._lock:
+            object.__setattr__(self, "_shadow_repository", repository)
+            object.__setattr__(self, "_shadow_backend", backend)
 
     def bind_authority_repository(self, repository, *, backend: str = "legal_ir") -> None:
         """Bind to dual/promoted DuckDB proof authority (DQK-066)."""
@@ -1134,7 +1135,10 @@ class LegalProofCache:
 
 
     def _shadow_write(self, record: "LegalProofRecord") -> None:
-        repo = self._shadow_repository
+        # Projection and write belong to one registered route. A caller may
+        # rebind the cache while the repository is preparing the key.
+        with self._lock:
+            repo, backend = self._shadow_repository, self._shadow_backend
         if repo is None:
             try:
                 from ..common.proof_cache import get_shadow_repository
@@ -1183,13 +1187,13 @@ class LegalProofCache:
                         legacy_digest=_legacy_digest(record_wire),
                         envelope_digest=_sha256_digest(envelope_bytes), envelope_size=len(envelope_bytes),
                     )
-            key = repo.project_key(self._shadow_backend, **key_args)
+            key = repo.project_key(backend, **key_args)
             payload = dict(content_cid=record.content_cid, content_digest=record.content_digest,
                            profile=record.profile)
             if bound:
                 payload.update(scope)
             repo.write(
-                self._shadow_backend, key=key, result_payload=payload,
+                backend, key=key, result_payload=payload,
                 status="proved" if proved else "unknown",
                 trust_level="independently_checkable" if proved else "none",
                 kernel_accepted=proved, envelope_bytes=envelope_bytes,

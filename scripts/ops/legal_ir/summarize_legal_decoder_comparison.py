@@ -6,6 +6,7 @@ frozen checkpoint. Current comparisons check each observed decoder batch,
 replay saved decoded tokens with the corresponding checkpoint codec, and check
 the latent baseline's projection ID. Challenge and intervention measurements
 must also agree with the full score replay and the saved run summary.
+Unlabeled transfer measurements must agree with the observed dispositions.
 Older records can report descriptive counts when this evidence is missing.
 Counts describe authored compositions, without statistical independence or
 statutory semantic qualification claims.
@@ -515,7 +516,8 @@ def paired(left, right):
 
 
 def dataset_transfer(directory, name, sources, *, checkpoint_sha256, latent_enabled=None,
-                     shared_projected_inputs=None, checkpoint_codec=_UNPINNED, require_decoded_tokens=False):
+                     shared_projected_inputs=None, checkpoint_codec=_UNPINNED, require_decoded_tokens=False,
+                     recorded_summary=None):
     path = directory / name / "dataset-transfer.json"
     report, artifact = _read_artifact(path)
     rows = _generation_rows(report, name, checkpoint_sha256, "normal", source_rows=sources,
@@ -534,12 +536,17 @@ def dataset_transfer(directory, name, sources, *, checkpoint_sha256, latent_enab
             reasons[prediction.get("reason")] += 1
         else:
             validate_ir(prediction["canonical_ir"])
-    require(statuses["decoded"] == report["metrics"]["decoded"]
-            and statuses["abstained"] == report["metrics"]["abstained"], "dataset transfer metrics differ")
+    metrics = {"count": len(rows), "decoded": statuses["decoded"], "abstained": statuses["abstained"],
+               "abstention_reasons": dict(reasons), "semantic_accuracy": None,
+               "reason": "no independently reviewed statutory references"}
+    if require_decoded_tokens:
+        require(digest(report["metrics"]) == digest(metrics), "saved dataset transfer measurements differ from replay")
+        require(digest(recorded_summary) == digest(metrics), "dataset transfer summary differs from replay")
+    else:
+        require(statuses["decoded"] == report["metrics"]["decoded"]
+                and statuses["abstained"] == report["metrics"]["abstained"], "dataset transfer metrics differ")
     _record_panel_latent_inputs(rows, shared_projected_inputs, "dataset-transfer")
-    return {"artifact": artifact, "count": len(rows), "decoded": statuses["decoded"],
-            "abstained": statuses["abstained"], "abstention_reasons": dict(reasons),
-            "semantic_accuracy": None, "reason": "no independently reviewed statutory references"}
+    return {"artifact": artifact, **metrics}
 
 
 def representability(plan, corpus, challenge_targets, *, checkpoint_codecs=None):
@@ -686,7 +693,8 @@ def summarize(directory, *, corpus_path=None, target_path=None):
                                        checkpoint_sha256=checkpoint_pins[name],
                                        latent_enabled=latent_enabled[name],
                                        shared_projected_inputs=panel_inputs[name], checkpoint_codec=checkpoint_codecs[name],
-                                       require_decoded_tokens=require_decoded_tokens) for name in models}
+                                       require_decoded_tokens=require_decoded_tokens,
+                                       recorded_summary=scores_by_model[name].get("dataset_transfer")) for name in models}
     if prepared_fit is not None:
         for panel, commitments in prepared_fit["evaluation_panels"].items():
             require(digest(projected_inputs[panel]) == commitments["latent_sha256"],

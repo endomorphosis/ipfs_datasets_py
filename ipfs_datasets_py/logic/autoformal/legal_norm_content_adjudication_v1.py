@@ -485,6 +485,14 @@ REVIEWED_SLOTS = ("complete_reviewed_meaning", "governing_context",
     "definition_use_applicability", "complete_dependency_inventory", "permitted_uses")
 REVIEWED_USES = ("formalization", "training", "hparam_selection", "heldout_evaluation", "proof_obligation")
 
+SOURCE_ADJUDICATION_REPLAY_SCHEMA = "legal-official-source-adjudication-replay/v1"
+# The canonical parent replay codec writes sorted keys. This envelope starts
+# with its schema and then the source_inputs key, before any evidence bytes.
+_SOURCE_ADJUDICATION_REPLAY_PREFIX = (
+    f"d2:s6:schemas{len(SOURCE_ADJUDICATION_REPLAY_SCHEMA)}:"
+    f"{SOURCE_ADJUDICATION_REPLAY_SCHEMA}s13:source_inputs"
+).encode("ascii")
+
 
 # Recognize the wire formats without importing unrelated review domains.
 # The complete source review collections have no top-level schema. Match the
@@ -533,6 +541,7 @@ _REVIEW_INPUT_SCHEMAS = frozenset({
     "legal-corpus-typed-source-context-response/v1",
     "legal-official-source-review-return/v1",
     "legal-official-source-response-custody/v1",
+    SOURCE_ADJUDICATION_REPLAY_SCHEMA,
     "legal-corpus-typed-source-response-result/v1",
     "legal-corpus-source-answer-variant/v1",
     "legal-corpus-pending-source-answer-adjudication/v1",
@@ -610,6 +619,9 @@ _REVIEW_INPUT_SCHEMAS = frozenset({
 
 def _is_review_input(raw, excluded_hashes):
     """Identify whole review inputs without changing the bytes covered by signatures."""
+    if type(raw) is bytes and raw.startswith(_SOURCE_ADJUDICATION_REPLAY_PREFIX):
+        return True
+
     def bounded_integer(text):
         # Only bounded integers can occur in the signed subject.
         return int(text) if len(text) <= 20 else object()

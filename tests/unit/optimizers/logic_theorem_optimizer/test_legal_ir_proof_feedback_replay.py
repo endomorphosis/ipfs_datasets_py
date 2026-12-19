@@ -385,6 +385,48 @@ def test_replay_is_resumable_and_cache_does_not_persist_source(tmp_path):
     assert RAW_PROOF not in cache_text
 
 
+@pytest.mark.parametrize("legacy", [False, True], ids=["live-interruption", "old-cached-interruption"])
+@pytest.mark.parametrize("status", [ProofRouteStatus.TIMEOUT, ProofRouteStatus.CANCELLED])
+def test_replay_can_resume_after_an_interrupted_attempt(tmp_path, legacy, status):
+    _, inventory = _inventory(tmp_path)
+    [candidate] = inventory.obligations
+    calls = []
+
+    def executor(item, context):
+        calls.append(context.execution_key)
+        if not legacy and len(calls) == 1:
+            return replace(_fixture_verified_route(item), status=status)
+        return _fresh(item, context)
+
+    replay = HistoricalHammerProofFeedbackReplay(executor, state_dir=tmp_path / "state", policy=_policy())
+    execution_key = replay._execution_key(candidate)
+    original_cache_entry = replay.cache.path_for(execution_key)
+    if legacy:
+        context = replay._context(candidate, execution_key)
+        replay.cache.put(execution_key, _fresh(candidate, context, status=status.value))
+        original_bytes = original_cache_entry.read_bytes()
+    else:
+        interrupted = replay.run(inventory)
+        [attempt] = interrupted.outcomes
+        assert attempt.failure_class is ReplayFailureClass(status.value)
+        assert not attempt.cache_hit and not interrupted.feedback_replay.records
+        interruption_was_cached = original_cache_entry.exists()
+
+    resumed, warm = replay.run(inventory), replay.run(inventory)
+    [completed], [cached] = resumed.outcomes, warm.outcomes
+    assert completed.failure_class is ReplayFailureClass.NONE
+    assert not completed.cache_hit and completed.trusted_feedback_emitted
+    assert cached.cache_hit and cached.outcome_id == completed.outcome_id
+    assert warm.feedback_replay.replay_id == resumed.feedback_replay.replay_id
+    if legacy:
+        assert len(calls) == 1
+        assert original_cache_entry.read_bytes() == original_bytes
+        assert replay.cache.get(execution_key).status == status.value
+    else:
+        assert calls == [execution_key, execution_key]
+        assert not interruption_was_cached
+
+
 @pytest.mark.parametrize("later_proves", [False, True], ids=["same-result", "conflicting-proof"])
 def test_concurrent_replay_keeps_the_first_selected_cache_result(tmp_path, monkeypatch, later_proves):
     _, inventory = _inventory(tmp_path)

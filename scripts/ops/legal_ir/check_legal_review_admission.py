@@ -451,11 +451,14 @@ def _assess_official_source_response_files(argv):
         parser.add_argument(f"--{role}-sha256", required=True, help=f"SHA-256 of the exact {role} file bytes")
     parser.add_argument("--at-time-utc", required=True, help="independently selected evaluation time")
     parser.add_argument("--output", required=True, type=Path, help="new assessment file")
+    parser.add_argument("--output-format", choices=("assessment", "adjudication-source-inputs"),
+                        default="assessment", help="write the report or its exact private adjudication replay inputs")
     args = parser.parse_args(argv)
 
     from ipfs_datasets_py.logic.autoformal import (
         corpus_contracts as contracts, corpus_parent_occurrence_adapter as base,
-        corpus_source_review_responses as responses, legal_graph_review as auth,
+        corpus_source_review_responses as responses, legal_corpus_definition_use_lake_v2 as wire,
+        legal_graph_review as auth,
     )
     from ipfs_datasets_py.utils.cid_utils import canonical_dag_json_bytes
     from scripts.ops.legal_ir.validate_uscode_corpus_release import _write_new_handoff
@@ -475,22 +478,45 @@ def _assess_official_source_response_files(argv):
             "observed_artifacts_sha256": auth.digest(group["observed_artifact_sha256s"]),
             "observed_pins_sha256": auth.digest(group["observed_pins"]),
         } for group in groups]
-        report = responses.assess_source_review_responses(
-            preparation, registry, policy, groups, response_bindings=bindings,
+        typed_inputs = dict(
+            replay, response_bindings=bindings,
             expected_response_bindings_sha256=auth.digest(bindings),
-            source_review_limits=preparation["manifest"]["limits"], **replay,
+            source_review_limits=preparation["manifest"]["limits"],
             expected_preparation_manifest_sha256=current_sha, expected_registry_sha256=auth.digest(registry),
             expected_policy_sha256=auth.digest(policy), expected_review_group_pins=pins,
             at_time_utc=args.at_time_utc,
         )
+        report = responses.assess_source_review_responses(preparation, registry, policy, groups, **typed_inputs)
         encoded = canonical_dag_json_bytes(report)
-        _write_new_handoff(args.output, encoded, maximum_bytes=responses.DEFAULT_LIMITS["max_collection_bytes"])
+        payload, maximum = encoded, responses.DEFAULT_LIMITS["max_collection_bytes"]
+        if args.output_format == "adjudication-source-inputs":
+            from ipfs_datasets_py.logic.autoformal.legal_norm_content_adjudication_v1 import (
+                SOURCE_ADJUDICATION_REPLAY_SCHEMA,
+            )
+
+            payload = wire.encode_parent_replay_value_v1({
+                "schema": SOURCE_ADJUDICATION_REPLAY_SCHEMA,
+                "source_inputs": {
+                    **typed_inputs,
+                    "preparation": preparation,
+                    "source_registry": registry,
+                    "source_policy": policy,
+                    "source_review_groups": groups,
+                    "typed_response_report": report,
+                    "expected_typed_response_manifest_sha256": auth.digest(report["manifest"]),
+                },
+            })
+            maximum = wire.MAX_PARENT_REPLAY_BYTES
+        _write_new_handoff(args.output, payload, maximum_bytes=maximum)
     except (OSError, ValueError, TypeError, KeyError) as error:
         parser.exit(1, f"official source response file assessment failed: {error}\n")
     counts = report["manifest"]["counts"]
-    print(json.dumps({"output": str(args.output.resolve()), "counts": counts,
-                      "assessment_sha256": sha256(encoded).hexdigest(),
-                      "returns_manifest_sha256": args.returns_manifest_sha256}))
+    summary = {"output": str(args.output.resolve()), "counts": counts,
+               "assessment_sha256": sha256(encoded).hexdigest(),
+               "returns_manifest_sha256": args.returns_manifest_sha256}
+    if args.output_format == "adjudication-source-inputs":
+        summary["output_sha256"] = sha256(payload).hexdigest()
+    print(json.dumps(summary))
     return int(counts["authenticated_typed_responses"] != counts["responses"])
 
 

@@ -1839,3 +1839,36 @@ def test_fronted_exception_ownership_leaves_quoted_titles_opaque(title):
     assert result.status is OperationStatus.SUCCESS
     assert result.text == f'Officer must file notice titled "{title}".'
     assert result.text_cid is not None and receipt is not None
+
+
+@pytest.mark.parametrize("calendar_profile", [False, True], ids=("frozen", "named-calendar"))
+@pytest.mark.parametrize("actor", [
+    "acting_jointly,_officers", "acting_separately,_officers",
+    "in_groups_of_two,_officers", "in_groups_of_3,_officers",
+])
+def test_quantified_actor_ownership_refuses_a_participation_prefix_in_an_opaque_actor(
+    calendar_profile, actor,
+):
+    rule = CanonicalRule("O", actor, "file", "notice")
+    request = _calendar_request(CanonicalRoundTripIR((rule,))) if calendar_profile else _request(rule)
+    result, receipt = SourceWithheldCanonicalDecompiler(profile=request.profile).decompile_with_receipt(request)
+
+    assert result.status is OperationStatus.ABSTAINED
+    assert result.error.code is CanonicalErrorCode.UNSUPPORTED_SEMANTICS
+    assert result.error.details == {"facet": "actor", "delimiter": "actor_participation"}
+    assert result.text is None and result.text_cid is None and receipt is None
+
+
+@pytest.mark.parametrize(("actor", "object_atom", "spoken"), [
+    ("officers", "notice", "Officers must file notice."),
+    ("acting_officer", "notice", "Acting officer must file notice."),
+    ("officers", 'notice_titled_"in_groups_of_two,_acting_jointly"',
+     'Officers must file notice titled "in groups of two, acting jointly".'),
+])
+def test_quantified_actor_ownership_keeps_plain_roles_and_quoted_titles(actor, object_atom, spoken):
+    rule = CanonicalRule("O", actor, "file", object_atom)
+    result, receipt = SourceWithheldCanonicalDecompiler().decompile_with_receipt(_request(rule))
+
+    assert result.status is OperationStatus.SUCCESS
+    assert result.text == spoken
+    assert result.text_cid is not None and receipt is not None

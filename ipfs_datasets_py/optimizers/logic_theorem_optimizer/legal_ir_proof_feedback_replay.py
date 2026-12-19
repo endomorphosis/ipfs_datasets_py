@@ -242,6 +242,9 @@ class ReplayFailureClass(str, Enum):
     RECONSTRUCTION_FAILED = "reconstruction_failed"
 
 
+_RETRYABLE_INTERRUPTION_CLASSES = frozenset({ReplayFailureClass.TIMEOUT, ReplayFailureClass.CANCELLED})
+
+
 def _json_ready(value: Any) -> Any:
     if value is None or isinstance(value, (bool, int, str)):
         return value
@@ -1720,7 +1723,8 @@ class HistoricalHammerProofFeedbackReplay:
         self._checkpoint_lock = threading.Lock()
 
     def _execution_key(
-        self, candidate: HistoricalHammerObligation, inputs: Optional[_CurrentReplayInputs] = None
+        self, candidate: HistoricalHammerObligation, inputs: Optional[_CurrentReplayInputs] = None,
+        *, after_cached_interruption: bool = False,
     ) -> str:
         binding = {
             "obligation_content_address": candidate.content_address,
@@ -1731,6 +1735,8 @@ class HistoricalHammerProofFeedbackReplay:
             binding["ordered_premises_sha256"] = inputs.premise_fingerprint
             binding["trust_root_id"] = inputs.trust_root_id
             binding["selected_router_sha256"] = inputs.router_fingerprint
+        if after_cached_interruption:
+            binding["after_cached_interruption"] = True
         return _digest_identifier(binding, "historical-hammer-execution")
 
     def _context(
@@ -1849,14 +1855,24 @@ class HistoricalHammerProofFeedbackReplay:
                 execution_key = self._execution_key(candidate, inputs)
                 context = self._context(candidate, execution_key)
             cached = self.cache.get(execution_key)
+            if cached is not None and (
+                _classify_result(cached, candidate=candidate, context=context) in _RETRYABLE_INTERRUPTION_CLASSES
+            ):
+                # Keep the old attempt intact. Its interruption cannot select
+                # the result of a fresh replay of the same obligation.
+                execution_key = self._execution_key(candidate, inputs, after_cached_interruption=True)
+                context = self._context(candidate, execution_key)
+                cached = self.cache.get(execution_key)
             if cached is not None:
                 self._check_current_source(candidate, inputs)
                 return self._outcome(candidate, execution_key, cached, cache_hit=True)
             result = self._execute_one(candidate, context, inputs)
             self._check_current_source(candidate, inputs)
-            # Cache only the bounded receipt validated against the live route.
-            self.cache.put(execution_key, replace(result, route_result=None))
-            return self._outcome(candidate, execution_key, result, cache_hit=False)
+            outcome = self._outcome(candidate, execution_key, result, cache_hit=False)
+            if outcome.failure_class not in _RETRYABLE_INTERRUPTION_CLASSES:
+                # Cache only the bounded receipt validated against the live route.
+                self.cache.put(execution_key, replace(result, route_result=None))
+            return outcome
         except _HistoricalHammerRouteBindingError:
             failure = ReplayFailureClass.RECEIPT_MISMATCH
         except HistoricalHammerCacheIntegrityError:

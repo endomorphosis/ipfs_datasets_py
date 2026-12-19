@@ -1735,7 +1735,7 @@ print('inert source adjudication import verified')
 @pytest.fixture(scope="module")
 def official_typed_adjudication_data():
     source_responses = helper()
-    pending = source_responses.official_v2_pending_typed_data.__wrapped__()
+    pending = source_responses.official_v2_pending_typed_case()
     data = source_responses.official_v2_signed_typed_data.__wrapped__(pending)
     data["typed_report"] = source_responses.assess(response_owner, data)
     assert data["typed_report"]["manifest"]["counts"]["authenticated_typed_responses"] == 2
