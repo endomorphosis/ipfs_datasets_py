@@ -13778,3 +13778,28 @@ with empty axiom dependency lists. The earlier sparse-checkout fixture
 failure and negative collector results remain in the local qualification
 record (`sha256:a6db5598619c363b035e781cac18b57401d0cfe394bb6cdeff804a56c0123468`).
 Hosted execution remains unqualified.
+
+### Carry signed return custody into source adjudication
+
+The [official file assessment command](guides/corpus_source_review_packets.md#retain-the-source-replay-for-adjudication)
+can save the exact source inputs for adjudication. Its opt-in typed file keeps
+the complete assessment, raw evidence, issued limits, and selected trust,
+time, and dependency observations. The adjudication owner regenerates the
+assessment and checks separate adjudicator signatures against the same
+selected epoch. The default report format remains available.
+
+The three-unit fictional source-bound case now begins with the CLI's signed
+return files and consumes the exported bytes through adjudication. Changing
+a response body while keeping its original pin fails before it can contribute
+to adjudication. V2 and V3 classify the typed export as source-review input
+and still require separate process evidence. Reviewed meaning reaches the
+existing graph with one definition and two distinct uses and prepares its
+preservation project. The independent decisions and signer trust for the
+six Title 10 requests remain pending.
+
+On Datasets `351043b3`, all 857 source-response, adjudication and
+reviewed-meaning cases passed. The retained role regression reproduced
+both V2 and V3 accepting the untyped replay as sole process evidence.
+Both gates refused the typed export in that position and still accepted
+it alongside genuine fixture process evidence. The final JUnit SHA-256 is
+`8180d24e8d8119b1e573c2fd196d5e36b9702357828385fe761f023ecdfc62ec`.

@@ -3,7 +3,9 @@ from copy import deepcopy
 import base64
 import hashlib
 import json
+import os
 from pathlib import Path
+import subprocess
 
 import pytest
 
@@ -853,7 +855,7 @@ def _official_bound_source_inputs(case, source_fixture, *, unrelated_definition_
 
 
 def _build_official_bound_mixed_case(mixed_base, *, source_assessment_time=None,
-                                    unrelated_definition_context=False):
+                                    unrelated_definition_context=False, response_directory=None):
     from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as bindings
     from tests.unit.logic.autoformal import test_corpus_source_bindings as binding_fixture
 
@@ -880,18 +882,58 @@ def _build_official_bound_mixed_case(mixed_base, *, source_assessment_time=None,
             claim["interpretation"].update(reviewed_graph_sha256=subject["graph_sha256"],
                                            reviewed_ast_sha256=subject["ast_sha256"])
     data = typed_fixture.signed_typed_case(binding_fixture.response_owner, data, trust_mode="external_pinned_trust")
-    typed = typed_fixture.assess(binding_fixture.response_owner, data)
+    source_handoff = None
+    if response_directory is None:
+        typed = typed_fixture.assess(binding_fixture.response_owner, data)
+    else:
+        from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_lake_v2 as wire
+
+        custody = response_directory / "custody"
+        groups = typed_fixture.retain_official_response_custody(custody, data, range(len(data["groups"])))
+        output = response_directory / "adjudication-source-inputs"
+        command = typed_fixture.official_response_custody_command(custody, data, groups, output)
+        command.extend(("--output-format", "adjudication-source-inputs"))
+        result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=90,
+                                env=dict(os.environ, IPFS_DATASETS_PY_MINIMAL_IMPORTS="1"))
+        assert result.returncode == 0, result.stderr
+        summary = json.loads(result.stdout)
+        assert summary["counts"]["authenticated_typed_responses"] == 2 * len(units)
+        envelope = wire.decode_parent_replay_value_v1(
+            output.read_bytes(), expected_payload_sha256=summary["output_sha256"])
+        assert envelope["schema"] == legacy.SOURCE_ADJUDICATION_REPLAY_SCHEMA
+        source_handoff = envelope["source_inputs"]
+        typed = source_handoff["typed_response_report"]
+        assert source_handoff["source_review_groups"] == data["groups"]
+        assert source_handoff["source_registry"] == data["registry"]
+        assert source_handoff["source_policy"] == data["policy"]
     reviewer = binding_fixture.adjudication_owner
     data = adjudication_fixture.signed_case(reviewer, data, typed, mode="external_pinned_trust")
-    def assess_adjudications(current, first_ordinal):
+    def assess_adjudications(current, first_ordinal, custody_input=None):
         for ordinal in range(first_ordinal, len(units)):
             choices = adjudication_fixture.choices(current, ordinal)
             decision = adjudication_fixture.author(reviewer, current, choices, ordinal)
             current["adjudication_groups"][ordinal] = adjudication_fixture.sign_group(
                 reviewer, current, decision, ordinal)
-        return adjudication_fixture.assess(reviewer, current)
+        if custody_input is None:
+            return adjudication_fixture.assess(reviewer, current)
+        selected = adjudication_fixture.assessment_arguments(current)
+        adjudicator = {name: current[name] for name in (
+            "adjudication_registry", "adjudication_policy", "adjudication_groups")}
+        adjudicator.update({name: selected[name] for name in (
+            "expected_adjudication_registry_sha256", "expected_adjudication_policy_sha256",
+            "expected_adjudication_group_pins")})
+        changed = deepcopy(custody_input)
+        evidence = changed["source_review_groups"][0]["evidence_artifacts"]
+        artifact_id = changed["response_bindings"][0]["responses"][0]["artifact_id"]
+        evidence[artifact_id] += b" "
+        with pytest.raises(ValueError, match="complete immutable source-review input hash or byte bound differs"):
+            reviewer.assess_source_adjudications(**changed, **adjudicator)
+        assessed = reviewer.assess_source_adjudications(**custody_input, **adjudicator)
+        assert assessed["manifest"]["counts"][
+            "complete_declaration_authority_prerequisites_under_selected_trust"] == len(units)
+        return assessed
 
-    data["adjudication_report"] = assess_adjudications(data, 1)
+    data["adjudication_report"] = assess_adjudications(data, 1, source_handoff)
     application_owner, history_owner = binding_fixture.genesis_owner, binding_fixture.history_owner
     data = application_fixture.signed_case(application_owner, data)
     data["genesis_report"] = application_fixture.assess(application_owner, data)
@@ -952,6 +994,13 @@ def _build_official_bound_mixed_case(mixed_base, *, source_assessment_time=None,
 @pytest.fixture(scope="module")
 def official_bound_mixed_case(mixed_base):
     return _build_official_bound_mixed_case(mixed_base)
+
+
+@pytest.fixture(scope="module")
+def custody_bound_mixed_case(mixed_base, tmp_path_factory):
+    directory = tmp_path_factory.mktemp("official-signed-return-custody")
+    inputs = _build_official_bound_mixed_case(mixed_base, response_directory=directory)
+    return inputs, (directory / "adjudication-source-inputs").read_bytes()
 
 
 def test_signed_governing_definition_context_must_match_selected_definition(sibling, mixed_base):
@@ -1151,13 +1200,13 @@ def test_direct_official_bound_norm_refuses_context_resolution_substitution(offi
 
 
 def test_direct_official_signed_meaning_reaches_source_bound_graph_and_preservation(
-        sibling, mixed_base, official_bound_mixed_case
+        sibling, mixed_base, custody_bound_mixed_case
 ):
     from ipfs_datasets_py.logic.autoformal import corpus_norm_definition_adapter as graphs
     from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as bindings
     from ipfs_datasets_py.logic.autoformal import legal_corpus_shared_lake as preservation
 
-    inputs = official_bound_mixed_case
+    inputs, _ = custody_bound_mixed_case
     prepared = bindings.prepare_bound_norm_component_v2(**inputs)
     handoff = {"report": prepared, "expected_report_sha256": norm.norm_review_sha256(prepared),
                "preparation_inputs": inputs}
@@ -2231,6 +2280,12 @@ def test_source_review_document_roles_remain_distinct_from_process_records():
     from ipfs_datasets_py.logic.autoformal import corpus_source_review as source
     from ipfs_datasets_py.logic.autoformal import corpus_source_review_packets as packets
     from ipfs_datasets_py.logic.autoformal import corpus_source_review_responses as responses
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_lake_v2 as wire
+
+    opaque = wire.encode_parent_replay_value_v1({
+        "schema": "fixture:independent-review-process/v1", "source_inputs": {},
+    })
+    assert not legacy._is_review_input(opaque, set())
 
     for owner in (source, packets, responses):
         for name, schema in vars(owner).items():
@@ -2248,6 +2303,17 @@ def test_source_review_document_roles_remain_distinct_from_process_records():
         assert not legacy._is_review_input(norm._wire({"record": bundle}), set())
         bundle["manifest"] = {"schema": "fixture:unrelated-manifest/v1"}
         assert not legacy._is_review_input(norm._wire(bundle), set())
+
+
+@pytest.mark.parametrize("domain", ("v2", "v3"))
+@pytest.mark.parametrize("placement", ("sole-review-attachment", "supplemental"))
+def test_official_custody_replay_requires_independent_norm_review_evidence(
+        sibling, v2_saved, mixed_case, custody_bound_mixed_case, domain, placement):
+    _, raw = custody_bound_mixed_case
+    case = cloned(v2_saved[0]) if domain == "v2" else mixed_case
+    blocker = ("whole_body_and_independent_process_evidence_required_for_each_review_obligation"
+               if placement == "sole-review-attachment" else None)
+    _assess_review_attachment(sibling, case, domain, "official-custody-replay", raw, placement, blocker)
 
 
 @pytest.mark.parametrize("ambiguous_key", ("manifest", "schema"))

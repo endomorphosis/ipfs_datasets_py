@@ -1636,14 +1636,12 @@ def test_unreferenced_evidence_is_retained_as_custody_without_inventing_answer_o
 
 
 
-@pytest.fixture(scope="module", params=[None, source_owner.PACKAGE_RELATIVE_PRODUCER_PINS_V1],
-                ids=["absolute", "package-relative"])
-def official_v2_pending_typed_data(request):
+def official_v2_pending_typed_case(producer_pin_profile=None):
     source_fixture = helper()
     arguments = source_fixture.official_occurrence_case()
     preparation, registry, policy, groups, options, raw = (
         source_fixture.official_pending_assessment(
-            source_owner, {**arguments, "producer_pin_profile": request.param}
+            source_owner, {**arguments, "producer_pin_profile": producer_pin_profile}
         )
     )
     return {
@@ -1659,6 +1657,12 @@ def official_v2_pending_typed_data(request):
         ],
         "raw": raw,
     }
+
+
+@pytest.fixture(scope="module", params=[None, source_owner.PACKAGE_RELATIVE_PRODUCER_PINS_V1],
+                ids=["absolute", "package-relative"])
+def official_v2_pending_typed_data(request):
+    return official_v2_pending_typed_case(request.param)
 
 
 @pytest.fixture(scope="module")
@@ -2057,9 +2061,65 @@ def test_prepare_official_source_claim_for_detached_signing(
     assert_no_authority(owner, report)
 
 
+def retain_official_response_custody(custody, data, ordinals):
+    custody.mkdir()
+
+    def retain(name, raw):
+        (custody / name).write_bytes(raw)
+        return {"path": name, "sha256": sha(raw)}
+
+    groups = []
+    for index in ordinals:
+        group = data["groups"][index]
+        evidence = [
+            {"artifact_id": artifact, **retain(f"evidence-{index}-{entry}.bin", raw)}
+            for entry, (artifact, raw) in enumerate(group["evidence_artifacts"].items())
+        ]
+        returns = [
+            {"signed_claim": retain(f"claim-{index}-{entry}.json", canonical(claim)),
+             "response_artifact_id": binding["artifact_id"]}
+            for entry, (claim, binding) in enumerate(zip(
+                group["reviews"], data["response_bindings"][index]["responses"], strict=True,
+            ))
+        ]
+        groups.append({"queue_ordinal": index, "request_cid": group["request_cid"],
+            "observed_artifact_sha256s": group["observed_artifact_sha256s"],
+            "observed_pins": group["observed_pins"], "returns": returns, "evidence": evidence})
+    return groups
+
+
+def official_response_custody_command(custody, data, groups, output):
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_lake_v2 as wire
+
+    arguments = dict(data["data"]["arguments"])
+    selection = {key: arguments.pop(key) for key in tuple(arguments) if key.startswith("expected_")}
+    selection["expected_preparation_manifest_sha256"] = ref(data["preparation"]["manifest"])["sha256"]
+    documents = {
+        "preparation": canonical(data["preparation"]),
+        "source-inputs": wire.encode_parent_replay_value_v1(arguments),
+        "selection": canonical(selection),
+        "registry": canonical(data["registry"]),
+        "policy": canonical(data["policy"]),
+        "returns-manifest": canonical({
+            "schema": "legal-official-source-response-custody/v1", "groups": groups,
+        }),
+    }
+    repo = Path(__file__).resolve().parents[4]
+    command = [
+        sys.executable, str(repo / "scripts/ops/legal_ir/check_legal_review_admission.py"),
+        "assess-official-source-response-files", "--at-time-utc", data["at_time_utc"], "--output", str(output),
+    ]
+    for role, payload in documents.items():
+        path = custody / role
+        path.write_bytes(payload)
+        command.extend((f"--{role}", str(path), f"--{role}-sha256", sha(payload)))
+    return command
+
+
 @pytest.mark.parametrize("case", [
     "partial", "pending", "invalid-signature", "missing-observations",
     "changed-evidence", "duplicate-group", "duplicate-response", "escaped-path", "wrong-subject",
+    "replay-pending", "replay-invalid-signature", "replay-changed-evidence",
 ])
 def test_assess_official_source_response_files_preserves_complete_custody(
     owner, official_v2_signed_typed_data, tmp_path, case,
@@ -2069,7 +2129,14 @@ def test_assess_official_source_response_files_preserves_complete_custody(
         legal_norm_content_adjudication_v1 as norm,
     )
 
+    output_replay = case.startswith("replay-")
+    case = case.removeprefix("replay-")
     data = clone_case(official_v2_signed_typed_data)
+    if output_replay and case == "pending":
+        profile = source_owner._producer_pin_profile(data["preparation"]["manifest"]["producer_pins"])
+        data["preparation"] = source_owner.prepare_official_source_review_requests_v2(
+            **data["data"]["arguments"], producer_pin_profile=profile, limits={"max_requests": len(data["groups"])},
+        )
     preparation = data["preparation"]
     ordinal = 2
     source_group = data["groups"][0]
@@ -2103,29 +2170,9 @@ def test_assess_official_source_response_files_preserves_complete_custody(
                 observed_pins={kind: {} for kind in source_owner._owners()[2].PIN_KINDS},
             )
     custody = tmp_path / "custody"
-    custody.mkdir()
-
-    def retain(name, raw):
-        (custody / name).write_bytes(raw)
-        return {"path": name, "sha256": sha(raw)}
-
-    custody_groups = []
-    for index in tuple(dict.fromkeys([*retained, *([] if case == "pending" else [ordinal])])):
-        group = data["groups"][index]
-        evidence = [
-            {"artifact_id": artifact, **retain(f"evidence-{index}-{entry}.bin", raw)}
-            for entry, (artifact, raw) in enumerate(group["evidence_artifacts"].items())
-        ]
-        returns = [
-            {"signed_claim": retain(f"claim-{index}-{entry}.json", canonical(claim)),
-             "response_artifact_id": binding["artifact_id"]}
-            for entry, (claim, binding) in enumerate(zip(
-                group["reviews"], data["response_bindings"][index]["responses"], strict=True,
-            ))
-        ]
-        custody_groups.append({"queue_ordinal": index, "request_cid": group["request_cid"],
-            "observed_artifact_sha256s": group["observed_artifact_sha256s"],
-            "observed_pins": group["observed_pins"], "returns": returns, "evidence": evidence})
+    custody_groups = retain_official_response_custody(
+        custody, data, dict.fromkeys([*retained, *([] if case == "pending" else [ordinal])]),
+    )
     if case != "pending":
         selected = next(group for group in custody_groups if group["queue_ordinal"] == ordinal)
         evidence_path = custody / selected["evidence"][0]["path"]
@@ -2141,29 +2188,11 @@ def test_assess_official_source_response_files_preserves_complete_custody(
         if case == "wrong-subject":
             selected.update(queue_ordinal=1, request_cid=preparation["requests"][1]["record_cid"])
 
-    arguments = dict(data["data"]["arguments"])
-    selection = {key: arguments.pop(key) for key in tuple(arguments) if key.startswith("expected_")}
-    selection["expected_preparation_manifest_sha256"] = ref(preparation["manifest"])["sha256"]
-    documents = {
-        "preparation": canonical(preparation),
-        "source-inputs": wire.encode_parent_replay_value_v1(arguments),
-        "selection": canonical(selection),
-        "registry": canonical(data["registry"]),
-        "policy": canonical(data["policy"]),
-        "returns-manifest": canonical({
-            "schema": "legal-official-source-response-custody/v1", "groups": custody_groups,
-        }),
-    }
     repo = Path(__file__).resolve().parents[4]
-    output = tmp_path / "assessment.json"
-    command = [
-        sys.executable, str(repo / "scripts/ops/legal_ir/check_legal_review_admission.py"),
-        "assess-official-source-response-files", "--at-time-utc", data["at_time_utc"], "--output", str(output),
-    ]
-    for role, payload in documents.items():
-        path = custody / role
-        path.write_bytes(payload)
-        command.extend((f"--{role}", str(path), f"--{role}-sha256", sha(payload)))
+    output = tmp_path / "output"
+    command = official_response_custody_command(custody, data, custody_groups, output)
+    if output_replay:
+        command.extend(("--output-format", "adjudication-source-inputs"))
     result = subprocess.run(command, cwd=repo, capture_output=True, text=True, timeout=40,
                             env=dict(os.environ, IPFS_DATASETS_PY_MINIMAL_IMPORTS="1"))
     refusals = {
@@ -2179,12 +2208,26 @@ def test_assess_official_source_response_files_preserves_complete_custody(
         return
 
     assert result.returncode == int(case == "invalid-signature"), result.stderr
-    assert norm._is_review_input(documents["returns-manifest"], set())
+    returns_manifest = (custody / "returns-manifest").read_bytes()
+    assert norm._is_review_input(returns_manifest, set())
     summary = json.loads(result.stdout)
-    assert summary["returns_manifest_sha256"] == sha(documents["returns-manifest"])
-    assert summary["assessment_sha256"] == sha(output.read_bytes())
-    report = json.loads(output.read_bytes())
-    assert report == assess(owner, data)
+    assert summary["returns_manifest_sha256"] == sha(returns_manifest)
+    raw = output.read_bytes()
+    if output_replay:
+        assert summary["output_sha256"] == sha(raw)
+        envelope = wire.decode_parent_replay_value_v1(raw, expected_payload_sha256=summary["output_sha256"])
+        assert envelope["schema"] == norm.SOURCE_ADJUDICATION_REPLAY_SCHEMA
+        assert norm._is_review_input(raw, set())
+        exported = envelope["source_inputs"]
+        assert exported["source_review_groups"] == data["groups"]
+        assert exported["source_review_limits"] == preparation["manifest"]["limits"]
+        report = exported["typed_response_report"]
+        assert exported["expected_typed_response_manifest_sha256"] == ref(report["manifest"])["sha256"]
+        assert summary["assessment_sha256"] == sha(canonical(report))
+    else:
+        assert summary["assessment_sha256"] == sha(raw)
+        report = json.loads(raw)
+    assert report == assess(owner, data, source_review_limits=preparation["manifest"]["limits"])
     assert [row["request_cid"] for row in report["records"]] == [
         request["record_cid"] for request in preparation["requests"]
     ]

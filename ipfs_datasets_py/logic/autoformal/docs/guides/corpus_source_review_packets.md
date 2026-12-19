@@ -171,6 +171,37 @@ keeps pending requests and rejected returns in the report. Structural custody
 errors prevent output. The existing `assess-official-source-responses` command
 continues to accept preassembled wire files.
 
+#### Retain the source replay for adjudication
+
+Use `--output-format adjudication-source-inputs` with the file assessment
+command to write a single private typed replay file. It embeds the assessment,
+the exact ordered signed returns and evidence bytes, the issued limits, and
+the selected source trust, time, and dependency observations. Keep the file
+with the original custody references. Decode it using
+`decode_parent_replay_value_v1` and the independently retained
+`output_sha256` from the command summary. Check the envelope schema
+`legal-official-source-adjudication-replay/v1` and use its `source_inputs`.
+`assessment_sha256` still hashes the
+canonical JSON assessment. The embedded `expected_typed_response_manifest_sha256`
+pins just its manifest for adjudication.
+The combined file has the existing typed replay byte and structure limits.
+An oversized export is refused before writing. The default assessment format
+can still be used when it fits its own limit.
+
+Use the decoded source fields with `assess_source_adjudications`. Supply
+separately selected adjudicator registry, policy, ordered groups, and their
+independent pins. The assessor regenerates the source assessment and verifies
+the adjudicators' separate signed declarations. The export preserves pending
+requests and rejected returns, including the existing exit status for
+unauthenticated returns. Reviewed-meaning admission classifies the envelope
+as source-review evidence. Independent process evidence and downstream
+permission checks remain required.
+
+Keep the selected evaluation time and original group pins with the file. The
+same time governs both source replay and adjudication. For a later evaluation
+epoch, reassess the original source returns at the newly selected time and
+bind the adjudication declarations to the resulting typed report manifest.
+
 Official packets retain the full extracted view of each supplied document and
 the original version, raw-input and extracted-view pins. Each unit retains the
 exact character and UTF-8 quotation, original context declaration, original
