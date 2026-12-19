@@ -6120,6 +6120,76 @@ def test_warm_disk_selector_rechecks_authority_after_proof_replay(
 
 
 @pytest.mark.parametrize("lookup", ("profile", "source", "source-profile"))
+@pytest.mark.parametrize("indexed", (False, True), ids=("inferred", "committed"))
+def test_selecting_a_proof_rechecks_the_population_used_to_infer_uniqueness(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, lookup: str, indexed: bool,
+) -> None:
+    root = tmp_path / "live"
+    selected, _, receipt, _, context = _bound_record()
+    LegalProofCache(root=root).put(selected)
+    index = root / "index.json"
+    if not indexed:
+        index.unlink()
+    reader = LegalProofCache(root=root)
+
+    artifact, alternative_receipt, alternative_binding, _ = _bound_fixture(
+        obligation_id="obligation:independently-restored",
+    )
+    alternative = LegalProofCache(root=tmp_path / "restore").put(
+        artifact, profile=selected.profile, jurisdiction=selected.jurisdiction,
+        theorem_receipts=(alternative_receipt,), proof_bindings=(alternative_binding,),
+    )
+    assert alternative.content_cid != selected.content_cid
+    assert alternative.source_digest == selected.source_digest
+    alternative_name = f"{alternative.content_cid}.json"
+    restored_bytes = (tmp_path / "restore" / "records" / alternative_name).read_bytes()
+    restored = root / "records" / alternative_name
+    current = root / "records" / f"{selected.content_cid}.json"
+
+    def select():
+        if lookup == "profile":
+            return reader.get_by_profile(selected.profile)
+        profile = selected.profile if lookup == "source-profile" else None
+        return reader.get_by_source_digest(selected.source_digest, profile=profile)
+
+    assert select().theorem_receipt_results(expected_context=context) == (receipt,)
+    before = reader.stats()["hits"]
+    saved_index = index.read_bytes() if indexed else None
+    saved_proof = current.read_bytes()
+    get_record = reader._get_record
+
+    def restore_after_replay(cid):
+        record = get_record(cid)
+        assert record.content_cid == selected.content_cid
+        with restored.open("xb") as output:
+            output.write(restored_bytes)
+        return record
+
+    with monkeypatch.context() as patch:
+        patch.setattr(reader, "_get_record", restore_after_replay)
+        if indexed:
+            assert select().content_cid == selected.content_cid
+        else:
+            with pytest.raises(LegalProofIntegrityError, match="proof record population changed"):
+                select()
+
+    assert reader.stats()["hits"] == before + int(indexed)
+    assert current.read_bytes() == saved_proof and restored.read_bytes() == restored_bytes
+    assert (index.read_bytes() if index.exists() else None) == saved_index
+    assert LegalProofCache.read_exact(root, selected.content_cid).theorem_receipt_results(
+        expected_context=context,
+    ) == (receipt,)
+    assert LegalProofCache.read_exact(root, alternative.content_cid).theorem_receipt_results(
+        expected_context=context,
+    ) == (alternative_receipt,)
+    if indexed:
+        assert select().content_cid == selected.content_cid
+    else:
+        with pytest.raises(LegalProofCacheError, match="no proof record"):
+            select()
+
+
+@pytest.mark.parametrize("lookup", ("profile", "source", "source-profile"))
 @pytest.mark.parametrize("change", ("stable", "missing", "replacement", "identical", "during-replay"))
 def test_warm_disk_selector_rechecks_selected_file_without_index_change(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, lookup: str, change: str,

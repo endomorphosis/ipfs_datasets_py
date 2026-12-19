@@ -13746,6 +13746,14 @@ Reviewed V2 and V3 admission now check explicit fictional identity markers in th
 
 Deadline repair retains an explicitly directed calendar window's quantity, unit and trigger. It reuses the existing typed parser for complete authored strict and inclusive bounds and preserves named anchor types. Quoted examples stay opaque, and an unresolved suffix cannot supply a partial ordering. The existing business-day control retains its historical constraint identity.
 
+Official source-review intake requires a common coordinate view for the same logical provision, release and edition, including equivalent U.S. Code subsection spellings. Two local false acceptances enrolled the same passage from differently packaged views. Distinct ranges in one view, and separate provisions, releases or editions, remain supported. Cross-view correspondence continues to use the existing alignment path.
+
+An indexless proof lookup now checks the same record population after replay. Restoring a competing proof can invalidate an inferred selection even when the selected record stays intact. The lookup refuses without counting a hit. An existing committed index keeps its selection, and exact CID reads retain each proof. Three fictional indexless cases reproduced the earlier acceptance.
+
+Reviewed contrastive mask preparation checks already-enrolled sources of each complete signed endpoint component. An enrolled governing definition outside TRAIN blocks the entire mask even when neither vector lane uses that definition and the manifest assigns it a separate lineage label. Three signed fictional V2, V3 and V4 baselines reproduced ready masks for that case. TRAIN definitions and unrelated held-out rows remained eligible. Unknown and analogy masks retain their existing exclusions.
+
+Current frozen decoder comparisons require unique source IDs across the complete prepared population before sealed references are opened. A matching corpus, checkpoint history and independently pinned output panels cannot qualify a training identity reused for challenge, held-out or transfer. Three previously accepted overlaps reproduced. Completed historical comparison formats keep their existing reporting scope.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer

@@ -142,6 +142,10 @@ def _prepared_fitting_inputs(directory, plan):
             and all(type(rows) is list and type(counts[split]) is int and len(rows) == counts[split]
                     and all(type(row) is dict for row in rows) for split, rows in prepared.items()),
             "prepared input partitions or counts differ from the plan")
+    source_ids = [row.get("id") for rows in prepared.values() for row in rows]
+    require(all(type(identity) is str and identity.strip() for identity in source_ids)
+            and len(set(source_ids)) == len(source_ids),
+            "unique prepared source IDs required across partitions")
     require(plan.get("challenge_targets_read_for_fit", False) is False, "challenge target access during fitting")
     require(all("canonical_ir" not in row for split in ("challenge", "oov") for row in prepared[split])
             and all(row.get("target_available", False) is False and row.get("training_qualified", False) is False

@@ -829,6 +829,62 @@ def test_prepared_evaluation_order_must_match_the_pinned_corpus(saved_comparison
         comparison.summarize(run)
 
 
+@pytest.mark.parametrize(("changed_split", "existing_split"), [
+    ("train", "challenge"),
+    ("train", "heldout"),
+    ("oov", "train"),
+])
+def test_frozen_comparison_requires_disjoint_prepared_source_ids(
+        saved_comparison, monkeypatch, changed_split, existing_split):
+    run = saved_comparison
+    corpus_path = run.parent / "prepared" / "corpus.json"
+    preparation_path = run / "prepared-inputs.json"
+    plan_path, summary_path = run / "plan.json", run / "summary.json"
+    heads_path = run / "frozen-heads.json"
+    corpus, prepared = _read(corpus_path), _read(preparation_path)
+    plan, summary = _read(plan_path), _read(summary_path)
+    heads = _read(heads_path)
+    repeated_id = prepared[existing_split][0]["id"]
+    corpus["splits"][changed_split][0]["id"] = prepared[changed_split][0]["id"] = repeated_id
+    plan["prepared_inputs"] = _write(preparation_path, prepared)
+    plan["corpus_sha256"] = _write(corpus_path, corpus)["sha256"]
+    if changed_split == "train":
+        manifest = comparison.digest(producer.training_rows(prepared["train"] + prepared["development"]))
+        plan["fit_manifests"]["training_manifest_sha256"] = manifest
+        entries = {entry["name"]: entry for entry in summary["runs"]}
+        for head in heads:
+            name = f"{head['arm']}-{head['seed']}"
+            checkpoint = run / name / "checkpoint.json"
+            stored = _read(checkpoint)
+            stored["training_manifest_sha256"] = manifest
+            head["checkpoint"] = _write(checkpoint, stored, canonical=True)
+            entries[name].update(head)
+            panels = producer.EVALUATION_PANELS + tuple(
+                "challenge-" + control for control in producer._evaluation_controls("hybrid", head["arm"]))
+            for panel in panels:
+                report_path = run / name / (panel + ".json")
+                report = _read(report_path)
+                for batch in report["generation"]["reports"]:
+                    batch["checkpoint_sha256"] = head["checkpoint"]["sha256"]
+                _write(report_path, report)
+    summary["frozen_heads"] = _write(heads_path, heads)
+    summary["plan_sha256"] = _write(plan_path, plan)["sha256"]
+    _write(summary_path, summary)
+    selected_summary = _write(summary_path, _summary_with_panel_pins(run))
+    read_artifact = comparison._read_artifact
+    target_access = []
+
+    def observe(path, **kwargs):
+        if Path(path).name == "sealed-evaluation-targets.json":
+            target_access.append(path)
+        return read_artifact(path, **kwargs)
+
+    monkeypatch.setattr(comparison, "_read_artifact", observe)
+    with pytest.raises(ValueError, match="unique prepared source IDs required across partitions"):
+        comparison.summarize(run, expected_summary_sha256=selected_summary["sha256"])
+    assert not target_access
+
+
 def test_comparison_requires_the_comparison_latent_width(saved_comparison):
     plan_path = saved_comparison / "plan.json"
     plan = _read(plan_path)

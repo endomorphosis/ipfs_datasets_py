@@ -1107,6 +1107,61 @@ def test_reviewed_v4_train_requires_consistent_declared_split_jurisdiction(
         assert report["controlling_authority"] is False
 
 
+@pytest.mark.parametrize("version", ["v2", "v3", "v4"])
+@pytest.mark.parametrize("enrollment", ["protected_dependency", "train_dependency", "unrelated_protected"])
+def test_reviewed_pair_masks_respect_enrolled_governing_definition(request, version, enrollment):
+    from dataclasses import replace
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_eval_splits as splits
+
+    case = reviewed_pair_clone_v2(request.getfixturevalue("reviewed_pair_case_" + version))
+    inputs = case["preparation_inputs"]
+    body = inputs["body"]
+    entry = next(iter(inputs["endpoint_admissions"].values()))
+    declared = entry["kwargs"]["preparation_inputs"]["declaration"]["units"]
+    definition_id = next(unit["unit_id"] for unit in declared if unit["kind"] == "definition")
+    definition = next(unit for unit in entry["report"]["units"] if unit["unit_id"] == definition_id)
+    assert definition_id not in {endpoint["unit_id"] for side in ("source", "formal")
+                                 for endpoint in body[side + "_endpoints"]}
+    manifest = splits.LegalIRSplitManifest.from_mapping(inputs["split_manifest"])
+    example = splits.LegalIRSplitExample.from_sample({
+        "sample_id": "fixture:enrolled-source-outside-endpoint-lanes",
+        "source_text": ("Zebras migrate across grasslands." if enrollment == "unrelated_protected"
+                        else definition["source_text"]),
+        "lineage_group_id": "fixture:independently-enrolled-lineage",
+        "jurisdiction": definition["canonical_ir"]["governing_context"]["jurisdiction"],
+    })
+    assert example.content_hash not in {sample.content_hash for sample in manifest.examples}
+    partition = "train" if enrollment == "train_dependency" else "holdout"
+    manifest = replace(manifest, examples=(*manifest.examples, example),
+                       assignments={**manifest.assignments, example.sample_id: partition})
+    assert manifest.guard_result().passed
+
+    split = manifest.to_dict()
+    split_pin = subject._digest(split)
+    inputs.update(split_manifest=split, expected_split_manifest_sha256=split_pin)
+    body["split_manifest_sha256"] = split_pin
+    split_id = body["ledger_id"] + ":split"
+    next(row for row in inputs["dependency_manifest"]["artifacts"]
+         if row["artifact_id"] == split_id)["artifact_sha256"] = split_pin
+    case["observed_artifacts"][split_id] = split_pin
+    _refresh_reviewed_pair_ledger(case, version)
+
+    args, options = reviewed_mask_arguments_v2(case)
+    report = getattr(subject, "compile_reviewed_train_relation_masks_" + version)(*args, **options)
+    assert report["review_authority"]["review_prerequisites_satisfied_under_selected_trust"] is True
+    assert not any(report["current_endpoint_blockers"].values())
+    assert report["model_executed"] is report["training_executed"] is False
+    if enrollment == "protected_dependency":
+        assert report["reviewed_objective_mask_ready"] is False
+        assert "reviewed_component_source_outside_training_split" in report["objective_blockers"]
+        assert not any(map(any, report["objective_positive_mask"]))
+        assert not any(map(any, report["objective_permitted_negative_mask"]))
+    else:
+        assert report["reviewed_objective_mask_ready"] is True
+        assert report["objective_positive_pair_count"] > 0
+        assert report["objective_permitted_negative_pair_count"] > 0
+
+
 def test_reviewed_v4_does_not_fall_through_legacy_pair_validation(reviewed_pair_case_v4, monkeypatch):
     def deny(*args, **kwargs):
         raise AssertionError("legacy pair validation cannot authorize V4")

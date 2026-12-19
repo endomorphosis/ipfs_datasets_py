@@ -1821,7 +1821,7 @@ def test_lean_v3_version_output_charge_preserves_complete_source_input_capacity(
 # Before the shadow repository handoff controls: 5ee9fbaf715741963578cc1e98eb7f76064d3e61ec759dffee0c935f8fe16c18
 # Before the final proof-cache acknowledgement and selected-artifact identity checks: 2a22a43ab7d61d020c066543ea7212af2ca0f5ef45a1a7519ea9f5b64f2601b2
 # Before legacy selection refused changed record payloads in every mode: b3c7b155d1279fafd815c7d10936609ee1158cf3339529598839655f262aecaa
-_NATIVE_PROOF_CACHE_FIXTURE_SHA256 = "6140315cddd708cab9ba29c1a146af47e79c621166dc360cac28384a77e4b1f6"
+_NATIVE_PROOF_CACHE_FIXTURE_SHA256 = "b283718137c224eb3ad83b315c43d8af0bb8cacd3620c09f1a600fb7d511ba04"
 
 
 def _load_native_proof_cache_fixture_owner():
