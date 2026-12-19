@@ -427,6 +427,18 @@ the generation only if the contents match and the file stayed stable.
 A mismatch requires a verified reload before the next live lookup by
 source or profile, or before writing a new selection.
 
+Use `export_index_json_compat()` to refresh the live index, or supply
+a separate path such as `archive/index.json` to snapshot the current
+in-memory selection. Call `reload()` first if a different writer owns
+the latest committed selection. Keep snapshots outside the proof record
+directory. On reload the cache treats every JSON file directly inside
+`records/` as a content-addressed proof.
+
+A disk cache refuses to export JSON into its own record directory,
+including through a directory alias. The exporter checks the destination
+again after syncing the temporary file. If a backup directory changes
+during export, verify its location before retrying.
+
 A writer can save a proof payload and stop before updating the index.
 A lookup by exact content ID can still return the proof. That lookup
 leaves the payload out of exported inventories until a verified index
