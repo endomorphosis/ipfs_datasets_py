@@ -54,6 +54,54 @@ def test_effect_census_verifies_even_empty_books(tmp_path,monkeypatch):
         list(ci.published_provision_effects(tmp_path,coverage=folder,counts=Counter()))
 
 
+def test_provision_delta_counts_coordinates_once_and_keeps_failures():
+    from collections import Counter
+    from io import BytesIO
+    def item(i, prior, exact, both):
+        row = dict(id=f"usc01.xml:{i}:0", prior=prior, history_sha256="history", text_sha256="text",
+                   kind="s", flags=96, position=[i, i+2])
+        loc = dict(declaration_origin="exact_prediction" if exact else "rule", model_exact=exact,
+                   both_exact=both, module="USCodeProvision0100", line=i, term_sha256="term",
+                   text_sha256="text", row_sha256="row")
+        return row, loc
+    items = [item(i, p, i != 5, i < 4) for i, p in enumerate(
+        ("direct", "prior", "checked", "outside", "outside", "no_declaration", "no_declaration", "outside"), 1)]
+    rows = [(dict(row), "", None, b"") for row, _ in items]
+    table = {row["id"]:(row, loc) for row, loc in items[:6]}
+    counts, delta, gaps = Counter(), BytesIO(), BytesIO()
+    ci._provision_join(rows, table, delta, gaps, counts)
+    assert not table and len(delta.getvalue().splitlines()) == 6
+    assert counts["starting_union"] == counts["overlap"] == counts["added"] == 3
+    assert counts["additional_rule_only"] == 1 and counts["additional_exact_forward"] == 2
+    assert counts["additional_exact_both"] == 0 and counts["both_exact"] == 3
+    assert counts["remaining"] == counts["gap:s:96"] == 2
+    assert [x.split(b"\t")[0] for x in gaps.getvalue().splitlines()] == [b"usc01.xml:7:0", b"usc01.xml:8:0"]
+    assert delta.getvalue().splitlines()[4].split(b"\t")[3:5] == [b"rule", b"0"]
+    row, loc = items[4]
+    for bad in [(dict(row, history_sha256="other"), loc), (dict(row, position=[7, 9]), loc),
+                (row, dict(loc, both_exact=True)), (row, dict(loc, declaration_origin="exact_prediction")),
+                (row, dict(loc, model_exact=0)), (row, dict(loc, text_sha256="changed"))]:
+        with pytest.raises(ValueError, match="unbound provision"):
+            ci._provision_join(rows[4:5], {row["id"]:bad}, BytesIO(), BytesIO(), Counter())
+
+
+def test_provision_delta_rejects_incomplete_public_inputs(tmp_path):
+    with pytest.raises(ValueError, match="fresh external"):
+        ci.published_provision_coverage(tmp_path, coverage=tmp_path, out=tmp_path/"out")
+    root, ledger = tmp_path/"download", tmp_path/"ledger"
+    root.mkdir()
+    ledger.mkdir()
+    path = ledger/"summary.json"
+    path.write_bytes(b"{}")
+    with pytest.raises(ValueError, match="changed local input"):
+        ci.published_provision_coverage(root, coverage=ledger, out=tmp_path/"other")
+    path.rename(root/"tampered")
+    path.symlink_to(root/"tampered")
+    with pytest.raises(ValueError, match="canonical coverage summary"):
+        ci.published_provision_coverage(root, coverage=ledger, out=tmp_path/"other")
+    assert not (tmp_path/"other").exists()
+
+
 def test_effect_join_checks_each_part_and_its_independent_history():
     from collections import Counter
     from ipfs_datasets_py.logic.autoformal import uscode_definitions as d

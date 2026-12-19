@@ -2584,9 +2584,9 @@ def published_group_coverage(directory, *, prior, out, include_readings=False, i
 _EFFECT_PRIOR = "cc48ac130f566bc300e17de15525f9e63a6162c221c98aa7ad4402258db31859"
 
 
-def _effect_sites(name, blocks, cover, links, counts):
+def _part_history(name, blocks, cover, links, counts):
     """Join exact normalized occurrences. A previous group can overlap a direct effect."""
-    from . import uscode_uslm as u, uscode_definitions as d
+    from . import uscode_definitions as d
     from .uscode_uslm import require, sha
 
     require(next(cover, b"") == d._tsv(*_GROUP_COLUMNS), "effect coverage columns")
@@ -2617,28 +2617,57 @@ def _effect_sites(name, blocks, cover, links, counts):
                        "no_declaration" if enrolled else "outside")
             counts["parts"] += 1
             counts["prior:"+history] += 1
-            value = u.provision_effect(segment, kind=part[7], flags=part[6])
-            if not value:
-                counts["no_head"] += 1
-                continue
             row = dict(id=f"{member}:{number}:{start}", member=member, block=number,
                        node=part[1], owner=part[2], position=list(part[3:5]), offset=start, stop=stop,
                        kind=part[7], flags=part[6], text_sha256=pin, block_sha256=block_pin,
                        prior=history, history_sha256=sha(raw))
-            if value["status"] != "hypothesis":
-                counts["open"] += 1
-                counts["gap:"+value["gap"]] += 1
-                yield dict(row, gap=value["gap"]), None, None
-                continue
-            require(part[2] and not part[6] & 8, "inactive effect")
-            counts["candidates"] += 1
-            counts["candidate:"+history] += 1
-            counts["relation:"+value["relation"]] += 1
-            counts["direction:"+value["direction"]] += 1
-            counts["mode:"+value["mode"]] += 1
-            counts["channel:"+value["channel"]] += 1
-            yield dict(row, effect=value), segment, parent
+            yield row, segment, parent, raw
     require(not next(cover, None), "unused provision coverage")
+
+
+def _effect_sites(name, blocks, cover, links, counts):
+    from . import uscode_uslm as u
+    from .uscode_uslm import require
+
+    for row, segment, parent, _ in _part_history(name, blocks, cover, links, counts):
+        value = u.provision_effect(segment, kind=row["kind"], flags=row["flags"])
+        if not value:
+            counts["no_head"] += 1
+            continue
+        if value["status"] != "hypothesis":
+            counts["open"] += 1
+            counts["gap:"+value["gap"]] += 1
+            yield dict(row, gap=value["gap"]), None, None
+            continue
+        require(row["owner"] and not row["flags"] & 8, "inactive effect")
+        counts["candidates"] += 1
+        counts["candidate:"+row["prior"]] += 1
+        counts["relation:"+value["relation"]] += 1
+        counts["direction:"+value["direction"]] += 1
+        counts["mode:"+value["mode"]] += 1
+        counts["channel:"+value["channel"]] += 1
+        yield dict(row, effect=value), segment, parent
+
+
+def _prior_body(root, folder, prior):
+    from itertools import groupby
+    from . import uscode_uslm as u
+    from .uscode_uslm import file_sha, require
+
+    # An empty book still owns a header and a pinned TSV (usc50A.xml).
+    stream = groupby(u.published_body_blocks(root), lambda row: row[0])
+    for name in u.member_names():
+        if prior["titles"][name]["blocks"]:
+            key, blocks = next(stream, (None, ()))
+            require(key == name, "missing provision book")
+        else:
+            blocks = ()
+        path = folder / (name + ".tsv")
+        require(path == path.resolve() and path.is_file() and file_sha(path) == prior["files"][path.name],
+                "changed provision coverage file")
+        with path.open("rb") as ledger:
+            yield name, blocks, ledger
+    require(next(stream, None) is None, "extra provision book")
 
 
 def published_provision_effects(directory, *, coverage, counts, crosswalk=None):
@@ -2648,10 +2677,9 @@ def published_provision_effects(directory, *, coverage, counts, crosswalk=None):
     A whole complement remains a local assumption even when the rule is modal.
     """
     from pathlib import Path
-    from itertools import groupby
     from ...optimizers.logic_theorem_optimizer import uscode_archive_resume as custody
     from . import uscode_uslm as u, uscode_definitions as d
-    from .uscode_uslm import file_sha, require
+    from .uscode_uslm import require
 
     root = custody._canonical(Path(directory).absolute(), directory=True)
     folder = custody._canonical(Path(coverage).absolute(), directory=True)
@@ -2666,21 +2694,11 @@ def published_provision_effects(directory, *, coverage, counts, crosswalk=None):
         cross = u.open_crosswalk(original, inventory_sha256=corpus["inventory_sha256"],
                                  crosswalk_sha256=corpus["crosswalk_sha256"])
         links = u._crosswalk_stream(original, cross)
-    # An empty book still owns a header and a pinned TSV (usc50A.xml).
-    stream = groupby(u.published_body_blocks(root), lambda row: row[0])
-    for name in u.member_names():
-        if prior["titles"][name]["blocks"]:
-            key, blocks = next(stream, (None, ()))
-            require(key == name, "missing provision book")
-        else:
-            blocks = ()
-        path = custody._canonical(folder/(name+".tsv"))
-        require(file_sha(path) == prior["files"][path.name], "changed provision coverage file")
-        with path.open("rb") as ledger:
-            yield from _effect_sites(name, blocks, ledger, links, counts)
+    for name, blocks, ledger in _prior_body(root, folder, prior):
+        yield from _effect_sites(name, blocks, ledger, links, counts)
         counts["books"] += 1
     original = prior["counts"]
-    require(next(stream,None) is None and (links is None or next(links,None) is None)
+    require((links is None or next(links,None) is None)
             and counts["books"] == len(u.member_names())
             and all(counts[k] == original[k] for k in ("parts", "blocks"))
             and counts["prior:direct"] == original["direct"]
@@ -2689,6 +2707,139 @@ def published_provision_effects(directory, *, coverage, counts, crosswalk=None):
             and counts["parts"] == counts["candidates"] + counts["open"] + counts["no_head"],
             "incomplete provision ledger")
 
+
+
+_PROVISION_DELTA = ("id", "prior", "history_sha256", "origin", "both_exact",
+                    "module", "line", "term_sha256", "row_sha256")
+_OPEN_PARTS = ("id", "prior", "kind", "flags", "text_sha256", "history_sha256")
+
+
+def _provision_entries(root):
+    """Pin the same bytes used by the offline constructor and proof-cache audit."""
+    import json
+    from ..formalization.autoencoder import checkpoint_hub as hub
+    from .uscode_uslm import require, sha
+
+    base = root / hub._EFFECT_PROOFS
+    pins = hub._effect_catalog(root)["files"]
+
+    def lines(key):
+        return hub._group_bytes(base / key, pins[key]["sha256"]).splitlines(keepends=True)
+
+    entries = {}
+    graph = lines("graph/rows.jsonl")
+    index = lines("corpus/index.jsonl")
+    for raw, emission in zip(graph, index, strict=True):
+        site = json.loads(raw)["site"]
+        loc = json.loads(emission)
+        key = loc["id"]
+        require(key == site["id"] and key not in entries and sha(raw) == loc["row_sha256"]
+                and loc["prior"] == site["prior"] and not loc["semantic_resolution"],
+                "different or repeated provision occurrence")
+        site.pop("effect")
+        entries[key] = site, loc
+    return entries
+
+
+def _provision_join(rows, entries, delta, gaps, counts):
+    """Only an exact source occurrence outside the previous union can increase it."""
+    from .uscode_definitions import _tsv
+    from .uscode_uslm import require
+
+    for row, _, _, _ in rows:
+        key, prior = row["id"], row["prior"]
+        new = prior in ("no_declaration", "outside")
+        counts["starting_union"] += not new
+        item = entries.pop(key, None)
+        if item is None:
+            if new:
+                counts["remaining"] += 1
+                counts["remaining:"+prior] += 1
+                counts["gap:"+row["kind"]+":"+str(row["flags"])] += 1
+                gaps.write(_tsv(*(row[k] for k in _OPEN_PARTS)))
+            continue
+        site, loc = item
+        exact, both = loc["model_exact"], loc["both_exact"]
+        origin = loc["declaration_origin"]
+        require(site == row and loc["text_sha256"] == row["text_sha256"]
+                and type(exact) is bool and type(both) is bool and (not both or exact)
+                and origin == ("exact_prediction" if exact else "rule"),
+                "unbound provision occurrence or prediction")
+        counts["declarations"] += 1
+        counts["effect:"+prior] += 1
+        counts["overlap"] += not new
+        counts["added"] += new
+        counts["model_exact"] += exact
+        counts["both_exact"] += both
+        if new:
+            counts["additional_exact_forward"] += exact
+            counts["additional_exact_both"] += both
+            counts["additional_rule_only"] += not exact
+        delta.write(_tsv(key, prior, site["history_sha256"], origin, int(both), loc["module"],
+                         loc["line"], loc["term_sha256"], loc["row_sha256"]))
+
+
+def published_provision_coverage(directory, *, coverage, out):
+    """Reconcile pinned v3 history with v5 effect proofs. No training, Lean or model call.
+
+    The sparse delta preserves all earlier overlap. Gaps are the exact complement
+    of occurrence coverage, not a count of unresolved legal interpretations.
+    Only a complete replay writes summary.json.
+    """
+    from collections import Counter
+    from pathlib import Path
+    from ..formalization.autoencoder import checkpoint_hub as hub
+    from . import uscode_uslm as u, uscode_definitions as d, uscode_roundtrip as rt
+    from .uscode_uslm import require, file_sha
+
+    root, folder = (Path(p).absolute() for p in (directory, coverage))
+    require(all(p == p.resolve() and p.is_dir() for p in (root, folder)), "expected canonical inputs")
+    dest = Path(out).absolute()
+    require(dest == dest.resolve() and not dest.exists() and root not in dest.parents
+            and folder not in dest.parents, "fresh external output required")
+    record = folder / "summary.json"
+    require(record == record.resolve() and record.is_file(), "expected canonical coverage summary")
+    prior = d._pinned_json(record, _EFFECT_PRIOR)
+    require(prior["books_sha256"] == u._PUBLIC_BOOKS_SHA256, "different provision books")
+    audit = rt.audit_published_effects(root)
+    entries = _provision_entries(root)
+    totals, titles = Counter(), {}
+    dest.mkdir(parents=True)
+    delta, gaps = dest / "effects.tsv", dest / "remaining.tsv"
+    with delta.open("xb") as emitted, gaps.open("xb") as missing:
+        emitted.write(d._tsv(*_PROVISION_DELTA))
+        missing.write(d._tsv(*_OPEN_PARTS))
+        for name, blocks, ledger in _prior_body(root, folder, prior):
+            counts = Counter(blocks=0, parts=0, declarations=0, added=0, overlap=0,
+                             starting_union=0, remaining=0, model_exact=0, both_exact=0)
+            rows = _part_history(name, blocks, ledger, None, counts)
+            _provision_join(rows, entries, emitted, missing, counts)
+            counts["union_with_rules"] = counts["starting_union"] + counts["added"]
+            old = prior["titles"][name]
+            require(counts["parts"] == old["parts"] == counts["union_with_rules"] + counts["remaining"]
+                    and counts["blocks"] == old["blocks"]
+                    and old.get("gap", 0) == counts["added"] + counts["remaining"]
+                    and counts["declarations"] == counts["added"] + counts["overlap"],
+                    "different provision book totals")
+            titles[name] = dict(counts)
+            totals.update(counts)
+    reported = audit["coverage"]
+    require(not entries and totals["parts"] == prior["counts"]["parts"]
+            and totals["declarations"] == audit["counts"]["rows"]
+            and totals["model_exact"] == audit["counts"]["encode_exact"]
+            and totals["both_exact"] == audit["counts"]["both_exact"]
+            and reported["prior_sha256"] == _EFFECT_PRIOR
+            and all(totals[k] == reported[k] for k in ("starting_union", "union_with_rules", "remaining",
+                    "additional_exact_forward", "additional_exact_both", "additional_rule_only")),
+            "unmatched provision history or totals")
+    summary = dict(schema="legal-uslm-provision-coverage/v1", books_sha256=u._PUBLIC_BOOKS_SHA256,
+                   prior_sha256=_EFFECT_PRIOR, proof_index_sha256=hub._EFFECT_PROOF_INDEX,
+                   checkpoint_sha256=hub._EFFECT_CHECKPOINT, titles=titles, counts=dict(totals),
+                   files={f.name: file_sha(f) for f in (delta, gaps)}, admitted=False, formalized=False,
+                   independent_review_required=False, trained=False, lean_executed=False,
+                   legal_meaning_verified=False)
+    u._snapshot_write(dest / "summary.json", u.wire(summary))
+    return summary
 
 
 _EFFECT_APPLICATIONS = "6bb0817a70d445e0131d625e22784e2ae5c86048260c64c60f77156b823950a0"
