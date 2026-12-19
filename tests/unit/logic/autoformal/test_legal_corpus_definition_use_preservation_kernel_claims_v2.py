@@ -923,7 +923,7 @@ def test_physical_fol_kernel_statement_rejects_wrong_whole_norm_conclusion(mutat
 
 
 def _physical_fol_checked_release_fixture(mutation=None, *, mixed=False, modal=False, damage_type=None,
-                                           upstream_provenance_kind=None):
+                                           upstream_provenance_kind=None, whole_project_limit=None):
     """Assemble fictional project/capture data for the real retained-reader path."""
     from ipfs_datasets_py.logic.autoformal import legal_corpus_shared_lake as shared
 
@@ -1076,6 +1076,9 @@ def _physical_fol_checked_release_fixture(mutation=None, *, mixed=False, modal=F
                        files=[{"path": path, "bytes": len(body.encode()), "sha256": sha(body.encode())}
                               for path, body in files])
         payload.update(context=context, context_sha256=sha(canonical(context)), proposition_source=proposition)
+        if whole_project_limit is not None:
+            assert modal
+            request = replace(request, bounds=replace(request.bounds, max_output_bytes=whole_project_limit))
         return replace(request, payload=payload, declaration_id=theorem), files
 
     fixture = fixtures._retained_modal_type_case if modal else fixtures._checked_release_type_capture_fixture
@@ -1455,9 +1458,11 @@ def _authored_modal_congruence(outer, namespace, base, entity, agent):
            forall("u", nat, forall("equiv", pointwise, app(const("Iff"), denote("left"), denote("right")))))))
 
 
-def _modal_projection_input(*, mixed, source_mutation=None, damage_type=None, upstream_provenance_kind=None):
+def _modal_projection_input(*, mixed, source_mutation=None, damage_type=None, upstream_provenance_kind=None,
+                            whole_project_limit=None):
     case = _physical_fol_checked_release_fixture(source_mutation, mixed=mixed, modal=True,
-        damage_type=damage_type, upstream_provenance_kind=upstream_provenance_kind)
+        damage_type=damage_type, upstream_provenance_kind=upstream_provenance_kind,
+        whole_project_limit=whole_project_limit)
     raw = canonical(case["modal_report"])
     options = {key: value for key, value in case["options"].items()
                if key not in ("checked_release_report_raw", "expected_checked_release_report_sha256")}
@@ -1552,6 +1557,39 @@ def test_retained_modal_kernel_request_uses_exact_quantified_claim(mixed):
                    {"expected_closure_attachment_sha256": None}):
         planned = plan(projection, *args, **(inputs | change))
         assert planned.request_id != request.request_id and planned.digest != request.digest
+
+
+@pytest.mark.parametrize(("origin_limit", "selected_limit", "error"), [
+    (8 * 1024**2, 8 * 1024**2, None),
+    (6 * 1024**2, 6 * 1024**2 + 1, "exceeds the pinned whole-project source bound"),
+    (16 * 1024**2, 8 * 1024**2 + 1, "bounded proposed execution annotations"),
+], ids=["exact-original", "original-plus-one", "runner-plus-one"])
+def test_retained_modal_kernel_request_preserves_explicit_whole_project_output(
+        origin_limit, selected_limit, error):
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_preservation_kernel_requests_v2 as planner
+
+    _, args, pins = _modal_projection_input(mixed=True, whole_project_limit=origin_limit)
+    projection = owner.prepare_retained_source_bound_modal_kernel_claim_v2(*args, **pins)
+    source = args[0]
+    document = projection.to_dict()
+    selectors = dict(expected_projection_sha256=owner.projection_sha256(projection),
+        expected_unit_id=document["norm"]["unit_id"],
+        expected_definition_unit_id=document["source_definition"]["unit_id"],
+        bounds=replace(source.bounds, max_output_bytes=selected_limit))
+    plan = planner.prepare_retained_source_bound_modal_kernel_request_v2
+    if error is not None:
+        with pytest.raises(ValueError, match=error):
+            plan(projection, *args, **selectors, **pins)
+        return
+
+    planned = plan(projection, *args, **selectors, **pins)
+    assert planned.bounds == source.bounds
+    assert planned.to_dict()["payload"]["retained_capture_provenance"]["planned_request_sha256"] == source.digest
+    assert planned.to_dict()["payload"]["dispatch_qualified"] is False
+    with pytest.raises(ValueError, match="independently pinned planned whole-norm request"):
+        plan(projection, *args, **selectors, **(pins | {"expected_request_sha256": "0" * 64}))
+    with pytest.raises(ValueError, match="independently selected planned whole-norm request"):
+        plan(projection, None, *args[1:], **selectors, **(pins | {"expected_request_sha256": None}))
 
 
 @pytest.mark.parametrize(("changed", "reason"), [
