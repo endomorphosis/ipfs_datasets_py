@@ -7431,8 +7431,9 @@ def test_reviewed_heldout_JSON_annotations_scan_quoted_objects_once(
     assert seen == list(range(32))
 
 
-@pytest.mark.parametrize("case", ["agree", "distinct_paths", "same_row_bytes", "same_row_sha256",
-                                  "cross_row_bytes", "cross_row_sha256"])
+@pytest.mark.parametrize("case", ["agree", "distinct_paths", "canonical_prime", "same_row_bytes",
+                                  "same_row_sha256", "cross_row_bytes", "cross_row_sha256",
+                                  "empty_module_component", "separator_in_declaration"])
 def test_saved_checked_handoff_requires_one_descriptor_per_compiled_path(case):
     from ipfs_datasets_py.logic.autoformal.corpus_contracts import seal_record
     from ipfs_datasets_py.utils.cid_utils import canonical_dag_json_bytes, cid_for_dag_json
@@ -7477,6 +7478,13 @@ def test_saved_checked_handoff_requires_one_descriptor_per_compiled_path(case):
     if case == "distinct_paths":
         second[-1] = declaration("Fixture.Separate", "apply_2")
         second[-1]["compiled_artifact"]["bytes"] += 1
+    elif case == "canonical_prime":
+        second[-1] = declaration("Fixture.Shared", "apply_2'")
+    elif case == "empty_module_component":
+        second[-1] = declaration("Fixture..Shared", "apply_2")
+        second[-1]["compiled_artifact"]["bytes"] += 1
+    elif case == "separator_in_declaration":
+        second[-1]["declaration"] = "Fixture/Shared.apply_2"
     elif case != "agree":
         artifact = (first[1] if case.startswith("same_row_") else second[-1])["compiled_artifact"]
         if case.endswith("_bytes"):
@@ -7504,7 +7512,7 @@ def test_saved_checked_handoff_requires_one_descriptor_per_compiled_path(case):
             "source_definition_premise_required": True, "fixture_only": True}})
     evidence = {"receipt": receipt, "sha256": digest(receipt)}
 
-    if case in {"agree", "distinct_paths"}:
+    if case in {"agree", "distinct_paths", "canonical_prime"}:
         _producer_owner._check_saved_physical_corpus_handoff(evidence, admission, references)
     else:
         with pytest.raises(_producer_owner.InvalidEvaluationArtifactError, match="physical corpus handoff differs"):
