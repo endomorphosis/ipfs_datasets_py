@@ -477,10 +477,19 @@ def test_explicit_durability_and_no_child_identity_switch(setup):
 
 
 @pytest.mark.skipif(sys.platform!="linux",reason="Linux process-group accounting")
-def test_real_child_group_rss_and_release_after_exit(setup):
+@pytest.mark.parametrize("comm", [None, b"fixture)\xff"], ids=["ordinary-name", "opaque-name"])
+def test_real_child_group_rss_and_release_after_exit(setup, comm):
     factory,roots,_,_=setup
+    child_script = "import sys; print('ready',flush=True); sys.stdin.buffer.read(1)"
+    if comm is not None:
+        # The kernel comm field can contain an earlier ')' and arbitrary bytes.
+        child_script = (
+            "import ctypes; "
+            f"assert ctypes.CDLL(None).prctl(15, ctypes.c_char_p({comm!r}), 0, 0, 0) == 0; "
+            + child_script
+        )
     with factory() as reservation:
-        child=subprocess.Popen([sys.executable,"-c","import sys; print('ready',flush=True);sys.stdin.buffer.read(1)"],
+        child=subprocess.Popen([sys.executable,"-c",child_script],
             stdin=subprocess.PIPE,stdout=subprocess.PIPE,start_new_session=True)
         try:
             assert child.stdout.readline()==b"ready\n"
