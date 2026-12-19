@@ -4468,6 +4468,23 @@ def test_physical_v4_closes_current_review_and_viewer_selections(
     assert len(seen) == 1
 
 
+@pytest.mark.parametrize(("raw", "pin", "diagnostic"), (
+    (b"archive", None, "paired archive bytes and independent SHA256 required"),
+    (None, "0" * 64, "paired archive bytes and independent SHA256 required"),
+    (b"archive", "0" * 64, "SHA256 mismatch"),
+))
+def test_training_handoff_requires_independent_checked_archive_pin(raw, pin, diagnostic):
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+
+    with pytest.raises(ValueError, match=diagnostic):
+        release.prepare_reviewed_corpus_training_handoff_v1(
+            b"", expected_request_sha256=None, current_review=None, bound_component_inputs=None,
+            expected_bound_component_inputs_sha256=None, expected_reviewed_corpus_graph=None,
+            training_binding=None, training_rows=None, split_manifest=None, admission_inputs=None,
+            exposure_records=None, retained_checked_corpus_archive_raw=raw,
+            expected_retained_checked_corpus_archive_sha256=pin)
+
+
 @pytest.mark.parametrize("selection", ["current", "split-blocked", "other-clock", "changed-admission"])
 def test_physical_v4_corpus_row_handoff_requires_the_same_current_training_binding(
         source_bound_physical_context_packet, selection, monkeypatch):
@@ -4801,7 +4818,9 @@ def test_reviewed_consumers_replay_physical_archive_after_workspace_cleanup(
         assert observed["metrics"]["complete_norm_payload"]["metric_numerators"]["full_nine_payload_exact"] == 3
 
 
-def test_normal_v12_parent_replays_exact_physical_handoff_before_reporting(tmp_path, physical_bound_heldout_evaluation):
+def test_normal_v12_parent_replays_exact_physical_handoff_before_reporting(
+        tmp_path, physical_bound_heldout_evaluation, monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as source
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_inference as inference
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_consumer_binding as consumer
 
@@ -4835,9 +4854,23 @@ def test_normal_v12_parent_replays_exact_physical_handoff_before_reporting(tmp_p
     offered = {name: physical[name] for name in ("request_raw", "expected_request_sha256", "current_review",
                                                  "expected_reviewed_corpus_graph")}
     offered["evaluation_binding"] = options["binding"]
+    openings_observed = []
+    original_get = source._BoundSourceOpeningReuse.get
+
+    def observe_opening(openings, commitment):
+        retained = original_get(openings, commitment)
+        openings_observed.append((openings, commitment, retained is not None))
+        return retained
+
+    monkeypatch.setattr(source._BoundSourceOpeningReuse, "get", observe_opening)
     assert inference._replay_parent_physical_corpus(request, offered, live) == {
         "receipt": handoff, "sha256": physical["expected_handoff_sha256"],
     }
+    assert openings_observed and openings_observed[0][2] is False
+    first_openings = openings_observed[0][0]
+    assert all(openings is first_openings and commitment == commitments["query_bound_component_inputs"]
+               for openings, commitment, _ in openings_observed)
+    assert sum(hit for _, _, hit in openings_observed) >= 4
     with pytest.raises(ValueError, match="consumer permissions differ"):
         inference._replay_parent_physical_corpus(dict(request, allow_fictional_fixture=False), offered, live)
     with pytest.raises(ValueError, match="current source-bound evaluation input differs: query_admission"):

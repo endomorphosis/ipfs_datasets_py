@@ -44,6 +44,7 @@ from .trusted_feedback_trainer import (
     TrustedFeedbackTrainerConfig,
     _TYPED_FEEDBACK_RESEARCH_ID_PREFIX,
     _TYPED_FEEDBACK_RESEARCH_SCHEMA,
+    _BatchFeedback,
     _apply_bounded_sample_update,
     _feedback_items,
     _normalize_feedback,
@@ -324,7 +325,10 @@ def run_proof_feedback_ablation(
     cohorts = tuple(_feedback_items(value) for value in (
         hammer_feedback, leanstral_feedback, proof_feedback, trusted_feedback,
     ))
-    typed = any(carries_typed_proof_feedback(item) for cohort in cohorts for item in cohort)
+    typed = any(
+        carries_typed_proof_feedback(item.child if isinstance(item, _BatchFeedback) else item)
+        for cohort in cohorts for item in cohort
+    )
     if (typed and (current_proof_targets is None or any(cohorts[i] for i in (0, 1, 3)))) or (
         not typed and current_proof_targets is not None
     ):
@@ -1151,6 +1155,8 @@ def _is_leanstral_feedback(value: Any) -> bool:
 
 
 def _feedback_mapping(value: Any) -> dict[str, Any]:
+    if isinstance(value, _BatchFeedback):
+        value = value.child
     if isinstance(value, LegalIRProofFeedbackRecord):
         return _record_guidance_mapping(value)
     if isinstance(value, Mapping):
@@ -1183,16 +1189,16 @@ def _record_guidance_mapping(record: LegalIRProofFeedbackRecord) -> dict[str, An
 
 def _shuffle_feedback_labels(
     items: Sequence[Any], *, repeat_index: int
-) -> tuple[Mapping[str, Any], ...]:
-    mapped = [_feedback_mapping(item) for item in items]
-    mapped = [item for item in mapped if item]
+) -> tuple[Mapping[str, Any] | _BatchFeedback, ...]:
+    members = [(source, row) for source in items if (row := _feedback_mapping(source))]
+    mapped = [row for _, row in members]
     labels = [
         str(item.get("target_component") or item.get("legal_ir_view") or "").strip()
         for item in mapped
     ]
     shuffled = _rotated_labels(labels, repeat_index=repeat_index)
-    output: list[Mapping[str, Any]] = []
-    for index, item in enumerate(mapped):
+    output: list[Mapping[str, Any] | _BatchFeedback] = []
+    for index, (source, item) in enumerate(members):
         copy = dict(item)
         label = (
             shuffled[index]
@@ -1206,7 +1212,7 @@ def _shuffle_feedback_labels(
         )
         copy["guidance_id"] = f"{original_id}:shuffled:{repeat_index}"
         copy["shuffled_label_control"] = True
-        output.append(copy)
+        output.append(replace(source, child=copy) if isinstance(source, _BatchFeedback) else copy)
     return tuple(output)
 
 

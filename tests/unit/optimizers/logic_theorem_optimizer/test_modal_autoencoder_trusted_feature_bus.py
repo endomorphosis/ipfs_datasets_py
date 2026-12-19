@@ -235,3 +235,76 @@ def test_failed_trusted_reconstruction_uses_registered_lane_for_each_view() -> N
 
     assert packet.per_view_repair_labels == {"deontic.ir": ("deontic.norm_semantics",)}
     assert packet.feature_families["repair_lane"] == ("deontic.ir:deontic.norm_semantics",)
+
+
+@pytest.mark.parametrize("change", [
+    "verified", "trusted-repair", "reported-false", "reported-true", "reported-text",
+    "contradictory-trust", "malformed-acceptance", "copy-before-cut", "copy-after-cut",
+    "reason-after-cut", "reason-after-values", "deep", "wide-positive", "unresolved-depth",
+])
+def test_explicit_refusals_cannot_train_from_truncated_guidance(change):
+    sample = build_us_code_sample(
+        title="5", section="552",
+        text="The agency shall provide notice unless an exception applies.",
+    )
+    item = _trusted_guidance()
+    item["sample_id"] = sample.sample_id
+    expected = change in {"verified", "trusted-repair", "reported-false", "wide-positive"}
+    if change == "trusted-repair":
+        item["reconstruction_status"] = "kernel_rejected"
+        item.pop("repair_lane")
+    if change in {"reported-false", "reported-true", "reported-text"}:
+        item["report_only"] = {
+            "reported-true": True, "reported-false": False, "reported-text": "true",
+        }[change]
+    if change == "contradictory-trust":
+        item["trusted"] = ["false"]
+    if change == "malformed-acceptance":
+        item["accepted"] = "pending"
+    if change in {"copy-before-cut", "copy-after-cut", "reason-after-cut", "wide-positive"}:
+        rows = [{"copied_source_span_rejected": False} for _ in range(80)]
+        if change == "copy-before-cut":
+            rows[63]["copied_source_span_rejected"] = True
+        if change == "copy-after-cut":
+            rows[64]["copied_source_span_rejected"] = True
+        if change == "reason-after-cut":
+            rows[-1]["rejection_reasons"] = ["source_copy"]
+        item["observations"] = rows
+    if change == "reason-after-values":
+        item["rejection_reasons"] = ["unknown"] * 64 + ["copied_source_span"]
+    if change in {"deep", "unresolved-depth"}:
+        value = {"draft_rejected": change == "deep"}
+        for _ in range(7 if change == "deep" else 100):
+            value = {"details": value}
+        item["observations"] = value
+
+    autoencoder = AdaptiveModalAutoencoder()
+    initial = json.dumps(autoencoder.state.to_dict(), sort_keys=True)
+    report = autoencoder.apply_leanstral_guidance(
+        item, samples_by_id={sample.sample_id: sample}, learning_rate=0.5,
+    )
+    result = build_trusted_hammer_leanstral_feature_bus(item)
+    assert report["applied_count"] == int(expected), report
+    assert result.trusted is expected
+    assert bool(result.feature_count) is expected
+    if expected:
+        assert autoencoder.state.applied_leanstral_guidance_ids == [item["guidance_id"]]
+        assert autoencoder.state.feature_legal_ir_view_logits
+    else:
+        assert report["skipped_untrusted_count"] == 1
+        assert json.dumps(autoencoder.state.to_dict(), sort_keys=True) == initial
+
+
+@pytest.mark.parametrize("size,depth,expected", [
+    (4093, 0, True),
+    (4094, 0, False),
+    (0, 63, True),
+    (0, 64, False),
+])
+def test_feedback_decision_requires_complete_bounded_inspection(size, depth, expected):
+    payload = [0] * size
+    for _ in range(depth):
+        payload = {"observation": payload}
+    # The mapping charges three fields. The list is at depth one plus wrappers.
+    item = {"guidance_id": "limits", "trusted": True, "diagnostics": payload}
+    assert build_trusted_hammer_leanstral_feature_bus(item).trusted is expected

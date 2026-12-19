@@ -129,6 +129,25 @@ component and current review must still validate. A byte-exact replay
 preserves the handoff receipt. The V4 replay report records fresh local
 files and retains the original custody as historical information.
 
+### Attach a checked Lean occurrence to a training row
+
+Pass the original typed V4 archive bytes as
+`retained_checked_corpus_archive_raw` and the independently selected digest
+as `expected_retained_checked_corpus_archive_sha256` to
+`prepare_reviewed_corpus_training_handoff_v1`. Use the same archive selected
+for the reviewed physical graph and request. The existing V4 reader checks
+the exact archive against current review and verified corpus rows, including
+agreement on declaration bindings between the executed companion and manifest.
+Each selected TRAIN row then receives its own checked declarations and
+compiled artifact identities. Rows that share a dataset entry still require
+their own exact source occurrences.
+
+The handoff retains both the consumer's checkpoint digest and the checked
+manifest's typed IR digest. Each digest uses its owner's original serialization.
+The returned evidence records the explicit assumptions and source-definition
+premise. The existing reviewed consumer determines training eligibility and
+masks. The saved handoff is provenance for a separate training integration.
+
 The bound-source replay envelope can carry an independently selected
 `current_source_binding_trust` object with `registry`, `policy`,
 `expected_registry_sha256` and `expected_policy_sha256`. The source owner
@@ -253,6 +272,12 @@ reviewed rows. It checks the exact producer receipt fields, access flags,
 input commitments and token digest formats. It uses the recorded tokens
 without repeating tokenization, generation or training. Compare output
 limits only after checking that each trace stopped for the reported reason.
+For saved decoder traces, `generation_token_observations` reports the number
+of recorded emissions by generation outcome over the same held-out cohort.
+It excludes the opening BOS and counts any recorded terminal token, including
+EOS on an abstention. Failed invocations remain in the denominator with
+token counts unset. Generic callbacks have no decoder token observations.
+Inference compute, monetary cost and legal acceptance remain unmeasured.
 
 When both held-out artifacts select `canonical-typed-expression-wire/v1`,
 `compare_reviewed_source_span_retention` checks the evaluation cache keys

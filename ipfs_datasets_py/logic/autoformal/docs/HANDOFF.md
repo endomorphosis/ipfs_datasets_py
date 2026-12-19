@@ -1,5 +1,66 @@
 # Current handoff
 
+## Preserve restrictions on proof feedback batches
+
+Flattening a list previously discarded its enclosing holdout, version,
+sample and rejection checks. Both the trainer and the four-arm comparison
+now keep those checks with each selected item. A rejected sibling leaves
+a separately authorized item usable. Mixed typed and legacy evidence
+still follows the existing separation rules.
+
+Local controls exercised both typed and legacy records, including a
+shuffled control that previously learned from a rejected item. The
+comparison also refuses an edit to an enclosing approval after scoring.
+The original sample and label fixtures remain local experiments.
+These checks establish no statutory authority or learned advantage.
+
+## Attach checked declarations to exact reviewed TRAIN rows
+
+The [physical V4 TRAIN handoff](guides/legal_source_span_consumer_binding.md#attach-a-checked-lean-occurrence-to-a-training-row)
+now accepts independently pinned checked-occurrence archive bytes. After
+replaying current review and source binding, it checks each selected
+row's source digest and complete typed IR against its own archive unit.
+The retained archive reader also requires the executed companion and
+manifest to agree on theorem assignments.
+
+The installed Lean 4.34.1 fixture on the frozen `cf885303` integration
+built 10 modules and checked 30 declarations under explicit hypotheses.
+The same-run TRAIN handoff joined one definition and two distinct
+normative occurrences that share a dataset entry. The fixture kept
+zero production training mask and proof authority. The final
+`c9d89806` integration keeps the shared source opening and passed six
+focused controls. Its detached reader reopened the frozen artifact
+and refused the separate contradictory-companion control.
+
+A separate V5 staging run reached a ready physical TRAIN handoff and
+then refused its signed crosswalk dependency. The release owner
+verifies that reference as physical custody. V5 still seeks an
+eligible TRAIN IR row for it. Any downstream attachment must
+preserve the signed reference and authenticate its custody role
+before applying the ordinary TRAIN checks to the other references.
+
+## Check late refusals before learning from proof feedback
+
+An explicit refusal after the 64th observation could be missed when
+the autoencoder used its feature sample to decide trust. The trainer
+also missed some nested decisions, including copy penalties. Both now
+check the decision separately from the features used for learning.
+
+On isolated samples, 9 direct controls and 18 trainer controls reproduced
+unintended weight updates. The corrected checks leave the affected state
+unchanged and still accept verified repair feedback. Tests also cover
+the exact width and depth limits. These in-memory checks supply no
+model quality or statutory evidence.
+
+## Charge exact source report bytes and wait for ready decoder callbacks
+
+Source history accounts for scalar bytes using the same bounded JSON sizing as the report serializer. It keeps the node, depth, byte and type checks and still detaches every logical occurrence. In the same signed fixture, full source-binding replay CPU fell from 2.86 to 2.44 seconds. A separate instrumented run recorded 71,783 plain encodes before the change and 6,769 afterward.
+
+The existing consumer and physical V4 passes can share one verified source opening within the same handoff. They retain live trust checks, both full graph closing replays and physical descriptor checks. The callback parent waits for request or reply readiness with a ten-millisecond ceiling and the original absolute deadline. In the paired socket check, median wall time fell from 2.634 to 0.276 seconds across 259 frames.
+
+The child reached all 259 acknowledgements, including FINISH, and exited with zero optimizer steps. The original parent entered physical replay with 13.86 seconds left, completed the opening graph replay and current review, and reached the closing law recapture. It recorded a typed timeout and released its lease within the original cleanup window. Full physical fixture qualification remains open.
+
+
 ## Keep saved drafts separate from live compiler guidance
 
 A saved report carrying a truthy trust field could previously change a
@@ -12742,6 +12803,14 @@ Official source history retains the declared actor and registered principal, DID
 Both reviewed relational lowering profiles require exact built-in Bool for the result of each supported O/P/F extension before emitting Lean. The local controls retain the independent preservation and admission checks and record what the old lowerer returned for each refused sort.
 
 Retention now replays both complete-candidate syntax audits with the same pinned source, governing context and selection facts. It reports paired syntax coverage separately from literal exactness over the same cohort, including unsupported and incomplete cases. The V3 audit can accompany typed-structure scoring.
+
+Installed Lean 4.34.1 on AArch64 compiled both retained mixed §7214 alternatives plus the identity and empty-carrier witnesses on Datasets `e85adf89`. Three offline Lake projects checked the two retained hypotheses and a signed fictional mixed graph. Each project matched its seven executed inputs and reported empty axiom dependencies for five named theorems. Their build receipt digests are in the mixed relational norm guide. The statutory alternatives still await review.
+
+Saved normal-source retention now counts recorded emitted tokens by generation outcome for the frozen cohort, excluding the opening BOS and including recorded terminal tokens. Failed invocations preserve every case with token counts unavailable, including older records that omit the trace field. Eighteen local tests replayed saved fictional and generic controls. Inference compute, monetary cost, and legal acceptance remain unmeasured.
+
+The V2 decoder comparison replays complete saved challenge and intervention scores and reconciles the case observations and run summaries. Five fictional controls reproduced accounting gaps, and all 114 selected local tests passed. The older archive formats retain their descriptive replay.
+
+Reviewed V3 and V4 ranked contexts preserve the original endpoint order through alias grouping. Each complete unit example appears once, in first-ranked order. Sixteen local tests covered the two interleaved-alias regressions and the existing context and evaluator controls.
 
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections

@@ -202,15 +202,20 @@ def _clone(value, bounds):
 
     def scalar_size(item):
         remaining = max(1, byte_limit - charged)
-        if type(item) is str and len(item) <= 256:
-            size = text_sizes.get(item)
-            if size is not None and size <= remaining:
-                return size
-            size = len(base._plain(item, remaining))
-            if len(text_sizes) < 4096:
-                text_sizes[item] = size
+        if type(item) is not str:
+            size = base._json_literal_size(item)
+            if size > remaining:
+                base._fail('complete JSON byte bound exceeded before serialization')
             return size
-        return len(base._plain(item, remaining))
+        if len(item) > 256:
+            return base._bounded_json_size(item, remaining)
+        size = text_sizes.get(item)
+        if size is not None and size <= remaining:
+            return size
+        size = base._bounded_json_size(item, remaining)
+        if len(text_sizes) < 4096:
+            text_sizes[item] = size
+        return size
 
     def visit(item, depth):
         nonlocal nodes, charged

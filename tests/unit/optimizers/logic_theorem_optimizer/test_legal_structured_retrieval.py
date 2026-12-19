@@ -1534,12 +1534,8 @@ def source_bound_ranked_fixture(tmp_path_factory, rich_fixture_owners):
     }
 
 
-def _source_bound_ranked_call(seed, version):
-    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_consumer_binding as bound
-
+def _fixed_vector_ranked_call(owner, query_owner, case, version):
     torch = pytest.importorskip("torch")
-    owner, query_owner, replay, cases = seed
-    case = cases[version]
     compile_masks = getattr(owner.subject, "compile_reviewed_train_relation_masks_" + version)
     mask_args, mask_options = owner.reviewed_mask_arguments_v2(case)
     historical = compile_masks(*mask_args, **mask_options)
@@ -1564,8 +1560,16 @@ def _source_bound_ranked_call(seed, version):
     model._model, model._torch = NoLearnedProjection(), torch
     model._state_sha256 = joint.checkpoint_digest({})
     args, kwargs = _rich_call_arguments((owner, indexed, query, lane, expected, model), version=version)
-    # Select the whole available bank so both genuine V4 components are exercised.
+    # Select the whole available bank so every component and alias is exercised.
     kwargs["retrieval_inputs"]["top_k"] = len(historical["formal_endpoints"])
+    return args, kwargs
+
+
+def _source_bound_ranked_call(seed, version):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_consumer_binding as bound
+
+    owner, query_owner, replay, cases = seed
+    args, kwargs = _fixed_vector_ranked_call(owner, query_owner, cases[version], version)
     identity = "fixture:norm-admission" if version == "v3" else "fixture:v4-admission-a"
     supplied = kwargs["example_consumer_inputs"][identity]
     supplied.update(bound_component_inputs=copy.deepcopy(replay),
@@ -1588,6 +1592,52 @@ def test_ranked_context_preserves_current_signed_source_replay(source_bound_rank
     assert component["bound_component_inputs"] == offered["bound_component_inputs"]
     assert prepared["selection_provenance"]["decoder_context_admitted"] is False
     assert prepared["selection_provenance"]["legal_applicability_verified"] is False
+
+
+@pytest.mark.parametrize("version", ("v3", "v4"))
+def test_ranked_context_retains_interleaved_endpoint_order(rich_fixture_owners, version, monkeypatch):
+    owner, query_owner = rich_fixture_owners
+
+    def component(**options):
+        return owner.fixtures.reviewed_pair_fixture_v3(include_definition=True, **options)
+
+    case = component() if version == "v3" else owner.fixtures.reviewed_pair_fixture_v4(fixture_factory=component)
+    args, kwargs = _fixed_vector_ranked_call(owner, query_owner, case, version)
+    retrieve = args[0].retrieve
+    expected = []
+
+    def retrieve_interleaved(*call_args, **call_kwargs):
+        result = retrieve(*call_args, **call_kwargs)
+        row, = result["rows"]
+        endpoints = row["retrieved_endpoint_refs"]
+        keys = [(ref["admission_id"], ref["unit_id"]) for ref in endpoints]
+        first, alias = next((i, j) for i, key in enumerate(keys)
+                            for j in range(i + 1, len(keys)) if key == keys[j])
+        other = next(i for i, key in enumerate(keys) if key != keys[first])
+        prefix = [first, other, alias]
+        order = prefix + [i for i in range(len(keys)) if i not in prefix]
+        for field in ("retrieved_endpoint_refs", "retrieved_ids", "scores", "weights"):
+            row[field] = [row[field][i] for i in order]
+        expected.extend(copy.deepcopy(row["retrieved_endpoint_refs"]))
+        return result
+
+    monkeypatch.setattr(args[0], "retrieve", retrieve_interleaved)
+    prepare = getattr(structured, "prepare_reviewed_ranked_training_context_" + version)
+    prepared = prepare(*args, **kwargs)
+    provenance = prepared["selection_provenance"]
+    records = provenance["selected_endpoint_refs"] if version == "v3" else provenance["query_identity_bindings"]
+    record, = records
+    assert expected
+    assert record["endpoint_refs"] == expected
+    units = dict.fromkeys((ref["admission_id"], ref["unit_id"]) for ref in expected)
+    indexed = {(identity, row["unit_id"]): row["id"]
+               for identity, supplied in kwargs["example_consumer_inputs"].items() for row in supplied["rows"]}
+    selection, = prepared["context_inputs"]["retrieval_rows"]
+    if version == "v3":
+        assert selection["retrieved_ids"] == [indexed[key] for key in units]
+    else:
+        assert selection["retrieved_refs"] == [
+            {"admission_id": key[0], "id": indexed[key]} for key in units]
 
 
 @pytest.mark.parametrize("version", ("v3", "v4"))

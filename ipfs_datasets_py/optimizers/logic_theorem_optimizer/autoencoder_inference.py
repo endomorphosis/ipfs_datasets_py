@@ -2380,7 +2380,10 @@ def run_reviewed_source_inference_cycle(config, cli, *, owner, source_guard, ass
                     next_parent_guard = now + .25
                 if not server.finished:
                     server.poll()
-                time.sleep(.01)
+                if server.finished:
+                    time.sleep(.01)
+                else:
+                    server._wait_for_activity()
             returncode = process.wait()
             waited = True
             if returncode != 0:

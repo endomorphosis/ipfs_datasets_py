@@ -592,6 +592,10 @@ in `prepared_evaluation_inputs_verified`.
 V2 also checks that each saved batch uses the decoder schema selected for
 its arm and records inference without training. Its decoded count and
 status must agree with the ordered rows before they contribute to scores.
+Replay checks the full challenge and intervention metrics with the same
+scorer as the producer, including row dispositions, abstention reasons
+and the complete count. The saved run summary must agree with those
+metrics for each arm and intervention.
 Earlier comparison plans retain their descriptive replay policy.
 
 Before opening sealed challenge targets, V2 checks all seven prepared
@@ -766,6 +770,24 @@ nested and outer report must match. The reported positive improvement
 can be smaller than the observed mean improvement when the least
 successful repeat determines the claim. The check allows for rounding
 to 12 decimal places. A benefit without a valid split remains diagnostic.
+
+The feature extractor limits which categories can become model inputs.
+Before selecting categories, it checks the full feedback decision for
+explicit refusals, report-only records and failed source-copy checks.
+The trainer also checks the configured copy penalty. The decision may
+contain up to 4,096 mapping fields and sequence entries in total, with
+the root at depth zero and containers through depth 64. If the scan
+cannot finish within either limit, the record cannot authorize an update.
+A trusted observation of a failed reconstruction can still teach repair.
+
+When a feedback list carries its own decision, each child must also
+satisfy every enclosing restriction. Batch approval cannot fill in a
+missing verifier decision or version on the child. The trainer checks
+declared versions, sample identities and partitions even on isolated
+comparison arms. The comparison includes the enclosing fields in its
+input digest and keeps them when shuffling labels. An old comparison
+that discarded enclosing fields cannot authorize a replay with those
+fields. Lists without enclosing fields keep their original digest.
 
 ### Replaying a four-arm comparison
 
