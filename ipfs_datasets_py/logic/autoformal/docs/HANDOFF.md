@@ -1,5 +1,23 @@
 # Current handoff
 
+## Verify Lean process evidence before using the output
+
+The version probe and compiler now reject internally inconsistent process
+observations, missing pipe readers, conflicting completion flags and
+disagreements with the reported byte counts. A clean-looking version banner
+or dependency report previously sufficed in all 50 altered runner fixtures.
+All 65 focused checks now pass, including clean retries and a tracked
+child that changed groups. The software run passed 1,347 cases with the
+nine installed Lean cases reserved for separate execution.
+
+Eight of those nine cases passed with Lean 4.34.1. The complete registry
+audit compiled seven obligations successfully. The next request timed out
+during resource admission before the compiler started, leaving that audit
+incomplete. The existing time and memory limits remain in force. On the
+updated integration base, 112 selected software cases passed with the same
+kernel and test bytes. These overlapping checks establish no statutory
+admission. The verifier and stored proof formats are unchanged.
+
 ## Measure the full V12 reference output budget before comparing decoders
 
 The existing codec audit accepts `--reviewed-v12-request`, `--request-sha256`,

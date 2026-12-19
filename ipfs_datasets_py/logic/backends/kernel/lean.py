@@ -48,6 +48,7 @@ from ..process import (
     CancellationSignal,
     NativeProcessIdentity,
     NativeToolLifecycleObservation,
+    NativeToolOutputObservation,
     ToolRunLimits,
     ToolRunRequest,
     ToolRunResult,
@@ -1546,17 +1547,71 @@ def parse_lean_axiom_report(
 
 
 def _native_lifecycle_matches(process: ToolRunResult, *, required: bool = False) -> bool:
-    """Validate supplied custody and require it when the selected owner observes it."""
+    """Check the observation for a successful Lean version or file invocation."""
     lifecycle = process.native_lifecycle
     if lifecycle is None:
         return not required
+    if type(lifecycle) is not NativeToolLifecycleObservation:
+        return False
+
+    # The runner can clean up a partial launch with zero or one reader.
+    # Both Lean commands require two completed pipes and have no stdin writer.
+    for actual, expected in (
+        (lifecycle.readers_started, 2), (lifecycle.readers_joined, 2),
+        (lifecycle.stdin_writer_started, 0), (lifecycle.stdin_writer_joined, 0),
+    ):
+        if type(actual) is not int or actual != expected:
+            return False
+    if (lifecycle.leader_reaped is not True or lifecycle.descendant_tracking_complete is not True
+            or lifecycle.group_scan_complete is not True or lifecycle.workspace_removed is not True
+            or type(lifecycle.workspace_device) is not int or lifecycle.workspace_device < 0
+            or type(lifecycle.workspace_inode) is not int or lifecycle.workspace_inode <= 0):
+        return False
+    for remaining in (lifecycle.remaining_group_members, lifecycle.remaining_tracked_descendants,
+                      lifecycle.observation_errors):
+        if type(remaining) is not tuple or remaining:
+            return False
+
+    def valid_identity(item: NativeProcessIdentity) -> bool:
+        return type(item) is NativeProcessIdentity and all(
+            type(n) is int and n > 0
+            for n in (item.pid, item.birth_ticks, item.parent_pid, item.process_group_id, item.session_id)
+        )
+
+    leader = lifecycle.leader
+    if (not valid_identity(leader) or type(process.pid) is not int or leader.pid != process.pid
+            or type(lifecycle.parent_pid) is not int or leader.parent_pid != lifecycle.parent_pid
+            or leader.pid == lifecycle.parent_pid or leader.process_group_id != leader.pid
+            or leader.session_id != leader.pid or type(lifecycle.parent_birth_ticks) is not int
+            or not 0 < lifecycle.parent_birth_ticks <= leader.birth_ticks
+            or type(lifecycle.observed_descendants) is not tuple):
+        return False
+    # The runner retains history across reparenting and process group changes.
+    for child in lifecycle.observed_descendants:
+        if (not valid_identity(child) or child.birth_ticks < leader.birth_ticks
+                or child.pid in (leader.pid, lifecycle.parent_pid)):
+            return False
+    return lifecycle.cleanup_confirmed is True
+
+
+def _lean_completion_matches(process: ToolRunResult) -> bool:
+    """Check a nominal success against the bounded runner's completion evidence."""
+    if (process.termination_reason not in ("", "completed") or process.error != ""
+            or process.timed_out is not False or process.cancelled is not False
+            or process.unavailable is not False or process.resource_exhausted is not False
+            or process.output_truncated is not False or process.workspace_limit_exceeded is not False
+            or not isinstance(process.output_files, Mapping) or process.output_files):
+        return False
+    observed = process.native_output_observation
+    if observed is None:
+        return True
+    # Neither command requests output files or supplies redaction values.
+    # A complete native capture must account for every returned UTF-8 byte.
     return (
-        type(lifecycle) is NativeToolLifecycleObservation
-        and type(lifecycle.leader) is NativeProcessIdentity
-        and type(lifecycle.leader.pid) is int
-        and type(process.pid) is int and process.pid > 0
-        and lifecycle.leader.pid == process.pid
-        and lifecycle.cleanup_confirmed is True
+        type(observed) is NativeToolOutputObservation
+        and type(observed.stdout_bytes) is int and observed.stdout_bytes == len(process.stdout.encode("utf-8"))
+        and type(observed.stderr_bytes) is int and observed.stderr_bytes == len(process.stderr.encode("utf-8"))
+        and type(observed.output_file_bytes) is int and observed.output_file_bytes == 0
     )
 
 
@@ -1592,6 +1647,10 @@ def evaluate_lean_kernel_output(
         return False, None, bound_diagnostics(diagnostics)
     if not _native_lifecycle_matches(process, required=require_native_lifecycle):
         diagnostics.append("lean compiler process cleanup was not confirmed for the returned invocation")
+        return False, None, bound_diagnostics(diagnostics)
+
+    if process.returncode == 0 and not _lean_completion_matches(process):
+        diagnostics.append("Lean compiler result conflicts with the observed completion or output")
         return False, None, bound_diagnostics(diagnostics)
 
     error_messages = _lean_error_diagnostics(process.stdout, process.stderr)
@@ -1847,6 +1906,7 @@ class LeanKernelBackend:
                     observation_usage["output_bytes"] = len(result.stdout.encode("utf-8")) + len(result.stderr.encode("utf-8"))
                 if (not result.ok or result.error or result.output_truncated or result.stderr
                         or result.workspace_limit_exceeded or result.workspace_cleaned is not True
+                        or not _lean_completion_matches(result)
                         or not _native_lifecycle_matches(result, required=self._require_native_lifecycle)):
                     raise LeanKernelError("bounded native Lean version probe failed")
                 if result.runtime is not version_request.runtime:
