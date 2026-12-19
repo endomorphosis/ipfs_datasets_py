@@ -114,6 +114,31 @@ The output is a canonical unsigned response and its printed SHA-256. Give the
 exact bytes back to the reviewer to verify. The ordinary signed-claim and
 official assessment paths still determine authentication and scope.
 
+### Prepare the exact claim for detached signing
+
+After the reviewer checks the response bytes, use
+`check_legal_review_admission.py prepare-official-source-review-claim`.
+Pass the same `--preparation`, `--source-inputs` and `--selection` files and
+their raw SHA-256 pins. Add `--response` and `--response-sha256` for the exact
+verified response. Use a new `--output` path.
+
+Pass independently pinned `--signing-parameters` and
+`--signing-parameters-sha256`. This JSON object contains
+`response_artifact_id`, `key_id`, `signer_did`, `expires_at_utc`,
+`registry_sha256`, `policy_sha256`, `decision`, `rationale`, `ambiguity`
+and `context_status`. Use the reviewer’s actual signer details and explicit
+source-context decision. Give expiry in UTC as `YYYY-MM-DDTHH:MM:SSZ`.
+Set `context_status` to `open` or `declared_complete`. Unresolved answers
+require `open`. A reviewer can also keep a complete set of answers open.
+
+The command replays the current preparation, verifies the typed response
+against its exact subject, and binds all nine obligations to one response
+artifact ID and raw SHA-256. It emits the unsigned source-context claim and
+prints the Profile G signing CID, which covers the selected DID and algorithm.
+The reviewer checks this claim and signs that CID with their existing signer.
+Keep the exact response body and the other referenced evidence for the
+independent assessor. The custodian command takes no signing key.
+
 Official packets retain the full extracted view of each supplied document and
 the original version, raw-input and extracted-view pins. Each unit retains the
 exact character and UTF-8 quotation, original context declaration, original
