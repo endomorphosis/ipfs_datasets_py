@@ -11,6 +11,7 @@ import re
 import shlex
 import stat
 import subprocess
+import time
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -83,14 +84,25 @@ def is_ancestor(repository, old, new):
     return git(repository, "merge-base", "--is-ancestor", old, new, check=False).returncode == 0
 
 
-def _ingest_missing_main_tip(repository, url, tip, *, known_commit):
-    """Ingest one advertised commit for ancestry checks under the publisher lock."""
-    existing = git(repository, "cat-file", "--batch-check=%(objectname) %(objecttype)",
-                   input=tip + "\n", check=False)
-    lazy_warning = "warning: lazy fetching disabled; some objects may not be available\n"
-    if (existing.returncode or existing.stdout != f"{tip} missing\n"
-            or existing.stderr not in ("", lazy_warning)):
-        return False
+def _main_contains_selected(repository, url, tip, selected, *, execute):
+    """Check the advertised main before asking Git to traverse its history.
+
+    Each failed lookup in a partial clone may walk all promisor packs. A
+    missing commit can be fetched to verify a completed publication only.
+    It must never turn the same request into a new push.
+    """
+    # The exact 40-hex name is validated by remote_tip. An index query
+    # avoids resolving a missing object through the promisor graph.
+    present = git(repository, "rev-parse", "--disambiguate=" + tip, check=False)
+    if present.returncode or present.stderr or present.stdout not in ("", tip + "\n"):
+        raise Deferred("cannot inspect the advertised GitHub tip")
+    if present.stdout:
+        kind = git(repository, "cat-file", "-t", tip, check=False)
+        if kind.returncode or kind.stderr or kind.stdout != "commit\n":
+            raise Deferred("expected a commit at the advertised GitHub tip")
+        return is_ancestor(repository, selected, tip)
+    if not execute:
+        raise Deferred("main needs reconciliation with the current GitHub tip")
     config = git(repository, "config", "--local", "--get-regexp",
                  r"^(core\.repositoryformatversion|remote\.origin\.(url|promisor|partialclonefilter))$",
                  check=False)
@@ -105,14 +117,16 @@ def _ingest_missing_main_tip(repository, url, tip, *, known_commit):
     fetched = git(repository, "-c", "fetch.writeCommitGraph=false", "fetch",
                   "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head",
                   "--no-auto-maintenance", "--no-prune", "--no-prune-tags", "--refmap=",
-                  f"--negotiation-tip={known_commit}", *fetch_source, tip, check=False)
+                  f"--negotiation-tip={selected}", *fetch_source, tip, check=False)
     if fetched.returncode:
-        return False
+        raise Deferred("cannot fetch the advertised GitHub tip")
     observed = git(repository, "cat-file", "-t", tip, check=False)
-    if observed.returncode or observed.stdout != "commit\n":
-        return False
+    if observed.returncode or observed.stderr or observed.stdout != "commit\n":
+        raise Deferred("expected a commit at the advertised GitHub tip")
     if remote_tip(repository, url, MAIN) != tip:
         raise Deferred("main changed while checking the advertised GitHub tip")
+    if not is_ancestor(repository, selected, tip):
+        raise Deferred("main needs reconciliation with the current GitHub tip")
     return True
 
 
@@ -125,7 +139,7 @@ def gitlinks(repository, commit):
 
 
 @contextmanager
-def github_lock(path):
+def github_lock(path, *, wait_until=None):
     """Share the existing writer's inode, never manufacture a second lock."""
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
@@ -135,10 +149,19 @@ def github_lock(path):
         info = os.fstat(fd)
         if not stat.S_ISREG(info.st_mode):
             raise Deferred("expected a regular GitHub publication lock")
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError as error:
-            raise Deferred("the existing GitHub publisher is active") from error
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError as error:
+                remaining = 0 if wait_until is None else wait_until - time.monotonic()
+                if remaining <= 0:
+                    raise Deferred("the existing GitHub publisher is active") from error
+                time.sleep(min(0.5, remaining))
+                if time.monotonic() >= wait_until:
+                    raise Deferred("the existing GitHub publisher is active") from error
+            if not os.path.samestat(info, path.lstat()):
+                raise Deferred("the shared GitHub publication lock changed")
         if not os.path.samestat(info, path.lstat()):
             raise Deferred("the shared GitHub publication lock changed")
         yield
@@ -266,14 +289,12 @@ def github(job, repositories, execute, *, local_ci_only=False):
     if ref != MAIN and not re.fullmatch(re.escape(BACKUP_PREFIX) + r"[a-z0-9][a-z0-9-]{0,100}", ref):
         raise ValueError("ref must be main or a named backup")
     current = remote_tip(worktree, url, ref)
-    if current == commit or (ref == MAIN and current and is_ancestor(worktree, commit, current)):
+    if current == commit or (ref == MAIN and current and _main_contains_selected(
+            worktree, url, current, commit, execute=execute)):
         return {"status": "verified", "remote_ref": ref, "remote_commit": current}
     child_pins = ()
     if ref == MAIN:
         if current is None or not is_ancestor(worktree, current, commit):
-            if (execute and current and _ingest_missing_main_tip(worktree, url, current, known_commit=commit)
-                    and is_ancestor(worktree, commit, current)):
-                return {"status": "verified", "remote_ref": ref, "remote_commit": current}
             raise Deferred("main needs reconciliation with the current GitHub tip")
         if "base" in job and job["base"] != current:
             raise Deferred("the selected base no longer matches main")
@@ -293,11 +314,8 @@ def github(job, repositories, execute, *, local_ci_only=False):
     push = push_selected(worktree, url, commit, ref, current, child_pins)
     seen = remote_tip(worktree, url, ref)
     if seen != commit:
-        if ref != MAIN or not seen or not (
-            is_ancestor(worktree, commit, seen)
-            or (_ingest_missing_main_tip(worktree, url, seen, known_commit=commit)
-                and is_ancestor(worktree, commit, seen))
-        ):
+        if ref != MAIN or not seen or not _main_contains_selected(
+                worktree, url, seen, commit, execute=execute):
             raise Deferred(f"Git push not verified (exit {push.returncode})")
     return {"status": "verified", "remote_ref": ref, "remote_commit": seen}
 
@@ -564,9 +582,16 @@ def main():
     parser.add_argument("--execute", action="store_true")
     parser.add_argument("--local-ci-only", action="store_true",
                         help="require a bracketed CI skip marker before each GitHub push")
+    parser.add_argument("--github-lock-wait-seconds", type=int,
+                        default=os.environ.get("BACKUP_GITHUB_LOCK_WAIT_SECONDS", "0"),
+                        help="one 0-120 second window to wait for the GitHub writer during execution")
     args = parser.parse_args()
+    if not 0 <= args.github_lock_wait_seconds <= 120:
+        parser.error("--github-lock-wait-seconds must be between 0 and 120")
     state = args.state.resolve(strict=True)
-    repositories = json.loads(read_request(state / "repositories.json"), object_pairs_hook=_unique_object)
+    registry = read_request(state / "repositories.json")
+    repositories = json.loads(registry, object_pairs_hook=_unique_object)
+    wait_until = None
     failures = 0
     with (state / "publication.lock").open("a+b") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -580,7 +605,13 @@ def main():
                     _check_receipt(receipt, sha, job, repositories)
                     continue
                 if job["kind"] == "github":
-                    with github_lock(args.github_lock):
+                    if wait_until is None and args.execute and args.github_lock_wait_seconds:
+                        wait_until = time.monotonic() + args.github_lock_wait_seconds
+                    with github_lock(args.github_lock, wait_until=wait_until):
+                        if wait_until is not None and (
+                                read_request(request) != raw
+                                or read_request(state / "repositories.json") != registry):
+                            raise Deferred("outbox inputs changed while acquiring the GitHub lock")
                         result = github(job, repositories, args.execute, local_ci_only=args.local_ci_only)
                 elif job["kind"] == "huggingface":
                     result = huggingface(job, args.execute)
