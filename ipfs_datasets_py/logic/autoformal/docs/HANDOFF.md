@@ -14429,3 +14429,26 @@ issued as a successful reconstruction. Ordinary predicates and quoted titles
 retain the same typed inverse.
 Six cases reproduced the defect before the fix. All 1,324 related compiler,
 decompiler and round-trip tests passed on the integrated source.
+
+### Select the exact saved decoder outputs
+
+New decoder comparison summaries commit the files emitted for each evaluation
+panel and control. Both the scoring replay and the challenge build checker can
+take an independent summary digest. The digest selects the panel roster and
+the exact bytes consumed. A different candidate and a valid matching token
+trace previously reached build preparation when both copies agreed. The pinned
+reader refuses that replacement before preparation. The earlier unpinned
+formats remain readable with their original scope.
+All 212 local comparison, preparation and replay tests passed on the
+integrated source, including both exact output readers.
+
+### Keep qualifiers visible in explicit canonical recompilation
+
+The explicit inverse checks the predicate and condition spans after selecting a
+unique vocabulary match. Across all four existing qualifier profiles it
+withholds canonical IR when a mental-state qualification, a subject-to scope
+dependency or the direction of a condition would disappear. Matching the whole
+sentence to named action and object atoms is insufficient for these cases.
+Ordinary named qualifiers and quoted titles retain their supported readings.
+The baseline reproduced 24 incorrect successes. All 1,505 local canonical
+compilation, reconstruction and source-grounding cases passed after the fix.

@@ -690,6 +690,15 @@ latent baseline uses the raw vector digests. Challenge interventions
 keep their own checks. The result records this coverage separately
 in `prepared_evaluation_inputs_verified`.
 
+New comparison summaries record the exact saved output bytes for each model
+and evaluation panel, including interventions and transfer. Pass the raw
+digest of the independently selected `summary.json` via
+`--expected-summary-sha256` to the saved comparison or build checker. This
+requires the complete panel roster and checks each selected file when it is
+read. The summary replays all panels. The build checker verifies the challenge
+files used for compiler preparation. Archived reports without panel pins
+retain their earlier replay scope.
+
 V2 also checks that each saved batch uses the decoder schema selected for
 its arm and records inference without training. Its decoded count and
 status must agree with the ordered rows before they contribute to scores.
