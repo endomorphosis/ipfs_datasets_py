@@ -182,6 +182,8 @@ def loop_entry(monkeypatch):
 
 @pytest.mark.parametrize("case, expected_base", [
     ("same-template-code-repair", "private-prior"),
+    ("wrong-base-code-repair", "private-prior"),
+    ("missing-base-code-repair", "private-prior"),
     ("changed-template", None),
     ("legacy-changed-template", None),
     ("legacy-same-template-code-repair", None),
@@ -237,32 +239,51 @@ def test_automatic_feedback_training_selects_base_for_current_template(tmp_path,
         cycle = command[command.index("--cycle-id") + 1]
         receipt = tmp_path / cycle / "cycle.json"
         receipt.parent.mkdir()
-        receipt.write_text(json.dumps({
+        report = {
             "cycle_id": cycle, "code_identity": "unit-code", "stage": "native_training_and_repair_queue",
             "admitted": False, "formalized": False, "production_promotion": False,
             "candidate_version_id": "private-current", "model_identity": "current-weights",
+            "base_version_id": base or "template-base",
             "job_template_sha256": current_digest, "optimizer_accepted_epochs": 0,
             "source_input_verification": {"training_record_ids": ["selected-train"]},
             "agreement": [{"rows": [{"id": "selected-train", "agrees": True, "skipped": False}]}],
-        }))
+        }
+        if case == "wrong-base-code-repair":
+            report["base_version_id"] = "another-candidate"
+        elif case == "missing-base-code-repair":
+            del report["base_version_id"]
+        receipt.write_text(json.dumps(report))
         return {"returncode": 0, "stop_reason": "", "launched": False, "unit_stub": True}
 
     monkeypatch.setattr(control, "run_phase", fake_phase)
-    assert runner.main([
+    argv = [
         "--accelerate-root", str(tmp_path), "--repository-root", str(repo), "--runtime-root", str(tmp_path),
         "--database", str(tmp_path / "unused-queue.duckdb"), "--job-template", str(template),
         "--max-phases", "1", "--implement",
-    ]) == 0
+    ]
+    refuses_base = case in {"wrong-base-code-repair", "missing-base-code-repair"}
+    if refuses_base:
+        with pytest.raises(ValueError, match="checkpoint lineage|another base checkpoint"):
+            runner.main(argv)
+    else:
+        assert runner.main(argv) == 0
     journal = PhaseJournal(journal_path)
     try:
         journal.require_no_interrupted_phase()
         saved = journal.previous_training()
         if case == "legacy-unchanged":
             assert not commands and saved == {**previous_result, "input_identity": previous_identity}
+        elif refuses_base:
+            assert len(commands) == 1
+            assert saved == {**previous_result, "input_identity": previous_identity}
+            assert journal.connection.execute(
+                "SELECT status FROM autoformal_phases WHERE id != ?", ["prior"]
+            ).fetchone() == ("failed",)
         else:
             assert len(commands) == 1
             assert saved["candidate_version_id"] == "private-current"
             assert saved["job_template_sha256"] == current_digest
+            assert saved["base_version_id"] == (expected_base or "template-base")
     finally:
         journal.close()
 
@@ -274,6 +295,7 @@ def test_cycle_receipt_requires_lineage_and_nonempty_fresh_observations(tmp_path
     report = {"cycle_id": "cycle-1", "code_identity": "code-1", "stage": "native_training_and_repair_queue",
               "admitted": False, "formalized": False, "production_promotion": False,
               "candidate_version_id": "private-v1", "model_identity": "weights-v1",
+              "base_version_id": "fixture-template-base",
               "job_template_sha256": template_sha256,
               "optimizer_accepted_epochs": 0,
               "source_input_verification": {"training_record_ids": ["train-a", "train-b"]},
@@ -319,6 +341,7 @@ def test_fresh_cycle_receipt_covers_exact_ordered_verified_training_members(tmp_
         "cycle_id": "cycle-1", "code_identity": "code-1", "stage": "native_training_and_repair_queue",
         "admitted": False, "formalized": False, "production_promotion": False,
         "candidate_version_id": "private-v1", "model_identity": "weights-v1",
+        "base_version_id": "fixture-template-base",
         "job_template_sha256": template_sha256, "optimizer_accepted_epochs": 0,
         "source_input_verification": {"training_record_ids": ["train-a", "train-b"]},
         "agreement": [{"rows": [first]}, {"rows": [second]}],

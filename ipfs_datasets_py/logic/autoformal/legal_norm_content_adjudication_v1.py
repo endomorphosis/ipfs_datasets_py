@@ -648,9 +648,12 @@ def _review_input_hashes(prepared):
               norm_content_adjudication_sha256(prepared["producer_pins"]),
               subject["ast_sha256"], subject["source_binding_sha256"], subject["context_packet_sha256"]}
     for unit in units:
-        # The consumer can receive a single target from this signed population.
+        # A whole AST or signature can be exported separately from its typed
+        # expression, but it is still an input to review.
         ir = unit["canonical_ir"]
-        hashes.update(norm_content_adjudication_sha256(value) for value in (unit, ir, ir["typed_expression"]))
+        expression = ir["typed_expression"]
+        hashes.update(norm_content_adjudication_sha256(value)
+                      for value in (unit, ir, expression, expression["root"], expression["signature"]))
     return hashes
 
 

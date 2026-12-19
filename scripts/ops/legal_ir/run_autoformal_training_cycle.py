@@ -253,6 +253,9 @@ def main(argv=None) -> int:
         worker_receipt_sha256 = result["worker_receipt_artifact"]["sha256"]
         worker = _read_receipt(worker_receipt, worker_receipt_sha256)
         candidate = completion["candidate_version"]
+        base_version_id = candidate["parent_version_id"]
+        if base_version_id != spec.base_version_id:
+            raise RuntimeError("completed candidate has another base checkpoint")
         _check_completed_worker(spec, result, candidate["artifact"], worker)
         model_identity = "sha256:" + candidate["artifact"]["sha256"]
     if code_identity() != source_identity:
@@ -313,6 +316,7 @@ def main(argv=None) -> int:
                "source_input_verification": verified, "code_identity": source_identity,
                "input_helper_source_sha256": input_helper_hash,
                "candidate_version_id": candidate["version_id"], "model_identity": model_identity,
+               "base_version_id": base_version_id,
                "optimizer_accepted_epochs": worker["optimizer_accepted_epochs"],
                "training_report": worker["training_report"], "queue_receipts": receipts,
                "learned_feedback": {"path": str(directory / "learned-feedback.json"),

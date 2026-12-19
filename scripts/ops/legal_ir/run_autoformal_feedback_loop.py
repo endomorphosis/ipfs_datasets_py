@@ -57,7 +57,8 @@ def repository_preflight(repository: Path) -> None:
             raise ValueError("candidate snapshot lacks current protected harness: " + relative)
 
 
-def cycle_result(receipt: Path, expected_cycle: str, expected_code: str, expected_job_template_sha256: str) -> dict:
+def cycle_result(receipt: Path, expected_cycle: str, expected_code: str,
+                 expected_job_template_sha256: str, *, expected_base_version_id: str | None = None) -> dict:
     # The full metrics and source observations stay in the generated receipt.
     # The journal stores only lineage and measured aggregate outcomes.
     with receipt.open("rb") as stream:
@@ -69,6 +70,11 @@ def cycle_result(receipt: Path, expected_cycle: str, expected_code: str, expecte
         raise ValueError("cycle receipt is bound to another execution or compiler")
     if report.get("job_template_sha256") != expected_job_template_sha256:
         raise ValueError("cycle receipt is bound to another job template")
+    base_version_id = report.get("base_version_id")
+    if not isinstance(base_version_id, str) or not base_version_id.strip():
+        raise ValueError("cycle receipt is missing checkpoint lineage")
+    if expected_base_version_id is not None and base_version_id != expected_base_version_id:
+        raise ValueError("cycle receipt is bound to another base checkpoint")
     if report.get("stage") != "native_training_and_repair_queue" or any(
         report.get(key) is not False for key in ("admitted", "formalized", "production_promotion")
     ):
@@ -89,6 +95,7 @@ def cycle_result(receipt: Path, expected_cycle: str, expected_code: str, expecte
         raise ValueError("compiler replay rows differ from the verified training roster")
     return {"receipt_path": str(receipt), "receipt_sha256": hashlib.sha256(raw).hexdigest(),
             "candidate_version_id": report["candidate_version_id"], "model_identity": report["model_identity"],
+            "base_version_id": base_version_id,
             "job_template_sha256": expected_job_template_sha256,
             "optimizer_accepted_epochs": report["optimizer_accepted_epochs"],
             "discrepancies": sum(row.get("agrees") is not True or bool(row.get("skipped")) for row in rows),
@@ -212,6 +219,7 @@ def main(argv=None) -> int:
                            ("run_autoformal_training_cycle.py" if phase == "train" else "run_autoformal_supervisor.py")),
                            "--accelerate-root", str(args.accelerate_root.resolve()),
                            "--database", str(database), "--runtime-root", str(runtime)]
+                expected_base_version_id = None
                 if phase == "train":
                     command += ["--job-template", str(template), "--cycle-id", identifier,
                                 "--expected-job-template-sha256", job_hash,
@@ -222,7 +230,8 @@ def main(argv=None) -> int:
                     # The declared template selects the base when the previous
                     # successful cycle cannot establish the same training input.
                     if previous and previous.get("job_template_sha256") == job_hash:
-                        command += ["--base-version", previous["candidate_version_id"]]
+                        expected_base_version_id = previous["candidate_version_id"]
+                        command += ["--base-version", expected_base_version_id]
                     command += huggingface_child_flags(args)
                 else:
                     if args.task_id:
@@ -243,7 +252,10 @@ def main(argv=None) -> int:
                     if phase == "train":
                         if hashlib.sha256(template.read_bytes()).hexdigest() != job_hash or code_identity(repository) != code:
                             raise FeedbackCycleError("compiler or job template changed during training")
-                        result.update(cycle_result(runtime / identifier / "cycle.json", identifier, code, job_hash))
+                        result.update(cycle_result(
+                            runtime / identifier / "cycle.json", identifier, code, job_hash,
+                            expected_base_version_id=expected_base_version_id,
+                        ))
                     else:
                         with DatabaseTaskSource(database, install_schema=False) as source:
                             result["queue_after"] = queue_observation(source)

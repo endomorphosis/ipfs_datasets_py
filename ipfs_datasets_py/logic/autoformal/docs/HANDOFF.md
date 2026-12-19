@@ -13275,6 +13275,12 @@ The ordinary deontic bridge now uses the typed deadline recognizer to abstain wh
 
 The existing physical replay workflow can now preserve checked fictional fixture packets with their project manifest, prepared and executed inputs, compiled modules, and command logs. Its collector rechecks the live receipt, file roles, and bounded member digests before retaining a packet. Seven baseline regressions reproduced the retention gap, and 13 local collector checks passed. This qualification covered the collector without running installed Lean or hosted CI.
 
+The in-memory exact verification cache now shares the DuckDB store's final lookup decision. A cached result outside the caller's requested authority remains unusable for that caller and is preserved without invoking a replacement producer. An admissible candidate can still be upgraded. Three baseline cases reproduced the retention gap. The owning and adjacent suites passed 384 local cases after two adjacent test fixtures were aligned with their selected backend versions.
+
+Training-cycle receipts now record the registered candidate's base checkpoint. The feedback loop checks the reported base against the checkpoint it selected for continuation before recording a successful phase, with the declared template still selecting the initial base. Two baseline cases reproduced acceptance of missing or mismatched lineage. All 65 local feedback and training-cycle checks passed with controlled child results.
+
+Reviewed normative admission now treats a separately exported complete typed AST root or signature as review input. An exact copy, including a reformatted copy, cannot serve as independent review or definition-use process evidence. A separate process record can still cite those inputs. Twelve baseline cases reproduced the eligibility gap and all 92 selected local checks passed on signed fictional fixtures. The fixtures retain their zero production and gold masks.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer
