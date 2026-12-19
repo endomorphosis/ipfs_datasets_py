@@ -13269,6 +13269,15 @@ snapshot that differs from the archive. The exact law, entity and paired
 cache tables can be rehydrated from retained bytes. This path performs
 no new Lean execution.
 
+The [V5 training custody](guides/legal_source_span_consumer_binding.md#attach-a-checked-lean-occurrence-to-a-training-row)
+selection now accepts the same independently pinned archive. Staging and
+decoder preparation each replay the V4 checks against their exact selected
+TRAIN rows. The stage's component guard pins the original occurrence CID,
+compiler evidence digests and hypotheses. The current replay must match
+that guard before tokenization. The saved metadata supplies provenance
+for the reviewed rows. Training eligibility, model inputs and execution
+permissions come from their existing owners.
+
 Direct physical V4 release checks now recheck the selected review, viewer
 receipt and archived paired tables at the closing boundary. This keeps
 the returned observation tied to the current caller selection when file
