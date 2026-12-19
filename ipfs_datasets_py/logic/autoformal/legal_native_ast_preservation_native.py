@@ -349,6 +349,8 @@ def _owners():
 
 
 def _pins(owners, manifest):
+    from ..backends.kernel import lean as lean_kernel
+
     _need(_sha(Path(__file__).read_bytes()) == _SELF_PIN,
           "native AST preservation executor changed since import")
     _profile(manifest)
@@ -366,7 +368,7 @@ def _pins(owners, manifest):
         pins.update(manifest["native_producer_pins"])
     pins.update(owners[1]._pins())
     pins.update({str(Path(module.__file__).resolve()): _sha(Path(module.__file__).read_bytes())
-                 for module in owners})
+                 for module in (*owners, lean_kernel)})
     pins[str(Path(__file__).resolve())] = _SELF_PIN
     for path, expected in pins.items():
         _pin(expected, "native preservation producer")
@@ -549,11 +551,18 @@ def _expected_theorems(manifest):
 
 
 def _axiom_observations(stdout, stderr, manifest):
-    """Require one exact empty-axiom stdout observation per qualified theorem."""
+    """Require exact empty-axiom reports and consistent compiler diagnostics."""
     expected = _expected_theorems(manifest)
+    from ..backends.kernel.lean import _lean_error_diagnostics
     from .legal_corpus_lake import _empty_axiom_observations
 
-    return _empty_axiom_observations(stdout, stderr, expected)
+    dependencies, errors, passed = _empty_axiom_observations(stdout, stderr, expected)
+    if _lean_error_diagnostics(stdout, stderr):
+        # Keep the exact diagnostic in the retained stream and the refusal
+        # within the existing bounded observation and receipt schema.
+        errors = ["Lean error or malformed diagnostic contradicts preservation observations", *errors][:64]
+        return dependencies, errors, False
+    return dependencies, errors, passed
 
 
 def _observed_process_scope(lifecycle, pid, process):

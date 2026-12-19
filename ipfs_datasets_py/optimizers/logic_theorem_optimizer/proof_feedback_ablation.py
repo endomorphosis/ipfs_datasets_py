@@ -21,6 +21,7 @@ from ...logic.integration.reasoning.legal_ir_learned_guidance import (
     TRUSTED_FEEDBACK_ABLATION_SCHEMA_VERSION,
     TrustedFeedbackAblationEvidence,
     _TRUSTED_FEEDBACK_LOWER_IS_BETTER as _LOWER_IS_BETTER,
+    _proof_only_ablation_metric,
 )
 from ...logic.integration.reasoning.legal_ir_proof_feedback import (
     LegalIRProofFeedbackRecord,
@@ -1143,6 +1144,8 @@ def _block_reasons(
         reasons.append("train_holdout_overlap")
     if not primary_metric or any(primary_metric not in row.holdout_metrics for row in results):
         reasons.append("primary_metric_missing")
+    elif _proof_only_ablation_metric(primary_metric):
+        reasons.append("proof_only_primary_metric")
     if any("reconstruction_success_rate" not in row.holdout_metrics for row in results):
         reasons.append("reconstruction_guardrail_evidence_missing")
     if conservative_improvement <= 0.0 or conservative_improvement < float(minimum_improvement):

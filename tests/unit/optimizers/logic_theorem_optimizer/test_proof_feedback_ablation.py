@@ -262,6 +262,60 @@ def test_saved_ablation_applies_observed_compiler_family_guard(second_loss, obse
         )
 
 
+@pytest.mark.parametrize("primary", ["hammer_proof_success_rate", "legal_ir_view_cross_entropy_loss"])
+def test_saved_ablation_requires_more_than_a_proof_only_primary_gain(primary):
+    train = {"sample_id": "training", "source_text": "An agency must file a notice."}
+    holdout = {"sample_id": "heldout", "source_text": "A clerk may retain a record."}
+    cfg = ProofFeedbackAblationConfig(holdout_id="fictional-proof-metric", primary_metric=primary, repeat_count=1)
+    versions = _versions()
+    items = [_hammer("training", versions), _leanstral("training", versions)]
+    trial = {
+        "training_inputs": _bound_cohort(_cohort_source_identity((train,)), _cohort_input_digests((train,))),
+        "holdout_inputs": _bound_cohort(_cohort_source_identity((holdout,)), _cohort_input_digests((holdout,))),
+        "hammer_count": 1, "verified_count": 2,
+        "feedback_sha256": proof_feedback_content_digest(items),
+        "version_fingerprint": versions.fingerprint,
+        "repeat_count": cfg.repeat_count, "learning_rate": cfg.learning_rate,
+        "minimum_improvement": cfg.minimum_improvement, "metric_tolerance": cfg.metric_tolerance,
+    }
+    rows = []
+    for arm, count in zip(PROOF_FEEDBACK_ABLATION_ARMS, (0, 1, 2, 2), strict=True):
+        selected = arm == VERIFIED_LEANSTRAL_HAMMER_ARM
+        metrics = {
+            "legal_ir_view_cross_entropy_loss": 0.25 if selected and primary != "hammer_proof_success_rate" else 0.75,
+            "hammer_proof_success_rate": 0.75 if selected else 0.25,
+            "source_copy_penalty": 0.0, "source_copy_guard_evidence_present": 1.0,
+            "symbolic_validity_success_rate": 1.0, "symbolic_validity_guard_evidence_present": 1.0,
+            "reconstruction_success_rate": 0.95,
+        }
+        applied = {} if not count else {
+            "candidate_count": count, "accounted_count": count, "applied_count": count,
+            "applied_feedback_ids": [f"fictional-{index}" for index in range(count)],
+            "write_to_autoencoder_weights": True,
+        }
+        rows.append(ProofFeedbackAblationArmResult(
+            arm, 0, ("training",), ("heldout",), metrics, {}, applied,
+        ))
+    report = _summarize_trial(
+        rows, cfg, cfg.holdout_id, ("training",), ("heldout",), "a" * 64, trial,
+        fixed_sample_set=True, holdout_overlap=False,
+    )
+    assert report.heldout_improvement == 0.5
+    saved = report.to_dict()
+    accepted = _replay_for_update(
+        saved, items, {"training": train}, learning_rate=cfg.learning_rate,
+        version_fingerprint=versions.fingerprint,
+    )
+    if primary == "hammer_proof_success_rate":
+        assert saved["metric_deltas"]["legal_ir_view_cross_entropy_loss"] == 0.0
+        assert accepted is False
+        assert not report.production_writes_allowed and not report.heldout_benefit
+        assert report.block_reasons == ("proof_only_primary_metric",)
+    else:
+        assert accepted is True
+        assert report.production_writes_allowed and report.heldout_benefit
+
+
 @pytest.mark.parametrize("case", [
     "dropped-family", "changed-count", "missing-count", "mixed-origin", "matched", "direct",
 ])
