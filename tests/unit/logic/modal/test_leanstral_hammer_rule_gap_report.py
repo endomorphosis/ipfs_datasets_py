@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from ipfs_datasets_py.logic.modal import (
     LEANSTRAL_AUDIT_RESPONSE_SCHEMA_VERSION,
     LEANSTRAL_RULE_GAP_REPORT_SCHEMA_VERSION,
@@ -172,3 +174,103 @@ def test_rule_gap_report_retains_verified_hammer_guidance_for_codex_projection()
     assert evidence["codex_projection"]["target_components"] == ["deontic.ir"]
     assert evidence["codex_projection"]["target_metrics"] == ["compiler_ir_cross_entropy_loss"]
     assert evidence["codex_projection"]["proof_obligation_ids"] == ["lir-obligation-1"]
+
+
+def _evidence(hammer):
+    response = _response()
+    report = aggregate_verified_audits([(response, _verification(response), hammer)])
+    return json.loads(leanstral_rule_gap_report_to_json(report))["gaps"][0][
+        "supporting_evidence"
+    ][0]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"trusted": False},
+        {"trusted": "false"},
+        {"proved": False},
+        {"proof_checked": "false"},
+        {"failure_reason": "proof_failed"},
+        {"rejection_reasons": ["withdrawn"]},
+        {"guidance_id": ""},
+        {"obligation_id": "other"},
+        {"proof_obligation_ids": ["lir-obligation-1", "unrelated"]},
+        {"artifact_sha256": "a" * 64},
+    ],
+)
+def test_report_never_projects_rejected_or_unrelated_guidance(change) -> None:
+    hammer = _hammer_verification()
+    hammer["candidate_results"][0]["verified_guidance"][0].update(change)
+    evidence = _evidence(hammer)
+
+    assert evidence["hammer_guidance_artifacts"] == []
+    assert not evidence["codex_projection"]
+    assert evidence["hammer_reconstruction_status"]["trusted_artifact_count"] == 0
+    assert evidence["hammer_proof_status"]["trusted"] is False
+    assert evidence["hammer_proof_status"]["trusted_count"] == 0
+
+
+@pytest.mark.parametrize("alias", ["verified_guidance", "guidance_artifacts", "hammer_guidance_artifacts"])
+@pytest.mark.parametrize("position", ["first", "last"])
+def test_report_disallows_conflicting_guidance_even_past_display_cap(alias, position) -> None:
+    hammer = _hammer_verification()
+    artifact = hammer["candidate_results"][0]["verified_guidance"][0]
+    changed = dict(artifact, target_component="other")
+    others = [dict(artifact, guidance_id=f"other-{index}") for index in range(12)]
+    rows = [changed] if position == "first" else [artifact, *others, changed]
+    hammer[alias] = rows
+    evidence = _evidence(hammer)
+    projected = evidence["codex_projection"].get("guidance_ids", [])
+    assert "hammer-guidance-1" not in projected
+    assert len(projected) == (12 if position == "last" else 0)
+
+
+def test_report_retains_solver_guidance_without_claiming_full_reconstruction() -> None:
+    hammer = _hammer_verification()
+    hammer.update(trusted=False, accepted=False, trusted_candidate_count=0)
+    candidate = hammer["candidate_results"][0]
+    candidate.update(trusted=False, accepted=False, reasons=["incomplete_hammer_obligation_coverage"])
+    candidate["verified_guidance"][0].update(proof_checked=False, reconstruction_status="unchecked")
+    evidence = _evidence(hammer)
+    assert evidence["codex_projection"]["trusted_guidance_count"] == 1
+    assert evidence["hammer_reconstruction_status"]["proof_checked_count"] == 0
+    assert evidence["hammer_proof_status"]["trusted"] is False
+
+
+def test_report_uses_one_hammer_observation_for_all_projections() -> None:
+    class Observation:
+        reads = 0
+
+        def to_dict(self):
+            self.reads += 1
+            return _hammer_verification() if self.reads == 1 else {}
+
+    observation = Observation()
+    evidence = _evidence(observation)
+    assert observation.reads == 1
+    assert evidence["hammer_reconstruction_status"]["proof_checked_count"] == 1
+    assert evidence["hammer_proof_status"]["trusted_count"] == 1
+    assert evidence["codex_projection"]["trusted_guidance_count"] == 1
+
+
+@pytest.mark.parametrize("checked, status", [(True, "kernel_rejected"), (False, "verified")])
+def test_report_does_not_call_failed_reconstruction_checked(checked, status):
+    hammer = _hammer_verification()
+    hammer["candidate_results"][0]["verified_guidance"][0].update(
+        proof_checked=checked, reconstruction_status=status,
+    )
+    evidence = _evidence(hammer)
+    assert not evidence["codex_projection"]
+    assert evidence["hammer_reconstruction_status"]["proof_checked_count"] == 0
+
+
+def test_report_keeps_json_triple_equivalent_to_typed_input():
+    response = _response()
+    hammer = _hammer_verification()
+    typed = _evidence(hammer)
+    saved = [response.to_dict(), _verification(response).to_dict(), hammer]
+    report = aggregate_verified_audits([json.loads(json.dumps(saved))])
+    assert json.loads(leanstral_rule_gap_report_to_json(report))["gaps"][0][
+        "supporting_evidence"
+    ][0] == typed

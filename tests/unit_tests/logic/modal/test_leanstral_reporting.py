@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
+
+import pytest
 
 from ipfs_datasets_py.logic.modal import (
     LEANSTRAL_AUDIT_RESPONSE_SCHEMA_VERSION,
@@ -580,3 +583,117 @@ def test_patch_feedback_classifies_regressions_unsupported_operational_and_stale
     ]
     assert report.suppressed_feature_clusters == ("leanstral-rule-gap:modal-cue-shall",)
     assert report.compiler_targets_for_autoencoder_evaluation == ()
+
+
+def test_report_cannot_reuse_verification_for_a_different_response() -> None:
+    response = _response()
+    other = _response(missing_semantic_rule={"rule_id": "different_rule"})
+    report = aggregate_verified_audits([(other, _verification(response))])
+
+    assert not report.gaps
+    assert report.rejected_audits[0].response_hash == other.content_hash
+
+
+@pytest.mark.parametrize(
+    "field, value",
+    [
+        ("accepted", False),
+        ("accepted", "false"),
+        ("accepted", 1),
+        ("outcome", "rejected"),
+        ("reasons", ["compiler_mismatch"]),
+        ("request_id", "another-request"),
+        ("response_hash", "b" * 64),
+        ("audit_validation", None),
+        ("audit_validation.accepted", False),
+        ("audit_validation.verified", False),
+        ("audit_validation.response_hash", "c" * 64),
+        ("audit_validation.cache_key", "d" * 64),
+        ("audit_validation.reasons", ["withdrawn"]),
+        ("audit_validation.verified_by", [" "]),
+    ],
+)
+def test_report_excludes_inconsistent_verified_envelopes(field, value) -> None:
+    response = _response()
+    verification = _verification(response).to_dict()
+    target = verification
+    if "." in field:
+        parent, field = field.split(".")
+        target = verification[parent]
+    target[field] = value
+    report = aggregate_verified_audits(
+        [(response, _verification(response)), (response.to_dict(), verification)]
+    )
+    assert report.accepted_supporting_audit_count == 1
+    assert len(report.rejected_audits) == 1
+    assert not report.gaps[0].conflicting_evidence
+
+
+def test_report_checks_typed_outcome_before_counting_audit() -> None:
+    response = _response()
+    inconsistent = replace(
+        _verification(response), outcome=LeanstralVerificationOutcome.UNSUPPORTED
+    )
+    assert not aggregate_verified_audits([(response, inconsistent)]).gaps
+
+
+@pytest.mark.parametrize(
+    "mutation",
+    ["none", "envelope_id", "request_id", "cache_key", "prompt", "proof_obligation_ids"],
+)
+def test_report_rejoins_saved_worker_request(mutation) -> None:
+    from ipfs_datasets_py.logic.modal.leanstral_audit import (
+        LeanstralAuditRequest,
+        validate_leanstral_audit_response,
+    )
+
+    request = LeanstralAuditRequest.build(
+        evidence={},
+        prompt="audit",
+        model="fictional",
+        proof_obligation_ids=_response().proof_obligation_ids,
+    )
+    response = _response(request_id=request.request_id, request_cache_key=request.cache_key)
+    validation = validate_leanstral_audit_response(request, response)
+    assert validation.accepted, validation.reasons
+    record = {
+        "request": request.to_dict(),
+        "request_id": request.request_id,
+        "response": response.to_dict(),
+        "verification": replace(_verification(response), audit_validation=validation).to_dict(),
+    }
+    if mutation == "envelope_id":
+        record["request_id"] = "other"
+    elif mutation == "prompt":
+        record["request"]["prompt"]["text"] = "new prompt"
+    elif mutation == "proof_obligation_ids":
+        record["request"]["proof_obligation_ids"] = ["other"]
+    elif mutation != "none":
+        record["request"][mutation] = "e" * 64
+    report = aggregate_verified_audits([json.loads(json.dumps(record))])
+    assert report.accepted_supporting_audit_count == int(mutation == "none")
+    assert len(report.rejected_audits) == int(mutation != "none")
+
+
+@pytest.mark.parametrize("change", [
+    {"status": "rejected"},
+    {"status": "timed-out"},
+    {"status": "unsupported"},
+    {"theorem_valid": False},
+    {"route_available": False},
+])
+def test_audit_report_must_not_reverse_a_failed_local_check(change):
+    response = _response()
+    verification = _verification(response).to_dict()
+    check = dict(
+        checker_name="lean",
+        status="accepted",
+        route_available=True,
+        theorem_valid=True,
+        timeout_seconds=1,
+        elapsed_seconds=0.5,
+    )
+    verification["local_checks"] = [check]
+    assert aggregate_verified_audits([(response, verification)]).gaps
+    check.update(change)
+    assert not aggregate_verified_audits([(response, verification)]).gaps

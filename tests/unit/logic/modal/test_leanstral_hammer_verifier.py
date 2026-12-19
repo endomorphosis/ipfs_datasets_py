@@ -749,3 +749,42 @@ def test_hammer_candidate_resolves_selected_goals_among_unrelated_rows(unrelated
     result, = report.candidate_results
     assert result.hammer_report.trusted_count == result.hammer_report.obligation_count == 1
     assert result.verified_guidance[0]["obligation_id"] == first["obligation_id"]
+
+
+@pytest.mark.parametrize("mutation", ["none", "candidate", "goal", "proof", "compiler", "report"])
+def test_worker_report_keeps_only_the_audited_hammer_draft(mutation):
+    from ipfs_datasets_py.logic.modal import aggregate_verified_audits
+
+    sample, request, response = _candidate_audit()
+    audit = owner.verify_leanstral_audit(
+        request,
+        response,
+        examples=[sample],
+        config=LeanstralVerifierConfig(
+            canonical_recompile_backend="packet_canonical", run_lean=False, run_modal_bridge=False,
+        ),
+    )
+    assert audit.accepted, audit.reasons
+    saved = audit.to_dict()
+    hammer = _verify_candidate_audit(request, response, [sample]).to_dict()
+    assert hammer["trusted"]
+    result = hammer["candidate_results"][0]
+    if mutation == "candidate":
+        result["candidate"]["candidate"] = "a different goal"
+    elif mutation == "goal":
+        for rows in (result["verified_guidance"], result["hammer_report"]["artifacts"]):
+            rows[0]["goal_statement_hash"] = "0" * 64
+    elif mutation == "proof":
+        result["hammer_report"]["artifacts"][0]["trusted"] = False
+    elif mutation == "compiler":
+        saved["compiler_checks"][0]["accepted"] = False
+    elif mutation == "report":
+        hammer["proposal_task_id"] = "other"
+    report = aggregate_verified_audits([(request, response, saved, hammer)])
+    if mutation == "compiler":
+        assert not report.gaps
+        return
+    assert len(report.gaps) == 1
+    evidence = report.gaps[0].supporting_evidence[0]
+    assert bool(evidence.codex_projection) is (mutation == "none")
+    assert bool(evidence.hammer_proof_status["trusted"]) is (mutation == "none")
