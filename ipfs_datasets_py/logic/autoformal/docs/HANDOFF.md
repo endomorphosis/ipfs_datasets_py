@@ -207,6 +207,15 @@ precision even inside an autocast caller. The same checkpoint and query
 therefore produce identical rankings and replay digests in both contexts.
 Previously saved candidate artifacts retain their original producer pins.
 
+## Retire pending verification when invalidating a proof-cache key
+
+Invalidating a key in the in-memory verification cache retires the
+producer for that key and wakes its waiters. A result that finishes after
+retirement cannot repopulate an empty key or overwrite a replacement.
+The proof corpus bridge therefore sees only the current cached evidence.
+Checks cover both an empty key and a replacement while the old producer
+is still running.
+
 ## Check late refusals before learning from proof feedback
 
 An explicit refusal after the 64th observation could be missed when
