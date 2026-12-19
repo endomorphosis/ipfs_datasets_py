@@ -12912,6 +12912,26 @@ and completed cleanup. The archived signed fictional Lean build still
 replays all 30 conditional declarations. Its proof and corpus admission
 decisions remain pending.
 
+V5 staging and decoder preparation can replay a selected physical crosswalk
+alongside the reviewed TRAIN rows. Supply the optional
+`physical_custody_inputs` map at staging and `current_physical_custody_inputs`
+at preparation. Both operations require an independent
+`expected_physical_custody_inputs_sha256` computed with
+`reviewed_admission_inputs_sha256`. Each component entry supplies
+`request_raw`, `expected_request_sha256`, `current_review`, and
+`expected_reviewed_corpus_graph` as `[graph_sha256, graph_cid]`. To select
+embedded retained replay, use the existing `replay_retained_artifacts` and
+`retained_paired_cache_files` options.
+
+The split guard records the full signed crosswalk references separately from
+ordinary links to other TRAIN units. The target keeps every signed field, and
+the source and tokenizer interfaces keep their existing shapes. Preparation
+replays the selected custody against the current component and requires the
+staged replay mode. Existing serialized V5 worker jobs still require their
+original execution, asset, and source guards. A custody-bearing stage also
+requires an explicitly wired current custody provider before a worker can use
+it.
+
 The mixed-sort reconstruction diagnostics replay both retained §7214
 alternatives through the existing sorted relational validator. Each
 self-comparison matches all 111 typed paths. Both cross-comparisons keep

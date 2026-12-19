@@ -838,7 +838,66 @@ def _reviewed_staged_bound_components(stage, read_artifact, consumer, *, require
     return consumer.reviewed_admission_inputs_sha256(inputs), observations, source_trust
 
 
-def _reviewed_joint_components(observations, row_count, records, dependencies, *, require=_reviewed_need, admission_version="v2"):
+def _reviewed_physical_custody_snapshot(value, expected_sha, consumer, require, component_ids):
+    if value is None and expected_sha is None:
+        return {}
+    require(component_ids is not None, "reviewed physical custody requires active source-bound V5")
+    snapshot, digest = consumer._reviewed_snapshot(value)
+    require(digest == expected_sha and type(snapshot) is dict and snapshot and set(snapshot) <= component_ids,
+            "reviewed physical custody needs an independent commitment covering selected component IDs")
+    required = {"request_raw", "expected_request_sha256", "current_review", "expected_reviewed_corpus_graph"}
+    optional = {"replay_retained_artifacts", "retained_paired_cache_files"}
+    for selection in snapshot.values():
+        require(type(selection) is dict and required <= set(selection) <= required | optional,
+                "reviewed physical custody requires a closed physical request and current review selection")
+        raw, graph = selection["request_raw"], selection["expected_reviewed_corpus_graph"]
+        require(type(raw) is bytes and 0 < len(raw) <= MAX_REVIEWED_ARTIFACT_BYTES
+                and type(graph) is list and len(graph) == 2 and all(type(part) is str for part in graph),
+                "reviewed physical custody requires bounded request bytes and a pinned graph pair")
+    return snapshot
+
+
+def _reviewed_physical_custody(selection, *, binding, selected, manifest, admitted, exposures, bound, receipt, require):
+    from .legal_release_coordinator_v1 import prepare_reviewed_corpus_training_handoff_v1
+
+    request = dict(selection)
+    request["expected_reviewed_corpus_graph"] = tuple(request["expected_reviewed_corpus_graph"])
+    handoff = prepare_reviewed_corpus_training_handoff_v1(
+        **request, bound_component_inputs=bound,
+        expected_bound_component_inputs_sha256=receipt["bound_component_inputs_sha256"],
+        training_binding=binding, training_rows=selected, split_manifest=manifest,
+        admission_inputs=admitted, exposure_records=exposures,
+        include_physical_custody_cross_references=True)
+    require(all(handoff[key] == receipt[key] for key in (
+                    "bound_component_identity", "bound_component_inputs_sha256",
+                    "admission_assessment_sha256", "admission_inputs_sha256", "input_sha256s", "provenance_kind")),
+            "reviewed physical custody differs from current complete training admission")
+    custody = handoff["physical_custody_cross_references"]
+    # Keep stable physical identities. Replay fresh review observations and
+    # admission assessments at each call.
+    return {**{key: custody[key] for key in (
+                    "scope", "request_sha256", "admission_sha256", "bound_component_inputs_sha256",
+                    "physical_input_replay", "original_physical_custody_reestablished",
+                    "crosswalk_artifact", "crosswalk_profile", "rows")},
+            "reviewed_corpus_graph": {key: custody["reviewed_corpus_graph"][key]
+                                      for key in ("graph_sha256", "graph_cid")}}
+
+
+def _reviewed_preserve_retained_physical_custody(parent, aggregate, retained_components, require):
+    parent_components = parent["consumer_receipt"].get("components", ())
+    retained_custody = {component["component_id"]: component["component_split_guard"]["physical_custody"]
+                        for component in parent_components
+                        if component["component_id"] in retained_components
+                        and "physical_custody" in component["component_split_guard"]}
+    for component in aggregate["components"]:
+        key = component["component_id"]
+        if key in retained_custody:
+            require(component["component_split_guard"].get("physical_custody") == retained_custody[key],
+                    "retained component physical custody differs from its reviewed predecessor")
+
+
+def _reviewed_joint_components(observations, row_count, records, dependencies, *,
+                               physical_custody=None, require=_reviewed_need, admission_version="v2"):
     """Close aggregate source, dependency and frozen-split checks after signed replay."""
     component_receipts, assessments, unit_ids, occurrences = [], {}, set(), set()
     physical_occurrences, norm_intervals = set(), []
@@ -890,7 +949,8 @@ def _reviewed_joint_components(observations, row_count, records, dependencies, *
     for component in component_receipts:
         key = component["component_id"]
         component["component_split_guard"] = _reviewed_decoder_component_split_guard(
-            assessments[key], records, component_id=key, dependency_units=dependency_units)
+            assessments[key], records, component_id=key, dependency_units=dependency_units,
+            physical_custody=physical_custody.get(key) if physical_custody is not None else None)
     return {"schema": _reviewed_cycle_contract(admission_version)["aggregate_schema"], "row_count": row_count,
             "components": component_receipts}, assessments
 
@@ -938,13 +998,20 @@ def stage_reviewed_mixed_cycle_inputs_v4(registry, *, admission_profile, **kwarg
 
 
 def stage_reviewed_mixed_source_bound_cycle_inputs_v5(registry, *, admission_profile,
-        bound_component_inputs, expected_bound_component_inputs_sha256, **kwargs):
-    """Stage mixed-sort rows and their independently pinned source replay artifacts."""
+        bound_component_inputs, expected_bound_component_inputs_sha256,
+        physical_custody_inputs=None, expected_physical_custody_inputs_sha256=None, **kwargs):
+    """Stage mixed-sort rows and independently pinned source replay artifacts.
+
+    Optional physical custody inputs select V4 crosswalk replay for named
+    components. The verified evidence is distinct from legal TRAIN references.
+    """
     _reviewed_need(type(admission_profile) is str and admission_profile == REVIEWED_MIXED_ADMISSION_PROFILE,
                    "explicit mixed-sort admission V3 profile required")
     return _stage_reviewed_cycle_inputs(registry, _admission_version="v3", _source_bound=True,
         bound_component_inputs=bound_component_inputs,
-        expected_bound_component_inputs_sha256=expected_bound_component_inputs_sha256, **kwargs)
+        expected_bound_component_inputs_sha256=expected_bound_component_inputs_sha256,
+        physical_custody_inputs=physical_custody_inputs,
+        expected_physical_custody_inputs_sha256=expected_physical_custody_inputs_sha256, **kwargs)
 
 
 def _stage_reviewed_cycle_inputs(registry, *, transition_kind, parent_artifact, expected_parent_sha256,
@@ -954,7 +1021,8 @@ def _stage_reviewed_cycle_inputs(registry, *, transition_kind, parent_artifact, 
         checkpoint_lineage, expected_checkpoint_lineage_sha256, output_directory, allow_bootstrap=False,
         withdrawal_provenance=None, expected_withdrawal_provenance_sha256=None,
         successor_components=None, expected_successor_components_sha256=None, _admission_version="v2",
-        _source_bound=False, bound_component_inputs=None, expected_bound_component_inputs_sha256=None):
+        _source_bound=False, bound_component_inputs=None, expected_bound_component_inputs_sha256=None,
+        physical_custody_inputs=None, expected_physical_custody_inputs_sha256=None):
     """Stage a reviewed typed-example transition through the selected consumer.
 
     The returned ArtifactRef identifies provenance/library metadata, never a
@@ -1044,6 +1112,9 @@ def _stage_reviewed_cycle_inputs(registry, *, transition_kind, parent_artifact, 
             _reviewed_need(set(bound_snapshot) == set(groups)
                            and all(type(value) is dict for value in bound_snapshot.values()),
                            "current bound source replay must cover every active component")
+    custody_snapshot = _reviewed_physical_custody_snapshot(
+        physical_custody_inputs, expected_physical_custody_inputs_sha256, consumer, _reviewed_need,
+        set(groups) if _source_bound and not withdrawal else None)
     _reviewed_lineage(lineage)
     historical_artifacts = {}
 
@@ -1291,6 +1362,11 @@ def _stage_reviewed_cycle_inputs(registry, *, transition_kind, parent_artifact, 
             _reviewed_need(consumer.reviewed_admission_inputs_sha256(bound_component_inputs)
                            == consumer.reviewed_admission_inputs_sha256(bound_snapshot) == bound_sha,
                            "current bound component replay changed during staging")
+        if custody_snapshot:
+            _reviewed_need(consumer.reviewed_admission_inputs_sha256(physical_custody_inputs)
+                           == consumer.reviewed_admission_inputs_sha256(custody_snapshot)
+                           == expected_physical_custody_inputs_sha256,
+                           "reviewed physical custody inputs changed during staging")
 
     def current():
         check_current_inputs()
@@ -1300,16 +1376,32 @@ def _stage_reviewed_cycle_inputs(registry, *, transition_kind, parent_artifact, 
             return verify_binding(successor_binding, successor_rows, exposure_records, admission_inputs)
         _reviewed_need(set(successor_binding) == set(groups) and all(
             successor_binding[key] is values[0] for key, values in groups.items()), "component bindings changed")
+        custody = {}
+
         def observations():
             for component in components:
                 key = component["component_id"]
                 binding, selected, exposures = groups[key]
                 admitted = admission_snapshot[key]
                 bound = bound_snapshot[key] if bound_snapshot is not None else None
-                yield component, admitted, *verify_binding(
+                receipt, assessment = verify_binding(
                     binding, selected, exposures, admitted, bound, component_id=key)
-        return _reviewed_joint_components(observations(), len(rows), records, dependencies, admission_version=_admission_version)
+                if key in custody_snapshot:
+                    custody[key] = _reviewed_physical_custody(custody_snapshot[key], binding=binding,
+                        selected=selected, manifest=split_manifest, admitted=admitted, exposures=exposures,
+                        bound=bound, receipt=receipt, require=_reviewed_need)
+                yield component, admitted, receipt, assessment
+        aggregate = _reviewed_joint_components(observations(), len(rows), records, dependencies,
+            physical_custody=custody, admission_version=_admission_version)
+        if _source_bound and changes["retained"]:
+            _reviewed_preserve_retained_physical_custody(parent, aggregate[0],
+                {memberships[row_id] for row_id in changes["retained"]}, _reviewed_need)
+        if custody_snapshot:
+            check_current_inputs()
+        return aggregate
     receipt, assessment = current()
+
+    staged_artifacts = []
 
     def stage(consumed_rows):
         current_receipt, current_assessment = current()
@@ -1331,6 +1423,8 @@ def _stage_reviewed_cycle_inputs(registry, *, transition_kind, parent_artifact, 
             _reviewed_need(stored == expected, "registry staged descriptor differs")
             reference = dict(stored, path=str(registry.artifact_path(stored)))
             _reviewed_need(_reviewed_read(registry, reference) == raw, "staged exact artifact bytes differ")
+            if custody_snapshot:
+                staged_artifacts.append(reference)
             return reference
         def transport(skeleton_value, selected_bytes, *, schema, digest_field, digest):
             leaves = [{"path": path, "kind": "artifact_bytes", "artifact": put(raw)} if raw else
@@ -1375,7 +1469,8 @@ def _stage_reviewed_cycle_inputs(registry, *, transition_kind, parent_artifact, 
                             bound_component_transport_artifact=bound_ref)
         _reviewed_need(current() == (receipt, assessment), "reviewed staging state changed after payload writes")
         result = put(_reviewed_wire(artifact))
-        _reviewed_need(current() == (receipt, assessment), "reviewed staging state changed after metadata write")
+        if not custody_snapshot:
+            _reviewed_need(current() == (receipt, assessment), "reviewed staging state changed after metadata write")
         return result
 
     if withdrawal or multiple:
@@ -1384,7 +1479,14 @@ def _stage_reviewed_cycle_inputs(registry, *, transition_kind, parent_artifact, 
         result = admission_contract["consume"](successor_binding, successor_rows,
             split_manifest=split_manifest, admission_inputs=admission_inputs,
             exposure_records=exposure_records, consumer=stage)
-    if historical_artifacts:
+    if custody_snapshot:
+        # A later registry callback can change a previously written sidecar.
+        # Read back all returned transport paths before the final physical replay.
+        for reference in (*historical_artifacts.values(), *staged_artifacts):
+            _reviewed_read(registry, reference)
+        _reviewed_need(current() == (receipt, assessment),
+                       "reviewed staging state changed after artifact readback")
+    elif historical_artifacts:
         # A registry write or consumer replay can change previously verified
         # inputs. Re-authenticate those references before returning the seal.
         for reference in historical_artifacts.values():
@@ -1753,7 +1855,8 @@ def _reviewed_decoder_tokens(tokenizer, text, contract, maximum, label):
     return [contract["bos_token_id"], *body, contract["eos_token_id"]]
 
 
-def _reviewed_decoder_component_split_guard(assessment, records, *, component_id=None, dependency_units=None):
+def _reviewed_decoder_component_split_guard(assessment, records, *, component_id=None,
+                                            dependency_units=None, physical_custody=None):
     """Keep the entire currently reviewed component in the training partition.
 
     A complete definition target includes its links to the other normative
@@ -1772,6 +1875,13 @@ def _reviewed_decoder_component_split_guard(assessment, records, *, component_id
     units = assessment["units"]
     _reviewed_decoder_need(type(units) is list and bool(units), "complete assessed decoder component required")
     seen, joined, links = set(), [], []
+    confirmed, used = set(), set()
+    if physical_custody is not None:
+        custody_rows = physical_custody["rows"]
+        confirmed = {(row["unit_id"], row["source_occurrence_cid"], _reviewed_wire(row["cross_reference"]))
+                     for row in custody_rows}
+        _reviewed_decoder_need(len(confirmed) == len(custody_rows) > 0,
+                               "reviewed physical custody requires unique exact crosswalk references")
     for unit in units:
         _reviewed_decoder_need(type(unit) is dict and type(unit.get("unit_id")) is str
                        and unit["unit_id"] not in seen and type(unit.get("source_text")) is str,
@@ -1785,6 +1895,13 @@ def _reviewed_decoder_component_split_guard(assessment, records, *, component_id
         for reference in target["cross_references"]:
             artifact_id = reference["dependency_artifact_id"]
             candidates = () if dependency_units is None else dependency_units.get(artifact_id, ())
+            if confirmed:
+                edge = (unit["unit_id"], unit["occurrence_cid"], _reviewed_wire(reference))
+                if edge in confirmed:
+                    _reviewed_decoder_need(not candidates and edge not in used,
+                                           "reviewed physical custody overlaps a signed unit or a repeated reference")
+                    used.add(edge)
+                    continue
             _reviewed_decoder_need(len(candidates) == 1 and candidates[0][0] != component_id,
                            "unsupported external cross-reference source/frozen-split mapping in reviewed component")
             resolved_component, resolved, row = candidates[0]
@@ -1819,6 +1936,10 @@ def _reviewed_decoder_component_split_guard(assessment, records, *, component_id
              "assignments_recomputed": False, "target_fields_discarded": False}
     if links:
         guard["external_cross_reference_links"] = links
+    if physical_custody is not None:
+        _reviewed_decoder_need(used == confirmed, "reviewed physical custody contains an unmatched crosswalk reference")
+        guard["physical_custody"] = physical_custody
+        guard["physical_custody_reference_count"] = len(used)
     return guard
 
 
@@ -1933,18 +2054,22 @@ def prepare_reviewed_mixed_decoder_training_inputs_v4(registry, *, admission_pro
 
 
 def prepare_reviewed_mixed_source_bound_decoder_training_inputs_v5(registry, *, admission_profile,
-        current_bound_component_inputs, expected_bound_component_inputs_sha256, **kwargs):
+        current_bound_component_inputs, expected_bound_component_inputs_sha256,
+        current_physical_custody_inputs=None, expected_physical_custody_inputs_sha256=None, **kwargs):
     """Replay staged source custody and separately pinned current mixed admission.
 
     Changing the bound source input snapshot requires a fresh stage. The
     prepared records keep the existing source and full canonical target wires.
-    The V5 receipt describes replay and supplies no model execution authority.
+    Components staged with V4 physical custody require independently pinned
+    current custody inputs again. The V5 receipt supplies no execution authority.
     """
     _reviewed_decoder_need(type(admission_profile) is str and admission_profile == REVIEWED_MIXED_ADMISSION_PROFILE,
                            "explicit mixed-sort admission V3 profile required")
     return _prepare_reviewed_decoder_training_inputs(registry, _admission_version="v3", _source_bound=True,
         current_bound_component_inputs=current_bound_component_inputs,
-        expected_bound_component_inputs_sha256=expected_bound_component_inputs_sha256, **kwargs)
+        expected_bound_component_inputs_sha256=expected_bound_component_inputs_sha256,
+        current_physical_custody_inputs=current_physical_custody_inputs,
+        expected_physical_custody_inputs_sha256=expected_physical_custody_inputs_sha256, **kwargs)
 
 
 def _prepare_reviewed_decoder_training_inputs(registry, *, stage_artifact, expected_stage_sha256,
@@ -1953,7 +2078,8 @@ def _prepare_reviewed_decoder_training_inputs(registry, *, stage_artifact, expec
         expected_source_contexts_sha256, split_config, expected_split_config_sha256,
         tokenizer, max_source_tokens, max_target_tokens, allow_fictional_fixture=False,
         _admission_version="v2", _target_codec=REVIEWED_DECODER_TARGET_CODEC, _source_bound=False,
-        current_bound_component_inputs=None, expected_bound_component_inputs_sha256=None, _opening_reuse=None):
+        current_bound_component_inputs=None, expected_bound_component_inputs_sha256=None, _opening_reuse=None,
+        current_physical_custody_inputs=None, expected_physical_custody_inputs_sha256=None):
     """Prepare detached training-only source/full-target tokens, without fitting.
 
     The registry protocol is read-only: artifact_path(descriptor) and
@@ -2055,6 +2181,14 @@ def _prepare_reviewed_decoder_training_inputs(registry, *, stage_artifact, expec
             stage, read_current_artifact, consumer, require=_reviewed_decoder_need)
         _reviewed_decoder_need(bound_sha == staged_bound_sha,
                                "current bound component inputs differ from the staged source snapshot")
+    custody_snapshot = _reviewed_physical_custody_snapshot(
+        current_physical_custody_inputs, expected_physical_custody_inputs_sha256, consumer,
+        _reviewed_decoder_need, set(memberships.values()) if _source_bound else None)
+    if _source_bound:
+        staged_custody_components = {component["component_id"] for component in stage["consumer_receipt"]["components"]
+                                    if "physical_custody" in component["component_split_guard"]}
+        _reviewed_decoder_need(set(custody_snapshot) == staged_custody_components,
+                               "reviewed physical custody selection differs from the staged components")
     json_inputs = (stage_artifact, exposure_records, source_contexts, split_config)
     frozen_inputs = tuple(_reviewed_wire(value) for value in json_inputs)
     modules = (sys.modules[__name__], consumer, splits, admission)
@@ -2270,6 +2404,13 @@ def _prepare_reviewed_decoder_training_inputs(registry, *, stage_artifact, expec
         return binding, receipt, assessment
 
     bound_population_matcher = None
+    custody_checks = {}
+
+    def replay_physical_custody(key, replay):
+        binding, selected, exposed, admitted, receipt, bound_kwargs = replay
+        return _reviewed_physical_custody(custody_snapshot[key], binding=binding,
+            selected=selected, manifest=manifest, admitted=admitted, exposures=exposed,
+            bound=bound_kwargs["bound_component_inputs"], receipt=receipt, require=_reviewed_decoder_need)
 
     def bound_matches(value):
         return ((bound_population_matcher is not None and bound_population_matcher(value))
@@ -2281,6 +2422,11 @@ def _prepare_reviewed_decoder_training_inputs(registry, *, stage_artifact, expec
                                    and consumer.reviewed_admission_inputs_sha256(current_admission_inputs) == admission_sha
                                    and consumer.reviewed_admission_inputs_sha256(admission_copy) == admission_sha,
                                    "complete current admission or bound component inputs changed " + phase)
+            if custody_snapshot:
+                _reviewed_decoder_need(consumer.reviewed_admission_inputs_sha256(current_physical_custody_inputs)
+                                       == consumer.reviewed_admission_inputs_sha256(custody_snapshot)
+                                       == expected_physical_custody_inputs_sha256,
+                                       "reviewed physical custody inputs changed " + phase)
 
         if _source_bound:
             check_complete_current_inputs()
@@ -2288,6 +2434,9 @@ def _prepare_reviewed_decoder_training_inputs(registry, *, stage_artifact, expec
             current = admission_contract["validate"](binding, selected,
                 split_manifest=manifest, admission_inputs=admitted, exposure_records=exposed, **bound_kwargs)
             _reviewed_decoder_need(current == receipt, "current reviewed decoder admission changed " + phase)
+        for key, (replay, original) in custody_checks.items():
+            _reviewed_decoder_need(replay_physical_custody(key, replay) == original,
+                                   "reviewed physical custody changed " + phase)
         if _source_bound:
             check_complete_current_inputs()
 
@@ -2299,6 +2448,7 @@ def _prepare_reviewed_decoder_training_inputs(registry, *, stage_artifact, expec
         positions = {row["id"]: index for index, row in enumerate(rows)}
         bindings = []
         staged_components = stage["consumer_receipt"]["components"]
+        physical_custody = {}
 
         def observations():
             for component in staged_components:
@@ -2325,12 +2475,20 @@ def _prepare_reviewed_decoder_training_inputs(registry, *, stage_artifact, expec
                     _reviewed_decoder_need((receipt.get("bound_component_identity"),
                                            receipt.get("bound_component_inputs_sha256")) == staged_bound_components[key],
                                            "fresh current bound component receipt differs from staged source identity")
-                bindings.append((binding, selected, exposed, admitted, receipt, bound_kwargs))
+                replay = (binding, selected, exposed, admitted, receipt, bound_kwargs)
+                bindings.append(replay)
+                if key in custody_snapshot:
+                    physical_custody[key] = replay_physical_custody(key, replay)
+                    custody_checks[key] = (replay, physical_custody[key])
                 yield {"component_id": key, "row_ids": component["row_ids"],
                        "admission_inputs_sha256": admitted_sha}, admitted, receipt, assessment
 
         receipt, assessments = _reviewed_joint_components(
-            observations(), len(rows), records, dependencies, require=_reviewed_decoder_need, admission_version=_admission_version)
+            observations(), len(rows), records, dependencies, physical_custody=physical_custody,
+            require=_reviewed_decoder_need, admission_version=_admission_version)
+        if _source_bound and stage["transition"]["retained"]:
+            _reviewed_preserve_retained_physical_custody(parent, receipt,
+                {memberships[row_id] for row_id in stage["transition"]["retained"]}, _reviewed_decoder_need)
         for prior, current in zip(staged_components, receipt["components"], strict=True):
             _reviewed_decoder_need(prior["component_split_guard"] == current["component_split_guard"],
                            "staged component split guard differs from current complete replay")
