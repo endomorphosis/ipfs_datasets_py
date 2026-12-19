@@ -2076,6 +2076,12 @@ unresolved attachment, including exclusions and unclear scope. The
 authored comparison keeps the two undeclared identity conditions
 withheld while accepting its completely matched deadline examples.
 
+Both source-withheld profiles now apply the compiler's coordinated-subject
+check before returning prose. A flat actor that joins distinct participants
+requires an explicit representation of their roles and scope. The renderer
+abstains on those actors and still renders ordinary actors and institutional
+names such as the Department of Parks and Recreation.
+
 The comparison reader checked the saved versioned experiment across
 12 branches, three initial states and 400 recorded optimizer steps per
 branch before opening challenge references. This was a check of saved

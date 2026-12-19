@@ -1739,3 +1739,32 @@ def test_deadline_attachment_cannot_hide_in_a_controlled_atom(atom):
     assert observed.status is OperationStatus.ABSTAINED and observed.canonical_ir is None
     rendered = SourceWithheldCanonicalDecompiler().decompile(_request(rule))
     assert rendered.status is OperationStatus.ABSTAINED and rendered.text is None
+
+
+@pytest.mark.parametrize("calendar_profile", [False, True], ids=("frozen", "named-calendar"))
+@pytest.mark.parametrize(("modality", "actor", "surface", "supported"), [
+    ("O", "both_the_agency_and_the_contractor", "Both the agency and the contractor must file notice.", False),
+    ("P", "either_the_agency_or_the_contractor", "Either the agency or the contractor may file notice.", False),
+    ("O", "agency_and_contractor", "Agency and contractor must file notice.", False),
+    ("P", "department_of_parks_and_recreation", "Department of parks and recreation may file notice.", True),
+    ("O", "research_and_development_office", "Research and development office must file notice.", True),
+    ("O", "agency", "Agency must file notice.", True),
+], ids=("both-actors", "alternative-actors", "unmarked-coordination", "institutional-complement",
+        "shared-institutional-head", "plain-actor"))
+def test_decompiler_distinguishes_coordinated_subjects_from_institutional_names(
+    calendar_profile, modality, actor, surface, supported,
+):
+    rule = CanonicalRule(modality, actor, "file", "notice")
+    request = _calendar_request(CanonicalRoundTripIR((rule,))) if calendar_profile else _request(rule)
+    result, receipt = SourceWithheldCanonicalDecompiler(profile=request.profile).decompile_with_receipt(request)
+    if supported:
+        assert result.status is OperationStatus.SUCCESS
+        assert result.text == surface and result.text_cid is not None and receipt is not None
+    else:
+        if result.status is OperationStatus.SUCCESS:
+            assert result.text == surface
+        assert result.status is OperationStatus.ABSTAINED
+        assert result.error.code is CanonicalErrorCode.UNSUPPORTED_SEMANTICS
+        assert result.error.details == {"facet": "actor", "delimiter": "actor_coordination"}
+        assert result.text is None and result.text_cid is None and result.component_trace == () and receipt is None
+    assert result.request_cid == request.request_cid
