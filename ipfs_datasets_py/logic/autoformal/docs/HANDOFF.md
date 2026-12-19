@@ -1701,7 +1701,17 @@ process fixture and establish no new native or statutory result.
 
 ## USLM 119-102
 
-Start at the [v5 CPU guide](guides/uscode_source_coordinates.md#run-the-v5-paired-decoders-on-cpu).
+For the source-linked USLM corpus, [start with v6](guides/uscode_source_coordinates.md#run-the-v6-mixed-outlines).
+The mixed-outline grammar and existing collection checkpoint share the
+`uscode_roundtrip` owner. The [proof guide](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/624b55d5a7e7a0e031073411371f0f9d656a0ae4/releases/uslm-119-102-files-v1/unified/v2/README.md) records the finite
+comparisons. Preserve the distinction between a different legal reading,
+a printed-connector control and a failed prediction. The [remaining
+ledger](guides/uscode_source_coordinates.md#count-a-mixed-part-once)
+has 41,111 outstanding parts. Use its history hashes for subsequent joins.
+The proof reader checks syntax and interpreted truth conditions without
+requiring independent review or selecting a controlling interpretation.
+
+For earlier profiles use the [v5 CPU guide](guides/uscode_source_coordinates.md#run-the-v5-paired-decoders-on-cpu).
 The development record now includes `paired_cpu_v5`, `provision_effects_v1`
 and `provision_coverage_v4`. All 15 public examples reproduced both ways.
 The provision model matched 34 of 36 holdout pairs. The proof-feedback
@@ -1714,7 +1724,7 @@ Use a fresh directory to regenerate all axiom reports. A separate
 audit against the anonymous downloads reproduced the saved comparison.
 
 Use the [remaining source parts](guides/uscode_source_coordinates.md#count-checked-provision-occurrences)
-when extending the grammar. The combined occurrence ledger now counts
+for the older provision cohort. Before the mixed outlines the ledger counted
 704,424 of 771,908 parts. The 67,484 remaining include 2,915 prior group
 attempts without checked declarations. Occurrence coverage includes
 partial observations. For alternative definitions retain each assumption

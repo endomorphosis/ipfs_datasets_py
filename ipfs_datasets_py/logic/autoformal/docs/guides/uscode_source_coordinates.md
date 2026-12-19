@@ -768,6 +768,91 @@ can change the request fingerprints and theorem names. A matching
 byte count alone cannot transfer proof credit. Keep the original
 records and qualify any new outputs separately.
 
+## Run the v6 mixed outlines
+
+Use [the CPU commands](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/7e6a0e0d87d6a937b47ba3e995b999e99e10c1c8/releases/uslm-119-102-files-v1/unified/v2/README.md) for the frozen collection checkpoint
+and the [file guide](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/624b55d5a7e7a0e031073411371f0f9d656a0ae4/releases/uslm-119-102-files-v1/unified/v2/README.md) for direct access to the Lean terms and witnesses.
+The 17.47 MB example fetches a source shard and model without a repository
+checkout. It uses only public files. Keep the USLM 119-102 selection, Python
+runtime and download plan together. Use a fresh directory for each version.
+
+A forward input consists of the normalized wording and the document's
+preorder outline. The outline records child counts and the presence of openings
+and continuations. It does not encode the operators. Each local group sees
+one endpoint per direct child. If a child group lacks an opening, the view
+uses the nearest printed opening for copying. This preserves its absence in
+the outline. It does not determine inherited scope. Reverse inference receives
+just the emitted term. Every shared occurrence must agree across projections.
+
+After following the walkthrough, inspect a stored term without running Lean.
+The `branch_contrasts` code enumerates the *sites* and uses a paired truth
+distribution to count assignments. It does not iterate over every possible
+truth vector. Keep both extreme settings for unmarked boundaries.
+
+```python
+from pathlib import Path
+import os, json
+from ipfs_datasets_py.logic.autoformal import uscode_roundtrip as pairs
+from ipfs_datasets_py.logic.autoformal.legal_relational_contrast import branch_contrasts
+
+root = Path(os.environ["ROOT"])
+entry = pairs.read_published_branch(root, "usc01.xml:39")
+layout, terms = pairs.parse_branch_term(entry["term"])
+cues = [pairs.parse_collection_term(term)[-1] for term in terms]
+cases = branch_contrasts(layout, cues)
+print(entry["declaration_origin"], cases["assignments"], cases["completions"])
+for reading in cases["alternatives"]:
+    print(reading["formula"], reading["positive"])
+    test = reading["trials"][0]
+    print(test["pivot"], test["role"], test["disagree"], test["witness"])
+assert not cases["meaning_selected"]
+```
+
+At [usc01.xml:39](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/d077a82274382ae34a8eb743ee3d20f23c653774/releases/uslm-119-102-files-v1/branches/v1/proofs/lean/USCodeBranch0001.lean#L8), three silent sites give eight completions.
+Over six independent leaf predicates, the all-conjunctive reading holds on
+one of 64 assignments, and the all-disjunctive reading on 63. Changing
+only the root of the conjunctive reading changes 14 assignments. The vector
+`000111` witnesses that difference. This is an interpretation-level test.
+It neither promotes a reading nor demonstrates a real legal contradiction.
+
+The two per-occurrence Lean proofs have different jobs. `realized` rules
+out an empty parse for **every** choice of missing connectors. `translated`
+establishes the relational interpretation under the supplied predicate
+assignment, including the optional pivot. A separate native reader checks
+wording, order, connectors, baseline counts and concrete separating witnesses.
+The [proof cache](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/d077a82274382ae34a8eb743ee3d20f23c653774/releases/uslm-119-102-files-v1/branches/v1/proofs) contains 17,742 named axiom reports across
+the mixed library and 70 shards. These counts stand on their own. For the
+historical 576-module build see the [v5 build report](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/8dd34a0ee8479486ccbbf677a41916c7574a208c/releases/uslm-119-102-files-v1/evidence/group-project/v5/README.md).
+
+For a negative example, compare [usc06.xml:191](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/d077a82274382ae34a8eb743ee3d20f23c653774/releases/uslm-119-102-files-v1/branches/v1/proofs/lean/USCodeBranch0002.lean#L1703) with its
+free prediction. Re-encoding the words with the frozen parent changed the
+first connector. Each direction still recovered the wording. The published
+term was supplied by the rule, and its `declaration_origin` stays `rule`.
+Scores for the actual model never credit the fallback.
+
+### Count a mixed part once
+
+Use [the download and verification commands](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/7e6a0e0d87d6a937b47ba3e995b999e99e10c1c8/releases/uslm-119-102-files-v1/unified/v2/README.md#audit-a-coverage-claim)
+to run `corpus_index.published_branch_coverage`. It reconstructs source,
+declaration, forecast and observation bytes from the [published records](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/d077a82274382ae34a8eb743ee3d20f23c653774/releases/uslm-119-102-files-v1/branches/v1/proofs)
+and joins the previous `remaining.tsv` by member, block, character offset,
+text and prior-history hashes. It checks character and UTF-8 byte positions
+separately. The audit runs without inference or Lean execution.
+
+| [Coverage v5](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/29930914c4494d1586f818b1eb713f53b1500941/releases/uslm-119-102-files-v1/evidence/coverage/v5) | Rows | Interpretation |
+|---|---:|---|
+| `contexts.tsv` | 30,448 | One source part under one outline, with origin and exact matches |
+| `parts.tsv` | 26,373 | One added part, nearest opening and counts across contexts |
+| `remaining.tsv` | 41,111 | Untouched complement, including 15 earlier groups with no declaration |
+
+Of the 3,633 parts with overlapping contexts, 434 have mixed origins.
+The nearest group matches both targets for 21,553 parts. Every containing
+group matches both targets for 21,093. Neither figure combines a forward
+success in one context with a reverse success in another. The original
+704,424 occurrences remain counted once, giving a structural or partial
+union of 730,797 out of 771,908. Preserve the open dependencies even where
+a part is covered.
+
 ## Run the v5 paired decoders on CPU
 
 Use the [single provision walkthrough](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/ae3566a53725e5eadd9af6d4e3de6a087e4b489f/releases/uslm-119-102-files-v1/unified/v1/README.md) for the smallest example.
@@ -1379,7 +1464,7 @@ compare `usc10.xml:24321:0` with `usc02.xml:645:0`. The first comes
 from a rule. The second matches the predicted term exactly. Of the
 2,112 additions, 2,051 matched both targets, four matched only the
 forward target and 57 used a rule after a forward miss. The 6,112 other
-declarations overlap prior observations. Current coverage is 704,424
+declarations overlap prior observations. The v4 coverage ledger counted 704,424
 distinct occurrences, including structural and partial observations.
 Both the 64,569 remaining outside the grouped inventory and the 2,915
 enrolled without checked declarations remain visible. Even a counted

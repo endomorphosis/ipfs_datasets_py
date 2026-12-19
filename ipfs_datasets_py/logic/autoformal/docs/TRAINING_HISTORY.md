@@ -894,6 +894,34 @@ keeps the original evaluation, lock, proof and checkpoint identities.
 
 ## USLM 119-102 conditional round trips
 
+### Mixed outlines with the frozen collection model
+
+The [v6 inference and training walkthrough](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/7e6a0e0d87d6a937b47ba3e995b999e99e10c1c8/releases/uslm-119-102-files-v1/unified/v2/README.md) uses the existing
+width-64 collection checkpoint (267,037 parameters, matched continuation).
+The new composition uses supplied outline structure. It does not require
+a larger model or a new training stage. See `branch_proofs_v1`,
+`branch_coverage_v5` and `paired_cpu_v6` in the
+[release ledger](../../../../docs/autoformalization/evidence/legal-ir-uslm-119-102.json).
+
+Run the two directions independently. Only then form cycles using generated
+values. The [recorded evaluation](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/d077a82274382ae34a8eb743ee3d20f23c653774/releases/uslm-119-102-files-v1/branches/v1/proofs/forecast/summary.json) uses 16 outlines per group
+and batches of 32 local views, partitioned by physical crosswalk label.
+It includes 8,869 supported roots and 108,374 local predictions. Of those
+roots, 8,442 matched the forward reference, 8,425 the reverse and 8,385
+both, including both cycles. Twelve preserved the wording while changing
+a connector. There were 427 rule-supplied terms. Of the 10,578 original
+nominations, another 823 were structurally open and 886 unsupported.
+Do not interpret the crosswalk labels as an independent split. The same
+underlying blocks can occur in multiple examples.
+
+The [training overlay](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/0970e752bbb20391736ed5a36c14d14017766a8d/releases/uslm-119-102-files-v1/unified/v2/training/receipt.json) is a separate test of adaptation
+and reload. Four optimizer steps on 32 collection training rows preserved
+all 12 dual validation matches. The reloaded tensor hash differed from
+the parent and both produced the same standalone Title 1 declaration.
+The overlay did not generate the recorded corpus predictions. Assessment
+of improvements requires a separate evaluation. Keep its training and
+validation rows out of any future protected sample.
+
 ### Provision effects and reload checks
 
 [Validation and retraining commands](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/1bb54cd8240943dddb47e5a6b913082e721909a4/releases/uslm-119-102-files-v1/unified/v1/replay/README.md) use the v5 runtime.

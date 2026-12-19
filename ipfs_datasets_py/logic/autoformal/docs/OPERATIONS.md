@@ -120,7 +120,19 @@ includes both model checkpoints and datasets of Lean artifacts.
 
 ### Stage a finished U.S. Code release
 
-Start with [v5 inference and training](guides/uscode_source_coordinates.md#run-the-v5-paired-decoders-on-cpu).
+Use [v6 mixed-outline inference](guides/uscode_source_coordinates.md#run-the-v6-mixed-outlines)
+for the extension. Verify the two bootstrap files, then select
+`--profile collection --saved-branch usc01.xml:39` for one example or
+`--profile collection --branches` for all 70 shards with observations.
+The full verification selection with `--profile all --training --library --declarations --grouped` contains 1,881 files. The
+`--stage-project` option produced 1,131 files including 397
+readers. All 734 other files matched the 648-module build plan.
+Keep v5 and v6 projects in distinct directories. Preserve source and
+checkpoint revisions for each set. The branch ledger replays from the
+v4 part complement even if the prior build is unavailable. It does not
+depend on the combined project's build log.
+
+For the earlier project see [v5 inference and training](guides/uscode_source_coordinates.md#run-the-v5-paired-decoders-on-cpu).
 Stage the pinned download with `--stage-project` outside the download
 root. Keep its build and reader outputs together. When auditing the
 provision update, preserve the v3 group tables and the separate

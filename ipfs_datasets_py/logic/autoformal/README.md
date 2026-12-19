@@ -40,11 +40,20 @@ retains multiple matches and does not use old flags as labels.
 
 ## Self-supervised U.S. Code formalization
 
+[Run the v6 nested list walkthrough](docs/guides/uscode_source_coordinates.md#run-the-v6-mixed-outlines)
+to download a pretrained collection model, read an [indexed Lean shard](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/d077a82274382ae34a8eb743ee3d20f23c653774/releases/uslm-119-102-files-v1/branches/v1/proofs/lean/USCodeBranch0001.lean#L8)
+and translate in both directions. [The Hub guide](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/7e6a0e0d87d6a937b47ba3e995b999e99e10c1c8/releases/uslm-119-102-files-v1/unified/v2/README.md) includes
+a four-step training example and a failure that preserves wording while
+changing an operator. [The occurrence audit](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/624b55d5a7e7a0e031073411371f0f9d656a0ae4/releases/uslm-119-102-files-v1/unified/v2/README.md#coverage-and-prediction-results)
+adds 26,373 distinct parts to the previous inventory. This gives 730,797
+parts with at least partial observations and 41,111 outstanding. These
+counts describe source coverage. They leave legal interpretations open.
+
 [Generate Lean and reconstruct the wording](docs/guides/uscode_source_coordinates.md#run-the-v5-paired-decoders-on-cpu).
 Use [one provision](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/ae3566a53725e5eadd9af6d4e3de6a087e4b489f/releases/uslm-119-102-files-v1/unified/v1/README.md) or [all 15 profiles](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/1bb54cd8240943dddb47e5a6b913082e721909a4/releases/uslm-119-102-files-v1/unified/v1/replay/README.md) on CPU.
 The [indexed Lean files](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/2a25136963d16c9eedc618b7508bc3847e4e81ae/releases/uslm-119-102-files-v1/unified/v1/README.md) include a standalone example,
 source coordinates and recorded proof checks. The [coverage ledger](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/cfe1443f5d25743e095670632abac49b801a7363/releases/uslm-119-102-files-v1/evidence/coverage/v4/README.md)
-separates 2,112 additions from 6,112 overlaps. It records 67,484
+separates 2,112 additions from 6,112 overlaps. At that stage it recorded 67,484
 remaining source parts and leaves legal meaning open.
 
 For the earlier named layouts use the [list walkthrough](docs/guides/uscode_source_coordinates.md#decode-a-list-with-a-printed-lead).
