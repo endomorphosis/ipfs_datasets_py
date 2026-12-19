@@ -5177,3 +5177,117 @@ def test_cache_cannot_assign_a_restored_index_to_its_own_selection(
     )
     assert selected == expected
     assert cache.get(bound.content_cid).theorem_receipt_results(expected_context=context) == (receipt,)
+
+
+@pytest.mark.parametrize("destination", ["selected", "older", "new-json", "alias", "index", "separate"])
+def test_compatibility_export_preserves_the_proof_record_directory(
+    tmp_path: Path, destination: str,
+) -> None:
+    cache = LegalProofCache(root=tmp_path / "proofs")
+    prior, artifact, receipt, _, context = _bound_record()
+    cache.put(prior)
+    current = cache.put(artifact, profile=prior.profile, jurisdiction=prior.jurisdiction)
+    records = cache.root / "records"
+    index = cache.root / "index.json"
+    paths = {
+        "selected": records / f"{current.content_cid}.json",
+        "older": records / f"{prior.content_cid}.json",
+        "new-json": records / "backup.json",
+        "index": index,
+        "separate": tmp_path / "archive" / "index.json",
+    }
+    if destination == "alias":
+        alias = tmp_path / "elsewhere"
+        alias.symlink_to(records, target_is_directory=True)
+        target = alias / f"{prior.content_cid}.json"
+    else:
+        target = paths[destination]
+
+    before = {p: p.read_bytes() for p in records.iterdir()}
+    live = index.read_bytes()
+    if destination in ("index", "separate"):
+        result = cache.export_index_json_compat(target)
+        assert result["path"] == str(target)
+        assert _load_json(target)["profiles"] == {prior.profile: current.content_cid}
+    else:
+        with pytest.raises(LegalProofCacheError, match="record directory"):
+            cache.export_index_json_compat(target)
+    if destination != "index":
+        assert index.read_bytes() == live
+    assert {p: p.read_bytes() for p in records.iterdir()} == before
+    restored = LegalProofCache(root=cache.root)
+    assert restored.get_by_source_digest(prior.source_digest) == current
+    assert restored.get(prior.content_cid).theorem_receipt_results(expected_context=context) == (receipt,)
+
+
+@pytest.mark.parametrize("redirect", ["none", "live", "record"])
+def test_snapshot_export_does_not_redirect_into_a_live_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, redirect: str,
+) -> None:
+    cache = LegalProofCache(root=tmp_path / "proofs")
+    prior, artifact, receipt, _, context = _bound_record()
+    cache.put(prior)
+    writer = LegalProofCache(root=cache.root)
+    pending = writer.put(artifact, profile=prior.profile, jurisdiction=prior.jurisdiction)
+    assert not pending.theorem_receipts
+    live = cache.root / "index.json"
+    records = cache.root / "records"
+    old = records / f"{prior.content_cid}.json"
+    before = {p: p.read_bytes() for p in (live, old)}
+    exports = tmp_path / "exports"
+    exports.mkdir()
+    alias = tmp_path / "save"
+    alias.symlink_to(exports, target_is_directory=True)
+    target = alias / (old.name if redirect == "record" else live.name)
+    snapshot = cache._index_snapshot
+
+    def rotate_backup_directory():
+        value = snapshot()
+        if redirect != "none":
+            alias.unlink()
+            alias.symlink_to(records if redirect == "record" else cache.root, target_is_directory=True)
+        return value
+
+    monkeypatch.setattr(cache, "_index_snapshot", rotate_backup_directory)
+    if redirect == "none":
+        cache.export_index_json_compat(target)
+        assert _load_json(target)["profiles"][prior.profile] == prior.content_cid
+    else:
+        with pytest.raises(LegalProofCacheError, match="destination changed"):
+            cache.export_index_json_compat(target)
+        assert not list(exports.iterdir())
+
+    assert {p: p.read_bytes() for p in (live, old)} == before
+    restored = LegalProofCache(root=cache.root)
+    assert restored.get_by_profile(prior.profile) == pending
+    assert restored.get(prior.content_cid).theorem_receipt_results(expected_context=context) == (receipt,)
+
+
+@pytest.mark.parametrize("live", [False, True])
+def test_compatibility_export_rechecks_directory_when_temporary_file_is_synced(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, live: bool,
+) -> None:
+    import os
+
+    cache = LegalProofCache(root=tmp_path / "proofs")
+    current = cache.put(_legal_artifact(), profile="selected")
+    dest = cache.root if live else tmp_path / "archive"
+    dest.mkdir(exist_ok=True)
+    alias = tmp_path / "save"
+    alias.symlink_to(dest, target_is_directory=True)
+    index = cache.root / "index.json"
+    before = index.read_bytes()
+    sync = os.fsync
+
+    def redirect_after_sync(fd):
+        sync(fd)
+        alias.unlink()
+        alias.symlink_to(cache.root / "records", target_is_directory=True)
+
+    monkeypatch.setattr(os, "fsync", redirect_after_sync)
+    with pytest.raises(LegalProofCacheError, match="destination changed"):
+        cache.export_index_json_compat(alias / index.name)
+    assert index.read_bytes() == before
+    assert not list(dest.glob("*.tmp"))
+    assert not (cache.root / "records" / index.name).exists()
+    assert LegalProofCache(root=cache.root).get_by_profile(current.profile) == current

@@ -4180,6 +4180,23 @@ One unprofiled case-41 comparison passed on `b118426f` and `5ad97bc0`. Test-loop
 
 ## Reconcile durable proof-cache selectors on reload
 
+DQK-067 now keeps index exports out of a disk cache's own proof
+record directory. On disposable copies of a two-record fictional
+cache restored from Publicus, four unsafe destinations previously
+reported success and prevented a cold reopen. Both valid exports
+still succeed. All six copies now reopen with their original selection.
+
+The local tests also cover a redirected snapshot replacing the live
+index with an older proof after a new selection was committed. The
+exporter resolves the directory at entry and checks it again before
+replacement. All 11 focused cases passed within 1,824 software checks.
+The prior fixture remains an exact prefix and the loader digest changed
+with its appended tests. That selection excluded
+nine installed Lean cases and one SQL case. The integration check
+on 717637201 covered the entire proof-cache file, including the local
+temporary DuckDB fixture. Its 708 passes overlap the earlier selection.
+The managed SQL launcher and installed Lean were outside this check.
+
 Under DQK-067 a restore immediately after index replacement could leave
 a writer using its previous selection. In the original 18 cases, eight
 lookups returned a proof for a pending selection and four later writes

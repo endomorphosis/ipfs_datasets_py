@@ -1874,10 +1874,25 @@ class LegalProofCache:
             raise LegalProofCacheError(
                 "export_index_json_compat requires a path or cache root"
             )
+        # Resolve only the directory. Replacing a leaf symlink should
+        # replace the link itself, never the payload it points to.
+        directory = target.parent.resolve()
+        destination = directory / target.name
+        cache_root = index_path.parent.resolve() if index_path is not None else None
+
+        def check_destination() -> None:
+            if target.parent.resolve() != directory or (
+                index_path is not None and index_path.parent.resolve() != cache_root
+            ):
+                raise LegalProofCacheError("proof index export destination changed")
+            # Reload treats every JSON file here as a proof, even a new
+            # filename that does not yet correspond to a content ID.
+            if cache_root is not None and target.match("*.json") and directory == (cache_root / "records").resolve():
+                raise LegalProofCacheError("cannot export a proof index into the record directory")
+
+        check_destination()
         writes_durable_index = (
-            index_path is not None
-            and target.name == index_path.name
-            and target.parent.resolve() == index_path.parent.resolve()
+            index_path is not None and target.name == index_path.name and directory == cache_root
         )
         disk_lock = self._disk_cache_lock(exclusive=True) if writes_durable_index else nullcontext()
         with self._lock, disk_lock:
@@ -1891,12 +1906,12 @@ class LegalProofCache:
             payload = self._index_snapshot()
             payload.update(export_only=True, legacy_file_authoritative=False, owner_task_id="DQK-067")
             if writes_durable_index:
-                written_index = _atomic_write_json(target, payload)
+                written_index = _atomic_write_json(destination, payload, before_replace=check_destination)
                 self._disk_index_stamp = self._published_index_stamp(written_index)
                 if self._disk_index_stamp is None:
                     self._disk_selectors_need_reload = True
         if not writes_durable_index:
-            _atomic_write_json(target, payload)
+            _atomic_write_json(destination, payload, before_replace=check_destination)
         return {
             "path": str(target),
             "operation": "export_index_json_compat",
