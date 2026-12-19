@@ -617,6 +617,7 @@ def _restore_reviewed(checkpoint, *, _admission_version=None):
              and progress["optimizer_state_retained"] is False, "invalid reviewed optimizer progress")
     if progress["optimizer_steps"]:
         _require_distinguishable_reviewed_inputs(*arrays)
+        _reviewed_input_tensors(torch, *arrays, check_labels=True)
     with torch.device("cpu"):
         model = _model(torch, config)
     _require(checkpoint["initial_model_state_sha256"] == checkpoint_digest(_state(model)),
@@ -669,6 +670,20 @@ def _require_distinguishable_reviewed_inputs(source, formal, positive, negative)
                      "opposite reviewed labels on identical objective inputs")
 
 
+def _reviewed_input_tensors(torch, source_rows, formal_rows, positive_rows, negative_rows, *, check_labels):
+    """Apply the same input test before fitting or restoring any claimed update."""
+    source = torch.tensor(source_rows, dtype=torch.float32, device="cpu")
+    formal = torch.tensor(formal_rows, dtype=torch.float32, device="cpu")
+    if check_labels:
+        # The two towers normalize inputs before applying their linear maps.
+        # Even distinct float32 rows can then require opposite labels.
+        normalize = torch.nn.functional.normalize
+        _require_distinguishable_reviewed_inputs(
+            normalize(source, dim=-1).tolist(), normalize(formal, dim=-1).tolist(),
+            positive_rows, negative_rows)
+    return source, formal
+
+
 def _train_reviewed_retriever(preparation, registry, policy, reviews, *,
         expected_preparation_sha256, preparation_inputs, expected_registry_sha256,
         expected_policy_sha256, expected_reviews_sha256, at_time_utc,
@@ -702,15 +717,8 @@ def _train_reviewed_retriever(preparation, registry, policy, reviews, *,
     import torch
     config = _reviewed_config(torch, _admission_version=_admission_version, seed=seed, joint_dimension=joint_dimension,
         learning_rate=learning_rate, temperature=temperature)
-    source = torch.tensor(source_rows, dtype=torch.float32, device="cpu")
-    formal = torch.tensor(formal_rows, dtype=torch.float32, device="cpu")
-    if steps:
-        # Fit must distinguish labels on the inputs the linear towers actually
-        # see. Compare the same float32 normalization used by their forward.
-        normalize = torch.nn.functional.normalize
-        _require_distinguishable_reviewed_inputs(
-            normalize(source, dim=-1).tolist(), normalize(formal, dim=-1).tolist(),
-            positive_rows, negative_rows)
+    source, formal = _reviewed_input_tensors(
+        torch, source_rows, formal_rows, positive_rows, negative_rows, check_labels=bool(steps))
     with torch.device("cpu"):
         model = _model(torch, config)
     initial = _state(model)
