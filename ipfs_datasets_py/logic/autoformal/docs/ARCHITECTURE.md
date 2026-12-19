@@ -356,6 +356,23 @@ sample. Its expected and observed text and modal hashes, when supplied,
 must match that sample too. A different sample in the cluster cannot
 replace a missing target.
 
+An [audit cache entry](../../modal/leanstral_audit.py) can be read for
+diagnosis even when the saved validation denies reuse. To reuse it, the
+current evidence, prompt and model must reproduce the request identity.
+The saved validation must approve that exact cache key and response hash,
+record a verifier and have no rejection reasons. Supplemental metadata
+cannot overwrite those fields. The response also goes through the current
+schema checks.
+
+A completed work key in a worker checkpoint only records progress.
+Before skipping generation, the worker checks cancellation, model policy,
+semantic context and prompt limits. It matches the saved result and
+validation to the current item and the independently loaded, accepted
+response. A stale checkpoint with a valid cache becomes a cache hit.
+Without that response the item follows the normal provider policy.
+These checks establish audit consistency. Only the separate proof path
+can establish a checked theorem.
+
 The [proposal verifier](../../modal/leanstral.py) reconstructs the task
 from the original sample. It checks the actual submitted bodies for the
 main theorem and every supplied registry theorem, using the same source

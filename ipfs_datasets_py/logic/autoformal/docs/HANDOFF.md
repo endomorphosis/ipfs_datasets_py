@@ -1,5 +1,19 @@
 # Current handoff
 
+## Verify the response before resuming a Leanstral audit
+
+[LIR-14 and LIR-22](ARCHITECTURE.md#leanstral-audits-and-submitted-proofs)
+now bind cached audit approval to the current request and response.
+A checkpoint alone cannot restore acceptance after the cache is lost,
+revoked or replaced. A stricter model or context policy and cancellation
+also apply on resume. A matching restart retains the earlier result
+without generating a second response.
+
+Of 69 focused cases, 34 failed before the cache fix and 28 more exposed
+gaps during the repair. All 69 passed in the 333-case local suite.
+The worker cases use scripted responses. They give no model quality,
+Lean or statutory credit.
+
 ## Check audit evidence before proof dispatch
 
 [LIR-14 and LIR-22](ARCHITECTURE.md#leanstral-audits-and-submitted-proofs)

@@ -12,6 +12,8 @@ import time
 from dataclasses import replace
 from pathlib import Path
 
+import pytest
+
 from ipfs_datasets_py.logic.modal import (
     DeterministicModalLogicCodec,
     LEANSTRAL_AUDIT_RESPONSE_SCHEMA_VERSION,
@@ -1118,6 +1120,135 @@ def test_worker_batches_first_attempt_leanstral_audits(tmp_path) -> None:
     assert [len(call[0]) for call in batch_calls] == [1, 1]
     assert all(call[1]["max_workers"] == 2 for call in batch_calls)
     assert all(call[1]["use_mesh"] is True for call in batch_calls)
+
+
+@pytest.mark.parametrize(
+    ("field", "replacement"),
+    [
+        ("matching", None),
+        ("work_key", "foreign"),
+        ("request_id", "foreign"),
+        ("cache_key", "foreign"),
+        ("response_hash", "a" * 64),
+        ("both_response_hashes", "b" * 64),
+        ("validation.cache_key", "foreign"),
+        ("validation.response_hash", "c" * 64),
+        ("validation.verified", "false"),
+        ("validation.accepted", 1),
+        ("validation.verified_by", [""]),
+        ("validation.verified_by", ["other-verifier"]),
+        ("validation.reasons", ["rejected"]),
+        ("reasons", ["unverified"]),
+        ("llm_called", "false"),
+        ("attempts", "invalid"),
+        ("source_digest", ""),
+        ("missing_cache", None),
+        ("revoked_cache", None),
+        ("semantic_context", None),
+        ("smaller_context", None),
+    ],
+)
+def test_worker_checkpoint_reuse_requires_current_verified_cache(
+    tmp_path, field, replacement
+) -> None:
+    def generate(prompt: str, **kwargs: object) -> str:
+        return _response_json(_request_payload_from_prompt(prompt))
+
+    packets = [_packet(1)]
+    path = tmp_path / "checkpoint.json"
+    config = LeanstralAuditWorkerConfig(
+        cache_dir=str(tmp_path / "cache"),
+        checkpoint_path=str(path),
+        max_retries=0,
+        request_timeout_seconds=2.0,
+    )
+    worker = LeanstralAuditWorker(config, llm_generate=generate)
+    first = anyio_compat.run_with_backend(worker.run_records(packets, source_digest="source-a"))
+    assert first.completed_count == first.llm_call_count == 1
+    expected = first.results[0]
+    assert expected.validation is not None and expected.validation.verified
+    checkpoint = json.loads(path.read_text(encoding="utf-8"))
+    result = checkpoint["results"][expected.work_key]
+    resume = replace(config, provider_enabled=False)
+    if field == "semantic_context":
+        resume = replace(resume, require_trusted_semantic_context=True)
+    elif field == "smaller_context":
+        resume = replace(resume, context_size_per_slot=1)
+    elif field == "missing_cache":
+        resume = replace(resume, cache_dir=str(tmp_path / "empty"))
+    elif field == "revoked_cache":
+        entry_path = worker.runner.cache._path_for_key(expected.cache_key)
+        entry = json.loads(entry_path.read_text(encoding="utf-8"))
+        entry["validation"]["accepted"] = False
+        entry_path.write_text(json.dumps(entry), encoding="utf-8")
+    elif field == "source_digest":
+        checkpoint[field] = replacement
+    elif field == "both_response_hashes":
+        result["response_hash"] = result["validation"]["response_hash"] = replacement
+    elif field.startswith("validation."):
+        result["validation"][field.split(".")[1]] = replacement
+    elif field != "matching":
+        result[field] = replacement
+    path.write_text(json.dumps(checkpoint), encoding="utf-8")
+
+    # Reopen both stores. No generation fallback is available while resuming.
+    second = anyio_compat.run_with_backend(
+        LeanstralAuditWorker(resume).run_records(packets, source_digest="source-a")
+    )
+    assert second.llm_call_count == 0
+    assert second.skipped_checkpoint_count == int(field == "matching")
+    if field in {"missing_cache", "revoked_cache", "semantic_context", "smaller_context"}:
+        assert second.completed_count == second.cache_hit_count == 0
+        assert second.batch_telemetry["verified_audit_count"] == 0
+        if field == "semantic_context":
+            assert second.results[0].reasons == ("missing_trusted_semantic_context",)
+        elif field == "smaller_context":
+            assert second.results[0].reasons == ("context_window_exceeded",)
+        else:
+            assert second.results[0].status == "provider_disabled"
+        return
+    assert second.completed_count == 1
+    assert second.cache_hit_count == int(field != "matching")
+    assert second.results[0].validation == expected.validation
+    assert second.results[0].response_hash == expected.response_hash
+    assert second.results[0].request_id == expected.request_id
+    if field != "matching":
+        # A valid cache hit can also be skipped on the next clean restart.
+        third = anyio_compat.run_with_backend(
+            LeanstralAuditWorker(resume).run_records(packets, source_digest="source-a")
+        )
+        assert third.skipped_checkpoint_count == third.completed_count == 1
+        assert third.llm_call_count == third.cache_hit_count == 0
+
+
+@pytest.mark.parametrize("checkpoint", [False, True])
+@pytest.mark.parametrize("blocked", ["cancelled", "model_rejected"])
+def test_worker_cached_result_still_obeys_current_request_policy(
+    tmp_path, checkpoint, blocked
+) -> None:
+    packets = [_packet(2)]
+    config = LeanstralAuditWorkerConfig(
+        cache_dir=str(tmp_path / "cache"),
+        checkpoint_path=str(tmp_path / "checkpoint.json") if checkpoint else None,
+        model="Mistral-Large",
+        require_leanstral_model=False,
+        max_retries=0,
+    )
+    worker = LeanstralAuditWorker(
+        config,
+        llm_generate=lambda prompt, **kwargs: _response_json(_request_payload_from_prompt(prompt)),
+    )
+    first = anyio_compat.run_with_backend(worker.run_records(packets))
+    assert first.llm_call_count == first.completed_count == 1
+    resume = LeanstralAuditWorker(
+        replace(config, provider_enabled=False, require_leanstral_model=blocked == "model_rejected")
+    )
+    if blocked == "cancelled":
+        assert resume.cancel_request(first.results[0].request_id)
+    second = anyio_compat.run_with_backend(resume.run_records(packets))
+    assert second.results[0].status == blocked
+    assert second.skipped_checkpoint_count == second.completed_count == 0
+    assert second.cache_hit_count == second.llm_call_count == 0
 
 
 def test_worker_rechecks_cache_after_provider_disabled_checkpoint(tmp_path) -> None:

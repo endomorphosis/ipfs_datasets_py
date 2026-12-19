@@ -737,6 +737,30 @@ class LeanstralAuditRequest:
     def content_hash(self) -> str:
         return canonical_sha256(self.to_dict())
 
+    def has_current_identity(self) -> bool:
+        """Check the original sanitized inputs without sanitizing a second time."""
+        if self.schema_version != LEANSTRAL_AUDIT_REQUEST_SCHEMA_VERSION:
+            return False
+        for body, expected in (
+            (self.evidence, self.evidence_hash),
+            (self.prompt, self.prompt_hash),
+            (self.model, self.model_hash),
+        ):
+            if not isinstance(body, Mapping) or canonical_sha256(body) != expected:
+                return False
+        try:
+            key = build_leanstral_audit_cache_key(
+                evidence_hash=self.evidence_hash,
+                prompt_hash=self.prompt_hash,
+                model_hash=self.model_hash,
+                theorem_registry_hash=self.theorem_registry_hash,
+                request_schema_hash=self.request_schema_hash,
+                response_schema_hash=self.response_schema_hash,
+            )
+        except ValueError:
+            return False
+        return self.cache_key == key and self.request_id == "leanstral-audit-" + key[:16]
+
     def to_prompt_payload(self) -> Dict[str, Any]:
         cluster = _json_ready_mapping(self.evidence.get("cluster"))
         semantic_family = str(cluster.get("semantic_family") or "legal_ir").strip()
@@ -1323,8 +1347,14 @@ class LeanstralAuditCacheEntry:
         *,
         validation_metadata: Optional[Mapping[str, Any]] = None,
     ) -> "LeanstralAuditCacheEntry":
+        for values in (validation.verified_by, validation.reasons):
+            if not isinstance(values, (list, tuple)) or not all(isinstance(v, str) for v in values):
+                raise ValueError("audit validation lists must be sequences of strings")
         validation_payload = validation.to_dict()
-        validation_payload.update(_json_ready_mapping(validation_metadata))
+        metadata = _json_ready_mapping(validation_metadata)
+        if validation_payload.keys() & metadata.keys():
+            raise ValueError("audit metadata cannot replace validation fields")
+        validation_payload.update(metadata)
         return cls(
             schema_version=LEANSTRAL_AUDIT_CACHE_SCHEMA_VERSION,
             cache_key=request.cache_key,
@@ -1351,7 +1381,7 @@ class LeanstralAuditCacheEntry:
             response_hash=str(data.get("response_hash", "")).strip(),
             request_schema_hash=str(data.get("request_schema_hash", "")).strip(),
             response_schema_hash=str(data.get("response_schema_hash", "")).strip(),
-            validation=dict(validation),
+            validation=_json_ready_mapping(validation),
             response=LeanstralAuditResponse.from_mapping(response_data),
         )
 
@@ -1364,7 +1394,7 @@ class LeanstralAuditCacheEntry:
             "response_hash": self.response_hash,
             "response_schema_hash": self.response_schema_hash,
             "schema_version": self.schema_version,
-            "validation": dict(self.validation),
+            "validation": _json_ready_mapping(self.validation),
         }
 
 
@@ -1642,7 +1672,7 @@ class LeanstralAuditCache:
         entry = self.get_entry(request)
         if entry is None:
             return None
-        if not _cache_validation_is_verified(entry.validation, request.cache_key):
+        if not _cache_validation_is_verified(entry):
             return None
         validation = validate_leanstral_audit_response(request, entry.response)
         if not validation.accepted or not validation.verified:
@@ -2151,9 +2181,7 @@ class LeanstralAuditWorker:
             config=self.config,
             reference_examples=reference_examples,
         )
-        completed_keys = _checkpoint_reusable_work_keys(checkpoint)
-        if checkpoint_source_mismatch:
-            completed_keys = set()
+        if checkpoint_source_mismatch or checkpoint.source_digest != source_digest:
             stale_rejections = tuple(stale_rejections) + (
                 {
                     "reason": "checkpoint_source_digest_mismatch",
@@ -2161,14 +2189,19 @@ class LeanstralAuditWorker:
                     "current_source_digest": source_digest,
                 },
             )
-        pending = [item for item in items if item.work_key not in completed_keys]
-        skipped = len(items) - len(pending)
+            checkpoint = LeanstralAuditCheckpoint.empty(source_digest=source_digest)
+        completed_keys = set(checkpoint.completed_work_keys)
+        skipped_results: List[LeanstralAuditWorkResult] = []
         cached_results: List[LeanstralAuditWorkResult] = []
         preflight_results: List[LeanstralAuditWorkResult] = []
         cached_candidate_ids: List[str] = []
         provider_pending: List[LeanstralAuditWorkItem] = []
         prompt_tokens_by_work_key: Dict[str, int] = {}
-        for item in pending:
+        for item in items:
+            rejection = self._request_rejection(item, time.monotonic())
+            if rejection is not None:
+                preflight_results.append(rejection)
+                continue
             semantic_context = _json_ready_mapping(item.request.evidence.get("semantic_context"))
             if (
                 self.config.require_trusted_semantic_context
@@ -2204,6 +2237,14 @@ class LeanstralAuditWorker:
             if cached is None:
                 provider_pending.append(item)
                 continue
+            validation = validate_leanstral_audit_response(item.request, cached.response)
+            if item.work_key in completed_keys:
+                resumed = _resume_checkpoint_result(
+                    item, checkpoint.results.get(item.work_key), validation
+                )
+                if resumed is not None:
+                    skipped_results.append(resumed)
+                    continue
             cached_results.append(
                 _work_result(
                     item,
@@ -2213,10 +2254,7 @@ class LeanstralAuditWorker:
                     cache_hit=True,
                     llm_called=False,
                     response_hash=cached.response_hash,
-                    validation=validate_leanstral_audit_response(
-                        item.request,
-                        cached.response,
-                    ),
+                    validation=validation,
                     elapsed=0.0,
                 )
             )
@@ -2344,11 +2382,6 @@ class LeanstralAuditWorker:
             with self._cancellation_lock:
                 if self._active_batch_scheduler is scheduler:
                     self._active_batch_scheduler = None
-        skipped_results = [
-            _result_from_checkpoint(item.work_key, checkpoint.results.get(item.work_key))
-            for item in items
-            if item.work_key in completed_keys
-        ]
         result_order = {item.work_key: index for index, item in enumerate(items)}
         all_results = sorted(
             skipped_results + results,
@@ -2410,7 +2443,7 @@ class LeanstralAuditWorker:
                 in {"rejected", "provider_disabled", "model_rejected", "queue_backpressure"}
             ),
             failed_count=sum(1 for result in all_results if result.status in {"failed", "timeout"}),
-            skipped_checkpoint_count=skipped,
+            skipped_checkpoint_count=len(skipped_results),
             checkpoint_path=str(self.config.checkpoint_path or ""),
             source_digest=source_digest,
             results=tuple(all_results),
@@ -2443,25 +2476,9 @@ class LeanstralAuditWorker:
         candidates: List[LeanstralAuditWorkItem] = []
         for item in item_list:
             started = starts[item.work_key]
-            if self.is_cancelled(item.request.request_id):
-                results_by_key[item.work_key] = _work_result(
-                    item,
-                    status="cancelled",
-                    attempts=0,
-                    reasons=("caller_cancelled",),
-                    elapsed=time.monotonic() - started,
-                )
-                continue
-            if self.config.require_leanstral_model and not _is_leanstral_model_identity(
-                item.request.model
-            ):
-                results_by_key[item.work_key] = _work_result(
-                    item,
-                    status="model_rejected",
-                    attempts=0,
-                    reasons=("non_leanstral_model_identity",),
-                    elapsed=time.monotonic() - started,
-                )
+            rejection = self._request_rejection(item, started)
+            if rejection is not None:
+                results_by_key[item.work_key] = rejection
                 continue
             cached = self.runner.cache.get_accepted_entry(item.request)
             if cached is not None:
@@ -2617,8 +2634,9 @@ class LeanstralAuditWorker:
 
         return tuple(results_by_key[item.work_key] for item in item_list)
 
-    async def _run_item(self, item: LeanstralAuditWorkItem) -> LeanstralAuditWorkResult:
-        started = time.monotonic()
+    def _request_rejection(
+        self, item: LeanstralAuditWorkItem, started: float
+    ) -> Optional[LeanstralAuditWorkResult]:
         if self.is_cancelled(item.request.request_id):
             return _work_result(
                 item,
@@ -2637,6 +2655,13 @@ class LeanstralAuditWorker:
                 reasons=("non_leanstral_model_identity",),
                 elapsed=time.monotonic() - started,
             )
+        return None
+
+    async def _run_item(self, item: LeanstralAuditWorkItem) -> LeanstralAuditWorkResult:
+        started = time.monotonic()
+        rejection = self._request_rejection(item, started)
+        if rejection is not None:
+            return rejection
         cached = self.runner.cache.get_accepted_entry(item.request)
         if cached is not None:
             return _work_result(
@@ -4778,6 +4803,14 @@ def validate_leanstral_audit_response(
             reasons=("invalid_json_audit_response",),
             cache_key=request.cache_key,
         )
+    if not request.has_current_identity():
+        return LeanstralAuditValidation(
+            accepted=False,
+            verified=False,
+            reasons=("audit_request_identity_mismatch",),
+            response_hash=response.content_hash,
+            cache_key=request.cache_key,
+        )
     reasons: list[str] = []
     if response.schema_version != LEANSTRAL_AUDIT_RESPONSE_SCHEMA_VERSION:
         reasons.append("unexpected_schema_version")
@@ -5031,6 +5064,7 @@ def cache_entry_is_current(
     return (
         entry.schema_version == LEANSTRAL_AUDIT_CACHE_SCHEMA_VERSION
         and entry.cache_key == request.cache_key
+        and request.has_current_identity()
         and entry.request_hash == request.content_hash
         and entry.request_schema_hash == request.request_schema_hash
         and entry.response_schema_hash == request.response_schema_hash
@@ -5048,12 +5082,19 @@ def canonical_sha256(value: Any) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
-def _cache_validation_is_verified(validation: Mapping[str, Any], cache_key: str) -> bool:
+def _cache_validation_is_verified(entry: LeanstralAuditCacheEntry) -> bool:
+    # A fresh schema check cannot establish which response a saved verifier saw.
+    validation = entry.validation
+    verifiers = validation.get("verified_by")
     return (
-        bool(validation.get("accepted"))
-        and bool(validation.get("verified"))
-        and str(validation.get("cache_key", "")).strip() == cache_key
-        and bool(validation.get("verified_by"))
+        validation.get("accepted") is True
+        and validation.get("verified") is True
+        and validation.get("cache_key") == entry.cache_key
+        and validation.get("response_hash") == entry.response_hash
+        and validation.get("reasons") == []
+        and isinstance(verifiers, list)
+        and bool(verifiers)
+        and all(isinstance(name, str) and name.strip() for name in verifiers)
     )
 
 
@@ -5736,56 +5777,72 @@ def _work_result(
     )
 
 
-def _result_from_checkpoint(work_key: str, data: Any) -> LeanstralAuditWorkResult:
+def _resume_checkpoint_result(
+    item: LeanstralAuditWorkItem,
+    data: Any,
+    validation: LeanstralAuditValidation,
+) -> Optional[LeanstralAuditWorkResult]:
+    """Reuse the original counters only for the current, independently checked response."""
     if not isinstance(data, Mapping):
-        return LeanstralAuditWorkResult(
-            work_key=work_key,
-            status="checkpoint_skipped",
-        )
-    validation_data = data.get("validation")
-    validation = None
-    if isinstance(validation_data, Mapping):
-        validation = LeanstralAuditValidation(
-            accepted=bool(validation_data.get("accepted")),
-            verified=bool(validation_data.get("verified")),
-            reasons=_string_tuple(validation_data.get("reasons")),
-            response_hash=str(validation_data.get("response_hash") or ""),
-            cache_key=str(validation_data.get("cache_key") or ""),
-            verified_by=_string_tuple(validation_data.get("verified_by")),
-        )
-    return LeanstralAuditWorkResult(
-        work_key=work_key,
-        status=str(data.get("status") or "checkpoint_skipped"),
-        request_id=str(data.get("request_id") or ""),
-        cache_key=str(data.get("cache_key") or ""),
-        cache_hit=bool(data.get("cache_hit")),
-        llm_called=bool(data.get("llm_called")),
-        attempts=int(data.get("attempts") or 0),
-        generation_attempts=int(data.get("generation_attempts") or 0),
-        reasons=_string_tuple(data.get("reasons")),
-        repair_reasons=_string_tuple(data.get("repair_reasons")),
-        response_hash=str(data.get("response_hash") or ""),
+        return None
+    status = data.get("status")
+    saved = data.get("validation")
+    if (
+        status not in ("accepted", "cache_hit")
+        or data.get("work_key") != item.work_key
+        or data.get("request_id") != item.request.request_id
+        or data.get("cache_key") != item.request.cache_key
+        or data.get("response_hash") != validation.response_hash
+        or not isinstance(saved, Mapping)
+        or saved.get("accepted") is not True
+        or saved.get("verified") is not True
+        or saved != validation.to_dict()
+    ):
+        return None
+    hit = status == "cache_hit"
+    called = status == "accepted"
+    allowed_reasons = ([], ["cache_hit"]) if hit else ([],)
+    elapsed = data.get("elapsed_seconds")
+    repairs = data.get("repair_reasons")
+    if (
+        data.get("cache_hit") is not hit
+        or data.get("llm_called") is not called
+        or data.get("reasons") not in allowed_reasons
+        or not isinstance(repairs, list)
+        or not all(isinstance(reason, str) for reason in repairs)
+        or type(elapsed) not in (float, int)
+        or not (0 <= elapsed < math.inf)
+    ):
+        return None
+    for name in ("attempts", "generation_attempts"):
+        if type(data.get(name)) is not int or data[name] < 0:
+            return None
+    return _work_result(
+        item,
+        status=status,
+        attempts=data["attempts"],
+        generation_attempts=data["generation_attempts"],
+        cache_hit=hit,
+        llm_called=called,
+        reasons=data["reasons"],
+        repair_reasons=repairs,
+        response_hash=validation.response_hash,
         validation=validation,
-        elapsed_seconds=float(data.get("elapsed_seconds") or 0.0),
+        elapsed=elapsed,
     )
-
-
-def _checkpoint_reusable_work_keys(
-    checkpoint: LeanstralAuditCheckpoint,
-) -> set[str]:
-    reusable: set[str] = set()
-    for work_key in checkpoint.completed_work_keys:
-        result = _result_from_checkpoint(work_key, checkpoint.results.get(work_key))
-        if _checkpoint_result_is_reusable(result):
-            reusable.add(work_key)
-    return reusable
 
 
 def _checkpoint_result_is_reusable(result: LeanstralAuditWorkResult) -> bool:
     if result.status not in {"accepted", "cache_hit"}:
         return False
     validation = result.validation
-    return bool(validation is not None and validation.accepted and validation.verified)
+    return (
+        validation is not None
+        and validation.accepted is True
+        and validation.verified is True
+        and validation.cache_key == result.cache_key
+        and validation.response_hash == result.response_hash
+    )
 
 
 def _canonical_provider_identity(provider: Any) -> str:
