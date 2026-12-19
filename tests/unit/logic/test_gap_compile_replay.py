@@ -2,6 +2,8 @@
 import hashlib
 from pathlib import Path
 
+import pytest
+
 from ipfs_datasets_py.logic.autoformal import AutoformalSession, compile_span
 from ipfs_datasets_py.logic.autoformal.gap_compile_replay import (
     CompileReplayMemory,
@@ -412,3 +414,194 @@ def test_compile_replay_never_rewards_a_partial_rendering():
     assert next_row["compiled"] is True and next_row["loss"] == 0.0
     assert memory.accepted == {"partial": complete}
     assert next_row["admitted"] is next_row["formalized"] is False
+
+
+def _test_compiler(text):
+    if text in {"First repair.", "Next repair."}:
+        return {"compiler_status": "compiled", "decompiled": text}
+    return {"compiler_status": "abstain", "reason": "no_parser_elements"}
+
+
+@pytest.mark.parametrize("change", [
+    {"text": "The clerk may disclose the record."},
+    {"text": "The clerk shall not disclose the record. "},
+    {"legal_id": "fiction:other"},
+    {"entry_cid": "other"},
+    {"canonical_citation": "Sec. 2"},
+])
+def test_replay_memory_does_not_transfer_a_repair_to_another_source(change):
+    span = {"source_span_id": "same", "legal_id": "fiction:1", "entry_cid": "one",
+            "canonical_citation": "Sec. 1", "text": "The clerk shall not disclose the record."}
+    memory = CompileReplayMemory()
+    first = replay_until_compiled(span, ["First repair."], _test_compiler, memory)
+    assert first["compiled"] and first["output_text"] == "First repair."
+    seen = []
+
+    def compile_one(text):
+        seen.append(text)
+        return _test_compiler(text)
+
+    changed = {**span, **change}
+    row = replay_until_compiled(changed, [], compile_one, memory)
+    assert seen == [changed["text"]]
+    assert row["compiled"] is False and row["loss"] == 1
+    assert memory.receipt()["compiled"] == 1
+
+
+def test_replay_memory_rechecks_a_match_then_recovers_from_a_stale_candidate():
+    span = {"source_span_id": "retry", "text": "Original."}
+    memory = CompileReplayMemory()
+    replay_until_compiled(span, ["First repair."], _test_compiler, memory)
+    seen = []
+
+    def updated(text):
+        seen.append(text)
+        if text == "First repair.":
+            return {**_test_compiler(text), "compilation_complete": False}
+        return _test_compiler(text)
+
+    row = replay_until_compiled(span, ["First repair.", "Next repair."], updated, memory)
+    assert seen == ["First repair.", "Original.", "Next repair."]
+    assert row["compiled"] and row["output_text"] == "Next repair."
+    assert memory.accepted == {"retry": "Next repair."}
+    assert memory.receipt()["attempts"] == 2
+    seen.clear()
+    replay_until_compiled(dict(span), [], updated, memory)
+    assert seen == ["Next repair."]
+
+
+def test_replay_memory_drops_a_failed_hit_without_compiling_original_twice():
+    span = {"source_span_id": "retry", "text": "First repair."}
+    memory = CompileReplayMemory()
+    replay_until_compiled(span, [], _test_compiler, memory)
+    seen = []
+
+    def abstain(text):
+        seen.append(text)
+        return {"compiler_status": "abstain", "reason": "no_parser_elements"}
+
+    row = replay_until_compiled(span, [], abstain, memory)
+    assert seen == ["First repair."] and not row["compiled"]
+    assert not memory.accepted and memory.receipt()["accepted"] == 0
+
+
+def test_replay_memory_rejects_an_unbound_saved_guess():
+    span = {"source_span_id": "one", "text": "Original."}
+    memory = CompileReplayMemory()
+    memory.observe({"source_span_id": "one", "compiled": True, "output_text": "First repair."})
+    row = replay_until_compiled(span, [], _test_compiler, memory)
+    assert row["output_text"] == span["text"] and not row["compiled"]
+
+
+@pytest.mark.parametrize("key", ["text_sha256", "source_sha256"])
+def test_replay_memory_checks_supplied_source_digest_before_using_a_hit(key):
+    span = {"source_span_id": "same", "text": "Original."}
+    memory = CompileReplayMemory()
+    replay_until_compiled(span, ["First repair."], _test_compiler, memory)
+    seen = []
+    with pytest.raises(ValueError, match="source"):
+        replay_until_compiled({**span, key: "0" * 64}, [], seen.append, memory)
+    assert seen == [] and memory.receipt()["attempts"] == 1
+
+
+def test_replay_memory_preserves_the_selected_roster_across_callbacks():
+    rows = [
+        {"source_span_id": "one", "legal_id": "fiction:1", "text": "First repair."},
+        {"source_span_id": "two", "legal_id": "fiction:2", "text": "Original."},
+    ]
+    expected = [dict(row) for row in rows]
+
+    def compile_one(text):
+        rows[0].update(source_span_id="substituted", legal_id="fiction:3")
+        rows[1]["text"] = "Next repair."
+        return _test_compiler(text)
+
+    report = replay_gaps(rows, str, compile_one)
+    assert report["compiled"] == 1 and report["replayed"] == 2
+    for row, source in zip(report["rows"], expected, strict=True):
+        assert (row["source_span_id"], row["legal_id"]) == (source["source_span_id"], source["legal_id"])
+        assert row["output_text"] == source["text"]
+        assert row["source_sha256"] == hashlib.sha256(source["text"].encode()).hexdigest()
+
+
+def test_replay_memory_preserves_candidate_order_across_compiler_calls():
+    span = {"source_span_id": "same", "text": "Original."}
+    candidates = ["First repair."]
+
+    def compile_one(text):
+        span.update(source_span_id="other", legal_id="fiction:other", text="Different.")
+        candidates[:] = ["Next repair."]
+        return _test_compiler(text)
+
+    row = replay_until_compiled(span, candidates, compile_one, CompileReplayMemory())
+    assert (row["source_span_id"], row["legal_id"], row["output_text"]) == ("same", "", "First repair.")
+
+
+@pytest.mark.parametrize("edit", ["clear", "replace"])
+def test_replay_memory_honors_clearing_the_public_mapping_without_trusting_edits(edit):
+    source = {"source_span_id": "one", "text": "Original."}
+    memory = CompileReplayMemory()
+    replay_until_compiled(source, ["First repair."], _test_compiler, memory)
+    if edit == "clear":
+        memory.accepted.clear()
+    else:
+        memory.accepted["one"] = "Next repair."
+    row = replay_until_compiled(source, [], _test_compiler, memory)
+    assert row["output_text"] == source["text"] and not row["compiled"]
+    assert not memory.accepted
+
+
+def test_replay_memory_rejects_contradictory_input_before_compiling_any_batch_member():
+    sample = {"text": "Original.", "source_span_id": "one"}
+    conflict = {**sample, "source_span_id": "two", "source_text": "Next repair."}
+    seen = []
+    with pytest.raises(ValueError, match="source"):
+        replay_gaps([sample, conflict], str, seen.append)
+    assert not seen
+
+
+def test_replay_memory_row_from_batch_matches_only_its_original_utf8_source():
+    span = {"source_span_id": "utf8", "text": "Le café.", "legal_id": "fiction:1"}
+    memory = CompileReplayMemory()
+    report = replay_gaps([span], lambda _: "First repair.", _test_compiler, observe=memory.observe)
+    row = report["rows"][0]
+    assert row["source_sha256"] == hashlib.sha256(span["text"].encode()).hexdigest()
+    assert "text" not in row["repair"]["replay_source"]
+    row["repair"]["replay_source"].clear()
+    current = dict(span, source_sha256=row["source_sha256"])
+    assert replay_until_compiled(current, [], _test_compiler, memory)["output_text"] == "First repair."
+    changed = {**span, "text": "Le cafe\u0301."}
+    assert replay_until_compiled(changed, [], _test_compiler, memory)["compiled"] is False
+
+
+def test_replay_memory_real_compiler_keeps_a_changed_source_open_after_replay():
+    memory = CompileReplayMemory()
+    source = {"source_span_id": "one", "legal_id": "fiction:1", "text": "The agency shall file notice."}
+
+    def compile_one(text):
+        return compile_span(AutoformalSession(), text, "one")
+
+    before = replay_until_compiled(source, [], compile_one, memory)
+    assert before["compiled"]
+    changed = dict(source, text=source["text"] + " Whoever shall be imprisoned.")
+    after = replay_until_compiled(changed, [], compile_one, memory)
+    assert not after["compiled"] and after["compiler_reason"] == "incomplete_compilation"
+    assert after["loss"] == 1 and after["output_text"] == changed["text"]
+    assert not memory.accepted and not after["admitted"] and not after["formalized"]
+
+
+def test_replay_memory_standalone_capture_keeps_source_separate_from_output():
+    from ipfs_datasets_py.logic.autoformal.gap_compile_replay import replay_gap
+
+    source = {"source_span_id": "one", "legal_id": "fiction:1", "source_text": "Original."}
+
+    def capture(text):
+        assert text == "Original."
+        source.update(legal_id="wrong", source_text="wrong")
+        return {"decoded_text": "First repair."}
+
+    row = replay_gap(source, str, _test_compiler, capture=capture)
+    assert row["output_text"] == "First repair."
+    assert row["legal_id"] == "fiction:1"
+    assert row["source_sha256"] == hashlib.sha256(b"Original.").hexdigest()
+    assert row["compiled"] and not row["admitted"]

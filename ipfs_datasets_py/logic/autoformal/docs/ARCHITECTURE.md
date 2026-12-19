@@ -513,6 +513,27 @@ charges a miss, and the supervisor issues no completion receipt. Inspect
 the saved compiler status and reason together. A completed rendering
 still needs independent checks for source fidelity and proof validity.
 
+### Reuse a previous repair only for the same source
+
+[Compile replay](../gap_compile_replay.py) fixes the input spans before
+the first callback. It checks any supplied text digests against the exact
+UTF-8 bytes. It records the original digest even if the compiler receives
+a reconstruction. The span ID and legal ID must match. A supplied entry
+CID or canonical citation also participates in the memory lookup.
+
+Treat a remembered reconstruction as a suggestion. Run it through the
+current compiler. If the rendering is incomplete, try the original text
+and then each different candidate in order. When none works, keep the
+diagnostic for the original text. The memory counts one observation per
+call. A changed input can reuse the ID without inheriting the old answer.
+
+When saving a replay, give [save_gap_repairs](../span_cache.py) the full
+returned row. It checks the repair against that row, then checks the
+current gap, legal ID, stored digest and stored source bytes in one
+database update. A stale result contributes zero writes. Reread the gap
+before retrying. The legacy two-field form with just a span ID and a
+manual note remains available for notes without replay evidence.
+
 ### Verify the sources in a repair packet
 
 Use [repair_packets](../supervisor_queue.py) to select the failed span

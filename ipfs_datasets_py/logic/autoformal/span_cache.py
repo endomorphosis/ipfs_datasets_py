@@ -2288,27 +2288,37 @@ class SpanCache:
     def save_gap_repairs(self, rows: Sequence[Mapping[str, Any]]) -> int:
         """Store the codec and compiler capsule on existing gap rows. Does not admit them."""
 
+        from .gap_compile_replay import checked_replay_source
+
         saved = 0
         for row in rows:
             if not isinstance(row, Mapping):
                 continue
-            span_id = str(row.get("source_span_id") or "")
+            row = dict(row)
+            span_id = row.get("source_span_id")
             repair = row.get("repair")
             if not span_id or not isinstance(repair, Mapping):
                 continue
-            self._db.execute(
+            raw = _repair_json(repair)
+            capsule = _repair_load(raw)
+            # Older manual notes carry just an ID and a repair. A replay must
+            # also match the exact input still stored at the time of the write.
+            note = set(row) == {"source_span_id", "repair"} and "replay_source" not in capsule
+            source = checked_replay_source(row, capsule)
+            if not note and source is None:
+                continue
+            found = self._db.execute(
                 """
                 UPDATE span_cache
                 SET rule_json = ?, admitted = FALSE, formalized = FALSE
                 WHERE source_span_id = ? AND status = 'gap'
+                  AND (? OR (source_sha256 = ? AND sha256(source_text) = source_sha256
+                             AND coalesce(legal_id, '') = ?))
+                RETURNING source_span_id
                 """,
-                [_repair_json(repair), span_id],
-            )
-            found = self._db.execute(
-                "SELECT rule_json FROM span_cache WHERE source_span_id = ? AND status = 'gap'",
-                [span_id],
+                [raw, span_id, note, row.get("source_sha256"), row.get("legal_id")],
             ).fetchone()
-            if found and found[0]:
+            if found:
                 saved += 1
         return saved
 
