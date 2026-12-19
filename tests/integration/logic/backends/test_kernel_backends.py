@@ -1449,6 +1449,91 @@ def test_lean_non_header_import_is_explicit_and_payload_cannot_approve_modules()
     assert not calls and not outcome.receipt.accepted
 
 
+@pytest.mark.parametrize("literal", ["`import", "`Review.import", "`namespace"])
+def test_lean_name_literal_in_module_body_is_not_structural_syntax(literal):
+    source = (
+        "import Init\n"
+        f"def reviewTag : Lean.Name := {literal}\n"
+        "namespace Fixture\n"
+        "theorem wanted : True := True.intro\n"
+        "end Fixture\n"
+    )
+    outcome, calls, _ = _bound_lean_outcome(source=source, name="Fixture.wanted")
+    assert len(calls) == 1
+    assert outcome.receipt.accepted
+    assert outcome.receipt.imports == ("Init",)
+    assert outcome.receipt.submitted_source == source
+    assert outcome.receipt.theorem_name == "Fixture.wanted"
+    assert outcome.receipt.axiom_report.declaration == outcome.receipt.expected_obligation_declaration
+    assert LeanKernelReceipt.from_dict(outcome.receipt.to_dict()) == outcome.receipt
+
+    without_report, calls, _ = _bound_lean_outcome(
+        source=source, name="Fixture.wanted", stdout="",
+    )
+    assert len(calls) == 1
+    assert not without_report.receipt.accepted
+
+
+def test_lean_name_literal_does_not_hide_a_later_import():
+    source = ("import Init\n"
+              "def reviewTag : Lean.Name := `Review.import\n"
+              "import Unreviewed\n"
+              "theorem wanted : True := True.intro\n")
+    with pytest.raises(LeanKernelError, match="non-header import"):
+        _bound_lean_outcome(source=source)
+
+
+@pytest.mark.skipif(
+    os.environ.get("IPFS_DATASETS_RUN_NATIVE_LEAN") != "1",
+    reason="explicit native Lean resource authorization required",
+)
+def test_lean_native_name_literal_preserves_exact_proposition(tmp_path):
+    from ipfs_datasets_py.logic.backends.kernel import lean
+
+    backend, bounds = _native_registry_kernel(tmp_path)
+    declaration = "Fixture.wanted"
+    proposition = "reviewTag = `Review.import"
+    source = (
+        "import Init\n"
+        "def reviewTag : Lean.Name := `Review.import\n"
+        "namespace Fixture\n"
+        f"theorem wanted : {proposition} := rfl\n"
+        "end Fixture\n"
+    )
+    request = _request(
+        family="lean4", encoding="lean4", source=source, bounds=bounds,
+        expected_declaration=declaration, expected_proposition=proposition,
+    )
+    outcome = backend.run(request)
+    receipt = outcome.receipt
+    assert outcome.result.status is ResultStatus.PROVED
+    assert receipt.accepted and receipt.expected_proposition_checked
+    assert receipt.request_digest == request.digest
+    assert receipt.submitted_source == source and receipt.imports == ("Init",)
+    assert receipt.theorem_name == declaration and receipt.expected_proposition == proposition
+    assert receipt.toolchain.metadata["verification_profile"] == lean.LEAN_KERNEL_VERIFICATION_PROFILE
+    assert receipt.native_identity.observation_kind == "bounded_native_version_probe"
+    assert receipt.native_identity_checked_after_compile
+    assert receipt.native_identity.actual_version == backend.backend_version
+    compiled = lean.instrument_lean_source_for_axioms(
+        source, declaration, expected_proposition=proposition,
+    )
+    assert receipt.compiled_source_digest == lean.content_digest(compiled)
+    report = receipt.axiom_report
+    assert report.declaration == receipt.expected_obligation_declaration
+    assert report.source_path == "Main.lean" and report.axioms == ()
+    assert report.source_line == compiled[:compiled.rfind("#print axioms")].count("\n") + 1
+    assert LeanKernelReceipt.from_dict(receipt.to_dict()) == receipt
+
+    commands = [json.loads(line) for line in (tmp_path / "commands.jsonl").read_text().splitlines()]
+    assert [row["command"][-1] for row in commands] == ["--version", "Main.lean"]
+    assert all(row["returncode"] == 0 and row["workspace_cleaned"] is True for row in commands)
+    assert all(row["native_lifecycle"]["cleanup_confirmed"] is True for row in commands)
+    (tmp_path / "native-lean-name-literal.json").write_text(
+        json.dumps(outcome.to_dict(), indent=2, sort_keys=True) + "\n", encoding="utf-8",
+    )
+
+
 @pytest.mark.parametrize("mutation", ["imports", "policy", "metadata", "shadow"])
 def test_lean_v2_replay_rejects_import_lies_and_source_tree_shadowing(mutation):
     from ipfs_datasets_py.logic.backends.kernel import lean
@@ -4329,6 +4414,7 @@ def test_lean_unsupported_namespace_cannot_attach_another_theorems_source(scope)
 @pytest.mark.parametrize("header", [
     "import Init «Unreviewed»", "import «Unreviewed» Init", 'import Init "Unreviewed"',
     "import Init «Hidden»Init", "import Init«Hidden»", "import Init /- comment -/ «Other»",
+    "import Init `Review.import",
 ])
 def test_lean_header_cannot_hide_opaque_tokens_among_allowed_imports(header):
     with pytest.raises(LeanKernelError):
