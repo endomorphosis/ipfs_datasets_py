@@ -2146,6 +2146,8 @@ def _reviewed_definition_realization_project(preservation, graph, admission, rep
                 source_bound=source_binding is not None)
             if definition_application_profile == REVIEWED_MODAL_DEFINITION_APPLICATION_PROFILE:
                 profile = REVIEWED_SOURCE_BOUND_PHYSICAL_MODAL_REALIZATION_PROFILE
+            elif definition_application_profile == REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE:
+                profile = REVIEWED_SOURCE_BOUND_PHYSICAL_MULTI_USE_REALIZATION_PROFILE
             else:
                 profile = (REVIEWED_SOURCE_BOUND_PHYSICAL_REALIZATION_PROFILE
                     if source_binding is not None else REVIEWED_PHYSICAL_REALIZATION_PROFILE_V2)
@@ -2171,8 +2173,6 @@ def _reviewed_definition_realization_project(preservation, graph, admission, rep
     multi_use = definition_application_profile == REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE
     nested = multi_use or definition_application_profile == "nested-whole-norm-definition-expansion/v1"
     allow_modal = definition_application_profile == REVIEWED_MODAL_DEFINITION_APPLICATION_PROFILE
-    if multi_use and physical_context is not None:
-        _fail("multi-use nested expansion requires nonphysical source-bound realization")
     selection = _reviewed_definition_realization_selection(graph, admission, replay, manifest, native,
         **({"nested": True} if nested else {}),
         **({"multi_use": True} if multi_use else {}),
@@ -3661,15 +3661,18 @@ REVIEWED_PHYSICAL_REALIZATION_PROFILE_V2 = "reviewed-source-use-whole-norm-defin
 REVIEWED_SOURCE_BOUND_PHYSICAL_REALIZATION_SCHEMA = "legal-reviewed-source-bound-physical-definition-realization-preparation/v3"
 REVIEWED_SOURCE_BOUND_PHYSICAL_REALIZATION_PROFILE = "reviewed-source-bound-joint-source-use-whole-norm-physical-definition-realization/v1"
 REVIEWED_SOURCE_BOUND_PHYSICAL_MODAL_REALIZATION_PROFILE = "reviewed-source-bound-joint-source-use-modal-whole-norm-physical-definition-realization/v1"
+REVIEWED_SOURCE_BOUND_PHYSICAL_MULTI_USE_REALIZATION_PROFILE = "reviewed-source-bound-joint-source-use-multi-use-whole-norm-physical-definition-realization/v1"
 _REVIEWED_SOURCE_BOUND_PHYSICAL_REALIZATION_BINDINGS_SCHEMA = "legal-reviewed-source-bound-physical-definition-realization-bindings/v3"
 
 
 def _reviewed_joint_physical_profiles_v2(instance_identity_profile, definition_application_profile, *,
         source_bound=False):
+    allowed = ("whole-norm-definition-expansion/v1",)
+    if source_bound is True:
+        allowed += (REVIEWED_MODAL_DEFINITION_APPLICATION_PROFILE, REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE)
     if (type(instance_identity_profile) is not str or instance_identity_profile != "reviewed-source-use/v1"
             or type(definition_application_profile) is not str or type(source_bound) is not bool
-            or (definition_application_profile != "whole-norm-definition-expansion/v1"
-                and not (source_bound and definition_application_profile == REVIEWED_MODAL_DEFINITION_APPLICATION_PROFILE))):
+            or definition_application_profile not in allowed):
         _fail("explicit joint source-use whole-norm physical bridge required")
     _reviewed_definition_realization_policy(instance_identity_profile=instance_identity_profile,
         definition_application_profile=definition_application_profile, source_bound=source_bound)
@@ -3680,6 +3683,7 @@ def _reviewed_physical_realization_policy_v2():
     if (REVIEWED_PHYSICAL_REALIZATION_SCHEMA_V2, REVIEWED_PHYSICAL_REALIZATION_PROFILE_V2,
             REVIEWED_SOURCE_BOUND_PHYSICAL_REALIZATION_SCHEMA, REVIEWED_SOURCE_BOUND_PHYSICAL_REALIZATION_PROFILE,
             REVIEWED_SOURCE_BOUND_PHYSICAL_MODAL_REALIZATION_PROFILE, REVIEWED_MODAL_DEFINITION_APPLICATION_PROFILE,
+            REVIEWED_SOURCE_BOUND_PHYSICAL_MULTI_USE_REALIZATION_PROFILE, REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE,
             _REVIEWED_SOURCE_BOUND_PHYSICAL_REALIZATION_BINDINGS_SCHEMA) != (
             "legal-reviewed-physical-definition-realization-preparation/v2",
             "reviewed-source-use-whole-norm-definition-physical-evidence-realization/v2",
@@ -3687,6 +3691,8 @@ def _reviewed_physical_realization_policy_v2():
             "reviewed-source-bound-joint-source-use-whole-norm-physical-definition-realization/v1",
             "reviewed-source-bound-joint-source-use-modal-whole-norm-physical-definition-realization/v1",
             "modal-whole-norm-definition-expansion/v1",
+            "reviewed-source-bound-joint-source-use-multi-use-whole-norm-physical-definition-realization/v1",
+            "nested-multi-use-whole-norm-definition-expansion/v1",
             "legal-reviewed-source-bound-physical-definition-realization-bindings/v3"):
         _fail("closed joint physical realization V2 profile required")
     _reviewed_joint_physical_profiles_v2("reviewed-source-use/v1", "whole-norm-definition-expansion/v1")
@@ -3700,7 +3706,7 @@ def prepare_reviewed_physical_definition_realization_corpus_v2(preservation, gra
     """Construct the complete conditional Lean project with physical evidence.
 
     A source-bound V4 graph requires the separate signed history and its
-    independent pin. For modal expansion, the physical replay must select
+    independent pin. For modal and multi-use expansion, the physical replay must select
     that same explicit profile. The physical request carries original
     preservation. Preparation confers no Native, legal, training, corpus or release authority.
     """
@@ -3748,5 +3754,6 @@ def validate_reviewed_physical_definition_realization_corpus_v2(preparation, pre
 __all__ += ["REVIEWED_PHYSICAL_REALIZATION_SCHEMA_V2", "REVIEWED_PHYSICAL_REALIZATION_PROFILE_V2",
     "REVIEWED_SOURCE_BOUND_PHYSICAL_REALIZATION_SCHEMA", "REVIEWED_SOURCE_BOUND_PHYSICAL_REALIZATION_PROFILE",
     "REVIEWED_SOURCE_BOUND_PHYSICAL_MODAL_REALIZATION_PROFILE",
+    "REVIEWED_SOURCE_BOUND_PHYSICAL_MULTI_USE_REALIZATION_PROFILE",
     "prepare_reviewed_physical_definition_realization_corpus_v2",
     "validate_reviewed_physical_definition_realization_corpus_v2"]
