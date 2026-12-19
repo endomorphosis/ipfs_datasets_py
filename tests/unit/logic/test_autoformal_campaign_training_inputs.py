@@ -3530,6 +3530,110 @@ def test_reviewed_mixed_source_bound_cycle_v5_replays_signed_source_through_deco
     assert opening_fingerprints[1:] == [[True]] * 4
 
 
+def test_reviewed_source_bound_v5_fences_both_complete_populations(tmp_path, monkeypatch):
+    from sys import _getframe
+
+    from ipfs_datasets_py.logic.autoformal import corpus_source_bindings
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_consumer_binding as consumer
+
+    data = _reviewed_mixed_source_bound_cycle_fixture(tmp_path)
+    scratch = corpus_source_bindings._BoundSourceOpeningReuse(inputs.MAX_REVIEWED_ARTIFACT_BYTES)
+    fixture_bound = data.bound_component_inputs
+    source_path = tmp_path / "signed-source" / "laws.parquet"
+    source_bytes = source_path.read_bytes()
+    staged = data.registry.stage_calls
+    population_hashes, checks, mutations = [], [], []
+    change_at = None
+
+    def preparation_frame(frame):
+        owner = inputs._prepare_reviewed_decoder_training_inputs.__code__
+        while frame is not None and frame.f_code is not owner:
+            frame = frame.f_back
+        assert frame is not None
+        return frame
+
+    def change_pins(frame, *, both):
+        preparation = preparation_frame(frame).f_locals
+        caller = preparation["current_bound_component_inputs"]
+        detached = preparation["bound_copy"]
+        original = detached[data.key]["expected_report_sha256"]
+        replacement = ("0" if original[0] != "0" else "1") + original[1:]
+        assert caller[data.key] is not detached[data.key]
+        detached[data.key]["expected_report_sha256"] = replacement
+        if both:
+            caller[data.key]["expected_report_sha256"] = replacement
+            assert caller == detached
+        else:
+            assert caller[data.key]["expected_report_sha256"] == original
+        mutations.append(change_at)
+
+    original_digest = consumer.reviewed_admission_inputs_sha256
+
+    def digest(value):
+        frame = _getframe(1)
+        if frame.f_code.co_name == "bound_matches":
+            frame = frame.f_back
+        if frame.f_code.co_name == "check_complete_current_inputs":
+            phase = frame.f_back.f_locals["phase"]
+            selected = preparation_frame(frame).f_locals
+            if value is selected["current_bound_component_inputs"]:
+                population_hashes.append((phase, "caller"))
+            elif value is selected["bound_copy"]:
+                population_hashes.append((phase, "detached"))
+        return original_digest(value)
+
+    original_validate = consumer.validate_reviewed_source_span_consumer_binding_v3
+
+    def validate(*args, **kwargs):
+        frame = _getframe(1)
+        result = original_validate(*args, **kwargs)
+        if frame.f_code.co_name == "check_current":
+            phase = frame.f_locals["phase"]
+            checks.append(phase)
+            if change_at == "after final validation" and phase == "during final closure":
+                change_pins(frame, both=True)
+        return result
+
+    original_tokens = inputs._reviewed_decoder_tokens
+
+    def tokens(*args, **kwargs):
+        result = original_tokens(*args, **kwargs)
+        if change_at == "during tokenization" and not mutations:
+            change_pins(_getframe(1), both=False)
+        return result
+
+    monkeypatch.setattr(consumer, "reviewed_admission_inputs_sha256", digest)
+    monkeypatch.setattr(consumer, "validate_reviewed_source_span_consumer_binding_v3", validate)
+    monkeypatch.setattr(inputs, "_reviewed_decoder_tokens", tokens)
+
+    def prepare():
+        return inputs.prepare_reviewed_mixed_source_bound_decoder_training_inputs_v5(
+            data.registry, **data.kwargs, current_bound_component_inputs=data.deepcopy(fixture_bound),
+            expected_bound_component_inputs_sha256=data.bound_component_inputs_sha256, _opening_reuse=scratch)
+
+    result = prepare()
+    preserving_phases = ["before tokenization", "during tokenization", "during final closure"]
+    assert checks == preserving_phases
+    assert len(result["records"]) == 3 and result["receipt"]["training_mask"] == 0
+    initial_hashes = list(population_hashes)
+    remaining = scratch._remaining
+    assert 0 < remaining < inputs.MAX_REVIEWED_ARTIFACT_BYTES
+    for change_at, phase, seen in (
+        ("during tokenization", "during tokenization", preserving_phases[:1]),
+        ("after final validation", "during final closure", preserving_phases),
+    ):
+        checks.clear()
+        mutations.clear()
+        with pytest.raises(inputs.ReviewedDecoderInputValidationError,
+                           match="complete current admission or bound component inputs changed " + phase):
+            prepare()
+        assert mutations == [change_at] and checks == seen
+        assert scratch._remaining == remaining
+        assert source_path.read_bytes() == source_bytes and data.registry.stage_calls == staged
+
+    assert initial_hashes == []
+
+
 def test_source_bound_v5_successor_keeps_source_trust_through_staging_and_decoder(tmp_path, monkeypatch):
     data = _reviewed_mixed_source_bound_cycle_fixture(tmp_path, stage=False)
     consumer = data.fixtures.owner

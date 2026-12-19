@@ -3024,6 +3024,40 @@ def test_bound_mixed_norm_graph_respects_observed_source_region(owner, tmp_path,
         assert graph["training_mask"] == graph["evaluation_gold_mask"] == 0
 
 
+
+def test_bound_population_comparison_releases_only_its_own_capacity(owner):
+    from ipfs_datasets_py.logic.autoformal import legal_norm_interpretation_review_v1 as norm
+
+    population = {"component": [{"exact": -0.0, "raw": b"source"}]}
+    commitment = norm._parent_review_fingerprint(population)
+    total = 8192
+    scratch = owner._BoundSourceOpeningReuse(total)
+    insufficient = owner._BoundSourceOpeningReuse(1)
+    with insufficient.compare_bound_population(population, commitment) as match:
+        assert match is None
+    assert insufficient._remaining == 1
+    with scratch.compare_bound_population(population, "0" * 64) as match:
+        assert match is None
+    assert scratch._remaining == total
+
+    observed = owner._FinalSourceReadback({}, b"fixture", "fixture", (), ())
+    with pytest.raises(ValueError, match="injected source failure"):
+        with scratch.compare_bound_population(population, commitment) as match:
+            assert match(population)
+            assert not match({"component": [{"exact": 0.0, "raw": b"source"}]})
+            reference_charge = total - scratch._remaining
+            assert reference_charge > 0
+            before_opening = scratch._remaining
+            scratch.retain("fresh opening", {"records": []}, observed, ())
+            opening_charge = before_opening - scratch._remaining
+            assert opening_charge > 0
+            raise ValueError("injected source failure")
+
+    assert not match(population)
+    assert scratch._remaining == total - opening_charge
+    assert scratch.get("fresh opening").readback is observed
+
+
 def test_retained_bound_source_opening_fingerprint_has_no_encoder_callback(owner, monkeypatch):
     from types import SimpleNamespace
 
