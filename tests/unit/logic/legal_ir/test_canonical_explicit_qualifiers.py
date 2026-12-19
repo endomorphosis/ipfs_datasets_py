@@ -44,6 +44,66 @@ def test_full_compound_qualifier_identity_and_modal_polarity(vocabulary, modal, 
     assert reparsed.canonical_ir == result.canonical_ir
 
 
+@pytest.mark.parametrize("profile", [
+    subject.PROFILE,
+    subject.EXPLICIT_PARAPHRASE_PROFILE,
+    subject.CALENDAR_DATE_QUALIFIER_PROFILE,
+    subject.CALENDAR_DATE_SOURCE_QUALIFIER_PROFILE,
+])
+@pytest.mark.parametrize("predicate,action,object_atom,qualifiers,facet", [
+    ("knowingly file notice", "knowingly_file", "notice", (), "mental_state"),
+    ("knowingly file notice", "knowingly", "file_notice", (), "mental_state"),
+    ("knowingly file notice within 48 hours if public interest, unless emergency",
+     "knowingly_file", "notice", ("within_48_hours", "public_interest", "emergency"), "mental_state"),
+    ("file notice subject to approval", "file", "notice_subject_to_approval", (), "scope_proviso"),
+    ("file notice only if approval is granted", "file", "notice_only", ("approval_granted",), "condition_direction"),
+    ("only file notice if approval is granted", "only_file", "notice", ("approval_granted",), "condition_direction"),
+])
+def test_complete_match_cannot_hide_facet_missing_from_flat_ir(profile, predicate, action, object_atom, qualifiers, facet):
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import analyze_normative_sentence
+    from ipfs_datasets_py.logic.legal_ir.canonical_compiler import TypedDeonticCanonicalCompiler
+
+    source = f"Agency must {predicate}."
+    request = CompilerRequest(
+        source, "independent-source", CanonicalAtomVocabulary(("agency",), (action,), (object_atom,), qualifiers),
+    )
+    if facet == "mental_state":
+        norm, = analyze_normative_sentence(source, "general")
+        assert norm["mental_state"] == "knowingly"
+    typed = TypedDeonticCanonicalCompiler().compile(request)
+    assert typed.status is OperationStatus.ABSTAINED
+    assert any(issue.code == f"typed_deontic.unrepresented_{facet}" for issue in typed.unsupported_semantics)
+
+    compiler = subject.ExplicitQualifierCanonicalCompiler(profile=profile)
+    result = compiler.compile(request)
+    assert result.status is OperationStatus.ABSTAINED
+    assert result.canonical_ir is None and result.source_map == ()
+    assert result.component_trace == () and result.provenance["complete_source_consumption"] is False
+    issue, = result.unsupported_semantics
+    assert issue.code == f"explicit_qualifier.unrepresented_{facet}"
+
+
+def test_object_wording_with_mental_state_word_preserves_existing_controlled_and_quoted_domains():
+    from ipfs_datasets_py.logic.legal_ir.canonical_compiler import TypedDeonticCanonicalCompiler
+
+    ordinary = CompilerRequest(
+        "Agency must file knowingly worded notice.", "literal-object",
+        CanonicalAtomVocabulary(("agency",), ("file",), ("knowingly_worded_notice",), ()),
+    )
+    result = subject.ExplicitQualifierCanonicalCompiler().compile(ordinary)
+    assert result.status is OperationStatus.SUCCESS
+    assert result.canonical_ir.rules[0].object == "knowingly_worded_notice"
+
+    title = 'notice titled "Knowingly filed"'
+    quoted = CompilerRequest(
+        f"Agency must file {title}.", "literal-object", CanonicalAtomVocabulary(("agency",), ("file",), (title,), ()),
+    )
+    assert TypedDeonticCanonicalCompiler().compile(quoted).canonical_ir.rules[0].object == title
+    controlled = subject.ExplicitQualifierCanonicalCompiler().compile(quoted)
+    assert controlled.status is OperationStatus.ABSTAINED
+    assert controlled.unsupported_semantics[0].code == "explicit_qualifier.unsupported_punctuation"
+
+
 def test_leading_condition_and_distinct_numeric_deadlines_preserve_all_constraints(vocabulary):
     result = compile_text("If public interest and public safety, the agency may file the notice within 48 hours and within 10 days, unless emergency or legal hold.", vocabulary)
     rule = result.canonical_ir.rules[0]
