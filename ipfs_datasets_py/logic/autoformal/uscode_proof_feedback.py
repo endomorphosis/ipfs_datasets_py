@@ -621,6 +621,8 @@ def _policy_record(observations, runtime, evidence_sha256, report_sha256, *, sou
 
     partition_sha256 = _policy_update_partition(source_partitions_sha256)
 
+    require(observations and all(row["split"] == "train" for row, _, _ in observations),
+            "foreign training source")
     policy = LeanstralProofPolicy(strategies=tuple(STRATEGIES))
     before = policy.probabilities()
     events = []
@@ -1611,6 +1613,8 @@ def _strategy_policy(attempts, *, proof_pin, binary_pin, design, source_partitio
                                        pairs._QUANTITY_BODIES,pairs._CHAIN_BODIES,pairs._CLASS_BODIES,
                                        pairs._NOUN_BODIES,pairs._TREE_BODIES)),
             "unknown proof catalog")
+    require(len({body.replace("\r\n", "\n").replace("\r", "\n") for body in bodies.values()}) == len(bodies),
+            "repeated proof body")
     policy = LeanstralProofPolicy(strategies=tuple(bodies))
     before, updates = policy.probabilities(), []
     for item in attempts:
@@ -1618,6 +1622,8 @@ def _strategy_policy(attempts, *, proof_pin, binary_pin, design, source_partitio
             continue
         require(item["both_exact"] and not item["duplicate"] and item["source"] not in policy.source_sha256s
                 and set(item["bindings"]) == set(policy.strategies), "incomplete proof comparison")
+        require(len({entry["submitted"] for entry in item["bindings"].values()}) == len(bodies),
+                "repeated proof submission")
         comparison = sha(wire([item["comparison"], binary_pin, proof_pin]))
         rewards = {}
         for k in policy.strategies:

@@ -382,7 +382,18 @@ def test_native_recipe_and_cold_reuse(tmp_path):
     executable = os.environ.get("LEGAL_USLM_TEST_LEAN")
     if not executable:
         pytest.skip("select installed Lean explicitly for this integration test")
-    backend = pr.native_backend(Path(executable))
+    # Match the feedback CLI. Admit the entire cold-cache comparison once.
+    # A separate queue wait inside each Lean version probe consumes its
+    # bounded execution window under concurrent corpus verification.
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.resource_scheduler import (
+        ResourceLane, acquire_resource_lease,
+    )
+    with acquire_resource_lease(ResourceLane.HAMMER_LEAN, cpu_slots=2, memory_mb=1750,
+                                child_process_slots=2, timeout=180) as lease:
+        _check_native_recipes(tmp_path, pr.native_backend(Path(executable), parent_lease=lease))
+
+
+def _check_native_recipes(tmp_path, backend):
     r = row()
     prob = pr.problem(r, r["term"], cohort_sha256="a"*64)
     bootstrap = pr.check_statement(prob, backend).receipt
@@ -949,6 +960,11 @@ def test_numbered_training_uses_identical_goals_and_exact_forecasts_only():
                   source_partitions_sha256="d"*64)
     result = pr._strategy_policy(attempts,**kwargs)
     assert result["after"]["reuse"]>result["before"]["reuse"]
+    duplicate = deepcopy(attempts)
+    votes = duplicate[0]["bindings"]
+    votes["reuse"]["submitted"] = votes["directions"]["submitted"]
+    with pytest.raises(ValueError, match="repeated proof submission"):
+        pr._strategy_policy(duplicate, **kwargs)
     rewards = result["events"][0]["rewards"]
     assert rewards["reuse"]["comparison_sha256"]==rewards["directions"]["comparison_sha256"]
     assert rewards["reuse"]["proof_utf8_bytes"]<rewards["directions"]["proof_utf8_bytes"]
@@ -1038,7 +1054,7 @@ def test_numbered_proof_policy_requires_successful_saved_readback(tmp_path, inva
     theorems = put("theorems.json", paths)
     cases = [{"id": "fictional case", "source": "a" * 64, "comparison": "b" * 64,
               "both_exact": True, "duplicate": False, "bindings": {
-                  key: {"submitted": "c" * 64, "proof_utf8_bytes": len(body.encode())}
+                  key: {"submitted": pr.sha(body.encode()), "proof_utf8_bytes": len(body.encode())}
                   for key, body in pr.pairs._LIST_BODIES.items()}}]
     forecasts = [{"id": "fictional case"}]
     design = {"eligible": 1, "attempts_sha256": put("attempts.json", cases),
@@ -1510,6 +1526,15 @@ def test_snapshot_feedback_binds_forecast_bytes_and_counters(tmp_path):
             pr._replay_slots(tmp_path, data, [row()], pred, "c"*64)
 
 
+def test_strategy_catalog_rejects_line_ending_only_variants(monkeypatch):
+    catalog = pr.pairs._LIST_BODIES
+    monkeypatch.setitem(catalog, "reuse", "first\nsecond")
+    monkeypatch.setitem(catalog, "directions", "first\r\nsecond")
+    with pytest.raises(ValueError, match="repeated proof body"):
+        pr._strategy_policy([], proof_pin="a"*64, binary_pin="b"*64, design={"eligible": 1},
+                            source_partitions_sha256="c"*64, bodies=catalog)
+
+
 def test_snapshot_policy_respects_source_bound_and_order():
     votes = {"product": 0.99, "directions": 0.83}
     observations = [(dict(id=str(i), split="train", sha256=pr.sha(str(i).encode())), votes, [])
@@ -1529,6 +1554,8 @@ def test_snapshot_policy_respects_source_bound_and_order():
         replay([observations[0], observations[0]])
     with pytest.raises(ValueError, match="foreign"):
         replay([(dict(observations[0][0], split="holdout"), votes, [])])
+    with pytest.raises(ValueError, match="foreign"):
+        replay(observations + [(dict(observations[0][0], split="canary"), votes, [])])
 
 
 def _noun_case(text="A tomato of a plant;", key="n"):
