@@ -8580,19 +8580,42 @@ def _power_line(r):
     return line,result
 
 
-def _power_readback():
+def _power_literal_tables():
+    """Both the historical readback and the interval proofs use these exact rows."""
     from . import legal_relational_contrast as contrast
-    vocabulary=[]
-    for verb,relation in u._POWER_PREDICATES.items():
-        require(re.fullmatch(r"[a-z ]+",verb) and re.fullmatch(r"[a-zA-Z]+",relation),"bad passive vocabulary")
-        vocabulary.append('  | "'+verb+'" => some "'+relation+'"')
-    branches=[]
+
+    vocabulary = []
+    for verb, relation in u._POWER_PREDICATES.items():
+        require(re.fullmatch(r"[a-z ]+", verb) and re.fullmatch(r"[a-zA-Z]+", relation),
+                "bad passive vocabulary")
+        vocabulary.append(f'  | "{verb}" => some "{relation}"')
+    alternatives = {}
     for relation in sorted(contrast._POWER_BRIDGES):
-        for positive in (True,False):
+        for positive in (True, False):
             if not positive and relation.endswith("Authorization"):
                 continue
-            cases=contrast.power_bridges(relation,"positive" if positive else "negated")
-            branches.append(f'  | "{relation}", {str(positive).lower()} => ['+",".join("."+k for k in cases)+"]")
+            cases = contrast.power_bridges(relation, "positive" if positive else "negated")
+            alternatives[relation, positive] = "[" + ",".join("." + k for k in cases) + "]"
+    return "\n".join(vocabulary), alternatives
+
+
+def _indexed_power_lookup():
+    """Separate the signs so each closed membership goal can reduce by reflexivity."""
+    vocabulary, alternatives = _power_literal_tables()
+    body = ['def powerRelation (s : String) : Option String :=', '  match s with', vocabulary, '  | _ => none']
+    for sign, key in ((True, "listed_true"), (False, "listed_false")):
+        body.extend(["", f"def {key} (rel : String) : List Reading :=", "  match rel with"])
+        body.extend(f'  | "{rel}" => {readings}' for (rel, yes), readings in alternatives.items() if yes is sign)
+        body.append("  | _ => []")
+    body.extend(["", "def readSigns (rel : String) (sign : String) : List Reading :=", "  match sign with",
+                 '  | "positive" => listed_true rel', "  | _ => listed_false rel"])
+    return "\n".join(body) + "\n"
+
+
+def _power_readback():
+    vocabulary, alternatives = _power_literal_tables()
+    branches = [f'  | "{rel}", {str(yes).lower()} => {readings}'
+                for (rel, yes), readings in alternatives.items()]
     util=_CONSTRUCTION_READBACK.split("def formulaIds")[0].replace(
         "import USCodeAttribution","import USCodePowers")
     util+="def sliceRole"+_CONSTRUCTION_READBACK.split("def sliceRole")[1].split("def connective")[0]
@@ -8601,7 +8624,7 @@ def _power_readback():
     return util+r'''
 def powerRelation (s : String) : Option String :=
   match s with
-'''+"\n".join(vocabulary)+r'''
+'''+vocabulary+r'''
   | _ => none
 
 def powerCandidates (rel : String) (yes : Bool) : List Reading :=

@@ -1652,7 +1652,7 @@ def _definition_module(programs, goals):
     return lean
 
 
-def _definition_intervals(view, requested):
+def _definition_intervals(view, requested, *, kind="definition"):
     observed = {}
     for parent in view["results"]:
         for interval in parent["spans"]:
@@ -1666,10 +1666,34 @@ def _definition_intervals(view, requested):
                      and selector["source_text_sha256"] == hashlib.sha256(text.encode()).hexdigest()
                      and interval["char_end"] - interval["char_start"] == len(text)
                      and interval["byte_end"] - interval["byte_start"] == len(text.encode()),
-                     "definition_span_drift")
+                     f"{kind}_span_drift")
             observed[key] = dict(interval=interval, parent={k: v for k, v in parent.items() if k != "spans"})
-    _require(observed.keys() == requested.keys(), "missing_definition_occurrence")
+    _require(observed.keys() == requested.keys(), f"missing_{kind}_occurrence")
     return [observed[key] for key in requested]
+
+
+def _indexed_review_inputs(selectors, relative_path, revision, release_root, partitions, toolchain, kind):
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
+
+    _require(type(selectors) in (list, tuple) and 1 <= len(selectors) <= 24, f"bounded_{kind}_selection_required")
+    _require(type(toolchain) is str and len(toolchain) <= 128 and gate.shared._TOOLCHAIN.fullmatch(toolchain),
+             "pinned_toolchain_required")
+    _require(type(revision) is str and re.fullmatch("[0-9a-f]{40}", revision), "pinned_revision_required")
+    requested = {}
+    for selector in selectors:
+        ingest.validate_uscode_span_selector(selector)
+        key = (selector["entry_cid"], selector["source_span_id"])
+        _require(key not in requested, f"duplicate_{kind}_occurrence")
+        requested[key] = selector.copy()
+    view = ingest.inspect_local_uscode_train_shard(
+        relative_path, partitions=partitions, release_root=release_root, repo_id="justicedao/ipfs_uscode",
+        revision=revision, include_span_text=True)
+    _require(view["schema"] == "uscode-training-shard-view/v1" and view["shard"] == relative_path
+             and view["release_id"] == f"hf:justicedao/ipfs_uscode@{revision}#manifest-sha256:{view['manifest_sha256']}"
+             and view["span_text_included"] is True and view["population"]["split"] == "train"
+             and view["population"]["partitions_sha256"] == partitions.sha256
+             and view["population"]["inventory_sha256"] == partitions.inventory.sha256, f"{kind}_source_drift")
+    return view, _definition_intervals(view, requested, kind=kind)
 
 
 def prepare_indexed_definition_review(selectors, *, relative_path, revision, release_root, partitions, toolchain):
@@ -1680,27 +1704,8 @@ def prepare_indexed_definition_review(selectors, *, relative_path, revision, rel
     Return uncompiled Lean and per-reading obligations for the existing
     verifier. This local operation has no expert or publication authority.
     """
-    from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
-
-    _require(type(selectors) in (list, tuple) and 1 <= len(selectors) <= 24, "bounded_definition_selection_required")
-    _require(type(toolchain) is str and len(toolchain) <= 128 and gate.shared._TOOLCHAIN.fullmatch(toolchain),
-             "pinned_toolchain_required")
-    _require(type(revision) is str and re.fullmatch("[0-9a-f]{40}", revision), "pinned_revision_required")
-    requested = {}
-    for selector in selectors:
-        ingest.validate_uscode_span_selector(selector)
-        key = (selector["entry_cid"], selector["source_span_id"])
-        _require(key not in requested, "duplicate_definition_occurrence")
-        requested[key] = selector.copy()
-    view = ingest.inspect_local_uscode_train_shard(
-        relative_path, partitions=partitions, release_root=release_root, repo_id="justicedao/ipfs_uscode",
-        revision=revision, include_span_text=True)
-    _require(view["schema"] == "uscode-training-shard-view/v1" and view["shard"] == relative_path
-             and view["release_id"] == f"hf:justicedao/ipfs_uscode@{revision}#manifest-sha256:{view['manifest_sha256']}"
-             and view["span_text_included"] is True and view["population"]["split"] == "train"
-             and view["population"]["partitions_sha256"] == partitions.sha256
-             and view["population"]["inventory_sha256"] == partitions.inventory.sha256, "definition_source_drift")
-    rows = _definition_intervals(view, requested)
+    view, rows = _indexed_review_inputs(selectors, relative_path, revision, release_root, partitions,
+                                        toolchain, "definition")
     programs, goals = [], []
     for item in rows:
         interval = item["interval"]
@@ -1725,6 +1730,251 @@ def prepare_indexed_definition_review(selectors, *, relative_path, revision, rel
                 legal_authority=False, semantic_acceptance=False, governing_scope_selected=False,
                 admitted=False, proof_authority=False, training_qualified=False, lean_checked=False,
                 formalized=False, model_executed=False, house_comparison_performed=False, span_isolation_verified=False)
+
+
+def _status_witness(item, formulas):
+    """Bind the mention to its exact slots. Each modal goal needs an explicit bridge premise."""
+    from ipfs_datasets_py.logic.autoformal import uscode_uslm as uslm
+    from ipfs_datasets_py.logic.formalization.autoencoder.native_family_lean_emitters import string
+
+    m, interval = item["mention"], item["interval"]
+    sub = "Occurrence" + _digest(interval["selector"])
+    readings = "[" + ",".join("." + k for k in m["candidates"]) + "]"
+    fields = ("key", "initial", "subject", "cue", "payload", "ending", "relation", "polarity")
+    literal = ",".join([*(string(m[k]) for k in fields), readings])
+    leading = string(item["prefix"])
+    lines = ["namespace " + sub, "variable {D : Type}", "def unassigned : String := " + leading,
+             "def m : Mention := ⟨" + literal + "⟩"]
+
+    def add(name, body):
+        item["obligations"].append("IndexedPowers." + sub + "." + name)
+        lines.extend(["theorem " + name + " " + body, "#print axioms " + name])
+
+    verb = item["verb"]
+    add("term_bound", f': m.relation = {string(m["relation"])} := rfl')
+    add("identity", f': m.key = {string(interval["selector"]["source_span_id"])} := rfl')
+    base = uslm._POWER_PREDICATES[verb]
+    add("base_verb", f": powerRelation {string(verb)} = some {string(base)} := by decide")
+    add("polarity_bound", f': m.polarity = {string(m["polarity"])} := rfl')
+    add("listed", ": readSigns m.relation m.polarity = m.candidates := rfl")
+    # These are separations of symbols. In particular a funding attribution
+    # must not silently inherit the modal force of its base verb.
+    other = "authorization" if m["relation"] != "authorization" else "appropriationAuthorization"
+    opposite = "negated" if m["polarity"] == "positive" else "positive"
+    add("distinct_relation", ": m.relation ≠ " + string(other) + " := by decide")
+    add("distinct_polarity", ": m.polarity ≠ " + string(opposite) + " := by decide")
+    text = interval["source_text"]
+    # Recover each fragment independently from the retained source boundaries.
+    a, b, c, d = [item["slots"][k]["in_interval"] for k in ("subject", "cue", "payload", "ending")]
+    cuts = [item["suffix"]["char_start"], a["char_start"], a["char_end"], b["char_start"],
+            b["char_end"], c["char_start"], c["char_end"], d["char_end"]]
+    parts = [text[x:y] for x, y in zip(cuts, cuts[1:])]
+    _require(d["char_start"] == c["char_end"] and cuts == sorted(cuts) and cuts[-1] == len(text)
+             and item["prefix"].encode() + b"".join(p.encode() for p in parts) == text.encode(),
+             "unbound_status_fragments")
+    rhs = "[" + ",".join(map(string, parts)) + "]"
+    add("wording", f": pieces m = {rhs} := rfl")
+    add("source", f": unassigned :: pieces m = {leading} :: {rhs} := rfl")
+    add("bytes", f": serializedUTF8 (unassigned :: pieces m) = serializedUTF8 ({leading} :: {rhs}) := "
+        "congrArg serializedUTF8 source")
+    positive = m["polarity"] == "positive"
+    body = "i.status m x" if positive else "¬ i.status m x"
+    proof = "activePositive (m := m) rfl" if positive else "activeNegative (m := m) (by decide)"
+    add("attributed", "(i : InterpretationAt D) (x : D) (h : m.assertion i) (p : i.denotes m x ∧ i.active m x) : "
+        f"{body} := {proof} h p")
+    if not m["candidates"]:
+        add("only_status", "(i : InterpretationAt D) (t : Nat) : m.linked i t ↔ m.assertion i :=\n"
+            "  ⟨fun h => h.1, fun h => ⟨h, fun _ hr => nomatch hr⟩⟩")
+        add("no_modal_link", "(r : Reading) : r ∉ m.candidates := by intro h; cases h")
+    for j, key in enumerate(m["candidates"]):
+        _require(j < 2 and key in formulas, "unknown_status_projection")
+        membership = "(.head _)" if j == 0 else "(.tail _ (.head _))"
+        bridge = f"(useBridge (m := m) (r := .{key}) h {membership})"
+        add("project_" + key, "(i : InterpretationAt D) (e : D) (t : Nat) (h : m.linked i t) :\n"
+            f'    {formulas[key]["instance"]}.formula_0 (interpret (i.frame m) e) t :=\n'
+            f"  (viaProjection (i.frame m) .{key} t e).mpr {bridge}")
+        add("apply_" + key, "(i : InterpretationAt D) (x : D) (t : Nat) (h : m.linked i t)\n"
+            f"    (active : (i.frame m).category x t ∧ (i.frame m).applies x t) : content (i.frame m) x t .{key} :=\n"
+            f"  {bridge} x active")
+    return "\n".join([*lines, "end " + sub, ""])
+
+
+def _status_module(rows, toolchain):
+    from ipfs_datasets_py.logic.autoformal import legal_relational_contrast as contrast, uscode_definitions as defs
+
+    kept = [item for item in rows if item["status"] == "conditional"]
+    if not kept:
+        return None, [], {}
+    shared, goals, formulas = contrast._indexed_power_theory(toolchain)
+    lines = [shared, "namespace IndexedPowers", "open USCodeBody USCodeModal", "set_option autoImplicit false",
+             defs._indexed_power_lookup(), _DEFINITION_BYTES,
+             'def pieces (m : Mention) : List String := [m.initial,m.subject," ",m.cue," ",m.payload,m.ending]']
+    for item in kept:
+        lines.append(_status_witness(item, formulas))
+        goals.extend(item["obligations"])
+    lean = "\n".join([*lines, "end IndexedPowers", ""])
+    _require(len(set(goals)) == len(goals) == len(re.findall("^#print axioms ", lean, re.M)),
+             "status_goal_roster")
+    return lean, goals, formulas
+
+
+def _status_sections(view, rows, *, partitions, release_root, revision, house_archive):
+    """Recover complete documents for the gap check, retaining only requested TRAIN entries."""
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest, uscode_uslm as uslm
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.autoencoder_uscode_inventory import (
+        read_complete_inventory_shard,
+    )
+
+    size, pin = ingest._HOUSE_COMPARISON_ARCHIVE
+    _require(type(house_archive) is bytes and len(house_archive) == size
+             and hashlib.sha256(house_archive).hexdigest() == pin, "status_house_archive_drift")
+    # A single excerpt cannot establish reference alignment for its parent.
+    # Reopen only the original local shard through the same verified reader.
+    release, resolve = ingest._local_uscode_release(release_root, "justicedao/ipfs_uscode", revision)
+    _require(release.release_id == view["release_id"] and view["release_point"] == "us/pl/119/102",
+             "status_publication_drift")
+    inventory = partitions.inventory
+    _require(inventory.sha256 == view["population"]["inventory_sha256"], "status_inventory_drift")
+    aliases = Counter(row["legal_id"] for shard in inventory.to_dict()["shards"] for row in shard["rows"])
+    docs, wanted = {}, {}
+    records = read_complete_inventory_shard(inventory, view["shard"], release=release, resolver=resolve)
+    for item in rows:
+        parent, interval = item["parent"], item["interval"]
+        row = records[parent["row_index"]]
+        text = interval["source_text"]
+        _require(row.entry_cid == parent["entry_cid"] and row.legal_id == parent["legal_id"]
+                 and row.record_sha256 == parent["record_sha256"] and row.text_sha256 == parent["document_text_sha256"]
+                 and row.shard.sha256 == view["shard_sha256"] and row.release_point == view["release_point"]
+                 and row.text[interval["char_start"]:interval["char_end"]] == text
+                 and row.text.encode()[interval["byte_start"]:interval["byte_end"]] == text.encode(),
+                 "status_document_drift")
+        docs[row.entry_cid] = row
+        wanted.setdefault(row.title, set()).add(row.legal_id)
+    # Read each requested title once. Always exhaust the observation generator
+    # so the publication check after the last section is reached.
+    seen = {}
+    for title, member, xml, digest in ingest._selected_house_members(house_archive, wanted):
+        for key, identifier, occurrence, section in ingest._house_section_observations(xml, wanted[title]):
+            views = ingest._reference_views(section)
+            metadata = dict(member=member, member_sha256=digest, identifier=identifier, occurrence=occurrence,
+                            status_attribute=section.get("status"), visible_references=len(views[2]),
+                            full_view_sha256=hashlib.sha256(views[0].encode()).hexdigest(),
+                            elided_view_sha256=hashlib.sha256(views[1].encode()).hexdigest())
+            seen.setdefault(key, []).append((metadata, views, list(uslm._status_sentence_sites(section))))
+
+    result = {}
+    for cid, row in docs.items():
+        matches = seen.get(row.legal_id, [])
+        sites = []
+        if len(matches) == 1:
+            _, views, sites = matches[0]
+            comparison, gaps = ingest._compare_reference_body(row.text, views)
+        else:
+            comparison = "multiple_sections_in_view" if matches else "no_section_in_view"
+            gaps = []
+        reference = dict(entry_cid=cid, legal_id=row.legal_id, legal_id_occurrences=aliases[row.legal_id],
+                         row_index=row.row_index, shard=view["shard"], shard_sha256=view["shard_sha256"],
+                         text_sha256=row.text_sha256, record_sha256=row.record_sha256,
+                         sections=[v[0] for v in matches], comparison=comparison, gaps=gaps)
+        result[cid] = (reference, sites, ["".join(t.split()) for t in matches[0][1][:2]] if len(matches) == 1 else [])
+    return result
+
+
+def _status_occurrence(item, shard, comparison):
+    from ipfs_datasets_py.logic.autoformal import (
+        legal_relational_contrast as contrast, uscode_definitions as defs, uscode_uslm as uslm,
+    )
+
+    interval = item["interval"]
+    text = interval["source_text"]
+    ref, sites, views = comparison
+    risk = _guard_reference_risk(dict(item["parent"], **interval, shard=shard), ref)
+    item.update(reference=risk, obligations=[])
+    _require(not risk["review_reasons"], "reference_review")
+    hits = list(uslm._POWER_CUE.finditer(text))
+    _require(hits, "no_passive_cue")
+    _require(len(hits) == 1, "multiple_cues")
+    _require(not _CUE_PATTERN.search(text), "other_modal_cue")
+    hit = hits[0]
+    matches = []
+    for literal, site, veto in sites:
+        start = len(text) - len(literal)
+        if (0 <= start <= hit.start() and (not start or text[start-1].isspace()) and text.endswith(literal)):
+            matches.append((start, literal, site, veto))
+    _require(matches, "no_exact_sentence")
+    _require(len(matches) == 1, "ambiguous_sentence")
+    start, literal, site, veto = matches[0]
+    item.update(site=site)
+    if veto:
+        raise Refusal(veto)
+    compact = "".join(literal.split())
+    _require(len(views) == 2 and all(v.find(compact) == v.rfind(compact) >= 0 for v in views),
+             "second_or_elided_mention")
+    hypothesis = uslm._indexed_status_hypothesis(literal)
+    _require(hypothesis is not None, "missing_predicate")
+    if hypothesis["status"] != "hypothesis":
+        raise Refusal("power." + hypothesis["gap"])
+    slots = {}
+    for key, (a, b) in hypothesis["positions"].items():
+        sub = defs._span(text, start + a, start + b)
+        slots[key] = dict(in_interval=sub, projected=[
+            interval["char_start"] + sub["char_start"], interval["char_start"] + sub["char_end"],
+            interval["byte_start"] + sub["utf8_start"], interval["byte_start"] + sub["utf8_end"]])
+    words = {k: v["in_interval"]["text"] for k, v in slots.items()}
+    initial = literal[:hypothesis["positions"]["subject"][0]]
+    prefix = text[:start]
+    pieces = [initial, words["subject"], " ", words["cue"], " ", words["payload"], words["ending"]]
+    _require(words["cue"] == hit[0] and hit.start() == slots["cue"]["in_interval"]["char_start"]
+             and "".join(pieces) == literal and (prefix + "".join(pieces)).encode() == text.encode(),
+             "status_roundtrip")
+    relation, polarity = hypothesis["relation"], hypothesis["polarity"]
+    options = list(contrast.power_bridges(relation, polarity))
+    assumptions = list(hypothesis["assumptions"])
+    if prefix:
+        assumptions.append("unassigned_prefix")
+    if site["indentation_unresolved"]:
+        assumptions.append("unresolved_indentation")
+    if options:
+        assumptions.append("modal_bridge")
+    mention = dict(key=interval["selector"]["source_span_id"], initial=initial, **words,
+                   relation=relation, polarity=polarity, candidates=options)
+    item.update(status="conditional", hypothesis=hypothesis, assumptions=assumptions, mention=mention, slots=slots,
+                initial=initial, prefix=prefix, suffix=defs._span(text, start, len(text)),
+                verb=hit["verb"].lower(), source_replaced=False, action_taken=False)
+
+
+def prepare_indexed_status_review(selectors, *, relative_path, revision, release_root, partitions,
+                                  house_archive, toolchain):
+    """Prepare conditional passive readings and uncompiled preservation goals for up to 24 TRAIN spans.
+
+    The historical House ZIP is only a second observation of boundaries.
+    Every returned reading keeps its original occurrence key, unassigned
+    text, unresolved dependencies and applicability premises. No model,
+    external lookup, solver, legal authorization or permission is invoked.
+    """
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
+
+    view, rows = _indexed_review_inputs(selectors, relative_path, revision, release_root, partitions,
+                                        toolchain, "status")
+    sources = _status_sections(view, rows, partitions=partitions, release_root=release_root,
+                               revision=revision, house_archive=house_archive)
+    for item in rows:
+        try:
+            _status_occurrence(item, relative_path, sources[item["parent"]["entry_cid"]])
+        except Refusal as exc:
+            item.update(status="refused", reason=str(exc))
+    lean, goals, readings = _status_module(rows, toolchain)
+    return dict(schema="legal-uscode-indexed-status-readings/v1", toolchain=toolchain, index_accessed=True,
+                release_id=view["release_id"], shard=relative_path, shard_sha256=view["shard_sha256"],
+                population=view["population"], rows=rows, lean=lean, obligations=goals, formulas=readings,
+                house_publication=ingest._HOUSE_PUBLICATION, house_archive_sha256=ingest._HOUSE_COMPARISON_ARCHIVE[1],
+                comparisons={cid: result[0] for cid, result in sources.items()},
+                lean_sha256=hashlib.sha256(lean.encode()).hexdigest() if lean else None,
+                coordinate_origin=view["coordinate_origin"], house_comparison_performed=True, requires_review=True,
+                edition_equivalence_verified=False, source_text_replaced=False, authorization_granted=False,
+                authority_inferred=False, legal_authority=False, semantic_acceptance=False, admitted=False,
+                training_qualified=False, proof_authority=False, lean_checked=False, formalized=False,
+                model_executed=False, governing_scope_selected=False, span_isolation_verified=False)
 
 
 def _indexed_pins():

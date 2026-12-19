@@ -2912,6 +2912,112 @@ def power_segment(text, *, kind, flags, container, grouped=False):
 
 
 
+# A paragraph wrapper can describe indentation even when it contains no
+# inline markup. These are typography pairs in the pinned House comparison.
+# They never supply an omitted chapeau or resolve an attachment.
+_STATUS_PARAGRAPH_LAYOUTS = {
+    ("indent0", "-uslm-lc:I11"), ("indent1", "-uslm-lc:I12"), ("indent2", "-uslm-lc:I13"),
+    ("indent3", "-uslm-lc:I14"), ("indent4", "-uslm-lc:I16"),
+}
+
+
+def _status_layout(block, part):
+    if _tag(block) != "content" or block.get("role") is not None:
+        return "fragment"
+    if part == "content":
+        return "marked_up" if len(block) else None
+    if (part != "p" or len(block) != 1 or block[0].tag != NS + "p" or
+            (block.text or "").strip() or (block[0].tail or "").strip()):
+        return "fragment"
+    p = block[0]
+    if (len(p) or set(p.attrib) != {"class", "style"} or
+            (p.get("class"), p.get("style")) not in _STATUS_PARAGRAPH_LAYOUTS):
+        return "paragraph_layout"
+    return None
+
+
+def _status_sentence_sites(section):
+    """Yield lexical candidates and vetoes from the folded text below one USLM section.
+
+    Child indices start at this section. A position in a folded block is
+    neither an XML byte offset nor a coordinate in the indexed passage.
+    """
+    from . import legal_parent_sentence_candidates as boundary
+
+    limits = boundary.DEFAULT_LIMITS
+    contextual = {"chapeau", "continuation", "proviso"}
+
+    def walk(node, path, grouped, status):
+        require(len(path) <= 128, "excessive outline depth")
+        grouped = grouped or any(_tag(v) in contextual for v in node)
+        status = status or node.get("status") is not None
+        for i, child in enumerate(node):
+            address = path + [i]
+            kind = _tag(child)
+            if child.tag != NS + kind:
+                continue
+            if kind in _OUTLINE and kind != "section":
+                yield from walk(child, address, grouped, status)
+            if kind not in _BODY:
+                continue
+            parts = list(_parts(child, Counter()))
+            attached = grouped or any(v[0] in contextual for v in parts)
+            for piece, (part, _, text, refs, flags) in enumerate(parts):
+                if not _POWER_CUE.search(text):
+                    continue
+                if attached:
+                    veto = "attached_context"
+                elif status or child.get("status") is not None:
+                    veto = "context_status"
+                elif refs or flags:
+                    veto = "marked_up"
+                else:
+                    veto = _status_layout(child, part)
+                try:
+                    _, cuts, issues = boundary._scan(
+                        text, limits["max_boundary_observations"], {"count": 0, "bytes": 0}, limits)
+                except boundary.ParentSentenceCandidatesError:
+                    continue
+                if issues:
+                    continue
+                for a, b, tag in boundary._partition(text, cuts, issues):
+                    suffix = text[a:b]
+                    if (tag != "lexical_sentence_boundary_candidate" or not suffix.endswith(".")
+                            or not _POWER_CUE.search(suffix)):
+                        continue
+                    site = dict(path=address, piece=piece, block_kind=kind, part=part,
+                                whole_text_sha256=hashlib.sha256(text.encode()).hexdigest(),
+                                suffix_sha256=hashlib.sha256(suffix.encode()).hexdigest(),
+                                folded_char_start=a, folded_char_end=b,
+                                folded_utf8_start=len(text[:a].encode()), folded_utf8_end=len(text[:b].encode()),
+                                indentation_unresolved=part == "p", scope_above_section_verified=False,
+                                comparator_only=True)
+                    if part == "p" and not veto:
+                        site.update(paragraph_path=address + [0], typography=dict(child[0].attrib))
+                    yield suffix, site, veto
+
+    require(section.tag == NS + "section", "top-level USLM section required")
+    yield from walk(section, [], False, False)
+
+
+def _indexed_status_hypothesis(suffix):
+    """Constrain a passive reading to a single independently bounded literal sentence."""
+    from . import legal_flat_scope_dependencies_v3 as flat, legal_parent_sentence_candidates as boundary
+
+    if len(suffix.encode()) > flat.MAX_SOURCE_BYTES:
+        return {"status": "open", "gap": "oversize"}
+    limits = boundary.DEFAULT_LIMITS
+    try:
+        _, cuts, issues = boundary._scan(
+            suffix, limits["max_boundary_observations"], {"count": 0, "bytes": 0}, limits)
+    except boundary.ParentSentenceCandidatesError:
+        issues = True
+    if issues or boundary._partition(suffix, cuts, issues) != [(0, len(suffix), "lexical_sentence_boundary_candidate")]:
+        return {"status": "open", "gap": "unresolved_boundary"}
+    flags = sum(1 << _BODY_FLAGS.index(key) for key in ("open_dependency", "profile_blocker"))
+    return power_segment(suffix, kind="s", flags=flags, container="content")
+
+
 # These are possible scope relations for a leading phrase. A temporal
 # expression is an unassigned predicate at the point of observation.
 _LIST_SCOPE_MARKS={
