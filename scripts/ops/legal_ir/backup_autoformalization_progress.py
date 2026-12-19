@@ -207,7 +207,9 @@ def push_selected(worktree, url, commit, ref, current, child_pins=()):
             encoding="utf-8", errors="surrogateescape",
         )
         guard.chmod(0o700)
-        return git(worktree, "-c", f"core.hooksPath={hooks}", "push", "--porcelain",
+        # A thin pack may try to use an old promised blob as a delta base.
+        # Keep the transfer self-contained so it needs no lazy fetch.
+        return git(worktree, "-c", f"core.hooksPath={hooks}", "push", "--porcelain", "--no-thin",
                    "--no-follow-tags", "--recurse-submodules=no", url, f"{commit}:{ref}",
                    check=False)
 
