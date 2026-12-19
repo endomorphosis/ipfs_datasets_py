@@ -15191,7 +15191,7 @@ The combined producer and evaluator suite passed 67 local cases. The controls ex
 
 The pointwise preservation reader now verifies that a successful receipt retains the local Member bound and the Detail-to-Member inclusion as premises. A failed build reports that preservation remains unverified and keeps both premises visible. Three local cases reproduced the previous mismatch, and all 16 selected software checks passed after the fix. The original 23-member AArch64 packet passed the updated reader offline.
 
-The reviewed span consumer also passed four independent fictional tests of matching and crossed source-history and meaning packages in both training and held-out evaluation. The crossed packages were refused before callback despite unchanged wording, typed expression and split. Fresh Native validation and real statutory admission remain pending. The completed field-layout experiment is recorded below.
+The reviewed span consumer also passed four independent fictional tests of matching and crossed source-history and meaning packages in both training and held-out evaluation. The crossed packages were refused before callback despite unchanged wording, typed expression and split. Fresh installed Lean checks now cover the authored pointwise case and the generic proof-cache round trip. Real statutory admission remains pending. The completed field-layout experiment is recorded below.
 
 ### Compare two Llama layouts with and without full reviewed TRAIN context
 
@@ -15303,3 +15303,28 @@ These counts record output coverage under the fixed runtime and do not establish
 semantic correctness, scientific generalization, or statutory admission. The
 designated Title 10 review kit still has six blank response slots and no selected
 authenticated returns. This batch produced no new trained weights.
+
+### Compare source-only, compact and expanded Llama context
+
+The published evaluator replayed six managed panels over the same three fictional held-out cases, zero-update checkpoint and per-case limits. The compact and full-context arms selected the same signed TRAIN records. The compact arms supplied the independently pinned source-exemplar projection. The evaluator rejected a comparison that paired a full-context panel with a compact panel as if only the prompt layout had changed.
+
+| Context | Layout | Evaluation CPU seconds | Emitted tokens | Incomplete | Invalid | Exact complete targets |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Source only | standard | 49.00 | 256 | 2 | 1 | 0/3 |
+| Source only | field-layouts | 51.32 | 224 | 2 | 1 | 0/3 |
+| Compact TRAIN source exemplars | standard | 89.71 | 101 | 3 | 0 | 0/3 |
+| Compact TRAIN source exemplars | field-layouts | 89.88 | 89 | 3 | 0 | 0/3 |
+| Full TRAIN context | standard | 90.30 | 16 | 3 | 0 | 0/3 |
+| Full TRAIN context | field-layouts | 93.03 | 11 | 3 | 0 | 0/3 |
+
+Compact input positions were 1,256/1,267/965 and 1,548/1,559/1,257. Both compact arms decoded on every case. On the second case they reused 1,143 and 1,435 verified prompt positions respectively. The corresponding full-context arms did not reuse a prefix and reached the deadline during prefill on the first two cases. All six panels yielded zero exact complete outputs on this checkpoint.
+
+The first standard compact attempt saved error dispositions after a resource inspection deadline. Its Source and resource owners closed cleanly and the failed evidence is retained separately. The completed standard panel came from one fresh attempt with the same pinned code, inputs and limits. Statutory fidelity and cost per accepted formalization remain unverified in this experiment.
+
+The compact physical receipt has SHA-256 `45c172d3a34bb17ef76431d92e729efcab04d974589a9f2b5eccbd7eb8ec2de3` and the six-panel scoring replay has SHA-256 `b2a527b60fa6ced5ec74ee1f792f819952a7fe15db291d9e1650e19ff2c8ee19`.
+
+### Recheck the generic Lean proof cache with installed Lean
+
+The existing integration test passed on published `16774539569be9ba7a197683bd84d96af2305bf9` with Lean 4.34.1 and verifier v11. Its fictional formal obligation exercised version discovery, live declaration-bound compilation, normal receipt issuance, disk round-trip and cold exact-context reuse. The version command and both compiles completed. The elaborated reports list no axiom dependencies for the selected declaration. Reuse and the refusal controls issued zero native commands. Changed source, obligation, assumptions, declaration, proposition, toolchain, backend profile, interpretation and dependency were refused.
+
+The Source lease and all three native processes closed. The current cache evidence has SHA-256 `fa4019903d1a15d9545665a9a674b15c1f1667b6f86a4c9a01b1a0adec71effb`; the exact evidence package is staged through the existing Publicus publisher.
