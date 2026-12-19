@@ -7926,11 +7926,13 @@ def _reviewed_profiled_source_fixture(tmp_path, *, model_profile="builtin-llama-
     return SimpleNamespace(base=base,native=native,backend=backend,runtime=runtime,options=options,policies=policies,checkpoint=checkpoint)
 
 
-@pytest.mark.parametrize("mode",["healthy","denied","mutated"])
+@pytest.mark.parametrize("mode",["healthy","bounded","denied","mutated"])
 def test_reviewed_profiled_generation_source_factory_binds_forwards_and_preserves_denial(tmp_path,monkeypatch,mode):
     fixture=_reviewed_profiled_source_fixture(tmp_path);policy=_reviewed_profiled_generation_policy();backend=fixture.backend
     denied=PermissionError("original profiled producer policy denied")
-    if mode!='healthy':
+    if mode == "bounded":
+        policy["generation_profile"] = "builtin-llama-bounded-prefill-kv/v1"
+    if mode in ("denied", "mutated"):
         def guard(offered):
             assert offered['schema']=='reviewed-decoder-source-producer-policy/v3' and offered['generation_policy']==policy
             if mode=='denied':raise denied
@@ -7961,6 +7963,26 @@ def test_reviewed_profiled_generation_source_factory_binds_forwards_and_preserve
     assert all(row['schema']=='reviewed-decoder-source-producer-policy/v3' and row['generation_policy']==policy for row in fixture.policies[:-1])
     assert observed['last_call']['completed'] and observed['last_call']['entry_pair_match'] and observed['last_call']['exit_pair_match']
     assert artifact.to_dict()['metrics']['complete_norm_payload']['denominator']==3
+    call = observed["last_call"]
+    if mode == "bounded":
+        from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_evaluation_artifacts import (
+            compare_reviewed_source_span_retention,
+        )
+        from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_evaluation_cache import stable_digest
+
+        phases = call["row_phase_observation"]
+        assert phases["schema"] == "reviewed-bounded-prefill-row-progress/v1"
+        assert [row["id"] for row in phases["rows"]] == [row["id"] for row in call["raw_generation_outputs"]]
+        assert all(0 <= row["prefill_tokens"] <= row["prompt_tokens"] for row in phases["rows"])
+        assert artifact.to_dict()["metadata"]["source_generation_observation"]["last_call"]["row_phase_observation"] == phases
+        pin = stable_digest(artifact.to_dict())
+        replay = compare_reviewed_source_span_retention(
+            artifact, artifact, expected_before_sha256=pin, expected_after_sha256=pin,
+        )
+        assert replay["row_phase_observations"] == {"scope": "saved_bounded_prefill_row_progress",
+            "denominator": 3, "before": phases, "after": phases}
+    else:
+        assert "row_phase_observation" not in call
     assert backend.restored_checkpoint_matches(fixture.checkpoint['model_state'],fixture.checkpoint['optimizer_state'])
 
 
@@ -15012,15 +15034,20 @@ def test_reviewed_llama_bounded_prefill_keeps_complete_frames_and_emits_only_aft
             output.logits[0, -1, backend.tokenizer.eos_token_id] = 1
             nonemitting_rows.append(row)
 
+    phases = []
     pre = backend.model.register_forward_pre_hook(observe, with_kwargs=True)
     post = backend.model.register_forward_hook(set_intermediate_eos)
     try:
-        result = backend.generate_batch(rows, generation_profile="builtin-llama-bounded-prefill-kv/v1", **options)
+        result = backend.generate_batch(rows, generation_profile="builtin-llama-bounded-prefill-kv/v1",
+                                        _row_phase_observations=phases, **options)
     finally:
         pre.remove()
         post.remove()
 
     assert result == expected
+    assert phases == [{"id": row["id"], "prompt_tokens": len(frame), "prefill_tokens": len(frame),
+                      "decode_started": True, "deadline_phase": None}
+                      for row, frame in zip(rows, frames, strict=True)]
     assert set(nonemitting_rows) == {0, 1}
     assert len(cache_refs) == 3 and all(ref() is None for ref in cache_refs)
     forwards = iter(calls)
@@ -15034,9 +15061,9 @@ def test_reviewed_llama_bounded_prefill_keeps_complete_frames_and_emits_only_aft
     assert backend.snapshot_checkpoint() == before
 
 
-@pytest.mark.parametrize("expires_after_full_prefill", [False, True], ids=["between-chunks", "after-final-chunk"])
+@pytest.mark.parametrize("deadline_phase", ["prefill", "after_prefill", "decode"])
 def test_reviewed_llama_bounded_prefill_deadline_discards_would_be_donor(
-        reviewed_llama_shared_prefix_fixture, monkeypatch, expires_after_full_prefill):
+        reviewed_llama_shared_prefix_fixture, monkeypatch, deadline_phase):
     from types import SimpleNamespace
     import weakref
 
@@ -15044,13 +15071,14 @@ def test_reviewed_llama_bounded_prefill_deadline_discards_would_be_donor(
     backend = fixture.backend
     rows, frames = _reviewed_llama_bounded_prefill_rows(fixture, "AB")
     before = backend.snapshot_checkpoint()
-    options = {"max_output_tokens": 3, "execution_guard": lambda: None,
+    options = {"max_output_tokens": 4, "execution_guard": lambda: None,
                "conditioning_profile": "chatml-complete-legal-ir/v1"}
     expected = backend.generate_batch(rows[1:], generation_profile="builtin-llama-dynamic-kv/v1", **options)
-    threshold = len(frames[0]) if expires_after_full_prefill else 1024
+    threshold = {"prefill": 1024, "after_prefill": len(frames[0]), "decode": len(frames[0]) + 1}[deadline_phase]
     first_cache = None
     forwards = []
     expired = False
+    phases = []
 
     def observe(module, args, kwargs):
         nonlocal first_cache
@@ -15071,19 +15099,31 @@ def test_reviewed_llama_bounded_prefill_deadline_discards_would_be_donor(
         with monkeypatch.context() as patch:
             patch.setattr(worker, "time", SimpleNamespace(monotonic=lambda: 2.0 if expired else 0.0))
             actual = backend.generate_batch(rows, generation_profile="builtin-llama-bounded-prefill-kv/v1",
-                max_generation_seconds=1.0, **options)
+                max_generation_seconds=1.0, _row_phase_observations=phases, **options)
     finally:
         pre.remove()
         post.remove()
 
     assert actual[0]["id"] == rows[0]["id"]
-    assert actual[0]["generated_token_ids"] == [backend.tokenizer.bos_token_id]
+    first_tokens = actual[0]["generated_token_ids"]
+    assert first_tokens[0] == backend.tokenizer.bos_token_id
+    assert len(first_tokens) == (3 if deadline_phase == "decode" else 1)
     assert actual[0]["outcome"] == "incomplete" and actual[0]["reason"] == "generation_time_limit_without_eos"
     assert actual[0]["candidate"] is actual[0]["generated_text"] is None
     assert actual[1:] == expected
+    assert phases[0] == {"id": rows[0]["id"], "prompt_tokens": len(frames[0]),
+                        "prefill_tokens": min(threshold, len(frames[0])),
+                        "decode_started": deadline_phase == "decode", "deadline_phase": deadline_phase}
+    assert phases[1] == {"id": rows[1]["id"], "prompt_tokens": len(frames[1]),
+                        "prefill_tokens": len(frames[1]), "decode_started": True, "deadline_phase": None}
     first = [(start, width) for is_first, start, width in forwards if is_first]
-    assert first == [(start, min(256, len(frames[0]) - start)) for start in range(0, threshold, 256)]
-    assert next((start, width) for is_first, start, width in forwards if not is_first) == (0, 256)
+    expected_first = [(start, min(256, len(frames[0]) - start))
+                      for start in range(0, min(threshold, len(frames[0])), 256)]
+    if deadline_phase == "decode":
+        expected_first.append((len(frames[0]), 1))
+    assert first == expected_first
+    receiving_start = 1024 if deadline_phase == "decode" else 0
+    assert next((start, width) for is_first, start, width in forwards if not is_first) == (receiving_start, 256)
     assert first_cache() is None
     assert backend.snapshot_checkpoint() == before
 
@@ -15124,6 +15164,7 @@ def test_reviewed_llama_bounded_prefill_refuses_chunk_boundary_faults_and_restor
     before = backend.snapshot_checkpoint()
     denial = PermissionError("the existing owner denied further decoder work")
     forwarded = []
+    phases = []
 
     def after_chunk(module, args, kwargs, output):
         forwarded.append(kwargs["input_ids"].shape[-1])
@@ -15146,11 +15187,12 @@ def test_reviewed_llama_bounded_prefill_refuses_chunk_boundary_faults_and_restor
         with pytest.raises(PermissionError if damage == "denied" else worker.TrainingJobValidationError) as caught:
             backend.generate_batch(rows[:1], max_output_tokens=3, execution_guard=execution_guard,
                 generation_profile="builtin-llama-bounded-prefill-kv/v1",
-                conditioning_profile="chatml-complete-legal-ir/v1")
+                conditioning_profile="chatml-complete-legal-ir/v1", _row_phase_observations=phases)
         if damage == "denied":
             assert caught.value is denial
     finally:
         hook.remove()
+    assert phases == []
 
     assert forwarded == [256]
     assert backend.snapshot_checkpoint() == before

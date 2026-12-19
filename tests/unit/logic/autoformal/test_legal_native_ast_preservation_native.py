@@ -145,10 +145,11 @@ def axiom_stdout(preparation):
 
 
 @pytest.fixture
-def synthetic_compiler(monkeypatch, tmp_path):
-    executable = tmp_path / "synthetic-lake"
+def synthetic_compiler(monkeypatch, tmp_path, request):
+    lake_name, lean_name = getattr(request, "param", ("synthetic-lake", "synthetic-lean"))
+    executable = tmp_path / lake_name
     executable.write_bytes(b"explicit synthetic unit binary; never executed")
-    compiler = tmp_path / "synthetic-lean"
+    compiler = tmp_path / lean_name
     compiler.write_bytes(b"explicit synthetic sibling compiler; never executed")
     binary_pins = {str(path): sha(path.read_bytes()) for path in (executable, compiler)}
     monkeypatch.setattr(native, "_installed_toolchain",
@@ -1119,6 +1120,73 @@ def test_pointwise_build_rejects_resealed_replacement_theorem_before_native(
             lake_executable="/invalid/lake", output_directory=output,
         )
     assert not output.exists()
+
+
+@pytest.mark.parametrize("synthetic_compiler", [("lake", "lean")], indirect=True)
+@pytest.mark.parametrize("change", ["original", "unconditional", "structured"])
+def test_retained_pointwise_proof_scope_matches_live_conditional(
+        pointwise_native_base, synthetic_compiler, monkeypatch, tmp_path, change):
+    report, raw, preparation, params = pointwise_native_base
+    executable, calls = synthetic_compiler(preparation, result_changes={"termination_reason": "completed"})
+    compiler = executable.with_name("lean")
+    outputs = {"lake": executable, "lean": compiler}
+    binaries = {str(path): sha(path.read_bytes()) for path in outputs.values()}
+    version = TOOLCHAIN.rsplit(":v", 1)[1]
+    banners = {"lake": f"Lake version 5.0.0-src+fixture (Lean version {version})\n",
+               "lean": f"Lean (version {version}, authored fixture)\n"}
+    probes = {name: {"command": [str(path), "--version"], "returncode": 0,
+                     "stdout": banners[name], "stderr": ""}
+              for name, path in outputs.items()}
+    monkeypatch.setattr(native, "_installed_toolchain", lambda *args: (executable, binaries, probes))
+    output = tmp_path / "retained-pointwise-proof-scope"
+    receipt = native.build_counted_relation_binding_ast_preservation(
+        preparation, report, raw, **params, lake_executable=str(executable),
+        output_directory=output, timeout_seconds=12,
+    )
+    assert len(calls) == 1 and receipt["build_passed"] is True
+    assert "Member bound and Detail-to-Member inclusion remain premises" in receipt["proof_scope"]
+    files = {path.relative_to(output).as_posix(): path.read_bytes()
+             for path in output.rglob("*") if path.is_file()}
+    if change != "original":
+        receipt["proof_scope"] = (
+            "The Member bound and Detail-to-Member inclusion hold unconditionally."
+            if change == "unconditional" else {"premises": []}
+        )
+        receipt = contracts.seal_record({key: value for key, value in receipt.items()
+                                         if key not in {"record_cid", "cid_scope"}})
+        files["build-receipt.json"] = canonical(receipt)
+    members = tuple(sorted(files.items()))
+    # Mutated cases deliberately recompute the external byte hashes to isolate
+    # semantic scope validation from the separate caller provenance check.
+    def readback():
+        return packet.validate_counted_relation_preservation_packet_v1(
+            members, **params, expected_binary_sha256=binaries,
+            expected_bundle_sha256=packet.counted_relation_preservation_packet_sha256(members),
+            expected_receipt_file_sha256=sha(files["build-receipt.json"]),
+        )
+    if change == "original":
+        retained = readback()
+        assert retained["historical_observations_consistent"] is True
+        assert retained["native_execution_performed"] is retained["olean_kernel_rechecked"] is False
+        assert all(value is False for value in retained["authority"].values())
+    else:
+        with pytest.raises(ValueError, match="counted relation proof scope"):
+            readback()
+
+
+def test_failed_pointwise_build_retains_premises_without_success_summary(
+        pointwise_native_base, synthetic_compiler, tmp_path):
+    report, raw, preparation, params = pointwise_native_base
+    executable, calls = synthetic_compiler(preparation, stdout="")
+    receipt = native.build_counted_relation_binding_ast_preservation(
+        preparation, report, raw, **params, lake_executable=str(executable),
+        output_directory=tmp_path / "pointwise-missing-obligation", timeout_seconds=12,
+    )
+    assert len(calls) == 1
+    assert receipt["build_passed"] is receipt["pointwise_conditional_denotation_proved"] is False
+    assert "remains unverified" in receipt["proof_scope"]
+    assert "Member bound and Detail-to-Member inclusion remain premises" in receipt["proof_scope"]
+    assert_no_authority(receipt)
 
 
 def test_installed_lean_pointwise_relation_preservation(pointwise_native_base, tmp_path, monkeypatch):
