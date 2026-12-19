@@ -11827,7 +11827,7 @@
       "successor_evidence_id": "parent-shared-native-20261020-01"
     }
   ],
-  "last_updated_at_utc": "2026-12-19T09:18:26+00:00",
+  "last_updated_at_utc": "2026-12-19T10:59:55+00:00",
   "limits": [
     "Selected current owners and selected evidence references; a curated navigation catalog, not an exhaustive audit or a second task board.",
     "Recorded hashes are historical observations. Check validates explicit paths/APIs, not numerical qualification.",
@@ -42106,6 +42106,17 @@
       "required_for_catalog_check": false,
       "root": "artifact_workspace",
       "scope": "The frozen decoder copied 38/42 TRAIN occurrences with an interposed condition or exception. After reference screening, 23 statements had two checked proof terms each. Reverse lookup recovered 12 exact positions unaided and 23 with section context. Four read-back bundles preserve models, controls and caches. No legal, semantic or held-out credit.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "evidence_ordinal": 734,
+      "id": "ipfs-uscode-enumeration-conditional-v1",
+      "observed_bytes": 83224,
+      "observed_sha256": "43d49a242f33458bd3f65ebd25cb738decb2a346420b973df0794b94e38e5836",
+      "path": "/home/barberb/lift_coding/workspace/uscode-native-release-ziDJfHBK/ipfs_uscode/ipfs-uscode-enumeration-conditional-v1.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "Checked 365 ordered TRAIN lists with 1,020 items in two scopes. Two proof variants passed. Opposing witnesses were rejected. Global retrieval recovered 363 positions and section lookup 365. Three Hub packages preserve proofs, checkpoints and retrieval traces. No held-out or legal qualification.",
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
     }
   ]

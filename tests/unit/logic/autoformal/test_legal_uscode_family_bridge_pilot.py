@@ -4335,3 +4335,287 @@ def test_separated_period_batch_attempts_only_unresolved_and_keeps_every_refusal
     assert all(len(k["requests"]) == 3 for k in row[:3]) and not row[3]["requests"]
     assert len(result["prior"]["results"][3]["attempts"]) == 2
     assert (sources, predictions) == before
+
+
+def _item_hypotheses(cue="shall", join="and", labels=("1", "2"), header="(c) Copies\n", *, repeated=False):
+    actor = "The agency"
+    parts = [("retain", "résumés"), ("send", "notices"), ("record", "dates"), ("collect", "signed forms"),
+             ("record", "amounts"), ("collect", "reports"), ("send", "the balances"), ("post", "copies")]
+    if repeated:
+        parts[1] = parts[0]
+    lines = [f"{header}{actor} {cue}—"]
+    predictions = []
+    for i, (word, rest) in enumerate(parts[:len(labels)]):
+        ends = "." if i == len(labels)-1 else "; " + join if i == len(labels)-2 else ";"
+        lines.append(f"({labels[i]}) {word} {rest}{ends}")
+        predictions.append(_literal_prediction(actor, cue, word, rest)[1])
+    text = "\n".join(lines)
+    return {"id": "shared", "source_text": text, "source_sha256": hashlib.sha256(text.encode()).hexdigest()}, predictions
+
+
+@pytest.mark.parametrize("labels", [("1", "2"), ("i", "ii", "iii"), ("A", "B"), ("I", "II"),
+                                    ("aa", "bb"), tuple("abcdefgh"), tuple("12345678")])
+@pytest.mark.parametrize("join", ["and", "or"])
+def test_enumerated_modal_views_reuse_only_exact_original_pieces(labels, join):
+    original, _ = _item_hypotheses(labels=labels, join=join, header="(a) Résumés\n(b) ")
+    t = original["source_text"]
+    actual = pilot.enumerated_modal_positions(t)
+    assert actual["source_sha256"] == original["source_sha256"] and actual["connective"] == join
+    assert actual["modal_scope"] is None and not actual["source_semantics_verified"]
+    assert t[slice(*actual["prefix"])] == "(a) Résumés\n(b) "
+    assert t[slice(*actual["actor"])] == "The agency"
+    assert t[slice(*actual["modality"])] == "shall"
+    assert t[slice(*actual["dash"])] == "—"
+    assert len(actual["views"]) == len(actual["items"]) == len(labels)
+    for i, (item, view) in enumerate(zip(actual["items"], actual["views"], strict=True)):
+        assert t[slice(*item["label"])] == f"({labels[i]})"
+        assert t[slice(*item["separator"])] == (
+            "." if i == len(labels)-1 else "; " + join if i == len(labels)-2 else ";")
+        projected = view["source_text"]
+        assert projected == f"The agency shall {t[slice(*item['action'])]} {t[slice(*item['object'])]}."
+        assert view["source_sha256"] == hashlib.sha256(projected.encode()).hexdigest()
+        start = byte = 0
+        assert len(view["pieces"]) == 3
+        for piece in view["pieces"]:
+            a, b, x, y = piece["source"]
+            c, d, u, v = piece["projection"]
+            assert (start, byte) == (c, u)
+            assert 0 <= a < b <= len(t) and (x, y) == (len(t[:a].encode()), len(t[:b].encode()))
+            assert t[a:b].encode() == t.encode()[x:y] == projected[c:d].encode() == projected.encode()[u:v]
+            start, byte = d, v
+        assert (start, byte) == (len(projected), len(projected.encode()))
+    assert actual["views"][0]["source_text"] == "The agency shall retain résumés."
+
+
+@pytest.mark.parametrize("cue", ["shall", "must", "may", "shall not", "must not", "may not"])
+@pytest.mark.parametrize("join", ["and", "or"])
+def test_enumerated_modal_unchanged_predictions_roundtrip(cue, join):
+    row, answers = _item_hypotheses(cue, join, ("A", "B", "C"))
+    original = deepcopy((row, answers))
+    result = pilot.enumerated_modal_requests_for_predictions(row, answers, "a"*64)
+    assert original == (row, answers)
+    assert not any(result[k] for k in ("formalized", "admitted", "source_semantics_verified",
+        "actor_attachment_verified", "operator_distribution_assumed", "source_binding_verified", "checkpoint_authenticated"))
+    data = result["requests"]
+    assert len(data) == 9 and len({x["candidate"]["candidate_id"] for x in data}) == 3
+    assert result["group"] == {"connective": join, "keys": [pilot._digest(data[i:i+3]) for i in range(0, 9, 3)]}
+    for i, pred in enumerate(answers):
+        triple = data[3*i:3*i+3]
+        assert [r["family"] for r in triple] == list(pilot.FAMILIES)
+        for item in triple:
+            assert item["candidate"]["source_text"] == result["layout"]["views"][i]["source_text"]
+            assert item["candidate"]["canonical_ir"] == pred["canonical_ir"]
+            assert item["candidate"]["source_sha256"] == pred["source_sha256"]
+    groups = [result["group"]]
+    built = pilot.gate.prepare_enumerated_ground_comparison(
+        data, groups=groups, toolchain="leanprover/lean4:v4.34.1")
+    block, = built["lists"]
+    terms = [pilot.gate.recover_shared_ground_terms(**v) for v in block["inverse"]]
+    assert block["connective"] == join
+    variants = pilot.enumerated_modal_wording_options(terms, connective=block["connective"])
+    assert row["source_text"].split("\n", 1)[1] in variants
+    assert len(set(variants)) == len(variants) == 6 * sum(v == pilot.CUES[cue] for v in pilot.CUES.values())
+    assert all("(c) Copies" not in x and f"; {join}\n" in x for x in variants)
+    other = pilot.enumerated_modal_wording_options(terms, connective="or" if join == "and" else "and")
+    assert set(other).isdisjoint(variants)
+
+
+@pytest.mark.parametrize("lost,replacement", [
+    ("shall—", "shall"), ("shall", "shall shall"), ("shall", "Shall"),
+    ("—\n", "— "), ("—", "-"), ("—", "—\r"), ("; and\n", "\n"), ("; and", "; or and"),
+    ("; and", ", and"), ("; and", "; and "), ("; and", "; AND"), ("; and", "; nor"),
+    ("(1)", "(2)"), ("(2)", "(3)"), ("(2)", "(B)"), ("(2)", "(02)"),
+    ("(2)", "(2) (a)"), ("retain", "not retain"), ("retain", "if"), ("send", "may send"),
+    ("send", "never send"), ("send", "send; check"), ("send", "send—\n(a) confirm"),
+    ("notices.", "notices"), ("notices.", "notices ."), ("notices.", "notices.."),
+    ("résumés", " forms"), ("résumés", "items (a) forms"), ("résumés", "x\udfff"),
+    ("The agency", "(A)"), ("The agency", "The agency or the board"), ("The agency", "The person who"),
+    ("(c) Copies\n", "X"*16384), ("Copies", "The board may delegate"), ("Copies", "Copies\t"),
+])
+def test_enumerated_modal_rejects_uncertain_layout(lost, replacement):
+    t = _item_hypotheses()[0]["source_text"]
+    assert lost in t
+    with pytest.raises(pilot.Refusal):
+        pilot.enumerated_modal_positions(t.replace(lost, replacement))
+
+
+def test_enumerated_modal_refuses_nested_or_unordered_groups():
+    one, _ = _item_hypotheses(labels=("1",))
+    eight, _ = _item_hypotheses(labels=tuple("12345678"))
+    three, _ = _item_hypotheses(labels=("i", "ii", "iii"))
+    invalid = [None, True, one["source_text"], eight["source_text"] + "\n(9) collect balances.",
+               three["source_text"].replace(";\n", "; and\n"), three["source_text"].replace(";\n", ",\n")]
+    for text in invalid:
+        with pytest.raises(pilot.Refusal):
+            pilot.enumerated_modal_positions(text)
+
+
+@pytest.mark.parametrize("corruption", [
+    "order", "omit", "extra", "stale", "source", "hash", "id", "status", "actor", "trigger",
+    "residual", "annotations", "qualifier", "control", "diagnostic", "bool", "mistyped", "no checkpoint",
+])
+def test_enumerated_modal_never_salvages_part_of_a_list(corruption):
+    src, predictions = _item_hypotheses()
+    last = predictions[-1]
+    pin = "0"*64
+    if corruption == "order":
+        predictions.reverse()
+    if corruption == "omit":
+        predictions.pop()
+    if corruption == "extra":
+        predictions.append(deepcopy(last))
+    if corruption == "stale":
+        last["source_sha256"] = src["source_sha256"]
+    if corruption == "source":
+        src["source_text"] = src["source_text"].replace("and", "or")
+    if corruption == "hash":
+        src["source_sha256"] = False
+    if corruption == "id":
+        src["id"] = " "
+    if corruption == "status":
+        last["status"] = "abstained"
+    if corruption == "actor":
+        last["canonical_ir"]["rules"][0]["actor"] = "The board"
+    if corruption == "trigger":
+        last["grounding_diagnostics"]["trigger_span"][0] += 1
+    if corruption == "residual":
+        last["grounding_diagnostics"]["trigger_residual_enabled"] = False
+    if corruption == "annotations":
+        last["grounding_diagnostics"]["annotations_accessed"] = True
+    if corruption == "qualifier":
+        last["canonical_ir"]["rules"][0]["exceptions"].append("none")
+    if corruption == "control":
+        last["span_diagnostics"] = []
+    if corruption == "diagnostic":
+        last["span_diagnostics"]["facets"]["object"]["text"] = "letters"
+    if corruption == "bool":
+        last["span_diagnostics"]["facets"]["actor"]["char_start"] = False
+    if corruption == "mistyped":
+        cuts = last["grounding_diagnostics"]["trigger_span"]
+        cuts[1] = float(cuts[1])
+    if corruption == "no checkpoint":
+        pin = "A"*64
+    before = deepcopy((src, predictions))
+    with pytest.raises(pilot.Refusal):
+        pilot.enumerated_modal_requests_for_predictions(src, predictions, pin)
+    assert before == (src, predictions)
+
+
+def test_enumerated_modal_duplicate_items_remain_distinct_occurrences():
+    src, preds = _item_hypotheses(repeated=True)
+    batch = pilot.enumerated_modal_requests_for_predictions(src, preds, "c"*64)
+    assert preds[0] == preds[1]
+    assert len(set(batch["group"]["keys"])) == 2
+    v, w = batch["layout"]["views"]
+    assert v["source_text"] == w["source_text"] and v["pieces"][1]["source"] != w["pieces"][1]["source"]
+    assert batch["requests"][0]["candidate"]["candidate_id"] != batch["requests"][3]["candidate"]["candidate_id"]
+
+
+@pytest.mark.parametrize("cause", ["connector", "short", "partial", "key", "force", "family", "duplicate"])
+def test_enumerated_modal_inverse_refuses_incomplete_evidence(cause):
+    lhs = _ground_terms()
+    rhs = _ground_terms("may" if cause == "force" else "shall", "send", suffix="copies")
+    if cause == "partial":
+        rhs.pop()
+    if cause == "key":
+        lhs[0]["source_hint"] = "x"
+    if cause == "family":
+        rhs.reverse()
+    if cause == "duplicate":
+        rhs[2] = rhs[1]
+    with pytest.raises(ValueError):
+        pilot.enumerated_modal_wording_options([lhs] if cause == "short" else [lhs, rhs],
+                                              connective=False if cause == "connector" else "or")
+
+
+def _list_view(join):
+    return {"triples": [_ground_terms(), _ground_terms(operation="send", suffix="copies")], "connective": join}
+
+
+def test_enumerated_modal_position_loss_distinguishes_two_copies_and_one_alternative(tmp_path, monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
+
+    args = _wording_graph(tmp_path, monkeypatch, scenario="numbered_list")
+    first, second, other = [f"sha256:{k:064x}" for k in (4, 5, 77)]
+    views = [_list_view("and") for _ in range(3)]
+    original = deepcopy(views)
+    global_only = pilot.recover_enumerated_indexed_wording(views, **args)
+    answer = pilot.recover_enumerated_indexed_wording(views, section_node_cids=[first, second, other], **args)
+    assert views == original
+    assert answer["schema"] == "legal-uscode-indexed-enumerated-wording/v1"
+    assert answer["unique_queries"] == 12 and "section_rows" not in global_only
+    assert global_only["rows"] == answer["rows"]
+    assert all(x["status"] == "multiple_alignments" and x["text"] is None for x in answer["rows"])
+    a, b, c = answer["section_rows"]
+    assert [s["status"] for s in (a, b, c)] == ["unique_span", "unique_fragment", "no_match"]
+    sentence = "The agency shall—\n(1) retain records; and\n(2) send copies."
+    assert a["text"] == b["text"] == sentence
+    assert b["selector"] is None and b["containment"]["relative"]["byte_start"] == len("(a) Café 𝄞\n".encode())
+    assert not any(answer[k] for k in ("training_qualified", "semantic_acceptance", "proof_authority",
+                                      "legal_authority", "lean_checked", "formalized", "model_executed"))
+    other_view = pilot.recover_enumerated_indexed_wording([_list_view("or")], **args)
+    other_row, = other_view["rows"]
+    assert other_row["status"] == "unique_span" and other_row["text"] == sentence.replace("; and", "; or")
+    manifest, targets = _read_fragment_hosts(args, ingest, ["usc:us:5:552", "usc:us:5:553"], sentence)
+    origin = dict(terms=views, originals=[targets[second]]*3, hosts=manifest["hosts"], release_id=manifest["release"],
+                  partitions=args["partitions"])
+    pin = pilot._digest(answer)
+    score = pilot.compare_enumerated_wording_origins(answer, answer_sha256=pin, **origin)
+    assert score["schema"] == "legal-uscode-enumerated-wording-origin-comparison/v1"
+    assert [r["status"] for r in score["section_rows"]] == ["different_occurrence", "same_occurrence", "withheld"]
+    assert [r["position_loss"] for r in score["section_rows"]] == [len(sentence), 0, len(sentence)]
+    assert all(r["status"] == "withheld" and r["position_loss"] == len(sentence) for r in score["rows"])
+    assert score["section_rows"][0]["text_exact"] and score["answer_sha256"] == pin
+    assert not score["admitted"] and not score["formalized"] and not score["source_semantics_verified"]
+    for key in ("position", "wrong_view", "scope", "header", "count", "other_view", "trace", "terms"):
+        bad = deepcopy(answer)
+        test = deepcopy(origin)
+        if key == "position":
+            bad["section_rows"][1]["containment"]["relative"]["byte_start"] -= 1
+        if key == "wrong_view":
+            test["terms"][1]["connective"] = "or"
+        if key == "scope":
+            bad["scope"] = pilot._PAIRED_WORDING_SCOPE
+        if key == "header":
+            test["originals"][0]["char_start"] = 0
+        if key == "count":
+            bad["unique_queries"] = True
+        if key == "other_view":
+            bad["rows"][0] = other_row
+        if key == "trace":
+            bad["traces"][0]["fetch"]["route_justified"] = False
+        if key == "terms":
+            test["terms"][1]["triples"].reverse()
+        for digest in (pin, pilot._digest(bad)):
+            with pytest.raises(pilot.Refusal):
+                pilot.compare_enumerated_wording_origins(bad, answer_sha256=digest, **test)
+
+
+@pytest.mark.parametrize("case", ["hint", "missing", "count", "connective", "group", "nested", "section"])
+def test_enumerated_modal_no_index_access_on_malformed_view(monkeypatch, tmp_path, case):
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
+
+    def no_read(*a, **kw):
+        pytest.fail("queried the TRAIN index before validating every list")
+
+    monkeypatch.setattr(ingest, "retrieve_uscode_quotes", no_read)
+    views = [_list_view("and"), _list_view("or")]
+    section = None
+    if case == "hint":
+        views[1]["actor"] = "the clerk"
+    if case == "missing":
+        del views[1]["connective"]
+    if case == "count":
+        views *= 38
+    if case == "connective":
+        views[1]["connective"] = "but"
+    if case == "group":
+        views[1] = views[1]["triples"]
+    if case == "nested":
+        views[1]["triples"][0][0]["position"] = 12
+    if case == "section":
+        section = ["sha256:" + "f"*64]
+    with pytest.raises(pilot.Refusal):
+        pilot.recover_enumerated_indexed_wording(
+            views, section_node_cids=section, release_root=tmp_path, revision="b"*40, partitions=object())
+    assert not list(tmp_path.iterdir())

@@ -1,5 +1,21 @@
 # Current handoff
 
+## Reuse the checked ordered-list comparison
+
+For two to eight numbered items sharing one printed modal, follow the
+[ordered-list guide](guides/uscode_source_coordinates.md#one-printed-modal-followed-by-an-ordered-list).
+Keep both modal scopes and every item together. The conditional Lean
+cache covers 365 TRAIN occurrences after screening. Original-position
+recovery reached 363 globally and 365 with a section node. The selected
+supervised control reconstructed 21 of 45 reserved bodies exactly.
+Those examples belong to TRAIN. No model met the full development
+criterion. Keep the independently measured retrieval and learned
+results separate, preserve the prior failures, and leave unresolved
+source readings for review.
+
+After a syntax change, [check all four catalog producers](guides/legal_compact_content_source_binding_v1.md#preview-a-syntax-or-split-policy-update-from-two-local-commits)
+before using compact receipts. Retain the earlier inputs for replay.
+
 ## Check each source behind a proof before using it for training
 
 For [checked feedback](ARCHITECTURE.md#checked-proof-feedback-and-training-updates),

@@ -2451,3 +2451,131 @@ def test_paired_explicit_subjects_lake_no_silent_mode_change():
     for bad in (req[:3], req[:5], req*2, req[::-1]):
         with pytest.raises(ValueError):
             gate.prepare_paired_ground_comparison(bad, **args, explicit_subjects=True)
+
+
+def _list_inputs(n=2, *, first=0, force="O", connective="and", **fields):
+    requests = _paired_modal_inputs(force, force, **fields)
+    for j in range(2, n):
+        requests.extend(_paired_modal_inputs(force, force, obj=f"copy {j}")[3:])
+    for i, side in enumerate(requests):
+        identity = f"item-{first+i//3}"
+        side["candidate"]["candidate_id"] = identity
+        side["interpretation"]["candidate_sha256"] = bridge.digest(side["candidate"])
+        side["occurrence_bindings"][0]["occurrence_id"] = identity + "-0"
+    return requests, {"connective": connective,
+                      "keys": [gate._sha(gate._json(requests[i:i+3])) for i in range(0, len(requests), 3)]}
+
+
+@pytest.mark.parametrize("connective, flag, witness", [("and", "true", "separateAnd"), ("or", "false", "separateOr")])
+@pytest.mark.parametrize("force", ["O", "P", "F"])
+@pytest.mark.parametrize("count", [2, 3, 8])
+def test_enumerated_modal_scopes_are_separate_with_one_interpretation(connective, flag, witness, force, count):
+    requests, group = _list_inputs(count, force=force, connective=connective)
+    before = deepcopy((requests, group))
+    report = gate.prepare_enumerated_ground_comparison(requests, groups=[group], toolchain=TOOLCHAIN)
+    assert report["schema"] == "legal-source-enumerated-ground-comparison/v1"
+    assert gate.validate_enumerated_ground_comparison(report, requests, groups=[group], toolchain=TOOLCHAIN)
+    assert before == (requests, group)
+    shared_report = gate.prepare_shared_ground_comparison(requests, toolchain=TOOLCHAIN)
+    assert report["shared_lean_sha256"] == shared_report["lean_sha256"]
+    assert report["groups_sha256"] == gate._sha(gate._json([group]))
+    assert not any(report[k] for k in ("admitted", "formalized", "source_semantics_verified", "backend_executed",
+        "proof_authority", "legal_authority", "operator_distribution_assumed", "actor_attachment_verified",
+        "modal_scope_selected", "source_connective_verified", "all_logic_families_supported"))
+    block, = report["lists"]
+    assert block["keys"] == group["keys"] and block["connective"] == connective
+    assert block["keys"] == [c["frame"]["request"] for c in report["comparisons"]]
+    assert [x["modality"] for x in report["comparisons"]] == [force]*count
+    assert block["goal"] == "LegalSourceFamily.Indexed.Enumeration.list_" + gate._sha(gate._json(group))
+    code = report["lean_source"]
+    assert gate._sha(code) == report["lean_sha256"] and code.startswith(shared_report["lean_source"])
+    assert "CanSeparate" in code and "Increasing m" in code
+    assert "applyForce (combine conj cognitiveList)" in code and "dcec r (share pool i)" in code
+    pool = ", ".join("row_" + key for key in group["keys"])
+    assert f"Compare {flag} row_{group['keys'][0]} [{pool}] :=\n  compareList (by decide) {witness}" in code
+    assert len(report["goals"]) == len(set(report["goals"])) == count + 6
+    assert report["goals"] == [s[14:] for s in code.splitlines() if s.startswith("#print axioms ")]
+    assert report["goals"][-1] == block["goal"]
+    for inverse, row in zip(block["inverse"], report["comparisons"], strict=True):
+        assert set(inverse) == {"symbols", "symbol_table"}
+        assert not {"request", "source"}.intersection(inverse["symbols"])
+        terms = gate.recover_shared_ground_terms(**inverse)
+        assert [r["family"] for r in terms] == ["deontic_fol", "tdfol", "dcec"]
+        assert [gate._sha(r["lean_body"]) for r in terms] == [r["body_sha256"] for r in row["families"]]
+
+
+@pytest.mark.parametrize("obj", ["The agency", "records", "résumé", "#eval"])
+def test_enumerated_modal_offsets_aliasing_and_literal_transport(obj):
+    a, x = _list_inputs(3, force="P", obj=obj)
+    b, y = _list_inputs(2, first=3, force="F", connective="or", obj=obj)
+    report = gate.prepare_enumerated_ground_comparison(a+b, groups=[x, y], toolchain=TOOLCHAIN)
+    assert len(report["goals"]) == 12
+    assert [c["keys"] for c in report["lists"]] == [x["keys"], y["keys"]]
+    for group, force in zip(report["lists"], ("P", "F"), strict=True):
+        terms = gate.recover_shared_ground_terms(**group["inverse"][1])
+        rules = [bridge.read_ground_lean_rule(**r).to_dict()["rules"][0] for r in terms]
+        assert all(r["object"] == obj and r["modality"] == force for r in rules)
+    assert obj not in report["lean_source"]
+
+
+@pytest.mark.parametrize("error", ["none", "empty", "partial", "dict", "one", "too many", "extra",
+    "changed", "order", "repeated", "actor", "force", "omission", "boolean", "unknown", "untyped", "mix"])
+def test_enumerated_modal_comparison_refuses_invalid_lists(error):
+    requests, group = _list_inputs(3, **({"actor": "The board"} if error == "actor" else {}))
+    if error == "too many":
+        requests, group = _list_inputs(9)
+    if error == "force":
+        requests = _paired_modal_inputs("O", "F")
+        group["keys"] = [gate._sha(gate._json(requests[i:i+3])) for i in (0, 3)]
+    if error == "partial":
+        requests.pop()
+    if error == "one":
+        group["keys"] = group["keys"][:1]
+    if error == "extra":
+        group["modal_scope_selected"] = True
+    if error == "changed":
+        group["keys"][2] = "f"*64
+    if error == "order":
+        group["keys"].reverse()
+    if error == "repeated":
+        group["keys"][1] = group["keys"][0]
+    if error == "omission":
+        group["keys"].pop()
+    if error == "boolean":
+        group["keys"][0] = True
+    if error == "unknown":
+        group["connective"] = "but"
+    if error == "untyped":
+        group["connective"] = []
+    if error == "mix":
+        requests[4], requests[7] = requests[7], requests[4]
+    groups = {"empty": [], "none": None, "dict": group}.get(error, [group])
+    with pytest.raises(ValueError):
+        gate.prepare_enumerated_ground_comparison(requests, groups=groups, toolchain=TOOLCHAIN)
+
+
+@pytest.mark.parametrize("edit", ["text", "groups", "inverse", "goal", "scope", "authority", "switch", "alias"])
+def test_enumerated_modal_rebuilds_even_after_rehashing(edit):
+    requests, g = _list_inputs()
+    report = gate.prepare_enumerated_ground_comparison(requests, groups=[g], toolchain=TOOLCHAIN)
+    block, = report["lists"]
+    if edit == "text":
+        report["lean_source"] = report["lean_source"].replace("(by decide) separateAnd", "(by decide) separateOr")
+        report["lean_sha256"] = gate._sha(report["lean_source"])
+    if edit == "groups":
+        block["connective"] = "or"
+        report["groups_sha256"] = gate._sha(gate._json([{"keys": block["keys"], "connective": "or"}]))
+    if edit == "inverse":
+        block["inverse"].reverse()
+    if edit == "goal":
+        report["goals"].pop()
+    if edit == "scope":
+        report["modal_scope_selected"] = True
+    if edit == "authority":
+        report["legal_authority"] = True
+    if edit == "switch":
+        g["connective"] = "or"
+    if edit == "alias":
+        report["formalized"] = 0
+    with pytest.raises(ValueError):
+        gate.validate_enumerated_ground_comparison(report, requests, groups=[g], toolchain=TOOLCHAIN)

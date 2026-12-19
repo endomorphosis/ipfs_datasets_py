@@ -363,3 +363,39 @@ def test_preview_tracks_the_split_policy_through_the_same_compact_inventory():
     del after[pins.SPLITS]
     with pytest.raises(ValueError, match="missing split-policy"):
         pins.preview(before, after)
+
+
+@pytest.mark.parametrize("consumer", ["generation", "batch"])
+def test_catalog_receipt_checks_the_current_algebra_dependency_chain(tmp_path, consumer):
+    """Both catalog receipt dependencies must match the producers above them."""
+    from ipfs_datasets_py.logic.autoformal import (
+        legal_relational_batch_core_v1 as core,
+        legal_relational_catalog_batch_evaluation_v1 as batch,
+    )
+    from ipfs_datasets_py.logic.formalization.autoencoder import (
+        legal_compact_catalog_trained_generation_v1 as generation,
+        legal_compact_receipt_bound_catalog_generation_v1 as receipt,
+    )
+
+    upstream = core._fixed_sources("catalog_tokens_v1")
+    facade = batch._sources()
+    root, generated = generation._sources()
+    core_path = str(core._SELF_PATH)
+    assert upstream[core_path] == facade[core_path] == generated[core_path]
+    assert facade[str(batch._SELF_PATH)] == generated[str(batch._SELF_PATH)]
+
+    [(relative, expected)] = [
+        (path, digest) for name, path, digest in receipt._SPECS if name == consumer
+    ]
+    source = root / relative
+    pin, _ = receipt.custody._read_identity(source, expected)
+    assert pin["sha256"] == generated[str(source)][0]
+
+    # A valid observation cannot authorize another file of the same length.
+    original = source.read_bytes()
+    target = tmp_path / source.name
+    target.write_bytes(original)
+    receipt.custody._read_identity(target, expected, pin["bytes"])
+    target.write_bytes(original[:-1] + bytes([original[-1] ^ 1]))
+    with pytest.raises(receipt.ReceiptBoundCatalogGenerationError, match="raw hash changed"):
+        receipt.custody._read_identity(target, expected, pin["bytes"])

@@ -134,6 +134,15 @@ locally before integration. Keep old model and proof receipts bound to their
 original inputs. This comparison cannot establish compatibility of a
 checkpoint with a new implementation.
 
+The change to give each renamed variable occurrence a distinct node ID
+in `bcb87697cf9` also affected catalog receipts. The comparison from
+`56544fd9f7367d1648afd57ac795a78d39670ee5` to that change reached four
+producers through six references. The batch core pins the algebra. The
+catalog batch evaluator pins the core. Catalog generation checks both,
+and the receipt consumer checks the evaluator and generation. Recheck
+this entire chain when the syntax implementation changes, even if the
+model did not change. Retain the original sources for older receipts.
+
 For LIR-02 and LIR-20, run
 `tests/unit/logic/autoformal/test_legal_compact_producer_bindings.py`
 before reusing receipts. This checks the installed worker, the binding
