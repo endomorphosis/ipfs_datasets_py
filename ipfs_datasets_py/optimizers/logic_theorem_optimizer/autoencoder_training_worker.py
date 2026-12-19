@@ -4607,6 +4607,7 @@ class TorchReviewedDecoderBackend:
                             raise TrainingJobValidationError("finite last-position Llama logits with exact vocabulary required" if llama_model else
                                 "finite full-prefix generation logits with exact vocabulary required")
                         terminal_eos = False
+                        terminal_text = None
                         if terminal_profile is not None and len(generated) > 1:
                             try:
                                 terminal_text = self.tokenizer.decode(list(generated[1:]))
@@ -4632,7 +4633,9 @@ class TorchReviewedDecoderBackend:
                                 reason, outcome = "empty_output", "abstained"
                             else:
                                 try:
-                                    text = self.tokenizer.decode(list(generated[1:-1]))
+                                    # Constrained EOS already validated this exact decoded body.
+                                    text = (terminal_text if terminal_eos else
+                                            self.tokenizer.decode(list(generated[1:-1])))
                                 except (UnicodeError, KeyError):
                                     current()
                                     reason, outcome = "invalid_output_transport", "invalid"

@@ -7656,6 +7656,9 @@ def test_reviewed_generation_time_invalid_budget_is_data_only(monkeypatch, secon
         return original(name,*args,**kwargs)
     monkeypatch.setattr(builtins,"__import__",guarded)
     backend=object.__new__(worker.TorchReviewedDecoderBackend)
+    backend.target_codec = "complete-reviewed-norm-json/v2"
+    backend.training_conditioning_profile = None
+    backend.model_profile = None
     with pytest.raises(worker.TrainingJobValidationError,match="generation time"):
         backend.generate_batch([],max_output_tokens=4,execution_guard=lambda:pytest.fail("guard called"),max_generation_seconds=seconds)
 
@@ -13508,9 +13511,9 @@ def make_fake_generation_fixture(worker, script, *, max_sequence_tokens=65536):
             raise worker.TrainingJobValidationError('fictional tokenizer transport changed')
 
     @contextmanager
-    def preserve_readonly_state(*, projected_model):
-        if projected_model is not False:
-            raise AssertionError('this fixture provides no native projected-model path')
+    def preserve_readonly_state(*, projected_model, _guard_prefix_epoch=False):
+        if projected_model is not False or _guard_prefix_epoch is not False:
+            raise AssertionError('this fixture provides no native projected-model or shared-prefix path')
         counters['readonly_entries'] += 1
         trace.append(('fictional.readonly.enter', projected_model))
         original_identity = (id(model), id(optimizer))
@@ -13752,6 +13755,44 @@ def test_full_norm_generation_keeps_order_and_classifies_non_scalar_json_as_inva
 
 from types import SimpleNamespace as _CodecTerminalNamespace
 from unittest.mock import patch as _codec_terminal_patch
+
+
+@pytest.mark.parametrize("second_decode", ("different_valid_body", "decode_failure"))
+def test_reviewed_terminal_generation_retains_the_exact_body_that_selected_eos(monkeypatch, second_decode):
+    target = _authored_digest_omitted_formula_target(True)
+    different_target = _authored_digest_omitted_formula_target(False)
+    codec = worker.REVIEWED_DIGEST_OMITTED_TARGET_CODEC
+    body = _authored_codec_inputs.encode_reviewed_decoder_digest_omitted_target(target, target_codec=codec)
+    different_body = _authored_codec_inputs.encode_reviewed_decoder_digest_omitted_target(
+        different_target, target_codec=codec)
+    body_tokens = list(body.encode("utf-8"))
+    original_decode = _ByteTokenizer.decode
+    complete_body_calls = []
+
+    def decode(tokenizer, token_ids):
+        text = original_decode(tokenizer, token_ids)
+        if token_ids != body_tokens:
+            return text
+        complete_body_calls.append(text)
+        if len(complete_body_calls) == 1:
+            return text
+        if second_decode == "decode_failure":
+            raise UnicodeError("fictional decode changed after terminal selection")
+        return different_body
+
+    monkeypatch.setattr(_ByteTokenizer, "decode", decode)
+    fixture = make_fake_generation_fixture(worker, [*body_tokens, ord("!")])
+    row, = fixture.backend.generate_batch(
+        fixture.records, max_output_tokens=len(body_tokens) + 2,
+        execution_guard=fixture.execution_guard,
+        terminal_profile=worker.REVIEWED_DECODER_CANONICAL_TERMINAL_PROFILE)
+
+    assert row["generated_token_ids"] == [256, *body_tokens, 257]
+    assert row["outcome"] == "complete" and row["reason"] is None
+    assert row["candidate"] == target and row["generated_text"] == body
+    assert complete_body_calls == [body]
+    assert fixture.counters["fake_model_forward_calls"] == len(body_tokens) + 1
+    assert fixture.counters["logit_argmax_calls"] == len(body_tokens)
 
 
 class ReviewedCodecTerminalGenerationTests(_authored_codec_unittest.TestCase):

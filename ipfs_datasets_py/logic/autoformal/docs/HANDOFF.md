@@ -13687,6 +13687,14 @@ External benchmark promotion replays supplied measured-validity and generation s
 
 Reviewed checkpoint restoration applies the fit-time requirement for an explicitly reviewed incompatible pair whenever progress reports optimizer steps. The same signed fictional V2, V3 and V4 grids still restore as zero-step baselines, with unknown and analogy cells excluded. Three local cases reproduced the prior inconsistency.
 
+Reviewed V2 and V3 consumers now retain the exact signed review population at preparation. A replacement population needs a fresh binding, even when the same authority supports the same typed targets. Entry and closing replay enforce that commitment while allowing later checks of the same signed population. The saved receipt shape and existing digest recipes remain stable.
+
+Proof-feedback replay treats an explicitly timed-out or cancelled kernel reconstruction as an interruption even when the surrounding route reports theorem failure. Replay can continue under the same selected request and policy. The coordinator preserves prior cached interruption records and still caches completed kernel refusals. Four local fictional baseline failures reproduced the difference.
+
+Saved held-out retention recomputes the exact ordered exposure commitment from both admission observations before scoring. A changed or missing provenance reference now refuses replay even if both panels carry the same resealed observations. Matching saved inputs retain their full cohort and original metrics. This check preserves the supplied exposure declaration and does not independently establish the producer's actual exposure.
+
+Canonical-body EOS now reports the same decoded text that passed the existing codec check and selected the terminal token. A second tokenizer callback can no longer replace the body or invalidate it after EOS selection. Two scripted regressions reproduce both outcomes, and all 25 selected terminal, wire and time-budget controls pass locally.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer

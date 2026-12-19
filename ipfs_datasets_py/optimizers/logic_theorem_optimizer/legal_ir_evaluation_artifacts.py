@@ -3665,6 +3665,9 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
                             for index, (observed, row, unit) in enumerate(zip(observed_rows, references,
                                                                            source_units, strict=True))),
                     "retention references differ from observed reviewed admission rows")
+            exposure_records = [row["exposure"] for row in observed_rows]
+            require(stable_digest(exposure_records) == config["input_sha256s"].get("exposure"),
+                    "retention exposure records differ from the frozen holdout commitment")
             if "physical_corpus_handoff" in config:
                 _check_saved_physical_corpus_handoff(config["physical_corpus_handoff"], admission, references)
         metric_schema = COMPLETE_NORM_PAYLOAD_METRICS_SCHEMA

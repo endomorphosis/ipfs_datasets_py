@@ -549,6 +549,7 @@ class ReviewedSourceSpanConsumerBinding:
     _contract_guard: CheckpointContentGuard
     _admission_version: str
     _assessment_time_utc: str
+    _signed_reviews_sha256: str | None
     _operation: str
     _target_codec: str
     _allow_fictional_fixture: bool
@@ -784,6 +785,7 @@ def _prepare_reviewed_source_span_consumer_binding(rows, *, expected_rows_sha256
             ("_admission_identity_guard", identity_guard),
             ("_contract_guard", _guard({"version": _admission_version, "schema": schema, "profile": profile})),
             ("_admission_version", _admission_version),
+            ("_signed_reviews_sha256", admission_copy.get("expected_reviews_sha256")),
             ("_assessment_time_utc", admission_copy["at_time_utc"]), ("_operation", operation),
             ("_target_codec", target_codec), ("_allow_fictional_fixture", allow_fictional_fixture),
             ("_allow_heldout_evaluation", allow_heldout_evaluation),
@@ -838,7 +840,8 @@ def _validate_reviewed_source_span_consumer_binding(binding, rows, *, split_mani
         heldout_evaluation_purpose=binding._heldout_evaluation_purpose, _admission_version=_admission_version,
         bound_component_inputs=bound_component_inputs, _opening_reuse=_opening_reuse)
     receipt = fresh.receipt()
-    if receipt["admission_identity_sha256"] != binding._admission_identity_guard.sha256:
+    identity_changed = receipt["admission_identity_sha256"] != binding._admission_identity_guard.sha256
+    if identity_changed or fresh._signed_reviews_sha256 != binding._signed_reviews_sha256:
         receipt["status"] = "blocked"
         receipt["ready_row_count"] = 0
         receipt["blocked_row_count"] = receipt["row_count"]
@@ -846,8 +849,9 @@ def _validate_reviewed_source_span_consumer_binding(binding, rows, *, split_mani
         receipt["blockers"].append({"reason": "reviewed_admission_identity_changed"})
         for record in receipt["rows"]:
             record["status"] = "blocked"
-        raise SourceSpanConsumerBindingError(
-            "reviewed source/target/declaration/preparation/producer/trust identity changed", receipt=receipt)
+        message = ("reviewed source/target/declaration/preparation/producer/trust identity changed"
+                   if identity_changed else "signed review population changed")
+        raise SourceSpanConsumerBindingError(message, receipt=receipt)
     current_time = legal_graph_review._time(fresh._assessment_time_utc)
     prepared_time = legal_graph_review._time(binding._assessment_time_utc)
     _require(current_time >= prepared_time, "review evaluation time rollback")

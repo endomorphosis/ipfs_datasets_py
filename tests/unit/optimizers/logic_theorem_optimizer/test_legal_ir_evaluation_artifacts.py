@@ -2258,6 +2258,33 @@ def test_reviewed_retention_refuses_resealed_runtime_or_cost_claims(
         _compare_reviewed_retention(before, after)
 
 
+@pytest.mark.parametrize("damage", ("unchanged", "changed_entry", "changed_exit", "omitted_reference"))
+def test_reviewed_retention_binds_ordered_exposures_to_the_heldout_pin(reviewed_retention_artifacts, damage):
+    before, after, _ = reviewed_retention_artifacts
+    receipt_key = "admission_before" if damage == "changed_entry" else "admission_after"
+    panels = []
+    for artifact in (before, after):
+        offered = artifact.to_dict()
+        payload = offered["compiler_artifact"]["reviewed_source_span_producer_evaluation"]
+        exposure = payload[receipt_key]["rows"][0]["exposure"]
+        expected = payload["configuration"]["input_sha256s"]["exposure"]
+        if damage == "omitted_reference":
+            del exposure["provenance_ref"]
+        elif damage != "unchanged":
+            exposure["provenance_ref"] = "fixture:other-exposure-witness"
+        offered_exposures = [row["exposure"] for row in payload[receipt_key]["rows"]]
+        assert (_producer_digest(offered_exposures) == expected) is (damage == "unchanged")
+        panels.append(_reseal_reviewed_retention(artifact, offered))
+
+    if damage == "unchanged":
+        result = _compare_reviewed_retention(*panels)
+        assert result["denominator"] == 3 and result["baseline_exact"] == result["after_exact"] == 2
+        assert result["current_admission_replayed"] is False
+    else:
+        with pytest.raises(ValueError, match="retention exposure records differ from the frozen holdout commitment"):
+            _compare_reviewed_retention(*panels)
+
+
 def test_reviewed_retention_joins_typed_expression_and_source_matches_on_each_frozen_case():
     _, _, _, _, rows, _, options = _producer_public_heldout_case()
     before_outputs = _producer_exact_outputs(rows)

@@ -387,7 +387,8 @@ def test_replay_is_resumable_and_cache_does_not_persist_source(tmp_path):
 
 @pytest.mark.parametrize("legacy", [False, True], ids=["live-interruption", "old-cached-interruption"])
 @pytest.mark.parametrize("status", [ProofRouteStatus.TIMEOUT, ProofRouteStatus.CANCELLED])
-def test_replay_can_resume_after_an_interrupted_attempt(tmp_path, legacy, status):
+@pytest.mark.parametrize("stage", ["route", "reconstruction"])
+def test_replay_can_resume_after_an_interrupted_attempt(tmp_path, legacy, status, stage):
     _, inventory = _inventory(tmp_path)
     [candidate] = inventory.obligations
     calls = []
@@ -395,7 +396,20 @@ def test_replay_can_resume_after_an_interrupted_attempt(tmp_path, legacy, status
     def executor(item, context):
         calls.append(context.execution_key)
         if not legacy and len(calls) == 1:
-            return replace(_fixture_verified_route(item), status=status)
+            route = _fixture_verified_route(item)
+            if stage == "route":
+                return replace(route, status=status)
+            result = route.hammer_result
+            reconstruction = HammerReconstruction(
+                "lean", "by trivial", "z3", False, status.value,
+                HammerVerification(False, "lean-kernel-current"),
+            )
+            return replace(
+                route, status=ProofRouteStatus.THEOREM_FAILED, trust_level=ProofTrustLevel.NONE,
+                hammer_result=replace(
+                    result, status=HammerStatus.RECONSTRUCTION_FAILED, reconstruction=reconstruction,
+                ),
+            )
         return _fresh(item, context)
 
     replay = HistoricalHammerProofFeedbackReplay(executor, state_dir=tmp_path / "state", policy=_policy())
@@ -403,7 +417,15 @@ def test_replay_can_resume_after_an_interrupted_attempt(tmp_path, legacy, status
     original_cache_entry = replay.cache.path_for(execution_key)
     if legacy:
         context = replay._context(candidate, execution_key)
-        replay.cache.put(execution_key, _fresh(candidate, context, status=status.value))
+        if stage == "route":
+            interrupted_result = _fresh(candidate, context, status=status.value)
+        else:
+            interrupted_result = _fresh(
+                candidate, context, status=ProofRouteStatus.THEOREM_FAILED.value,
+                proof_checked=False, trusted=False, reconstruction_verified=False,
+                reconstruction_status=status.value,
+            )
+        replay.cache.put(execution_key, interrupted_result)
         original_bytes = original_cache_entry.read_bytes()
     else:
         interrupted = replay.run(inventory)
@@ -421,10 +443,31 @@ def test_replay_can_resume_after_an_interrupted_attempt(tmp_path, legacy, status
     if legacy:
         assert len(calls) == 1
         assert original_cache_entry.read_bytes() == original_bytes
-        assert replay.cache.get(execution_key).status == status.value
+        assert replay.cache.get(execution_key) == interrupted_result
     else:
         assert calls == [execution_key, execution_key]
         assert not interruption_was_cached
+
+
+def test_replay_keeps_completed_kernel_rejection(tmp_path):
+    _, inventory = _inventory(tmp_path)
+    calls = []
+
+    def executor(item, context):
+        calls.append(context.execution_key)
+        return _fresh(
+            item, context, status=ProofRouteStatus.THEOREM_FAILED.value,
+            proof_checked=False, trusted=False, reconstruction_verified=False,
+            reconstruction_status="kernel_rejected",
+        )
+
+    replay = HistoricalHammerProofFeedbackReplay(executor, state_dir=tmp_path / "state", policy=_policy())
+    first, warm = replay.run(inventory), replay.run(inventory)
+    [rejected], [cached] = first.outcomes, warm.outcomes
+    assert rejected.failure_class is cached.failure_class is ReplayFailureClass.PROOF_NOT_PROVED
+    assert not rejected.cache_hit and cached.cache_hit
+    assert not first.feedback_replay.records and not warm.feedback_replay.records
+    assert calls == [rejected.execution_key]
 
 
 def _unsupported_replay_result(candidate, context, **bindings):

@@ -111,6 +111,12 @@ callback, the closing replay rejects the result and clears eligibility masks
 on the refusal receipt. The preparation receipt remains historical, and the
 caller remains responsible for callback side effects.
 
+The binding retains the exact signed review population. A later assessment
+can recheck that population under its current observations. Replacement
+signed claims require a fresh binding, including when the same reviewers
+and trust inputs support the same typed targets. If replacement occurs
+during a callback, the consumer withholds its returned result.
+
 For a bound-source handoff, the source binding claims must also be current
 under the pinned source registry and policy at the downstream review time.
 Replaying the historical source snapshot keeps its original evaluation time
