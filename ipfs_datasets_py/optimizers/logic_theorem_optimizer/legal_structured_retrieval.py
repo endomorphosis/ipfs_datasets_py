@@ -482,8 +482,8 @@ def _require_disjoint_heldout_near_duplicates(queries, training_rows, metadata):
 
 def _screen_reviewed_heldout_context(value, *, heldout_evaluation, reference_rows):
     """Refuse heldout identities and recoverable typed answers in context."""
-    from ...logic.syntax_core.algebra import alpha_equivalent, semantic_identity
-    from ...logic.syntax_core.ast import NodeKind, TypedExpression
+    from ...logic.syntax_core.algebra import alpha_equivalent, free_variables, semantic_identity
+    from ...logic.syntax_core.ast import LOGIC_NODE_SCHEMA_VERSION, LogicNode, NodeKind, TypedExpression
     from . import legal_span_consumer_binding as bound
 
     group = heldout_evaluation["dependency_group"]
@@ -496,6 +496,7 @@ def _screen_reviewed_heldout_context(value, *, heldout_evaluation, reference_row
     targets = set()
     typed_targets = set()
     typed_structures = {}
+    detached_roots = {}
 
     def decode_expression(item):
         encoded = {key: child for key, child in item.items() if key != "content_digest"}
@@ -534,7 +535,10 @@ def _screen_reviewed_heldout_context(value, *, heldout_evaluation, reference_row
         if type(expression) is dict and "expression_id" in expression:
             decoded = decode_expression(expression)
             if decoded is not None:
-                typed_structures.setdefault(structure_key(decoded), []).append(decoded.root)
+                key = structure_key(decoded)
+                typed_structures.setdefault(key, []).append(decoded.root)
+                if not free_variables(decoded.root):
+                    detached_roots.setdefault(decoded.root.kind, {}).setdefault(key[1], []).append(decoded.root)
     digests = targets | typed_targets | {group["declaration_sha256"], group["dependency_manifest_sha256"],
                          heldout_evaluation["dependency_group_sha256"]}
     digests.update(artifact["artifact_sha256"] for artifact in group["dependencies"])
@@ -632,7 +636,7 @@ def _screen_reviewed_heldout_context(value, *, heldout_evaluation, reference_row
 
     nodes = 0
 
-    def screen(item, depth=0):
+    def screen(item, depth=0, *, signature_bound=False):
         nonlocal nodes, remaining
         nodes += 1
         _require(nodes <= bound.MAX_NODES and depth <= bound.MAX_DEPTH,
@@ -646,7 +650,12 @@ def _screen_reviewed_heldout_context(value, *, heldout_evaluation, reference_row
                     reject_reference(literal.group())
         elif type(item) in (dict, list):
             _require(bound._guard(item).sha256 not in targets, "query target subtree in rich producer context")
-            if (type(item) is dict and (typed_targets or typed_structures) and "expression_id" in item
+            if type(item) is list:
+                for child in item:
+                    screen(child, depth + 1, signature_bound=signature_bound)
+                return
+            envelope_root = False
+            if ((typed_targets or typed_structures) and "expression_id" in item
                     and type(item.get("root")) is dict and type(item.get("signature")) is dict):
                 # Decode through the typed reader before comparing identities.
                 # Scalar IDs can normalize to text. A substituted digest cannot
@@ -655,14 +664,34 @@ def _screen_reviewed_heldout_context(value, *, heldout_evaluation, reference_row
                 _require(remaining >= 0, "rich producer context JSON scan bound exceeded")
                 decoded = decode_expression(item)
                 if decoded is not None:
+                    envelope_root = True
                     _require(decoded.content_digest not in typed_targets,
                              "query target subtree in rich producer context")
                     if typed_structures:
                         candidates = typed_structures.get(structure_key(decoded), ())
                         _require(not any(alpha_equivalent(decoded.root, candidate) for candidate in candidates),
                                  "alpha-equivalent query target subtree in rich producer context")
-            for child in (*item.keys(), *item.values()) if type(item) is dict else item:
-                screen(child, depth + 1)
+            kind = item.get("kind")
+            if (not signature_bound and type(kind) is str and kind in detached_roots
+                    and item.get("schema_version") == LOGIC_NODE_SCHEMA_VERSION):
+                # The root alone carries its closed binding structure, while
+                # a full expression retains the vocabulary check above.
+                remaining -= len(bound._preflight(item))
+                _require(remaining >= 0, "rich producer context JSON scan bound exceeded")
+                try:
+                    root = LogicNode.from_dict(item)
+                except (TypeError, ValueError):
+                    root = None
+                if root is not None and not free_variables(root):
+                    candidates = detached_roots[kind].get(semantic_identity(root), ())
+                    _require(not any(alpha_equivalent(root, candidate) for candidate in candidates),
+                             "alpha-equivalent query target subtree in rich producer context")
+            for key in item:
+                screen(key, depth + 1)
+            for key, child in item.items():
+                bound_child = (envelope_root and key == "root") or (
+                    signature_bound and key in ("arguments", "extension", "children"))
+                screen(child, depth + 1, signature_bound=bound_child)
 
     screen(value)
 
