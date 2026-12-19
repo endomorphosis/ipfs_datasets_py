@@ -2085,3 +2085,38 @@ def test_source_withheld_preserves_recipient_boundary(calendar_profile, action, 
         text = " ".join(("Agency must", action, object_atom, *temporal)).replace("_", " ") + "."
         assert result.status is OperationStatus.SUCCESS
         assert result.text == text and receipt is not None
+
+
+@pytest.mark.parametrize("calendar_profile", [False, True], ids=("frozen", "named-calendar"))
+@pytest.mark.parametrize(("actor", "action", "object_atom", "temporal", "conditions", "needs_approval_scope"), [
+    pytest.param("agency", "file", "notice_only_with_the_approval_of_the_director", (), (), True, id="approval"),
+    pytest.param("agency", "file", "notice_only_with_prior_written_consent", (), (), True, id="consent"),
+    pytest.param("agency", "file_notice_only", "with_prior_authorization", (), (), True, id="across-atoms"),
+    pytest.param("agency", "file", "notice_only_with_prior_permission", ("within_48_hours",), (),
+                 True, id="permission-before-deadline"),
+    pytest.param("only_with_approval,_the_agency", "file", "notice", (), (), True, id="fronted-opaque-actor"),
+    pytest.param("agency", "file", '"Notice Only With Approval"', (), (), False, id="quoted-title"),
+    pytest.param("agency", "file", "approval_document", (), (), False, id="approval-noun"),
+    pytest.param("agency", "file", "notice_only_with_blue_ink", (), (), False, id="ordinary-with-phrase"),
+    pytest.param("agency", "file", "notice", (), ("prior_approval_is_granted",), False, id="ordinary-condition"),
+    pytest.param("agency", "file", "notice", (), ("the_clerk_acts_only_with_approval",), False,
+                 id="approval-words-inside-condition"),
+])
+def test_source_withheld_approval_necessity_preserves_scope_boundary(
+    calendar_profile, actor, action, object_atom, temporal, conditions, needs_approval_scope,
+):
+    rule = CanonicalRule("P", actor, action, object_atom, temporal=temporal, conditions=conditions)
+    request = _calendar_request(CanonicalRoundTripIR((rule,))) if calendar_profile else _request(rule)
+    result, receipt = SourceWithheldCanonicalDecompiler(profile=request.profile).decompile_with_receipt(request)
+
+    if needs_approval_scope:
+        assert result.status is OperationStatus.ABSTAINED
+        assert result.error.code is CanonicalErrorCode.UNSUPPORTED_SEMANTICS
+        assert result.error.details == {"facet": "rule", "delimiter": "approval_necessity_unresolved"}
+        assert result.text is None and result.text_cid is None and receipt is None
+    else:
+        expected = ["Agency may", action, object_atom, *temporal]
+        if conditions:
+            expected.extend(("if", conditions[0]))
+        assert result.status is OperationStatus.SUCCESS and receipt is not None
+        assert result.text == " ".join(expected).replace("_", " ") + "."

@@ -31,6 +31,7 @@ from ipfs_datasets_py.logic.legal_ir.canonical_contracts import (
     has_named_calendar_date_prefix,
 )
 from ipfs_datasets_py.logic.legal_ir.canonical_source_guards import (
+    APPROVAL_NECESSITY_UNRESOLVED,
     DAY_COUNT_MODIFIER_UNREPRESENTED,
     analyze_canonical_source,
     has_unrepresented_condition_direction,
@@ -239,6 +240,7 @@ def _parse(source, vocabulary, modal_surfaces, *, calendar_dates=False, source_c
 
 
 def _parse_with_temporal(source, vocabulary, modal_surfaces, *, calendar_dates=False, source_commas=False):
+    from ipfs_datasets_py.logic.deontic.ir import approval_requirement_span
     from ipfs_datasets_py.logic.deontic.utils.deontic_parser import (
         _mental_state,
         extract_action_recipient,
@@ -291,14 +293,25 @@ def _parse_with_temporal(source, vocabulary, modal_surfaces, *, calendar_dates=F
     if calendar_dates and any(contains_named_calendar_date(atom) for atom in (rule.actor, rule.action, rule.object)):
         raise _ParseError("explicit_qualifier.opaque_calendar_date",
                           "A named calendar boundary requires a separate temporal atom.")
-    if extract_action_recipient(predicate.removesuffix(temporal_text).rstrip()):
+    action_surface = predicate.removesuffix(temporal_text).rstrip()
+    if extract_action_recipient(action_surface):
         raise _ParseError("explicit_qualifier.unrepresented_recipient",
                           "The flat canonical rule cannot preserve the predicate's recipient.")
     if _mental_state(predicate):
         raise _ParseError("explicit_qualifier.unrepresented_mental_state",
                           "The flat canonical rule cannot preserve the predicate's mental-state qualifier.")
     observed_conditions = extract_condition_details(body)
-    field_spans = {"subject": (core_start, modal_span[0] - 1), "modal": modal_span}
+    action_start = modal_span[1] + 1
+    field_spans = {
+        "subject": (core_start, modal_span[0] - 1),
+        "modal": modal_span,
+        "action": (action_start, action_start + len(action_surface)),
+    }
+    if approval_requirement_span(body, field_spans, action_surface) is not None:
+        raise _ParseError(
+            f"explicit_qualifier.{APPROVAL_NECESSITY_UNRESOLVED}",
+            "The flat canonical rule cannot determine the scope of this approval requirement.",
+        )
     _, scope_proviso = separate_scope_provisos(body, field_spans=field_spans, conditions=observed_conditions)
     if scope_proviso:
         raise _ParseError("explicit_qualifier.unrepresented_scope_proviso",

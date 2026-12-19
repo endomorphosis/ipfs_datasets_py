@@ -1273,3 +1273,73 @@ def test_selected_benchmark_requires_summaries_for_prediction_bound_rows(current
     assert result.metrics["evidence_domains"]["external_benchmark_scores"]["selected_results_reconciled"] is True
     assert result.accepted is (not expected_failures), result.failures
     assert result.failures == expected_failures
+
+
+def _produced_semantic_family_packet(*, lower_tdfol=False):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_semantic_metrics import (
+        SEMANTIC_EQUIVALENCE_METRICS,
+        SemanticEquivalenceConfig,
+        semantic_equivalence_promotion_gate,
+    )
+    from tests.unit.optimizers.logic_theorem_optimizer.test_legal_ir_semantic_metrics import (
+        _isomorphic_ir,
+        _reference_ir,
+    )
+
+    families = ("deontic", "tdfol")
+    panel = {"view_family_metrics": {
+        family: {"reference_ir": _reference_ir(), "candidate_ir": _isomorphic_ir()}
+        for family in families
+    }}
+    if lower_tdfol:
+        panel["view_family_metrics"]["tdfol"]["candidate_ir"]["round_trip"]["recompiled_ir"] = (
+            "P(agency, provide_notice)"
+        )
+    report = semantic_equivalence_promotion_gate(panel, panel, config=SemanticEquivalenceConfig(
+        families=families,
+        minimum_scores=dict.fromkeys(SEMANTIC_EQUIVALENCE_METRICS, 0.0),
+    ))
+    assert report["accepted"] is True
+    assert report["families"] == list(families)
+    return _bind(report)
+
+
+@pytest.mark.parametrize("change", [
+    "complete", "result-key-order", "low-measurement-retained",
+    "omit-low-result", "replace-selected-candidate", "missing-roster",
+    "duplicate-roster", "only-headline-scores",
+])
+def test_external_validity_keeps_the_produced_semantic_family_population(change):
+    evidence = _complete_evidence()
+    low = change in {"low-measurement-retained", "omit-low-result", "replace-selected-candidate"}
+    packet = _produced_semantic_family_packet(lower_tdfol=low)
+    families = packet["family_results"]
+    if change == "result-key-order":
+        packet["family_results"] = dict(reversed(list(families.items())))
+    if low:
+        assert families["tdfol"]["after"]["scores"]["decompiler_round_trip_preservation"] < 1.0
+    if change == "omit-low-result":
+        del families["tdfol"]
+    elif change == "replace-selected-candidate":
+        families["tdfol"]["after"] = families["deontic"]["after"]
+    elif change == "missing-roster":
+        del packet["families"]
+    elif change == "duplicate-roster":
+        packet["families"].append("deontic")
+    elif change == "only-headline-scores":
+        packet["scores"] = dict(families["deontic"]["after"]["scores"])
+        del packet["families"]
+        del packet["family_results"]
+
+    evidence["evidence"]["semantic_metrics"] = packet
+    direct = external_validity_promotion_gate(evidence)
+    replayed = _compiler_population_replay({"external_validity": evidence})
+
+    assert replayed.to_dict() == direct.to_dict()
+    assert direct.accepted is (change in {"complete", "result-key-order"})
+    if change == "low-measurement-retained":
+        assert any(failure.startswith("semantic_metrics:metric_below_threshold:decompiler_round_trip_preservation:")
+                   for failure in direct.failures)
+    elif not direct.accepted:
+        assert "semantic_metrics:family_population_mismatch" in direct.failures
+        assert direct.metrics["evidence_complete"] is False

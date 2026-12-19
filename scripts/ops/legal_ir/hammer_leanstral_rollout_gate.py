@@ -3219,6 +3219,9 @@ def _semantic_metric_failures(
         (LEGAL_IR_SEMANTIC_METRICS_SCHEMA_VERSION,),
     )
     failures.extend(_status_failures("semantic_metrics", packet))
+    has_comparison = "families" in packet or packet.get("hard_promotion_gate") is True
+    if has_comparison and not _semantic_family_population_matches(packet):
+        failures.append("semantic_metrics:family_population_mismatch")
     values, incomplete_families = _semantic_scores(packet)
     failures.extend(f"semantic_metrics:family_evidence_incomplete:{family}" for family in incomplete_families)
     details: dict[str, Any] = {
@@ -3235,6 +3238,25 @@ def _semantic_metric_failures(
                 f"{value:g}<{cfg.min_semantic_score:g}"
             )
     return failures, [], details
+
+
+def _semantic_family_population_matches(packet: Mapping[str, Any]) -> bool:
+    families = packet.get("families")
+    results = packet.get("family_results")
+    if (not isinstance(families, list) or not families
+            or any(type(family) is not str or not family.strip() for family in families)
+            or len(set(families)) != len(families)
+            or not isinstance(results, Mapping) or set(results) != set(families)):
+        return False
+    for family in families:
+        comparison = results[family]
+        if not isinstance(comparison, Mapping) or comparison.get("family") != family:
+            return False
+        for arm in ("before", "after"):
+            observation = comparison.get(arm)
+            if not isinstance(observation, Mapping) or observation.get("family") != family:
+                return False
+    return True
 
 
 def _typed_decoding_failures(

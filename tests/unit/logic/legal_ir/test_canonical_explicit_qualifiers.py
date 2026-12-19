@@ -736,3 +736,53 @@ def test_independent_complete_match_preserves_recipient_boundary(profile, action
         assert typed.canonical_ir == independent.canonical_ir
         rule, = independent.canonical_ir.rules
         assert (rule.action, rule.object, rule.temporal) == (action, object_atom, temporal)
+
+
+@pytest.mark.parametrize("profile", [
+    subject.PROFILE,
+    subject.EXPLICIT_PARAPHRASE_PROFILE,
+    subject.CALENDAR_DATE_QUALIFIER_PROFILE,
+    subject.CALENDAR_DATE_SOURCE_QUALIFIER_PROFILE,
+])
+@pytest.mark.parametrize(("action", "object_atom", "temporal", "conditions", "exceptions", "needs_approval_scope"), [
+    pytest.param("file", "notice_only_with_the_approval_of_the_director", (), (), (), True, id="approval"),
+    pytest.param("file", "notice_only_with_prior_written_consent_from_the_registrar", (), (), (), True, id="consent"),
+    pytest.param("file_notice_only", "with_prior_authorization", (), (), (), True, id="across-atoms"),
+    pytest.param("file", "notice_only_with_prior_permission", ("within_48_hours",), (), ("emergency",),
+                 True, id="permission-before-deadline-and-exception"),
+    pytest.param("file", "approval_document", (), (), (), False, id="approval-noun"),
+    pytest.param("file", "notice_only_with_blue_ink", (), (), (), False, id="ordinary-with-phrase"),
+    pytest.param("file", "notice", (), ("prior_approval_is_granted",), (), False, id="ordinary-condition"),
+    pytest.param("file", "notice", (), ("the_clerk_acts_only_with_approval",), (), False,
+                 id="approval-words-inside-condition"),
+])
+def test_independent_approval_necessity_preserves_scope_boundary(
+    profile, action, object_atom, temporal, conditions, exceptions, needs_approval_scope,
+):
+    from ipfs_datasets_py.logic.legal_ir.canonical_compiler import TypedDeonticCanonicalCompiler
+
+    parts = ["Agency may", action, object_atom, *temporal]
+    if conditions:
+        parts.extend(("if", conditions[0]))
+    if exceptions:
+        parts.extend(("unless", exceptions[0]))
+    source = " ".join(parts).replace("_", " ") + "."
+    request = CompilerRequest(
+        source, "approval-scope-boundary",
+        CanonicalAtomVocabulary(("agency",), (action,), (object_atom,), (*temporal, *conditions, *exceptions)),
+    )
+    result = subject.ExplicitQualifierCanonicalCompiler(profile=profile).compile(request)
+    if needs_approval_scope:
+        typed = TypedDeonticCanonicalCompiler().compile(request)
+        assert typed.status is result.status is OperationStatus.ABSTAINED
+        assert "typed_deontic.approval_necessity_unresolved" in [item.code for item in typed.unsupported_semantics]
+        assert result.canonical_ir is None and result.source_map == () and result.component_trace == ()
+        assert result.provenance["complete_source_consumption"] is False
+        assert [item.code for item in result.unsupported_semantics] == [
+            "explicit_qualifier.approval_necessity_unresolved",
+        ]
+    else:
+        assert result.status is OperationStatus.SUCCESS
+        rule, = result.canonical_ir.rules
+        assert (rule.action, rule.object) == (action, object_atom)
+        assert (rule.temporal, rule.conditions, rule.exceptions) == (temporal, conditions, exceptions)

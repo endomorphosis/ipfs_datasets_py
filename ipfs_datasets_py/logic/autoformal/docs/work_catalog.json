@@ -42408,6 +42408,17 @@
       "required_for_catalog_check": false,
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY",
       "scope": "Completed managed source-only envelope and standard comparison on three fictional queries."
+    },
+    {
+      "evidence_ordinal": 761,
+      "id": "matched-rich-layouts-and-approval-scope-20261219",
+      "path": "/home/barberb/codex-recovery/2026-12-16/verified-rich-layout-four-panels-X5p4uuut/matched-rich-layouts-and-approval-scope-20261219.json",
+      "observed_bytes": 13582,
+      "observed_sha256": "589202b7ef0f3bd77243b85c2304932613bb90cbc4656d2f8baf79f5a78934a5",
+      "root": "artifact_workspace",
+      "required_for_catalog_check": false,
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY",
+      "scope": "Matched fictional decoder layouts, preserved approval requirements and complete family evidence."
     }
   ]
 }

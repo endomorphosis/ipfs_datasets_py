@@ -15178,3 +15178,22 @@ The combined producer and evaluator suite passed 67 local cases. The controls ex
 The pointwise preservation reader now verifies that a successful receipt retains the local Member bound and the Detail-to-Member inclusion as premises. A failed build reports that preservation remains unverified and keeps both premises visible. Three local cases reproduced the previous mismatch, and all 16 selected software checks passed after the fix. The original 23-member AArch64 packet passed the updated reader offline.
 
 The reviewed span consumer also passed four independent fictional tests of matching and crossed source-history and meaning packages in both training and held-out evaluation. The crossed packages were refused before callback despite unchanged wording, typed expression and split. Fresh Native validation, the field-layout experiment and real statutory admission remain pending.
+
+### Compare two Llama layouts with and without full reviewed TRAIN context
+
+Both rich-context arms closed and were independently checked with the original source-only pair. The published evaluator replayed four contrasts across the same frozen fictional heldout component, checkpoint, tokenizer and per-row budgets. The full context used the same selected TRAIN content on each layout. All four arms produced zero exact complete targets. Evaluation process CPU time and observed emitted tokens were:
+
+| Context | Prompt layout | CPU seconds | Emitted tokens | Exact targets |
+| --- | --- | ---: | ---: | ---: |
+| Full TRAIN context | field-layouts | 93.03 | 11 | 0/3 |
+| Full TRAIN context | standard | 90.30 | 16 | 0/3 |
+| Source only | field-layouts | 51.32 | 224 | 0/3 |
+| Source only | standard | 49.00 | 256 | 0/3 |
+
+The separate paired source-only envelope trace used a tokenizer whose canonical targets needed 2,004, 2,479 and 3,136 body tokens, all within the configured token cap. The envelope emitted 102–106 per case and never reached EOS. One trace repeated the same argument-role object five times. This identifies output coverage and repetition on the frozen zero-update checkpoint. A checkpoint trained to emit the complete target within budget remains an open experiment, as does evaluation with independently reviewed statutory examples.
+
+### Preserve necessary approval scope and the full semantic family population
+
+The independent compiler and source-withheld renderer refuse selected clauses whose flat form would hide an explicit only-with-approval requirement. The guard covers the selected predicate and fronted qualification without scanning quoted titles or replacing separately represented conditions. The typed production path retained its prior behavior. All 1,455 owning cases passed.
+
+The semantic promotion gate now binds the detailed report's declared families to the complete result roster and checks the selected candidate identity per family. Dropping the single low-scoring family from a producer-generated fictional report previously allowed the saved CLI to pass. It now refuses the population mismatch. The intact low-score report stayed refused and the prior summary-only read path remains available. All 224 selected gate cases passed.

@@ -49,6 +49,7 @@ from ipfs_datasets_py.logic.legal_ir.canonical_contracts import (
     has_named_calendar_date_prefix,
 )
 from ipfs_datasets_py.logic.legal_ir.canonical_source_guards import (
+    APPROVAL_NECESSITY_UNRESOLVED,
     DAY_COUNT_MODIFIER_UNREPRESENTED,
     _opaque_quoted_view,
     _quoted_mask,
@@ -205,6 +206,7 @@ def _phrase_in_text(text: str, phrase: str) -> bool:
 
 def _require_unambiguous_clause_boundaries(sentence: str, parts: list[tuple[str, str]]) -> None:
     """Keep opaque surfaces and independently typed clause boundaries separate."""
+    from ipfs_datasets_py.logic.deontic.ir import approval_requirement_span
     from ipfs_datasets_py.logic.deontic.utils.deontic_parser import (
         _mental_state,
         extract_action_recipient,
@@ -288,10 +290,18 @@ def _require_unambiguous_clause_boundaries(sentence: str, parts: list[tuple[str,
     )
 
     modal_start = len(actor) + 1
+    modal_end = modal_start + len(surfaces["modality"])
+    action_start = modal_end + 1
     field_spans = {
         "subject": (0, len(actor)),
-        "modal": (modal_start, modal_start + len(surfaces["modality"])),
+        "modal": (modal_start, modal_end),
+        "action": (action_start, action_start + len(predicate)),
     }
+    if approval_requirement_span(sentence, field_spans, predicate) is not None:
+        raise _UnsupportedQualifierSurface(
+            "rule", APPROVAL_NECESSITY_UNRESOLVED,
+            message="The flat canonical rule cannot determine the scope of this approval requirement.",
+        )
     if has_unrepresented_actor_participation(
         sentence, support_span=(0, len(sentence)), field_spans=field_spans,
     ):
