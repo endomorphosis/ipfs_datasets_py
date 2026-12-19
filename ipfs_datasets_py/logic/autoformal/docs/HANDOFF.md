@@ -15088,3 +15088,11 @@ V4 retrieval scoring validates every physical ranked row and its producer digest
 The source-only envelope worker fixture now obtains lifecycle pins from its selected generation profile. The source-only and rich callers and their saved readback controls passed in the 29-case composed run.
 
 The standard arm on three signed fictional holdouts emitted 233 tokens and returned two incomplete outputs and one invalid output, with zero exact complete targets. The envelope arm received no lease in the matched window or the later capacity check. The saved baseline can be paired with a future envelope observation on these exact bytes. This run establishes no comparative or statutory quality.
+
+### Durable proof-feedback writes and replay exports
+
+The existing store and JSONL replay exporter sync file data before atomic publication. On POSIX storage they now sync the containing directory and its ancestors within the output filesystem before acknowledging success. A retry of an exact duplicate also performs the directory sync. This covers directory creation by another writer or a previous interrupted attempt. A sync error propagates, and the published bytes remain available for an idempotent retry. The Windows write path continues to use its file sync and atomic publication.
+
+Five controls reproduced the missing directory sync. The final local cohort passed 952 feedback-store, trusted updater, replay and ablation tests, including injected sync errors and a simulated filesystem boundary. These controls exercise write ordering and retries. Keep persistent attempt storage or the existing verified archive handoff for material that must outlive scratch cleanup.
+
+The current verifier at `142172646` also replayed two retained AArch64 Lean receipts. The offline replay verified the saved zero-axiom reports, exact cold and warm cache reads, and thirteen rejected identity changes. The fresh Native check and the pending rich-context field-layout run still depend on scheduler admission.
