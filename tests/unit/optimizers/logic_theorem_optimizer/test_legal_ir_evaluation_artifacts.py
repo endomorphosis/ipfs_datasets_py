@@ -7041,11 +7041,25 @@ def _compare_qwen_context(source, rich, **split_manifests):
         expected_reviewed_context_sha256=_producer_digest(rich.to_dict()), **split_manifests)
 
 
+def _assert_matched_context_token_observations(report, rich):
+    receipt = rich.metadata["source_generation_observation"]["last_call"]["input_receipt"]
+    expected = [{"id": row["id"], "tokens_including_bos_eos": row["context_tokens_including_bos_eos"]}
+                for row in receipt["row_commitments"]]
+    assert report["supplied_context_token_observations"] == {
+        "scope": "saved_standalone_context_tokens_including_bos_eos",
+        "before": {"total_tokens": 0, "rows": [
+            {"id": row["id"], "tokens_including_bos_eos": 0} for row in expected]},
+        "after": {"total_tokens": sum(row["tokens_including_bos_eos"] for row in expected),
+                  "rows": expected},
+    }
+
+
 def test_reviewed_Qwen2_compares_source_and_TRAIN_context_on_the_same_pair(
         reviewed_Qwen2_context_comparison_panels, tmp_path):
     panels = reviewed_Qwen2_context_comparison_panels
     report = _compare_qwen_context(panels.source, panels.rich, **panels.splits)
     assert report["schema"] == "reviewed-qwen-context-comparison/v1"
+    _assert_matched_context_token_observations(report, panels.rich)
     assert report["denominator"] == report["paired_exactness_transitions"]["denominator"] == 3
     assert report["proof_authority"] is report["loaded_checkpoint_identity_verified"] is False
     for arm in ("before", "after"):
@@ -7123,6 +7137,7 @@ def test_reviewed_llama_replays_matched_source_and_TRAIN_context(reviewed_llama_
     source, rich, operands = reviewed_llama_context_replay_panels
     report = _compare_llama_context(source, rich, **operands)
     assert report["schema"] == "reviewed-llama-context-comparison/v1"
+    _assert_matched_context_token_observations(report, rich)
     assert report["denominator"] == report["paired_exactness_transitions"]["denominator"] == 3
     assert report["reviewed_context_records_sha256"] == operands["expected_reviewed_context_records_sha256"]
     assert report["proof_authority"] is report["loaded_checkpoint_identity_verified"] is False

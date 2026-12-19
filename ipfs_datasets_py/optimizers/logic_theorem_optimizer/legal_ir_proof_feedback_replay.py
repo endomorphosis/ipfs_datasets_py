@@ -637,7 +637,7 @@ def _candidate_from_mapping(
 
 @dataclass(frozen=True, slots=True)
 class HistoricalHammerInventory:
-    """Source-free inventory of all supplied historical cycle files."""
+    """Source-free inventory with one row per historical obligation content address."""
 
     obligations: tuple[HistoricalHammerObligation, ...]
     cycle_file_count: int
@@ -1955,6 +1955,8 @@ class HistoricalHammerProofFeedbackReplay:
         )
         self.policy.validate_inventory(inventory)
         inventory = replace(inventory, obligations=tuple(item._checked_copy() for item in inventory.obligations))
+        if len({item.content_address for item in inventory.obligations}) != inventory.unique_obligation_count:
+            raise HistoricalHammerInventoryError("duplicate obligation content address in replay inventory")
         outcomes: dict[str, HistoricalHammerReplayOutcome] = {}
         self._checkpoint(inventory, outcomes.values())
 

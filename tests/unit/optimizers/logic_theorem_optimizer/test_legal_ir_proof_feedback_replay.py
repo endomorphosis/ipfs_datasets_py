@@ -624,6 +624,56 @@ def test_known_inventory_counts_can_be_enforced_before_execution(tmp_path):
     assert called is False
 
 
+@pytest.mark.parametrize("expected_unique_count", [None, 2])
+def test_direct_replay_inventory_refuses_duplicate_obligation_addresses(tmp_path, expected_unique_count):
+    _, inventory = _inventory(
+        tmp_path,
+        statements=("must_log(Clerk, Notice)", "must_archive(Clerk, Notice)"),
+    )
+    first, second = inventory.obligations
+    assert first.content_address != second.content_address
+    # Simulate combining two separately prepared inventory fragments that
+    # include the same obligation. Their occurrence count is still two.
+    duplicate = replace(inventory, obligations=(first, first))
+    calls = []
+
+    def executor(candidate, context):
+        calls.append(candidate.content_address)
+        raise TimeoutError("fictional test executor did not return a result")
+
+    state = tmp_path / "state"
+    coordinator = HistoricalHammerProofFeedbackReplay(
+        executor, state_dir=state,
+        policy=_policy(expected_unique_obligation_count=expected_unique_count, max_workers=1),
+    )
+    with pytest.raises(HistoricalHammerInventoryError, match="duplicate obligation content address"):
+        coordinator.run(duplicate)
+    assert calls == []
+    assert not state.exists()
+
+
+def test_replay_inventory_counts_a_timeout_for_each_unique_enrolled_obligation(tmp_path):
+    _, inventory = _inventory(tmp_path, statements=("must_log(Clerk, Notice)",) * 2)
+    calls = []
+
+    def executor(candidate, context):
+        calls.append(candidate.content_address)
+        raise TimeoutError("fictional test executor did not return a result")
+
+    coordinator = HistoricalHammerProofFeedbackReplay(
+        executor, state_dir=tmp_path / "state",
+        policy=_policy(expected_unique_obligation_count=1, max_workers=1),
+    )
+    report = coordinator.run(inventory).to_dict()
+    assert calls == [inventory.obligations[0].content_address]
+    assert inventory.obligations[0].occurrence_count == 2
+    assert report["inventory"]["obligation_occurrence_count"] == 2
+    assert report["inventory"]["duplicate_occurrence_count"] == 1
+    assert report["inventory"]["unique_obligation_count"] == report["replayed_obligation_count"] == 1
+    assert report["failure_counts"] == {"timeout": 1}
+    assert report["trusted_feedback_count"] == 0
+
+
 def test_jsonl_inputs_are_supported_and_malformed_input_fails_closed(tmp_path):
     source = tmp_path / "cycles.jsonl"
     source.write_text(

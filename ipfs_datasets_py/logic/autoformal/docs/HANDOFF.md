@@ -13569,6 +13569,12 @@ External benchmarks award source-anchor coverage only for a valid nonempty range
 
 The rich-context fixture now includes both governing definitions in its signed TRAIN split. The original custody check refused before ranking because those definition sources were absent. The repaired fixture keeps the same ranked examples and the same family exclusion. Five local cases passed on the current review and report-transport code. Direct and rich FP32 rankings agree under ambient BF16 autocast, and independent replay checks the eligible order, scores, weights and context. The fixture used zero optimizer updates.
 
+Source correspondence accepts package-relative relational reports in the sampled Object, parent Object, and mixed parent routes. Three controls reproduced refusal of the portable profile. After the fix, 146 correspondence cases and three downstream review cases passed. A second installation opened the unchanged mixed report with 111 typed targets and prepared 14 unsigned review obligations and five Lean obligations. The physical parent was fictional and the Lean project stayed uncompiled. The historical Object Lake adapter continues to use the local report profile.
+
+Historical replay now requires unique obligation addresses in a validated inventory before dispatch. The existing loader still combines repeated occurrences, and a timeout for an enrolled address stays in the replay denominator. Two controls reproduced the collapsed denominator and all twelve selected tests passed with the fix.
+
+Matched decoder reports expose the supplied context token counts per query and per panel. In the saved Qwen comparison, the source-only panel supplied zero separate context tokens and the rich panel supplied 17,481 across its three queries, including standalone tokenizer boundary markers. These counts describe supplied context and leave full prompt and compute accounting separate. Ten local saved-replay tests passed.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer

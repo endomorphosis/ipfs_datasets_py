@@ -2615,6 +2615,17 @@ def _compare_reviewed_context_profiles(
     result["scope"] = "paired_source_only_and_reviewed_TRAIN_context_on_one_frozen_heldout_component"
     result["producer_route"] = "normal_source_and_reviewed_train_context"
     result["reviewed_context_records_sha256"] = expected_reviewed_context_records_sha256
+    source_rows = result["before_source_generation"]["input_receipt"]["row_commitments"]
+    rich_rows = result["after_source_generation"]["input_receipt"]["row_commitments"]
+    observed_context = [{"id": row["id"], "tokens_including_bos_eos": row["context_tokens_including_bos_eos"]}
+                        for row in rich_rows]
+    result["supplied_context_token_observations"] = {
+        "scope": "saved_standalone_context_tokens_including_bos_eos",
+        "before": {"total_tokens": 0, "rows": [
+            {"id": row["id"], "tokens_including_bos_eos": 0} for row in source_rows]},
+        "after": {"total_tokens": sum(row["tokens_including_bos_eos"] for row in observed_context),
+                  "rows": observed_context},
+    }
     del result["retention_rate"]
     return result
 
