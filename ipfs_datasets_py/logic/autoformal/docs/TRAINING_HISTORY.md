@@ -557,6 +557,48 @@ and its source. The rule arm reconstructs its own grammar. Opaque words,
 identity of predicates and legal scope still require assumptions.
 Keep the opened holdout for reporting only.
 
+### Extension for ambiguous enumerations
+
+The [enumeration inputs and receipts](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/d4795c1b887b046001840275908299c93f900f0d/releases/uslm-119-102-files-v1/evidence/enumeration)
+preserve missing connectors as alternatives. Of 6,382 candidate groups,
+3,231 entered training, 245 validation, 115 canary and 138 holdout.
+The other groups were unbound (2,086), previously exposed (263),
+overlapping (188) or redundant (116). The combined overlap check also
+flagged 12 older list examples, which remain visible in the audit.
+
+We continued the width-128 list checkpoint on both directions of the
+3,231 new examples and 769 prior training examples. Three epochs gave
+375 optimizer steps. Finite witnesses separated 2,538 training examples
+from two alternatives apiece. The other 693 supplied no contrastive
+reward. A second matched step sequence compared reward weight zero and
+0.1, with a third arm halfway between their weights.
+
+| Arm | Validation joint / 245 | Canary joint / 115 | Holdout forward / 138 | Holdout reverse / 138 | Holdout joint / 138 | Through Lean / 138 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Frozen list on wider spelling | 0 | 1 | 2 | 13 | 2 | 2 |
+| Supervised continuation | 171 | 76 | 107 | 110 | 96 | 96 |
+| Matched update | 176 | 82 | 108 | 112 | 98 | 99 |
+| Witness-weighted update | 176 | 83 | 108 | 112 | 98 | 99 |
+| Halfway interpolation | 176 | 83 | 108 | 112 | 98 | 99 |
+
+Validation selected the matched arm before canary and holdout.
+The last three arms tied on joint holdout recovery. This run supplies
+no incremental gain from witness weighting or interpolation there.
+On the original 1,346-row validation set the selected extension gained
+18 joint matches but lost 13 previously exact ones. Keep the original
+model for the original grammar. The new selection is for the wider
+grammar only. The [public replay](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/ce1f89a20b6896d7c94b1ecbcd09a5214c12d2ac/releases/uslm-119-102-files-v1/evidence/paired/README.md)
+reproduced both validation profiles.
+
+A separate proof policy enrolled 52 training examples. For the 21 with
+two exact directions, the 33-byte reuse proof and the 125-byte proof by
+directions targeted the same statement. Shorter checked proofs increased
+the reuse probability from 0.5 to 0.68504. The 21 updates changed the
+proof recipe only. There were 108 training and 787 evaluation axiom
+reports including readback checks. No meaning was selected. The assisted
+printer fixture and the first failed policy comparison are retained
+separately. Only the second fit completed the locked evaluation.
+
 ## Conditional clause decoder
 
 The [release CLI](guides/uscode_source_coordinates.md#joint-scope-and-modality)

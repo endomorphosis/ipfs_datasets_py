@@ -7,7 +7,7 @@
 [Compare two modal clauses in one passage](docs/guides/uscode_source_coordinates.md#two-clauses-with-a-shared-subject)
 to test when two readings can share an interpretation and how to keep
 their source offsets. The narrow profile reached 491 fit examples.
-The proposed shared subject still needs independent review.
+The proposed shared subject remains an unconfirmed reading.
 
 [Check repeated wording against source order](docs/guides/uscode_source_coordinates.md#recovering-repeated-wording-in-order)
 when multiple passages have the same text. Keep the original position
@@ -33,6 +33,13 @@ can be navigated from current block and sentence coordinates. This replay
 retains multiple matches and does not use old flags as labels.
 
 ## Self-supervised U.S. Code formalization
+
+[Download a pretrained model, generate Lean and reconstruct the wording](docs/guides/uscode_source_coordinates.md#use-the-pretrained-uslm-models-and-plain-lean-sources).
+The [model card](https://huggingface.co/Publicus/legal-ir-autoencoder) includes verified CPU inference,
+fine-tuning and resume commands for 13 profiles. The [dataset](https://huggingface.co/datasets/Publicus/autoformalization-artifacts)
+contains the plain Lean source tree, example pairs and reproducible
+validation. The 58 normalized books have exact deterministic readback.
+The learned models cover restricted grammars.
 
 [Replay the restriction decoder](docs/guides/uscode_source_coordinates.md#checking-recovery-of-instrument-restrictions)
 from seven pinned archives. The shared command checks the training

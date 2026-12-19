@@ -108,7 +108,10 @@ local copies. Archival does not grant approval for training or legal use.
 
 Use the [release tool](../../../../scripts/ops/legal_ir/run_uscode_formal_logic.py)
 for a complete versioned USLM recovery bundle. The directory must contain
-the pinned manifest, index, README and all compressed shards. Pick the
+the pinned manifest, index, README and every declared file. New
+`uslm-119-102-files-manifest/v2` bundles preserve individual Lean
+sources, tables and checkpoint JSON at their relative paths. The v1
+archive reader remains available for historical recovery. Pick the
 release and manifest from the worker's retained record. Use a distinct
 release for a changed payload. Check the contents for disclosure before
 staging. The next run of the configured publisher can upload the files.
@@ -140,6 +143,13 @@ or dataset repository is eligible. This command works offline.
 Workers keep separate temporary checkouts. They can share the outbox.
 The publisher does not crawl training directories, merge uncommitted
 edits or select a checkpoint on behalf of another worker.
+
+The [public model download](guides/uscode_source_coordinates.md#use-the-pretrained-uslm-models-and-plain-lean-sources)
+is a curated selection across releases. Its `downloads.json` lists payloads
+from two pinned repositories. Pass that file to `checkpoint_hub.py`.
+The worker command above takes a complete recovery bundle with a separate
+`manifest.json`. Both preserve the split between stored proof artifacts,
+learned inference, proof replay and training eligibility.
 
 ## Reuse ipfs_uscode offline
 

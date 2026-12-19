@@ -1,5 +1,613 @@
 {
   "profile": "USLM-119-102-ground-v1",
+  "public_files_v1": {
+    "schema": "uslm-119-102-public-files-observation/v1",
+    "release": "releases/uslm-119-102-files-v1",
+    "source_commit": "2843928807ee7140217decdb394862e0a576fa2a",
+    "merged_code": "ae319d8f63476f05bdb16fdabbcf1b81317cd9e1",
+    "parent": "b55df9684d641f4976bd0621a53cbcbcac85669e",
+    "toolchain": "leanprover/lean4:v4.34.1",
+    "model": {
+      "repo": "Publicus/legal-ir-autoencoder",
+      "card_revision": "84c55ea488eb49223cba3d2dee3c77b15334cdbb",
+      "card_sha256": "82572aab261abb46cb79402be61737606788875fedb01c8ba1df949d8bd3001f",
+      "preserved_files": 8997,
+      "payloads": 564,
+      "part_receipts": 31,
+      "files": 595,
+      "parts_sha256": "82f00418435923f6a912678c9f192dd821d2114fea787c90e3d3f77bad0722a8",
+      "areas": {
+        "checkpoint_hub.py": 1,
+        "downloads.json": 1,
+        "demo": 43,
+        "checkpoints": 460,
+        "runtime": 59
+      }
+    },
+    "dataset": {
+      "repo": "Publicus/autoformalization-artifacts",
+      "card_revision": "07cf79d343369e581ae28e7bd8d9011fd3ca54af",
+      "card_sha256": "7a6f9f4f87a375e37cf9e8ce656910d632ccd2c49fe4f95c3c880f1c59e1b77c",
+      "preserved_files": 2759,
+      "payloads": 1237,
+      "part_receipts": 15,
+      "files": 1252,
+      "parts_sha256": "9975855962869c0a5456ca7b740eddde8c3db0cadad13ac4124fd7c77dcc6142",
+      "areas": {
+        "corpus": 6,
+        "evidence": 111,
+        "lean": 1041,
+        "examples": 39,
+        "pairs": 40
+      }
+    },
+    "partial_download": {
+      "bootstrap_revision": "bae37bde73f4de86fbb4d5c6e4b749897e32a074",
+      "client_sha256": "c3770d9754fd2fe2837003a9a2136a2e9ddde6dcaac4fc592016d3684c9c5e93",
+      "download_manifest_sha256": "6dd6764f8ed13379527dca8dfdd39fb68a6d80ae0a3a0afb07cd0b49423781be",
+      "versions": {
+        "dataset": "b67cdfdac96effd75ec0c4461230c48ebf53bb58",
+        "model": "ae2f467357cce05bd675f2e34f13cf81a7498ed5"
+      },
+      "files": 510,
+      "bytes": 637188702,
+      "anonymous_verified": true,
+      "training_example_sha256": "2877c30a5730031ff0e6a3e5ae461309cae5a19f965530e019f3ac3c5ab5a666",
+      "complete_model_selections": 12,
+      "dependencies": 5,
+      "license": "8486a10c4393cee1c25392769ddd3b2d6c242d6ec7928e1414efff7dfb2f07ef"
+    },
+    "dataset_loader": {
+      "all_rows_match": true,
+      "counts": {
+        "train": 85149,
+        "validation": 5558
+      },
+      "default": "ground",
+      "profiles": [
+        "ground",
+        "definition",
+        "clause",
+        "list",
+        "enumeration",
+        "action",
+        "attribution",
+        "instrument",
+        "quantity",
+        "chain",
+        "class",
+        "noun",
+        "tree"
+      ],
+      "revision": "07cf79d343369e581ae28e7bd8d9011fd3ca54af",
+      "version": "5.2.0"
+    },
+    "checkpoints": {
+      "paired_copy": 439,
+      "policy": 16,
+      "span_decoder": 2
+    },
+    "plain_lean": {
+      "paths": 969,
+      "core": 239,
+      "runs": 708,
+      "example_files": 13,
+      "enumeration_files": 8,
+      "body_reader": 1,
+      "tsv_inputs": 80,
+      "index_sha256": "e87934598b1aed7ae045ed8bf1da74012978813d0b2d87c9fdb9c0138a034723"
+    },
+    "bodies": {
+      "receipt_sha256": "5651b162f2224418e13606c9aa02955c583ae2958e105c6876174057acaf2986",
+      "replay_sha256": "b81151aac284c3d955eb117eae84f915458c0f71f4d5ed2ae42f99d6735b07d6",
+      "modules": 61,
+      "exact_objects": 61,
+      "exact_views": 58,
+      "normalization": "USLM-body-except-footnote-markers-fold-whitespace-LF/v2",
+      "counts": {
+        "blocks": 692662,
+        "rows": 852898,
+        "modal": 121548,
+        "modal_open": 77671,
+        "b": 872
+      },
+      "docs_command_checks": [
+        "lean Example.lean",
+        "lake build legal",
+        "lake env lean --run Reconstruct.lean"
+      ],
+      "docs_views": 58
+    },
+    "clean_lake": {
+      "summary_sha256": "39eb6b666ee011271a23bec5285fac086bf322d778d5ac785c7dde309fab2ab3",
+      "native_compilation_passed": true,
+      "reports_without_axioms": 84819,
+      "source_files": 239,
+      "modules_checked": 239,
+      "objects_byte_identical_to_historical": 0,
+      "warnings": 154,
+      "absent": 0,
+      "unexpected": 0,
+      "historical_build_groups": 32
+    },
+    "neural": {
+      "replay_revision": "ce1f89a20b6896d7c94b1ecbcd09a5214c12d2ac",
+      "metrics_sha256": "8e5cf9b297000ba1b6ccc29ccb357d41442af9e2b6013b671def4505ad2d810a",
+      "reproduction_sha256": "8a5b02b447ac1541107ca97b79628e236489eb70dfe84d4a7748b4cb5ad4dac0",
+      "replayed_profiles": 13,
+      "validation_counts": {
+        "both_exact": 5238,
+        "decode_exact": 5352,
+        "decode_generated": 5450,
+        "decode_invalid_or_incomplete_output": 51,
+        "decode_invalid_prediction": 57,
+        "encode_exact": 5310,
+        "encode_generated": 5435,
+        "encode_invalid_or_incomplete_output": 68,
+        "encode_invalid_prediction": 55,
+        "rows": 5558,
+        "through_lean_exact": 5277,
+        "through_text_exact": 5249
+      },
+      "profiles": {
+        "action": {
+          "train": 3496,
+          "rows": 317,
+          "encode_exact": 287,
+          "decode_exact": 281,
+          "both_exact": 275,
+          "through_lean_exact": 278,
+          "through_text_exact": 286,
+          "nats_per_token": {
+            "decode": 0.14385710731406154,
+            "encode": 0.06525669239310601
+          },
+          "checkpoint": "7fd53099293edbdbad4eff4531df6f6be7fefa264db04e6158a59620f76b08d0"
+        },
+        "attribution": {
+          "train": 3756,
+          "rows": 239,
+          "encode_exact": 218,
+          "decode_exact": 225,
+          "both_exact": 216,
+          "through_lean_exact": 218,
+          "through_text_exact": 216,
+          "nats_per_token": {
+            "decode": 0.06066973833791475,
+            "encode": 0.03363799157225864
+          },
+          "checkpoint": "d0420c1654d3b681cbfd1c42aa4235b58bd8df22cf850644404b900dcabf4e30"
+        },
+        "chain": {
+          "train": 17865,
+          "rows": 1412,
+          "encode_exact": 1355,
+          "decode_exact": 1393,
+          "both_exact": 1350,
+          "through_lean_exact": 1379,
+          "through_text_exact": 1350,
+          "nats_per_token": {
+            "decode": 0.010140960074913425,
+            "encode": 0.01349709115499723
+          },
+          "checkpoint": "718e683507ac8b082450b67ece85f0aade1b662e18fc3330ed43750f33eaa70f"
+        },
+        "class": {
+          "train": 12742,
+          "rows": 694,
+          "encode_exact": 693,
+          "decode_exact": 694,
+          "both_exact": 693,
+          "through_lean_exact": 694,
+          "through_text_exact": 693,
+          "nats_per_token": {
+            "decode": 0.05505722325131131,
+            "encode": 0.01587372717471801
+          },
+          "checkpoint": "11f2837d366a91edbc284e26c7fea9e1e576ab1ad0922b921313b8124a4045f8"
+        },
+        "clause": {
+          "train": 5792,
+          "rows": 461,
+          "encode_exact": 435,
+          "decode_exact": 436,
+          "both_exact": 428,
+          "through_lean_exact": 429,
+          "through_text_exact": 428,
+          "nats_per_token": {
+            "decode": 0.05504085172880294,
+            "encode": 0.03084883850723862
+          },
+          "checkpoint": "d47e531611e34924bae175300452a1e773b4ab47d7e2ace3721e015c7765bdb5"
+        },
+        "definition": {
+          "train": 6044,
+          "rows": 434,
+          "encode_exact": 429,
+          "decode_exact": 428,
+          "both_exact": 426,
+          "through_lean_exact": 426,
+          "through_text_exact": 426,
+          "nats_per_token": {
+            "decode": 0.041146583100703564,
+            "encode": 0.036472592266076125
+          },
+          "checkpoint": "a22b262a3ca769b9a1986ece9a66e60db359ea4196dd15da1758f3ff72927510"
+        },
+        "enumeration": {
+          "train": 3231,
+          "rows": 245,
+          "encode_exact": 190,
+          "decode_exact": 200,
+          "both_exact": 176,
+          "through_lean_exact": 177,
+          "through_text_exact": 176,
+          "nats_per_token": {
+            "decode": 0.11514317580774097,
+            "encode": 0.08252014694768009
+          },
+          "checkpoint": "14405d183959b570bcd22a0eb098edc8e76cddad8ba9207ef5124e32f4948704"
+        },
+        "ground": {
+          "train": 76,
+          "rows": 8,
+          "encode_exact": 8,
+          "decode_exact": 8,
+          "both_exact": 8,
+          "through_lean_exact": 8,
+          "through_text_exact": 8,
+          "nats_per_token": {
+            "decode": 0.07069593667984009,
+            "encode": 0.05041447654366493
+          },
+          "checkpoint": "3de1823b043c9e5945797fb134bdf10fdae6a12e475dbeb5010fff360a620549"
+        },
+        "instrument": {
+          "train": 1204,
+          "rows": 106,
+          "encode_exact": 106,
+          "decode_exact": 106,
+          "both_exact": 106,
+          "through_lean_exact": 106,
+          "through_text_exact": 106,
+          "nats_per_token": {
+            "decode": 0.020008715594306854,
+            "encode": 0.007096425348989472
+          },
+          "checkpoint": "d0420c1654d3b681cbfd1c42aa4235b58bd8df22cf850644404b900dcabf4e30"
+        },
+        "list": {
+          "train": 17916,
+          "rows": 1346,
+          "encode_exact": 1298,
+          "decode_exact": 1289,
+          "both_exact": 1269,
+          "through_lean_exact": 1270,
+          "through_text_exact": 1269,
+          "nats_per_token": {
+            "decode": 0.028642515712661014,
+            "encode": 0.020523244413476163
+          },
+          "checkpoint": "246d0602e4f66c65fbf6729d265a741d892fae2cea47add3ae142a3c97c5ae59"
+        },
+        "noun": {
+          "train": 7798,
+          "rows": 158,
+          "encode_exact": 154,
+          "decode_exact": 155,
+          "both_exact": 154,
+          "through_lean_exact": 155,
+          "through_text_exact": 154,
+          "nats_per_token": {
+            "decode": 0.08069983080085297,
+            "encode": 0.04748032728100524
+          },
+          "checkpoint": "d22276dd8c5e8df6e332c16d02183e843f94745bcd4280a2dc64065f6f6c1751"
+        },
+        "quantity": {
+          "train": 428,
+          "rows": 41,
+          "encode_exact": 41,
+          "decode_exact": 41,
+          "both_exact": 41,
+          "through_lean_exact": 41,
+          "through_text_exact": 41,
+          "nats_per_token": {
+            "decode": 0.06657397583490465,
+            "encode": 0.05043955844033648
+          },
+          "checkpoint": "5fd170b406cbf68a3210d18dde36111427c124b30a07472e9aa1811fcb2495a5"
+        },
+        "tree": {
+          "train": 4801,
+          "rows": 97,
+          "encode_exact": 96,
+          "decode_exact": 96,
+          "both_exact": 96,
+          "through_lean_exact": 96,
+          "through_text_exact": 96,
+          "nats_per_token": {
+            "decode": 0.02663700189254505,
+            "encode": 0.024588728878547364
+          },
+          "checkpoint": "55eea3adb04d2401b945ad94d120a65048af3d074aea25c53abac5fa4ec28bd4"
+        }
+      },
+      "saved_profile_count": 12,
+      "saved": {
+        "by_row": {
+          "exact": 13916,
+          "generated": 14115,
+          "invalid_or_incomplete_output": 103,
+          "invalid_prediction": 80
+        },
+        "by_term": {
+          "exact": 13650,
+          "generated": 13849,
+          "invalid_or_incomplete_output": 103,
+          "invalid_prediction": 80
+        },
+        "distinct": 14032,
+        "rows": 14298,
+        "reference": "deterministic profile spelling of the saved input",
+        "training_eligible": false
+      },
+      "overlapping_profiles": true,
+      "validation_used_for_selection": true,
+      "new_test_set": false,
+      "holdout_read_for_continuation": false
+    },
+    "fit_examples": {
+      "reproduced_overlays": 28,
+      "commit": "a219553e5a5c66414c4c578c42e0eb95b4fd8977",
+      "weights_only_resume": true,
+      "ground_first_sha256": "13a4759063083e3a73498cc6d88b12a3cb20f5dc416917d033ecb3574794104c",
+      "ground_second_sha256": "49f5e217962d75d44da6df94a55aa8ffc147c6e4f99c469bb0803a9d27fb6b6b",
+      "examples_promoted": false
+    },
+    "admitted": false,
+    "meaning_selected": false,
+    "review_required": false,
+    "formalized": false,
+    "correct_translation_proved": false,
+    "provider_calls": 0
+  },
+  "enumeration_fit_v1": {
+    "receipt_sha256": "03f7868250b15f58428528e623b429b1ce99fc0b615d16471180239d786868f9",
+    "suite_sha256": "411ab2e71439541a5a101ec4d654a4d6566730c12f80c924bc954a607fcbb654",
+    "revision": "d4795c1b887b046001840275908299c93f900f0d",
+    "experiment_code": "817c3d5d19749d1b9caa5137f6412d09ac264fb7",
+    "source_dependencies": {
+      "checkpoint_sha256": "246d0602e4f66c65fbf6729d265a741d892fae2cea47add3ae142a3c97c5ae59",
+      "coordinates_sha256": "86b8e113e1f0d6e7302b505627b6a9179868ff4970e8360e1e50d16fed49e325",
+      "forecasts_sha256": "cf05b0e310482c7bfeb67f157704e0e77072a60bb78fbcca99c56303eadadfd0",
+      "model_sha256": "c8061d81f9051ee6ba8710ebd0bfc78121e1d00b8f500a7b862a6dcbaa2d6bd6",
+      "projections_sha256": "5f2df68c56819bd912cdedf43769999a2a07ea100d8c26fa902ba287414c2cb7",
+      "proof_sha256": "d1da75007fffeb028daa8832ff283d3f8922eb995de8504ff0b9d70f88cf6495",
+      "rebuilt_sha256": "402b3da0f96ba949086786fe95c0939a6ed9e65f62ba3bf162c5fadd6c689de4"
+    },
+    "counts": {
+      "canary": 115,
+      "holdout": 138,
+      "train": 3231,
+      "validation": 245
+    },
+    "exclusions": {
+      "exposed_title": 263,
+      "near_or_exact_overlap": 188,
+      "prior:canary:near_or_exact_overlap": 1,
+      "prior:holdout:near_or_exact_overlap": 1,
+      "prior:train:near_or_exact_overlap": 8,
+      "prior:validation:near_or_exact_overlap": 2,
+      "redundant_cluster": 116,
+      "unbound": 2086
+    },
+    "rehearsal": 769,
+    "lock": {
+      "admitted": false,
+      "applicability_verified": false,
+      "checkpoint_sha256": "14405d183959b570bcd22a0eb098edc8e76cddad8ba9207ef5124e32f4948704",
+      "cohort_sha256": "15ef4a51c941e72f95fd06c2f87c727a83784db4806846bf4326444f00e965bc",
+      "correct_translation_proved": false,
+      "formalized": false,
+      "independent_review_required": false,
+      "legal_gold": false,
+      "meaning_selected": false,
+      "policy_sha256": "3ff22d129f6ec1dbb34be4e56170189d7856ffcc17017046f6e2ad633a92c33c",
+      "protected_inference": false,
+      "provider_calls": 0,
+      "recipe": "reuse",
+      "review_required": false,
+      "selection_sha256": "15592bb535ce0b4ee4277ca693fa7cb628acf3800b90e352ed9cfcd513f973f9",
+      "source_semantics_verified": false,
+      "weights": "11a94be2d1828c632ff6c6f82bd8c7275a91ac122c05d4c79fc12a55f69bd424",
+      "winner": "matched",
+      "zero_shot_claim": false
+    },
+    "lock_sha256": "a0b9bea801fce5cd1d0472498aa9371873226008ef6a2fb32bf7c50165d06420",
+    "comparisons": {
+      "active_separation": 5076,
+      "family:condition": 34,
+      "family:definition": 8,
+      "family:modal": 5034,
+      "insufficient_witnesses": 693,
+      "screened": 3231,
+      "used": 2538
+    },
+    "original_list_retention": {
+      "gains": 18,
+      "losses": 13,
+      "replaced": false
+    },
+    "seconds": {
+      "evaluation": 110.44178841495886,
+      "policy": 10.181424808921292,
+      "preparation": 192.92906975001097,
+      "prior_validation": 67.08695512497798,
+      "training_and_selection": 282.62650231900625
+    },
+    "proof_policy": {
+      "enrolled": 52,
+      "eligible": 21,
+      "updates": 21,
+      "semantic_updates": 0,
+      "before": {
+        "directions": 0.5,
+        "reuse": 0.5
+      },
+      "after": {
+        "directions": 0.31496407693714606,
+        "reuse": 0.685035923062854
+      },
+      "proof_bytes": {
+        "reuse": 33,
+        "directions": 125
+      }
+    },
+    "arms": {
+      "frozen": {
+        "validation": {
+          "readings": 245,
+          "encode_exact": 1,
+          "decode_exact": 12,
+          "both_exact": 0,
+          "through_lean_exact": 0,
+          "preserved_text_wrong_roles": 0
+        },
+        "canary": {
+          "readings": 115,
+          "encode_exact": 1,
+          "decode_exact": 8,
+          "both_exact": 1,
+          "through_lean_exact": 1,
+          "preserved_text_wrong_roles": 0
+        },
+        "holdout": {
+          "readings": 138,
+          "encode_exact": 2,
+          "decode_exact": 13,
+          "both_exact": 2,
+          "through_lean_exact": 2,
+          "preserved_text_wrong_roles": 0
+        }
+      },
+      "adapted": {
+        "validation": {
+          "readings": 245,
+          "encode_exact": 189,
+          "decode_exact": 195,
+          "both_exact": 171,
+          "through_lean_exact": 172,
+          "preserved_text_wrong_roles": 0
+        },
+        "canary": {
+          "readings": 115,
+          "encode_exact": 87,
+          "decode_exact": 90,
+          "both_exact": 76,
+          "through_lean_exact": 76,
+          "preserved_text_wrong_roles": 0
+        },
+        "holdout": {
+          "readings": 138,
+          "encode_exact": 107,
+          "decode_exact": 110,
+          "both_exact": 96,
+          "through_lean_exact": 96,
+          "preserved_text_wrong_roles": 0
+        }
+      },
+      "matched": {
+        "validation": {
+          "readings": 245,
+          "encode_exact": 190,
+          "decode_exact": 200,
+          "both_exact": 176,
+          "through_lean_exact": 177,
+          "preserved_text_wrong_roles": 0
+        },
+        "canary": {
+          "readings": 115,
+          "encode_exact": 88,
+          "decode_exact": 97,
+          "both_exact": 82,
+          "through_lean_exact": 83,
+          "preserved_text_wrong_roles": 0
+        },
+        "holdout": {
+          "readings": 138,
+          "encode_exact": 108,
+          "decode_exact": 112,
+          "both_exact": 98,
+          "through_lean_exact": 99,
+          "preserved_text_wrong_roles": 0
+        }
+      },
+      "checked": {
+        "validation": {
+          "readings": 245,
+          "encode_exact": 190,
+          "decode_exact": 200,
+          "both_exact": 176,
+          "through_lean_exact": 177,
+          "preserved_text_wrong_roles": 0
+        },
+        "canary": {
+          "readings": 115,
+          "encode_exact": 88,
+          "decode_exact": 98,
+          "both_exact": 83,
+          "through_lean_exact": 84,
+          "preserved_text_wrong_roles": 0
+        },
+        "holdout": {
+          "readings": 138,
+          "encode_exact": 108,
+          "decode_exact": 112,
+          "both_exact": 98,
+          "through_lean_exact": 99,
+          "preserved_text_wrong_roles": 0
+        }
+      },
+      "half": {
+        "validation": {
+          "readings": 245,
+          "encode_exact": 190,
+          "decode_exact": 200,
+          "both_exact": 176,
+          "through_lean_exact": 177,
+          "preserved_text_wrong_roles": 0
+        },
+        "canary": {
+          "readings": 115,
+          "encode_exact": 88,
+          "decode_exact": 98,
+          "both_exact": 83,
+          "through_lean_exact": 84,
+          "preserved_text_wrong_roles": 0
+        },
+        "holdout": {
+          "readings": 138,
+          "encode_exact": 108,
+          "decode_exact": 112,
+          "both_exact": 98,
+          "through_lean_exact": 99,
+          "preserved_text_wrong_roles": 0
+        }
+      }
+    },
+    "training_axiom_reports": 108,
+    "evaluation_axiom_reports": 787,
+    "readbacks": 196,
+    "failed_prior_attempt": "enum-fit-01 policy representation mismatch before protected evaluation",
+    "assisted_fixture": "enum-fixture-01",
+    "admission": false,
+    "meaning_selected": false,
+    "review_required": false,
+    "formalized": false,
+    "correct_translation_proved": false,
+    "provider_calls": 0
+  },
   "paired_forecasts_v1": {
     "code": "aec6d98ae26b0b676b4522fe9b7ae87936078523",
     "merged_code": "4a09c859c45590d2536e4970379c22778de71213",

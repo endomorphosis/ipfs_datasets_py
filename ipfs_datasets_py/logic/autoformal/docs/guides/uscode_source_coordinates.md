@@ -478,6 +478,108 @@ can change the request fingerprints and theorem names. A matching
 byte count alone cannot transfer proof credit. Keep the original
 records and qualify any new outputs separately.
 
+## Use the pretrained USLM models and plain Lean sources
+
+Start from the [model card](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/84c55ea488eb49223cba3d2dee3c77b15334cdbb/README.md)
+and [dataset card](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/07cf79d343369e581ae28e7bd8d9011fd3ca54af/README.md).
+They include tested CPU commands, Python examples, source commitments and
+the 13 profile descriptions. Check `public_files_v1` in the existing
+[release record](../../../../../docs/autoformalization/evidence/legal-ir-uslm-119-102.json)
+for the pins and results. No historical archive or Hugging Face account is
+needed for the following example.
+
+In a fresh directory outside a checkout, run the following in Bash on
+Linux with Python 3.12. Inspect the client and runtime before use. The
+first example downloads about 7 MB of project files plus dependencies.
+
+```bash
+set -euo pipefail
+python3 -m venv env
+source env/bin/activate
+python -m pip install huggingface_hub==1.33.0
+export ROOT="$PWD/uslm"
+REL=releases/uslm-119-102-files-v1
+REV=bae37bde73f4de86fbb4d5c6e4b749897e32a074
+MANIFEST=6dd6764f8ed13379527dca8dfdd39fb68a6d80ae0a3a0afb07cd0b49423781be
+CLIENT="$PWD/bootstrap/$REL/checkpoint_hub.py"
+hf download Publicus/legal-ir-autoencoder --revision "$REV" --local-dir bootstrap \
+  "$REL/checkpoint_hub.py" "$REL/downloads.json"
+echo "c3770d9754fd2fe2837003a9a2136a2e9ddde6dcaac4fc592016d3684c9c5e93  $CLIENT" | sha256sum -c -
+echo "$MANIFEST  $PWD/bootstrap/$REL/downloads.json" | sha256sum -c -
+python "$CLIENT" --sha256 "$MANIFEST" --out "$ROOT" --profile ground --training
+python "$CLIENT" --sha256 "$MANIFEST" --out "$ROOT" --profile ground --training --verify-only
+python -m pip install -r "$ROOT/runtime/requirements.txt"
+export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
+export PYTHONPATH="$ROOT/runtime"
+export RT=ipfs_datasets_py.logic.autoformal.uscode_roundtrip
+python -m "$RT" --model-dir "$ROOT" --profile ground encode \
+  --input-file "$ROOT/examples/ground/Input.txt" --lean-out "$PWD/Example.lean"
+python -m "$RT" --model-dir "$ROOT" --profile ground decode --input-file "$PWD/Example.lean"
+python -m "$RT" --model-dir "$ROOT" --profile ground roundtrip \
+  --input 'The Chairperson of the Council shall maintain the records of the Integrity Committee.'
+```
+
+This writes a new standalone `Example.lean`. With Lean 4.34.1 installed,
+`lean Example.lean` checks the declaration under the exported constructors.
+Inference itself uses no theorem prover. The trained decoder can produce
+a grammatical, wrong term. The first example is a training occurrence.
+Its “shall” reconstructs as “must”. Do not use a rendered reference
+as a replacement for a missing prediction.
+
+For continuation use the [two-step training recipe](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/84c55ea488eb49223cba3d2dee3c77b15334cdbb/README.md#3-score-fit-and-resume).
+It creates immutable replacement tensors relative to a selected checkpoint.
+Keep that checkpoint and the most recent overlay. The next step restores
+weights and starts a fresh optimizer. It reuses the paired-copy update in
+`optimizers/logic_theorem_optimizer/autoencoder_paired_copy_adapter.py`.
+Select `head` for the output and copy gate or `full` for the full network.
+Keep the scope unchanged on resume. Use only the training split to update
+parameters. Validation can inform development decisions. The fitting
+window is bounded and does not claim a full evaluation or proof reward.
+
+The public downloader lives in
+`logic/formalization/autoencoder/checkpoint_hub.py`. Neural inference
+and the data grammars live in `uscode_roundtrip.py`. To add all profiles,
+the training tables, saved inputs and complete buildable project, run
+
+```bash
+python "$CLIENT" --sha256 "$MANIFEST" --out "$ROOT" --profile all --training --declarations --library
+python "$CLIENT" --sha256 "$MANIFEST" --out "$ROOT" --profile all --training --declarations --library --verify-only
+python -m "$RT" --model-dir "$ROOT" --profile ground roundtrip --block usc05.xml:906
+python -m "$RT" --model-dir "$ROOT" --profile definition decode \
+  --input-file "$ROOT/lean/runs/proof/definition-eval-01/USCodePredictions.lean" \
+  --line 83 --source-sha256 65f4113966810af2083b052abcbec7c985a3f78241b0e0e9d9442a739e8c6018
+```
+
+The combined selection contains 510 files and 637,188,702 bytes. Allow
+additional space for the Hub cache. The full release also exposes other
+attempts, proof inputs and controls. There are 969 plain Lean paths,
+including 239 library modules, 708 run files, eight enumeration files, 13
+examples and one body reader. Preserve the adjacent TSVs, including the
+empty T50A table. Do not compile every historical attempt together.
+
+* [Read a source occurrence or rebuild the 58 normalized views](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/b67cdfdac96effd75ec0c4461230c48ebf53bb58/releases/uslm-119-102-files-v1/corpus/README.md).
+  In Python use `uscode_uslm.published_body_block(root, "usc05.xml", 906)`.
+  The reader checks the receipt and the complete selected book. Exhaust
+  `published_body_blocks` to verify every title. Deterministic readback of
+  the 692,662 blocks is separate from the decoder's restricted coverage.
+* [Rebuild the 239-module project](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/b67cdfdac96effd75ec0c4461230c48ebf53bb58/releases/uslm-119-102-files-v1/evidence/lake/README.md).
+  The full Lake layout checked 84,819 named axiom reports with 154 warnings
+  and different compiled hashes. The original layout had matched all 239
+  hashes. File identity, successful build and the assumptions behind a
+  statement are distinct checks.
+* [Reproduce both directions and the saved-term diagnostic](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/ce1f89a20b6896d7c94b1ecbcd09a5214c12d2ac/releases/uslm-119-102-files-v1/evidence/paired/README.md).
+  The public replay reproduced all 13 validation tables and all 12 sets
+  of saved declaration outputs. It includes invalid generations. Neither
+  set is a fresh holdout. For the pair data alone, use
+  `datasets.load_dataset("Publicus/autoformalization-artifacts", "ground", revision="07cf79d343369e581ae28e7bd8d9011fd3ca54af")`.
+  The anonymous loader reproduced all 90,707 rows, across the two splits.
+
+Keep `corpus/emitted.jsonl`, proof histories, saved evaluations and all
+files in `evidence/` out of model fitting and candidate selection. Preserve
+alternate readings until their assumptions distinguish them. No human
+adjudication is needed to run these checks. The results carry no authority
+to resolve disputed meanings or certify a provision.
+
 ## Restoring the U.S. Code proof and model snapshots
 
 The [release record](../../../../../docs/autoformalization/evidence/legal-ir-uslm-119-102.json)
@@ -7067,6 +7169,37 @@ model, submitted source, predictions, exact proof bytes and the ordered
 role readback. The evaluator reproduces the policy and uses its preferred
 proof. The policy never changes which clauses are accepted. See
 [measured results](../TRAINING_HISTORY.md#numbered-clause-decoder).
+
+### Learning numbered lists with alternative connectors
+
+The [saved comparison](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/d4795c1b887b046001840275908299c93f900f0d/releases/uslm-119-102-files-v1/evidence/enumeration/README.md)
+covers a second, wider grammar. Use `--profile enumeration` for the
+extension and `--profile list` for the original. See the
+[training comparison](../TRAINING_HISTORY.md#extension-for-ambiguous-enumerations).
+The two grammars deliberately keep different checkpoints.
+
+To reproduce the historical experiment from a full Datasets checkout,
+use the restored proof, coordinates, projections, model and forecast
+directories above and a verified local native rebuild. Set `REBUILT` and
+`REBUILT_SHA256` to the directory and receipt of that rebuild. A new
+rebuild has its own receipt. Preserve the original experiment pins in
+`enumeration_fit_v1`. Restore the exact training partitions from the
+[full experiment setup](#whole-us-code-release-and-self-supervised-experiments)
+to define the `usc` and `hf` Bash arrays and `BIN`. Use a fresh output.
+This is a separate native training and evaluation run, beyond simple Hub
+continuation. Historical canary and holdout observations are now exposed.
+
+```bash
+origins=()
+for family in proof coordinates projections model forecasts; do
+  source_dir="$WORK/$family"
+  origins+=(--"$family" "$source_dir" --"$family"-sha256 "$(file_pin "$source_dir/manifest.json")")
+done
+"${usc[@]}" fit-enumerations "${hf[@]}" "${origins[@]}" \
+  --rebuilt "$REBUILT" --rebuilt-sha256 "$REBUILT_SHA256" --lake "$BIN/lake" \
+  --checkpoint-sha256 246d0602e4f66c65fbf6729d265a741d892fae2cea47add3ae142a3c97c5ae59 \
+  --out "$OUT/enum-fit"
+```
 
 ## Explicit cache transport profile
 

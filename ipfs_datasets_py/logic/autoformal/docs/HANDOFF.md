@@ -1407,6 +1407,21 @@ process fixture and establish no new native or statutory result.
 
 ## USLM 119-102
 
+[Start with the plain files](guides/uscode_source_coordinates.md#use-the-pretrained-uslm-models-and-plain-lean-sources)
+for new inference or training. The model and dataset cards link to the
+same 510-file selection. Anonymous retrieval reproduced all file hashes,
+90,707 train and validation rows, 13 validation tables and 12 sets of
+saved-input predictions. The released CPU runtime includes the exact
+source for these paths. Use the complete checkout for historical native
+experiments. Keep the selected `list` and `enumeration` weights separate.
+See [the comparison](TRAINING_HISTORY.md#extension-for-ambiguous-enumerations)
+for regressions and which arm was selected.
+
+For this self-supervised workstream, check alternate interpretations,
+their common assumptions and discriminating witnesses. Unresolved meaning
+can remain open. Independent opinions are optional. Policy or legal
+authority cannot be inferred from model agreement, edit distance or Lake.
+
 LIR-14 and LIR-22. The [ground pair reader](guides/uscode_source_coordinates.md#whole-us-code-release-and-self-supervised-experiments)
 and the proof builder now check the same occurrence ID, block and span
 geometry, declared fingerprint and typed slot coordinates. A block link
@@ -1417,7 +1432,7 @@ controls stay parseable at both grammar limits.
 The archived 76 training examples and their 152 altered terms replayed
 unchanged with the original supporting source processors. This checks
 compatibility and internal coordinates. Physical source replay and
-independent interpretation review remain separate requirements.
+interpretation of the source are separate questions.
 
 LIR-14 and LIR-22. Replaying [ground proof feedback](guides/uscode_source_coordinates.md#whole-us-code-release-and-self-supervised-experiments)
 now regenerates the request for each negative control and checks the
