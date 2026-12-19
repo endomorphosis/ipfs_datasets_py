@@ -2376,3 +2376,181 @@ def test_incomplete_or_ambiguous_triple_withholds_graph_metric(collection, tripl
     assert GRAPH_ISOMORPHISM in result.missing_metrics
     assert GRAPH_ISOMORPHISM not in result.scores
     assert not _topology_raw_gate(reference, deepcopy(reference), reported_perfect=True).accepted
+
+
+def _saved_reviewed_training(version="v2", steps=1):
+    pytest.importorskip("torch")
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_joint_retrieval as joint
+    from tests.unit.logic.formalization.autoencoder import test_alignment_relation_declarations as declarations
+    from tests.unit.logic.formalization.autoencoder import test_alignment_relation_mask_handoff as masks
+
+    case = getattr(declarations, "reviewed_pair_fixture_" + version)()
+    args, kwargs = masks.reviewed_mask_arguments_v2(case)
+    train = (joint.train_reviewed_retriever if version == "v2"
+             else getattr(joint, "train_reviewed_retriever_" + version))
+    return train(*args, **kwargs, steps=steps, joint_dimension=8)
+
+
+@pytest.fixture(scope="module")
+def saved_reviewed_training_pair():
+    return _saved_reviewed_training()
+
+
+def _score_reviewed_pair(pair, **pins):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics as metrics
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_joint_retrieval import checkpoint_digest
+
+    pins.setdefault("expected_training_report_sha256", checkpoint_digest(pair["report"]))
+    pins.setdefault("expected_checkpoint_sha256", checkpoint_digest(pair["checkpoint"]))
+    return metrics.evaluate_reviewed_checkpoint_separation(pair["report"], pair["checkpoint"], **pins)
+
+
+@pytest.mark.parametrize("direction,other_recall", [("source", 0.5), ("formal", 0.6666666865348816)])
+def test_checkpoint_separation_rejects_plausible_but_unobserved_recall(
+        saved_reviewed_training_pair, direction, other_recall):
+    from copy import deepcopy
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics as metrics
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_joint_retrieval import checkpoint_digest
+
+    pair = deepcopy(saved_reviewed_training_pair)
+    report = pair["report"]
+    checkpoint = pair["checkpoint"]
+    field = f"training_{direction}_positive_recall_at_1"
+    report[field] = other_recall if report[field] == 1.0 else 1.0
+    # Either count is possible on this mask. The historical count-only
+    # diagnostic has no model with which to distinguish the two.
+    descriptive = metrics.evaluate_reviewed_training_separation(report, checkpoint["training_handoff"],
+        expected_training_report_sha256=checkpoint_digest(report),
+        expected_training_handoff_sha256=checkpoint["training_handoff_sha256"])
+    assert descriptive["directions"][direction]["separating_anchor_count"] == 1
+    assert descriptive["model_executed"] is False
+    with pytest.raises(ValueError, match=direction + " recall differs"):
+        _score_reviewed_pair(pair)
+
+
+@pytest.mark.parametrize("version,steps", [("v2", 1), ("v3", 0), ("v4", 0)])
+def test_checkpoint_separation_replays_a_saved_grid_without_optimization(
+        saved_reviewed_training_pair, version, steps, monkeypatch):
+    import copy
+    import torch
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_joint_retrieval as joint
+
+    pair = saved_reviewed_training_pair if version == "v2" else _saved_reviewed_training(version, steps)
+    before = copy.deepcopy(pair)
+    before_rng = torch.get_rng_state().clone()
+    monkeypatch.setattr(torch.optim, "Adam", lambda *a, **kw: pytest.fail("replay tried to fit"))
+    with torch.autocast(device_type="cpu", dtype=torch.bfloat16):
+        score = _score_reviewed_pair(pair)
+    assert pair == before and torch.equal(before_rng, torch.get_rng_state())
+    assert score["schema"] == "reviewed-checkpoint-separation/v1"
+    assert score["training_report_sha256"] == joint.checkpoint_digest(pair["report"])
+    assert score["training_handoff_sha256"] == pair["checkpoint"]["training_handoff_sha256"]
+    assert score["checkpoint_sha256"] == pair["report"]["checkpoint_sha256"]
+    assert score["model_executed"] is True and score["optimizer_steps_in_checkpoint"] == steps
+    assert not any(score[key] for key in ("training_executed", "heldout_evaluation_performed",
+                                          "review_authority_revalidated", "semantic_correctness_verified"))
+    assert set(score["directions"]) == {"source", "formal"}
+    for direction, result in score["directions"].items():
+        joint_score = result["joint"]
+        assert joint_score["full_recall_at_1"] == pair["report"][f"training_{direction}_positive_recall_at_1"]
+        assert joint_score["anchor_count"] == pair["report"][direction + "_rows"]
+        for method in ("raw", "seeded", "joint"):
+            row = result[method]
+            assert row["strict_wins"] + row["ties"] + row["strict_losses"] == row["separating_anchor_count"]
+            assert row["strict_wins"] <= row["hits_at_1"] <= row["strict_wins"] + row["ties"]
+            if version == "v2":
+                assert row["separating_anchor_count"] == 1
+        changes = result["strict_changes_from_seed"]
+        assert joint_score["strict_wins"] - result["seeded"]["strict_wins"] == changes["gains"] - changes["regressions"]
+        if steps == 0:
+            assert result["seeded"] == joint_score
+            assert changes == {"gains": 0, "regressions": 0}
+
+
+def test_checkpoint_separation_preserves_first_maxima_but_identifies_cross_label_ties():
+    torch = pytest.importorskip("torch")
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics as metrics
+
+    # Two opposite first-index outcomes on ties. Two equally good positives
+    # both beat a negative in the third row. Unreviewed maxima never count.
+    scores = torch.tensor([[1., 1., 9.], [1., 1., 8.], [1., 1., 0.], [2., 2., 9.]])
+    positive = torch.tensor([[1, 0, 0], [0, 1, 0], [1, 1, 0], [1, 1, 0]], dtype=torch.bool)
+    negative = torch.tensor([[0, 1, 0], [1, 0, 0], [0, 0, 1], [0, 0, 0]], dtype=torch.bool)
+    scored, wins = metrics._reviewed_top_one(torch, scores, positive, negative)
+    assert wins.tolist() == [False, False, True]
+    assert scored == dict(anchor_count=4, separating_anchor_count=3, hits_at_1=2,
+        full_recall_at_1=0.75, recall_at_1=2 / 3, strict_wins=1, strict_losses=0,
+        ties=2, strict_recall_at_1=1 / 3)
+    empty, wins = metrics._reviewed_top_one(torch, scores, positive, torch.zeros_like(negative))
+    assert wins.tolist() == [] and empty["hits_at_1"] == empty["separating_anchor_count"] == 0
+    assert empty["full_recall_at_1"] == 1.0
+    assert empty["recall_at_1"] is empty["strict_recall_at_1"] is None
+    scores[0, 0] = float("nan")
+    with pytest.raises(ValueError, match="finite"):
+        metrics._reviewed_top_one(torch, scores, positive, negative)
+
+
+@pytest.mark.parametrize("damage", ("report_pin", "checkpoint_pin", "checkpoint_sha256", "handoff",
+    "optimizer_steps", "embedding_dimension", "joint_projection_dimension", "fixture_only", "query_target_access",
+    "target_access_scope", "evaluation_targets_used", "proof_authority", "losses", "elapsed_seconds", "owner"))
+def test_checkpoint_separation_rejects_mismatched_pins_or_resealed_metadata_before_projection(
+        saved_reviewed_training_pair, damage, monkeypatch):
+    from copy import deepcopy
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_joint_retrieval as joint
+
+    monkeypatch.setattr(joint, "_model", lambda *a, **kw: pytest.fail("invalid pair reached projection"))
+    pair = deepcopy(saved_reviewed_training_pair)
+    report, saved = pair["report"], pair["checkpoint"]
+    options = {}
+    if damage == "report_pin":
+        options["expected_training_report_sha256"] = None
+    elif damage == "checkpoint_pin":
+        options["expected_checkpoint_sha256"] = "0" * 64
+    elif damage == "handoff":
+        saved["training_handoff_sha256"] = "0" * 64
+        report["checkpoint_sha256"] = joint.checkpoint_digest(saved)
+    elif damage == "owner":
+        saved["implementation"]["reviewed_owners"].clear()
+        report["checkpoint_sha256"] = joint.checkpoint_digest(saved)
+    else:
+        report[damage] = dict(checkpoint_sha256="0" * 64, optimizer_steps=True, embedding_dimension=385,
+            joint_projection_dimension=16, fixture_only=1, query_target_access=True, target_access_scope="all",
+            evaluation_targets_used=True, proof_authority=True, losses=[], elapsed_seconds=-1.0)[damage]
+    with pytest.raises(ValueError, match="pin|metadata"):
+        _score_reviewed_pair(pair, **options)
+
+
+def test_checkpoint_separation_rejects_different_saved_weights_with_the_same_report(saved_reviewed_training_pair):
+    from copy import deepcopy
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_joint_retrieval as joint
+
+    pair = deepcopy(saved_reviewed_training_pair)
+    saved = pair["checkpoint"]
+    pair["report"]["changed_parameter_names"] = []
+    with pytest.raises(ValueError, match="changed parameters"):
+        _score_reviewed_pair(pair)
+    saved["model_state"]["formal.bias"][0] = "changed"
+    pair["report"]["checkpoint_sha256"] = joint.checkpoint_digest(saved)
+    with pytest.raises(ValueError, match="tensor"):
+        _score_reviewed_pair(pair)
+
+
+@pytest.mark.parametrize("side", ("report", "checkpoint"))
+def test_checkpoint_separation_refuses_caller_changes_during_forward(saved_reviewed_training_pair, side, monkeypatch):
+    from copy import deepcopy
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_joint_retrieval as joint
+
+    pair = deepcopy(saved_reviewed_training_pair)
+    restore = joint._restore_reviewed
+    def restore_with_hook(*args, **kwargs):
+        torch, model = restore(*args, **kwargs)
+        def change_original(*unused):
+            if side == "report":
+                pair[side]["elapsed_seconds"] += 1
+            else:
+                pair[side]["progress"]["optimizer_steps"] = 4
+        model.register_forward_hook(change_original)
+        return torch, model
+    monkeypatch.setattr(joint, "_restore_reviewed", restore_with_hook)
+    with pytest.raises(ValueError, match="changed during replay"):
+        _score_reviewed_pair(pair)

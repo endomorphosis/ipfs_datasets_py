@@ -13145,3 +13145,22 @@ would hide the same exception. Complete supported exceptions and quoted
 labels keep their existing round trip. Explicit partial mode can keep
 a separate complete rule. Four baseline cases lost an exception, and
 1,138 local software cases passed after the fix.
+
+### Replay reviewed top-one recall from pinned weights
+
+Use `legal_ir_semantic_metrics.evaluate_reviewed_checkpoint_separation`
+with the saved training report, the V2, V3 or V4 checkpoint and both
+independently selected canonical digests. The caller supplies CPU admission.
+The scorer restores the exact projection and compares it to its seeded state
+and raw cosine. It excludes positive-only anchors from the separation rate,
+keeps the trainer's first-index rule for exact recall and reports best-positive
+versus best-negative ties separately. No optimization or legal review occurs.
+Keep `evaluate_reviewed_training_separation` for descriptive count replay
+when weights are unavailable.
+
+The [fresh fictional GTE comparison](TRAINING_HISTORY.md#fresh-gte-comparison-on-the-fictional-v3-panel)
+had only two separating anchors in each direction. The fitted projection
+won one of two in each. Its two highest-ranked held-out candidates were
+equivalent views with identical vectors. Rank order alone supplies no
+evidence that the model distinguished those candidates. Before measuring
+held-out relevance, obtain independent judgments on the distinct candidates.
