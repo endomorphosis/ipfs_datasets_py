@@ -1153,7 +1153,10 @@ def _build_reviewed_rich_context_candidates(retriever, query_rows, preparation, 
         return _rich_bounded_candidate({**common, "status": "abstained_example_custody_unavailable", "rows": [],
             "candidate_count": 0, "abstention_count": len(frozen["query_rows"]),
             "blockers": blockers, "model_forward_executed": False}), []
-    retrieval = retriever.retrieve(frozen["query_rows"], *args, **inputs)
+    import torch
+    # Reviewed ranking must use the checkpoint's CPU FP32 geometry even inside an autocast caller.
+    with torch.autocast(device_type="cpu", enabled=False):
+        retrieval = retriever.retrieve(frozen["query_rows"], *args, **inputs)
     _require(retrieval["current_index_handoff_sha256"] == current_sha256,
              "ranking used another current index")
     endpoint_map = {endpoint["id"]: endpoint for endpoint in endpoints}

@@ -192,6 +192,13 @@ Replay validates each canonical Lean declaration before deriving its
 compiled path. Empty namespace components and path separators in
 declaration names are refused before comparing compiled files.
 
+## Replay reviewed retrieval with consistent CPU precision
+
+Reviewed structured context ranking uses the checkpoint's CPU FP32
+precision even inside an autocast caller. The same checkpoint and query
+therefore produce identical rankings and replay digests in both contexts.
+Previously saved candidate artifacts retain their original producer pins.
+
 ## Check late refusals before learning from proof feedback
 
 An explicit refusal after the 64th observation could be missed when
