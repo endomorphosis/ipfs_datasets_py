@@ -58,7 +58,7 @@ _SOURCE_PINS = {
     "learned_formula_observation": "75f241160e1e09d8414fbf43d7effc0f615f821a5de91b91f0e8447eb7fe04ad",
 }
 _COORDINATE_SOURCE_PINS = {
-    "span_cache": "6655f6f29ace3f3b6ea799dbc8d59b04689ec128b18fcec93409fcc87b0e124e",
+    "span_cache": "c87b6775f58e75ab7ed39735c1fd7bf8dfba75bd0d3afa9eb8cd75acb2b50e92",
     "uscode_ingest": "f890b64ba551e21679056d3cd1792f4cc935bfb163f3e0048d0def46ce2170e8",
 }
 _INVENTORY_KEYS = {"population_raw", "occurrences_raw", "catalog_raw", "access_raw",
