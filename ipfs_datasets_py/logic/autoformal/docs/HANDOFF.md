@@ -12715,6 +12715,14 @@ The official V2 response guide now points to the published signed-response CLI, 
 
 Source-bound admission now refuses a civil date and UTC legal-as-of separated by more than one calendar day. It preserves both declarations and the existing deadline checks. Signed fictional tests exercise both sides of the date boundary, mixed admission and direct official source lineage.
 
+The measured canonical round trip checks each successful compiler stage's complete source map. Each field has one entry for its indexed rule and CID. Repeated rule occurrences keep separate indexed paths. This verifies the identity of the stage's coarse source spans in live results and saved receipts.
+
+Official source history retains the declared actor and registered principal, DID and key associated with each supplied source claim when checking revision independence, including rejected inconsistent claims. Earlier sealed history and current refusals remain visible.
+
+Both reviewed relational lowering profiles require exact built-in Bool for the result of each supported O/P/F extension before emitting Lean. The local controls retain the independent preservation and admission checks and record what the old lowerer returned for each refused sort.
+
+Retention now replays both complete-candidate syntax audits with the same pinned source, governing context and selection facts. It reports paired syntax coverage separately from literal exactness over the same cohort, including unsupported and incomplete cases. The V3 audit can accompany typed-structure scoring.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer

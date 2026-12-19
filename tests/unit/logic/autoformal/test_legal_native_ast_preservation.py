@@ -495,16 +495,19 @@ def test_relational_report_and_different_genuine_request_cannot_be_cross_joined(
         _prepare_relational_preservation((captured[0], canonical(changed_request)))
 
 
-def test_relational_preservation_refuses_non_boolean_modal_in_exact_original_report(relational_preservation_fixtures):
+def test_relational_preservation_source_witness_refuses_non_boolean_modal(relational_preservation_fixtures):
     fixtures = relational_preservation_fixtures
     request = fixtures.approval_request()
     node = next(node for _, node in fixtures._mixed_typed_nodes(request["expression"]["root"])
                 if node["kind"] == "extension")
     node["sort"] = fixtures.signatures.LogicSort(
         "Bool", kind="parametric", arguments=(fixtures.OBJECT,)).to_dict()
-    captured = _relational_preservation_capture(fixtures, fixtures._mixed_reseal_expression(request))
+    original = fixtures._mixed_reseal_expression(request)["expression"]
+    assert fixtures.ast.TypedExpression.from_dict(original).to_dict() == original
+    roles = {row["symbol"]: row["roles"] for row in request["argument_roles"]}
+    # Exercise the witness independently of the earlier lowering refusal.
     with pytest.raises(ValueError, match="exact atomic mixed sort|mixed formula Bool sort"):
-        _prepare_relational_preservation(captured)
+        owner._relational_source_syntax(original["root"], roles)
 
 
 def test_relational_role_ledger_is_part_of_preserved_subject_even_when_body_is_identical(

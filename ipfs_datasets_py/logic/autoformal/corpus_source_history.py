@@ -358,9 +358,8 @@ def _original_actors(inputs_list):
         replay = inputs['adjudication_replay_inputs']
         registry = application._trust(replay['source_registry'],replay['expected_registry_sha256'])
         policy = application._trust(replay['source_policy'],replay['expected_policy_sha256'])
-        auth._trust(registry,policy,replay['expected_registry_sha256'],replay['expected_policy_sha256'],action=source.ACTION,audience=source.AUDIENCE)
-        keys = registry['keys']
-        known = {row['key_id']:row['public_key_hex'] for row in keys}
+        keys, _ = auth._trust(registry,policy,replay['expected_registry_sha256'],replay['expected_policy_sha256'],
+                              action=source.ACTION,audience=source.AUDIENCE)
         for group in replay['source_review_groups']:
             for claim in group['reviews']:
                 if type(claim) is not dict:
@@ -370,11 +369,16 @@ def _original_actors(inputs_list):
                     if type(value) is not str:
                         _fail('original reviewer declared identity required')
                     target.add(value)
-                key = claim.get('key_id')
-                if type(key) is not str:
+                key_id = claim.get('key_id')
+                if type(key_id) is not str:
                     _fail('complete original reviewer key identity required')
-                if key in known:
-                    public.add(known[key])
+                key = keys.get(key_id)
+                if key is not None:
+                    # A rejected claim can disagree with its registered identity.
+                    # Keep both identities in the independence inventory.
+                    principals.add(key['principal_id'])
+                    dids.add(key['signer_did'])
+                    public.add(key['public_key_hex'])
     return principals,dids,public
 
 

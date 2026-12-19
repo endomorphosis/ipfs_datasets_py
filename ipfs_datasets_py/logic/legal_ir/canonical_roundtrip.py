@@ -194,6 +194,20 @@ def _bound_compiler_result(result: CompilerResult, request: CompilerRequest) -> 
     )
 
 
+def _matches_compiler_source_map(result: CompilerResult) -> bool:
+    """Bind each measured canonical field to the rule at its serialized index."""
+    if result.canonical_ir is None:
+        return False
+    expected = {}
+    for index, rule in enumerate(result.canonical_ir.rules):
+        rule_cid = rule.rule_cid
+        expected.update((f"/rules/{index}/{field}", rule_cid) for field in rule.to_dict())
+    return (
+        len(result.source_map) == len(expected)
+        and {entry.field_path: entry.rule_cid for entry in result.source_map} == expected
+    )
+
+
 def _consistent_compiler_result(
     result: CompilerResult, source_cid: str, policy_cid: str, source_text: str | None,
 ) -> bool:
@@ -214,7 +228,7 @@ def _consistent_compiler_result(
         return False
     if result.status is not OperationStatus.SUCCESS:
         return True
-    if result.canonical_ir is None or not result.component_trace:
+    if result.canonical_ir is None or not result.component_trace or not _matches_compiler_source_map(result):
         return False
     ir_cid = result.canonical_ir.ir_cid
     return all(
@@ -316,6 +330,12 @@ class CanonicalSemanticRoundTripResult:
             value = getattr(self, field_name)
             if value is not None and not isinstance(value, expected_type):
                 raise CanonicalContractError(f"{field_name} must use its canonical result contract")
+            if (
+                isinstance(value, CompilerResult)
+                and value.status is OperationStatus.SUCCESS
+                and not _matches_compiler_source_map(value)
+            ):
+                raise CanonicalContractError(f"{field_name} source map does not match the canonical rule fields")
         if self.error is not None and not isinstance(self.error, CanonicalError):
             raise CanonicalContractError("roundtrip error must be canonical")
 

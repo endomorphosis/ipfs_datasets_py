@@ -263,6 +263,8 @@ def _lower(expression, predicates, ast, native):
                 visit(node.arguments[0], path + "/arguments/0", native_path + "/formula",
                       bound | {binder.name}, depth + 1))
         if kind == "extension":
+            _need(node.sort == ast.BOOL_SORT,
+                  "unsupported result sort. A legacy modal result must be exact Bool")
             extension = node.extension
             _need(extension is not None and not node.binders and not node.arguments and not node.symbol,
                   "unannotated modal extension required")
@@ -279,8 +281,8 @@ def _lower(expression, predicates, ast, native):
             _need(type(letter) is str and letter in modal_kinds and
                   payload == {"kind": modal_kinds[letter], "letter": letter,
                               "resolution": "deontic", "schema_version": "legacy.deontic/v1"} and
-                  set(extension.features) == {"legacy." + modal_kinds[letter], "legacy.classic_letter"} and
-                  node.sort.name == "Bool", "exact O/P/F payload and features required")
+                  set(extension.features) == {"legacy." + modal_kinds[letter], "legacy.classic_letter"},
+                  "exact O/P/F payload and features required")
             counters["modal_nodes"] += 1
             mapping.append({"typed_path": path + "/extension", "native_path": native_path,
                             "node_id": extension.node_id, "kind": "legacy.deontic/v1", "operator": letter})
@@ -536,6 +538,8 @@ def _mixed_lower(expression, predicates, roles, ast, emitter):
                 "formula": visit(node.arguments[0], typed_path + "/arguments/0",
                     renderer_path + "/formula", {**bound, binder.name: binder.sort.name}, depth + 1)}
         if kind == "extension":
+            _need(node.sort == ast.BOOL_SORT,
+                  "unsupported result sort. A legacy modal result must be exact Bool")
             extension = node.extension
             _need(extension is not None and not node.binders and not node.arguments and not node.symbol,
                   "closed mixed modal extension required")

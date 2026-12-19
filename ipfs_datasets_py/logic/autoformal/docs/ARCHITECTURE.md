@@ -1271,7 +1271,11 @@ Caller labels can contain the original text. They stay on the outer
 request and L1 receipt. Saved cycles must bind their T1 request to
 the canonical IR and policy. Each saved compiler stage also checks
 its request and source identifiers, policy and configuration. Successful
-traces bind the input request to the returned IR. Detecting a wholly
+traces bind the input request to the returned IR. A successful measured
+compiler stage has exactly one source-map entry for each canonical rule
+field. Each field path names the rule at that position, even if separate
+rule occurrences have the same CID. This checks the identity of the
+coarse source spans carried by the stage. Detecting a wholly
 consistent replacement request still requires an independently selected
 outer request. Older cycles with caller-derived stage
 labels retain their historical evidence only. The [F18 guide](guides/legal_span_conditions_fullspan_training_v1.md#checking-a-saved-candidate-pair)

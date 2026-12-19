@@ -2315,7 +2315,9 @@ def compare_reviewed_source_span_retention(before, after, *, expected_before_sha
     typed-expression and source-binding metric requires both matches on the
     same case. When both observations select canonical typed-structure
     scoring, replay that audit and report its paired formula coverage
-    separately over the same cohort.
+    separately over the same cohort. When both observations select the
+    same complete-candidate syntax audit and known facts, replay that audit
+    and report its paired syntax coverage separately from literal exactness.
     Runtime observations retain the saved producer callback and comparison
     wall clocks. Model compute, monetary cost, and legal acceptance remain
     unmeasured. Saved rich context must also keep the enrolled heldout
@@ -2370,7 +2372,7 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
     from .legal_ir_semantic_metrics import (
         CANONICAL_TYPED_STRUCTURE_PROFILE, COMPLETE_NORM_PAYLOAD_METRICS_SCHEMA,
         COMPLETE_NORM_TYPED_STRUCTURE_METRICS_SCHEMA, evaluate_complete_norm_payloads,
-        evaluate_complete_norm_typed_structure,
+        evaluate_complete_norm_typed_structure, evaluate_complete_norm_candidate_syntax,
     )
     from .legal_span_consumer_binding import (REVIEWED_HELDOUT_EXPOSURE, REVIEWED_HELDOUT_PURPOSE,
         REVIEWED_SCHEMA, REVIEWED_PROFILE, REVIEWED_V3_SCHEMA, REVIEWED_V3_PROFILE,
@@ -2549,19 +2551,44 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
             fields.add("reviewed_training_context_profile")
         if "physical_corpus_handoff" in config:
             fields.add("physical_corpus_handoff")
-        if "typed_structure_profile" in config:
+        typed_audit = "typed_structure_profile" in config
+        candidate_audit = "candidate_syntax_profile" in config
+        formal_status = None
+        if typed_audit:
             require(not llama_cache_profiles and config["typed_structure_profile"] == CANONICAL_TYPED_STRUCTURE_PROFILE,
                     "supported canonical typed-structure retention profile required")
-            require(payload.get("formal_checks_status") == "canonical_typed_structure_only_no_native_proof"
-                    and payload.get("native_proof_verified") is False
-                    and type(payload.get("typed_structure_comparison")) is dict
+            require(type(payload.get("typed_structure_comparison")) is dict
                     and type(offered["metrics"].get("canonical_typed_structure")) is dict,
                     "complete saved typed-structure audit required")
             fields.add("typed_structure_profile")
+            formal_status = "canonical_typed_structure_only_no_native_proof"
         else:
             require("typed_structure_comparison" not in payload
                     and "canonical_typed_structure" not in offered["metrics"],
                     "saved typed-structure audit requires its explicit profile")
+        if candidate_audit:
+            from ...logic.autoformal import legal_norm_content_adjudication_v1 as candidate_owner
+
+            profile = config["candidate_syntax_profile"]
+            known = payload.get("candidate_syntax_known_inputs")
+            saved = payload.get("candidate_syntax_comparison")
+            require(not llama_cache_profiles and type(profile) is str and profile in (
+                        candidate_owner.CANDIDATE_SYNTAX_PROFILE_V2, candidate_owner.CANDIDATE_SYNTAX_PROFILE_V3),
+                    "supported complete-candidate syntax retention profile required")
+            require(type(known) is dict and config.get("known_candidate_inputs_sha256") == stable_digest(known)
+                    and type(saved) is dict and saved.get("schema") == "complete-norm-source-bound-candidate-syntax-metrics/v1"
+                    and type(offered["metrics"].get("complete_candidate_syntax")) is dict,
+                    "complete saved candidate-syntax audit and known inputs required")
+            fields.update(("candidate_syntax_profile", "known_candidate_inputs_sha256"))
+            formal_status = ("canonical_typed_and_complete_candidate_syntax_only_no_native_proof"
+                             if typed_audit else "complete_candidate_syntax_only_no_native_proof")
+        else:
+            require("candidate_syntax_comparison" not in payload and "candidate_syntax_known_inputs" not in payload
+                    and "complete_candidate_syntax" not in offered["metrics"],
+                    "saved candidate-syntax audit requires its explicit profile")
+        if formal_status is not None:
+            require(payload.get("formal_checks_status") == formal_status and payload.get("native_proof_verified") is False,
+                    "saved typed-structure or candidate-syntax audit scope differs")
         require(set(config) == fields,
                 "closed rich TRAIN retention configuration required" if rich_profile
                 else "closed source-only retention configuration required")
@@ -3179,6 +3206,8 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
         metric_schema = COMPLETE_NORM_PAYLOAD_METRICS_SCHEMA
         if "typed_structure_profile" in config:
             metric_schema += "+" + COMPLETE_NORM_TYPED_STRUCTURE_METRICS_SCHEMA
+        if "candidate_syntax_profile" in config:
+            metric_schema += "+" + payload["candidate_syntax_comparison"]["schema"]
         require(payload.get("declared_compiler_identity") == artifact.key.compiler_commit
                 and artifact.key == LegalIREvaluationCacheKey.for_sample({"rows": references},
                     compiler_commit=artifact.key.compiler_commit,
@@ -3199,7 +3228,15 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
             require(stable_digest(typed) == stable_digest(payload["typed_structure_comparison"])
                     == stable_digest(offered["metrics"]["canonical_typed_structure"]),
                     "stored typed-structure scores differ from complete rescoring")
-        return report, typed
+        candidate = None
+        if "candidate_syntax_profile" in config:
+            candidate = evaluate_complete_norm_candidate_syntax(
+                examples, known_candidate_inputs=payload["candidate_syntax_known_inputs"],
+                candidate_syntax_profile=config["candidate_syntax_profile"])
+            require(stable_digest(candidate) == stable_digest(payload["candidate_syntax_comparison"])
+                    == stable_digest(offered["metrics"]["complete_candidate_syntax"]),
+                    "stored candidate-syntax scores differ from complete rescoring")
+        return report, typed, candidate
 
     # Authenticate both saved observations before any scorer call, including
     # validation of retained TRAIN references in a rich comparison.
@@ -3247,8 +3284,8 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
             raise InvalidEvaluationArtifactError(
                 "complete canonical saved TRAIN reference payloads required") from error
 
-    prior_scores, prior_typed = rescore(previous, prior_payload, prior_config)
-    next_scores, next_typed = rescore(current, next_payload, next_config)
+    prior_scores, prior_typed, prior_candidate = rescore(previous, prior_payload, prior_config)
+    next_scores, next_typed, next_candidate = rescore(current, next_payload, next_config)
 
     def complete_payload_coverage(report):
         denominator = report["denominator"]
@@ -3310,17 +3347,26 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
         "scope": "paired_full_nine_payload_exactness_on_one_declared_frozen_heldout_component",
         "current_admission_replayed": False, "loaded_checkpoint_identity_verified": False,
         "heldout_generalization_established": False, "proof_authority": False}
+    def paired_audit_coverage(prior, current, status, count_field):
+        counts = dict.fromkeys(match_labels.values(), 0)
+        for left, right in zip(prior["cases"], current["cases"], strict=True):
+            pair = left["status"] == status, right["status"] == status
+            counts[match_labels[pair]] += 1
+        baseline = prior["counts"][status]
+        return {
+            "profile": prior["profile"], "denominator": len(cases),
+            "before": prior, "after": current, count_field: counts,
+            "retention_rate": counts["matched_both"] / baseline if baseline else None,
+        }
+
     if prior_typed is not None:
-        formula_counts = dict.fromkeys(match_labels.values(), 0)
-        for left, right in zip(prior_typed["cases"], next_typed["cases"], strict=True):
-            pair = left["status"] == "canonical_formula", right["status"] == "canonical_formula"
-            formula_counts[match_labels[pair]] += 1
-        baseline_formulas = prior_typed["counts"]["canonical_formula"]
-        result["canonical_typed_structure_retention"] = {
-            "profile": prior_config["typed_structure_profile"], "denominator": len(cases),
-            "before": prior_typed, "after": next_typed,
-            "paired_canonical_formula_counts": formula_counts,
-            "retention_rate": formula_counts["matched_both"] / baseline_formulas if baseline_formulas else None,
+        result["canonical_typed_structure_retention"] = paired_audit_coverage(
+            prior_typed, next_typed, "canonical_formula", "paired_canonical_formula_counts")
+    if prior_candidate is not None:
+        result["complete_candidate_syntax_retention"] = {
+            **paired_audit_coverage(prior_candidate, next_candidate, "syntax_validated_unreviewed",
+                                    "paired_syntax_validated_counts"),
+            "known_inputs_sha256": prior_config["known_candidate_inputs_sha256"],
         }
     if cache_profile_evidence is not None:
         result["cache_source_epoch_profile"] = cache_profile_evidence

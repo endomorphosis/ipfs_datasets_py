@@ -4542,6 +4542,99 @@ def test_reviewed_producer_complete_candidate_audit_keeps_callback_errors():
     assert _producer_payload(artifact)['producer_exception_type'] == 'RuntimeError'
 
 
+@pytest.fixture(scope="module", params=["object", "mixed-and-typed"])
+def reviewed_candidate_retention_artifacts(request):
+    from ipfs_datasets_py.logic.autoformal import legal_norm_content_adjudication_v1 as candidates
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics as metrics
+
+    options, rows, known, profile = _candidate_audit_fixture()
+    typed = request.param == "mixed-and-typed"
+    if typed:
+        profile = candidates.CANDIDATE_SYNTAX_PROFILE_V3
+    audits = {"candidate_syntax_profile": profile, "known_candidate_inputs": known}
+    if typed:
+        audits["typed_structure_profile"] = metrics.CANONICAL_TYPED_STRUCTURE_PROFILE
+
+    def observed_after(_):
+        outputs = _producer_exact_outputs(rows)
+        outputs[1]["candidate"]["source_binding"]["document_revision"] = "fixture:wrong-revision"
+        outputs[2].update(outcome="incomplete", candidate=None)
+        return outputs
+
+    before = _producer_owner.evaluate_reviewed_source_span_producer_artifact(
+        **options, **audits, producer=lambda _: _producer_exact_outputs(rows))
+    after_options = dict(options, checkpoint_declarations=dict(options["checkpoint_declarations"],
+        decoder={"id": "fixture:syntax-audited-after", "sha256": "3" * 64}))
+    after = _producer_owner.evaluate_reviewed_source_span_producer_artifact(
+        **after_options, **audits, producer=observed_after)
+    return before, after, profile, known, typed
+
+
+def test_reviewed_retention_replays_the_saved_complete_candidate_syntax_audit(
+        reviewed_candidate_retention_artifacts):
+    before, after, profile, known, typed = reviewed_candidate_retention_artifacts
+
+    report = _compare_reviewed_retention(before, after)
+
+    assert report["denominator"] == 3 and report["counts"]["lost"] == 2
+    syntax = report["complete_candidate_syntax_retention"]
+    assert syntax["profile"] == profile
+    assert syntax["denominator"] == 3
+    assert syntax["known_inputs_sha256"] == _producer_digest(known)
+    for side, artifact in (("before", before), ("after", after)):
+        assert syntax[side] == artifact.to_dict()["metrics"]["complete_candidate_syntax"]
+    assert syntax["paired_syntax_validated_counts"] == {
+        "matched_both": 1, "matched_before_only": 2 if typed else 1,
+        "matched_after_only": 0, "matched_neither": 0 if typed else 1,
+    }
+    assert syntax["retention_rate"] == (1 / 3 if typed else 1 / 2)
+    assert ("canonical_typed_structure_retention" in report) is typed
+    assert report["proof_authority"] is syntax["after"]["semantic_use_eligible"] is False
+
+
+@pytest.mark.parametrize(("damage", "reason"), [
+    ("missing-audit", "complete saved candidate-syntax audit and known inputs"),
+    ("stale-audit", "stored candidate-syntax scores differ"),
+    ("different-known-facts", "retention observations differ in frozen source"),
+    ("missing-profile", "saved candidate-syntax audit requires its explicit profile"),
+    ("legacy-cache", "cache key differs from its complete observation"),
+])
+def test_reviewed_retention_refuses_inconsistent_saved_candidate_syntax_evidence(
+        reviewed_candidate_retention_artifacts, damage, reason):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_semantic_metrics import (
+        COMPLETE_NORM_PAYLOAD_METRICS_SCHEMA,
+    )
+
+    before, after, _, _, _ = reviewed_candidate_retention_artifacts
+    offered = after.to_dict()
+    payload = offered["compiler_artifact"]["reviewed_source_span_producer_evaluation"]
+    config = payload["configuration"]
+    metric_schema = after.key.metric_schema
+    if damage == "missing-audit":
+        del payload["candidate_syntax_comparison"]
+    elif damage == "stale-audit":
+        saved = payload["candidate_syntax_comparison"]
+        assert saved["counts"]["syntax_validated_unreviewed"] == 1
+        saved["counts"]["syntax_validated_unreviewed"] = True
+        offered["metrics"]["complete_candidate_syntax"] = deepcopy(saved)
+    elif damage == "different-known-facts":
+        known = payload["candidate_syntax_known_inputs"]
+        known[payload["reference_population"][0]["id"]]["known_selection_context"][
+            "interpretation_id"] = "fixture:different-selection"
+        config["known_candidate_inputs_sha256"] = _producer_digest(known)
+    elif damage == "missing-profile":
+        del config["candidate_syntax_profile"]
+    else:
+        metric_schema = COMPLETE_NORM_PAYLOAD_METRICS_SCHEMA
+    offered["metadata"]["content_sha256"] = _producer_digest(payload)
+    offered["key"] = LegalIREvaluationCacheKey.for_sample({"rows": payload["reference_population"]},
+        compiler_commit=after.key.compiler_commit, state_hash=after.key.state_hash,
+        metric_schema=metric_schema, configuration=config).to_dict()
+
+    with pytest.raises(ValueError, match=reason):
+        _compare_reviewed_retention(before, type(after).from_dict(offered))
+
+
 def test_reviewed_producer_mixed_candidate_v3_explicit_scope_has_distinct_cache():
     from ipfs_datasets_py.logic.autoformal import legal_norm_content_adjudication_v1 as candidate_owner
     options, rows, known, old_profile = _candidate_audit_fixture()

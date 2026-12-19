@@ -42,8 +42,10 @@ The existing owner adds `prepare_mixed_relational_norm_v1`,
 `mixed_relational_norm_report_sha256`. This profile accepts atomic `Object`,
 `EventFrame` and `TimeFrame` sorts alongside `Bool`, bound variables, declared
 predicates, Boolean structure, same-sort builtin equality, quantifiers and the
-closed `legacy.deontic/v1` O/P/F extension. The original Object-only profile and
-its native parser route retain their own contract.
+closed `legacy.deontic/v1` O/P/F extension. The Object-only and mixed profiles
+both require the exact built-in `Bool` result sort before projecting an O/P/F
+extension. An object-valued extension or a parametric sort named `Bool` is
+refused before a Lean body is constructed.
 
 Use schema `legal-mixed-relational-norm-request/v1`, profile
 `authored-many-sorted-relational-deontic/v1` and the exact six request fields:

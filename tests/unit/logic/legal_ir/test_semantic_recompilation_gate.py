@@ -779,6 +779,79 @@ def test_compiler_result_binds_trace_provenance_and_source_spans(saved, change) 
         assert gate.roundtrip.l1_result is None and gate.roundtrip.t1_result is None
         assert not gate.admitted and gate.receipt is None
 
+@pytest.mark.parametrize("boundary", ["live", "receipt-only", "selected-request", "constructor"])
+@pytest.mark.parametrize("variant", ["missing", "duplicate", "unknown-path", "different-rule"])
+def test_measured_roundtrip_requires_exact_source_map_rule_fields(boundary, variant):
+    from ipfs_datasets_py.logic.legal_ir.canonical_contracts import CanonicalContractError
+    from ipfs_datasets_py.utils.cid_utils import cid_for_dag_json
+
+    def change_source_map(result):
+        assert result.status is OperationStatus.SUCCESS
+        assert result.canonical_ir is not None and len(result.canonical_ir.rules) == 2
+        spans = list(result.source_map)
+        first, = (index for index, entry in enumerate(spans) if entry.field_path == "/rules/0/modality")
+        if variant == "missing":
+            spans.pop(first)
+        elif variant == "duplicate":
+            spans.append(spans[first])
+        elif variant == "unknown-path":
+            spans[first] = replace(spans[first], field_path="/rules/0/unknown_field")
+        else:
+            wrong_rule = result.canonical_ir.rules[1]
+            assert wrong_rule.rule_cid != spans[first].rule_cid
+            spans[first] = replace(spans[first], rule_cid=wrong_rule.rule_cid)
+        return replace(result, source_map=tuple(spans))
+
+    request = measured_parity_compiler_request(
+        "Agency must file notice if public interest. Agency may file notice if emergency.",
+        request_id="exact-rule-field-source-map",
+        atom_vocabulary=CanonicalAtomVocabulary(
+            actors=("agency",), actions=("file",), objects=("notice",),
+            qualifiers=("public_interest", "emergency"),
+        ),
+    )
+    if boundary == "live":
+        class ChangedCompiler(TypedDeonticCanonicalCompiler):
+            def compile(self, selected):
+                return change_source_map(super().compile(selected))
+
+        result = CanonicalSemanticRoundTrip(compiler=ChangedCompiler()).run(request)
+        assert result.status is OperationStatus.FAILED
+        assert result.terminal_stage == "l1_compile" and result.t1_result is None
+        return
+
+    original = CanonicalSemanticRoundTrip().run(request)
+    assert original.status is OperationStatus.SUCCESS and original.l2_result is not None
+    changed_l2 = change_source_map(original.l2_result)
+    if boundary == "constructor":
+        with pytest.raises(CanonicalContractError, match="source map"):
+            replace(original, l2_result=changed_l2)
+    else:
+        payload = original.identity_payload()
+        payload["stage_results"]["l2"] = changed_l2.to_dict()
+        wire = {**original.to_dict(), **payload, "result_cid": cid_for_dag_json(payload)}
+        with pytest.raises(CanonicalContractError, match="source map"):
+            CanonicalSemanticRoundTripResult.from_dict(
+                wire, expected_request=request if boundary == "selected-request" else None,
+            )
+
+
+def test_measured_source_map_keeps_repeated_rule_occurrences_distinct():
+    clause = "Agency shall publish notice."
+    request = measured_parity_compiler_request(
+        clause + " " + clause, request_id="repeated-rule-source-map", atom_vocabulary=_vocabulary(),
+    )
+    result = CanonicalSemanticRoundTrip().run(request)
+    assert result.status is OperationStatus.SUCCESS and result.l1_result is not None
+    rules = result.l1_result.canonical_ir.rules
+    assert len(rules) == 2 and rules[0].rule_cid == rules[1].rule_cid
+    actor_entries = [entry for entry in result.l1_result.source_map if entry.field_path.endswith("/actor")]
+    assert [(entry.field_path, entry.start) for entry in actor_entries] == [
+        ("/rules/0/actor", 0), ("/rules/1/actor", len(clause) + 1),
+    ]
+    assert CanonicalSemanticRoundTripResult.from_dict(result.to_dict(), expected_request=request) == result
+
+
 @pytest.mark.parametrize("length", [6, MAX_ATOM_CHARS - len(":l2"), MAX_ATOM_CHARS - 2, MAX_ATOM_CHARS],
                          ids=["short", "last-suffix", "first-overflow", "max-length"])
 def test_roundtrip_compiler_request_id_remains_bounded_at_l2(length):
