@@ -643,7 +643,7 @@ def build_legal_ir_proof_carrying_artifact(
         else LegalIRProofVerificationPolicy()
     )
     output_sha = _stable_hash(legal_ir_outputs)
-    evidence_bindings = _build_evidence_bindings(
+    evidence_bindings, _ = _build_evidence_bindings(
         obligations=obligations,
         guidance=guidance,
         translations=translations,
@@ -1428,7 +1428,7 @@ def _validate_obligation_evidence(
             and receipt.native_reconstruction_verified
             and not receipt.translation_failed
         }
-    recomputed_bindings = _build_evidence_bindings(
+    recomputed_bindings, source_backed_obligations = _build_evidence_bindings(
         obligations=value.proof_obligations,
         guidance=value.hammer_guidance_artifacts,
         translations=value.translation_records,
@@ -1573,11 +1573,11 @@ def _validate_obligation_evidence(
                     "evidence_bindings.reconstruction_status",
                 )
             )
-        if policy.require_source_traceability and not binding.source_traceable:
+        if policy.require_source_traceability and obligation.obligation_id not in source_backed_obligations:
             diagnostics.append(
                 _obligation_diagnostic(
                     "source_traceability_missing",
-                    "Proof obligation cannot be traced to the carried source map.",
+                    "Proof obligation does not trace to a retained source span.",
                     obligation.obligation_id,
                     "source_map",
                     metadata={"formula_id": obligation.formula_id},
@@ -1595,8 +1595,9 @@ def _build_evidence_bindings(
     route_results: Sequence[Mapping[str, Any]],
     unsupported_diagnostics: Sequence[LegalIRBackendUnsupportedDiagnostic],
     source_map: LegalIRSourceMap | None,
-) -> tuple[LegalIRProofEvidenceBinding, ...]:
+) -> tuple[tuple[LegalIRProofEvidenceBinding, ...], set[str]]:
     bindings: list[LegalIRProofEvidenceBinding] = []
+    source_backed_obligations: set[str] = set()
     for obligation in obligations:
         obligation_id = obligation.obligation_id
         guidance_items = [
@@ -1617,7 +1618,7 @@ def _build_evidence_bindings(
         ]
         route_status = str(routes[-1].get("status") or "") if routes else ""
         route_trust_satisfied = any(item.get("trust_satisfied") is True for item in routes)
-        source_traceable, source_fact_ids = _source_traceability(
+        source_fact_ids, reaches_source_span = _source_traceability(
             source_map,
             obligation_id=obligation_id,
             formula_id=obligation.formula_id,
@@ -1627,6 +1628,8 @@ def _build_evidence_bindings(
                 *(item.translation_id for item in translation_items),
             ),
         )
+        if reaches_source_span:
+            source_backed_obligations.add(obligation_id)
         failure_reasons = _failure_reasons(guidance_items, receipt_items, routes)
         bindings.append(
             LegalIRProofEvidenceBinding(
@@ -1659,12 +1662,12 @@ def _build_evidence_bindings(
                     ]
                 ),
                 unsupported_diagnostic_keys=tuple(_unsupported_key(item) for item in unsupported),
-                source_traceable=source_traceable,
+                source_traceable=bool(source_fact_ids),
                 source_fact_ids=source_fact_ids,
                 failure_reasons=tuple(failure_reasons),
             )
         )
-    return tuple(bindings)
+    return tuple(bindings), source_backed_obligations
 
 
 def _source_traceability(
@@ -1673,17 +1676,21 @@ def _source_traceability(
     obligation_id: str,
     formula_id: str,
     evidence_ids: Sequence[str],
-) -> tuple[bool, tuple[str, ...]]:
+) -> tuple[tuple[str, ...], bool]:
     if source_map is None:
-        return False, ()
+        return (), False
     traced: list[str] = []
+    # Keep derived-only traces in the saved v1 binding. A proof policy
+    # requiring source traceability needs a span reached by the trace.
+    reaches_source_span = False
     for fact_id in _unique([obligation_id, formula_id, *evidence_ids]):
         if not fact_id:
             continue
         trace = trace_legal_ir_fact(source_map, fact_id)
         if trace.traceable:
             traced.append(fact_id)
-    return bool(traced), tuple(traced)
+            reaches_source_span = reaches_source_span or bool(trace.source_spans)
+    return tuple(traced), reaches_source_span
 
 
 def _failure_reasons(

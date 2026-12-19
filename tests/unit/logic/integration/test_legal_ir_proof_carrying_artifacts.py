@@ -991,3 +991,70 @@ def test_one_obligation_id_cannot_certify_two_distinct_statements(order):
     else:
         assert not result.valid
         assert any(item.obligation_id == first.obligation_id for item in result.diagnostics)
+
+
+@pytest.mark.parametrize("source_backed", (False, True), ids=("derived-only", "span-backed"))
+@pytest.mark.parametrize("require_source_traceability", (False, True), ids=("trace-optional", "source-required"))
+def test_proof_traceability_requires_source_span_under_strict_policy(
+    source_backed: bool, require_source_traceability: bool
+) -> None:
+    from ipfs_datasets_py.logic.integration.reasoning.legal_ir_source_maps import (
+        trace_legal_ir_fact,
+        validate_legal_ir_source_map,
+    )
+
+    baseline = _artifact()
+    builder = LegalIRSourceMapBuilder(source_map_id="map-proof-origin")
+    builder.add_source_document("doc-proof-carrying", SOURCE_TEXT, citation="42 U.S.C. 1983(a)")
+    # A span exists in the map in every case. Only a derivation that reaches
+    # it can satisfy the proof policy's requirement for source traceability.
+    span = builder.add_span("doc-proof-carrying", 0, len(SOURCE_TEXT))
+    builder.add_node(
+        "origin",
+        node_kind="compiler_input",
+        span_ids=(span.span_id,) if source_backed else (),
+        derived=not source_backed,
+        transformation_step_id="compiler.select_origin",
+    )
+    builder.add_derived_node(
+        "formula-disclose",
+        node_kind="compiler_formula",
+        derived_from_node_ids=("origin",),
+        transformation_step="compiler.emit_formula",
+        transform_kind=LegalIRTransformationKind.COMPILER,
+    )
+    source_map = builder.to_source_map()
+    trace = trace_legal_ir_fact(source_map, "formula-disclose")
+    assert validate_legal_ir_source_map(source_map).valid
+    assert trace.traceable and trace.derived
+    assert bool(trace.source_spans) is source_backed
+
+    artifact = build_legal_ir_proof_carrying_artifact(
+        legal_ir_outputs=baseline.legal_ir_outputs,
+        proof_obligations=baseline.proof_obligations,
+        hammer_guidance_artifacts=baseline.hammer_guidance_artifacts,
+        translation_records=baseline.translation_records,
+        reconstruction_receipts=baseline.reconstruction_receipts,
+        route_results=baseline.route_results,
+        source_map=source_map,
+        build_manifest=_manifest(
+            baseline.legal_ir_output_sha256,
+            LegalIRBuildDigest(
+                artifact_id="legal-ir-source-map",
+                role="output",
+                schema_version=source_map.schema_version,
+                sha256=_stable_hash(source_map.to_dict()),
+            ),
+        ),
+        verification_policy=replace(
+            baseline.verification_policy, require_source_traceability=require_source_traceability
+        ),
+    )
+    result = validate_legal_ir_proof_carrying_artifact(artifact.to_dict())
+    if source_backed or not require_source_traceability:
+        assert result.valid, result.to_dict()
+    else:
+        assert not result.valid
+        assert {item.code for item in result.diagnostics if item.error} == {
+            "source_traceability_missing"
+        }

@@ -1402,6 +1402,57 @@ def test_mixed_native_forged_axiom_reports_never_promote_typed_preservation(
     assert_mixed_native_scope(receipt, passed=False)
 
 
+@pytest.mark.parametrize("profile", ["mixed", "pointwise"])
+@pytest.mark.parametrize("stream", ["stdout", "stderr"])
+@pytest.mark.parametrize("diagnostic_format", ["plain", "json"])
+@pytest.mark.parametrize("severity", ["warning", "error"])
+def test_native_preservation_checks_compiler_diagnostics_even_with_all_theorem_reports(
+        profile, stream, diagnostic_format, severity, request, synthetic_compiler, tmp_path):
+    if profile == "mixed":
+        captured, preparation = request.getfixturevalue("mixed_native_base")
+    else:
+        report, raw, preparation, pins = request.getfixturevalue("pointwise_native_base")
+    manifest = meta(preparation)
+    instance = manifest["expected_modules"][2].replace(".", "/") + ".lean"
+    message = "type mismatch in the ordered-role preservation obligation"
+    if diagnostic_format == "json":
+        diagnostic = json.dumps({"fileName": instance, "severity": severity, "data": message})
+    else:
+        diagnostic = f"{severity}: {instance}:23:0: {message}"
+
+    stdout = axiom_stdout(preparation)
+    if stream == "stdout":
+        stdout += diagnostic + "\n"
+    changes = {"stderr": diagnostic + "\n"} if stream == "stderr" else {}
+    executable, calls = synthetic_compiler(preparation, stdout=stdout, result_changes=changes)
+    output = tmp_path / "preservation-diagnostic"
+    if profile == "mixed":
+        receipt = build_mixed_native(captured, preparation, executable, output)
+    else:
+        receipt = native.build_counted_relation_binding_ast_preservation(
+            preparation, report, raw, **pins, lake_executable=str(executable),
+            output_directory=output, timeout_seconds=12,
+        )
+
+    assert len(calls) == 1
+    observed = receipt["native_observations"]
+    assert observed["returncode"] == 0
+    assert observed["theorem_axiom_dependencies"] == {name: [] for name in manifest["theorems"]}
+    assert observed["executed_project_readback_passed"] is True
+    assert diagnostic in (output / (stream + ".txt")).read_text(encoding="utf-8")
+    passed = severity == "warning"
+    if profile == "mixed":
+        assert_mixed_native_scope(receipt, passed=passed)
+    else:
+        assert receipt["build_passed"] is receipt["kernel_proofs_checked"] is passed
+        assert receipt["pointwise_conditional_denotation_proved"] is passed
+        assert_no_authority(receipt)
+    assert observed["axiom_observations_passed"] is passed
+    assert observed["axiom_observation_errors"] == (
+        [] if passed else ["Lean error or malformed diagnostic contradicts preservation observations"]
+    )
+
+
 @pytest.mark.parametrize("field", [
     "expected_preparation_sha256", "expected_report_sha256", "expected_request_sha256",
 ])

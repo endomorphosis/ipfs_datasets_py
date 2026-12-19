@@ -3183,6 +3183,7 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
 
     previous, prior_payload, prior_config, prior_observation = capture(before, expected_before_sha256)
     current, next_payload, next_config, next_observation = capture(after, expected_after_sha256)
+    observed_decodings: dict[tuple[str, str], str | None] = {}
 
     def normal_source_observation(offered, payload, config):
         metadata = offered["metadata"]
@@ -3597,6 +3598,7 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
         if call["completed"]:
             require(2 <= profile["max_output_tokens"] <= 65536,
                     scope + " requires the saved output token budget")
+            tokenizer_digest = stable_digest(receipt["tokenizer_contract"])
             for item in raw:
                 try:
                     _check_reviewed_generation_terminal(item, vocab=vocab, bos=bos, eos=eos,
@@ -3628,6 +3630,15 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
                     except (ValueError, TypeError, RecursionError):
                         complete_norm = False
                     require(not complete_norm, scope + " saved invalid output is a complete canonical norm")
+                # An EOS after a body invokes decoding. The same saved
+                # tokenizer must report the same text or transport refusal
+                # within a panel and across the panels being compared.
+                tokens = item["generated_token_ids"]
+                if len(tokens) > 2 and tokens[-1] == eos:
+                    key = (tokenizer_digest, stable_digest(tokens))
+                    text = item["generated_text"]
+                    require(observed_decodings.setdefault(key, text) == text,
+                            scope + " identical observed token bodies have conflicting decodings")
             if profiled_generation:
                 # The decoder runs these row clocks in sequence inside one
                 # timed callback. Other work can only add to its elapsed time.

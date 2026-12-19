@@ -1,6 +1,10 @@
-"""Tests for frame ontology feature/term extraction helpers."""
+"""Tests for frame ranking and ontology feature extraction."""
+
+import math
 
 from ipfs_datasets_py.optimizers.logic_theorem_optimizer.frame_bm25_selector import (
+    BM25FrameSelector,
+    FrameCandidate,
     frame_ontology_contextualized_terms,
     frame_ontology_feature_keys,
     frame_ontology_feature_keys_from_values,
@@ -9,6 +13,37 @@ from ipfs_datasets_py.optimizers.logic_theorem_optimizer.frame_bm25_selector imp
     frame_ontology_terms_from_triples,
     normalize_frame_ontology_term,
 )
+
+
+def test_bm25_single_term_rank_bounds_document_work_and_preserves_score():
+    class CountedDocument(list):
+        visited = 0
+
+        def __iter__(self):
+            self.visited += len(self)
+            return super().__iter__()
+
+        def count(self, item):
+            self.visited += len(self)
+            return super().count(item)
+
+    label = "notice notice " + " ".join(f"clause{index}" for index in range(256))
+    selector = BM25FrameSelector([
+        FrameCandidate("notice", label, domain=""),
+        FrameCandidate("archive", "private archive", domain=""),
+    ])
+    counted = CountedDocument(selector._documents[0])
+    selector._documents[0] = counted
+
+    notice, archive = selector.rank("notice", top_k=2)
+    average_length = (len(counted) + 2) / 2
+    expected = math.log(2) * 5 / (2 + 1.5 * (0.25 + 0.75 * len(counted) / average_length))
+    assert notice.frame.frame_id == "notice"
+    assert notice.matched_terms == ["notice"]
+    assert notice.score == round(expected + 0.05, 6)
+    assert archive.frame.frame_id == "archive"
+    assert archive.score == 0
+    assert counted.visited <= 2 * len(counted)
 
 
 def test_normalize_frame_ontology_term_drops_generic_numeric_tokens() -> None:

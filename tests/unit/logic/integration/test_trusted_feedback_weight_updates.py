@@ -3005,6 +3005,44 @@ def test_typed_ablation_rejects_ambiguous_claims(change):
     assert replace(original, **change).production_writes_allowed is False
 
 
+@pytest.mark.parametrize("metric", [
+    "hammer_proof_success_rate",
+    "legal_ir_view_family_deontic_hammer_proof_success_rate",
+    "symbolic_validity_success_rate",
+    "symbolic_validity_deontic_ir_success_rate",
+    "score",
+])
+def test_heldout_receipt_keeps_proof_only_improvement_as_a_diagnostic(metric):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.trusted_feedback_trainer import _ablation_gate
+
+    baseline = {
+        "legal_ir_view_cross_entropy_loss": 0.8,
+        "source_copy_penalty": 0.0,
+        "symbolic_validity_success_rate": 1.0,
+        metric: 0.25,
+    }
+    candidate = {**baseline, metric: 0.75}
+    evidence = evaluate_trusted_feedback_ablation(
+        baseline, candidate, heldout_sample_ids=("heldout",), training_sample_ids=("training",),
+        holdout_id="fictional-proof-metric", primary_metric=metric,
+    )
+    assert evidence.heldout_improvement == 0.5
+    assert evidence.metric_deltas[metric] == 0.5
+    assert evidence.metric_deltas["legal_ir_view_cross_entropy_loss"] == 0.0
+    # A retained older receipt can report a positive proof delta and no
+    # blocker. Its declared objective must still be validated on reuse.
+    saved = {**evidence.to_dict(), "block_reasons": [], "production_writes_allowed": True}
+    _, forbidden_ids, approved_ids = _ablation_gate(saved)
+    assert forbidden_ids == frozenset({"heldout"})
+    if metric == "score":
+        assert evidence.heldout_benefit and evidence.production_writes_allowed
+        assert approved_ids == frozenset({"training"})
+    else:
+        assert approved_ids is None
+        assert not evidence.heldout_benefit and not evidence.production_writes_allowed
+        assert evidence.block_reasons == ("proof_only_primary_metric",)
+
+
 @pytest.mark.parametrize("after", [0.91, 0.31000000000051])
 def test_typed_ablation_accepts_higher_is_better_and_rounded_gains(after, samples):
     train, held = samples

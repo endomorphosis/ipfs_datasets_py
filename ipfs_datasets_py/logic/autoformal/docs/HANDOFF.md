@@ -1,5 +1,19 @@
 # Current handoff
 
+## Recheck a saved census before closing a repair
+
+The [census check](ARCHITECTURE.md#decide-whether-a-span-still-needs-repair)
+keeps malformed flags and incomplete compiler observations out of
+progress counts. A fictional two-duty example compiled the first duty
+and reported no named loss. The incomplete flag still keeps the second
+duty open. Legacy Boolean rows without coverage details remain readable.
+
+The local software suite passed 640 cases, including 35 controls for saved
+rows, strict ledgers and reopened caches. One installed Lake case was
+excluded. Existing progress files were left intact. For earlier summaries
+that discarded the underlying rows, replay the original source before
+using a completion count. These checks confer no legal or proof authority.
+
 ## Check a passive status reading before assigning a modality
 
 The [source coordinate guide](guides/uscode_source_coordinates.md#review-passive-status-words-in-their-original-span) shows how to reopen one selected TRAIN occurrence in the existing `ipfs_uscode` index. The reader retains both versions of an aligned location, the original UTF-8 interval, unanswered scope questions and the reason for each refusal. In the sample, the House text helped locate three passages whose scope still prevented a reading.
@@ -14933,3 +14947,31 @@ An official source declaration that closes a missing definition requirement must
 Two separate source-bound zero-step imports verified the same 134,515,008 vendor parameters. Each fictional fixture was independently replayed against its checkout. The projected examples, three complete tokenized input frames and resource limits matched. Signed context commitments and checkpoint archive bytes retain their separate source identities.
 
 Mean CPU time per context-input return was 86.27 ms on 5382bff7 and 63.96 ms on d6a32715. The single matched pair used the same 20-second per-row stop. Evaluation CPU was 90.39 and 89.20 seconds with 79 and 93 body tokens, respectively. The observed work differs with the time stop. Both arms produced zero exact full typed outputs. These measurements cover three fictional inputs and leave comparative model quality and independently reviewed statutory evaluation open.
+
+### Preserve restrictive scopes, reverse alternatives and ranking evidence
+
+The flat canonical compiler now reports the source span of unsupported exclusive conditions such as “Only during an emergency” and “In an emergency only.” This also covers wrapped and punctuated forms. It withholds the affected rule and retains independent rules in explicit partial results. Quoted titles are preserved. The reverse decompiler also withholds a rendering and its receipt when an opaque object would introduce another operative modal through a disjunction. Quoted text and ordinary noun alternatives keep their previous rendering and provenance.
+
+Saved evaluation requires the same EOS-terminated token body under an identical tokenizer contract to have consistent decoded text or transport disposition. This check applies within a saved observation and between the selected frozen panels. Independent replay reproduced the retained three-arm SmolLM2 comparison exactly. The fixture remained incomplete or invalid under its recorded outcomes.
+
+Lexical BM25 now counts each document’s terms in one pass and retains its previous scores, tie order and explanations. On generated fictional formal labels with 10,000 distinct terms, median rank CPU fell from 602.83 ms to 0.39 ms after index construction. The emitted rankings and explanations matched exactly. Existing byte and comparison budgets still apply. The local compiler, decompiler, retrieval and saved-evaluation suites qualify these software changes. Real statutory interpretation and new Lean execution remain outside these observations.
+
+### Local proof traceability, deadline selectors and model-prefix checks
+
+Strict proof-artifact validation now follows the selected derivation to a retained source span, including transitively through a parent. An unrelated span and an unsupported derived-only lineage no longer satisfy that strict policy. Existing v1 receipts retain their wire shape. All 148 local proof, source-map and compiler-API cases passed.
+
+Canonical compilation preserves unresolved deadline selectors such as “whichever is sooner” and anchored comparisons. It records the source window and can keep an independently supported rule in explicit partial mode. Source-withheld rendering rejects an opaque atom that would silently discard the comparison. Numeric conjunction coverage now distinguishes two complete cues from a mixed qualifier requiring a typed attachment. All 1335 compiler and decompiler cases passed, including the published exclusivity and modal-disjunction controls.
+
+### Finite-reference decoder prefix comparison
+
+At the guarded model prefix, the existing CPU state comparison uses already validated finite reference weights for exact byte equality. Signed-zero, live mutation, nonfinite input and fallback checks are covered by 52 local worker cases.
+
+A managed diagnostic used the same 134,515,008 vendor weights, three exact fictional tokenized input frames and the same per-row stop. Mean CPU time per prefix check was 217.05 ms on the control and 125.50 ms with the change. The control emitted 93 body tokens and the changed worker emitted 98. Their evaluation CPU times were 89.93 and 91.32 seconds. Each arm produced zero exact full typed outputs. The result measures the guarded check on a single matched diagnostic pair. Independent statutory review and model-quality evaluation remain open.
+
+### Local qualification of proof feedback, preservation, and decoder fixtures
+
+The held-out feedback and saved ablation paths now keep proof-success and symbolic-validity metrics as diagnostics. Software fixtures reproduce five prior proof-only acceptance decisions and verify that these metrics alone cannot authorize a weight update. The shared native preservation executor and replay check reject explicit Lean error diagnostics even if the process returns zero and supplies all expected axiom reports. Eight saved or synthetic error controls cover the changed boundary. An installed Lean 4.34.1 run also checked five concrete mixed-sort preservation obligations with empty axiom dependency lists. A separate installed Lean proof-cache run verified disk round-trip, exact warm reuse without new native commands, and refusal of mismatched proof context. Both native runs use authored fictional inputs.
+
+The existing eight CPU shards now run eight frozen-tokenizer retention cases in an isolated pinned environment on shard zero. They previously stopped during setup with the modern dependencies. Local validation executed all eight frozen cases and verified the disjoint 1,028-case modern collection, preserving the 1,036-case selection and the existing matrix. The modern population was collected for this partition check.
+
+The retained Qwen optimizer line records three updates and zero exact outputs on three matched fictional holdout cases before and after. The original artifacts needed to independently rerun that exact pair remain unavailable. Independently replayable prompt-only traces produce zero complete outputs on either layout. An authored Lean/prose control changes all four first output tokens after four optimizer steps and still produces zero complete outputs. These scopes remain separate. The existing six-request Title 10 return kit has 54 active blank review slots and 42 deferred slots. The pilot remains pending independent returns.

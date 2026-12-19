@@ -13,7 +13,7 @@ import json
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable, Mapping, Sequence
 
-from .span_agreement import compilation_gap_reason
+from .span_agreement import checked_census_row, compilation_gap_reason
 from .supervisor_todo import (
     GOAL_PREFIX,
     agreement_from_spans,
@@ -1405,12 +1405,16 @@ def _span_id(task: Mapping[str, Any]) -> str:
     return str(task.get("source_span_id") or task.get("id") or "")
 
 
+def _census_rows(agreement: Mapping[str, Any]) -> list[dict[str, Any]]:
+    return [checked_census_row(row) for row in agreement.get("rows") or [] if isinstance(row, Mapping)]
+
+
 def census_span_records(agreement: Mapping[str, Any]) -> list[dict[str, Any]]:
     """One operator-facing census row per agreement row. Not an admit."""
 
     records: list[dict[str, Any]] = []
-    for row in agreement.get("rows") or []:
-        if not isinstance(row, Mapping) or row.get("skipped"):
+    for row in _census_rows(agreement):
+        if row.get("skipped"):
             continue
         records.append(
             {
@@ -1446,8 +1450,8 @@ def _emit_census_stage(
         )
     rules = [
         dict(row["rule"])
-        for row in agreement.get("rows") or []
-        if isinstance(row, Mapping) and row.get("agrees") is True and isinstance(row.get("rule"), Mapping) and row.get("rule")
+        for row in _census_rows(agreement)
+        if row.get("agrees") is True and isinstance(row.get("rule"), Mapping) and row.get("rule")
     ]
     lake: dict[str, Any] = {
         "admitted": False,
@@ -1497,13 +1501,13 @@ def agreement_from_run(receipt: Mapping[str, Any]) -> dict[str, Any]:
     if not isinstance(receipt, Mapping):
         raise SupervisorLoopError("autoformal receipt must be an object")
     nested = receipt.get("agreement")
-    if isinstance(nested, Mapping) and nested.get("rows") is not None:
-        return dict(nested)
-    if receipt.get("rows") is not None:
-        rows = [dict(row) for row in receipt.get("rows") or [] if isinstance(row, Mapping)]
+    saved = nested if isinstance(nested, Mapping) and nested.get("rows") is not None else None
+    if saved is not None or receipt.get("rows") is not None:
+        rows = _census_rows(saved if saved is not None else receipt)
         operative = [row for row in rows if not row.get("skipped")]
-        agreed = sum(1 for row in operative if row.get("agrees"))
+        agreed = sum(1 for row in operative if row.get("agrees") is True)
         return {
+            **(saved or {}),
             "admitted": False,
             "agreed": agreed,
             "agrees": bool(operative) and agreed == len(operative),
@@ -1525,8 +1529,8 @@ def proofs_from_agreement(agreement: Mapping[str, Any]) -> list[dict[str, Any]]:
     """Engineering round-trip receipts. Not legal proofs and not admits."""
 
     proofs = []
-    for row in agreement.get("rows") or []:
-        if row.get("skipped") or not row.get("agrees"):
+    for row in _census_rows(agreement):
+        if row.get("skipped") or row.get("agrees") is not True:
             continue
         proofs.append(
             {

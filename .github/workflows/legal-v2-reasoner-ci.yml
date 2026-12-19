@@ -840,6 +840,15 @@ jobs:
           tests/unit/logic/test_autoformal_reviewed_context_sharing.py \
           -q --tb=short --junitxml=legal-reviewed-retrieval-junit.xml
       if: ${{ matrix.group == 'contracts' }}
+    - name: Prepare the frozen tokenizer fixture environment
+      if: ${{ matrix.group == 'cpu' && matrix.shard == 0 }}
+      shell: bash
+      run: |
+        set -euo pipefail
+        fixture_site=$(mktemp -d "$RUNNER_TEMP/legal-reviewed-frozen-tokenizer.XXXXXX")
+        python -m pip install --only-binary=:all: --no-deps --target "$fixture_site" \
+          transformers==4.52.1 tokenizers==0.21.4 huggingface_hub==0.34.4
+        printf 'REVIEWED_FROZEN_TOKENIZER_SITE=%s\n' "$fixture_site" >> "$GITHUB_ENV"
     - name: Run bounded reviewed decoder and original-parent controls
       env:
         IPFS_DATASETS_RUN_NATIVE_LEAN: '0'
@@ -1060,9 +1069,13 @@ jobs:
             'test_legal_ir_evaluation_artifacts.py::test_reviewed_profiled_retention_nonfinite_policy_cannot_form_an_ordinary_artifact': 1,
             'test_legal_ir_evaluation_artifacts.py::test_reviewed_profiled_retention_metadata_comparison_does_not_import_numeric_worker': 1,
         }
+        from collections import Counter
         import json
         import os
         from pathlib import Path
+        import subprocess
+        import sys
+        from xml.etree import ElementTree
         import pytest
 
         GROUP = os.environ["REVIEWED_VALIDATION_GROUP"]
@@ -1074,6 +1087,28 @@ jobs:
         PREFIX = f"reviewed-decoder-cpu-{SHARD}" if GROUP == "cpu" else f"reviewed-parent-route-{SHARD}"
         SCHEMA = f"legal-autoformal-{GROUP}-shard/v1"
         ROOT = Path.cwd().resolve()
+        FROZEN_TOKENIZER_TESTS = {
+            "test_reviewed_retention_replays_observed_shared_rich_decoder": 1,
+            "test_reviewed_retention_refuses_resealed_rich_decoder_observations": 7,
+        }
+        FROZEN_OWNER = "tests/unit/optimizers/logic_theorem_optimizer/test_legal_ir_evaluation_artifacts.py"
+        FROZEN_SELECTORS = [f"{FROZEN_OWNER}::{name}" for name in FROZEN_TOKENIZER_TESTS]
+        FROZEN_JUNIT = "reviewed-decoder-frozen-tokenizer-junit.xml"
+
+        def run_frozen_tokenizer_fixtures():
+            fixture_site = Path(os.environ["REVIEWED_FROZEN_TOKENIZER_SITE"])
+            assert fixture_site.is_absolute() and fixture_site.is_dir()
+            environment = {**os.environ, "PYTHONPATH": os.pathsep.join((str(ROOT), str(fixture_site)))}
+            subprocess.run([sys.executable, "-m", "pytest", "--noconftest", "-c", "/dev/null", f"--rootdir={ROOT}",
+                "--assert=plain", "--import-mode=importlib", *FROZEN_SELECTORS,
+                "--basetemp=reviewed-decoder-frozen-tokenizer-cases", "-q", "--tb=short",
+                f"--junitxml={FROZEN_JUNIT}"], env=environment, check=True)
+            cases = list(ElementTree.parse(FROZEN_JUNIT).getroot().iter("testcase"))
+            expected_class = FROZEN_OWNER.removesuffix(".py").replace("/", ".")
+            assert len({case.get("name") for case in cases}) == len(cases)
+            assert Counter(case.get("name").split("[", 1)[0] for case in cases) == FROZEN_TOKENIZER_TESTS
+            assert all(case.get("classname") == expected_class
+                and all(case.find(tag) is None for tag in ("failure", "error", "skipped")) for case in cases)
 
         def node_id(item):
             return item.path.resolve().relative_to(ROOT).as_posix() + "::" + item.nodeid.split("::", 1)[1]
@@ -1087,6 +1122,11 @@ jobs:
                 # Run after pytest's complete -k selection. Assignment uses actual relative nodeIDs.
                 nodes = {node_id(item): item for item in items}
                 assert len(nodes) == len(items), "duplicate repository-relative test nodeID"
+                frozen = []
+                if GROUP == "cpu":
+                    frozen = [node for node in nodes if node.split("[", 1)[0] in FROZEN_SELECTORS]
+                    assert Counter(node.split("::", 1)[1].split("[", 1)[0] for node in frozen) == FROZEN_TOKENIZER_TESTS
+                rejected = [nodes.pop(node) for node in frozen]
                 loads = [0] * SHARDS
                 partitions = [[] for _ in loads]
                 for node in sorted(nodes, key=lambda value: (-weight(value), value)):
@@ -1095,7 +1135,7 @@ jobs:
                     loads[index] += weight(node)
                 selected = set(partitions[SHARD])
                 assert selected, "empty validation shard; update the bounded matrix"
-                rejected = [item for node, item in nodes.items() if node not in selected]
+                rejected.extend(item for node, item in nodes.items() if node not in selected)
                 config.hook.pytest_deselected(items=rejected)
                 items[:] = [item for node, item in nodes.items() if node in selected]
                 Path(f"{PREFIX}-collection.json").write_text(json.dumps({
@@ -1110,6 +1150,8 @@ jobs:
             "-q", "--tb=short", "--junitxml=" + (f"legal-reviewed-decoder-cpu-{SHARD}-junit.xml"
                 if GROUP == "cpu" else f"legal-reviewed-parent-route-{SHARD}-junit.xml"),
         ]
+        if GROUP == "cpu" and SHARD == 0:
+            run_frozen_tokenizer_fixtures()
         raise SystemExit(pytest.main(ARGS, plugins=[Shard()]))
         PYTEST_SHARD
       if: ${{ matrix.group == 'cpu' || matrix.group == 'parent' }}
@@ -1600,6 +1642,7 @@ jobs:
         if-no-files-found: error
         path: |
           legal-reviewed-decoder-cpu-${{ matrix.shard }}-junit.xml
+          reviewed-decoder-frozen-tokenizer-junit.xml
           reviewed-decoder-cpu-${{ matrix.shard }}-collection.json
           legal-reviewed-parent-route-${{ matrix.shard }}-junit.xml
           reviewed-parent-route-${{ matrix.shard }}-collection.json

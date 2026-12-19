@@ -487,6 +487,19 @@ and compile the source again before marking it complete.
 
 ## Decide whether a span still needs repair
 
+For a saved census, start with [the row check](../span_agreement.py).
+Only a Boolean decision can count a span as agreed or skipped. Check
+the row and its attached compiler result for explicit failures, omitted
+fields and incomplete components. A positive decision with a recorded
+loss stays open even when the renderer produced fluent text.
+
+The [supervisor](../supervisor_loop.py) recomputes the counts from
+the checked rows. For a strict ledger, check coverage before projecting
+each row into the shorter census record. A gap cannot produce a new
+round-trip receipt. The [cache](../span_cache.py) removes its current
+term links when a row returns to repair. Other spans can still use the
+same terms.
+
 Use [compilation_gap_reason](../span_agreement.py) when a repair makes
 fresh compiler output. A rendering counts as complete only if the compiler
 reports success, the text is present and all supplied coverage checks pass.

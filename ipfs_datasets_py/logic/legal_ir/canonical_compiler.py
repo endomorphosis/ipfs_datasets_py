@@ -79,8 +79,8 @@ MEASURED_TYPED_DEONTIC_ADAPTER_RAW_CID: Final = (
 """CIDv1/raw of the current measured typed-deontic adapter module bytes."""
 
 
-ATOM_PROJECTION_REVISION: Final = "ordered-roles-source-bound-qualifiers-citations-counts-direction-purpose-proviso-deadline-attachment-inverted-modals-declarations-source-heads-temporal-coordination/v39"
-"""Require explicit conjunctive deadline bounds and surface unresolved alternatives."""
+ATOM_PROJECTION_REVISION: Final = "ordered-roles-source-bound-qualifiers-citations-counts-direction-purpose-proviso-deadline-attachment-inverted-modals-declarations-source-heads-temporal-coordination/v40"
+"""Surface unresolved deadline alternatives and their named or comparative selectors."""
 
 
 def _compiler_configuration_payload() -> dict[str, object]:
@@ -1413,10 +1413,18 @@ def _project_source_legal_norms(
         unresolved_fronted_temporal_modal_spans,
         unrepresented_deontic_operator_spans,
         unresolved_modal_disjunction_spans,
+        wrapped_exclusive_scope_starts,
         wrapped_scope_limit_end,
     )
 
     quoted = _quoted_mask(source)
+    wrapped_exclusive_scopes = wrapped_exclusive_scope_starts(source, quoted=quoted)
+    if wrapped_exclusive_scopes is None:
+        return (), (_UnsupportedProjection(
+            code="source.wrapped_exclusive_scope_overflow",
+            message="Wrapped exclusive scopes exceed the source diagnostic bound.",
+            norm=None, norm_index=None, source_span=(0, len(source)),
+        ),)
     disjunctions = unresolved_modal_disjunction_spans(source, quoted=quoted)
     if disjunctions is None:
         return (), (_UnsupportedProjection(
@@ -1497,6 +1505,8 @@ def _project_source_legal_norms(
                 continue
             if start in excluded_modals:
                 excluded_norms.add(index)
+            elif begin in wrapped_exclusive_scopes:
+                wrapped_scope_norms[index] = (wrapped_exclusive_scopes[begin], finish)
             elif (limit_end := wrapped_scope_limit_end(source, finish, quoted=quoted)) is not None:
                 wrapped_scope_norms[index] = (begin, limit_end)
             owned.append((start, end))
@@ -1522,7 +1532,7 @@ def _project_source_legal_norms(
     observations.extend(
         _UnsupportedProjection(
             code="typed_deontic.unrepresented_condition_direction",
-            message="A scope limit continues the parsed duty across a source line break.",
+            message="A scope limit crosses a source line break and qualifies this norm.",
             norm=norms[index], norm_index=index, source_span=span,
         )
         for index, span in wrapped_scope_norms.items()

@@ -2114,6 +2114,41 @@ def test_reviewed_retention_distinguishes_output_limit_and_invalid_generation(re
         }
 
 
+def test_reviewed_source_contrast_refuses_conflicting_decoding_of_repeated_tokens(reviewed_source_contrast_controls):
+    original = reviewed_source_contrast_controls["complete"]
+    offered = original.to_dict()
+    first, second, _ = offered["metadata"]["source_generation_observation"]["last_call"]["raw_generation_outputs"]
+    assert first["generated_text"] != second["generated_text"]
+    assert first["generated_token_ids"] != second["generated_token_ids"]
+    second["generated_token_ids"] = list(first["generated_token_ids"])
+    artifact = _reseal_reviewed_retention(original, offered)
+    _, pairs, pins = _reviewed_source_contrast_arguments(artifact)
+
+    with pytest.raises(ValueError, match="identical observed token bodies have conflicting decodings"):
+        _producer_owner.evaluate_reviewed_source_contrasts(artifact, pairs, **pins)
+
+
+@pytest.mark.parametrize("decoding", ["same", "changed-text", "changed-transport"])
+def test_reviewed_retention_reconciles_decoding_across_frozen_panels(reviewed_source_contrast_controls, decoding):
+    original = reviewed_source_contrast_controls["invalid"]
+    offered = original.to_dict()
+    raw = offered["metadata"]["source_generation_observation"]["last_call"]["raw_generation_outputs"][1]
+    assert raw["reason"] == "invalid_complete_norm_json"
+    if decoding == "changed-text":
+        raw["generated_text"] += " edited"
+    elif decoding == "changed-transport":
+        raw.update(generated_text=None, reason="invalid_output_transport")
+    artifact = _reseal_reviewed_retention(original, offered)
+
+    if decoding == "same":
+        report = _compare_reviewed_retention(original, artifact)
+        assert report["before_outcome_counts"] == report["after_outcome_counts"]
+        assert report["after_outcome_counts"]["invalid"] == 1
+    else:
+        with pytest.raises(ValueError, match="identical observed token bodies have conflicting decodings"):
+            _compare_reviewed_retention(original, artifact)
+
+
 @pytest.mark.parametrize(("damage", "error"), [
     ("artifact-pin", "artifact commitment differs"),
     ("pair-pin", "pair commitment differs"),

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import math
 import re
+from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, List, Mapping, Sequence
 
@@ -550,7 +551,7 @@ class BM25FrameSelector:
         if not query_terms or not document or not self.frames:
             return 0.0
         doc_len = len(document)
-        term_counts = {term: document.count(term) for term in set(document)}
+        term_counts = Counter(document)
         total = 0.0
         for term in query_terms:
             freq = term_counts.get(term, 0)

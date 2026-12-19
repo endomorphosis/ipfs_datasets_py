@@ -297,7 +297,8 @@ class TrustedFeedbackAblationEvidence(_SerializableMapping):
             self.baseline_primary_value, self.candidate_primary_value,
             self.heldout_improvement, self.minimum_improvement,
         )
-        if type(self.primary_metric) is not str or not self.primary_metric.strip():
+        if (type(self.primary_metric) is not str or not self.primary_metric.strip()
+                or _proof_only_ablation_metric(self.primary_metric)):
             return False
         if any(type(value) not in (int, float) for value in values):
             return False
@@ -387,6 +388,20 @@ _TRUSTED_FEEDBACK_PRIMARY_METRICS = (
     "ir_cross_entropy_loss",
     "objective_loss",
 )
+
+
+def _proof_only_ablation_metric(metric: str) -> bool:
+    """Keep proof and symbolic validity observations diagnostic."""
+    name = metric.strip().casefold()
+    # Hammer exposes the same measurements globally and with view or family
+    # prefixes. Symbolic validity also has a view name inside its metric.
+    return (
+        ("_" + name).endswith(("_proof_success_rate", "_proof_failure_ratio", "_proof_failure_count",
+                               "_symbolic_validity_success_rate", "_symbolic_validity_penalty",
+                               "_formal_validity_penalty"))
+        or (name.startswith("symbolic_validity_") and name.endswith(("_success_rate", "_penalty")))
+        or name in {"hammer_proved_count", "hammer_trusted_success_rate", "trusted_hammer_guidance_count"}
+    )
 
 
 def _trusted_feedback_sample_ids(value: Any) -> frozenset[str] | None:
@@ -519,6 +534,8 @@ def evaluate_trusted_feedback_ablation(
         reasons.append("train_holdout_overlap")
     if not metric or before is None or after is None:
         reasons.append("primary_metric_missing")
+    elif _proof_only_ablation_metric(metric):
+        reasons.append("proof_only_primary_metric")
     elif improvement <= 0.0 or improvement < minimum:
         reasons.append("heldout_benefit_not_demonstrated")
     if not copy_present:
