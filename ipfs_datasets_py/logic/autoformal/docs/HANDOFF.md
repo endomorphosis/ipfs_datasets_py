@@ -13577,3 +13577,18 @@ request, subject, dependency and source span. The reviewer delivery contains
 the two source packets and their navigation guide. The custodian retains the
 complete preparations and pinned replay inputs. Independent responses and
 substantive interpretation review remain pending.
+
+### Bind a returned review to the issued packet
+
+Use the existing intake script's
+[`record-official-source-response` command](guides/corpus_source_review_packets.md#record-a-returned-official-response-before-signing)
+to replay exact source inputs and join a reviewer's cited packet, preparation,
+request, subject, and dependency identities. The command writes one canonical
+unsigned response. In fictional signed fixtures, those bytes exactly matched
+the evidence authenticated by the existing assessor.
+
+On the six retained GovInfo requests, the command refused both missing answers
+and substituted historical subjects. Those checks wrote no response records.
+Use the custodian's pinned selections with the current reviewer package when
+genuine replies arrive. Independent signature assessment and statutory
+admission remain separate.

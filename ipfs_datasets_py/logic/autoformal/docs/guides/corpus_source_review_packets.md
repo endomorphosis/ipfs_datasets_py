@@ -79,6 +79,41 @@ custodian can join separately authored answers to the selected preparation
 using those same pins. Independent assessment still requires the original
 replay inputs, signed responses, evidence, and selected trust inputs.
 
+### Record a returned official response before signing
+
+Use `scripts/ops/legal_ir/check_legal_review_admission.py record-official-source-response`.
+Supply the exact issued `--packet`, current `--preparation`, retained
+`--source-inputs`, independent `--selection`, and reviewer `--return`.
+Each file has a corresponding `--<file>-sha256` flag for its raw bytes.
+Supply a new `--output` path in an existing directory.
+
+The reviewer returns a JSON object with schema
+`legal-official-source-review-return/v1` and these fields:
+
+- `packet_sha256` identifies the exact file they received.
+- `preparation_manifest_sha256` identifies the current canonical manifest.
+- `queue_ordinal` selects the response guide within that packet.
+- `request_sha256`, `subject_sha256`, and `dependency_manifest_sha256`
+  come from that guide. Use `subject_ref.sha256` for the subject.
+- `response` contains their declarations and ordered answers in the existing
+  typed response input shape. Record the actual exposure and keep unresolved
+  answers open.
+
+The custodian supplies the selection separately, with
+`expected_preparation_manifest_sha256`, `expected_document_population_sha256`,
+`expected_occurrence_population_sha256` and
+`expected_pending_interpretations_sha256`. Use the exact typed source values
+encoded by `encode_parent_replay_value_v1` for `--source-inputs`. When a retained
+source-values file also contains a historical preparation, the command uses
+the separately supplied current preparation.
+
+The command replays the original sources through the existing preparation
+and packet validators before binding the response. It rejects earlier packet
+or subject identities even when the question IDs were preserved by reissue.
+The output is a canonical unsigned response and its printed SHA-256. Give the
+exact bytes back to the reviewer to verify. The ordinary signed-claim and
+official assessment paths still determine authentication and scope.
+
 Official packets retain the full extracted view of each supplied document and
 the original version, raw-input and extracted-view pins. Each unit retains the
 exact character and UTF-8 quotation, original context declaration, original
