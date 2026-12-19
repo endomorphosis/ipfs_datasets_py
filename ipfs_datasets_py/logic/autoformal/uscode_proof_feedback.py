@@ -6887,7 +6887,7 @@ def _group_readback_index(unit, receipt, counts, outcomes):
         counts["attempted"] += 1
         outcomes[obs["outcome"]] += 1
         location = None
-        if obs["outcome"] in ("numbered", "outline", "collection"):
+        if obs["outcome"] in ("numbered", "outline", "collection", "reading"):
             loc = next(locs, None)
             output = next(observed, None)
             require(receipt and loc and output and loc["id"] == obs["id"] and loc["module"] == receipt["module"]
@@ -6903,6 +6903,11 @@ def _group_readback_index(unit, receipt, counts, outcomes):
                 counts["anonymous_alternatives"] += len(loc["indices"])
             else:
                 counts["numbered_readings"] += len(loc["indices"])
+            if obs["outcome"] == "reading":
+                counts["named:"+obs["lead"]] += 1
+                counts["named:"+obs["family"]] += 1
+                for field in ("condition_prefix","unmodeled_tail","continuation"):
+                    counts[field] += obs[field]
             counts["outline_controls"] += obs.get("controls", 0)
             counts["opaque_lead"] += obs["lead"] == "opaque"
             counts["two_connectors"] += len(obs.get("connector_options", ())) == 2
@@ -6915,7 +6920,7 @@ def _group_readback_index(unit, receipt, counts, outcomes):
 
 def check_published_groups(directory, profile, *, evidence, alternatives, proof, proof_sha256, rebuilt,
                            rebuilt_sha256, lake_executable, out, shard_size=384, items=None,
-                           items_sha256=None, nominals=None, nominals_sha256=None):
+                           items_sha256=None, nominals=None, nominals_sha256=None, forecast=None):
     """Compile the frozen predictions with only the locally rebuilt USLM library.
 
     Run with the existing source and native resource leases. A partial output
@@ -6932,15 +6937,18 @@ def check_published_groups(directory, profile, *, evidence, alternatives, proof,
             for folder in (directory, evidence, alternatives, proof, rebuilt)), "new separate proof output required")
     sources = {m.__name__:file_sha(Path(m.__file__)) for m in (pairs, d, u, corpus_index, legal_relational_contrast)}
     sources[__name__] = file_sha(Path(__file__))
+    if profile == "reading":
+        require(isinstance(forecast, Path) and custody._canonical(forecast,directory=True) not in out.parents,
+                "expected separate layout capture")
     units = pairs.published_group_modules(directory, profile, evidence=evidence, alternatives=alternatives,
-                                          shard_size=shard_size)
+                                          shard_size=shard_size, forecast=forecast)
     shared = next(units)
     require(proof_sha256 == d._USLM_PROOF_SOURCE, "different source proof library")
     checked = d.local_rebuilt_corpus(proof, manifest_sha256=proof_sha256, rebuilt=rebuilt,
                                      rebuilt_sha256=rebuilt_sha256, lake_executable=lake_executable)
     extra = {}
     original = profile
-    if profile == "collection":
+    if profile in ("collection","reading"):
         require(all(isinstance(p,Path) and custody._canonical(p,directory=True) not in out.parents
                     for p in (items,nominals)) and items_sha256 == _COLLECTION_ITEMS
                 and nominals_sha256 == _COLLECTION_NOMINALS, "expected local collection proof inputs")
@@ -6955,7 +6963,13 @@ def check_published_groups(directory, profile, *, evidence, alternatives, proof,
         require(item["source_sha256"] == sha(code.encode()) and item["theorems_sha256"] == sha(wire(paths))
                 and item["downloaded_objects_loaded"] is False,"wrong item library")
         original = "enumeration"
-        extra.update(items_sha256=items_sha256,nominals_sha256=nominals_sha256,sites_sha256=pairs._COLLECTION_SITES,
+        if profile == "reading":
+            extra.update(layout_summary_sha256=pairs._READING_SUMMARY,
+                         layout_predictions_sha256=pairs._READING_FORECAST,
+                         lead_subset="non_anonymous", roles_predicted=False)
+        else:
+            extra["sites_sha256"] = pairs._COLLECTION_SITES
+        extra.update(items_sha256=items_sha256,nominals_sha256=nominals_sha256,
                      recipe=shared["recipe"],lock_sha256=pairs._COLLECTION_FILES["lock.json"],
                      policy_sha256=shared["policy_sha256"],recipe_checked_on_each_emission=True)
     else:
@@ -6963,15 +6977,19 @@ def check_published_groups(directory, profile, *, evidence, alternatives, proof,
     out.mkdir(parents=True, exist_ok=False)
     plan = dict(schema=_GROUP_CHECK, profile=profile, proof_sha256=proof_sha256,
                 rebuilt_sha256=rebuilt_sha256, shard_size=shard_size, producers=sources,
-                evidence=list(pairs._GROUP_EVIDENCE[profile]), alternatives=pairs._GROUP_ALTERNATIVES[original], **extra,
+                evidence=list(pairs._GROUP_EVIDENCE["enumeration" if profile=="reading" else profile]),
+                alternatives=pairs._GROUP_ALTERNATIVES[original], **extra,
                 checkpoint_sha256=shared["checkpoint_sha256"], weights_sha256=shared["weights_sha256"],
                 toolchain=checked["receipt"]["toolchain"],
                 binaries={Path(k).name:v for k,v in checked["binaries"].items()},
                 independent_review_required=False, downloaded_objects_loaded=False, **d._LIMITS)
     u._snapshot_write(out/"plan.json", wire(plan))
-    header, compiled = _check_group_unit(checked, checked["inputs"], shared, out/shared["module"])
-    imports = {**checked["inputs"], **compiled}
-    reports, counts, outcomes = [header], Counter(), Counter()
+    reports, counts, outcomes = [], Counter(), Counter()
+    imports = dict(checked["inputs"])
+    for header in [*shared.get("prerequisites", ()), shared]:
+        receipt, compiled = _check_group_unit(checked, imports, header, out/header["module"])
+        reports.append(receipt)
+        imports.update(compiled)
     with (out/"index.jsonl").open("xb") as fp:
         for unit in units:
             receipt = None

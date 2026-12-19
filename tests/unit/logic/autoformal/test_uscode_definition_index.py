@@ -142,6 +142,19 @@ def test_coverage_rejects_different_ledgers_and_groups(problem):
         ci._coverage_book("usc01.xml", blocks, records, iter(lines), io.BytesIO())
 
 
+def test_group_cohorts_partition_the_same_coordinates(tmp_path):
+    table = tmp_path/"enumerations.tsv"
+    table.write_text("".join(f"L\tusc01.xml\t{k}\tg0\t2,3\t1,3,4,9\t2\t{method}\n"
+                             for k,method in [(9,"intro"),(15,"group"),(25,"continuation"),(29,"description")]))
+    def pick(**options):
+        return list(ci._published_group_ranges(table,"E",None,**options))
+    assert sorted(row[1] for row in pick()) == [9,15,25,29]
+    assert pick(collection=True) == [("usc01.xml",15,[0,1,1,0],True)]
+    assert pick(named=True) == [("usc01.xml",k,[0,1,1,0],True) for k in (9,25,29)]
+    with pytest.raises(ValueError,match="layout cohort"):
+        pick(named=True,collection=True)
+
+
 def test_coverage_keeps_empty_books_and_checks_final_rows(tmp_path, monkeypatch):
     blocks, records, lines = _coverage_fixture()
     root = tmp_path/"root"

@@ -2162,8 +2162,8 @@ def _published_group_table(directory, profile):
     import json
     from .uscode_uslm import require, sha, file_sha
 
-    # Anonymous collections reuse the original enumeration extents.
-    table_profile = "enumeration" if profile == "collection" else profile
+    # Named and anonymous layouts reuse complementary parts of one table.
+    table_profile = "enumeration" if profile in ("collection","reading") else profile
     require(table_profile in _GROUP_PROFILES, "expected list, enumeration, collection or tree")
     lane, module = _GROUP_PROFILES[table_profile]
     name = next(n for k, _, n in _ITEM_FAMILIES if k == lane)
@@ -2183,7 +2183,7 @@ def _published_group_table(directory, profile):
     return lane, p, table["sha256"]
 
 
-def _published_group_ranges(path, lane, member, *, collection=False):
+def _published_group_ranges(path, lane, member, *, collection=False, named=False):
     """Use only the extent and printed hierarchy for input construction.
 
     The historical tables also contain programs, cues, offsets and labelled
@@ -2222,11 +2222,13 @@ def _published_group_ranges(path, lane, member, *, collection=False):
                     children = int(row[6])
                     require(size - children in (1, 2), "different enumeration extent")
                     continuation = size == children + 2
-                    if collection:
+                    if collection or named:
+                        require(collection != named and row[7] in ("group","intro","description","continuation"),
+                                "expected one printed layout cohort")
                         # Which rows to enroll is separate from the tokens.
                         # The split cue, template labels and programs do not
                         # enter the input. The resumed parent stays unindented.
-                        if row[7] != "group":
+                        if (row[7] == "group") != collection:
                             continue
                         levels = [0]+[1]*children+([0] if continuation else [])
             yield name, base, levels, continuation
@@ -2245,7 +2247,7 @@ def published_groups(directory, profile, *, member=None):
     from .uscode_uslm import require, sha, file_sha
 
     lane, table, digest = _published_group_table(directory, profile)
-    ranges = _published_group_ranges(table, lane, member, collection=profile=="collection")
+    ranges = _published_group_ranges(table, lane, member, collection=profile=="collection", named=profile=="reading")
     first = next(ranges, None)
     books = u.published_body_blocks(directory, member=member)
     for name, blocks in groupby(books, lambda row: row[0]):
@@ -2262,7 +2264,7 @@ def published_groups(directory, profile, *, member=None):
                 hashes.append(sha(text.encode()))
                 nodes.append(node)
                 lines.append(" " * level + text)
-            if profile == "collection":
+            if profile in ("collection","reading"):
                 children = nodes[1:len(nodes)-int(continuation)]
                 require(2 <= len(children) <= 61 and len(set(children)) == len(children) and nodes[0] not in children
                         and (not continuation or nodes[-1] == nodes[0]), "different child or parent node")
@@ -2304,10 +2306,11 @@ def _coverage_records(root, profile, pins):
     from .uscode_uslm import member_names, require, sha
 
     base = root/"lean/grouped"/profile
-    pin = hub._GROUPED_INDEX[profile]
+    pin = hub._group_pin(profile)
+    decoder = "collection" if profile == "reading" else profile
     guide = json.loads(hub._group_bytes(base/"lookup.json", pin))
     receipt = json.loads(hub._group_bytes(base/"receipt.json", guide["receipt_sha256"]))
-    signature = rt.paired_release_files(root, profile)[0]["sha256"]
+    signature = rt.paired_release_files(root, decoder)[0]["sha256"]
     require(guide["schema"] == "legal-uslm-group-index/v1" and receipt["schema"] == "legal-uslm-group-readback/v1"
             and receipt["passed"] is True and guide["profile"] == receipt["profile"] == profile
             and guide["checkpoint_sha256"] == receipt["checkpoint_sha256"] == signature
@@ -2316,7 +2319,8 @@ def _coverage_records(root, profile, pins):
             "changed group binding")
     pins[profile] = dict(lookup=pin, receipt=guide["receipt_sha256"], checkpoint=signature,
                          outcomes=receipt["outcomes"], counts=receipt["counts"])
-    valid = {"list":"numbered", "tree":"outline", "enumeration":"numbered", "collection":"collection"}
+    valid = {"list":"numbered", "tree":"outline", "enumeration":"numbered", "collection":"collection",
+             "reading":"reading"}
     index = hashlib.sha256()
     outcomes, totals = Counter(), Counter()
 
@@ -2339,8 +2343,14 @@ def _coverage_records(root, profile, pins):
         require(row["id"] == group["id"] and row["blocks"] == group["blocks"]
                 and row["text_sha256"] == group["text_sha256"] and type(row["reconstructed"]) is bool
                 and (loc is not None) == (row["outcome"] == valid[profile])
-                and (profile != "collection" or row["continuation"] is group["continuation"]),
+                and (decoder != "collection" or row["continuation"] is group["continuation"]),
                 "unbound coverage row")
+        if profile == "reading":
+            original = "\n".join(s.lstrip(" ") for s in group["text"].split("\n"))
+            require(row["roles_predicted"] is row["meaning_selected"] is False
+                    and row["lead"] in ("intro","description","continuation")
+                    and row["unindented_sha256"] == sha(original.encode())
+                    and (loc is None or loc["indices"] == row["profile_indices"]), "different reading source")
         outcomes[row["outcome"]] += 1
         totals["attempted"] += 1
         if loc is not None:
@@ -2349,9 +2359,9 @@ def _coverage_records(root, profile, pins):
             require(loc["id"] == row["id"] and loc["source_sha256"] == guide["modules"][name]
                     and type(n) is int and 1 < n <= len(lines)
                     and lines[n-2] == ("namespace "+loc["namespace"]).encode(), "unbound Lean line")
-            term = rt._emitted_term(profile, lines[n-1].decode())
+            term = rt._emitted_term(decoder, lines[n-1].decode())
             require(sha(term.encode()) == loc["term_sha256"]
-                    and rt._source_group_checks(profile, group["text"], term)["aligned"],
+                    and rt._source_group_checks(decoder, group["text"], term)["aligned"],
                     "different declaration or printed fields")
             totals["checked"] += 1
             totals["cycle_exact"] += row["reconstructed"]
@@ -2470,8 +2480,8 @@ def _coverage_book(name, blocks, records, prior, stream):
     return counts
 
 
-def published_group_coverage(directory, *, prior, out):
-    """Reconcile the four v3 group catalogs with the frozen 119-102 part ledger.
+def published_group_coverage(directory, *, prior, out, include_readings=False):
+    """Reconcile v3 and optionally the v4 reading index with the 119-102 part ledger.
 
     Use a verified full public download and the plain prior.tsv. Each address is
     counted once. Checked means a source-aligned *group* that contains this part.
@@ -2491,7 +2501,10 @@ def published_group_coverage(directory, *, prior, out):
     names = u.member_names()
     pins = {}
     streams = {"books": groupby(u.published_body_blocks(root), lambda row: row[0])}
+    require(type(include_readings) is bool, "expected explicit reading selection")
     profiles = ("list", "tree", "enumeration", "collection")
+    if include_readings:
+        profiles += ("reading",)
     for profile in profiles:
         streams[profile] = groupby(_coverage_records(root, profile, pins), lambda pair: pair[0]["member"])
 
@@ -2517,7 +2530,8 @@ def published_group_coverage(directory, *, prior, out):
             total.update(counts)
         require(not ledger.read(1) and all(next(s, None) is None for s in streams.values())
                 and file_sha(original) == _CONDUCT_TSV, "unmatched source or conduct records")
-    summary = dict(schema="legal-uslm-group-coverage/v1", books_sha256=u._PUBLIC_BOOKS_SHA256,
+    version = "v2" if include_readings else "v1"
+    summary = dict(schema="legal-uslm-group-coverage/"+version, books_sha256=u._PUBLIC_BOOKS_SHA256,
                    profiles=pins, prior_sha256=_CONDUCT_TSV, files=files, titles=titles, counts=dict(total),
                    new_direct_readings=0, legal_meaning_verified=False, independent_review_required=False,
                    trained=False, lean_executed=False, formalized=False, admitted=False)

@@ -725,6 +725,7 @@
         "predict_paired_batch",
         "predict_published_groups",
         "forecast_collection_groups",
+        "forecast_enumeration_layouts",
         "published_group_modules",
         "standalone_lean",
         "read_paired_term",

@@ -2050,6 +2050,153 @@ def test_nested_literal_pair_preserves_inner_punctuation_and_levels(monkeypatch)
         p._tree_output(tokens, "decode", table)
 
 
+def _layout_source(lead, *rows, continuation=False, start=49):
+    lines = [lead, *rows]
+    words = "\n".join(lines)
+    return dict(member="usc01.xml", id=f"usc01.xml:{start}", block=start, profile="enumeration",
+                blocks=len(lines), owner=7, nodes=[15,*range(20,20+len(rows)-int(continuation))]
+                + ([15] if continuation else []), continuation=continuation, text=words,
+                text_sha256=p.sha(words.encode()), block_sha256=[p.sha(s.encode()) for s in lines],
+                table_sha256="a"*64, books_sha256="b"*64)
+
+
+def test_named_layout_forecast_keeps_resumption_out_of_the_body_and_targets_out_of_inference(tmp_path,monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import corpus_index as ci
+    a = _layout_source("When—", "α;", "ß.", "then the clerk shall file.", continuation=True)
+    b = _layout_source("The scope includes:", "one; or", "two.", start=73)
+    other = _layout_source("Consider:", "three;", "four.", start=70)
+    table = tmp_path/"enumerations.tsv"
+    table.write_text("".join(f"L\tusc01.xml\t{k}\tg0\t{ids}\t0,1,2\t2\t{method}\n" for k,ids,method in
+                             [(49,"2,9","continuation"),(70,"0,1","group"),(73,"1,8","description")]))
+    entries = [("usc01.xml:49","validation"),("usc01.xml:70","train"),("usc01.xml:73","canary")]
+    subset = p._reading_entries(table,entries)
+    assert subset == [entries[0],entries[2]]
+    with pytest.raises(ValueError,match="stratum"):
+        p._reading_entries(table,entries[::-1])
+    monkeypatch.setattr(ci,"published_groups",lambda *args:iter([a,other,b]))
+    calls = []
+    def refused(state,profile,values,direction):
+        assert state == "test" and profile == "collection" and direction == "encode"
+        calls.append(values)
+        return [dict(generated=False)]*len(values)
+    monkeypatch.setattr(p,"predict_paired_batch",refused)
+    rows = list(p._reading_predictions(tmp_path,"test",subset))
+    assert calls == [["When—\n α;\n ß.\nthen the clerk shall file."],
+                     ["The scope includes:\n one; or\n two."]]
+    assert len(rows)==2 and all(not r["checks"]["aligned"] and r["reverse"] is None for r in rows)
+    with pytest.raises(ValueError,match="missing enumeration"):
+        list(p._reading_predictions(tmp_path,"test",subset[::-1]))
+
+
+@pytest.mark.parametrize("bad", [dict(nodes=[15,20,20,15]), dict(nodes=[15,20,21,22]),
+                                  dict(continuation=False), dict(continuation=1), dict(text_sha256="c"*64)])
+def test_named_layout_invalid_extent_cannot_silently_become_another_input(bad):
+    base = _layout_source("If—", "first;", "next.", "the clerk shall file.", continuation=True)
+    with pytest.raises(ValueError):
+        p._reading_input(dict(base,**bad))
+
+
+def _named_packet(lead, family, force, qual, method, resume):
+    from ipfs_datasets_py.logic.autoformal import corpus_index as ci
+    raw = _layout_source(lead,"the tree;", "the fruit.", *([resume] if resume else []), continuation=bool(resume))
+    row = p._reading_input(raw)
+    text = row["text"]
+    fields = p._collection_parts(text)
+    term = p.collection_term(fields)
+    parts = [["B",f"usc01.xml:{49+j}",str(row["nodes"][j]),"7","0","0",str(len(s)),
+              str(len(s.encode())),s,t] for j,(s,t) in enumerate(zip(fields[1],fields[2],strict=True))]
+    children = [[s,t] for s,t in zip(fields[1][1:3],fields[2][1:3],strict=True)]
+    labels = p._list_labels([qual or family,"","","",force,"","","",children,None])
+    records = {}
+    for i,label in enumerate(labels):
+        keys = ci._list_slots(tuple(label),dict(head="x",subject="y",prefix="z",marker="w"),["a","b"])
+        records[tuple(label)] = dict(index=i,markers=list(keys))
+    descriptor = [row["id"],"g8",",".join(map(str,range(len(labels)))),"",family,force,qual]
+    native = (row["member"],49,"f2",method,descriptor,parts)
+    def prediction(term):
+        return dict(row,profile="collection",skipped=None,
+                    forward=dict(value=term, status="generated",input_sha256=row["text_sha256"]),
+                    reverse=dict(value=text,status="generated",input_sha256=p.sha(term.encode())),
+                    reconstructed=True,checks=p._source_group_checks("collection",text,term))
+    def bind(term=term,req=native):
+        return p._group_binding("reading",req,dict(row,profile="reading"),prediction(term),records,{})
+    return row, native, term, bind
+
+
+@pytest.mark.parametrize("lead,family,force,qual,method,tail", [
+    ("The café shall—","modal","O","","intro",""),
+    ("The term “seed” includes—","definition","inclusion","","intro",""),
+    ("The plot does not include—","definition","exclusion","","description",""),
+    ("The Office shall notify if—","qualified","O","condition","intro",""),
+    ("If there is—","qualified","O","condition","continuation","then the clerk shall file."),
+    ("Unless there is—","qualified","P","exception","continuation","the clerk may file."),
+])
+def test_named_layout_reads_all_source_roles_and_keeps_meaning_open(lead,family,force,qual,method,tail):
+    from ipfs_datasets_py.logic.autoformal import uscode_proof_feedback as fb
+    source, item, term, bind = _named_packet(lead,family,force,qual,method,tail)
+    status, row = bind()
+    assert status == "reading" and row["term"] == term and len(row["slots"]) >= 3
+    assert row["connector_options"] == ["and","or"] and row["mode"] == force
+    if tail:
+        assert row["head"] == "usc01.xml:52" and row["words"][2].lower() == "the clerk"
+        assert row["words"][8] in ("If","Unless") and row["words"][11] == " there is"
+        assert row["words"][11] in row["markers"] and row["words"][9] == " file"
+    elif "café" in lead:
+        assert row["pos"][1] == len("The café") and row["words"][1] == len("The café".encode())
+    if family != "definition":
+        at = row["markers"].index("AppliesMarker")
+        assert row["markers"][at+1] == 0
+    header = dict(namespace="USLMReading",module="USCodeUSLMReading")
+    unit = p._group_module("reading",{},header,[row],5)
+    assert len(unit["paths"]) == 3 and b"\t".join(s.encode() for s in source["text"].split("\n")) in unit["expected"]
+    assert all(k in unit["reader"] for k in ("recoverDescription", "recoverPost", "verifyRoles"))
+    loc, = unit["locations"]
+    assert p._emitted_term("collection",unit["source"].splitlines()[loc["line"]-1]) == term
+    info=dict(id=row["id"],profile_indices=row["slots"],outcome=status,blocks=source["blocks"],
+              lead=method,family=family,connector_options=row["connector_options"],comparison=None,
+              condition_prefix=bool(tail),unmodeled_tail=False,continuation=bool(tail),reconstructed=False)
+    unit["observations"] = [info]
+    stamp = dict(module=unit["module"],source_sha256=p.sha(unit["source"].encode()))
+    counts = Counter()
+    record, = fb._group_readback_index(unit,stamp,counts,Counter())
+    assert counts["checked"] == 1 and counts["cycle_exact"] == 0 and counts["numbered_readings"] == len(row["slots"])
+    assert counts["named:"+method] == 1 and counts["anonymous_alternatives"] == 0
+    info["profile_indices"] = row["slots"][::-1]
+    with pytest.raises(ValueError,match="different checked declaration"):
+        list(fb._group_readback_index(unit,stamp,Counter(),Counter()))
+    assert bind(term.replace(".unspecified",".conjunction")) == ("fields",None)
+    changed = deepcopy(item)
+    changed[4][2] = ",".join(map(str,reversed(row["slots"])))
+    with pytest.raises(ValueError,match="reordered"):
+        bind(req=changed)
+
+
+def test_named_reader_never_swaps_the_source_of_an_obligation_or_swallows_an_unknown_mapping():
+    _, item, term, bind = _named_packet("If there is—","qualified","O","condition","continuation",
+                                       "then the clerk shall file.")
+    for changed in ("intro","description","group","other"):
+        with pytest.raises(ValueError):
+            bind(req=(*item[:3],changed,*item[4:]))
+    changed = deepcopy(item)
+    changed[4][5] = "P"
+    with pytest.raises(ValueError):
+        bind(req=changed)
+    changed = deepcopy(item)
+    changed[5][-1][-2] = "the clerk may file"
+    with pytest.raises(ValueError,match="shifted prediction"):
+        bind(req=changed)
+
+
+def test_named_forecast_cannot_reuse_the_anonymous_benchmark_receipt(tmp_path):
+    for profile, forecast in (("reading",None),("enumeration",tmp_path),("collection",tmp_path)):
+        with pytest.raises(ValueError,match="separate forecast"):
+            next(p.published_group_modules(tmp_path,profile,evidence=tmp_path,alternatives=tmp_path,forecast=forecast))
+    (tmp_path/"predictions.jsonl").write_bytes(b"{}\n")
+    (tmp_path/"summary.json").write_bytes(b"{}\n")
+    with pytest.raises(ValueError,match="different enumeration forecasts"):
+        p._reading_forecast(tmp_path,tmp_path)
+
+
 def test_collection_deployment_rejects_changed_strata(tmp_path,monkeypatch):
     torch = pytest.importorskip("torch")
     monkeypatch.setattr(torch,"get_num_threads",lambda:1)

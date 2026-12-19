@@ -366,10 +366,25 @@ _GROUPED_INDEX = {
 }
 
 
+_READING_RUNTIME = "readings/v1/runtime/"
+_READING_INDEX = "70504abc7b0e48a13055f3d532e4781130e7d148e809c55ec77ae8ca92c4ee5f"
+_READING_IMPORTS = {"USCodeUSLMCollection": "collection", "USCodeUSLMEnumeration": "enumeration"}
+
+
+def _group_pin(profile):
+    return _READING_INDEX if profile == "reading" else _GROUPED_INDEX[profile]
+
+
+def _group_profiles(schema):
+    if schema == "paired-uslm-download/v4":
+        return (*_GROUPED_INDEX, "reading")
+    return _GROUPED_INDEX if schema == "paired-uslm-download/v3" else _GROUPED_TABLES
+
+
 def _group_address(profile, identifier):
-    _require(profile in _GROUPED_INDEX and type(identifier) is str and
+    _require((profile in _GROUPED_INDEX or profile == "reading") and type(identifier) is str and
              re.fullmatch(r"usc[0-9]{2}[Aa]?\.xml:[1-9][0-9]{0,8}", identifier),
-             "expected a list, tree, enumeration or collection lead, e.g. usc01.xml:56")
+             "expected a list, tree, enumeration, collection or reading lead, e.g. usc01.xml:56")
     return "lean/grouped/" + profile + "/", identifier.partition(":")[0]
 
 
@@ -384,7 +399,7 @@ def _group_location(root, profile, identifier):
                  "expected an installed group index")
         return _read(path, pin)
 
-    guide = json.loads(read("lookup.json", _GROUPED_INDEX[profile], 1 << 20))
+    guide = json.loads(read("lookup.json", _group_pin(profile), 1 << 20))
     receipt = json.loads(read("receipt.json", guide["receipt_sha256"], 1 << 20))
     _require(guide["schema"] == "legal-uslm-group-index/v1" and receipt["schema"] == "legal-uslm-group-readback/v1"
              and guide["profile"] == receipt["profile"] == profile and receipt["passed"] is True
@@ -400,7 +415,7 @@ def _group_location(root, profile, identifier):
     _require(len(rows) == 1, "no unique saved group for this lead")
     row, = rows
     loc = row["declaration"]
-    status = {"collection": "collection", "tree": "outline", "list": "numbered", "enumeration": "numbered"}
+    status = {"collection": "collection", "reading": "reading", "tree": "outline", "list": "numbered", "enumeration": "numbered"}
     _require((loc is not None) == (row["outcome"] == status[profile]), "invalid declaration status")
     result = dict(id=identifier, profile=profile, outcome=row["outcome"], lead=row["lead"], blocks=row["blocks"],
                   connector_options=row.get("connector_options"), text_sha256=row["text_sha256"],
@@ -408,6 +423,16 @@ def _group_location(root, profile, identifier):
                   recorded_reconstruction=row["reconstructed"], declaration=None)
     if profile == "collection":
         result.update(split=row["split"], screen=row["screen"], continuation=row["continuation"])
+    if profile == "reading":
+        _require(receipt["roles_predicted"] is row["roles_predicted"] is row["meaning_selected"] is False
+                 and row["lead"] in ("intro","description","continuation"), "unbound reading")
+        result.update(model_profile="collection", roles_predicted=False, meaning_selected=False,
+                      split=row["split"], continuation=row["continuation"])
+        if loc is not None:
+            _require(row["profile_indices"] == loc["indices"] and loc["indices"], "different reading indices")
+            for key in ("head","family","mode","qualifier","condition_prefix","unmodeled_tail",
+                        "role_offsets","profile_indices","comparison","unindented_sha256"):
+                result[key] = row[key]
     if loc is not None:
         module = loc["module"]
         _require(loc["id"] == identifier and re.fullmatch("USCodeUSLM" + profile.capitalize() + "[0-9]{4}", module)
@@ -424,6 +449,11 @@ _GROUP_PROJECT = {
     "USCodeGrouped.lean": "39d3e7fd5acd97d4d6eb84e1562a41d6143f0d4f28d323ea13c7a39128eedcc6",
     "ReadGroups.lean": "fecf836beb1d7a228b0b8ec0dfb8121ad25eeef71e28a1f4bfd2d8620289c6d8",
     "lakefile.toml": "6b37daaffb21f71414edfa70a46c4b8d954eae1fb51deae05fe08f66cdf67840",
+}
+_GROUP_PROJECT_V4 = {
+    "USCodeGrouped.lean": "aebf744afc03d7c1585f502687f5aa2fd91a0bd7b4cf12f9395a502187732124",
+    "lakefile.toml": "e73df1f620e775a65fa6579ac8c5ca1db45a2101689ad0d4e8d8f289e9108843",
+    "ReadGroups.lean": "b0a093aa4ab25d41f8ca73afb3f4124280c5546fc34f1c7a4ed2052422928c57"
 }
 _GROUP_PROJECT_V3 = {
     "USCodeGrouped.lean": "5868dff7fd61c90896db242eb136d547d5fba4a3a3e673ea32ba31990e5bd08d",
@@ -449,6 +479,8 @@ def _group_bytes(path, digest=None):
 
 def _project_layout(root):
     directory = root/"lean/grouped"
+    if (directory/"v4/lakefile.toml").is_file():
+        return directory/"v4", _GROUP_PROJECT_V4, _group_profiles("paired-uslm-download/v4")
     if (directory/"v3/lakefile.toml").is_file():
         return directory/"v3", _GROUP_PROJECT_V3, _GROUPED_INDEX
     return directory, _GROUP_PROJECT, _GROUPED_TABLES
@@ -464,13 +496,17 @@ def _project_files(root):
     if "collection" in profiles:
         wanted.update({key:(root/_GROUP_ITEMS/key, pin) for key,pin in _GROUP_AUXILIARY.items()})
     for profile in profiles:
-        digest = _GROUPED_INDEX[profile]
+        digest = _group_pin(profile)
         base = directory/profile
         guide = json.loads(_group_bytes(base/"lookup.json", digest))
         receipt = json.loads(_group_bytes(base/"receipt.json", guide["receipt_sha256"]))
         _require(receipt["profile"] == profile and receipt["passed"] is True, "different grouped capture")
         for part in receipt["results"]:
             name = part["module"] + ".lean"
+            if profile == "reading" and part["module"] in _READING_IMPORTS:
+                _require(not part["rows"] and name in wanted and wanted[name][1] == part["source_sha256"],
+                         "different reading prerequisite")
+                continue
             _require(name not in wanted and re.fullmatch(r"USCodeUSLM[A-Za-z0-9]+\.lean", name),
                      "duplicate or invalid group source")
             wanted[name] = (base/name, part["source_sha256"])
@@ -541,16 +577,20 @@ def _group_expected(root):
                  "changed item theorem table")
         expected.update(table)
     for profile in profiles:
-        digest = _GROUPED_INDEX[profile]
+        digest = _group_pin(profile)
         base = root/"lean/grouped"/profile
         guide = json.loads(_group_bytes(base/"lookup.json", digest))
         report = json.loads(_group_bytes(base/"receipt.json", guide["receipt_sha256"]))
         heads = {"tree": ("correspondence",), "list": ("connects","testable","guardOpen"),
                  "enumeration": ("connects","testable","guardOpen"),
-                 "collection": ("correspondence","separated","together")}
+                 "collection": ("correspondence","separated","together"),
+                 "reading": ("meaning","openApplicability","sameItems")}
         modules = {}
         for part in report["results"]:
             module = part["module"]
+            if profile == "reading" and module in _READING_IMPORTS:
+                modules[module] = {key:src for key,src in expected.items() if src == module+".lean"}
+                continue
             names = {} if part["rows"] else {"USLM"+profile.capitalize()+"."+key: module+".lean"
                                               for key in heads[profile]}
             modules[module] = names
@@ -562,7 +602,9 @@ def _group_expected(root):
                 if loc is None:
                     continue
                 module = loc["module"]
-                identifiers = ("translation",) if profile in ("tree","collection") else ("roles","items","available","semantics")
+                identifiers = (("translation",) if profile in ("tree","collection") else
+                               ("translation","available","semantics") if profile == "reading" else
+                               ("roles","items","available","semantics"))
                 for suffix in identifiers:
                     name = ".".join((module, loc["namespace"], suffix))
                     _require(name not in modules[module], "duplicate attributed theorem")
@@ -573,8 +615,11 @@ def _group_expected(root):
         for part in report["results"]:
             table = modules[part["module"]]
             _require(hashlib.sha256(_raw(table)+b"\n").hexdigest() == part["paths_sha256"]
-                     and len(table) == part["axiom_reports"] and not expected.keys() & table.keys(),
-                     "different theorem table")
+                     and len(table) == part["axiom_reports"], "different theorem table")
+            if profile == "reading" and part["module"] in _READING_IMPORTS:
+                _require(bool(table) and not part["rows"], "missing reading prerequisite")
+                continue
+            _require(not expected.keys() & table.keys(), "duplicate attributed theorem")
             expected.update(table)
     return expected, wanted
 
@@ -612,8 +657,7 @@ def audit_group_project(directory, project):
 def _paired_group_files(record, profile, *, grouped, saved_group, book):
     """Select the book and index first. A single target's shard is resolved after verification."""
     names = set()
-    current = record["schema"] == "paired-uslm-download/v3"
-    available = _GROUPED_INDEX if current else _GROUPED_TABLES
+    available = _group_profiles(record["schema"])
     if grouped:
         _require(saved_group is None and (profile == "all" or profile in available), "choose a grouped profile")
         for p in available if profile == "all" else (profile,):
@@ -621,12 +665,15 @@ def _paired_group_files(record, profile, *, grouped, saved_group, book):
             names.update(base + key for key in ("lookup.json","receipt.json","USCodeUSLM"+p.capitalize()+".lean"))
             names.update(k for k in record["files"] if k.startswith(base))
     if saved_group is not None:
+        _require(profile in available, "saved group not available in this release")
         base, member = _group_address(profile, saved_group)
         _require(book is None or member == book, "different book and saved group")
         names.update(base + key for key in ("lookup.json", "receipt.json", "books/"+member+".jsonl"))
     if grouped and profile == "all":
         extras = [("evidence/lake/", _GROUP_AUDIT)]
-        if current:
+        if "reading" in available:
+            extras.extend([("lean/grouped/v4/", _GROUP_PROJECT_V4), (_GROUP_ITEMS, _GROUP_AUXILIARY)])
+        elif "collection" in available:
             extras.extend([("lean/grouped/v3/", _GROUP_PROJECT_V3), (_GROUP_ITEMS, _GROUP_AUXILIARY)])
         else:
             extras.append(("lean/grouped/", _GROUP_PROJECT))
@@ -642,13 +689,13 @@ def _paired_group_files(record, profile, *, grouped, saved_group, book):
                                                   "USCodeBody.lean", "lean-toolchain"))
         names.update("lean/library/USCodeBooks/T" + book[3:-4] + suffix for suffix in (".lean",".tsv"))
         for p, (module, table) in _GROUPED_TABLES.items():
-            if profile in ("all", p) or (profile == "collection" and p == "enumeration"):
+            if profile in ("all", p) or (profile in ("collection","reading") and p == "enumeration"):
                 names.update(("lean/index.jsonl", "lean/library/"+module+".lean", "lean/library/"+table+".tsv"))
     return names
 
 
 def _group_checkpoint(root, profile):
-    if profile == "collection":
+    if profile in ("collection","reading"):
         return json.loads(_read(root/_COLLECTION/"lock.json"))["checkpoint_sha256"]
     return json.loads(_read(root/"checkpoints/selection.json"))[profile]
 
@@ -656,7 +703,7 @@ def _group_checkpoint(root, profile):
 def _verify_group_bundle(root, profile, plan, checkpoint):
     """Check the entire public book and module inventory, including negative outcomes."""
     base = "lean/grouped/" + profile + "/"
-    pin = _GROUPED_INDEX[profile]
+    pin = _group_pin(profile)
     guide = json.loads(_read(root/base/"lookup.json", pin))
     receipt = json.loads(_read(root/base/"receipt.json", guide["receipt_sha256"]))
     _require(guide["schema"] == "legal-uslm-group-index/v1" and receipt["schema"] == "legal-uslm-group-readback/v1"
@@ -680,6 +727,11 @@ def _verify_group_bundle(root, profile, plan, checkpoint):
              "changed grouped module count")
     for part in receipt["results"]:
         name = part["module"] + ".lean"
+        if profile == "reading" and part["module"] in _READING_IMPORTS:
+            shared = "lean/grouped/"+_READING_IMPORTS[part["module"]]+"/"+name
+            _require(not part["rows"] and plan.get(shared,{}).get("sha256") == part["source_sha256"],
+                     "changed reading prerequisite")
+            continue
         _require(plan.get(base+name,{}).get("sha256") == part["source_sha256"], "missing grouped source")
         expected.add(base+name)
         if part["rows"]:
@@ -690,13 +742,14 @@ def _verify_group_bundle(root, profile, plan, checkpoint):
 
 
 def _paired_inventory(path, sha256, profile, *, training, library, declarations=False,
-                      grouped=False, saved_group=None, book=None):
+                      grouped=False, saved_group=None, book=None, saved_reading=None):
     _require(type(sha256) is str and SHA.fullmatch(sha256), "expected a pinned download list")
     path = Path(path).absolute()
     _require(path.resolve() == path and path.stat().st_size <= 2 << 20, "invalid download list")
     record = json.loads(_read(path, sha256))
     _require(type(record) is dict and set(record) == {"schema", "release", "files", "revisions", "models"}
-             and record["schema"] in ("paired-uslm-download/v1", "paired-uslm-download/v2", "paired-uslm-download/v3")
+             and record["schema"] in ("paired-uslm-download/v1", "paired-uslm-download/v2",
+                                      "paired-uslm-download/v3", "paired-uslm-download/v4")
              and record["release"] == _PAIRED_RELEASE
              and type(record["files"]) is dict and 1 <= len(record["files"]) <= (1024 if record["schema"] == "paired-uslm-download/v1" else 1536)
              and type(record["revisions"]) is dict and record["revisions"].keys() == _PAIRED_REPOS.keys()
@@ -709,11 +762,16 @@ def _paired_inventory(path, sha256, profile, *, training, library, declarations=
                      for k, v in choices.items()), "invalid checkpoint lineage")
     _require(profile == "all" or profile in choices, "unknown profile, choose from " + ", ".join(choices))
     selected = sorted(choices) if profile == "all" else [profile]
-    current = record["schema"] == "paired-uslm-download/v3"
+    readings = record["schema"] == "paired-uslm-download/v4"
+    current = readings or record["schema"] == "paired-uslm-download/v3"
     extended = record["schema"] != "paired-uslm-download/v1"
-    _require(current == ("collection" in choices), "collection needs the v3 manifest")
-    _require(extended or not (grouped or saved_group is not None or book is not None), "grouped files need v2 or v3")
-    runtime = _COLLECTION_RUNTIME if current else _GROUPED_RUNTIME if extended else "runtime/"
+    _require(current == ("collection" in choices) and "reading" not in choices,
+             "collection needs a v3 or v4 manifest and reading uses the same weights")
+    _require(extended or not (grouped or saved_group is not None or book is not None), "grouped files need v2 or later")
+    _require(saved_reading is None or (readings and profile == "collection" and saved_group is None and not grouped),
+             "a saved reading requires v4 and only the collection model")
+    runtime = (_READING_RUNTIME if readings else _COLLECTION_RUNTIME if current else
+               _GROUPED_RUNTIME if extended else "runtime/")
     wanted = {runtime+"LICENSE", runtime+"requirements.txt",
               runtime+"ipfs_datasets_py/logic/autoformal/uscode_roundtrip.py"}
     if profile != "collection":
@@ -721,7 +779,9 @@ def _paired_inventory(path, sha256, profile, *, training, library, declarations=
     if extended:
         wanted.update((runtime + "ORIGIN.json",
                        runtime + "ipfs_datasets_py/logic/formalization/autoencoder/checkpoint_hub.py"))
-        wanted.update(_paired_group_files(record, profile, grouped=grouped, saved_group=saved_group, book=book))
+        target = "reading" if saved_reading is not None else profile
+        wanted.update(_paired_group_files(record, target, grouped=grouped, book=book,
+                                          saved_group=saved_reading if target == "reading" else saved_group))
     for p in selected:
         prefix = _COLLECTION if p == "collection" else ""
         wanted.update(prefix + "checkpoints/" + h + ".json" for h in choices[p])
@@ -764,7 +824,8 @@ def _paired_inventory(path, sha256, profile, *, training, library, declarations=
 
 
 def fetch_paired_files(manifest, *, sha256, profile, out, training=False, library=False,
-                       declarations=False, grouped=False, saved_group=None, book=None, verify_only=False, download=None):
+                       declarations=False, grouped=False, saved_group=None, book=None, verify_only=False, download=None,
+                       saved_reading=None):
     """Fetch one or all CPU profiles from public immutable revisions, or verify offline.
 
     Supply the download-list hash from a trusted release. Use a separate,
@@ -777,7 +838,8 @@ def fetch_paired_files(manifest, *, sha256, profile, out, training=False, librar
     _require(all(type(v) is bool for v in (training, library, declarations, grouped, verify_only)),
              "invalid download flags")
     plan = _paired_inventory(manifest, sha256, profile, training=training, library=library,
-                             declarations=declarations, grouped=grouped, saved_group=saved_group, book=book)
+                             declarations=declarations, grouped=grouped, saved_group=saved_group, book=book,
+                             saved_reading=saved_reading)
     root = Path(out).absolute()
     _require(root.resolve() == root and (not root.exists() or root.is_dir()), "canonical output required")
     if not verify_only:
@@ -817,12 +879,13 @@ def fetch_paired_files(manifest, *, sha256, profile, out, training=False, librar
     for name, pin in sorted(plan.items()):
         fetch(name, pin)
     details = {}
-    if saved_group is not None:
+    if saved_group is not None or saved_reading is not None:
         record = json.loads(_read(manifest, sha256))
-        group = _group_location(root, profile, saved_group)
+        group = (_group_location(root, "reading", saved_reading) if saved_reading is not None
+                 else _group_location(root, profile, saved_group))
         _require(group["checkpoint_sha256"] == record["models"][profile][0] ==
                  _group_checkpoint(root, profile), "different grouped checkpoint")
-        details["saved_group"] = group
+        details["saved_reading" if saved_reading is not None else "saved_group"] = group
         declaration = group["declaration"]
         if declaration is not None:
             name = declaration["path"]
@@ -835,11 +898,12 @@ def fetch_paired_files(manifest, *, sha256, profile, out, training=False, librar
     if book is not None:
         details["book"] = book
     if grouped:
-        choices = json.loads(_read(manifest, sha256))["models"]
-        available = _GROUPED_INDEX if "collection" in choices else _GROUPED_TABLES
+        record = json.loads(_read(manifest, sha256))
+        available = _group_profiles(record["schema"])
         for p in available if profile == "all" else (profile,):
-            _require(p in choices, "missing model for grouped profile")
-            _verify_group_bundle(root, p, plan, choices[p][0])
+            model = "collection" if p == "reading" else p
+            _require(model in record["models"], "missing model for grouped profile")
+            _verify_group_bundle(root, p, plan, record["models"][model][0])
         details["grouped"] = True
     return {"profile": profile, "files": len(plan), "bytes": sum(v["bytes"] for v in plan.values()),
             "verified": True, "training": training, "library": library, "declarations": declarations,
@@ -858,6 +922,7 @@ def _paired_download_cli():
     p.add_argument("--declarations", action="store_true", help="include indexed proof inputs for decoding")
     g = p.add_mutually_exclusive_group()
     g.add_argument("--saved-group", help="fetch the index and one emitted shard, e.g. usc01.xml:56")
+    g.add_argument("--saved-reading", help="fetch a named enumeration for --profile collection, e.g. usc01.xml:49")
     g.add_argument("--grouped", action="store_true", help="fetch grouped sources, reader scripts and indexes")
     p.add_argument("--book", help="include one normalized book and the profile's grouping data, e.g. usc01.xml")
     p.add_argument("--verify-only", action="store_true", help="check a local download without network calls")

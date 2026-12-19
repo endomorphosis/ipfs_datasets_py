@@ -10357,9 +10357,12 @@ def main : IO Unit := do
 
 
 def _collection_declaration(row, term, *, strategies=False, recipe="reuse"):
+    return _structural_declaration(row,term,_collection_binding(row),strategies=strategies,recipe=recipe)
+
+
+def _structural_declaration(row, term, fields, *, strategies=False, recipe="reuse"):
     from . import uscode_definitions as defs, corpus_index as index
 
-    fields = _collection_binding(row)
     require(recipe in _COLLECTION_BODIES and term == row["term"], "unbound group prediction")
     n, join = row["arity"], fields[-1]
     shape, children = index._flat_items(n)
@@ -10624,13 +10627,14 @@ def read_published_group(directory, profile, identifier):
     """
     from ..formalization.autoencoder import checkpoint_hub as hub
     origin = hub._group_location(directory, profile, identifier)
-    require(origin["checkpoint_sha256"] == paired_release_files(directory, profile)[0]["sha256"],
+    decoder = "collection" if profile == "reading" else profile
+    require(origin["checkpoint_sha256"] == paired_release_files(directory, decoder)[0]["sha256"],
             "different model for this grouped run")
     loc = origin["declaration"]
     if loc is None:
         return dict(origin, term=None)
     path = Path(directory).absolute()/loc["path"]
-    term = read_paired_declaration(path, profile, line=loc["line"], sha256=loc["source_sha256"])
+    term = read_paired_declaration(path, decoder, line=loc["line"], sha256=loc["source_sha256"])
     require(sha(term.encode()) == loc["term_sha256"], "declaration does not match indexed group")
     return dict(origin, term=term)
 
@@ -10840,6 +10844,68 @@ def predict_published_groups(directory, loaded, profile, *, member=None, batch_s
 _COLLECTION_STRATA = "6672f284f951f05db284273c3f25e70551e847155d2e13fa5ce41c909836f83a"
 
 
+_ENUMERATION_STRATA = "743f5b2bfb1bc5db22fb6ab9b9c4d6e9c80b78ecfb15e1783c383045882dce02"
+
+
+def _reading_input(row):
+    """Project the printed extent only. Keep the literal cue without adding roles or labels."""
+    lines = row["text"].split("\n")
+    nodes = row["nodes"]
+    resume = row["continuation"]
+    require(type(resume) is bool, "expected explicit continuation flag")
+    n = len(lines) - 1 - int(resume)
+    require(row["profile"] == "enumeration"
+            and 2 <= n <= 61 and len(nodes) == row["blocks"] == len(lines)
+            and all(s and s.strip() == s for s in lines)
+            and len(set(nodes[:n+1])) == n+1 and (not resume or nodes[-1] == nodes[0])
+            and [sha(s.encode()) for s in lines] == row["block_sha256"]
+            and sha(row["text"].encode()) == row["text_sha256"], "shifted enumeration layout")
+    text = "\n".join((" " if 0 < i <= n else "") + s for i,s in enumerate(lines))
+    return dict(row, text=text, text_sha256=sha(text.encode()))
+
+
+def _reading_entries(table, entries):
+    """Use only membership and split to fix batches. Keep every non-anonymous site."""
+    selected = []
+    with table.open("rb") as f:
+        leads = (line.decode().rstrip("\n").split("\t") for line in f if line.startswith(b"L\t"))
+        for fields, (key, split) in zip(leads, entries, strict=True):
+            require(key == fields[1]+":"+fields[2] and split in (
+                "train","validation","holdout","canary","unresolved"), "shifted enumeration stratum")
+            if fields[7] != "group":
+                require(fields[7] in ("intro","description","continuation"), "unknown lead")
+                selected.append((key, split))
+    return selected
+
+
+def _reading_predictions(sources, state, entries):
+    from itertools import groupby, islice
+    from . import corpus_index
+
+    def selected():
+        wanted = iter(entries)
+        item = next(wanted, None)
+        for row in corpus_index.published_groups(sources, "enumeration"):
+            if item and item[0] == row["id"]:
+                yield dict(_reading_input(row), split=item[1])
+                item = next(wanted, None)
+        require(item is None, "missing enumeration lead")
+
+    for _, block in groupby(selected(), lambda r:(r["member"],r["split"])):
+        while group := list(islice(block, 64)):
+            yield from _group_predictions(state, "collection", group)
+
+
+def forecast_enumeration_layouts(root, *, sources, stratum_file, out):
+    """Use the frozen collection model on the other 11,359 enumeration layouts.
+
+    Inputs are the USLM blocks and the sibling extent. Retain the printed
+    lead and any resumed parent. A match checks structure only. Historical
+    split names control batching and imply no new test qualification.
+    """
+    return _forecast_layouts(root, sources, stratum_file, out, named=True)
+
+
 def forecast_collection_groups(root, *, sources, stratum_file, out):
     """Record every forward and reverse attempt for the frozen 119-102 collection model.
 
@@ -10847,12 +10913,17 @@ def forecast_collection_groups(root, *, sources, stratum_file, out):
     Splits control batch membership. A recorded prediction is never proof of a
     declaration. This function neither trains nor calls a proof assistant.
     """
+    return _forecast_layouts(root, sources, stratum_file, out, named=False)
+
+
+def _forecast_layouts(root, sources, stratum_file, out, *, named):
     import torch
     from ...optimizers.logic_theorem_optimizer import autoencoder_paired_search as search
     from . import corpus_index
 
+    pin = _ENUMERATION_STRATA if named else _COLLECTION_STRATA
     require(torch.get_num_threads() == 1 and stratum_file == stratum_file.resolve()
-            and stratum_file.stat().st_size < 2 << 20 and file_sha(stratum_file) == _COLLECTION_STRATA,
+            and stratum_file.stat().st_size < 2 << 20 and file_sha(stratum_file) == pin,
             "different collection scope or CPU profile")
     profile = "collection"
     state = load_paired_release(root,profile)
@@ -10862,7 +10933,12 @@ def forecast_collection_groups(root, *, sources, stratum_file, out):
             ("source",source.__file__))}
     runtime = implementations()
     entries = [s.split("\t") for s in stratum_file.read_text(encoding="utf-8").splitlines()]
-    rows = predict_published_groups(sources, state, profile, batch_size=64, strata=entries)
+    if named:
+        _, table, _ = corpus_index._published_group_table(sources, "enumeration")
+        entries = _reading_entries(table, entries)
+        rows = _reading_predictions(sources, state, entries)
+    else:
+        rows = predict_published_groups(sources, state, profile, batch_size=64, strata=entries)
     counts = Counter()
     out.mkdir(exist_ok=False, parents=True)
     target = out / "predictions.jsonl"
@@ -10901,14 +10977,17 @@ def forecast_collection_groups(root, *, sources, stratum_file, out):
             predictions.write(wire(output))
             if n % 5000 == 0:
                 predictions.flush()
-    require(counts["groups"] == len(entries) == 43108
-            and file_sha(stratum_file) == _COLLECTION_STRATA and implementations() == runtime,
+    require(counts["groups"] == len(entries) == (11359 if named else 43108)
+            and file_sha(stratum_file) == pin and implementations() == runtime,
             "incomplete collection deployment")
     summary = dict(schema="uslm-source-groups/v1",profile=profile,counts=dict(counts),
         checkpoint_sha256=state["descriptor"]["sha256"],weights_sha256=state["training"]["final_state_sha256"],
-        strata_sha256=_COLLECTION_STRATA,producers=runtime,predictions_sha256=file_sha(target),
+        strata_sha256=pin,producers=runtime,predictions_sha256=file_sha(target),
         batch_size=64,training=False,selection=False,legal_meaning_verified=False,
         legal_gold=False,new_test_set=False,lean_checked=False)
+    if named:
+        summary.update(schema="uslm-enumeration-layouts/v1", source_profile="enumeration",
+                       lead_subset="non_anonymous", roles_predicted=False, meaning_selected=False)
     source._snapshot_write(out/"summary.json",wire(summary))
     return summary
 
@@ -11021,11 +11100,13 @@ def _group_binding(profile, item, original, pred, records, layouts, *, site=None
     text = original["text"]
     require(sha(text.encode()) == pred["text_sha256"], "different printed passage")
     collection = profile=="collection"
+    reading = profile=="reading"
     if collection:
         require(type(site) is dict,"missing collection coordinates")
         packet = _bind_collection_site(item,original,pred,records,site)
     f, r = pred["forward"], pred["reverse"]
     if f is None:
+        require(not reading, "missing named layout prediction")
         resume = original["continuation"] and not collection
         reason = "continuation" if resume else "byte_limit"
         require((resume or len(text.encode()) > 131072)
@@ -11033,14 +11114,14 @@ def _group_binding(profile, item, original, pred, records, layouts, *, site=None
                 and pred["reconstructed"] is False, "unexplained missing forecast")
         return reason, None
     term = f["value"]
-    require((collection or not original["continuation"]) and not pred["skipped"]
+    require((collection or reading or not original["continuation"]) and not pred["skipped"]
             and f["input_sha256"] == pred["text_sha256"]
             and (f["status"] == "generated") == (term is not None) == (r is not None)
             and (r is None or (r["input_sha256"] == sha(term.encode())
                                and (r["status"] == "generated") == (r["value"] is not None)))
             and pred["reconstructed"] is (r is not None and r["value"] == text),
             "unbound forecast or reverse input")
-    checks = _source_group_checks(profile, text, term)
+    checks = _source_group_checks("collection" if reading else profile, text, term)
     require(pred["checks"] == checks, "different source comparison")
     if not checks["aligned"]:
         return (f["status"] if term is None else "fields" if checks["comparable"] else "unsupported"), None
@@ -11048,6 +11129,8 @@ def _group_binding(profile, item, original, pred, records, layouts, *, site=None
         require(packet["term"] == term,"unbound collection emission")
         return "collection", dict(packet,term=term)
     row = dict(id=identifier, term=term, wording=text)
+    if reading:
+        return "reading", dict(row, **_reading_role(item,parse_collection_term(term),records))
     if profile == "tree":
         fields = parse_tree_term(term)
         require(_tree_shape(fields) == layouts[key][0]
@@ -11105,6 +11188,291 @@ def _bound_groups(directory, profile, lane, files, records, report, digest):
             "changed group input during replay")
 
 
+_READING_SUMMARY = "53ce29d541e9c044dc5ff06e1fadf80e34c4f823b919479f707dc3dacf2be004"
+_READING_FORECAST = "7524342ea8277fe8a6b0ec9f6aa72053725884f25994ddca9ee498d01e9c90b3"
+
+
+def _reading_forecast(directory, folder):
+    """Only the pinned deployment can be attributed to this checked collection checkpoint."""
+    folder = Path(folder).absolute()
+    summary, forecasts = folder/"summary.json", folder/"predictions.jsonl"
+    require(summary.resolve() == summary and summary.is_file() and summary.stat().st_size < 16384
+            and forecasts.resolve() == forecasts and forecasts.is_file() and forecasts.stat().st_size <= 64 << 20
+            and file_sha(forecasts) == _READING_FORECAST, "different enumeration forecasts")
+    raw = summary.read_bytes()
+    require(sha(raw) == _READING_SUMMARY, "different enumeration summary")
+    report = json.loads(raw)
+    model = paired_release_files(directory, "collection")[0]
+    lock = json.loads((Path(directory)/"collection/v1/lock.json").read_bytes())
+    require(sha(wire(lock)) == _COLLECTION_FILES["lock.json"] and lock["recipe"] in _COLLECTION_BODIES
+            and report["checkpoint_sha256"] == model["sha256"] == lock["checkpoint_sha256"]
+            and report["weights_sha256"] == model["state_sha256"] == lock["weights"]
+            and report["strata_sha256"] == _ENUMERATION_STRATA
+            and report["predictions_sha256"] == _READING_FORECAST and report["counts"]["groups"] == 11359
+            and not report["selection"] and not report["training"] and not report["roles_predicted"],
+            "different layout model or enrollment")
+    return forecasts, lock
+
+
+def _reading_role(item, fields, records):
+    """Rederive the lexical plan on printed spans. Keep the cue and marker on their own blocks."""
+    from . import corpus_index as ci
+    member, start, layout, method, lead, pieces = item
+    key, _, ids, join, family, mode, qualifier = lead
+    levels, stems, tails, printed = fields
+    n = _collection_edge(levels)
+    require(method in ("intro","description","continuation") and key == f"{member}:{start}"
+            and layout == f"f{n}" and (not join or join in ("and","or")) and join == (printed or "")
+            and (method != "continuation" or levels[-1] == 0)
+            and all(b[8:] == [s,t] for b,s,t in zip(pieces,stems,tails,strict=True)),
+            "different named layout or source fragment")
+    words, head = ci._witness_header("E",method,lead,pieces)
+    # The native reader reports local half-open UTF-8 intervals. Lean's
+    # String.take expects a count of Unicode scalars instead.
+    pos = []
+    for i in (0,3,6):
+        a,b,s = words[i:i+3]
+        data = pieces[-1 if method=="continuation" and i<6 else 0][8].encode()
+        require(0 <= a <= b <= len(data) and data[a:b] == s.encode(), "shifted witness interval")
+        pos.extend([len(data[:k].decode()) for k in (a,b)])
+    kind = qualifier or family
+    children = [[s,t] for s,t in zip(stems[1:n+1],tails[1:n+1],strict=True)]
+    labels = _list_labels([kind,"",words[2],words[5],mode,words[9],words[8],"",children,printed])
+    programs = list(map(tuple, labels))
+    indices = [int(v) for v in ids.split(",")]
+    require(programs and len(indices) == len(set(indices)) and all(p in records for p in programs)
+            and [records[p]["index"] for p in programs] == indices, "missing or reordered reading")
+    anchors = {"head" if family == "definition" else "subject":words[2]}
+    if words[9]:
+        anchors["prefix"] = words[9]
+    if words[8]:
+        anchors["marker"] = words[8]
+    markers = []
+    for p in programs:
+        slots = ci._list_slots(p,anchors,stems[1:n+1])
+        expected = records[p]["markers"]
+        require(set(slots) == set(expected) and len(slots) == len(expected), "different reading interface")
+        for name in expected:
+            values = slots[name]
+            # A conditional prefix in the first block qualifies the items.
+            # It is not the conduct in the last block.
+            if words[11] and name.startswith("Item"):
+                values = [words[11], *values]
+            require((not values) == (name == "AppliesMarker"), "empty source argument")
+            markers.extend((name,len(values),*values))
+    return dict(head=head, method=method, kind=kind, family=family, qualifier=qualifier, mode=mode,
+                pos=pos, arity=n, slots=indices, markers=markers, labels=[":".join(map(str,p)) for p in programs],
+                words=words, connector_options=[join] if join else ["and","or"])
+
+
+def _reading_rows(directory, files, records, forecast, alternatives):
+    """Join the frozen output to its own body, original reader and contrast table."""
+    from . import corpus_index as ci
+    paths = (files["table"], files["observed"])
+    layouts = ci._item_layouts({"E":paths})
+    requests = ci._item_groups("E", paths, layouts)
+    sources = ci.published_groups(directory, "enumeration")
+    links = _group_links(files,"enumeration",alternatives)
+    count = 0
+    with forecast.open("rb") as predictions, files["strata"].open("rb") as strata:
+        for item, original, (link,_), scope in zip(requests, sources, links, strata, strict=True):
+            key, split = scope.decode().removesuffix("\n").split("\t")
+            require(key == original["id"] == link["id"] == item[4][0], "different reading order")
+            if item[3] == "group":
+                continue
+            count += 1
+            raw = next(predictions,b"")
+            require(raw, "missing layout prediction")
+            pred = json.loads(raw)
+            require(pred["split"] == split and link["group"] == item[4][1], "shifted lead or split")
+            source_row = dict(_reading_input(original),profile="reading")
+            outcome, row = _group_binding("reading",item,source_row,pred,records,layouts)
+            info = dict(link, line=count, split=split, blocks=pred["blocks"], layout=item[2], lead=item[3],
+                        outcome=outcome, reconstructed=pred["reconstructed"], prediction_sha256=sha(raw),
+                        text_sha256=pred["text_sha256"], unindented_sha256=original["text_sha256"],
+                        continuation=original["continuation"], meaning_selected=False, roles_predicted=False)
+            if row:
+                require(row["slots"] == link["profile_indices"] and row["connector_options"] == link["connector_options"],
+                        "different reading alternatives")
+                info.update(head=row["head"],family=row["family"],mode=row["mode"],qualifier=row["qualifier"],
+                            condition_prefix=bool(row["words"][11]), role_offsets=row["pos"],
+                            unmodeled_tail=original["continuation"] and item[3] != "continuation")
+            yield info, row
+        require(not predictions.read(1) and count == 11359 and file_sha(forecast) == _READING_FORECAST
+                and file_sha(files["strata"]) == _ENUMERATION_STRATA
+                and file_sha(files["observed"]) == _GROUP_EVIDENCE["enumeration"][1],
+                "changed reading evidence")
+
+
+_READING_BRIDGE = r'''import USCode
+import USCodeUSLMCollection
+import USCodeUSLMEnumeration
+
+namespace USLMReading
+open USLMEnumeration USLMCollection LegalRelationalAstPreservation
+set_option autoImplicit false
+
+-- Offsets are local to the printed stem. Label/cue can occur in the
+-- resumed parent while the qualification remains on the first block.
+structure Roles where
+  method : String
+  kind : Kind
+  force : Force
+  left : Nat
+  right : Nat
+  first : Nat
+  last : Nat
+  mark : Nat
+  stop : Nat
+  label : String
+  cue : String
+  stem : String
+  marker : String
+  condition : String
+
+def bindRoles (p : Packet) (h : Roles) : Ordered :=
+  let join := match p.boundary with
+    | .conjunction => Join.conjunction
+    | .disjunction => Join.disjunction
+    | .unspecified => Join.unspecified
+  ⟨h.kind, "", h.label, h.cue, h.force, h.stem, h.marker, "", p.items, join⟩
+
+def anchors (p : Packet) (h : Roles) (symbol : String) : List String :=
+  let r := bindRoles p h
+  if symbol == "AppliesMarker" then []
+  else if h.condition == "" then r.anchors symbol
+  else
+    match findOperand symbol operandNames r.payload with
+    | [] => r.anchors symbol
+    | x :: xs => h.condition :: x :: xs
+
+variable {E A : Type}
+def grounded (p : Packet) (h : Roles) (i : Interpretation E A)
+    (a : String → List String → List E → Nat → Prop) : Interpretation E A :=
+  { i with atom := fun key => a key (anchors p h key) }
+
+theorem meaning (p : Packet) (h : Roles) (choice : Choice) (i : Interpretation E A)
+    (a : String → List String → List E → Nat → Prop) (t : Nat) :
+    relDenote (grounded p h i a) choice.ast emptyEnvironment t ↔
+      choice.interpret (grounded p h i a) t :=
+  choice.agrees _ _
+
+theorem openApplicability (p : Packet) (h : Roles) (i : Interpretation E A)
+    (a : String → List String → List E → Nat → Prop) (xs : List E) (t : Nat) :
+    (grounded p h i a).atom "AppliesMarker" xs t ↔ a "AppliesMarker" [] xs t := Iff.rfl
+
+theorem sameItems (p : Packet) (h : Roles) : (bindRoles p h).items = p.items := rfl
+
+#print axioms meaning
+#print axioms openApplicability
+#print axioms sameItems
+end USLMReading
+'''
+
+
+def _reading_prelude(records, lock):
+    """The same two byte-pinned libraries serve the original and extended readers."""
+    libraries = [_group_prelude("collection",{}), _group_prelude("enumeration",records)]
+    require([sha(lib["source"].encode()) for lib in libraries] == [
+        "7739641e09edeefc6fa747ab8af78fd12705e82e39c6f707d5deb49712eb0a7e",
+        "668e389a55b42c867e379a3a1a09ebd98dab3e2160c1a7704164b36ed8565838"],
+        "different source bridges")
+    return dict(module="USCodeUSLMReading",namespace="USLMReading",source=_READING_BRIDGE,
+                paths={"USLMReading."+k:"USCodeUSLMReading.lean" for k in ("meaning","openApplicability","sameItems")},
+                prerequisites=libraries, checkpoint_sha256=lock["checkpoint_sha256"],
+                weights_sha256=lock["weights"], recipe=lock["recipe"], policy_sha256=lock["policy_sha256"])
+
+
+def _reading_reader():
+    """Repeat the source grammar in Lean on the *emitted* packet, including the postposed case."""
+    from . import uscode_definitions as defs
+    enum = _enumeration_reader()
+    rules = defs._ENUM_READBACK
+    base = (enum[enum.index("def readingName"):enum.index("def innerMarker")]
+            + rules[rules.index("def recoverDescription"):rules.index("def innerMarker")]
+            + enum[enum.index("def innerMarker"):enum.index("def verify (r : Ordered)")])
+    observe = _collection_readback()
+    observe = observe[observe.index("def observe (p : Packet)"):observe.index("def main")]
+    return ("""import USCodeReading
+open USLMReading USLMCollection USLMEnumeration USCodeBody USCodeCoordination USCodeLists USCodeItems USCodeNested
+""" + base + observe + r'''
+def verifyRoles (packet : Packet) (h : Roles) (ps : List Choice) : Option (List String) := do
+  let fields ← observe packet
+  let n := packet.items.length
+  let s := packet.opening.1
+  let ⟨method,_,_,a,b,c,d,e,f,_,_,_,_,_⟩ := h
+  let t := if method == "continuation" then (packet.continuation.getD ("","")).1 else s
+  let condition := if method == "continuation" then (s.drop f).toString else ""
+  let r := bindRoles packet h
+  guard (sliceRole t a b == r.label && sliceRole t c d == r.cue &&
+         sliceRole s e f == r.marker && h.condition == condition)
+  let result ← match method with
+    | "intro" => recoverLead s a b c d e f
+    | "description" => recoverDescription s a b c d e f
+    | "continuation" => do
+      guard packet.continuation.isSome
+      recoverPost s t a b c d e f
+    | _ => none
+  let (family,qual) := match r.kind with
+    | .definition => ("definition","")
+    | .modal => ("modal","")
+    | .condition => ("qualified","condition")
+    | .exception => ("qualified","exception")
+  guard (result.family == family && result.qual == qual && result.mode == Ordered.modeName r &&
+    r.stem == result.wording && packet.items == r.items)
+  let joins := packet.connectors.map fun b => if b == .conjunction then "and" else "or"
+  guard (!ps.isEmpty && ps.map Choice.key == (joins.flatMap (result.labels n)).eraseDups)
+  let mut slots := []
+  for p in ps do
+    guard ((← USCodeEnumerations.labels[p.idx]?) == p.key)
+    for name in p.symbols do
+      let values := USLMReading.anchors packet h name
+      guard ((name == "AppliesMarker") == values.isEmpty)
+      slots := (name :: toString values.length :: values) :: slots
+  let preamble := if method == "continuation" then (t.take a).toString else ""
+  return fields ++ [family,result.mode,qual] ++ role t a b ++ role t c d ++ role s e f ++
+    [r.stem,method,condition,preamble] ++ ps.map Choice.key ++ slots.reverse.flatten
+
+def main : IO Unit := do
+  IO.FS.withFile "observed.tsv" .write fun h => do
+    for chunk in decoded do
+      for (key,p,roles,options) in chunk do
+        let some output := verifyRoles p roles options | throw (IO.userError ("invalid reading " ++ key))
+        h.putStrLn (String.intercalate "\t" (key :: output))
+  IO.println "checked enumeration readings"
+''')
+
+
+def _reading_declaration(row, term, *, recipe):
+    from . import uscode_definitions as defs
+    fields = parse_collection_term(term)
+    require(row["method"] in ("intro","continuation","description")
+            and row["kind"] in ("definition","modal","exception","condition")
+            and re.fullmatch("[A-Za-z]+",row["mode"]) and row["arity"] == _collection_edge(fields[0])
+            and row["wording"] == _tree_text(fields) and fields == _collection_parts(row["wording"])
+            and len(row["pos"]) == 6 and all(type(i) is int and 0 <= i <= 16384 for i in row["pos"])
+            and 0 < len(row["slots"]) <= 18 and all(type(i) is int and 0 <= i < 4096 for i in row["slots"]),
+            "invalid emitted reading")
+    structural, targets, ns, observation = _structural_declaration(row,term,fields,recipe=recipe)
+    end = "end "+ns+"\n"
+    require(structural.endswith(end), "changed layout block")
+    options = "[" + ", ".join("choice"+str(i) for i in row["slots"]) + "]"
+    arguments = [_list_literal(row["method"]), "."+row["kind"], "."+row["mode"], *map(str,row["pos"])]
+    arguments.extend(_list_literal(row["words"][i]) for i in (2,5,9,8,11))
+    lines = ["def roles : Roles := ⟨"+", ".join(arguments)+"⟩", "def options : List Choice := "+options,
+             "theorem available : options ≠ [] := by intro h; cases h",
+             "theorem semantics {E A : Type} (i : Interpretation E A)",
+             "    (a : String → List String → List E → Nat → Prop) (p : Choice) (t : Nat) :",
+             "    p ∈ options → (relDenote (grounded emitted roles i a) p.ast emptyEnvironment t ↔",
+             "      p.interpret (grounded emitted roles i a) t) := fun _ => meaning emitted roles p i a t",
+             "#print axioms available","#print axioms semantics"]
+    paths = ["USCodeReading."+ns+"."+k for k in ("translation","available","semantics")]
+    require(targets == ["USCodeCollectionDecoder."+ns+".translation"], "different packet proof")
+    observed = observation[:-1] + b"\t" + defs._tsv(row["family"],row["mode"],row["qualifier"],
+                                                  *row["words"],*row["labels"],*row["markers"])
+    return structural.removesuffix(end)+"\n".join(lines)+"\n"+end, paths, ns, observed
+
+
 def _group_prelude(profile, records):
     """Share the checked constructors and template identities across shards."""
     name = "USLM" + profile.capitalize()
@@ -11132,17 +11500,22 @@ def _group_module(profile, records, prelude, rows, number, *, recipe="reuse"):
             "invalid group shard")
     name = prelude["namespace"]
     module = prelude["module"] + f"{number:04d}"
-    collection = profile=="collection"
-    uses = ("USCodeNested" if tree or collection else "USCodeBody USCodeLists USCodeCoordination")
+    collection, reading = profile=="collection", profile=="reading"
+    uses = ("USLMCollection USLMEnumeration USCodeNested" if reading else
+            "USCodeNested" if tree or collection else "USCodeBody USCodeLists USCodeCoordination")
     opening = ("import USCode\nimport " + prelude["module"] + "\nnamespace " + module +
                "\nopen " + name + " " + uses + " LegalRelationalAstPreservation\nset_option autoImplicit false\n")
     code, paths, items, expected, locations = [opening], {}, [], bytearray(), []
     line = opening.count("\n") + 1
-    old = "USCodeCollectionDecoder" if collection else "USCodeTreeDecoder" if tree else "USCodeNumbered"
+    old = ("USCodeReading" if reading else "USCodeCollectionDecoder" if collection else
+           "USCodeTreeDecoder" if tree else "USCodeNumbered")
     for row in rows:
         key, term = row["id"], row["term"]
         require(source._clause_key(key + ":0"), "bad group ID")
-        if tree or collection:
+        if reading:
+            block, targets, ns, observed = _reading_declaration(row, term, recipe=recipe)
+            items.append("(" + _list_literal(key) + ", " + ns + ".emitted, " + ns + ".roles, " + ns + ".options)")
+        elif tree or collection:
             block, targets, ns, observed = (_collection_declaration(row,term,recipe=recipe) if collection
                                              else _tree_declaration(row, term))
             items.append("(" + _list_literal(key) + ", " + ns + ".emitted)")
@@ -11151,31 +11524,35 @@ def _group_module(profile, records, prelude, rows, number, *, recipe="reuse"):
                 row, term, records, {key:row["slots"]}, enumeration=enum)
             observed = _numbered_expected(row, records, enumeration=enum)
             items.append("(" + _list_literal(key) + ", " + ns + ".emitted, " + ns + ".options)")
-        require(_emitted_term(profile, block.split("\n",2)[1]) == term, "changed Lean data declaration")
+        require(_emitted_term("collection" if reading else profile, block.split("\n",2)[1]) == term,
+                "changed Lean data declaration")
         names = [n.replace(old+".", module+".", 1) for n in targets]
         require(not paths.keys() & set(names), "duplicate group statement")
         paths.update(dict.fromkeys(names, module + ".lean"))
         locations.append(dict(id=key, module=module, line=line+1, namespace=ns, term_sha256=sha(term.encode()),
-                              readback_sha256=sha(observed), indices=row["slots"] if collection else row.get("slots",{}).get("indices",[])))
+                              readback_sha256=sha(observed), indices=row["slots"] if collection or reading else
+                              row.get("slots",{}).get("indices",[])))
         line += block.count("\n")
         code.append(block)
         expected.extend(observed)
-    kind = "String × Packet" if tree or collection else "String × Ordered × List Choice"
+    kind = ("String × Packet × Roles × List Choice" if reading else
+            "String × Packet" if tree or collection else "String × Ordered × List Choice")
     chunks = []
     for i in range(0, len(items), 32):
         label = "block" + str(i)
         chunks.append(label)
         code.append("def " + label + " : List (" + kind + ") := [\n  " + ",\n  ".join(items[i:i+32]) + "]\n")
     code.append("def decoded : List (List (" + kind + ")) := [" + ",".join(chunks) + "]\nend " + module + "\n")
-    reader = (_collection_readback() if collection else _tree_decoder_readback() if tree else
+    reader = (_reading_reader() if reading else _collection_readback() if collection else _tree_decoder_readback() if tree else
               _enumeration_reader() if enum else _list_replay_source())
     reader = reader.replace("import " + old + "\n", "import " + module + "\nopen " + module + "\n", 1)
     reader = reader.replace(old, name)
     raw = "".join(code)
-    require(len(raw.encode()) <= 32 << 20 and len(paths) == len(rows) * (1 if tree or collection else 4),
+    require(len(raw.encode()) <= 32 << 20 and len(paths) == len(rows) * (3 if reading else 1 if tree or collection else 4),
             "oversized or incomplete proof module")
     return dict(module=module, source=raw, paths=paths, locations=locations, expected=bytes(expected),
-                reader=reader, message=("checked group alternatives\n" if collection else
+                reader=reader, message=("checked enumeration readings\n" if reading else
+                                        "checked group alternatives\n" if collection else
                                         "checked nested expressions\n" if tree else "checked numbered roles\n"))
 
 
@@ -11269,21 +11646,31 @@ def _group_links(files, profile, alternatives):
         require(not links and next(stream, None) is None, "unmatched comparison")
 
 
-def published_group_modules(directory, profile, *, evidence, alternatives, shard_size=384):
+def published_group_modules(directory, profile, *, evidence, alternatives, shard_size=384, forecast=None):
     """Regenerate plain Lean and the prediction-to-declaration index for one frozen profile.
 
     Inputs are file directories from the public 119-102 release, never user
     scripts or compiled objects. No tool or training call. Every prediction
     gets an outcome, including abstentions. Exhaust the iterator before
     relying on the result. Only a separate native check can certify a build.
+
+    For 'reading' supply the additional fixed layout forecast directory.
+    Its header contains the two pinned prerequisite units under 'prerequisites'.
     """
-    from . import legal_relational_contrast as contrast
     require(type(shard_size) is int and 1 <= shard_size <= 512, "bounded proof shard required")
-    lane, files, records, report, digest = _group_evidence_files(directory, evidence, profile)
-    prelude = _group_prelude(profile, records)
-    prelude["checkpoint_sha256"] = report["checkpoint_sha256"]
-    prelude["weights_sha256"] = report["weights_sha256"]
-    recipe = "reuse"
+    reading = profile == "reading"
+    require(reading == (forecast is not None), "named layouts require a separate forecast")
+    base = "enumeration" if reading else profile
+    lane, files, records, report, digest = _group_evidence_files(directory, evidence, base)
+    if reading:
+        path, lock = _reading_forecast(directory, forecast)
+        prelude = _reading_prelude(records, lock)
+        paired = _reading_rows(directory,files,records,path,alternatives)
+    else:
+        prelude = _group_prelude(profile, records)
+        prelude["checkpoint_sha256"] = report["checkpoint_sha256"]
+        prelude["weights_sha256"] = report["weights_sha256"]
+    recipe = prelude.get("recipe","reuse")
     if profile=="collection":
         lock = json.loads((Path(directory)/"collection/v1/lock.json").read_bytes())
         require(sha(wire(lock)) == _COLLECTION_FILES["lock.json"] and lock["recipe"] in _COLLECTION_BODIES
@@ -11291,12 +11678,30 @@ def published_group_modules(directory, profile, *, evidence, alternatives, shard
         recipe = lock["recipe"]
         prelude.update(recipe=recipe,policy_sha256=lock["policy_sha256"])
     yield prelude
-    processed = _bound_groups(directory, profile, lane, files, records, report, digest)
-    links = _group_links(files, profile, alternatives)
-    rows, observations, seen = [], [], set()
+    if not reading:
+        processed = _bound_groups(directory, profile, lane, files, records, report, digest)
+        links = _group_links(files, profile, alternatives)
+        paired = _matched_group_rows(profile,processed,links)
+    rows, observations = [], []
     number = 1
     def shard():
         return dict(_group_module(profile, records, prelude, rows, number,recipe=recipe), observations=observations)
+    for info, row in paired:
+        if row is not None:
+            rows.append(row)
+        observations.append(info)
+        if len(rows) == shard_size:
+            yield shard()
+            rows, observations, number = [], [], number + 1
+    if rows:
+        yield shard()
+    elif observations:
+        yield dict(observations=observations)
+
+
+def _matched_group_rows(profile, processed, links):
+    from . import legal_relational_contrast as contrast
+    seen = set()
     for (info, row), (link, shape) in zip(processed, links, strict=True):
         require(link["id"] == info["id"], "different group order")
         if profile=="collection":
@@ -11317,15 +11722,7 @@ def published_group_modules(directory, profile, *, evidence, alternatives, shard
                     join = parse_list_term(row["term"], enumeration=True)[9]
                     require(link["connector_options"] == ([join] if join else ["and","or"]),
                             "missing connector alternative")
-            rows.append(row)
-        observations.append({**info, **link})
-        if len(rows) == shard_size:
-            yield shard()
-            rows, observations, number = [], [], number + 1
-    if rows:
-        yield shard()
-    elif observations:
-        yield dict(observations=observations)
+        yield {**info, **link}, row
 
 
 def _release_pair(row, profile, *, marked=False):
@@ -11680,11 +12077,13 @@ def _paired_cli(argv=None):
         inputs.add_argument("--input-file", type=Path)
         if direction == "decode":
             inputs.add_argument("--saved-group", help="read a published grouped declaration by lead ID")
+            inputs.add_argument("--saved-reading", help="recover a named layout with --profile collection")
             item.add_argument("--line", type=int, help="one-based def emitted line in a saved Lean file")
             item.add_argument("--source-sha256", help="required file digest with --line")
         else:
             inputs.add_argument("--block", help="normalized book occurrence, e.g. usc05.xml:906")
             inputs.add_argument("--group", help="complete list, enumeration or tree lead, e.g. usc01.xml:56")
+            inputs.add_argument("--enumeration-layout", help="indent an enumeration for the collection decoder")
             item.add_argument("--reading", choices=("opaque","coordinated"))
             item.add_argument("--lean-out", type=Path)
     check = sub.add_parser("score")
@@ -11734,15 +12133,26 @@ def _paired_cli(argv=None):
                 result = score_paired(state, profile, *data)
             else:
                 text, origin = args.input, None
-                if getattr(args, "saved_group", None) is not None:
+                named = getattr(args, "saved_reading", None)
+                if named is not None or getattr(args, "saved_group", None) is not None:
                     require(args.line is None and args.source_sha256 is None,
                             "use a saved group or an explicit line and digest")
-                    origin = read_published_group(directory, profile, args.saved_group)
+                    require(named is None or profile == "collection", "saved readings use collection")
+                    origin = (read_published_group(directory, "reading", named) if named is not None
+                              else read_published_group(directory, profile, args.saved_group))
                     text = origin.pop("term")
                     if text is None:
                         sys.stdout.buffer.write(wire(dict(generated=False, status="no_saved_declaration",
                                                           source=origin, model_invoked=False)))
                         return 1
+                elif getattr(args, "enumeration_layout", None) is not None:
+                    from . import corpus_index
+                    require(profile == "collection", "enumeration layout requires collection")
+                    member, _, block = args.enumeration_layout.partition(":")
+                    raw = corpus_index.published_group(directory, "enumeration", member, int(block))
+                    origin = dict(_reading_input(raw), unindented_sha256=raw["text_sha256"],
+                                  model_profile="collection", roles_predicted=False, meaning_selected=False)
+                    text = origin["text"]
                 elif getattr(args, "group", None) is not None:
                     from . import corpus_index
                     member, _, block = args.group.partition(":")

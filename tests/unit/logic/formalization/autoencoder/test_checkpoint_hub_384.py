@@ -268,6 +268,62 @@ def test_collection_download_v3_scopes_catalog_weights_and_training(tmp_path):
         plan(False)
 
 
+def test_reading_uses_shared_collection_weights_without_changing_old_manifests(tmp_path):
+    data, _ = _paired_inventory(tmp_path)
+    weight = data["models"].pop("ground")[0]
+    data["schema"] = "paired-uslm-download/v4"
+    data["models"]["collection"] = [weight]
+    runtime, prefix = hub._READING_RUNTIME, hub._COLLECTION
+    paths = [name.replace("runtime/",runtime).replace("examples/ground/","examples/collection/")
+             .replace("pairs/ground/",prefix+"pairs/") for name in data["files"]]
+    paths += [runtime+"ORIGIN.json", runtime+"ipfs_datasets_py/logic/formalization/autoencoder/checkpoint_hub.py",
+              prefix+"checkpoints/"+weight+".json"]
+    paths.extend(prefix+n for n in hub._COLLECTION_CATALOG)
+    base = "lean/grouped/reading/"
+    paths.extend(base+n for n in ("lookup.json","receipt.json","books/usc01.xml.jsonl"))
+    data["files"] = {name:dict(bytes=7,sha256=weight) for name in paths}
+    def plan(profile="collection", **opts):
+        manifest = tmp_path/"downloads.json"
+        manifest.write_bytes(hub._raw(data))
+        return hub._paired_inventory(manifest,hashlib.sha256(manifest.read_bytes()).hexdigest(),profile,
+                                     training=False,library=False,saved_reading="usc01.xml:49",**opts)
+    installed = plan()
+    assert installed[prefix+"checkpoints/"+weight+".json"]["kind"] == "model"
+    assert installed[base+"lookup.json"]["kind"] == "dataset"
+    assert installed[runtime+"requirements.txt"]["kind"] == "model"
+    assert not any("lean/grouped/collection" in k or "train.jsonl" in k for k in installed)
+    assert "reading" not in hub._group_profiles("paired-uslm-download/v3")
+    assert "reading" in hub._group_profiles(data["schema"])
+    for option in ({"grouped": True},{"saved_group":"usc01.xml:49"},{"book":"usc02.xml"},{"profile":"all"}):
+        with pytest.raises(ValueError):
+            plan(**option)
+    with pytest.raises(ValueError, match="unknown profile"):
+        plan("reading")
+    data["schema"] = "paired-uslm-download/v3"
+    with pytest.raises(ValueError, match="saved reading"):
+        plan()
+
+
+def test_reading_project_selects_new_root_without_replacing_older_inputs(tmp_path):
+    options = dict(grouped=True, saved_group=None, book=None)
+    record = dict(schema="paired-uslm-download/v4",files={})
+    for key, group in [("v3",hub._GROUP_PROJECT_V3),("v4",hub._GROUP_PROJECT_V4)]:
+        folder = tmp_path/"lean/grouped"/key
+        folder.mkdir(parents=True)
+        (folder/"lakefile.toml").write_text("")
+        assert hub._project_layout(tmp_path)[:2] == (folder,group)
+        for k,v in group.items():
+            record["files"]["lean/grouped/"+key+"/"+k] = dict(sha256=v)
+    for base,pins in [("evidence/lake/",hub._GROUP_AUDIT),(hub._GROUP_ITEMS,hub._GROUP_AUXILIARY)]:
+        record["files"].update({base+k:dict(sha256=v) for k,v in pins.items()})
+    requested = hub._paired_group_files(record,"all",**options)
+    assert "lean/grouped/reading/lookup.json" in requested
+    assert "lean/grouped/v4/lakefile.toml" in requested and "lean/grouped/v3/lakefile.toml" not in requested
+    record["files"]["lean/grouped/v4/USCodeGrouped.lean"]["sha256"] = "0"*64
+    with pytest.raises(ValueError, match="project file"):
+        hub._paired_group_files(record,"all",**options)
+
+
 def test_new_group_project_requires_pinned_lean_items_and_project(tmp_path):
     record = dict(files={},schema="paired-uslm-download/v3")
     opts = dict(grouped=True,saved_group=None,book=None)
