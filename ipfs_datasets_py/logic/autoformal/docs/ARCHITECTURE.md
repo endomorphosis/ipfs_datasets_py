@@ -781,6 +781,27 @@ stay in the full denominator. Conditional rates use only queries with
 an available match and remain absent when no such query exists.
 A pattern match supplies no legal label, training mask or proof credit.
 
+With that profile, set `compare_query_rankings=True` to test how often
+another query's saved ranking would find the same pattern. The scorer
+needs a distinct source digest and protected sample ID for each query,
+along with its split and exposure group. Queries can share a group.
+Use `query_ranking_control` to inspect the comparison.
+
+For each query, compare its reference with every other order in the
+same protected split that has exactly the same eligible candidate IDs.
+At each cutoff, take the original prefix, counting aliases against the
+budget and abstentions as empty prefixes. The scorer reports how many
+ordered pairs have different prefixes. It also counts hits for the
+original queries and for the ordered pairs separately.
+
+`mean_other_rate` averages within each query first, then across comparable
+queries. `rate_difference` subtracts this mean from the original hit rate
+on those same queries. An unmatched query stays in the main results
+and appears in `unpaired_query_ids`. With no comparable queries, all
+three control rates are null. The comparison measures an association
+in saved rankings. It makes no new inference calls and cannot establish
+a causal effect of the source text.
+
 For V4, pass the independently pinned current index and
 `eligibility_evidence` with its `expected_eligibility_evidence_sha256`
 using the retriever's checkpoint digest. Supply the exact `preparation`,

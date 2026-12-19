@@ -14252,3 +14252,24 @@ small comparison shows no gain at rank one. The original exclusions
 were producer reports. Semantic relevance, usefulness and legal
 applicability still require independent judgments. No fitting, new
 inference, Lean execution or statutory review took place in this replay.
+
+### LIR-20 · Compare each query with the other saved rankings
+
+On the same three fictional queries, `compare_query_rankings=True`
+reproduced the independent enumeration of all six assignments. Each
+query had two other rankings for the same four eligible TRAIN views.
+All three queries belonged to one held-out component.
+
+| Pattern hits at rank one | Original rankings | Other rankings | Difference |
+| --- | ---: | ---: | ---: |
+| Lexical | 2/3 | 1/6 | +50 percentage points |
+| Raw GTE | 1/3 | 2/6 | 0 |
+| Learned alignment | 1/3 | 2/6 | 0 |
+
+Raw GTE gained one third at cutoffs two and three. Learned scores
+varied by query, but the order stayed fixed and the difference was
+zero at every cutoff. The original literal and pattern reports were
+byte-identical on replay. These are saved V3 outputs with reported
+exclusions. More independently judged groups are needed to assess
+usefulness and legal relevance. Keep these results out of training
+labels and promotion decisions.

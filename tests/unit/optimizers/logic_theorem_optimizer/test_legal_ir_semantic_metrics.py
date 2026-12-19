@@ -3391,3 +3391,182 @@ def test_retrieval_pattern_closes_over_unranked_inputs(monkeypatch):
     with pytest.raises(ValueError, match="changed during scoring"):
         owner.evaluate_complete_norm_retrieval_rankings(
             rankings, references, bank, **options(), predicate_pattern_profile=_PATTERN)
+
+
+def _pattern_queries():
+    owner, rankings, refs, bank, options = _pattern_comparison()
+    _, bound, _, _, _ = _retrieved_payload_case_with_query_rows()
+    for method, producer in rankings.items():
+        for row, example in zip(producer["rows"], bound[method]["rows"], strict=True):
+            row.update({key: value for key, value in example.items() if key not in row})
+    return owner, rankings, refs, bank, options
+
+
+def _compare_pattern_queries(args):
+    owner, rankings, refs, bank, options = args
+    return owner.evaluate_complete_norm_retrieval_rankings(
+        rankings, refs, bank, **options(), predicate_pattern_profile=_PATTERN, compare_query_rankings=True)
+
+
+def test_query_ranking_control_accounts_for_aliases_and_keeps_default_results():
+    args = _pattern_queries()
+    owner, rankings, refs, bank, options = args
+    previous = owner.evaluate_complete_norm_retrieval_rankings(
+        rankings, refs, bank, **options(), predicate_pattern_profile=_PATTERN)
+    result = _compare_pattern_queries(args)
+    control = result.pop("query_ranking_control")
+    assert result == previous and "query_ranking_control" not in previous
+    assert result["exclusion_basis"] == "producer_reported"
+    assert result["semantic_relevance_metrics"] is result["legal_applicability_metrics"] is None
+    assert control["comparable_query_count"] == control["ordered_pair_count"] == 2
+    assert control["unpaired_query_ids"] == []
+    joint, raw = (control["methods"][name] for name in ("joint", "raw"))
+    assert joint["1"] == dict(original_hits=2, other_hits=0, different_prefix_pairs=2,
+                              original_rate=1, mean_other_rate=0, rate_difference=1)
+    assert raw["1"]["rate_difference"] == -1
+    # Both 'a' views consume rank budget. The second query needs 'b'.
+    assert joint["2"]["other_hits"] == 1 and joint["2"]["rate_difference"] == 0.5
+    assert raw["2"]["original_hits"] == 1 and raw["2"]["rate_difference"] == -0.5
+    assert all(rows["3"]["rate_difference"] == 0 for rows in (joint, raw))
+
+
+def test_query_ranking_control_constant_order_can_reproduce_a_hit():
+    args = _pattern_queries()
+    for producer in args[1].values():
+        first, second = producer["rows"]
+        for key in ("retrieved_ids", "retrieved_endpoint_refs", "source_exposure_group"):
+            second[key] = deepcopy(first[key])
+    control = _compare_pattern_queries(args)["query_ranking_control"]
+    for method in control["methods"].values():
+        assert method["1"]["original_hits"] == method["1"]["other_hits"] == 1
+        assert all(c["rate_difference"] == c["different_prefix_pairs"] == 0 for c in method.values())
+
+
+def test_query_ranking_control_includes_abstentions_on_both_sides():
+    args = _pattern_queries()
+    row = args[1]["joint"]["rows"][0]
+    row.update(status="abstained", retrieved_ids=[], retrieved_endpoint_refs=[])
+    for key in ("split_sample_id", "source_split", "source_exposure_group",
+                "query_input_sha256", "query_vector_sha256"):
+        del row[key]  # The other frozen method still identifies this query.
+    control = _compare_pattern_queries(args)["query_ranking_control"]
+    assert control["comparable_query_count"] == 2
+    assert control["methods"]["joint"]["1"]["original_rate"] == 0.5
+    assert control["methods"]["joint"]["3"]["mean_other_rate"] == 0.5
+
+
+@pytest.mark.parametrize("separation", ["split", "same-size-different-exclusions"])
+def test_query_ranking_control_requires_the_same_split_and_eligible_pool(separation):
+    args = _pattern_queries()
+    for producer in args[1].values():
+        if separation == "split":
+            producer["rows"][1]["source_split"] = "validation"
+        else:
+            for row, omit in zip(producer["rows"], ("a", "alias-a"), strict=True):
+                row.update(status="abstained", retrieved_ids=[], retrieved_endpoint_refs=[],
+                           eligible_rows=2, excluded_examples=[dict(id=omit, reason="source_family")])
+    result = _compare_pattern_queries(args)
+    control = result["query_ranking_control"]
+    assert control["unpaired_query_ids"] == ["q1", "q2"]
+    assert control["comparable_query_count"] == control["ordered_pair_count"] == 0
+    for name, method in control["methods"].items():
+        assert result["methods"][name]["cutoffs"]["1"]["denominator"] == 2
+        for c in method.values():
+            assert c["original_rate"] is c["mean_other_rate"] is c["rate_difference"] is None
+
+
+def test_query_ranking_control_weights_queries_equally_and_reports_singletons():
+    args = _pattern_queries()
+    _, rankings, refs, _, _ = args
+    # Two perfect queries exchange misses. Three more exchange hits with
+    # each other. A sixth query is the only one with a different eligible set.
+    for n in range(3, 7):
+        name = f"q{n}"
+        refs.append({**deepcopy(refs[0]), "id": name})
+        for producer in rankings.values():
+            row = deepcopy(producer["rows"][0])
+            row.update(id=name, split_sample_id=name, source_sha256=str(n) * 64,
+                       source_split="validation", query_input_sha256=f"{n:064x}")
+            if n == 6:
+                row.update(status="abstained", retrieved_ids=[], retrieved_endpoint_refs=[],
+                           eligible_rows=2, excluded_examples=[dict(id="b", reason="source_family")])
+            producer["rows"].append(row)
+    control = _compare_pattern_queries(args)["query_ranking_control"]
+    assert control["comparable_query_count"] == 5 and control["ordered_pair_count"] == 8
+    assert control["unpaired_query_ids"] == ["q6"]
+    assert control["methods"]["joint"]["1"] == dict(
+        original_hits=5, other_hits=6, original_rate=1, mean_other_rate=3 / 5,
+        rate_difference=2 / 5, different_prefix_pairs=2)
+
+
+@pytest.mark.parametrize("damage", ["source_sha256", "split_sample_id", "missing", "blank", "legacy"])
+def test_query_ranking_control_requires_distinct_bound_sources_and_samples(damage):
+    args = _pattern_comparison() if damage == "legacy" else _pattern_queries()
+    for producer in args[1].values():
+        first, second = producer["rows"]
+        if damage in ("source_sha256", "split_sample_id"):
+            second[damage] = first[damage]
+        elif damage == "missing":
+            first.pop("source_sha256")
+        elif damage == "blank":
+            second["split_sample_id"] = " "
+    with pytest.raises(ValueError, match="source|sample|protected"):
+        _compare_pattern_queries(args)
+
+
+@pytest.mark.parametrize("choice", [True, 1, None, "true"])
+def test_query_ranking_control_requires_the_pattern_profile_and_a_boolean(choice):
+    owner, rankings, refs, bank, options = _pattern_queries()
+    with pytest.raises(ValueError, match="pattern|Boolean"):
+        owner.evaluate_complete_norm_retrieval_rankings(
+            rankings, refs, bank, **options(), compare_query_rankings=choice,
+            predicate_pattern_profile=None if choice is True else _PATTERN)
+
+
+def test_query_ranking_control_preserves_independent_judgments(fictional_retrieval_judgments):
+    import hashlib
+    import json
+
+    owner, (rankings, refs, bank), options, ledger, digest = fictional_retrieval_judgments
+    # Keep the alternative views and provisions distinct, regardless of
+    # whether two of them have the same anonymous formula pattern.
+    for row in refs + bank:
+        old = row["canonical_ir"]
+        value = _predicate_pattern_payload("Train", modal="P" if row["id"] in {"b", "q2"} else "O")
+        value["governing_context"] = old["governing_context"]
+        row["canonical_ir"] = value
+    _bind_pattern_endpoints(rankings, bank)
+    hashes = {}
+    for entry in bank:
+        wire = json.dumps(entry["canonical_ir"], sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+        hashes[entry["id"]] = hashlib.sha256(wire.encode()).hexdigest()
+    for query in ledger["queries"]:
+        for label in query["candidates"]:
+            label["formal_view_sha256"] = hashes[label["id"]]
+    for name, key, rows in (("rankings", "rankings", rankings), ("candidate_rows", "candidates", bank),
+                            ("reference_rows", "references", refs)):
+        options["expected_" + name + "_sha256"] = ledger["input_commitments"][key] = digest(rows)
+    options.update(judgment_ledger=ledger, expected_judgment_ledger_sha256=digest(ledger),
+                   predicate_pattern_profile=_PATTERN)
+    evaluate = owner.evaluate_complete_norm_retrieval_rankings
+    previous = evaluate(rankings, refs, bank, **options)
+    result = evaluate(rankings, refs, bank, **options, compare_query_rankings=True)
+    # Different exclusions leave both samples without a partner.
+    assert result.pop("query_ranking_control")["comparable_query_count"] == 0
+    assert result == previous
+    assert not result["evaluation_review_authentication_verified"]
+
+
+def test_query_ranking_control_rechecks_input_after_cross_query_scoring(monkeypatch):
+    args = _pattern_queries()
+    owner, rankings, *_ = args
+    original = owner._query_ranking_control
+
+    def change_after_scoring(*values):
+        result = original(*values)
+        rankings["joint"]["rows"][1]["source_sha256"] = "f" * 64
+        return result
+
+    monkeypatch.setattr(owner, "_query_ranking_control", change_after_scoring)
+    with pytest.raises(ValueError, match="changed during scoring"):
+        _compare_pattern_queries(args)
