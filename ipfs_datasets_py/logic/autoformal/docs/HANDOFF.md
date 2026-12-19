@@ -14290,8 +14290,9 @@ vocabulary used by the child under the enclosing signature. An
 independent formula using a different declaration, argument order, or
 quantifier stays available. Structural matching of detached nodes
 requires closed variable bindings. Exact held-out bytes are still screened.
+Annotation fields outside the expression grammar are screened on their own.
 
 The original signed fictional fixture reached the producer when its
 TRAIN text carried a renamed root or a renamed formula inside a typed
-wrapper. All 85 focused checks passed with the correction, including
-producer dispatch and saved rich-panel replay.
+wrapper. Local checks cover producer dispatch, saved rich-panel replay
+and a detached formula embedded in a parser-ignored annotation.
