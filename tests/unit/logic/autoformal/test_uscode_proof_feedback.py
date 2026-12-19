@@ -2673,3 +2673,67 @@ def test_check_paired_snapshots_uses_five_separate_release_pins(monkeypatch, tmp
         argv.extend(["--"+key, str(path), "--"+key+"-sha256", pin])
         wanted.update({key: path, key+"_sha256": pin})
     assert cli.release_main(argv) == 0 and actual == wanted
+
+
+def test_enumeration_witness_needs_consensus_across_silent_joins():
+    def group(values, roles):
+        entry = dict(models="modal.2.shared",hypotheses=roles,indices=list(range(len(roles))),
+                     observations=[dict(case="open",active=[True]*len(roles),values=values)])
+        return dict(family="modal",arity=2,profiles={"shared":entry})
+    roles = ["allowed/whole/and","allowed/whole/or"]
+    left = group([True,False],roles)
+    right = group([False],["forbidden/whole/or"])
+    frames = {k+"/shared/open":["a"*64,"b"*64] for k in ("x","y")}
+    def witness(a):
+        return pr._list_witness({"groups":{"x":a,"y":right}},frames,"x","y")
+    assert witness(left) is None
+    result = witness(group([True,True],roles))
+    assert result["variant"]=="whole" and result["original"]["roles"] == roles
+    with pytest.raises(ValueError, match="distribution role"):
+        witness(group([True],["allowed/whole/unknown"]))
+
+
+def test_enumeration_choices_cannot_hide_unsupported_or_mismatched_control():
+    from copy import deepcopy
+    def arm(n, unknown):
+        direction = {"tokens":40,"nats_per_token":None if unknown else 0.5,
+                     "unavailable_target_types_summed_by_example":unknown}
+        return {"weights":"w","validation":dict(weights="w",cycles_enabled=True,weight_ablation=None,
+                counts=dict(readings=10,both_exact=n,encode_exact=n,decode_exact=n,
+                            preserved_text_wrong_roles=0),
+                teacher_forced=dict(encode=direction,decode=direction))}
+    arms = {k:arm(7,0) for k in pr._RESERVATION_ARMS}
+    arms["frozen"] = arm(6,2)
+    arms["half"] = arm(8,0)
+    arms["checked"] = arm(9,0)
+    arms["checked"]["validation"]["counts"]["preserved_text_wrong_roles"] = 1
+    result = pr._enumeration_rank(arms)
+    assert result["winner"] == "half" and "checked" not in result["eligible"]
+    assert result["original_list_arm"] == "frozen" and result["ranking"]["frozen"][-1] is None
+    bad = deepcopy(arms)
+    bad["frozen"]["validation"]["teacher_forced"]["encode"]["nats_per_token"] = 0.0
+    with pytest.raises(ValueError,match="loss accounting"):
+        pr._enumeration_rank(bad)
+    bad = deepcopy(arms)
+    bad["checked"]["validation"]["counts"]["readings"] += 1
+    with pytest.raises(ValueError,match="validation population"):
+        pr._enumeration_rank(bad)
+    with pytest.raises(ValueError,match="missing enumeration"):
+        pr._enumeration_rank({k:v for k,v in arms.items() if k!="matched"})
+
+
+def test_enumeration_check_retains_whole_disjunction_without_deciding_it():
+    p = pr.pairs
+    reader = p._enumeration_reader()
+    assert "USCodeEnumerations.labels[p.idx]?" in reader
+    assert 'if join.isEmpty then ["and","or"]' in reader
+    assert "innerMarker item.2" in reader and "lastMarker last.2" in reader
+    assert "r.items[n-2]?" not in reader
+    assert "USCodeEnumerations" not in p._list_replay_source()
+    selector = dict(program=["modal",2,"whole","allowed","and",""],index=61,
+                    markers=["AppliesMarker"],lean="LegalRelationalAstPreservation.Instance"+"a"*64+".checkedValue")
+    symbol,choice = p._list_choice(selector, enumeration=True)
+    assert symbol=="choice61" and ".typedNativeAst" in choice and "modal:2:whole:allowed:and:" in choice
+    for bad in (dict(lean=selector["lean"]+" junk"),dict(index=-1),dict(markers=["x","x"])):
+        with pytest.raises(ValueError):
+            p._list_choice({**selector,**bad}, enumeration=True)

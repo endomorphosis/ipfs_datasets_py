@@ -441,6 +441,55 @@ def test_numbered_decoder_preserves_all_readings_and_order(lead,kind,mode,n):
             p.parse_list_term(bad)
 
 
+@pytest.mark.parametrize("wording,join,n", [
+    ("The office shall:\napples.\npears; or", None, 4),
+    ("The term “item” means—\nfruit\nvegetables.", None, 3),
+    ("A buyer may not sell unless\nfruit.\nvegetables; and", None, 18),
+    ("The office shall :\nalpha; or\nbeta; or\ngamma; and", "or", 3),
+    ("The office shall—\nα. and\nβ. but", "and", 3),
+    ("A buyer may act—\nfruit; and\nvegetables", "and", 3),
+])
+def test_enumeration_pair_preserves_outer_scope_and_silent_options(wording,join,n):
+    fields = p._list_fields(wording, enumeration=True)
+    assert fields[-1] == join
+    readings = p._list_labels(fields)
+    assert len(readings) == n == len({tuple(r) for r in readings})
+    if fields[0] != "definition":
+        assert {r[4] for r in readings if r[4]} == ({join} if join else {"and","or"})
+    term = p.list_term(fields, enumeration=True)
+    assert term.endswith("." + p._ENUM_JOIN[join])
+    assert p.list_prose(term, enumeration=True) == wording
+    for direction,source,target in (("encode",wording,term),("decode",term,wording)):
+        stream,table,choices,direct = p._list_language(source,direction,packed="enumeration")
+        sample = p._list_pair(dict(id="usc01.xml:6",wording=wording,term=term),
+                              direction,packed="enumeration")
+        assert direct == target and sample["source"] == stream and sample["target"] in choices
+        assert ("unspecified" in stream.split()) == (direction=="decode" and join is None)
+        assert p._numbered_output(sample["target"].split(),direction,table,packed="enumeration") == target
+    for other in p._list_changes(fields):
+        assert other[8][-1] == fields[8][-1]
+        if join is None:
+            assert other[-1] is None
+        assert p.parse_list_term(p.list_term(other, enumeration=True), enumeration=True) == other
+    with pytest.raises(ValueError):
+        p.parse_list_term(term)
+    with pytest.raises(ValueError):
+        p.list_term([*fields[:-1], "or" if join!="or" else None], enumeration=True)
+
+
+def test_enumeration_compatibility_and_refusal():
+    text = "The office shall—\nfruit; and\nvegetables."
+    fields = p._list_fields(text)
+    term = p.list_term(fields)
+    assert term == p.list_term(fields, enumeration=True)
+    for src,d in ((text,"encode"),(term,"decode")):
+        assert p._list_language(src,d,packed="context") == p._list_language(src,d,packed="enumeration")
+    for broken in ("fruit; and\nberries; or\nvegetables.", "fruit and/or\nberries.",
+                   "fruit; or\nberries.\nvegetables.", "fruit;\n; or", "x\n"*61+"z"):
+        with pytest.raises(ValueError):
+            p._list_fields("The office shall—\n"+broken, enumeration=True)
+
+
 def test_reversible_nongrammatical_word_packing_and_distinct_repeated_items():
     words = ["w23","sp","litto","w4","commaLead","sp","w2","field","w2","field"]
     encoded = p._pack_list_tokens(words)

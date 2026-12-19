@@ -2134,7 +2134,7 @@ def _copy_metrics(loaded,rows,*,ablation,cycles,examples,generate,parse,prose,ro
         metrics["decode_exact"] += int(inverse)
         metrics["both_exact"] += int(both)
         for i, key in enumerate(roles):
-            metrics[key+"_exact"] += int(fields[i] == hypothesis[i])
+            metrics[key+"_exact"] += int(bool(predicted) and fields[i] == hypothesis[i])
         width = len(row["wording"].split())
         for k in (*keys(row), "01_20" if width <= 20 else "21_40" if width <= 40 else "41+"):
             metrics[k+":n"] += 1
@@ -2692,10 +2692,40 @@ _LIST_WORD = re.compile(r'["“”,]|(?<!\w)(?:No|means|shall|mean|includes|does
 _LIST_SYMBOL = {'"':"quote", "“":"curlyL", "”":"curlyR", ",":"commaLead", " ":"sp"}
 
 
-def _list_fields(wording, *, expected=None):
+
+# The original list codec requires an explicit inner connective and
+# sentence-final period. The enumeration corpus admits an unmarked join,
+# repeated markers and punctuation belonging to the enclosing sentence.
+_ENUM_JOIN = {**_LIST_JOIN, None: "unspecified"}
+_ENUM_STOP = re.compile(r"\] \.(conjunction|disjunction|unspecified)\Z")
+_ENUM_LEAD = ("", "—", " —", ":", " :", "-", " -")
+_ENUM_END = {**_LIST_END, "": "empty", " :": "spaceColon", " -": "spaceHyphen", " .": "spaceStop"}
+for _punct, _tag in [("", "bare"), (";", "semi"), (",", "comma"), (".", "stop"),
+                     (" ;", "spaceSemi"), (" ,", "spaceComma"), (" .", "spaceStop")]:
+    for _word in ("and", "or", "but", "plus", "minus"):
+        _ENUM_END[_punct+" "+_word] = _tag+_word.title()
+_ENUM_TAGS = {v:k for k,v in _ENUM_END.items()}
+
+
+def _list_boundaries(lines, enumeration):
+    if not enumeration:
+        return source.list_boundaries(lines)
+    join, parts = source.enumeration_boundaries(lines)
+    if parts:
+        require(len(parts) <= 62 and all(t in _ENUM_END for s,t in parts), "unsupported enumeration layout")
+    return join, parts
+
+
+def _list_connector(token, enumeration):
+    for word, symbol in (_ENUM_JOIN if enumeration else _LIST_JOIN).items():
+        if symbol == token:
+            return word
+    raise ValueError("unknown list connector")
+
+def _list_fields(wording, *, expected=None, enumeration=False):
     """Rule control. No ID or lookup when called from source alone."""
     from . import uscode_definitions as defs
-    join, parts = source.list_boundaries(wording.split("\n"))
+    join, parts = _list_boundaries(wording.split("\n"), enumeration)
     require(parts is not None, "unrecognized list layout")
     lead,tail = parts[0]
     p = defs.list_lead(lead)
@@ -2730,18 +2760,23 @@ def _list_labels(fields):
                  readings=contrast._CUE_READINGS[mode],qualifier=kind,
                  variants=["whole","each","some"] if kind=="modal" else contrast._SCOPE_VARIANTS)
     require(p["readings"], "no supported reading")
-    return [list(pr) for pr in contrast.list_programs(dict(status="hypothesis",program=p,
-                    pieces=[None,*items],connective=join))]
+    row = dict(status="hypothesis", program=p, pieces=[None,*items], connective=join)
+    if join is None:
+        return [list(pr) for pr in contrast.enumeration_programs(
+            dict(row, children=items, continuation=None, mapping="intro", connector_options=["and","or"]))]
+    return [list(pr) for pr in contrast.list_programs(row)]
 
 
-def list_term(fields):
+def list_term(fields, *, enumeration=False):
     """Closed Lean expression with ordered, separate operand and punctuation fields."""
     from ..formalization.autoencoder.native_family_lean_emitters import string
     from . import uscode_definitions as defs
 
     kind,intro,label,cue,mode,stem,marker,ending,items,join = fields
-    require(kind in ("definition","modal","condition","exception") and join in _LIST_JOIN
-            and ending in ("—"," —",":","-") and 2<=len(items)<=64 and label.strip()==label and label,
+    joins = _ENUM_JOIN if enumeration else _LIST_JOIN
+    leads = _ENUM_LEAD if enumeration else ("—"," —",":","-")
+    require(kind in ("definition","modal","condition","exception") and join in joins
+            and ending in leads and 2<=len(items)<=(61 if enumeration else 64) and label.strip()==label and label,
             "unknown list constructor")
     require(all(type(s) is str and not re.search(r"[\x00-\x1f]",s)
                 for s in [intro,label,cue,stem,marker,ending,*(x for pair in items for x in pair)]),
@@ -2760,15 +2795,15 @@ def list_term(fields):
     require(stem=="" or stem.startswith((" ",", ")), "invalid intervening language")
     wording = _list_words(fields)
     require(len(wording.encode())<=65536, "long numbered surface")
-    op,parsed = source.list_boundaries(wording.split("\n"))
+    op,parsed = _list_boundaries(wording.split("\n"), enumeration)
     require(parsed and op==join and parsed[0][1]==ending and [list(v) for v in parsed[1:]]==items,
             "lost coordination or item boundary")
     values = ", ".join("("+string(s)+", "+string(t)+")" for s,t in items)
     return " ".join(["numbered","."+kind,string(intro),string(label),string(cue),"."+mode,
-                     string(stem),string(marker),string(ending),"["+values+"]","."+_LIST_JOIN[join]])
+                     string(stem),string(marker),string(ending),"["+values+"]","."+joins[join]])
 
 
-def parse_list_term(value):
+def parse_list_term(value, *, enumeration=False):
     """Parse a canonical constructor. Never evaluate model output as code."""
     require(type(value) is str and 0<len(value.encode())<=131072, "bounded list term required")
     m = _LIST_HEADER.match(value)
@@ -2784,16 +2819,16 @@ def parse_list_term(value):
         if not value.startswith(", ",pos):
             break
         pos += 2
-    tail = _LIST_STOP.match(value,pos)
+    tail = (_ENUM_STOP if enumeration else _LIST_STOP).match(value,pos)
     require(tail, "malformed numbered conclusion")
     fields = [k,json.loads(a),json.loads(b),json.loads(c),mode,json.loads(d),json.loads(e),
-              json.loads(f),items,"and" if tail[1]=="conjunction" else "or"]
-    require(list_term(fields)==value, "different list spelling")
+              json.loads(f),items,_list_connector(tail[1], enumeration)]
+    require(list_term(fields, enumeration=enumeration)==value, "different list spelling")
     return fields
 
 
-def list_prose(value):
-    return _list_words(parse_list_term(value))
+def list_prose(value, *, enumeration=False):
+    return _list_words(parse_list_term(value, enumeration=enumeration))
 
 
 def _list_lex(text, *, pattern=_LIST_WORD, symbols=_LIST_SYMBOL):
@@ -2818,7 +2853,7 @@ def _list_lex(text, *, pattern=_LIST_WORD, symbols=_LIST_SYMBOL):
     return result
 
 
-def _list_stream(value,direction,*,inputs=None):
+def _list_stream(value,direction,*,inputs=None,enumeration=False):
     """Reversible tokens. Each opaque item uses a local handle, never a target lookup."""
     require(direction in ("encode","decode"), "unknown list direction")
     bits = []
@@ -2830,27 +2865,33 @@ def _list_stream(value,direction,*,inputs=None):
     if direction=="encode":
         lines = value.split("\n")
         require(3<=len(lines)<=65 and all(lines) and len(value.encode())<=65536, "missing list blocks")
-        parts = []
-        for s in lines:
-            m = _LIST_TAIL.search(s)
-            require(m and m.start(), "unsupported list ending")
-            parts.append((s[:m.start()],m[0]))
+        if enumeration:
+            # Observe cuts only. The model still has to emit the inner join.
+            _, parts = _list_boundaries(lines, True)
+            require(parts, "unsupported enumeration layout")
+        else:
+            parts = []
+            for s in lines:
+                m = _LIST_TAIL.search(s)
+                require(m and m.start(), "unsupported list ending")
+                parts.append((s[:m.start()],m[0]))
         bits.extend(_list_lex(parts[0][0]))
         ending,items = parts[0][1],parts[1:]
     else:
-        kind,intro,label,cue,mode,stem,marker,ending,items,join = parse_list_term(value)
+        kind,intro,label,cue,mode,stem,marker,ending,items,join = parse_list_term(value, enumeration=enumeration)
         token(kind)
         for s in (intro,label,cue):
             field(s)
         token("op"+mode)
         field(stem)
         field(marker)
-    token("end"+_LIST_END[ending])
+    tags = _ENUM_END if enumeration else _LIST_END
+    token("end"+tags[ending])
     for s,t in items:
         bits.append((None,s))
-        token("end"+_LIST_END[t])
+        token("end"+tags[t])
     if direction=="decode":
-        token(_LIST_JOIN[join])
+        token((_ENUM_JOIN if enumeration else _LIST_JOIN)[join])
     if inputs is None:
         inputs,table = _literal_map([s for k,s in bits if k is None],reserved=(),run_handle=True)
     else:
@@ -2859,7 +2900,7 @@ def _list_stream(value,direction,*,inputs=None):
     return " ".join(k if k is not None else inputs[s] for k,s in bits),table
 
 
-def _list_output(ts,direction,table):
+def _list_output(ts,direction,table,*,enumeration=False):
     require(direction in ("encode","decode") and 0<len(ts)<160, "invalid list decode")
     specials = {v:k for k,v in _LIST_SYMBOL.items()}
     def word(t):
@@ -2869,9 +2910,10 @@ def _list_output(ts,direction,table):
             return t[3:]
         require(t in table, "unknown lead handle")
         return table[t]
+    tags = _ENUM_TAGS if enumeration else _LIST_TAGS
     def suffix(t):
-        require(t.startswith("end") and t[3:] in _LIST_TAGS, "unknown ending")
-        return _LIST_TAGS[t[3:]]
+        require(t.startswith("end") and t[3:] in tags, "unknown ending")
+        return tags[t[3:]]
     positions = [i for i,t in enumerate(ts) if t.startswith("end")]
     require(3<=len(positions)<=65, "missing item")
     start = positions[0]
@@ -2890,14 +2932,15 @@ def _list_output(ts,direction,table):
         operations = [i for i in range(start) if ts[i].startswith("op")]
         require(len(delimiters)==5 and delimiters[0]==1 and len(operations)==1
                 and delimiters[2]<operations[0]==delimiters[3]-1
-                and ts[-1] in _LIST_JOIN.values(),"unknown list roles")
+                and ts[-1] in (_ENUM_JOIN if enumeration else _LIST_JOIN).values(),"unknown list roles")
         a,b,c,d,e = delimiters
         def span(lo,hi):
             return "".join(map(word,ts[lo+1:hi]))
         result = list_term([ts[0],span(a,b),span(b,c),span(c,d-1),ts[d-1][2:],span(d,e),
-                            span(e,start),tail,items,"and" if ts[-1]=="conjunction" else "or"])
+                            span(e,start),tail,items,_list_connector(ts[-1], enumeration)], enumeration=enumeration)
     # Refuse alternate encodings, including manufactured control tokens.
-    check,_ = _list_stream(result,"encode" if back else "decode",inputs={s:h for h,s in table.items()})
+    check,_ = _list_stream(result,"encode" if back else "decode",inputs={s:h for h,s in table.items()},
+                          enumeration=enumeration)
     require(check.split()==list(ts), "noncanonical list emission")
     return result
 
@@ -2969,10 +3012,10 @@ def _list_uncontext(tokens):
 
 
 def _numbered_stream(value,direction,*,inputs=None,packed=False):
-    s,table = _list_stream(value,direction,inputs=inputs)
+    s,table = _list_stream(value,direction,inputs=inputs,enumeration=packed=="enumeration")
     if packed:
         tokens = _pack_list_tokens(s.split())
-        if packed=="context":
+        if packed in ("context", "enumeration"):
             tokens = _list_context(tokens)
         s = " ".join(tokens)
     return s,table
@@ -2980,13 +3023,13 @@ def _numbered_stream(value,direction,*,inputs=None,packed=False):
 
 def _numbered_output(tokens,direction,table,*,packed=False):
     if packed:
-        if packed=="context":
+        if packed in ("context", "enumeration"):
             tokens = _list_uncontext(tokens)
         items = _unpack_list_tokens(tokens)
         require(_pack_list_tokens(items)==list(tokens), "noncanonical list fields")
     else:
         items = tokens
-    return _list_output(items,direction,table)
+    return _list_output(items,direction,table,enumeration=packed=="enumeration")
 
 
 def _list_pair(row,direction,*,packed=False):
@@ -3047,14 +3090,15 @@ def _list_inputs(lists,coordinated,*,lists_sha256,coordinated_sha256):
                 "incomplete numbered cohort")
 
 
-def _list_row(row,link,wording):
+def _list_row(row,link,wording,*,enumeration=False):
     from . import legal_relational_contrast as contrast,uscode_definitions as defs
 
-    fields = _list_fields(wording,expected=row)
-    term = list_term(fields)
+    fields = _list_fields(wording,expected=row,enumeration=enumeration)
+    term = list_term(fields,enumeration=enumeration)
     labels = _list_labels(fields)
-    require(parse_list_term(term)==fields and _list_words(fields)==wording
-            and labels==[list(p) for p in contrast.list_programs(row)] and len(labels)==len(link["indices"]),
+    programs = contrast.enumeration_programs(row) if enumeration else contrast.list_programs(row)
+    require(parse_list_term(term,enumeration=enumeration)==fields and _list_words(fields)==wording
+            and labels==[list(p) for p in programs] and len(labels)==len(link["indices"]),
             "lost alternative or changed list wording")
     links = [item["source_join"] for item in row["pieces"]]
     same = defs._joint_section(links)
@@ -3068,9 +3112,11 @@ def _list_row(row,link,wording):
     for direction in ("encode","decode"):
         value = wording if direction=="encode" else term
         target = term if direction=="encode" else wording
-        ex = _list_pair(example,direction)
-        _,table = _list_stream(value,direction)
-        require(_list_output(ex["target"].split(),direction,table)==target, "irreversible list example")
+        codec = "enumeration" if enumeration else False
+        ex = _list_pair(example,direction,packed=codec)
+        _,table = _numbered_stream(value,direction,packed=codec)
+        require(_numbered_output(ex["target"].split(),direction,table,packed=codec)==target,
+                "irreversible list example")
     return example
 
 
@@ -3187,12 +3233,14 @@ def _list_generate(loaded,value,direction,*,ablation=None,packed=False):
 
 
 def _list_strata(r):
-    return (r["kind"],r["mode"],r["join"],"two" if r["arity"]==2 else "three_four" if r["arity"]<=4 else "five_plus")
+    return (r["kind"],r["mode"],r["join"] or "silent","two" if r["arity"]==2 else "three_four" if r["arity"]<=4 else "five_plus")
 
 
 def _list_metrics(loaded,rows,*,ablation=None,cycles=True,packed=False):
     return _copy_metrics(loaded,rows,ablation=ablation,cycles=cycles,examples=_list_examples(rows,packed=packed),
-            generate=lambda v,d: _list_generate(loaded,v,d,ablation=ablation,packed=packed),parse=parse_list_term,prose=list_prose,
+            generate=lambda v,d: _list_generate(loaded,v,d,ablation=ablation,packed=packed),
+            parse=lambda v: parse_list_term(v, enumeration=packed=="enumeration"),
+            prose=lambda v: list_prose(v, enumeration=packed=="enumeration"),
             roles=("kind","intro","subject","cue","polarity","prefix","marker","ending","items","join"),
             keys=_list_strata)
 
@@ -3231,14 +3279,17 @@ def _list_changes(fields):
     if kind not in ("definition","modal"):
         name,word = ("condition","if") if kind=="exception" else ("exception","unless")
         yield [name,*fields[1:6],word,*fields[7:]]
-    other = "or" if join=="and" else "and"
-    tail = items[-2][1].removesuffix(join)+other
-    yield [*fields[:8],[*items[:-2],[items[-2][0],tail],items[-1]],other]
+    if join is not None:
+        other = "or" if join=="and" else "and"
+        # Change every marked inner boundary and never the final (outer) tail.
+        inner = [[s, t.removesuffix(join)+other if t.endswith(" "+join) else t]
+                 for s,t in items[:-1]]
+        yield [*fields[:8],[*inner,items[-1]],other]
 
 
 def _list_alternative(fields,table,direction,*,packed=False):
     forward = direction=="encode"
-    term = list_term(fields)
+    term = list_term(fields, enumeration=packed=="enumeration")
     value = term if forward else _list_words(fields)
     tokens,_ = _numbered_stream(value,"decode" if forward else "encode",packed=packed,inputs={v:k for k,v in table.items()})
     require(_numbered_output(tokens.split(),direction,table,packed=packed)==value, "inexact list alternative")
@@ -3248,8 +3299,10 @@ def _list_alternative(fields,table,direction,*,packed=False):
 def _list_language(value,direction,*,packed=False):
     stream,table = _numbered_stream(value,direction,packed=packed)
     forward = direction=="encode"
-    fields = _list_fields(value) if forward else parse_list_term(value)
-    direct = list_term(fields) if forward else _list_words(fields)
+    enumeration = packed=="enumeration"
+    fields = (_list_fields(value, enumeration=enumeration) if forward
+              else parse_list_term(value, enumeration=enumeration))
+    direct = list_term(fields, enumeration=enumeration) if forward else _list_words(fields)
     options = {_list_alternative(fields,table,direction,packed=packed)}
     for variant in _list_changes(fields):
         try:
@@ -3461,11 +3514,17 @@ def _list_literal(value):
     return pilot._REFUSED.sub(lambda m: "\\x"+format(ord(m[0][0]),"02x")+m[0][1:],string(value))
 
 
-def _list_choice(record):
+def _list_choice(record, *, enumeration=False):
     from . import corpus_index as index
     p = tuple(record["program"])
-    selector = index._formula_selector(p,record)
-    instance = record["instance"]
+    if enumeration:
+        selector = record
+        instance = record["lean"].removesuffix(".checkedValue")
+        require(instance+".checkedValue" == record["lean"] and record["markers"]
+                and len(set(record["markers"])) == len(record["markers"]), "bad enumeration selector")
+    else:
+        selector = index._formula_selector(p,record)
+        instance = record["instance"]
     require(re.fullmatch(r"LegalRelationalAstPreservation\.Instance[a-f0-9]{64}",instance)
             and type(record["index"]) is int and 0<=record["index"]<4096, "unbound numbered template")
     label = ":".join(map(str,p))
@@ -3477,9 +3536,9 @@ def _list_choice(record):
     return name,code
 
 
-def _numbered_expected(row,records):
+def _numbered_expected(row,records,*,enumeration=False):
     from . import corpus_index as index, uscode_definitions as defs
-    fields = parse_list_term(row["term"])
+    fields = parse_list_term(row["term"],enumeration=enumeration)
     k,_,label,_,_,stem,marker,_,items,join = fields
     anchors = {"head" if k=="definition" else "subject":label}
     if stem:
@@ -3491,7 +3550,8 @@ def _numbered_expected(row,records):
         p = tuple(reading)
         keys.append(":".join(map(str,p)))
         mapping = index._list_slots(p,anchors,[a for a,b in items])
-        symbols = [a["symbol"] for a in records[p]["request"]["argument_roles"]]
+        symbols = (records[p]["markers"] if enumeration else
+                   [a["symbol"] for a in records[p]["request"]["argument_roles"]])
         require(set(mapping)==set(symbols), "different numbered interface")
         for name in symbols:
             slots.extend([name,len(mapping[name]),*mapping[name]])
@@ -3509,9 +3569,9 @@ _LIST_GOAL = """{E A : Type} (i : Interpretation E A)
       p.interpret (emitted.ground i a) t)"""
 
 
-def _numbered_declaration(row,term,records,links,*,strategies=False,recipe="reuse"):
+def _numbered_declaration(row,term,records,links,*,strategies=False,recipe="reuse",enumeration=False):
     require(recipe in _LIST_BODIES, "unknown numbered proof recipe")
-    values = parse_list_term(term)
+    values = parse_list_term(term,enumeration=enumeration)
     labels = _list_labels(values)
     keys = [tuple(p) for p in labels]
     require(row["id"] in links and links[row["id"]]==row["slots"] and term==row["term"]
@@ -3545,7 +3605,12 @@ def _numbered_declaration(row,term,records,links,*,strategies=False,recipe="reus
 def _numbered_module(rows,forecasts,links,records,*,packed=False,strategies=False,recipe="reuse"):
     module = "USCodeNumbered.lean"
     paths = {"USCodeNumbered."+k:module for k in ("connects","testable","guardOpen")}
-    code,statements,definitions,items,attempts = [_LIST_LEAN],[],{},[],[]
+    enumeration = packed=="enumeration"
+    header = _LIST_LEAN
+    if enumeration:
+        header = header.replace("import USCodeScoped","import USCodeScoped\nimport USCodeEnumerations").replace(
+            "  | conjunction | disjunction\n","  | conjunction | disjunction | unspecified\n")
+    code,statements,definitions,items,attempts = [header],[],{},[],[]
     expected = bytearray()
     require(forecasts and rows and all(len(v)==len(rows) for v in forecasts.values())
             and len(set(r["id"] for r in rows))==len(rows),"invalid numbered predictions")
@@ -3558,17 +3623,18 @@ def _numbered_module(rows,forecasts,links,records,*,packed=False,strategies=Fals
         if support:
             term = forecasts[support[0]][j]["encode"]["value"]
             require(all(forecasts[k][j]["encode"]["value"]==term for k in support), "conflicting numbered forecasts")
-            text,targets,ns = _numbered_declaration(row,term,records,links,strategies=strategies,recipe=recipe)
+            text,targets,ns = _numbered_declaration(row,term,records,links,strategies=strategies,recipe=recipe,
+                                                    enumeration=enumeration)
             for reading in row["readings"]:
                 rec = records[tuple(reading)]
                 if rec["index"] not in definitions:
-                    name,declaration = _list_choice(rec)
+                    name,declaration = _list_choice(rec,enumeration=enumeration)
                     definitions[rec["index"]] = declaration
             require(not paths.keys() & set(targets),"duplicate numbered proof name")
             paths.update(dict.fromkeys(targets,module))
             statements.append(text)
             items.append("("+_list_literal(key)+", "+ns+".emitted, "+ns+".options)")
-            expected.extend(_numbered_expected(row,records))
+            expected.extend(_numbered_expected(row,records,enumeration=enumeration))
         attempts.append({"id":key,"row_sha256":sha(wire(row)),"arms":{name:{
             "encode_exact":f,"decode_exact":b,"expected_proofs":targets if name in support else []}
             for name,(f,b) in results.items()}})
@@ -3585,11 +3651,40 @@ def _numbered_module(rows,forecasts,links,records,*,packed=False,strategies=Fals
     return "".join(code),paths,attempts,bytes(expected)
 
 
-def _numbered_check(inputs,exe,binaries,code,paths,expected,*,out):
+
+_ENUM_VALIDATION = r'''  guard (n ≤ 61 && ["", "—", "-", ":"].contains r.ending.trimAsciiStart.toString)
+  let tails ← (r.items.take (n-1)).mapM (fun item => innerMarker item.2)
+  let join ← tails.getLast?
+  let last ← r.items.getLast?
+  guard (lastMarker last.2 && tails.all (fun w => w == "" || w == join))
+  let printed := match r.join with
+    | .conjunction => "and"
+    | .disjunction => "or"
+    | .unspecified => ""
+  guard (printed == join)
+  let joins := if join.isEmpty then ["and","or"] else [join]
+  guard (ps.map Choice.key == (joins.flatMap (recovered.labels n)).eraseDups)
+'''
+
+
+def _enumeration_reader():
+    """Use the original Lean boundary rules, with no implied inner operator."""
+    from . import uscode_definitions as defs
+    source = defs._ENUM_READBACK
+    markers = source[source.index("def innerMarker"):source.index("def recoverEnumeration")]
+    check = _list_replay_source()
+    start = check.index("  let (_,ending) ← r.items")
+    stop = check.index("  let mut slots := []",start)
+    result = (check[:start]+_ENUM_VALIDATION+check[stop:]).replace(
+        "identifiers[p.idx]?", "USCodeEnumerations.labels[p.idx]?")
+    return result.replace("def Ordered.modeName",markers+"def Ordered.modeName")
+
+def _numbered_check(inputs,exe,binaries,code,paths,expected,*,out,enumeration=False):
     from . import uscode_definitions as defs
     build = defs._import_local(inputs,code,paths,executable=exe,binaries=binaries,
                               module="USCodeNumbered",out=out)
-    dispatch = (defs._compiled_replay(inputs,receipt=build,script_source=_list_replay_source(),expected=expected,
+    reader = _enumeration_reader() if enumeration else _list_replay_source()
+    dispatch = (defs._compiled_replay(inputs,receipt=build,script_source=reader,expected=expected,
                      out=out,executable=exe,expected_stdout="checked numbered roles\n")
                  if build["passed"] and expected else {"passed":False})
     return {**build,"import_passed":build["passed"],"dispatch":dispatch,

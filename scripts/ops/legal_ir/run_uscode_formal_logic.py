@@ -361,6 +361,11 @@ def release_main(argv: list[str]) -> int:
         conduct.add_argument("--"+name,type=Path,required=True)
         conduct.add_argument("--"+name+"-sha256",required=True)
     reservations = commands.add_parser("reservations", help="check alternative readings for skipped source clauses")
+    efit = commands.add_parser("fit-enumerations",help="extend the paired decoder on alternative inner connectors")
+    for key in ("model","forecasts"):
+        efit.add_argument("--"+key,type=Path,required=True)
+        efit.add_argument("--"+key+"-sha256",required=True)
+    efit.add_argument("--checkpoint-sha256",required=True)
     rfit = commands.add_parser("fit-reservations",help="train, freeze and check a bidirectional restriction decoder")
     for key in ("model","reservations"):
         rfit.add_argument("--"+key,type=Path,required=True)
@@ -396,7 +401,7 @@ def release_main(argv: list[str]) -> int:
         cmd.add_argument("--evidence",type=Path,required=True)
         cmd.add_argument("--evidence-sha256",required=True)
     neval=commands.add_parser("evaluate-nouns",help="check frozen noun predictions and local stability in Lean")
-    for selector in (trees_in,*tree_supervised,items,forces,witnesses,conduct,reservations,rfit,nominals,nouns,nupdate,npackage,nresume,nprove,nlearn,neval):
+    for selector in (trees_in,*tree_supervised,items,forces,witnesses,conduct,reservations,rfit,efit,nominals,nouns,nupdate,npackage,nresume,nprove,nlearn,neval):
         selector.add_argument("--rebuilt", type=Path, required=True)
         selector.add_argument("--rebuilt-sha256", required=True)
         selector.add_argument("--lake", type=Path, required=True)
@@ -413,7 +418,7 @@ def release_main(argv: list[str]) -> int:
                     rebuilt_sha256=args.rebuilt_sha256, lake_executable=args.lake,
                     nominals=args.nominals, nominals_sha256=args.nominals_sha256)
     nominals.add_argument("--out", type=Path, required=True)
-    for selector in (trees_in,*tree_supervised,items,forces,witnesses,conduct,reservations,rfit,join, offline, nominals, nouns, nupdate, npackage, nresume,nprove,nlearn,neval):
+    for selector in (trees_in,*tree_supervised,items,forces,witnesses,conduct,reservations,rfit,efit,join, offline, nominals, nouns, nupdate, npackage, nresume,nprove,nlearn,neval):
         for kind in ("proof", "coordinates", "projections"):
             selector.add_argument("--" + kind, type=Path, required=True)
             selector.add_argument("--" + kind + "-sha256", required=True)
@@ -666,7 +671,7 @@ def release_main(argv: list[str]) -> int:
         cmd.add_argument("--seed",type=int,default=1729)
     cfit.add_argument("--schedule",choices=("once","uniform","alternatives","length"),default="once")
     gfit.add_argument("--schedule",choices=("once","uniform","polarity","readings","articles","verbs"),default="once")
-    for command in (trees_in, *tree_supervised, tree_fit, rfit, nouns, nfit, nupdate, npackage, nresume,nprove,nlearn,neval, xpairs, xfit, cfit, gfit, dcohort, dtrain, deval, dchecks, dupdate, qcohort, qfit, qaudit, lpairs, lfit,
+    for command in (trees_in, *tree_supervised, tree_fit, rfit, efit, nouns, nfit, nupdate, npackage, nresume,nprove,nlearn,neval, xpairs, xfit, cfit, gfit, dcohort, dtrain, deval, dchecks, dupdate, qcohort, qfit, qaudit, lpairs, lfit,
                     apairs, afit, aruns, spairs, sfit, sruns):
         command.add_argument("--corpus", type=Path, required=True)
         command.add_argument("--source-census", type=Path, required=True)
@@ -1228,6 +1233,23 @@ def release_main(argv: list[str]) -> int:
                 print(json.dumps({"passed": result["passed"], "counts": result["counts"],
                                   "sha256": uslm.file_sha(args.out/"receipt.json")}, sort_keys=True))
                 return 0
+        if args.command=="fit-enumerations":
+            from ipfs_datasets_py.logic.autoformal import uscode_proof_feedback as feedback
+            with acquire_resource_lease(ResourceLane.HAMMER_LEAN,cpu_slots=2,memory_mb=7700,
+                                        child_process_slots=2,timeout=600):
+                import torch
+                torch.set_num_threads(1)
+                _,partitions=uslm.reopen_partitions(args.corpus,args.source_census,args.partitions,
+                    inventory_sha256=args.source_sha256,partition_sha256=args.partitions_sha256)
+                sources = {key+suffix:getattr(args,key+suffix)
+                           for key in ("proof","coordinates","projections","model","forecasts","rebuilt")
+                           for suffix in ("","_sha256")}
+                result=feedback.train_enumerations(partitions=partitions,out=args.out,lake_executable=args.lake,
+                                                  checkpoint_sha256=args.checkpoint_sha256,**sources)
+                print(json.dumps({"passed":result["passed"],"winner":result["lock"]["winner"],
+                      "checkpoint":result["lock"]["checkpoint_sha256"],"counts":result["counts"],
+                      "sha256":uslm.file_sha(args.out/"receipt.json")},sort_keys=True))
+                return 0 if result["passed"] else 1
         if args.command=="fit-reservations":
             from ipfs_datasets_py.logic.autoformal import uscode_proof_feedback as feedback
             with acquire_resource_lease(ResourceLane.HAMMER_LEAN, cpu_slots=2, memory_mb=7400,

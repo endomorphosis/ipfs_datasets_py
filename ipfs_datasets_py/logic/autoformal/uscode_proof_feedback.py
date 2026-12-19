@@ -1666,7 +1666,7 @@ def learn_clause_strategies(directory, *, manifest_sha256, partitions, parent_re
 _LIST_MATCHED = "legal-uslm-ordered-list-updates/v1"
 
 
-def _list_tables(links,comparisons,records,train,observed):
+def _list_tables(links,comparisons,records,train,observed,*,enumerations=None):
     """Index formula observations only where the complete program tuple occurs in train."""
     from . import uscode_definitions as defs
 
@@ -1680,7 +1680,8 @@ def _list_tables(links,comparisons,records,train,observed):
         require(link["indices"]==[records[p]["index"] for p in programs] and
                 eligible.setdefault(programs,group)==group,"different training selector")
     # Every compared frame must be present in both readback files, and in the same order.
-    with (observed/"observed.tsv").open("rb") as replay,(observed/"lists.tsv").open("rb") as requests:
+    request = observed/"lists.tsv" if enumerations is None else enumerations
+    with (observed/"observed.tsv").open("rb") as replay,request.open("rb") as requests:
         for line,expected in defs._observation_rows(comparisons):
             require(requests.readline()==line and replay.readline()==expected,"changed comparison or observed result")
             _,name,_,_ = expected.decode().split("\t")
@@ -1701,7 +1702,12 @@ def _list_witness(comparisons,frames,first,second):
         def slots(group):
             selected = {}
             for i,h in enumerate(group["hypotheses"]):
-                selected.setdefault(h.split("/")[-1],[]).append(i)
+                # Enumeration readings may append /and or /or. Compare the
+                # distribution variant, never a hand-picked connector.
+                parts = h.split("/")
+                require(len(parts)==2 or (len(parts)==3 and parts[2] in ("and","or")),
+                        "unknown distribution role")
+                selected.setdefault(parts[1],[]).append(i)
             return selected
         left,right = slots(x),slots(y)
         require(left.keys()==right.keys(),"changed distribution")
@@ -1731,7 +1737,7 @@ def _list_controls(stage,comparisons,links,tables,*,vocab,packed=False):
     choices,certs,seen,counts = [],{},{},Counter()
     for row in stage:
         identity = row["id"]
-        fields = pairs.parse_list_term(row["term"])
+        fields = pairs.parse_list_term(row["term"], enumeration=packed=="enumeration")
         first = links[identity]["group"]
         require(identity not in certs and row["split"]=="train" and links[identity]==row["slots"]
                 and row["readings"]==pairs._list_labels(fields) and row["wording"]==pairs._list_words(fields)
@@ -1757,7 +1763,7 @@ def _list_controls(stage,comparisons,links,tables,*,vocab,packed=False):
                 continue
             if any(set(text.split())-vocab for text in spellings):
                 continue
-            proof = {**witness,"term":pairs.list_term(other),
+            proof = {**witness,"term":pairs.list_term(other, enumeration=packed=="enumeration"),
                      "indices":[k for k,v in enumerate(other) if fields[k]!=v]}
             candidates[second] = (proof,spellings)
         counts["screened"]+=1
@@ -1870,7 +1876,8 @@ def _numbered_strategy_program(batch, forecasts, links, records, *, packed):
     require(0<len(batch)<=64 and len(forecasts)==len(batch)
             and len({r["wording"] for r in batch})==len(batch)
             and all(r["split"]=="train" and r["id"]==r["source"] and r["slots"]==links[r["id"]]
-                and r["kind"]==pairs.parse_list_term(r["term"])[0] and r["arity"]==r["wording"].count("\n")
+                and r["kind"]==pairs.parse_list_term(r["term"],enumeration=packed=="enumeration")[0]
+                and r["arity"]==r["wording"].count("\n")
                 for r in batch), "expected unique numbered training sources")
     require(all((obs[d]["status"]=="generated")==obs[d]["generated"]
                 for obs in forecasts for d in ("encode","decode")), "free emissions only")
@@ -1889,7 +1896,7 @@ def _numbered_strategy_program(batch, forecasts, links, records, *, packed):
         if not exact:
             continue
         program,targets,namespace = pairs._numbered_declaration(row,obs["encode"]["value"],records,
-                                                               links,strategies=True)
+                                        links,strategies=True,enumeration=packed=="enumeration")
         require(names==targets and code.count(program)==1,"different checked numbered formula")
         item["comparison"] = sha(wire([item["row_sha256"],namespace,pairs._LIST_GOAL,links[row["id"]]]))
         for key,body in pairs._LIST_BODIES.items():
@@ -1950,9 +1957,10 @@ def prove_list_strategies(directory, *, manifest_sha256, partitions, parent_repo
 
 
 def _checked_numbered_readback(directory, proof, expected, executable, *, actions=False, attribution=False,
-                               quantity=False,chain=False,classes=False,nouns=False,trees=False):
+                               quantity=False,chain=False,classes=False,nouns=False,trees=False,enumeration=False):
     """Require exact predictions, roles and argument order from the local native consumer."""
-    script = pairs._action_replay_source() if actions else pairs._list_replay_source()
+    script = (pairs._enumeration_reader() if enumeration else
+              pairs._action_replay_source() if actions else pairs._list_replay_source())
     message = "checked action roles\n" if actions else "checked numbered roles\n"
     if attribution:
         script,message=pairs._attr_readback(),"checked attribution roles\n"
@@ -1990,12 +1998,12 @@ def _checked_numbered_readback(directory, proof, expected, executable, *, action
 
 def _cached_list_policy(data, evidence, pin, *, source_partitions_sha256,
                         actions=False, attribution=False, quantity=False,chain=False,
-                        classes=False,nouns=False,trees=False):
+                        classes=False,nouns=False,trees=False,enumeration=False):
     from . import uscode_definitions as defs
 
     inputs,exe,binaries,forecasts,code,paths,attempts,expected,design = data
     receipt = _pinned(evidence/"receipt.json",pin)
-    require(sum((actions,attribution,quantity,chain,classes,nouns,trees))<=1,"ambiguous decoder family")
+    require(sum((actions,attribution,quantity,chain,classes,nouns,trees,enumeration))<=1,"ambiguous decoder family")
     module=("USCodeTreeDecoder" if trees else "USCodeNounDecoder" if nouns else "USCodeClassDecoder" if classes else "USCodeChainDecoder" if chain else "USCodeQuantityDecoder" if quantity else
             "USCodeAttributionDecoder" if attribution else
             "USCodeActions" if actions else "USCodeNumbered")
@@ -2009,7 +2017,8 @@ def _cached_list_policy(data, evidence, pin, *, source_partitions_sha256,
             "incomplete numbered proof cache")
     defs._checked_module(evidence,receipt,binaries)
     _checked_numbered_readback(evidence,receipt,expected,exe,actions=actions,attribution=attribution,
-                               quantity=quantity,chain=chain,classes=classes,nouns=nouns,trees=trees)
+                               quantity=quantity,chain=chain,classes=classes,nouns=nouns,trees=trees,
+                               enumeration=enumeration)
     result = _strategy_policy(attempts,proof_pin=pin,binary_pin=sha(wire(binaries)),
                               design=design,source_partitions_sha256=source_partitions_sha256,
                               bodies=pairs._TREE_BODIES if trees else pairs._NOUN_BODIES if nouns else
@@ -5883,3 +5892,537 @@ def replay_paired_snapshots(proof, *, proof_sha256, model, model_sha256, coordin
                 source_archive_sha256=header["archive_sha256"], training_authority=False,
                 native_rerun=False, model_selection_repeated=False, provider_calls=0, updates=0,
                 current_proof_authority=False, independent_review_required=False, **pairs._LIMITS)
+
+
+def _enumeration_binding(row, link, blocks, records):
+    """Rebuild the exact request, byte offsets and answer for one checked enumeration."""
+    from types import SimpleNamespace
+    from . import legal_relational_contrast as contrast, uscode_definitions as defs
+
+    material, texts = {}, []
+    for piece, cells in zip(row["pieces"], blocks, strict=True):
+        text = cells[8]+cells[9]
+        require(cells[:2] == ["B", row["member"]+":"+str(piece["block"])]
+                and list(map(int, cells[2:8])) == [piece["node"], row["owner"], *piece["begin"], *piece["stop"]]
+                and cells[9] == piece["suffix"] and piece["sha256"] == sha(text.encode()),
+                "changed enumeration source block")
+        texts.append(text)
+        material[piece["block"]] = (SimpleNamespace(row=dict(text=text, owner=row["owner"])),)
+    programs = contrast.enumeration_programs(row)
+    indices = [records[k]["index"] for k in programs]
+    line, response = defs._enumeration_line(row, material, link["group"], indices)
+    require(link == dict(id=row["id"], mapping=row["mapping"], group=link["group"], indices=indices,
+            connector_options=row["connector_options"], record_sha256=sha(wire(row)),
+            line_sha256=sha(line), readback_sha256=sha(response), governing_scope_selected=False,
+            outer_hypothesis=row["status"]=="hypothesis", meaning_selected=False), "changed enumeration binding")
+    return "\n".join(texts)
+
+
+def _enumeration_readings(sources, coordinates, projections, header, report, bindings):
+    """Retain the old dispatch including groups and unsupported continuation constructions."""
+    from . import corpus_index as ci
+    from collections import Counter
+
+    paths = sources["E"]
+    layouts = ci._item_layouts({"E":paths})
+    records, rows, counts = {}, [], Counter()
+    for key in ("comparisons.json","formulas.jsonl","links.jsonl"):
+        require(file_sha(projections/key) == report["files"][key], "different enumeration projection")
+    require(file_sha(coordinates/"inventory.jsonl") == header["files"]["inventory.jsonl"]
+            and file_sha(paths[0]) == report["files"]["enumerations.tsv"]
+            and file_sha(paths[1]) == report["dispatch"]["observed_sha256"] == report["dispatch"]["expected_sha256"]
+            and report["dispatch"]["match"] and report["dispatch"]["passed"], "different enumeration table")
+    with (projections/"formulas.jsonl").open("rb") as source:
+        # The shared template catalogue is sparse in this corpus.
+        previous = -1
+        for line in source:
+            selector = json.loads(line)
+            key = tuple(selector["program"])
+            require(type(selector["index"]) is int and previous < selector["index"] < 4096
+                    and key not in records and line == wire(selector),
+                    "duplicate or reordered enumeration selector")
+            records[key] = selector
+            previous = selector["index"]
+    comparisons = _pinned(projections/"comparisons.json",report["files"]["comparisons.json"])
+    with (coordinates/"inventory.jsonl").open("rb") as source, (projections/"links.jsonl").open("rb") as links:
+        groups = ci._item_groups("E",paths,layouts)
+        for row in map(json.loads,source):
+            counts["inventory"] += 1
+            if row["status"] == "open":
+                counts["open"] += 1
+                continue
+            member, start, _, method, lead, blocks = next(groups)
+            link = json.loads(next(links))
+            require((member, start, method) == (row["member"], row["block"], row["mapping"])
+                    and lead[:4] == [row["id"],link["group"],",".join(map(str,link["indices"])),row["connective"] or ""]
+                    and all(p["indices"] == link["indices"]
+                            for p in comparisons["groups"][link["group"]]["profiles"].values()),
+                    "different enumeration occurrence")
+            counts["bindings"] += 1
+            counts["pieces"] += len(blocks)
+            if method != "intro" or row["status"] != "hypothesis" or row["continuation"]:
+                counts["other:"+("continuation" if row["continuation"] else method)] += 1
+                continue
+            text = _enumeration_binding(row,link,blocks,records)
+            item = pairs._list_row(row,link,text,enumeration=True)
+            for parent, piece in zip(item["parents"],row["pieces"],strict=True):
+                site = member, parent["block"]
+                require(site[1] == piece["block"] and bindings.setdefault(site,parent) == parent,
+                        "overlapping enumeration source drift")
+            counts["intro"] += 1
+            counts["explicit" if item["join"] else "silent"] += 1
+            rows.append(item)
+        require(next(groups,None) is None and not links.read(1) and rows
+                and len(records) == report["counts"]["templates"]
+                and all(counts[k] == report["counts"][k] for k in ("bindings","pieces"))
+                and comparisons["counts"]["frames"] == report["counts"]["comparisons"]
+                and comparisons["counts"]["observations"] == report["counts"]["evaluations"],
+                "different enumeration population")
+    return rows, comparisons, records, dict(counts)
+
+
+def _enumeration_parent(original, lineage, parent):
+    """Recover each of the inherited five-stage passes without reading historical paths."""
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_aligned as aligned
+
+    batches = pairs._definition_batches(original["train"])
+    schedules = ("once","qualifiers","uniform")
+    tune = pairs._list_examples(original["validation"][:8],packed="context")
+    require(len(lineage) == len(batches)*len(schedules)
+            and sha(aligned._raw(tune)) == parent["training"]["tuning_pairs_sha256"]
+            and lineage[0]["sha256"] == parent["descriptor"]["sha256"], "different inherited list stages")
+    history = []
+    for schedule in schedules:
+        for batch in batches:
+            record = lineage[-1-len(history)]
+            examples = pairs._list_schedule(batch,schedule,packed="context")
+            require(record["pairs_sha256"] == sha(aligned._raw(examples)),
+                    "different historical numbered training schedule")
+            history.append(dict(schedule=schedule,examples=len(examples),checkpoint_sha256=record["sha256"],
+                                training_pairs_sha256=record["pairs_sha256"]))
+    return history
+
+
+def _enumeration_split(rows, split, partitions):
+    from . import uscode_definitions as defs
+
+    require(rows and split in pairs._OPERATIONS and len({r["cluster"] for r in rows}) == len(rows)
+            and all(defs._joint_section(r["parents"]) and r["split"] == r["parents"][0]["split"] == split
+                    and r["id"] == r["source"] and len(r["parents"]) == r["arity"]+1
+                    and r["sha256"] == [sha(t.encode()) for t in r["wording"].split("\n")] for r in rows),
+            "unbound or repeated list source")
+    partitions.authorize(pairs._OPERATIONS[split], sorted({r["parents"][0]["parent"] for r in rows}))
+
+
+def _enumeration_cohorts(original, rows):
+    """Screen literal, near-duplicate and token aliases against all inherited splits.
+
+    Keep the old spelling for inherited items, even those outside the
+    extension's syntax. Only the new rows can enter the new evaluation.
+    An unbound item participates in exclusion and can never be selected.
+    """
+    from collections import Counter, defaultdict
+
+    old = [row for group in original.values() for row in group]
+    old_ids = {r["id"] for r in old}
+    roster = [dict(r) for r in old]+rows
+    require(len({r["id"] for r in roster}) == len(roster), "repeated numbered occurrence")
+    assignments = []
+    for codec in (False,"context"):
+        def example(row, direction, packed=codec):
+            return pairs._list_pair(row,direction,packed=packed if row["id"] in old_ids else "enumeration")
+        assignments.append({r["id"]:(r["cluster"],reason)
+                            for r,reason in pairs._definition_roster(roster,pair=example)})
+    groups, ledger, outcomes, safe = defaultdict(list), [], Counter(), []
+    for row in roster:
+        ident = row["id"]
+        decisions = [group[ident] for group in assignments]
+        require(all(key == row["cluster"] for key,_ in decisions), "inconsistent list clusters")
+        reasons = [v for _,v in decisions]
+        exclusion = next(filter(None,reasons),None)
+        if ident in old_ids:
+            if not exclusion and row["split"]=="train":
+                safe.append(row)
+            if exclusion:
+                outcomes["prior:"+row["split"]+":"+exclusion] += 1
+            else:
+                continue
+        else:
+            outcomes[exclusion or "selected:"+row["split"]] += 1
+            if not exclusion:
+                groups[row["split"]].append(row)
+        ledger.append(dict(id=ident, inherited=ident in old_ids, split=row["split"],
+                           cluster=row["cluster"], reasons=reasons))
+    require(set(groups)==set(pairs._OPERATIONS), "empty list cohort after screening")
+    train = groups["train"]
+    count = min(len(train),4000-len(train))
+    require(0 < count <= len(safe), "unsafe enumeration rehearsal size")
+    rehearsal = sorted(safe,key=lambda row:sha(row["id"].encode()))[:count]
+    return dict(groups), rehearsal, ledger, dict(outcomes)
+
+
+def _enumeration_inputs(local, partitions):
+    """Open the original split and the current local Lean readback. Never run an archived object."""
+    from . import uscode_definitions as defs, uscode_uslm as u, corpus_index as ci
+
+    src = {name:local[name] for key in ("proof","coordinates","projections")
+           for name in (key, key+"_sha256")}
+    u.check_snapshot_inputs(**src)
+    base, header, index, pf = u._snapshot_plan(src["proof"],src["proof_sha256"])
+    source = index["inputs"]
+    model, mh, models, _ = u._snapshot_plan(local["model"],local["model_sha256"])
+    forecast, fh, supplement, files = u._snapshot_plan(local["forecasts"],local["forecasts_sha256"])
+    selection = models["selection"]["list"]
+    pin = local["checkpoint_sha256"]
+    require(src["proof_sha256"] == defs._USLM_PROOF_SOURCE and sha(wire(index)) == defs._USLM_PROOF_INDEX
+            and mh["kind"] == "model" and fh["kind"] == "inputs"
+            and fh["component_set"] == supplement["component_set"] == "forecasts"
+            and header["archive_sha256"] == mh["archive_sha256"] == fh["archive_sha256"]
+            and fh["proof_manifest_sha256"] == supplement["proof_manifest_sha256"] == src["proof_sha256"]
+            and supplement["proof_index_sha256"] == defs._USLM_PROOF_INDEX
+            and supplement["dependencies"] == {k:local[k+"_sha256"]
+                    for k in ("proof","coordinates","projections","model")}
+            and selection["checkpoint"] == pin and selection["state"] == models["checkpoints"][pin]["state_sha256"],
+            "unrelated list parent or corpus")
+    schema, name, directory = _FROZEN_PAIRS["list"]
+    key = name+"/report.json"
+    require(selection["evaluation_sha256"] == _original_member(pf,key)
+            and models["checkpoints"][pin]["family"] == "list", "different list parent")
+    selected = json.loads(u._snapshot_read(base,key,pf[key]))
+    require(selected["passed"] and selected["selected_checkpoint"] == pin and selected["packed"]=="context"
+            and selected["manifest"] == selection["manifest_sha256"] and selected["weights"] == selection["state"],
+            "different frozen list evaluation")
+    read, _ = _paired_snapshot_data(forecast,supplement,files)
+    previous = read(directory,"manifest.json",selection["manifest_sha256"])
+    decisions = read(directory,"decisions.jsonl",previous["decisions"])
+    old = {k:read(directory,k+".jsonl",v["sha256"]) for k,v in previous["files"].items()}
+    links = {}
+    _paired_snapshot_group("list",schema,previous,decisions,old,partitions.verification_summary(),links)
+    del decisions
+    for split in ("train","validation"):
+        _enumeration_split(old[split],split,partitions)
+    parent = pairs.load_snapshot_checkpoint(model,manifest_sha256=local["model_sha256"],checkpoint_sha256=pin)
+    lineage = list(pairs._snapshot_lineage(models["checkpoints"],pin))
+    history = _enumeration_parent(old,lineage,parent)
+    path = source["enumerated"]["path"]
+    receipt = json.loads(u._snapshot_read(base,path,pf[path]))
+    folder = local["coordinates"]/source["enumerations"]["path"]
+    heads = _pinned(folder,source["enumerations"]["sha256"])
+    walk = local["coordinates"]/source["crosswalk"]["path"]
+    cross = _pinned(walk,source["crosswalk"]["sha256"])
+    require(receipt["schema"]==defs._ENUM_CORPUS and receipt["passed"] and receipt["import_passed"]
+            and receipt["axiom_reports"] == receipt["expected"] > 0 and heads["schema"] == defs._ENUM_SCHEMA
+            and receipt["source_archive"]==header["archive_sha256"]
+            and receipt["enumerations_sha256"] == source["enumerations"]["sha256"]
+            and previous["partitions"] == cross["splits"]
+            and receipt["crosswalk_sha256"] == previous["crosswalk_sha256"] == source["crosswalk"]["sha256"]
+            and all(receipt[k] is False for k in defs._LIMITS), "unverified enumeration authority")
+    native = defs.local_rebuilt_corpus(src["proof"],manifest_sha256=src["proof_sha256"],
+                    rebuilt=local["rebuilt"],rebuilt_sha256=local["rebuilt_sha256"],
+                    lake_executable=local["lake_executable"])
+    sources = ci._item_archive(local)
+    rows, comparisons, records, status = _enumeration_readings(
+        sources,folder.parent,local["projections"]/Path(path).parent,heads,receipt,links)
+    total = len(links)
+    for member, link in u._crosswalk_stream(walk.parent,cross):
+        require(links.pop((member,link["block"]),link) == link, "different list crosswalk")
+    require(not links, "missing list crosswalk")
+    groups,rehearsal,ledger,counts = _enumeration_cohorts(old,rows)
+    for split in ("train","validation"):
+        _enumeration_split(groups[split],split,partitions)
+    _enumeration_split(rehearsal,"train",partitions)
+    slots = {r["id"]:r["slots"] for r in rows}
+    tables = _list_tables(slots,comparisons,records,groups["train"],local["rebuilt"]/"enumerated",
+                          enumerations=sources["E"][0])
+    cohort = dict(schema="uslm-enumeration-cohort/v1", decisions_sha256=sha(wire(ledger)),
+            source_archive_sha256=header["archive_sha256"], inherited=history, parent=selection,
+            proof_readback=receipt["dispatch"]["observed_sha256"], shared_blocks=total,
+            populations=status, dispositions=counts, memberships={
+                k:dict(rows=len(v),sha256=sha(wire(v))) for k,v in groups.items()},
+            rehearsal_sha256=sha(wire([r["id"] for r in rehearsal])), rehearsal=len(rehearsal),
+            retention_sha256=sha(wire(old["validation"])), threshold=pairs._NEAR, exposed=sorted(pairs._EXPOSURE),
+            partitions=partitions.verification_summary(), protected_inference=False,
+            dependencies={k:v for k,v in local.items() if k.endswith("_sha256")},
+            producer=file_sha(Path(__file__)), paired_implementation=file_sha(Path(pairs.__file__)),
+            **_RESERVATION_LIMITS)
+    return dict(groups=groups,rehearsal=rehearsal,retention=old["validation"],parent=parent,ledger=ledger,
+                cohort=cohort,tables=tables,comparisons=comparisons,links=slots,records=records,native=native)
+
+
+_ENUMERATION_FIT = "legal-uslm-enumeration-copy/v1"
+_ENUMERATION_RULE = ("Keep the original model for the original list grammar. For the extension compare only "
+    "unassisted validation forecasts. Require at least baseline exactness in both directions and jointly, "
+    "with no increase in wrong roles on preserved text. Maximize two-way exact, then directional sum, "
+    "then minimize role errors, unrepresentable types and mean available log loss. Break ties by arm order.")
+
+
+def _enumeration_rank(arms):
+    """Unavailable log loss is never scored as zero. Never select on a rule or a protected example."""
+    import math
+    require(set(arms) == set(_RESERVATION_ARMS), "missing enumeration arm")
+    base = arms["frozen"]["validation"]
+    scores, eligible = {}, []
+    for name in _RESERVATION_ARMS:
+        score = arms[name]["validation"]
+        n = score["counts"]
+        total = n["readings"]
+        good, forward, back, wrong = (n[k] for k in
+            ("both_exact","encode_exact","decode_exact","preserved_text_wrong_roles"))
+        require(all(type(x) is int and x>=0 for x in (total,good,forward,back,wrong))
+                and total == base["counts"]["readings"] > 0 and good <= min(forward,back)
+                and forward+back-good <= total and forward+wrong <= total and score["cycles_enabled"] is True
+                and score["weight_ablation"] is None and arms[name]["weights"] == score["weights"],
+                "different enumeration validation population")
+        losses, missing = [], 0
+        for direction in ("encode","decode"):
+            obs = score["teacher_forced"][direction]
+            unknown = obs["unavailable_target_types_summed_by_example"]
+            loss = obs["nats_per_token"]
+            require(obs["tokens"] == base["teacher_forced"][direction]["tokens"] > 0
+                    and type(unknown) is int and 0 <= unknown <= obs["tokens"] and
+                    ((unknown > 0 and loss is None) or
+                     (unknown == 0 and type(loss) is float and math.isfinite(loss) and loss >= 0)),
+                    "different enumeration loss accounting")
+            missing += unknown
+            if loss is not None:
+                losses.append(loss)
+        scores[name] = [good,forward+back,-wrong,-missing,-sum(losses)/2 if not missing else None]
+        if all(n[k] >= base["counts"][k] for k in ("both_exact","encode_exact","decode_exact")) and (
+                wrong <= base["counts"]["preserved_text_wrong_roles"]):
+            eligible.append(name)
+    return dict(rule=_ENUMERATION_RULE, eligible=eligible, ranking=scores,
+                winner=max(eligible,key=lambda name:scores[name]), original_list_arm="frozen")
+
+
+def _enumeration_score(out,name,model,rows,*,legacy=False,ablation=None):
+    result = pairs._list_metrics(model,rows,ablation=ablation,packed="context" if legacy else "enumeration")
+    forecasts = result["predictions"]
+    _reservation_retained_cases(rows,forecasts,result["counts"])
+    for row,obs in zip(rows,forecasts,strict=True):
+        pairs._replay_numbered(row,obs,packed="context" if legacy else "enumeration")
+    pin = _reservation_write(out,name,result)
+    return {k:v for k,v in result.items() if k!="predictions"} | {"sha256":pin}, forecasts
+
+
+def _enumeration_design(data,cohort_pin):
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_aligned as aligned
+    train,valid = (data["groups"][s] for s in ("train","validation"))
+    inherited = data["rehearsal"]
+    require(len(train) + len(inherited) == len({r["cluster"] for r in train+inherited}) <= 4000
+            and all(r["split"] == "train" for r in train+inherited) and all(r["split"]=="validation" for r in valid),
+            "unsafe list update schedule")
+    batch, = pairs._definition_batches(train+inherited)
+    selected = {row["id"] for row in train}
+    examples = [pairs._list_pair(r,d,packed="enumeration" if r["id"] in selected else "context")
+                for r in batch for d in ("encode","decode")]
+    tuning = pairs._list_examples(valid[:8],packed="enumeration")
+    design = dict(schema=_ENUMERATION_FIT,cohort_sha256=cohort_pin,arms=list(_RESERVATION_ARMS),
+                  parent_sha256=data["parent"]["descriptor"]["sha256"],
+                  parameters=dict(_RESERVATION_FACTORS,epochs=3,learning_rate=0.0006),
+                  reward_weight=0.1,update_rate=0.0001,update_epochs=1,
+                  training_pairs_sha256=sha(aligned._raw(examples)),tuning_pairs_sha256=sha(aligned._raw(tuning)),
+                  training_pairs=len(examples),selected_by=_ENUMERATION_RULE,validation_used_for_gradients=False,
+                  canary_predictions=False,holdout_predictions=False,**_RESERVATION_LIMITS)
+    return examples,tuning,design
+
+
+def _enumeration_fit(out,data,cohort_pin):
+    from ...optimizers.logic_theorem_optimizer import (
+        autoencoder_paired_copy_aligned as aligned, autoencoder_paired_copy_feedback as feedback)
+
+    examples,tuning,design = _enumeration_design(data,cohort_pin)
+    fit_pin = _reservation_write(out,"design",design)
+    parent = data["parent"]
+    desc = aligned.train_paired_copy_continuation(examples,tuning,parent_descriptor=parent["descriptor"],
+                output_dir=out/"adapted",max_seconds=900,**design["parameters"])
+    adapted = aligned.load_paired_copy_continuation(desc)
+    stage = adapted["training"]
+    require(stage["epochs_completed"]==design["parameters"]["epochs"] and stage["optimizer_steps"]>0
+            and stage["training_pairs_sha256"]==design["training_pairs_sha256"]
+            and stage["tuning_pairs_sha256"]==design["tuning_pairs_sha256"]
+            and stage["parent"]["artifact_sha256"]==design["parent_sha256"]
+            and stage["parent"]["weights_sha256"]==parent["training"]["final_state_sha256"]
+            and stage["tuning_used_for_fit_or_selection"] is False, "different enumeration continuation")
+    choices,cases,counts = _list_controls(data["groups"]["train"],data["comparisons"],data["links"],
+        data["tables"],vocab=set(adapted["config"]["vocabulary"]),packed="enumeration")
+    evidence = dict(design_sha256=fit_pin,cases=cases,choices=choices,counts=dict(counts),
+                    choices_sha256=sha(feedback.raw(choices)),meaning_selected=False)
+    pin = _reservation_write(out,"certificates",evidence)
+    options = dict(parent_descriptor=desc,evidence_sha256=pin)
+    donors = _matched_candidates(examples,choices,options,out,design["update_rate"],design["update_epochs"],
+                                 design["reward_weight"],design["parameters"]["seed"])
+    models = {"frozen":parent,"adapted":adapted}
+    models.update({k:feedback.load_update(v,**options) for k,v in donors.items()})
+    _check_tree_blend(models,{k:v["sha256"] for k,v in donors.items()},evidence["choices_sha256"])
+    arms = {}
+    for name,model in models.items():
+        profile = _reservation_profile(name,model)
+        profile["validation"],_ = _enumeration_score(out,name+"-validation",model,data["groups"]["validation"])
+        arms[name] = profile
+    decision = _enumeration_rank(arms)
+    selection = dict(design_sha256=fit_pin,evidence_sha256=pin,comparisons=dict(counts),arms=arms,
+                     canary_predictions=False,holdout_predictions=False,**decision,**_RESERVATION_LIMITS)
+    selection_pin = _reservation_write(out,"selection",selection)
+    return models,selection,selection_pin
+
+
+def _enumeration_strategies(data, selected, selection_pin):
+    sample = _numbered_training_sample(data["groups"]["train"])
+    forecasts = pairs._list_metrics(selected,sample,packed="enumeration",cycles=False)["predictions"]
+    code,paths,attempts,expected = _numbered_strategy_program(
+        sample,forecasts,data["links"],data["records"],packed="enumeration")
+    design = dict(schema="legal-uslm-enumeration-policy/v1",selection_sha256=selection_pin,
+        checkpoint_sha256=selected["descriptor"]["sha256"],weights=selected["training"]["final_state_sha256"],
+        enrolled=len(sample),eligible=sum(t["both_exact"] for t in attempts),
+        sample="first 16 per training form cycling arities in source ID digest order",
+        predictions_sha256=sha(wire(forecasts)),attempts_sha256=sha(wire(attempts)),
+        goal_sha256=sha(pairs._LIST_GOAL.encode()),strategies=list(pairs._LIST_BODIES),
+        readback_sha256=sha(expected),holdout_read=False,canary_read=False,semantic_updates=0,**_RESERVATION_LIMITS)
+    native = data["native"]
+    return (native["inputs"],native["executable"],native["binaries"],forecasts,code,paths,attempts,expected,design)
+
+
+def _enumeration_policy(out,data,selected,selection_pin,partition_pin):
+    directory = out/"train"
+    directory.mkdir()
+    enrolled = _enumeration_strategies(data,selected,selection_pin)
+    objects,exe,binaries,forecasts,code,paths,attempts,expected,design = enrolled
+    for name,value in (("design",design),("predictions",forecasts),("attempts",attempts)):
+        _reservation_write(directory,name,value)
+    check = pairs._numbered_check(objects,exe,binaries,code,paths,expected,out=directory,enumeration=True)
+    proof = dict(design,**check,design_sha256=sha(wire(design)))
+    proof_pin = _reservation_write(directory,"receipt",proof)
+    require(proof["passed"],"failed enumeration strategy proof")
+    replay = _enumeration_strategies(data,selected,selection_pin)
+    policy = _cached_list_policy(replay,directory,proof_pin,source_partitions_sha256=partition_pin,enumeration=True)
+    return proof, proof_pin, policy
+
+
+def _check_enumeration_lock(out,models,selection,policy,lock,data):
+    """Recheck the commitments and all validation predictions before opening a protected split."""
+    require(_pinned(out/"lock.json",sha(wire(lock)),canonical=True) == lock
+            and _pinned(out/"selection.json",lock["selection_sha256"],canonical=True) == selection
+            and _pinned(out/"policy.json",lock["policy_sha256"],canonical=True) == policy
+            and file_sha(out/"train"/"receipt.json") == policy["evidence"]
+            and file_sha(out/"design.json") == selection["design_sha256"]
+            and file_sha(out/"certificates.json") == selection["evidence_sha256"]
+            and file_sha(out/"cohort.json") == lock["cohort_sha256"] == sha(wire(data["cohort"]))
+            and file_sha(out/"decisions.json") == data["cohort"]["decisions_sha256"]
+            and policy["selection_sha256"] == lock["selection_sha256"]
+            and policy["preferred"] == lock["recipe"] and policy["weights"] == lock["weights"]
+            and policy["checkpoint_sha256"] == lock["checkpoint_sha256"]
+            and selection["winner"] == lock["winner"] and set(models)==set(_RESERVATION_ARMS)
+            and not selection["canary_predictions"] and not selection["holdout_predictions"],
+            "different enumeration lock")
+    arms = selection["arms"]
+    for name in _RESERVATION_ARMS:
+        model, claim = models[name], arms[name]["validation"]
+        forecast = _pinned(out/(name+"-validation.json"),claim["sha256"],canonical=True)
+        rows = data["groups"]["validation"]
+        _reservation_retained_cases(rows,forecast["predictions"],claim["counts"])
+        require(claim == {k:v for k,v in forecast.items() if k!="predictions"} | {"sha256":claim["sha256"]}
+                and file_sha(Path(model["descriptor"]["path"])) == arms[name]["checkpoint_sha256"]
+                and _reservation_profile(name,model) == {k:v for k,v in arms[name].items() if k!="validation"},
+                "changed enumeration validation")
+    require(all(selection[k]==v for k,v in _enumeration_rank(arms).items())
+            and lock["checkpoint_sha256"]==arms[lock["winner"]]["checkpoint_sha256"]
+            and lock["weights"]==arms[lock["winner"]]["weights"], "changed enumeration selection")
+
+
+def _enumeration_evaluate(out,data,models,selection,policy,lock,partitions):
+    from copy import deepcopy
+    from . import uscode_definitions as defs
+
+    _check_enumeration_lock(out,models,selection,policy,lock,data)
+    winner = models[lock["winner"]]
+    scores, forecasts, pool = {}, {name:[] for name in models}, []
+    for split in ("canary","holdout"):
+        rows = data["groups"][split]
+        require(sha(wire(rows)) == data["cohort"]["memberships"][split]["sha256"],
+                "changed enumeration evaluation membership")
+        _enumeration_split(rows,split,partitions)
+        pool.extend(rows)
+        results = scores[split] = {}
+        for name,model in models.items():
+            results[name], predictions = _enumeration_score(out,name+"-"+split,model,rows)
+            forecasts[name].extend(predictions)
+        for ablation in ("zero_output_head","disable_copy"):
+            results[ablation],_ = _enumeration_score(out,ablation+"-"+split,deepcopy(winner),rows,ablation=ablation)
+        comparison = pairs._compare_numbered(winner,rows,packed="enumeration")
+        results["diagnostics_sha256"] = _reservation_write(out,split+"-grammar",comparison)
+    code,paths,attempts,expected = pairs._numbered_module(
+        pool,forecasts,data["links"],data["records"],packed="enumeration",recipe=lock["recipe"])
+    directory = out/"evaluation"
+    directory.mkdir()
+    attempt_pin = _reservation_write(directory,"attempts",attempts)
+    native = data["native"]
+    objects,exe,binaries = native["inputs"],native["executable"],native["binaries"]
+    check = pairs._numbered_check(objects,exe,binaries,code,paths,expected,out=directory,enumeration=True)
+    result = dict(**check,attempts_sha256=attempt_pin,lock_sha256=sha(wire(lock)),observations=scores,
+                  by_arm={name:sum(bool(v["arms"][name]["expected_proofs"]) for v in attempts) for name in models},
+                  enrolled=len(pool),proof_basis="one emitted term per occurrence with any exact forward forecast",
+                  **_RESERVATION_LIMITS)
+    _reservation_write(directory,"receipt",result)
+    require(result["passed"] and result["source_sha256"] == sha(code.encode())
+            and result["theorems_sha256"] == sha(wire(paths)) and result["imported_objects"] == len(objects)
+            and all(count==sum(s[name]["counts"]["encode_exact"] for s in scores.values())
+                    for name,count in result["by_arm"].items()),"incomplete enumeration qualification")
+    defs._checked_module(directory,result,binaries)
+    _checked_numbered_readback(directory,result,expected,exe,enumeration=True)
+    return result
+
+
+def train_enumerations(*,partitions,out,**local):
+    """Extend ordered readings, with a separate decoder route and frozen original checkpoint."""
+    import time
+    import torch
+    from ...optimizers.logic_theorem_optimizer import uscode_archive_resume as custody
+
+    start = time.monotonic()
+    out = custody._canonical(out,existing=False)
+    require(torch.get_num_threads()==1 and not out.exists() and
+            all(p!=out and p not in out.parents for p in (custody._canonical(local[k],directory=True)
+                for k in ("proof","coordinates","projections","model","forecasts","rebuilt"))),
+            "separate enumeration output and single CPU thread required")
+    out.mkdir(parents=True)
+    data = _enumeration_inputs(local,partitions)
+    cohort = data["cohort"]
+    require(_reservation_write(out,"decisions",data["ledger"])==cohort["decisions_sha256"],"changed list audit")
+    cohort_pin = _reservation_write(out,"cohort",cohort)
+    prep = time.monotonic()
+    models,selection,selection_pin = _enumeration_fit(out,data,cohort_pin)
+    selected = models[selection["winner"]]
+    fitted = time.monotonic()
+    proof, proof_pin, policy = _enumeration_policy(out,data,selected,selection_pin,partitions.sha256)
+    policy_pin = _reservation_write(out,"policy",policy)
+    lock = _reservation_lock(selection,selected,selection_pin,cohort_pin,policy_pin,policy)
+    lock_pin = _reservation_write(out,"lock",lock)
+    locked = time.monotonic()
+    # Evaluate the replacement counterfactual after locking. Deployment
+    # retains the unmodified parent on the original list domain.
+    retention = data["retention"]
+    require(sha(wire(retention))==cohort["retention_sha256"],"changed parent validation population")
+    old, before = _enumeration_score(out,"frozen-retention",models["frozen"],retention,legacy=True)
+    new, after = _enumeration_score(out,"selected-retention",selected,retention,legacy=True)
+    prior = _reservation_retained_cases(retention,before,old["counts"])
+    replacement = _reservation_retained_cases(retention,after,new["counts"])
+    retention_report = dict(original=old,replacement=new,losses=sorted(prior-replacement),
+                             gains=sorted(replacement-prior),original_grammar_replaced=False)
+    retention_pin = _reservation_write(out,"retention",retention_report)
+    retained = time.monotonic()
+    test = _enumeration_evaluate(out,data,models,selection,policy,lock,partitions)
+    require(file_sha(out/"lock.json")==lock_pin and file_sha(out/"selection.json")==selection_pin
+            and file_sha(out/"cohort.json")==cohort_pin and file_sha(out/"policy.json")==policy_pin
+            and file_sha(Path(__file__))==cohort["producer"]
+            and file_sha(Path(pairs.__file__))==cohort["paired_implementation"],
+            "changed enumeration dependencies")
+    result = dict(schema=_ENUMERATION_FIT,passed=True,lock=lock,lock_sha256=lock_pin,
+            train_receipt_sha256=proof_pin,evaluation_sha256=file_sha(out/"evaluation"/"receipt.json"),
+            training_updates=policy["updates"],eligible=selection["eligible"],retention_sha256=retention_pin,
+            counts={k:len(v) for k,v in data["groups"].items()},proof_axioms=proof["axiom_reports"],
+            evaluation_axioms=test["axiom_reports"],selected_readbacks=test["by_arm"][selection["winner"]],
+            original_checkpoint=local["checkpoint_sha256"],original_grammar_replaced=False,
+            seconds=dict(preparation=prep-start,training_and_selection=fitted-prep,policy=locked-fitted,
+                         prior_validation=retained-locked,evaluation=time.monotonic()-retained),**_RESERVATION_LIMITS)
+    _reservation_write(out,"receipt",result)
+    return result
