@@ -1112,6 +1112,16 @@ a named parent, 14,606 varied in direction by reading or parent.
 The 27 Lean declarations require the stated common context. Keep the
 72 model checks apart from the 101,970 list occurrences.
 
+[Bind each list item to its lead](guides/uscode_source_coordinates.md#binding-a-list-item-to-its-lead)
+with `item-conduct` after both `reservations` and `group-witnesses`.
+The verified release covers 43,417 candidate readings and 59,052
+readback rows. In 10,510 lists all siblings have a candidate. The
+24,346 additional open items covered in those lists are conditional
+on a common lead. Keep the 7,953 in incomplete lists separate. Neither
+group advances direct coverage. The comparison retains conflicting
+readings without requiring an outside vote or inferring that two
+equally worded clauses govern the same actor.
+
 [Compare shared and separate objects](guides/uscode_source_coordinates.md#shared-or-separate-objects-in-a-whole-list)
 with `group-witnesses` after `group-forces`. The 65,673 alternatives
 cover 54,210 named groups. Of 126,801 open items under named groups,

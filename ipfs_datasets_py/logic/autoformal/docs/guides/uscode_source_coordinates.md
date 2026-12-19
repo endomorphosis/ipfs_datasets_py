@@ -443,6 +443,27 @@ executes downloaded code. The 121,135 observations include multiple builds
 and separate evaluation runs. Keep the 239 corpus objects apart from the
 18 other modules, some of which reuse the same names.
 
+### Proof strategy scores on the frozen training split
+
+Use the split digest from the verified source partition artifact. Live
+training still needs the corresponding authorized training rows. The
+scoring checks reject a held-out row even after the 64-source update
+limit, identical submission commitments and proofs differing only in
+line endings. The native cold-cache test reserves resources for the
+entire comparison before Lean probes its version.
+
+A replay of the saved reward observations and submitted lengths
+reproduced all 14 earlier policy files byte for byte, including 741
+updates. These are repeated uses of some sources and proof recipes,
+not 741 distinct provisions. All 14 used the same source partition
+artifact. A separately computed comparison with that digest reproduced
+the score events. Changing the expected digest rejected the bound
+comparison. Keep original unbound policies in their historical form.
+The replay performed no optimizer training or new proof execution.
+The instrument check also recovered the frozen winner. Each adapted
+arm lost one exact retention item. The better checked reward on that
+experiment did not establish improved reconstruction.
+
 ### Replaying ground predictions after the verifier change
 
 The four original snapshots used verification profile v8. Keep all
@@ -554,8 +575,8 @@ the 98 forecasts. The other splits provided no policy rewards.
 ### Sharing a release between agents
 
 Use `recovery_catalog_v2.releases` in the same evidence file for the
-31 pinned model and dataset releases checked together on 19 December.
-The inventory covers 292 files and 447 distinct checkpoints or policies.
+32 pinned model and dataset releases checked together on 19 December.
+The inventory covers 296 files and 447 distinct checkpoints or policies.
 Archived policies and trained tensors have separate restoration checks.
 Select by repository type and directory, then verify the manifest pin.
 Two agents can read the same immutable download and write to separate
@@ -5527,6 +5548,76 @@ is pinned as `witness-88bf0bac` under the dataset releases in
 below. Inspect the tables offline. To use the compiled module locally,
 build the parents and run `group-witnesses` as above. The local
 reader checks the parent chain, sources and readback again.
+
+### Binding a list item to its lead
+
+Build both `reservations` and `group-witnesses` locally first. For a list
+such as “The office shall — (1) file a report and (2) keep a copy”, test
+the reading in which both items inherit the same subject and obligation.
+If the text instead offers a choice, keep the disjunction. A requirement
+to do at least one thing does not specify which one. The source may
+also leave the connector open.
+
+```bash
+"${usc[@]}" item-conduct "${ground[@]}" \
+  --nominals "$WORK/nominals" --nominals-sha256 "$(file_pin "$WORK/nominals/receipt.json")" \
+  --items "$WORK/group-items" --items-sha256 "$(file_pin "$WORK/group-items/receipt.json")" \
+  --forces "$WORK/forces" --forces-sha256 "$(file_pin "$WORK/forces/receipt.json")" \
+  --witnesses "$WORK/witnesses" --witnesses-sha256 "$(file_pin "$WORK/witnesses/receipt.json")" \
+  --reservations "$WORK/reservations" --reservations-sha256 "$(file_pin "$WORK/reservations/receipt.json")" \
+  --out "$WORK/conduct"
+```
+
+The source pass checks characters, UTF-8 offsets and list positions.
+The Lean reader reconstructs source blocks from the local corpus and
+checks spelling, modal readings and conditional implication directions. The source
+ledger keeps the lead and item spans separate. The final period of a
+reconstructed sentence belongs to the expansion. It contributes no
+source bytes. A second, existential reading is available for 161 items
+with a recognized verb and complement. It supplies no real-world witness.
+
+Of 101,970 groups, 32,999 have an eligible flat modal lead. The 105,019
+items in these lists yielded 43,417 candidates. Keep the following
+denominators distinct.
+
+| List status | Groups | Candidate items | Previously open items with this coverage |
+| --- | ---: | ---: | ---: |
+| Every sibling has a candidate | 10,510 | 32,431 | 24,346 |
+| Some siblings only | 4,943 | 10,986 | 7,953 |
+| No candidate | 17,546 | 0 | 0 |
+
+The original 771,908 nonblank source parts still have 354,649 direct
+readings. The earlier union of structural and direct coverage remains
+456,915. Of the 195,464 previously open items, 163,165 still have no
+candidate here. These are conditional compositions. They do not add
+direct translations. Among the candidates, 6,233 keep both connectors
+because the source did not supply one. See `groups.tsv.gz` for every
+disposition and `coverage.tsv.gz` for the earlier coverage flags.
+`items.jsonl.gz` retains 47,042 formula alternatives and the separate
+object hypotheses. No prediction or legal conclusion was used as a
+training label here.
+
+For a consistency check, hold applicability, bearer and conduct fixed.
+Change whether the modal operators share a nonempty ideal relation.
+Among 4,897 same-site pairs of readings, the active examples distinguish
+2,544 under a shared relation and all 4,897 under separate operators.
+Among 8,974 comparisons nominated by matching text across sites, 208
+and 356 respectively have a separating example. Every comparison also
+admits an example where both readings hold. These finite examples
+neither identify the same legal event nor prove general equivalence.
+Inspect `pairs.tsv.gz` together with `frames.json`. No outside vote is
+required to retain competing readings.
+
+The [conduct cache](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/e71014a31bfc5ca1e0c28a1194a916d2da49686b/releases/20261219-uslm-119-102-conduct-06399c0a)
+contains 15 members. Find the manifest in
+`recovery_catalog_v2.releases.dataset["conduct-06399c0a"]`.
+Lean 4.34.1 reported 22 theorems with empty axiom lists. The readback
+matched 43,417 candidates, 15,453 groups and 182 control cases, or
+59,052 rows. The eight input manifests stay separate. Use the restored
+archive for comparison and rebuild objects locally before execution.
+Development probes caught a reserved identifier, an omitted binder,
+unwanted axioms, an empty terminator and an empty book. A test caught
+an omitted empty-book count. The final checks retain all 58 book views.
 
 ### Recovering source restrictions and open definition readings
 
