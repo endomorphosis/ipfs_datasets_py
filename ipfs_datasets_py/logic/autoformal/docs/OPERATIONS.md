@@ -118,6 +118,29 @@ New files use the observed commit as their parent. The same path check
 runs at the returned revision before the worker records success. This
 includes both model checkpoints and datasets of Lean artifacts.
 
+A destination must name either a file or a directory within a release.
+For example, keep `Law.lean` beside `Law/Section.olean` and avoid adding
+a file named `Law`. Before sending new files the publisher rechecks the
+repository revision and visibility. A concurrent change stops the send.
+The expected parent protects the Git revision during the commit. Hub
+settings can still change independently during transfer.
+
+### Reconcile created and reused paths
+
+Read `created_paths` and `reused_paths` in the saved receipt. Each list
+follows request order. Together they must account for every requested
+destination exactly once. A release that reused everything keeps the
+initial revision. A release with new files requires a returned commit
+and a different revision. The all-zero ID cannot identify a commit or
+file. The outbox uses existing repositories only. The preference for a
+new repository can differ from the observed visibility of an existing one.
+
+If these checks fail, keep the request and receipt together. Compare
+the recorded files against the selected Hub revision before attempting
+recovery. An offline check can compare the recorded payload SHA-256
+with its pin. For a Git blob, checking the actual blob ID also requires
+the original bytes or a separate observation of the remote metadata.
+
 ### Stage a finished U.S. Code release
 
 To [rebuild all 746 modules](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/31e5a20affd4c09333e42b94d5e1b4521cb8802f/releases/uslm-119-102-files-v1/evidence/group-project/v8/README.md),
