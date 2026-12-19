@@ -793,6 +793,9 @@ jobs:
           tests/unit/logic/formalization/autoencoder/test_alignment_richer_evaluation.py::test_reference_scoring_refuses_resealed_reparse_for_another_request \
           tests/unit/logic/legal_ir/test_canonical_decompiler.py \
           tests/unit/logic/legal_ir/test_canonical_decompiler_reconstruction.py \
+          tests/unit/logic/syntax_core/test_algebra.py::test_alpha_equivalence_preserves_bound_occurrence_sorts \
+          tests/unit/logic/syntax_core/test_algebra.py::test_alpha_renaming_preserves_a_mismatched_occurrence_sort \
+          tests/unit/logic/syntax_core/test_elaboration_codec.py::test_normalization_keeps_the_bound_occurrence_with_a_sort_mismatch \
           tests/unit/logic/autoformal/test_legal_compact_producer_bindings.py \
           tests/unit/logic/legal_ir/test_canonical_explicit_qualifiers.py \
           tests/unit/logic/legal_ir/test_canonical_source_grounding.py \
@@ -823,6 +826,7 @@ jobs:
           tests/unit/logic/formalization/autoencoder/test_alignment_masked_contrastive.py \
           tests/unit/logic/formalization/autoencoder/test_alignment_richer_embeddings.py \
           tests/unit/logic/formalization/autoencoder/test_alignment_lane_bundle.py \
+          tests/unit/logic/autoformal/test_legal_ir_decoder_output_compatibility_v1.py::test_saved_source_decoder_comparison_joins_generation_to_codec_vocabulary \
           tests/unit/logic/formalization/autoencoder/test_source_embeddings_384_device.py \
           tests/unit/optimizers/logic_theorem_optimizer/test_autoencoder_embedding_runtime.py \
           tests/unit/optimizers/logic_theorem_optimizer/test_autoencoder_training_worker.py::test_actual_GTE_ranked_context_capacity_and_source_only_T5_baseline \

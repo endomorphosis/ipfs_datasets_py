@@ -38,7 +38,7 @@ from ipfs_datasets_py.logic.syntax_core.contracts import (
     canonical_json_bytes,
     content_sha256,
 )
-from ipfs_datasets_py.logic.syntax_core.signatures import _symbol_name
+from ipfs_datasets_py.logic.syntax_core.signatures import LogicSort, _symbol_name
 
 # ---------------------------------------------------------------------------
 # Interface / schema identities
@@ -463,7 +463,7 @@ def _bound_vars(
 def _alpha_canonical(
     node: LogicNode,
     *,
-    env: Mapping[str, int],
+    env: Mapping[str, tuple[int, LogicSort]],
     next_index: int,
     budget: _Budget,
     depth: int,
@@ -483,7 +483,13 @@ def _alpha_canonical(
 
     if _is_variable(kind):
         if node.symbol in env:
-            return {"k": "variable", "b": env[node.symbol]}
+            index, binder_sort = env[node.symbol]
+            bound_variable: dict[str, Any] = {"k": "variable", "b": index}
+            # Omitted annotations inherit the binder's sort. Keep a conflicting
+            # annotation visible so live normalization cannot erase it.
+            if typed and node.sort is not None and node.sort != binder_sort:
+                bound_variable["sort"] = node.sort.to_dict()
+            return bound_variable
         free_variable = {"k": "variable", "f": node.symbol}
         if typed and node.sort is not None:
             free_variable["sort"] = node.sort.to_dict()
@@ -505,7 +511,7 @@ def _alpha_canonical(
         index = next_index
         binder_sorts: list[Any] = []
         for binder in node.binders:
-            local[binder.name] = index
+            local[binder.name] = (index, binder.sort)
             binder_sorts.append(binder.sort.to_dict())
             index += 1
         return {
@@ -532,7 +538,7 @@ def _alpha_canonical(
             typed=typed,
         )
         local = dict(env)
-        local[binder.name] = next_index
+        local[binder.name] = (next_index, binder.sort)
         body = _alpha_canonical(
             node.arguments[1],
             env=local,
@@ -566,7 +572,7 @@ def _alpha_canonical(
         if typed:
             child_env = dict(env)
             for binder in node.binders:
-                child_env[binder.name] = child_next_index
+                child_env[binder.name] = (child_next_index, binder.sort)
                 child_next_index += 1
             type_fields = {
                 "binders": [binder.sort.to_dict() for binder in node.binders],
@@ -628,8 +634,8 @@ def _alpha_equivalent(
     left: LogicNode,
     right: LogicNode,
     *,
-    env_left: Mapping[str, int],
-    env_right: Mapping[str, int],
+    env_left: Mapping[str, tuple[int, LogicSort]],
+    env_right: Mapping[str, tuple[int, LogicSort]],
     next_index: int,
     budget: _Budget,
     depth: int,
@@ -649,7 +655,11 @@ def _alpha_equivalent(
         if left_bound != right_bound:
             return False
         if left_bound:
-            return env_left[left.symbol] == env_right[right.symbol]
+            left_index, left_binder_sort = env_left[left.symbol]
+            right_index, right_binder_sort = env_right[right.symbol]
+            return left_index == right_index and (
+                left.sort or left_binder_sort
+            ) == (right.sort or right_binder_sort)
         return left.symbol == right.symbol and left.sort == right.sort
 
     if lk is NodeKind.CONSTANT or lk == NodeKind.CONSTANT.value:
@@ -670,8 +680,8 @@ def _alpha_equivalent(
         local_r = dict(env_right)
         index = next_index
         for lb, rb in zip(left.binders, right.binders):
-            local_l[lb.name] = index
-            local_r[rb.name] = index
+            local_l[lb.name] = (index, lb.sort)
+            local_r[rb.name] = (index, rb.sort)
             index += 1
         return _alpha_equivalent(
             left.arguments[0],
@@ -698,8 +708,8 @@ def _alpha_equivalent(
             return False
         local_l = dict(env_left)
         local_r = dict(env_right)
-        local_l[left.binders[0].name] = next_index
-        local_r[right.binders[0].name] = next_index
+        local_l[left.binders[0].name] = (next_index, left.binders[0].sort)
+        local_r[right.binders[0].name] = (next_index, right.binders[0].sort)
         return _alpha_equivalent(
             left.arguments[1],
             right.arguments[1],
@@ -751,8 +761,8 @@ def _alpha_equivalent(
         for lb, rb in zip(left.binders, right.binders):
             if lb.sort != rb.sort:
                 return False
-            local_l[lb.name] = index
-            local_r[rb.name] = index
+            local_l[lb.name] = (index, lb.sort)
+            local_r[rb.name] = (index, rb.sort)
             index += 1
         for lc, rc in zip(le.children, rext.children):
             if not _alpha_equivalent(
@@ -1236,7 +1246,7 @@ class LogicExpressionAlgebra:
                 node_id=rewritten_id,
                 kind=NodeKind.VARIABLE,
                 symbol=new,
-                sort=binder_sort,
+                sort=occurrence.sort if occurrence.sort is not None else binder_sort,
             )
 
         body = _substitute(

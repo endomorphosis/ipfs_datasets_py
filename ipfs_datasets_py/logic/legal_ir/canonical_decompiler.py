@@ -310,6 +310,15 @@ def _require_unambiguous_clause_boundaries(sentence: str, parts: list[tuple[str,
             "action", "mental_state",
             message="The flat canonical rule cannot preserve the predicate's mental-state qualifier.",
         )
+    # Use the inverse compiler's check with the action available from this rule.
+    # Its explicit sequence markers also catch a second verb outside that vocabulary.
+    from .canonical_compiler import _unrepresented_action_coordination
+
+    if _unrepresented_action_coordination(predicate, (action,)):
+        raise _UnsupportedQualifierSurface(
+            "action", "action_coordination",
+            message="The flat canonical rule cannot preserve coordinated predicates under one modal.",
+        )
 
 
 def _temporal_not_already_in_object(rule: CanonicalRule) -> tuple[str, ...]:

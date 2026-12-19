@@ -13842,6 +13842,14 @@ Proof-feedback replay validates and copies each row before advancing the produce
 
 Reviewed alignment V2–V4 applies the selected split's near-duplicate grouping to the complete authenticated component, including governing definitions outside both numerical lanes. A held-out alias blocks objective readiness and leaves every mask zero. Valid training aliases remain eligible. The historical exact-only split behavior is preserved.
 
+Source-withheld reconstruction applies the inverse compiler's coordination check to the combined action and object. Both rendering profiles abstain when one flat rule would emit sequenced or repeated predicates. Object lists and quoted titles retain their typed round trip.
+
+Typed alpha-equivalence and normalization retain an explicit occurrence sort that conflicts with its binder. Implicit annotations still inherit the binder's sort, and alpha-renaming preserves an existing annotation. Persisted v1 semantic identities retain their encoding.
+
+Both source-decoder heads check generation vocabulary width against the selected codec before live scoring and saved replay. The existing software CI steps select the new decoder and typed-binder regressions, verified locally.
+
+External benchmark JSONL intake rejects duplicate object fields before packet construction or scoring. Local controls cover conflicting source and nested proof-target fields in both pinned and legacy input rows.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer

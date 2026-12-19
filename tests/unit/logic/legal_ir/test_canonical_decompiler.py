@@ -1875,6 +1875,49 @@ def test_quantified_actor_ownership_keeps_plain_roles_and_quoted_titles(actor, o
 
 
 @pytest.mark.parametrize("calendar_profile", [False, True], ids=("frozen", "named-calendar"))
+@pytest.mark.parametrize(("action", "object_atom", "surface", "supported"), [
+    pytest.param("file", "notice_and_then_mail_a_copy", "file notice and then mail a copy", False,
+                 id="ordered-action-in-object"),
+    pytest.param("file", "notice_and,_afterward,_mail_a_copy", "file notice and, afterward, mail a copy",
+                 False, id="punctuated-sequence"),
+    pytest.param("file_and_then_mail", "notice", "file and then mail notice", False,
+                 id="ordered-action-in-predicate"),
+    pytest.param("file", "notice_and_file_backup", "file notice and file backup", False,
+                 id="repeated-operative-verb"),
+    pytest.param("file", "books_and_records", "file books and records", True, id="coordinated-objects"),
+    pytest.param("file", 'notice_titled_"Notice_and_Then_Mail_a_Copy"',
+                 'file notice titled "Notice and Then Mail a Copy"', True, id="quoted-object-title"),
+])
+def test_round_trip_preserves_the_single_predicate_boundary(
+        calendar_profile, action, object_atom, surface, supported):
+    from ipfs_datasets_py.logic.legal_ir.canonical_compiler import TypedDeonticCanonicalCompiler
+
+    rule = CanonicalRule("O", "agency", action, object_atom)
+    request = _calendar_request(CanonicalRoundTripIR((rule,))) if calendar_profile else _request(rule)
+    text = f"Agency must {surface}."
+    vocabulary = CanonicalAtomVocabulary(("agency",), tuple(dict.fromkeys((action, "file", "mail"))),
+                                         (object_atom,), ())
+    recompiled = TypedDeonticCanonicalCompiler().compile(
+        CompilerRequest(text, "one-predicate-round-trip", atom_vocabulary=vocabulary)
+    )
+    result, receipt = SourceWithheldCanonicalDecompiler(profile=request.profile).decompile_with_receipt(request)
+
+    if supported:
+        assert recompiled.status is result.status is OperationStatus.SUCCESS
+        assert recompiled.canonical_ir.rules == (rule,)
+        assert result.text == text and receipt is not None
+    else:
+        assert recompiled.status is OperationStatus.ABSTAINED
+        assert [issue.code for issue in recompiled.unsupported_semantics] == [
+            "typed_deontic.unrepresented_action_coordination"
+        ]
+        assert result.status is OperationStatus.ABSTAINED
+        assert result.error.code is CanonicalErrorCode.UNSUPPORTED_SEMANTICS
+        assert result.error.details == {"facet": "action", "delimiter": "action_coordination"}
+        assert result.text is None and result.text_cid is None and receipt is None
+
+
+@pytest.mark.parametrize("calendar_profile", [False, True], ids=("frozen", "named-calendar"))
 @pytest.mark.parametrize(("action", "object_atom", "predicate", "mental_state"), [
     pytest.param("knowingly_file", "report", "knowingly file report", "knowingly", id="adverb"),
     pytest.param("knowingly", "and_intentionally_file_report", "knowingly and intentionally file report",

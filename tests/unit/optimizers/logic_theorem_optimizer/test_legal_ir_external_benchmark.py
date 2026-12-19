@@ -1084,6 +1084,35 @@ def test_benchmark_jsonl_loader_reports_malformed_requirement_collection(tmp_pat
         load_external_expert_benchmark_packets(fixture)
 
 
+@pytest.mark.parametrize("pinned", [False, True], ids=["legacy", "pinned"])
+@pytest.mark.parametrize("field", ["source_text", "statement"], ids=["source", "proof-target"])
+def test_benchmark_jsonl_refuses_duplicate_reference_fields_before_scoring(tmp_path, pinned, field):
+    import json
+
+    packet = _packets()[0]
+    canonical = packet.to_dict(include_digest=pinned)
+    raw = json.dumps(canonical)
+    fixture = tmp_path / "benchmarks.jsonl"
+    fixture.write_text(raw + "\n", encoding="utf-8")
+    [loaded] = load_external_expert_benchmark_packets(fixture)
+    assert loaded.digest == packet.digest
+    prediction = _prediction(packet)
+    prediction["proof_obligations"] = [item.to_dict() for item in packet.proof_obligations]
+    measured = evaluate_external_legal_expert_benchmark([loaded], [prediction]).to_dict()["measured_validity"]
+    assert measured["consistent_accepted_measured_packet_count"] == 1
+
+    # The last spelling matches the selected packet and its digest. An
+    # ordinary last-value-wins reader would drop the conflicting evidence.
+    original = raw if field == "source_text" else json.dumps(canonical["proof_obligations"][0])
+    duplicate = json.dumps(field) + ': "Fictional alternative source or obligation.", '
+    ambiguous = raw.replace(original, "{" + duplicate + original[1:], 1)
+    assert ambiguous != raw and json.loads(ambiguous) == canonical
+    fixture.write_text(raw + "\n" + ambiguous + "\n", encoding="utf-8")
+
+    with pytest.raises(LegalIRExternalBenchmarkError, match=rf"benchmarks[.]jsonl:2: .*duplicate.*{field}"):
+        load_external_expert_benchmark_packets(fixture)
+
+
 def test_benchmark_packet_digest_binds_canonical_loaded_revision(tmp_path) -> None:
     import json
     from dataclasses import replace
