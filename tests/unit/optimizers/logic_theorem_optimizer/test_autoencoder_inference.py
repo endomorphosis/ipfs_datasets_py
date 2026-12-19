@@ -1211,8 +1211,8 @@ def test_reviewed_inference_refuses_parent_receipt_when_final_validation_uses_de
     parent_code = inference.run_reviewed_source_inference_cycle.__code__
     verified = []
 
-    def check_outputs(cycle, request):
-        verify_outputs(cycle, request)
+    def check_outputs(cycle, request, *, physical_corpus_handoff=None):
+        verify_outputs(cycle, request, physical_corpus_handoff=physical_corpus_handoff)
         verified.append(True)
 
     def clock():

@@ -540,6 +540,9 @@ def _assess_revision(step, parent_report, projected, original_actors):
 def assess_source_history(genesis_report, genesis_inputs, revision_steps, *, genesis_epoch_id, current_epoch_id,
         at_time_utc, expected_genesis_manifest_sha256, expected_revision_step_pins, limits=None):
     """Regenerate each supplied epoch once; qualify current use separately."""
+    from ...optimizers.logic_theorem_optimizer.resource_scheduler import _check_resource_operation_deadline
+
+    _check_resource_operation_deadline()
     bounds = _limits(limits)
     from . import legal_graph_review as auth
     auth._id(genesis_epoch_id,'explicit genesis epoch ID')
@@ -554,7 +557,9 @@ def assess_source_history(genesis_report, genesis_inputs, revision_steps, *, gen
     all_actors = _original_actors([genesis_inputs,*steps])
     official = application._replay_profile(genesis_inputs['adjudication_replay_inputs'])
     producer_pins = _pins(official=True) if official else _pins()
+    _check_resource_operation_deadline()
     checked_genesis = application.validate_source_applications(offered,**genesis_inputs)
+    _check_resource_operation_deadline()
     epochs = [(genesis_epoch_id,'genesis',None,checked_genesis)]
     by_id = {genesis_epoch_id:checked_genesis}
     by_ref = {_digest(checked_genesis['manifest']):genesis_epoch_id}
@@ -562,6 +567,7 @@ def assess_source_history(genesis_report, genesis_inputs, revision_steps, *, gen
     lineage_inputs = {genesis_epoch_id:[genesis_inputs]}
     step_by_id = {}
     for step,projection in zip(steps,projected,strict=True):
+        _check_resource_operation_deadline()
         epoch_id = step['epoch_id']
         auth._id(epoch_id,'revision epoch ID')
         if epoch_id in by_id:
@@ -574,6 +580,7 @@ def assess_source_history(genesis_report, genesis_inputs, revision_steps, *, gen
             _fail('exact predecessor must be an earlier supplied regenerated epoch')
         lineage = [*lineage_inputs[parent_id],step]
         report = _assess_revision(step,by_id[parent_id],projection,_original_actors(lineage))
+        _check_resource_operation_deadline()
         digest = _digest(report['manifest'])
         if digest in by_ref:
             _fail('duplicate snapshot roots cannot replace history nodes')

@@ -524,7 +524,11 @@ def assess_source_bindings(history_report, history_replay_inputs, binding_regist
         _fail('independently selected complete candidate history root differs')
     official = _replay_is_official(replay)
     producers = _pins(official=True) if official else _pins()
+    from ...optimizers.logic_theorem_optimizer.resource_scheduler import _check_resource_operation_deadline
+
+    _check_resource_operation_deadline()
     checked = history.validate_source_history(offered, **replay)
+    _check_resource_operation_deadline()
     current_inputs = _current_inputs(replay)
     original = current_inputs['adjudication_replay_inputs']
     preparation = original['preparation']
@@ -540,6 +544,7 @@ def assess_source_bindings(history_report, history_replay_inputs, binding_regist
     records, entries, retained, active, bodies, authenticated = [], [], 0, 0, 0, 0
     for ordinal, (request, subject, dependency, current, group, pin) in enumerate(zip(preparation['requests'],
             preparation['subjects'], preparation['dependency_manifests'], current_groups, groups, projected[1], strict=True)):
+        _check_resource_operation_deadline()
         record, content_blockers = _content(group, request, subject, current, variants, catalog,
             preparation_sha, expected_history_manifest_sha256, replay['current_epoch_id'], bounds)
         assessment = _assess_binding_reviews(subject, dependency, group, registry, policy,
@@ -1422,7 +1427,12 @@ def _recheck_final_source_readback(plan):
         legal_producer_page_lineage as lineage,
     )
 
+    from ...optimizers.logic_theorem_optimizer.resource_scheduler import (
+        ResourceAdmissionDeadlineError, _check_resource_operation_deadline,
+    )
+
     def check_cids():
+        _check_resource_operation_deadline()
         current = cid_utils.cid_for_bytes(plan.raw_specimen, codec='raw')
         if current != plan.raw_cid:
             _fail('raw CID changed during final source custody')
@@ -1436,6 +1446,7 @@ def _recheck_final_source_readback(plan):
         owners = {'alignment': parent_alignment.validate_parent_source_alignment,
                   'lineage': lineage.validate_producer_page_lineage}
         for digest, call in plan.physical_calls:
+            _check_resource_operation_deadline()
             if norm._snapshot_commitment(call) != digest:
                 _fail('detached final source reader inputs changed')
             current = owners[call['kind']](*call['args'], **call['kwargs'])
@@ -1443,11 +1454,14 @@ def _recheck_final_source_readback(plan):
                     or norm._snapshot_commitment(call) != digest):
                 _fail('final source reader outcome or inputs changed')
         for claim, key in plan.signatures:
+            _check_resource_operation_deadline()
             if auth._verify_signature(claim, key) != 'valid':
                 _fail('original source signature changed during final custody')
         check_cids()
         if _pins() != plan.manifest['producer_pins']:
             _fail('source producers changed during final source custody')
+    except ResourceAdmissionDeadlineError:
+        raise
     except (ValueError, TypeError, OSError, KeyError, IndexError, OverflowError, RecursionError) as error:
         raise contracts.CorpusContractError('final source custody refused the opened history') from error
 
@@ -1604,7 +1618,9 @@ def validate_bound_norm_component_for_admission_v1(bound_component_inputs, admis
     pin live content. Recheck file-backed history after downstream review.
     """
     from . import legal_norm_interpretation_review_v1 as norm
+    from ...optimizers.logic_theorem_optimizer.resource_scheduler import _check_resource_operation_deadline
 
+    _check_resource_operation_deadline()
     if type(admission_version) is not str or admission_version not in ('v2', 'v3'):
         _fail('closed reviewed admission contract required')
     if type(admission_inputs) is not dict:
@@ -1756,8 +1772,10 @@ def validate_bound_norm_component_for_admission_v1(bound_component_inputs, admis
         _fail('bound component norm preparation commitment differs from admission replay')
     if checked['norm_preparation_inputs_sha256'] != fingerprint(preparation['preparation_inputs']):
         _fail('bound component original norm preparation inputs differ from admission replay')
+    _check_resource_operation_deadline()
     _require_current_binding_reviews(checked, detached['preparation_inputs'], preparation['at_time_utc'],
         trust_observations=trust_observations)
+    _check_resource_operation_deadline()
     final_opening_verified = False
     if not embedded:
         # The final custody check always follows the independent current
