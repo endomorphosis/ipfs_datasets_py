@@ -14632,3 +14632,15 @@ The deterministic explicit compiler rejects a condition or exception embedded
 in another qualifier slot. Twelve controls reproduced acceptance before the
 fix. All 1,211 focused compiler and decompiler tests passed, including a
 positive literal containing a named qualifier.
+
+### Check saved decoder deadlines against callback time
+
+The saved comparison validates that a profiled producer's callback lasted at
+least as long as the sum of the reported serial row deadlines. The source-only
+panel had two 20-second deadline exits in a measured 55.35-second callback.
+Recommitting the same panel with zero or 20 seconds previously retained both
+deadline exits. The comparison now refuses both reports and reproduces the
+original results for all three saved panels, including all eight deadline
+exits. The current local run passed 65 checks. This is a consistency check on
+saved measurements. The comparison keeps the original per-row outcomes and
+full population denominator.

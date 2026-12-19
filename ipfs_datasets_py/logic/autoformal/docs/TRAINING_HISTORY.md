@@ -5230,3 +5230,14 @@ state was empty, with zero forward or optimizer steps. The historical
 migration still projects the exact archived source bytes. Both previously
 published and optimized workers reject the historical terminal target when
 called with their current source identities.
+
+### Check the zero-step restore origin
+
+The strict loader refused the `81ec6fb0` checkpoint in another checkout before
+its first forward. A tokenizer-only probe reproduced the mismatch using
+byte-identical worker and tokenizer inputs. The existing origin proof verified
+all five wrapper methods and the current file identities, found equal tokenizer
+semantics, and refused a changed truncation option. A fresh fictional fixture
+replayed at the original checkpoint origin. The next two attempts expired while
+waiting for an existing resource lease. A qualified inference-only relocation
+procedure and a fresh generation trace remain open.

@@ -3605,6 +3605,12 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
                     except (ValueError, TypeError, RecursionError):
                         complete_norm = False
                     require(not complete_norm, scope + " saved invalid output is a complete canonical norm")
+            if profiled_generation:
+                # The decoder runs these row clocks in sequence inside one
+                # timed callback. Other work can only add to its elapsed time.
+                deadline_rows = sum(item["reason"] == "generation_time_limit_without_eos" for item in raw)
+                require(payload["producer_callback_seconds"] >= deadline_rows * seconds,
+                        scope + " generation deadlines exceed the saved producer callback duration")
         normalized = {key: value for key, value in commitment.items()
                       if key not in pair and key not in checkpoint_sources and key != "assets"}
         normalized["assets"] = normalized_assets
