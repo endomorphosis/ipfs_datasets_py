@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Check local external-review submissions; emit a pending report when absent.
 
-Use record-official-source-response, prepare-official-source-review-claim,
-assess-official-source-response-files or assess-official-source-responses for official review.
+Use prepare-official-source-review-return for a blank return template. Use
+record-official-source-response, prepare-official-source-review-claim,
+assess-official-source-response-files or assess-official-source-responses for completed returns.
 """
 from __future__ import annotations
 
@@ -19,6 +20,7 @@ from ipfs_datasets_py.logic.autoformal.legal_review_admission import ReviewAdmis
 _OFFICIAL_COMMAND = "assess-official-source-responses"
 _ASSESS_FILES_COMMAND = "assess-official-source-response-files"
 _RECORD_OFFICIAL_COMMAND = "record-official-source-response"
+_PREPARE_RETURN_COMMAND = "prepare-official-source-review-return"
 _PREPARE_CLAIM_COMMAND = "prepare-official-source-review-claim"
 _PREPARATION_INPUTS = (
     ("preparation", "exact current source preparation"),
@@ -117,6 +119,76 @@ def _replay_official_preparation(args, current_sha, source_pins):
     return preparation, replay, profile
 
 
+def _replay_official_response_guide(args, current_sha, selection, ordinal):
+    from ipfs_datasets_py.logic.autoformal import (
+        corpus_contracts as contracts, corpus_parent_occurrence_adapter as base,
+        corpus_source_review_packets as packets,
+    )
+
+    packet = base._load(_read_pinned_file(args, "packet", _REVIEW_TRANSPORT_BYTES), _REVIEW_TRANSPORT_BYTES)
+    packet_schema = packet.get("schema")
+    if isinstance(packet_schema, str) and packet_schema in _XML_PACKET_LINEAGE_FIELDS:
+        contracts.require_keys(packet, _XML_PACKET_BASE_FIELDS | _XML_PACKET_LINEAGE_FIELDS[packet_schema],
+                               "XML packet envelope")
+        if packet["source_preparation_manifest_sha256"] != current_sha:
+            raise contracts.CorpusContractError("XML packet envelope differs from selected preparation")
+        packet = packet["packet"]
+    preparation, replay, profile = _replay_official_preparation(args, current_sha, selection)
+    packet = packets.validate_source_review_packets(
+        packet, **replay, expected_preparation_manifest_sha256=current_sha,
+        source_review_limits=preparation["manifest"]["limits"], limits=packet["manifest"]["limits"],
+        producer_pin_profile=profile,
+    )
+    if ordinal >= len(packet["response_guides"]):
+        raise contracts.CorpusContractError("review queue ordinal is outside the selected packet")
+    return preparation, packet["response_guides"][ordinal]
+
+
+def _prepare_official_source_review_return(argv):
+    parser = argparse.ArgumentParser(
+        prog=f"{Path(sys.argv[0]).name} {_PREPARE_RETURN_COMMAND}",
+        description="Prepare a blank return for one independently selected official source review guide.",
+        allow_abbrev=False,
+    )
+    for role, description in (*_PREPARATION_INPUTS, ("packet", "exact packet file issued to the reviewer")):
+        parser.add_argument(f"--{role}", required=True, type=Path, help=description)
+        parser.add_argument(f"--{role}-sha256", required=True, help=f"SHA-256 of the exact {role} file bytes")
+    parser.add_argument("--queue-ordinal", required=True, type=int, help="zero-based guide ordinal")
+    parser.add_argument("--output", required=True, type=Path, help="new blank return file")
+    args = parser.parse_args(argv)
+
+    from ipfs_datasets_py.logic.autoformal import corpus_contracts as contracts
+    from ipfs_datasets_py.utils.cid_utils import canonical_dag_json_bytes
+    from scripts.ops.legal_ir.validate_uscode_corpus_release import _write_new_handoff
+
+    try:
+        ordinal = contracts.require_int(args.queue_ordinal, "review queue ordinal", minimum=0)
+        current_sha, selection = _read_official_source_selection(args)
+        _, guide = _replay_official_response_guide(args, current_sha, selection, ordinal)
+        reviewer = guide["reviewer_declaration"]
+        template = {
+            "schema": _OFFICIAL_RETURN_SCHEMA, "packet_sha256": args.packet_sha256,
+            "preparation_manifest_sha256": current_sha, "queue_ordinal": ordinal,
+            "request_sha256": guide["request_sha256"], "subject_sha256": guide["subject_ref"]["sha256"],
+            "dependency_manifest_sha256": guide["dependency_manifest_sha256"],
+            "response": {
+                "review_id": None,
+                **{key: reviewer[key] for key in ("principal_id", "role", "issued_at_utc")},
+                "process_declaration": {key: reviewer[key] for key in (
+                    "identity_evidence_refs", "independence_evidence_refs", "process_evidence_refs",
+                )},
+                "exposure_declaration": guide["exposure_declaration"], "answers": guide["answers"],
+            },
+        }
+        encoded = canonical_dag_json_bytes(template)
+        _write_new_handoff(args.output, encoded, maximum_bytes=contracts.MAX_RECORD_BYTES)
+    except (OSError, ValueError, TypeError, KeyError) as error:
+        parser.exit(1, f"official source review return preparation failed: {error}\n")
+    print(json.dumps({"output": str(args.output.resolve()), "sha256": sha256(encoded).hexdigest(),
+                      "queue_ordinal": ordinal, "status": guide["status"]}))
+    return 0
+
+
 def _record_official_source_response(argv):
     parser = argparse.ArgumentParser(
         prog=f"{Path(sys.argv[0]).name} {_RECORD_OFFICIAL_COMMAND}",
@@ -135,7 +207,7 @@ def _record_official_source_response(argv):
 
     from ipfs_datasets_py.logic.autoformal import (
         corpus_contracts as contracts, corpus_parent_occurrence_adapter as base,
-        corpus_source_review_packets as packets, corpus_source_review_responses as responses,
+        corpus_source_review_responses as responses,
     )
     from ipfs_datasets_py.utils.cid_utils import canonical_dag_json_bytes
     from scripts.ops.legal_ir.validate_uscode_corpus_release import _write_new_handoff
@@ -151,24 +223,7 @@ def _record_official_source_response(argv):
             raise contracts.CorpusContractError("returned packet or preparation differs from the selected delivery")
         ordinal = contracts.require_int(returned["queue_ordinal"], "returned queue ordinal", minimum=0)
 
-        packet = base._load(_read_pinned_file(args, "packet", _REVIEW_TRANSPORT_BYTES), _REVIEW_TRANSPORT_BYTES)
-        packet_schema = packet.get("schema")
-        if isinstance(packet_schema, str) and packet_schema in _XML_PACKET_LINEAGE_FIELDS:
-            contracts.require_keys(packet, _XML_PACKET_BASE_FIELDS | _XML_PACKET_LINEAGE_FIELDS[packet_schema],
-                                   "XML packet envelope")
-            if packet["source_preparation_manifest_sha256"] != current_sha:
-                raise contracts.CorpusContractError("XML packet envelope differs from selected preparation")
-            packet = packet["packet"]
-
-        preparation, replay, profile = _replay_official_preparation(args, current_sha, selection)
-        packet = packets.validate_source_review_packets(
-            packet, **replay, expected_preparation_manifest_sha256=current_sha,
-            source_review_limits=preparation["manifest"]["limits"], limits=packet["manifest"]["limits"],
-            producer_pin_profile=profile,
-        )
-        if ordinal >= len(packet["response_guides"]):
-            raise contracts.CorpusContractError("returned queue ordinal is outside the selected packet")
-        guide = packet["response_guides"][ordinal]
+        preparation, guide = _replay_official_response_guide(args, current_sha, selection, ordinal)
         if (returned["request_sha256"] != guide["request_sha256"]
                 or returned["subject_sha256"] != guide["subject_ref"]["sha256"]
                 or returned["dependency_manifest_sha256"] != guide["dependency_manifest_sha256"]):
@@ -521,6 +576,8 @@ def _assess_official_source_response_files(argv):
 
 
 def main() -> int:
+    if sys.argv[1:2] == [_PREPARE_RETURN_COMMAND]:
+        return _prepare_official_source_review_return(sys.argv[2:])
     if sys.argv[1:2] == [_RECORD_OFFICIAL_COMMAND]:
         return _record_official_source_response(sys.argv[2:])
     if sys.argv[1:2] == [_PREPARE_CLAIM_COMMAND]:

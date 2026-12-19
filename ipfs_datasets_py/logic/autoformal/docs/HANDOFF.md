@@ -14535,3 +14535,28 @@ The matched comparison qualified 28 focused tests and preserved the
 existing generation policy and runtime bounds. The renewed-review test
 checks the canonical blocked receipt and its zero masks when the consumer
 detects a changed review population.
+
+### Prepare exact blank returns for the current Title 10 packets
+
+The existing review CLI now [prepares a return template](guides/corpus_source_review_packets.md#prepare-a-blank-official-return)
+after replaying the independently selected packet and preparation. Each
+template pinpoints one request, subject and dependency manifest and keeps
+its reviewer declarations and answers blank. The current four-request
+cohort and two-request supplement produced six templates with 54 blank
+answers and 42 deferred questions. The real blank templates and the earlier
+packets were refused at their respective intake steps. The two current
+cohorts await independent reviewer returns and selected trust.
+
+The current CLI qualification covered 54 return, claim and assessment
+cases. Fictional completed templates produced the exact existing unsigned
+response bytes for both bare and XML-enveloped deliveries.
+
+### Check the disposition of saved Hammer routes
+
+The proof-carrying artifact validator checks a saved route's proof flag
+against its supplied router status and checks its trust flag against the
+declared threshold where the route carries enough evidence. Legacy routes
+can still omit fields, and separately verified proof receipts retain their
+existing authority checks. Eight inconsistent route controls failed before
+the fix. All 126 owning tests passed, including the existing proof receipt
+and assumed-result cases.

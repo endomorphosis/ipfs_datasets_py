@@ -42140,6 +42140,17 @@
       "root": "artifact_workspace",
       "scope": "28 focused comparisons and retention tests. The independent replay preserved all prior fields and traced eight deadline incompletes and one invalid output across the three matched fictional arms.",
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "evidence_ordinal": 737,
+      "id": "official-blank-returns-and-hammer-route-evidence-20261219-v1",
+      "observed_bytes": 5764,
+      "observed_sha256": "850c28913b7c8331ad44936c6cc8b6fd33fe6af918578e44376fe54c6eede62a",
+      "path": "/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/official-blank-returns-and-hammer-route-evidence-20261219-v1.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "Six blank Title 10 returns from the two pinned packets, 54 focused current CLI tests, and 126 current saved Hammer disposition tests. Reviewer authentication, statutory decisions and native execution are outside these engineering runs.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
     }
   ]
 }
