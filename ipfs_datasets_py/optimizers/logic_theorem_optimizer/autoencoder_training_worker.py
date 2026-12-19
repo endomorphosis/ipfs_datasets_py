@@ -1528,7 +1528,10 @@ def _execute_reviewed_decoder_job(spec: ReviewedDecoderTrainingJobSpec, runtime:
         # Restoration can change model state before an optimizer/RNG failure.
         # Record the attempt before entering the caller-owned mutating hook.
         restore_attempts += 1
-        runtime.backend.restore_checkpoint(model_raw, optimizer_raw)
+        if type(runtime.backend) is TorchReviewedDecoderBackend:
+            runtime.backend.restore_checkpoint(model_raw, optimizer_raw, execution_guard=current)
+        else:
+            runtime.backend.restore_checkpoint(model_raw, optimizer_raw)
         restore_calls += 1
         if runtime.backend.restored_checkpoint_matches(model_raw, optimizer_raw) is not True:
             raise TrainingJobValidationError("restored model/optimizer pair did not roundtrip exactly")
@@ -3849,6 +3852,10 @@ class TorchReviewedDecoderBackend:
         state._metadata = model["state_metadata"]
         contract = self._pipeline_contract()
         self._assert_pipeline(contract)
+        # Check current authorization after decoded state and tokenizer
+        # validation have completed, before installing any part of the pair.
+        if execution_guard is not None:
+            execution_guard()
         self.model.load_state_dict(state, strict=True)
         self._assert_pipeline(contract)
         self.optimizer.load_state_dict(optimizer["state"])

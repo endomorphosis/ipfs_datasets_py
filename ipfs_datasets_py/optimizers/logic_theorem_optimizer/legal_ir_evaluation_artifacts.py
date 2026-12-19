@@ -3485,12 +3485,14 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
         if call.get("completed") is True:
             raw = call.get("raw_generation_outputs")
             require(call.get("exception_type") is None and payload.get("producer_exception_type") is None
-                    and call.get("producer_outputs") == outputs and type(raw) is list
+                    and _canonical_json(call.get("producer_outputs")) == _canonical_json(outputs)
+                    and type(raw) is list
                     and len(raw) == len(payload["reference_population"])
                     and all(type(item) is dict and set(item) == {"id", "unit_id", "outcome", "candidate",
                                 "generated_token_ids", "generated_text", "reason"}
                             and item["unit_id"] == row["unit_id"]
-                            and {key: item[key] for key in ("id", "outcome", "candidate")} == output
+                            and _canonical_json({key: item[key] for key in ("id", "outcome", "candidate")})
+                                == _canonical_json(output)
                             for item, row, output in zip(raw, payload["reference_population"], outputs, strict=True)),
                     "normal retention outputs differ from observed generation")
             for item in raw:
@@ -3790,7 +3792,8 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
             candidate=output["candidate"], outcome=output["outcome"])
             for row, output in zip(payload["reference_population"], payload["producer_outputs"], strict=True)]
         report = evaluate_complete_norm_payloads(examples)
-        require(report == payload.get("comparison") == offered["metrics"].get("complete_norm_payload"),
+        require(_canonical_json(report) == _canonical_json(payload.get("comparison"))
+                == _canonical_json(offered["metrics"].get("complete_norm_payload")),
                 "stored retention scores differ from complete rescoring")
         typed = None
         if "typed_structure_profile" in config:

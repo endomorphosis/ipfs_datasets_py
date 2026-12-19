@@ -7069,7 +7069,7 @@ def test_reviewed_generation_llama_dynamic_cache_fault_restores_owned_state(tmp_
 
 
 @pytest.mark.parametrize("model_profile", ["t5", "gpt2", "llama_bfloat16"])
-@pytest.mark.parametrize("denial", [None, "before_first_decode", "before_verification"])
+@pytest.mark.parametrize("denial", [None, "before_first_decode", "before_mutation", "before_verification"])
 def test_reviewed_local_loader_restore_current_guard_orders_decode_and_preserves_denial(tmp_path, monkeypatch, model_profile, denial):
     import weakref
     fixture = _reviewed_local_loader_hf_fixture(tmp_path,
@@ -7085,21 +7085,28 @@ def test_reviewed_local_loader_restore_current_guard_orders_decode_and_preserves
         decoded_refs[:] = [weakref.ref(value) for value in model["state"].values()]
         return model, optimizer
     def guard():
-        stage = "before_first_decode" if not events else "before_verification"
+        if not events:
+            stage = "before_first_decode"
+        elif events[-1] == "decode":
+            stage = "before_mutation"
+            assert all(ref() is not None for ref in decoded_refs)
+        else:
+            stage = "before_verification"
         if stage == "before_verification":
             assert all(ref() is None for ref in decoded_refs), "guard runs while first decoded model is still owned"
-        events.append("guard")
+        events.append(stage)
         if denial == stage:
             raise denied
     monkeypatch.setattr(backend, "_load_pair", observe)
     if denial is None:
         backend.restore_checkpoint(fixture.checkpoint["model_state"], fixture.checkpoint["optimizer_state"], execution_guard=guard)
-        assert events == ["guard", "decode", "guard", "decode"]
+        assert events == ["before_first_decode", "decode", "before_mutation", "before_verification", "decode"]
     else:
         with pytest.raises(PermissionError) as caught:
             backend.restore_checkpoint(fixture.checkpoint["model_state"], fixture.checkpoint["optimizer_state"], execution_guard=guard)
         assert caught.value is denied
-        assert events == (["guard"] if denial == "before_first_decode" else ["guard", "decode", "guard"])
+        expected = ["before_first_decode", "decode", "before_mutation", "before_verification"]
+        assert events == expected[:expected.index(denial) + 1]
     monkeypatch.setattr(backend, "_load_pair", original)
     assert backend.restored_checkpoint_matches(fixture.checkpoint["model_state"], fixture.checkpoint["optimizer_state"])
 
@@ -7116,6 +7123,74 @@ def test_reviewed_local_loader_restore_current_guard_invalid_is_data_only(monkey
     backend=object.__new__(worker.TorchReviewedDecoderBackend)
     with pytest.raises(worker.TrainingJobValidationError,match="restoration execution guard"):
         backend.restore_checkpoint(b"not a checkpoint",b"not a checkpoint",execution_guard=guard)
+
+
+@pytest.mark.parametrize(("entry", "withdrawal"), [
+    ("direct", "decode"),
+    ("reviewed-training", "decode"),
+    ("reviewed-training", "pipeline"),
+])
+def test_reviewed_checkpoint_revocation_precedes_pair_mutation(tmp_path, entry, withdrawal):
+    from dataclasses import replace
+    from types import SimpleNamespace
+
+    backend = object.__new__(worker.TorchReviewedDecoderBackend)
+    backend.model_profile = None
+    backend.cache_source_epoch_marker = None
+    backend._optimizer_steps = 7
+    mutations = []
+    decoded = []
+    pipeline_checks = []
+    denied = PermissionError("reviewed checkpoint selection withdrawn during " + withdrawal)
+
+    def load_pair(model_bytes, optimizer_bytes):
+        decoded.append((model_bytes, optimizer_bytes))
+        return {"state": {}, "state_metadata": {}}, {
+            "state": {}, "cpu_rng": None, "device_rng": None, "optimizer_steps": 0}
+
+    def guard():
+        if (withdrawal == "decode" and decoded) or (withdrawal == "pipeline" and pipeline_checks):
+            raise denied
+
+    def check_pipeline(expected):
+        assert expected == {}
+        pipeline_checks.append(True)
+
+    backend.model = SimpleNamespace(
+        load_state_dict=lambda state, strict: mutations.append("weights"),
+        parameters=lambda: iter((SimpleNamespace(device=SimpleNamespace(type="cpu")),)),
+    )
+    backend.optimizer = SimpleNamespace(load_state_dict=lambda state: mutations.append("optimizer"))
+    backend._torch = lambda: SimpleNamespace(set_rng_state=lambda state: mutations.append("rng"))
+    backend._pipeline_contract = lambda: {}
+    backend._assert_pipeline = check_pipeline
+    backend._load_pair = load_pair
+    backend.restored_checkpoint_matches = lambda *_: True
+
+    if entry == "direct":
+        with pytest.raises(PermissionError) as caught:
+            backend.restore_checkpoint(b"model", b"optimizer", execution_guard=guard)
+    else:
+        fixture = _complete_reviewed_worker_fixture(tmp_path)
+        backend.identity = fixture.backend.identity
+        backend.validate_training_records = fixture.backend.validate_training_records
+        backend.inspect_checkpoint = fixture.backend.inspect_checkpoint
+        backend.train_batch = lambda _: pytest.fail("withdrawn checkpoint reached fitting")
+        backend.snapshot_checkpoint = lambda: pytest.fail("withdrawn checkpoint reached snapshot")
+        runtime = replace(fixture.runtime, backend=backend, execution_guard=guard)
+        spec = worker.TrainingJobSpec.from_dict(fixture.payload)
+        with pytest.raises(PermissionError) as caught:
+            worker.execute_training_job(spec, reviewed_runtime=runtime)
+        output = Path(spec.output_directory)
+        assert (output / "failure.json").is_file()
+        assert not (output / "reviewed-decoder-checkpoint.json").exists()
+        assert not (output / "receipt.json").exists()
+    assert caught.value is denied
+    assert len(decoded) == 1
+    if withdrawal == "pipeline":
+        assert pipeline_checks
+    assert mutations == []
+    assert backend._optimizer_steps == 7
 
 
 def test_reviewed_local_loader_forwards_current_guard_at_each_restore_decode(tmp_path, monkeypatch):
