@@ -213,6 +213,12 @@ its record identity remain in source history. This check establishes
 correspondence with the typed selection for the downstream candidate graph.
 Legal applicability and review authority still require their existing evidence.
 
+For an official norm, every occurrence newly supplied to resolve an
+explicit missing `definition` must also appear in the norm's selected
+typed definition uses. Earlier context references keep their original
+role in the signed source record. The same membership check applies to
+references declared as `governing definition`.
+
 ## Bounds and qualification scope
 
 One preflight bound covers the full history, replay inputs and prospective

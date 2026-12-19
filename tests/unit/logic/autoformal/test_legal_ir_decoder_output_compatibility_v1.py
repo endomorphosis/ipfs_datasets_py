@@ -129,6 +129,60 @@ def test_authored_fixtures_are_only_consistent_receipt_declarations(kind, varian
     assert not {"torch", "numpy", "transformers"} & (set(sys.modules) - imported_before)
 
 
+@pytest.mark.parametrize("wide_head", ("primary384", "legacy8"))
+def test_saved_source_decoder_comparison_joins_generation_to_codec_vocabulary(monkeypatch, wide_head):
+    from ipfs_datasets_py.logic.formalization.autoencoder import gte_decoder_source_comparison as comparison
+    from ipfs_datasets_py.logic.formalization.autoencoder import gte_decoder_source_evaluation as scoring
+
+    evaluation = {
+        "plan_sha256": digest("authored evaluation"), "native_plan_sha256": digest("authored native plan"),
+        "donor_pins": {}, "heads": {},
+    }
+    initialization = {}
+    identities = {variant: dict.fromkeys(comparison.HEADS) for variant in comparison.VARIANTS}
+    variants = {variant: {"available": variant == "original_donor", "heads": {}}
+                for variant in comparison.VARIANTS}
+    for head, (receipt, codec) in zip(comparison.HEADS, (lexical_parts(), legacy_parts()), strict=True):
+        initialization["primary" if head == "primary384" else head] = {"codec": codec}
+        identities["original_donor"][head] = receipt["model_state_sha256_before"]
+        selected = {"id": "fixture:" + head, "source_sha256": digest(head),
+                    "evaluation_role": "authored_fixture", "native_status": "missing"}
+        vector = [1.0] + [0.0] * (receipt["input_dimension"] - 1)
+        target = {"rules": [rule()]}
+        ids = receipt["generated_ids"]
+        reference = {"target": target, "target_sha256": digest(target),
+                     "token_ids": ids, "token_ids_sha256": digest(ids)}
+        selected.update(reference=reference, generation_input={
+            "input_vector": vector, "input_sha256": receipt["input_vector_sha256"]})
+        plan_head = {key: receipt[key] for key in ("max_new_tokens", "inherited_max_target_tokens")}
+        evaluation["heads"][head] = {**plan_head, "codec_sha256": digest(codec), "rows": [selected]}
+        score = scoring.score_generation({key: receipt[key] for key in ("generated_ids", "terminated", "truncated")},
+                                         reference, codec, head)
+        assert score["exact_target_match"] is True
+        for variant, value in variants.items():
+            row = {key: selected[key] for key in ("id", "source_sha256", "evaluation_role")}
+            row.update(reference_sha256=reference["target_sha256"], status="model_unavailable",
+                       input_sha256=None, generation=None, score=None)
+            if variant == "original_donor":
+                row.update(status="evaluated", input_sha256=digest(vector), generation=receipt, score=score)
+            value["heads"][head] = {"codec_sha256": digest(codec), "summary": comparison._head_summary([row]),
+                                    "rows": [row]}
+    # Isolate archive admission with authored declarations. The actual saved
+    # comparison, generation-chain inspector, and reference scorer all run.
+    monkeypatch.setattr(comparison, "_admit", lambda *_: (scoring, None, None, identities))
+    monkeypatch.setattr(comparison, "_model_state_identities", lambda *_: identities)
+    options = {"initialization": initialization, "native_plan": None, "batch": None, "replay": None,
+               "expected_donor_pins": {}, "primary_checkpoint": None, "legacy8_checkpoint": None}
+    report = comparison._envelope(evaluation, identities, variants)
+    assert comparison.inspect_source_comparison(report, evaluation, **options)["scoring_reconstructed"] is True
+    changed = deepcopy(report)
+    offered = changed["variants"]["original_donor"]["heads"][wide_head]["rows"][0]["generation"]
+    offered["vocabulary_size"] += 1
+    assert source.inspect_source_only_generation(offered)["execution_authenticated"] is False
+    with pytest.raises(ValueError, match="generation and selected codec vocabulary sizes differ"):
+        comparison.inspect_source_comparison(changed, evaluation, **options)
+
+
 def case_for(receipt, codec, *, serializer=transport, **capture_changes):
     receipt_raw, codec_raw = serializer(receipt), serializer(codec)
     capture = {

@@ -108,6 +108,13 @@ def _model_state_identities(initialization, primary, snapshot, aligned, trained)
         "trained_interfaces": {name: trained["model_state_sha256"] if trained is not None else None for name in HEADS}}
 
 
+def _score_selected_generation(source, receipt, reference, codec, head):
+    _require(receipt["vocabulary_size"] == len(codec["target_vocabulary"]),
+             "generation and selected codec vocabulary sizes differ")
+    return source.score_generation({key: receipt[key] for key in ("generated_ids", "terminated", "truncated")},
+                                   reference, codec, head)
+
+
 def _envelope(evaluation, identities, variants):
     native_count = sum(head["summary"]["evaluated_row_count"] for label, value in variants.items()
                        if label != "original_donor" for head in value["heads"].values())
@@ -192,8 +199,7 @@ def compare_source_decoders(evaluation, *, initialization, native_plan, batch, r
                             head=name, input_vector=selected["input_vector"], max_new_tokens=head["max_new_tokens"],
                             inherited_max_target_tokens=head["inherited_max_target_tokens"])
                         generation.inspect_source_only_generation(receipt)
-                        score = source.score_generation({key: receipt[key] for key in ("generated_ids", "terminated", "truncated")},
-                            row["reference"], codec, name)
+                        score = _score_selected_generation(source, receipt, row["reference"], codec, name)
                         entry.update(input_sha256=selected["input_sha256"], generation=receipt, score=score)
                     rows.append(entry)
                 heads[name] = {"codec_sha256": head["codec_sha256"], "summary": _head_summary(rows), "rows": rows}
@@ -256,8 +262,7 @@ def inspect_source_comparison(report, evaluation, *, initialization, native_plan
                              and receipt["inherited_max_target_tokens"] == selected_head["inherited_max_target_tokens"],
                              "generation input, head or fixed budget differs")
                     expected.update(input_sha256=selected["input_sha256"], generation=receipt,
-                        score=source.score_generation({key: receipt[key] for key in ("generated_ids", "terminated", "truncated")},
-                            original["reference"], codec, name))
+                        score=_score_selected_generation(source, receipt, original["reference"], codec, name))
                 _require(_raw(actual) == _raw(expected), "saved source row scoring, input or accounting differs")
                 rows.append(expected)
             heads[name] = {"codec_sha256": selected_head["codec_sha256"], "summary": _head_summary(rows), "rows": rows}

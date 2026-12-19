@@ -4193,6 +4193,20 @@ def _saved_profiled_call(artifact):
     return artifact.to_dict()["metadata"]["source_generation_observation"]["last_call"]
 
 
+def _set_saved_producer_callback_seconds(offered, seconds):
+    payload = offered["compiler_artifact"]["reviewed_source_span_producer_evaluation"]
+    payload["producer_callback_seconds"] = seconds
+    offered["metric_seconds"] = seconds + payload["comparison_seconds"]
+
+
+def _record_fictional_serial_deadline_duration(offered):
+    observation = offered["metadata"]["source_generation_observation"]
+    rows = observation["last_call"]["raw_generation_outputs"]
+    deadlines = sum(row["reason"] == "generation_time_limit_without_eos" for row in rows)
+    seconds = observation["input_commitment"]["generation_policy"]["max_generation_seconds"]
+    _set_saved_producer_callback_seconds(offered, deadlines * seconds)
+
+
 def test_reviewed_profiled_retention_distinguishes_deadline_and_token_cap(reviewed_profiled_retention_artifacts):
     before, after = reviewed_profiled_retention_artifacts["normal"]
     offered = after.to_dict()
@@ -4201,6 +4215,7 @@ def test_reviewed_profiled_retention_distinguishes_deadline_and_token_cap(review
     assert first["outcome"] == "incomplete" and first["reason"] == "output_limit_without_eos"
     first["generated_token_ids"] = first["generated_token_ids"][:1]
     first["reason"] = "generation_time_limit_without_eos"
+    _record_fictional_serial_deadline_duration(offered)
     timed = _reseal_reviewed_retention(after, offered)
 
     observations = _compare_reviewed_retention(before, timed)["generation_disposition_observations"]
@@ -4211,6 +4226,40 @@ def test_reviewed_profiled_retention_distinguishes_deadline_and_token_cap(review
     assert observations["after"]["rows"][0] == {
         "id": first["id"], "outcome": "incomplete", "reason": "generation_time_limit_without_eos",
     }
+
+
+@pytest.mark.parametrize(("deadline_rows", "callback_seconds", "accepted"), [
+    pytest.param(1, 0.0, False, id="zero-duration-with-deadline"),
+    pytest.param(2, 1.0, False, id="only-enough-duration-for-one"),
+    pytest.param(2, 2.0, True, id="exact-serial-lower-bound"),
+    pytest.param(0, 0.0, True, id="token-limit-only-no-deadline-floor"),
+])
+def test_reviewed_profiled_retention_reconciles_deadlines_with_saved_callback_duration(
+        reviewed_profiled_retention_artifacts, deadline_rows, callback_seconds, accepted):
+    before, after = reviewed_profiled_retention_artifacts["normal"]
+    offered = after.to_dict()
+    observation = offered["metadata"]["source_generation_observation"]
+    assert observation["input_commitment"]["generation_policy"]["max_generation_seconds"] == 1.0
+    rows = observation["last_call"]["raw_generation_outputs"]
+    assert all(row["reason"] == "output_limit_without_eos" for row in rows)
+    for row in rows[:deadline_rows]:
+        row["generated_token_ids"] = row["generated_token_ids"][:1]
+        row["reason"] = "generation_time_limit_without_eos"
+    _set_saved_producer_callback_seconds(offered, callback_seconds)
+    timed = _reseal_reviewed_retention(after, offered)
+
+    if not accepted:
+        with pytest.raises(ValueError, match="generation deadlines exceed the saved producer callback duration"):
+            _compare_reviewed_retention(before, timed)
+        return
+
+    report = _compare_reviewed_retention(before, timed)
+    assert report["denominator"] == len(rows) == 3
+    assert report["after_outcome_counts"]["incomplete"] == 3
+    assert report["runtime_observations"]["after"]["producer_callback_seconds"] == callback_seconds
+    counts = report["generation_disposition_observations"]["after"]["reason_counts"]
+    assert counts.get("generation_time_limit_without_eos", 0) == deadline_rows
+    assert counts["output_limit_without_eos"] == len(rows) - deadline_rows
 
 
 @pytest.mark.parametrize("reviewed_profiled_retention_artifacts", ("builtin-llama-shared-prefix-kv/v1",),
@@ -4273,6 +4322,7 @@ def test_compare_reviewed_llama_cache_profiles_distinguishes_missing_and_bos_onl
             assert row["outcome"] == "incomplete"
             row["generated_token_ids"] = [row["generated_token_ids"][0], *ids]
             row["reason"] = "generation_time_limit_without_eos" if len(ids) < 2 else "output_limit_without_eos"
+        _record_fictional_serial_deadline_duration(offered)
         return _reseal_reviewed_retention(artifact, offered)
 
     baseline = _reopen_profiled_retention_artifact(fixture, "original-profile-before")
@@ -4352,6 +4402,7 @@ def test_compare_reviewed_llama_cache_profiles_refuses_changed_custody(
                 for row in observation["last_call"]["raw_generation_outputs"]:
                     if row["reason"] == "output_limit_without_eos":
                         row["reason"] = "generation_time_limit_without_eos"
+                _record_fictional_serial_deadline_duration(offered)
         shared_prefix = _recommit_profiled_retention(shared_prefix, offered)
     with pytest.raises(_producer_owner.InvalidEvaluationArtifactError, match=message):
         _compare_reviewed_llama_cache_profiles(baseline, shared_prefix, **pins)
@@ -5942,6 +5993,8 @@ def _controlled_digest_omitted_retention_outputs(artifact, *, outcome="complete"
             "assembled_full_target_sha256": sha256(inputs._reviewed_wire(candidate)).hexdigest() if candidate is not None else None,
             "computed_field": "typed_expression.content_digest", "other_fields_repaired": False})
     call.update(raw_generation_outputs=raw, producer_outputs=deepcopy(outputs), output_derivation=derivations)
+    if outcome == "incomplete":
+        _record_fictional_serial_deadline_duration(offered)
     payload["producer_outputs"] = outputs
     scores = evaluate_complete_norm_payloads([{"case_id": reference["id"], "reference": reference["canonical_ir"],
         "candidate": output["candidate"], "outcome": output["outcome"]}
@@ -6944,6 +6997,58 @@ def test_reviewed_retention_replays_observed_shared_rich_decoder(observed_shared
     receipt = result["after_source_generation"]["input_receipt"]
     assert receipt["context_transport"] == "shared_json_v4"
     assert receipt == result["before_source_generation"]["input_receipt"]
+
+
+def test_reviewed_retention_replays_plain_context_byte_bound(
+        observed_rich_retention_with_current_tokenizer, monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import training_cycle_inputs as inputs
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_training_worker as worker
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics
+
+    source_profile = "reviewed-source-with-training-context/v1"
+    context_profile = "reviewed-decoder-training-context/v1"
+
+    def save_plain_observation(artifact):
+        offered = artifact.to_dict()
+        payload = offered["compiler_artifact"]["reviewed_source_span_producer_evaluation"]
+        arguments = payload["producer_arguments"]
+        observation = offered["metadata"]["source_generation_observation"]
+        commitment = observation["input_commitment"]
+        receipt = observation["last_call"]["input_receipt"]
+        for field in ("context_transport", "max_expanded_context_bytes", "shared_context_schema"):
+            commitment.pop(field)
+            receipt.pop(field, None)
+        receipt["source_profile"] = source_profile
+        rows = payload["reference_population"]
+        selection = {"schema": "caller-known-interpretation-selection/v1",
+                     "interpretation_id": rows[0]["canonical_ir"]["interpretation_id"],
+                     "selection_mode": "identifier_only"}
+        query_ids = {row[key] for row in rows for key in ("id", "unit_id")}
+        exceeded = []
+        for item, argument, row in zip(receipt["row_commitments"], arguments, rows, strict=True):
+            context = {"profile": context_profile, "mode": "rich_full_ast", **argument["context"]}
+            source = {"profile": source_profile, "source_text": argument["source_text"],
+                      "selection_context": selection, "context": context,
+                      **{key: row["canonical_ir"][key] for key in ("governing_context", "source_binding")}}
+            wire = inputs._reviewed_wire(context)
+            over_limit = len(wire) > receipt["max_context_bytes"]
+            exceeded.append(over_limit)
+            if over_limit:
+                with pytest.raises(worker.TrainingJobValidationError, match="fixed byte sub-bound"):
+                    worker._reviewed_generation_context_wire(source, query_ids)
+            else:
+                assert worker._reviewed_generation_context_wire(source, query_ids).encode("utf-8") == wire
+            item.update(source_wire_sha256=_producer_digest(source), context_sha256=_producer_digest(context))
+        assert any(exceeded) and not all(exceeded)
+        return _recommit_mixed_retention(artifact, offered, prefix="reviewed-decoder-rich-TRAIN-producer/v1:")
+
+    before, after = observed_rich_retention_with_current_tokenizer
+    assert _compare_reviewed_retention(before, after)["denominator"] == 3
+    forged = tuple(map(save_plain_observation, (before, after)))
+    monkeypatch.setattr(legal_ir_semantic_metrics, "evaluate_complete_norm_payloads",
+                        lambda *_: pytest.fail("oversized plain context reached scoring"))
+    with pytest.raises(_producer_owner.InvalidEvaluationArtifactError, match="rich context exceeds the saved byte sub-bound"):
+        _compare_reviewed_retention(*forged)
 
 
 @pytest.mark.parametrize("damage,message", [

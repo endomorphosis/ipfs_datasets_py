@@ -403,6 +403,40 @@ def _assess_current_endpoint(admission, admission_args, arguments, *, endpoint_v
     return report, report
 
 
+def _reviewed_component_crosses_training_split(endpoint_admissions, split_manifest, splits):
+    training_splits = splits.LEGAL_IR_SPLIT_OPERATION_ALLOWED_SPLITS[splits.TRAINING_OPERATION]
+    nontraining = [row for row in split_manifest["examples"]
+                   if split_manifest["assignments"][row["sample_id"]] not in training_splits]
+    if not nontraining:
+        return False
+    sources = dict.fromkeys(unit["source_text"] for entry in endpoint_admissions.values()
+                            for unit in entry["report"]["units"])
+    nontraining_hashes = {row["content_hash"] for row in nontraining}
+    if any(splits._content_hash(text) in nontraining_hashes for text in sources):
+        return True
+    metadata = split_manifest["metadata"]
+    threshold = metadata.get("near_duplicate_jaccard_threshold")
+    if threshold is None:
+        return False
+
+    # Signed components may rely on definitions outside both vector lanes
+    # and the enrolled split rows. Replay the selected fingerprint grouping
+    # for those dependencies without rewriting the signed split manifest.
+    component_rows = []
+    for index, text in enumerate(sources):
+        content_hash, fingerprint = splits.legal_ir_split_source_fingerprint(text, metadata=metadata)
+        component_rows.append(splits.LegalIRSplitExample(
+            f"component:{index}", content_hash, token_fingerprint=fingerprint))
+    outside_rows = [
+        splits.LegalIRSplitExample(f"outside:{index}", row["content_hash"],
+                                   token_fingerprint=tuple(row["token_fingerprint"]))
+        for index, row in enumerate(nontraining) if row["token_fingerprint"]
+    ]
+    clusters = splits._near_duplicate_clusters([*component_rows, *outside_rows], threshold)
+    return not {clusters[row.sample_id] for row in component_rows}.isdisjoint(
+        clusters[row.sample_id] for row in outside_rows)
+
+
 def _compile_reviewed_train_relation_masks(preparation, registry, policy, reviews, *,
         expected_preparation_sha256, preparation_inputs, expected_registry_sha256,
         expected_policy_sha256, expected_reviews_sha256, at_time_utc,
@@ -468,13 +502,8 @@ def _compile_reviewed_train_relation_masks(preparation, registry, policy, review
     original_endpoints = copied["preparation_inputs"]["endpoint_admissions"]
     # The objective inherits the complete signed component, including units
     # such as definitions that are not themselves in either numerical lane.
-    # Match enrolled sources even when their split lineage labels differ.
-    split_manifest = copied["preparation_inputs"]["split_manifest"]
-    training_splits = splits.LEGAL_IR_SPLIT_OPERATION_ALLOWED_SPLITS[splits.TRAINING_OPERATION]
-    nontraining_sources = {row["content_hash"] for row in split_manifest["examples"]
-                           if split_manifest["assignments"][row["sample_id"]] not in training_splits}
-    if any(splits._content_hash(unit["source_text"]) in nontraining_sources
-           for entry in original_endpoints.values() for unit in entry["report"]["units"]):
+    if _reviewed_component_crosses_training_split(
+            original_endpoints, copied["preparation_inputs"]["split_manifest"], splits):
         blockers.append("reviewed_component_source_outside_training_split")
     current_observations = copied["current_endpoint_observations"]
     _require(type(current_observations) is dict and set(current_observations) == set(original_endpoints),

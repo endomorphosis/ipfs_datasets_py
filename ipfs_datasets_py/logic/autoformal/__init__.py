@@ -79,7 +79,7 @@ class RuleRow:
             "start": self.start,
             "end": self.end,
             "frame_id": self.frame_id,
-            "rule": self.rule,
+            "rule": deepcopy(self.rule),
             "decompiled": self.decompiled,
             "status": self.status,
             "reason": self.reason,
@@ -112,9 +112,39 @@ class AutoformalSession:
         if self.documents is None:
             self.documents = _documents().DocumentStore()
 
+        # A store can be shared. Another session may replace a document
+        # without calling this session's open_document.
+        self._bound_documents = {}
+
+    def _document(self, document_id: str):
+        current = self.documents.documents.get(document_id)
+        previous = self._bound_documents.get(document_id)
+        if previous is not None:
+            if previous.same_source(current):
+                return previous
+            old_ids = {clause.id for clause in previous.clauses}
+            self.rows = [row for row in self.rows if row.document_id != document_id]
+            self.compiled_ids[:] = [cid for cid in self.compiled_ids if cid not in old_ids]
+            self.retried.difference_update(old_ids)
+            for cid in old_ids:
+                self.vocabularies.pop(cid, None)
+            for key in list(self.temporal_occurrences):
+                if key[0] == document_id:
+                    del self.temporal_occurrences[key]
+        if current is None:
+            self._bound_documents.pop(document_id, None)
+        else:
+            # The store also exposes mutable clause objects. Keep a private
+            # snapshot so an in-place edit cannot change both sides of a check.
+            self._bound_documents[document_id] = deepcopy(current)
+        return self._bound_documents.get(document_id)
+
     def open_document(self, text: str, **kwargs: Any) -> dict[str, Any]:
         kwargs["classify"] = False
-        return self.documents.open_document(text, **kwargs)
+        opened = self.documents.open_document(text, **kwargs)
+        if "document_id" in opened:
+            self._document(opened["document_id"])
+        return opened
 
     def clause_get(self, document_id: str, clause_id: str) -> dict[str, Any]:
         return self.documents.clause_view(document_id, clause_id)
@@ -229,6 +259,8 @@ class AutoformalSession:
 
     def temporal_occurrence_report(self) -> dict[str, Any]:
         """Export recorded observations, not another qualification gate."""
+        for document_id in {key[0] for key in self.temporal_occurrences}:
+            self._document(document_id)
         return {"schema": "legal-temporal-occurrence-session/v1",
                 "enabled": self.capture_temporal_provenance,
                 "artifacts": deepcopy(list(self.temporal_occurrences.values())),
@@ -259,6 +291,7 @@ class AutoformalSession:
         vocabulary: dict[str, list[str]] | None = None,
         allow_partial: bool = False,
     ) -> dict[str, Any]:
+        self._document(document_id)
         clause = self.documents.clause(document_id, clause_id)
         if clause is None:
             return {"error": "not_found"}
@@ -274,7 +307,7 @@ class AutoformalSession:
         if vocabulary is None and clause_id not in self.vocabularies:
             vocabulary = vocabulary_from_clause(clause.text)
         if vocabulary is not None:
-            self.vocabularies[clause_id] = vocabulary
+            self.vocabularies[clause_id] = deepcopy(vocabulary)
         produced = _compile_text(
             clause.text,
             request_id=clause_id,
@@ -305,15 +338,19 @@ class AutoformalSession:
         return self._compiled_clause_result(clause, document_id, written)
 
     def decompile_rule(self, document_id: str, clause_id: str) -> dict[str, Any]:
+        self._document(document_id)
         matched = [row.public() for row in self.rows if row.document_id == document_id and row.clause_id == clause_id]
         if not matched:
             return {"error": "not_found"}
         return {"rows": matched}
 
     def rules_for_frame(self, frame_id: str) -> dict[str, Any]:
+        for document_id in {row.document_id for row in self.rows if row.frame_id == frame_id}:
+            self._document(document_id)
         return {"rows": [row.public() for row in self.rows if row.frame_id == frame_id]}
 
     def coverage(self, document_id: str) -> dict[str, Any]:
+        self._document(document_id)
         rows = [row for row in self.rows if row.document_id == document_id]
         counts = {"compiled": 0, "abstain": 0, "inactive": 0, "failed": 0, "roundtrip_ok": 0, "contradicted": 0}
         for row in rows:
@@ -337,6 +374,7 @@ class AutoformalSession:
         This does not store an envelope and does not open DuckDB.
         """
 
+        document = self._document(document_id)
         matched = [row for row in self.rows if row.document_id == document_id and row.clause_id == clause_id]
         if not matched:
             return {"error": "not_found"}
@@ -347,7 +385,6 @@ class AutoformalSession:
             return {"error": "not_found"}
         from .semantic_integrity import canonical_cycle_integrity, unsupported_source_grammar
 
-        document = self.documents.documents.get(document_id)
         source_gaps = unsupported_source_grammar(
             clause.text, preceding_text=document.text[:clause.start] if document is not None else "",
         )
@@ -368,13 +405,21 @@ class AutoformalSession:
             from ipfs_datasets_py.logic.legal_ir.canonical_roundtrip import CanonicalSemanticRoundTrip
         except ImportError as exc:
             return {"rows": [row.public() for row in matched], "evaluated": False, "reason": type(exc).__name__}
-        result = CanonicalSemanticRoundTrip().run(CompilerRequest(
+        request = CompilerRequest(
             source_text=clause.text,
             request_id=clause.id,
             atom_vocabulary=_vocabulary(self.vocabularies.get(clause_id)),
-        ))
+        )
+        result = CanonicalSemanticRoundTrip().run(request)
         status = getattr(result.status, "value", result.status)
         integrity = canonical_cycle_integrity(result)
+        if integrity["passed"] and (
+            getattr(result, "request_cid", None) != request.request_cid
+            or self._document(document_id) is not document
+            or not _matches_compilation(clause, matched, result.l1_result)
+        ):
+            integrity["passed"] = False
+            integrity["reasons"].append("compiled_clause_mismatch")
         if integrity["passed"]:
             for row in matched:
                 if row.status == "compiled":
@@ -480,6 +525,7 @@ class AutoformalSession:
     ) -> dict[str, Any]:
         """Recompile an abstain once. The model text is not stored as a rule."""
 
+        document = self._document(document_id)
         matched = [row for row in self.rows if row.document_id == document_id and row.clause_id == clause_id]
         if not matched:
             return {"called": False, "reason": "not_found", "admitted": False}
@@ -496,8 +542,11 @@ class AutoformalSession:
         if clause is None:
             return {"called": False, "reason": "not_found", "admitted": False}
         prompt, modal_ir = _codec_repair_prompt(clause.text, positive=positive, negative=negative)
-        text = str(generate(prompt) or "")
+        # Charge the call before entering user code, including reentrant calls.
         self.retried.add(clause_id)
+        text = str(generate(prompt) or "")
+        if self._document(document_id) is not document:
+            return {"called": True, "recompiled": False, "reason": "source_changed", "admitted": False}
         accepted, rejected = _grounded_triples(modal_ir, text)
         from ipfs_datasets_py.logic.autoformal.ontology_capture import ontology_record, triples_from_sample
 
@@ -532,12 +581,12 @@ class AutoformalSession:
         renderable: Any = None,
         admit: Any = None,
     ) -> dict[str, Any]:
-        """One clause at a time. A receipt without a content id is not a proof.
+        """One clause at a time. Content addresses are diagnostic references.
 
         Stops on an environment error. Clauses not yet visited are absent.
         """
 
-        doc = self.documents.documents.get(document_id)
+        doc = self._document(document_id)
         if doc is None:
             return {"error": "not_found"}
         receipts: list[dict[str, Any]] = []
@@ -569,11 +618,31 @@ class AutoformalSession:
                 for row in rows:
                     if row.get("status") != "roundtrip_ok":
                         continue
-                    if not renderable(row.get("rule")):
+                    candidate = deepcopy(row)
+
+                    def check_callback():
+                        if self._document(document_id) is not doc:
+                            return {"stopped": True, "error": "source_changed", "receipts": [],
+                                    "coverage": self.coverage(document_id)}
+                        if candidate != row or self.decompile_rule(document_id, clause.id).get("rows") != rows:
+                            return {"stopped": True, "error": "compiled_clause_changed", "receipts": receipts,
+                                    "coverage": self.coverage(document_id)}
+                        return None
+
+                    # Consuming the result can itself run caller code.
+                    ready = bool(renderable(candidate["rule"]))
+                    if (stop := check_callback()) is not None:
+                        return stop
+                    if not ready:
                         continue
-                    admitted = admit(row)
-                    if admitted.get("lake_ok") and admitted.get("content_cid"):
-                        content_cid = str(admitted["content_cid"])
+                    result = admit(candidate)
+                    cid = None
+                    if isinstance(result, dict) and result.get("lake_ok") is True:
+                        cid = result.get("content_cid")
+                    if (stop := check_callback()) is not None:
+                        return stop
+                    if type(cid) is str and cid.strip():
+                        content_cid = cid
             status = rows[-1]["status"] if rows else "abstain"
             receipts.append(clause_receipt(
                 {"clause_id": clause.id, "status": status},
@@ -960,13 +1029,12 @@ def _compile_span(
         })
     compiled_rule = None
     roundtrip = False
-    for row in session.rows:
-        if row.document_id != span_id:
-            continue
-        if row.status == "roundtrip_ok":
-            roundtrip = True
-        if compiled_rule is None and isinstance(row.rule, dict) and row.status in {"compiled", "roundtrip_ok"}:
-            compiled_rule = dict(row.rule)
+    for component in components:
+        for row in component["rows"]:
+            if row["status"] == "roundtrip_ok":
+                roundtrip = True
+            if compiled_rule is None and row["status"] in {"compiled", "roundtrip_ok"}:
+                compiled_rule = deepcopy(row.get("rule"))
     if parts:
         return {
             "compiler_status": "compiled",
@@ -1126,6 +1194,25 @@ def _diagnostic_fields(result: Any) -> list[str]:
         if name and name not in found:
             found.append(name)
     return found
+
+
+def _matches_compilation(clause: Any, rows: list[RuleRow], first_stage: Any) -> bool:
+    """The new cycle must preserve the complete clause already on display."""
+    from ipfs_datasets_py.logic.legal_ir.canonical_decompiler import decompile_rule
+
+    rules = first_stage.canonical_ir.rules
+    if len(rows) != len(rules):
+        return False
+    temporal = _temporal_records(clause.text)
+    for row, rule in zip(rows, rules):
+        expected = rule.to_dict()
+        if temporal:
+            expected["temporal_records"] = temporal
+        if (row.status != "compiled" or row.rule != expected
+                or (row.start, row.end) != (clause.start, clause.end)
+                or row.decompiled != _restore_hereby_prohibited(clause.text, decompile_rule(rule))):
+            return False
+    return True
 
 
 def _compile_text(
@@ -1327,13 +1414,14 @@ def neighbor_receipts(
             row = formalize(subject)
         except (ImportError, OSError) as exc:
             return {"stopped": True, "error": type(exc).__name__, "receipts": receipts}
-        if not isinstance(row, dict):
+        if not isinstance(row, dict) or row.get("clause_id", subject) != subject:
             row = {"clause_id": subject, "status": "abstain"}
-        row.setdefault("clause_id", subject)
+        else:
+            row = {**row, "clause_id": subject}
         labeled = {"label": "", "margin": 100}
         if anchor_rule is not None and scope is not None and row.get("modality"):
             labeled = query_pair(anchor_rule, row, scope)
-        receipt = as_supervisor_receipt(clause_receipt(row, content_cid=str(row.get("content_cid") or "")))
+        receipt = as_supervisor_receipt(clause_receipt(row, content_cid=row.get("content_cid", "")))
         receipt["label"] = labeled.get("label", "")
         receipt["margin"] = labeled.get("margin", 100)
         receipts.append(receipt)
@@ -1501,14 +1589,15 @@ def label_pair(anchor: dict[str, Any], neighbor: dict[str, Any]) -> dict[str, An
 
 
 def clause_receipt(row: dict[str, Any], *, content_cid: str = "") -> dict[str, Any]:
-    """A finished clause is proved only when Lake stored an envelope CID."""
+    """Retain a reference without inferring a checked proof from its presence."""
 
-    cid = str(content_cid or "") if row.get("status") == "roundtrip_ok" else ""
+    cid = content_cid if (row.get("status") == "roundtrip_ok"
+                          and isinstance(content_cid, str) and content_cid.strip()) else ""
     return {
         "clause_id": str(row.get("clause_id") or ""),
         "status": str(row.get("status") or "abstain"),
         "content_cid": cid,
-        "proved": bool(cid),
+        "proved": False,
         "completion_authoritative": False,
     }
 
@@ -1518,7 +1607,7 @@ def as_supervisor_receipt(receipt: dict[str, Any]) -> dict[str, Any]:
 
     out = dict(receipt)
     out["completion_authoritative"] = False
-    out["proved"] = bool(out.get("content_cid"))
+    out["proved"] = False
     return out
 
 

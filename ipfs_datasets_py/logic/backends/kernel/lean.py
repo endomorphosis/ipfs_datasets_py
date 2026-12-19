@@ -1724,7 +1724,7 @@ def _lean_resource_completion_matches(process: ToolRunResult, limits: ToolRunLim
 
 
 def _lean_completion_matches(process: ToolRunResult, limits: ToolRunLimits | None,
-                              *, require_admission: bool) -> bool:
+                              *, require_admission: bool, require_output_observation: bool) -> bool:
     """Check a nominal success against the bounded runner's completion evidence."""
     if (process.termination_reason not in ("", "completed") or process.error != ""
             or process.timed_out is not False or process.cancelled is not False
@@ -1736,7 +1736,7 @@ def _lean_completion_matches(process: ToolRunResult, limits: ToolRunLimits | Non
         return False
     observed = process.native_output_observation
     if observed is None:
-        return True
+        return not require_output_observation
     # Neither command requests output files or supplies redaction values.
     # A complete native capture must account for every returned UTF-8 byte.
     return (
@@ -1763,6 +1763,7 @@ def evaluate_lean_kernel_output(
     The live backend supplies its selected limits and admission mode. A
     standalone report without those inputs can establish only consistency
     of the returned observations with each other.
+    Owned native runs require both lifecycle and complete output observations.
     """
 
     diagnostics: list[str] = []
@@ -1789,7 +1790,8 @@ def evaluate_lean_kernel_output(
         return False, None, bound_diagnostics(diagnostics)
 
     if process.returncode == 0 and not _lean_completion_matches(
-            process, expected_limits, require_admission=require_resource_admission):
+            process, expected_limits, require_admission=require_resource_admission,
+            require_output_observation=require_native_lifecycle):
         diagnostics.append("Lean compiler result conflicts with the observed completion or output")
         return False, None, bound_diagnostics(diagnostics)
 
@@ -2053,7 +2055,8 @@ class LeanKernelBackend:
                 if (not result.ok or result.error or result.output_truncated or result.stderr
                         or result.workspace_limit_exceeded or result.workspace_cleaned is not True
                         or not _lean_completion_matches(
-                            result, version_request.limits, require_admission=self._managed_resource_runner)
+                            result, version_request.limits, require_admission=self._managed_resource_runner,
+                            require_output_observation=self._require_native_lifecycle)
                         or not _native_lifecycle_matches(result, required=self._require_native_lifecycle)):
                     raise LeanKernelError("bounded native Lean version probe failed")
                 if result.runtime is not version_request.runtime:

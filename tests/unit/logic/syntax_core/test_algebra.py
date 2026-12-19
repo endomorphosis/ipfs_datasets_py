@@ -207,6 +207,73 @@ def test_alpha_equivalent_nested_and_shadowing() -> None:
     assert semantic_identity(left_s) == semantic_identity(right_s)
 
 
+@pytest.mark.parametrize("scope", ["forall", "exists", "let", "extension"])
+def test_alpha_equivalence_preserves_bound_occurrence_sorts(scope) -> None:
+    person = _person()
+    event = atomic_sort("Event")
+
+    def build(name, annotation):
+        binder = Binder(name=name, sort=person)
+        body = _pred("Human", mk_variable(f"n:use:{name}", name, annotation))
+        if scope == "forall":
+            return mk_forall("n:all", (binder,), body)
+        if scope == "exists":
+            return mk_exists("n:some", (binder,), body)
+        if scope == "let":
+            return mk_let("n:let", binder, _const("alice"), body)
+        return mk_extension(
+            "n:scope",
+            family="modal",
+            profile="s5",
+            features=("modal.scope",),
+            payload_schema="modal.scope/v1",
+            payload={"kind": "scope"},
+            children=(body,),
+            binders=(binder,),
+        )
+
+    original = build("x", person)
+    inferred = build("y", None)
+    changed = build("x", event)
+
+    assert alpha_equivalent(original, inferred)
+    assert semantic_identity(original) == semantic_identity(changed)
+    assert not alpha_equivalent(original, changed)
+
+
+def test_alpha_renaming_preserves_a_mismatched_occurrence_sort() -> None:
+    event = atomic_sort("Event")
+    original = _forall(["x"], _pred("Human", _var("x", sort=event)))
+    renamed = DEFAULT_ALGEBRA.alpha_rename_binder(original, "x", "y")
+
+    assert renamed.binders == (Binder(name="y", sort=_person()),)
+    occurrence = renamed.arguments[0].arguments[0]
+    assert occurrence.symbol == "y"
+    assert occurrence.sort == event
+    assert alpha_equivalent(original, renamed)
+
+
+@pytest.mark.parametrize(("flag", "number"), [(False, 0), (True, 1)])
+def test_alpha_equivalence_preserves_extension_payload_types(flag, number) -> None:
+    def build(node_id, payload):
+        return mk_extension(
+            node_id,
+            family="modal",
+            profile="s5",
+            features=("modal.box",),
+            payload_schema="modal.box/v1",
+            payload=payload,
+            children=(_pred("P"),),
+        )
+
+    original = build("n:original", {"kind": "box", "parameters": [{"value": flag}]})
+    reordered = build("n:reordered", {"parameters": [{"value": flag}], "kind": "box"})
+    changed = build("n:changed", {"kind": "box", "parameters": [{"value": number}]})
+
+    assert alpha_equivalent(original, reordered)
+    assert not alpha_equivalent(original, changed)
+
+
 def test_alpha_equivalent_let_and_connectives() -> None:
     left = mk_let(
         "n:l",

@@ -832,6 +832,9 @@ class LogicNormalizer:
     def normalize(self, node: LogicNode) -> LogicNode:
         if not isinstance(node, LogicNode):
             raise ElaborationError("normalize requires a LogicNode")
+        # Identity checks during rewriting have a fresh budget for each subtree.
+        # Check the original formula before reducing or flattening any of it.
+        self._algebra.size(node)
         return self._normalize(node)
 
     def is_normalized(self, node: LogicNode) -> bool:

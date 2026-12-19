@@ -42162,6 +42162,28 @@
       "root": "artifact_workspace",
       "scope": "Matched 6,271 quoted readings on 5,560 TRAIN intervals to published Lean records and 60 checkpoints. Rechecked nine readings on six of those intervals and repaired both compact producer chains. Neither model comparison qualified. Legal meaning remains open.",
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "evidence_ordinal": 739,
+      "id": "tokenizer-backend-and-explicit-qualifier-20261219-v1",
+      "observed_bytes": 2640,
+      "observed_sha256": "97f36455a7dab496d4a9eede548e8154a93889fb87c18b70afc5ce9e6ca51418",
+      "path": "/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/tokenizer-backend-and-explicit-qualifier-20261219-v1.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "27 tokenizer and 1,211 explicit compiler and decompiler cases. Warm binding CPU fell from 149.15 to 50.26 ms median. The source-bound zero-step checkpoint reproduced all 134,515,008 parameter values bit for bit.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "evidence_ordinal": 740,
+      "id": "saved-decoder-deadline-callback-consistency-20261219-v1",
+      "observed_bytes": 3534,
+      "observed_sha256": "5b14d86b8b6315c42b7db453ee4bfca5f826c17151c27b2db8d88e1613071f5b",
+      "path": "/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/saved-decoder-deadline-callback-consistency-20261219-v1.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "65 current local checks and exact replay of three genuine saved fixture panels. Two inconsistent callback durations are refused. Separate zero-forward checkpoint-origin and resource-admission evidence is retained.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
     }
   ]
 }

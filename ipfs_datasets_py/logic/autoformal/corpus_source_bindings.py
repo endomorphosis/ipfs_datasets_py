@@ -917,6 +917,15 @@ def _prepare_bound_norm_component(binding_report, *, binding_replay_inputs,
                 for ref in references if ref['purpose'] == 'definition'}
         declared_definitions = {(ref['record_kind'], ref['record_cid'])
             for ref in references if ref['purpose'] == 'governing definition'}
+        if (official and unit['kind'] == 'norm'
+                and 'definition' in old_context['missing_requirements']):
+            # Apply the governing-occurrence check to the newly supplied
+            # answers. Earlier context is retained as independent evidence.
+            original_definitions = {(ref['record_kind'], ref['record_cid'])
+                for ref in old_context['context_references'] if ref['purpose'] == 'definition'}
+            resolved_definitions = {(ref['record_kind'], ref['record_cid'])
+                for ref in references if ref['purpose'] == 'definition'}
+            declared_definitions.update(resolved_definitions - original_definitions)
         if aligned_definitions or declared_definitions:
             selected_definitions = {('source_occurrence', unit_occurrences[use['definition_unit_id']])
                 for use in prepared_unit['canonical_ir']['definition_uses'] if use['use_unit_id'] == unit['unit_id']}

@@ -27,6 +27,7 @@ from ipfs_datasets_py.logic.integration.reasoning.legal_ir_proof_feedback import
     ProofFeedbackLabel,
     ProofFeedbackPartition,
     ProofFeedbackPartitionPolicy,
+    ProofFeedbackReplay,
     ProofFeedbackStore,
     ProofFeedbackTrustStatus,
     ProofFeedbackVersions,
@@ -405,6 +406,41 @@ def test_store_persists_idempotently_and_replays_in_content_order(tmp_path) -> N
     written = write_proof_feedback_jsonl(other_export, [second, first])
     assert written.replay_id == replay.replay_id
     assert load_proof_feedback_jsonl(other_export) == replay.records
+
+
+def test_feedback_export_preserves_previous_replay_when_record_content_changed(tmp_path) -> None:
+    record = _trusted_record()
+    exported = tmp_path / "proof-feedback.jsonl"
+    first = write_proof_feedback_jsonl(exported, [record])
+    original = exported.read_bytes()
+    assert record.eligible_for_training
+
+    record.semantic_slots["exception"] = "absent"
+    assert record.record_id != record.expected_record_id
+    with pytest.raises(ProofFeedbackIntegrityError, match="record_id"):
+        write_proof_feedback_jsonl(exported, [record])
+
+    assert exported.read_bytes() == original
+    assert load_proof_feedback_jsonl(exported)[0].record_id == first.records[0].record_id
+
+
+def test_feedback_replay_keeps_the_checked_record_when_producer_advances() -> None:
+    record = _trusted_record(obligation_id="first")
+    original = LegalIRProofFeedbackRecord.from_json(record.to_json())
+    successor = _trusted_record(obligation_id="second")
+
+    def records():
+        yield record
+        record.semantic_slots["exception"] = "absent"
+        yield successor
+
+    replay = ProofFeedbackReplay.create(records())
+    expected = ProofFeedbackReplay.create([original, successor])
+    assert replay == expected
+    assert all(
+        LegalIRProofFeedbackRecord.from_dict(item).eligible_for_training
+        for item in replay.to_dict(include_records=True)["records"]
+    )
 
 
 @pytest.mark.parametrize("duplicate", [True, False])

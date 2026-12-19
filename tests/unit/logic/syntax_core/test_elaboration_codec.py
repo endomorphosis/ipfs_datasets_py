@@ -14,7 +14,12 @@ import json
 
 import pytest
 
-from ipfs_datasets_py.logic.syntax_core.algebra import alpha_equivalent, semantic_identity
+from ipfs_datasets_py.logic.syntax_core.algebra import (
+    AlgebraError,
+    AlgebraLimits,
+    alpha_equivalent,
+    semantic_identity,
+)
 from ipfs_datasets_py.logic.syntax_core.ast import (
     Binder,
     LogicNode,
@@ -541,6 +546,50 @@ def test_normalization_keeps_same_named_variables_in_distinct_sorts(connective) 
     assert not alpha_equivalent(persons, events)
     assert semantic_identity(persons) == semantic_identity(events) == (
         "eb3a0f1e7566b7c619295aea6f276c1765aac88e13d52e22339c281ceac57bc4"
+    )
+
+
+def test_normalization_keeps_the_bound_occurrence_with_a_sort_mismatch() -> None:
+    person = _person()
+    event = atomic_sort("Event")
+    signature = many_sorted_fol_signature("sig:bound-sort-check", sorts=(person, event))
+    binder = Binder(name="x", sort=person)
+
+    def quantify(id_, annotation):
+        left = mk_variable(f"{id_}:left", "x", annotation)
+        right = mk_variable(f"{id_}:right", "x", person)
+        return mk_forall(id_, (binder,), mk_equality(f"{id_}:eq", left, right))
+
+    valid = quantify("n:valid", person)
+    implicit = quantify("n:implicit", None)
+    invalid = quantify("n:invalid", event)
+    typechecker = LogicTypechecker(signature)
+    assert typechecker.typecheck(valid).ok
+    assert normalize(mk_and("n:inferred", valid, implicit)).kind is NodeKind.FORALL
+
+    conjunction = mk_and("n:combined", valid, invalid)
+    assert not typechecker.typecheck(conjunction).ok
+    rewritten = normalize(conjunction)
+    assert rewritten.kind is NodeKind.AND
+    assert not typechecker.typecheck(rewritten).ok
+    assert normalize(mk_and("n:reverse", invalid, valid)).to_dict() == rewritten.to_dict()
+
+
+@pytest.mark.parametrize(("limits", "message"), [
+    (AlgebraLimits(max_nodes=3), "node count 4 exceeds limit 3"),
+    (AlgebraLimits(max_depth=1), "depth 2 exceeds limit 1"),
+])
+def test_normalization_applies_limits_to_the_complete_input(limits, message) -> None:
+    # Each child of the implication fits on its own. The full formula does not.
+    proposal = mk_and("n:proposal", mk_true("n:submitted"), mk_true("n:signed"))
+    decision = mk_implies("n:decision", proposal, mk_true("n:available"))
+
+    with pytest.raises(AlgebraError, match=message):
+        normalize(decision, limits=limits)
+
+    # The at-limit input still normalizes to the same form as without the override.
+    assert normalize(decision, limits=AlgebraLimits(max_nodes=5, max_depth=2)).to_dict() == (
+        normalize(decision).to_dict()
     )
 
 

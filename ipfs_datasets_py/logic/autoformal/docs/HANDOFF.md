@@ -1,5 +1,19 @@
 # Current handoff
 
+## Recheck a clause after its source changes
+
+After replacing a document, compile its clauses before reading back a
+cycle. See [session reuse](ARCHITECTURE.md#reopen-a-document-in-the-same-session)
+and the [regression cases](../../../../tests/unit/logic/test_autoformal_semantic_integrity.py).
+Changing “shall” to “may” under the same ID now clears the previous result.
+A rule CID alone can no longer produce a positive proof label.
+
+Local checks covered 51 new cases, including callback and shared-store
+edits. All 115 focused cases passed on the refreshed base. A broader
+comparison had the same 18 existing failures in `test_autoformal.py`
+before and after the change. Resolve those parsing and fidelity cases
+separately. No native proof or statutory review was issued.
+
 ## Find a quoted definition by its training rank
 
 Use the [indexed definition guide](guides/uscode_source_coordinates.md#recover-a-quoted-definition-from-the-training-index) to reopen a passage, keep its competing readings and find the Lean files. The lookup joins 6,271 readings to 5,560 distinct intervals and points to 60 model checkpoints. The longer experiment selected the control without proof rewards. Neither experiment met the development thresholds. Preserve these checkpoints as experiments.
@@ -13806,6 +13820,36 @@ External benchmark reports now commit each measured source-anchor count to its s
 
 The official review CLI now accepts the retained typed source-return export through `assess-official-source-adjudications`. It checks the independently selected source root, UTC time, and adjudication inputs before invoking the existing authority assessor. The resulting report carries pending and rejected declarations alongside authenticated ones.
 
+The flat compiler and source-withheld renderer refuse unquoted scope limits that would enter an opaque action or object. The compiler checks a restriction on the next physical line against the preceding unfinished duty. Thirteen local controls reproduced hidden or dropped restrictions headed by “to the extent”, “insofar as”, or “in the absence of”. Quoted titles retain their text, and explicit partial compilation keeps separate supported rules.
+
+A signed official response that supplies a missing `definition` must link to a governing occurrence selected by the norm’s typed definition uses. An unrelated occurrence now refuses even when its signature and record link replay. The existing context remains available as background evidence.
+
+The owned Lean runner requires complete output observations for both the version probe and the proof check. Software controls independently remove each observation and verify refusal. They also cover the injected runner contract.
+
+Frozen USLM V3 replay compares every arm’s feedback report to the exact reopened checkpoint before protected evaluation. The six local substitutions covered duration, update count, schedule, loss, value type, and the parent summary.
+
+Syntax normalization checks total node count and depth on the original formula before rewriting. Alpha-equivalence compares extension payloads using canonical JSON, preserving the distinction between Boolean and integer fields.
+
+V2 and V3 statutory admission require separate process evidence for independent meaning and definition-use review. A short release CLI replay receipt can still accompany that evidence as a supplemental attachment. Signed fictional controls cover both admission versions.
+
+Retained checked-corpus replay verifies the archived instance identity and definition-application profiles against the freshly replayed selection before attaching the saved observation. Local tests exercise both directions of a plain/modal mismatch and the matching controls.
+
+Saved rich-context replay checks the byte length of the exact canonical context wire against the producer's 16 KiB limit before scoring. The same bytes supply the context digest. Local controls cover an oversized plain wire and valid shared transport.
+
+USLM proof feedback now replays the selected compile command and managed memory profile through the existing Lean verifier checks before accepting saved statement observations. The local controls vary the command, module, and memory allowance independently. The existing proof-feedback CI step selects the six software cases, which passed locally.
+
+Proof-feedback replay validates and copies each row before advancing the producer. A changed record under its original content identity is refused before replacement of the previous JSONL export.
+
+Reviewed alignment V2–V4 applies the selected split's near-duplicate grouping to the complete authenticated component, including governing definitions outside both numerical lanes. A held-out alias blocks objective readiness and leaves every mask zero. Valid training aliases remain eligible. The historical exact-only split behavior is preserved.
+
+Source-withheld reconstruction applies the inverse compiler's coordination check to the combined action and object. Both rendering profiles abstain when one flat rule would emit sequenced or repeated predicates. Object lists and quoted titles retain their typed round trip.
+
+Typed alpha-equivalence and normalization retain an explicit occurrence sort that conflicts with its binder. Implicit annotations still inherit the binder's sort, and alpha-renaming preserves an existing annotation. Persisted v1 semantic identities retain their encoding.
+
+Both source-decoder heads check generation vocabulary width against the selected codec before live scoring and saved replay. The existing software CI steps select the new decoder and typed-binder regressions, verified locally.
+
+External benchmark JSONL intake rejects duplicate object fields before packet construction or scoring. Local controls cover conflicting source and nested proof-target fields in both pinned and legacy input rows.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer
@@ -14602,3 +14646,29 @@ can still omit fields, and separately verified proof receipts retain their
 existing authority checks. Eight inconsistent route controls failed before
 the fix. All 126 owning tests passed, including the existing proof receipt
 and assumed-result cases.
+
+### Cache exact tokenizer backend serialization and guard explicit qualifier scope
+
+The fast tokenizer path caches validated backend JSON for at most two entries
+and 16 MiB of stored input and canonical fragments. Every lookup serializes the
+live Rust tokenizer and matches the complete bytes. Binding construction still
+checks the current frontend, implementation files and tokenizer configuration.
+On the pinned SmolLM2 tokenizer, median warm binding CPU fell from 149.15 ms to
+50.26 ms over ten calls per arm. All 27 owning tokenizer tests passed.
+
+The deterministic explicit compiler rejects a condition or exception embedded
+in another qualifier slot. Twelve controls reproduced acceptance before the
+fix. All 1,211 focused compiler and decompiler tests passed, including a
+positive literal containing a named qualifier.
+
+### Check saved decoder deadlines against callback time
+
+The saved comparison validates that a profiled producer's callback lasted at
+least as long as the sum of the reported serial row deadlines. The source-only
+panel had two 20-second deadline exits in a measured 55.35-second callback.
+Recommitting the same panel with zero or 20 seconds previously retained both
+deadline exits. The comparison now refuses both reports and reproduces the
+original results for all three saved panels, including all eight deadline
+exits. The current local run passed 65 checks. This is a consistency check on
+saved measurements. The comparison keeps the original per-row outcomes and
+full population denominator.

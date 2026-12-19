@@ -882,7 +882,9 @@ def bind_reviewed_occurrences(case, source_bindings):
         use["use_occurrence_cid"] = source_bindings[use["use_unit_id"]]["occurrence"]["record_cid"]
 
 
-def _official_bound_source_inputs(case, source_fixture, *, unrelated_definition_context=False):
+def _official_bound_source_inputs(case, source_fixture, *, unrelated_definition_context=False,
+                                  definition_context_purpose="governing definition",
+                                  retain_definition_background=False):
     arguments = source_fixture.official_occurrence_case()
     scope_document = arguments["document_inputs"][0]
     scope_only = arguments["occurrence_inputs"][0]
@@ -902,8 +904,9 @@ def _official_bound_source_inputs(case, source_fixture, *, unrelated_definition_
         if ordinal == 0:
             original.update(availability="declared_context", context_references=[scope_ref])
         if ordinal == 1:
-            original.update(availability="required_unavailable", context_references=[scope_ref],
-                            missing_requirements=["governing definition"])
+            original_ref = dict(scope_ref, purpose="definition") if retain_definition_background else scope_ref
+            original.update(availability="required_unavailable", context_references=[original_ref],
+                            missing_requirements=[definition_context_purpose])
         context = sources.build_context_declaration(occurrence, expected_occurrence_cid=occurrence["record_cid"],
             reason="Authored source context for the official transport fixture.", **original)
         arguments["occurrence_inputs"].append({"source_occurrence": occurrence, "context": context,
@@ -912,10 +915,10 @@ def _official_bound_source_inputs(case, source_fixture, *, unrelated_definition_
             definition_cid = (scope_ref["record_cid"] if unrelated_definition_context
                               else units[0]["occurrence"]["record_cid"])
             definition = {"record_cid": definition_cid,
-                          "record_kind": "source_occurrence", "purpose": "governing definition"}
+                          "record_kind": "source_occurrence", "purpose": definition_context_purpose}
             context = sources.build_context_declaration(occurrence, expected_occurrence_cid=occurrence["record_cid"],
                 availability="declared_context", reason="Both authored context records are supplied.",
-                context_references=[scope_ref, definition])
+                context_references=[*original["context_references"], definition])
         contexts.append(context)
     arguments["document_inputs"].append(scope_document)
     arguments["occurrence_inputs"].append(scope_only)
@@ -925,7 +928,8 @@ def _official_bound_source_inputs(case, source_fixture, *, unrelated_definition_
 
 def _build_official_bound_mixed_case(mixed_base, *, source_assessment_time=None,
                                     unrelated_definition_context=False, response_directory=None,
-                                    producer_pin_profile=None):
+                                    producer_pin_profile=None, definition_context_purpose="governing definition",
+                                    retain_definition_background=False):
     from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as bindings
     from tests.unit.logic.autoformal import test_corpus_source_bindings as binding_fixture
 
@@ -935,7 +939,9 @@ def _build_official_bound_mixed_case(mixed_base, *, source_assessment_time=None,
     typed_fixture = adjudication_fixture.helper()
     source_fixture = typed_fixture.helper()
     source_args, supplied_contexts = _official_bound_source_inputs(
-        mixed_base, source_fixture, unrelated_definition_context=unrelated_definition_context)
+        mixed_base, source_fixture, unrelated_definition_context=unrelated_definition_context,
+        definition_context_purpose=definition_context_purpose,
+        retain_definition_background=retain_definition_background)
     prep, registry, policy, groups, options, _ = source_fixture.official_pending_assessment(
         binding_fixture.source_owner, {**source_args, "producer_pin_profile": producer_pin_profile})
     data = typed_fixture.official_v2_signed_typed_data.__wrapped__(dict(data={"arguments": source_args},
@@ -1073,16 +1079,18 @@ def custody_bound_mixed_case(mixed_base, tmp_path_factory):
     return inputs, (directory / "adjudication-source-inputs").read_bytes()
 
 
-def test_signed_governing_definition_context_must_match_selected_definition(sibling, mixed_base):
+@pytest.mark.parametrize("purpose", ["governing definition", "definition"])
+def test_signed_governing_definition_context_must_match_selected_definition(sibling, mixed_base, purpose):
     from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as bindings
 
-    arguments = _build_official_bound_mixed_case(mixed_base, unrelated_definition_context=True)
+    arguments = _build_official_bound_mixed_case(
+        mixed_base, unrelated_definition_context=True, definition_context_purpose=purpose)
     subject = mixed_base["declaration"]
     unit = arguments["unit_bindings"][1]
     (selected,) = [use for use in subject["definition_uses"] if use["use_unit_id"] == unit["unit_id"]]
     selected_definition = next(row for row in subject["units"] if row["unit_id"] == selected["definition_unit_id"])
     (context_reference,) = [ref for ref in unit["context_declaration"]["context_references"]
-                            if ref["purpose"] == "governing definition"]
+                            if ref["purpose"] == purpose]
     assert context_reference["record_cid"] != selected_definition["occurrence"]["record_cid"]
     groups = arguments["binding_report"]["records"]
     current = next(row for row in groups if row["request_cid"] == unit["request_cid"])
@@ -1093,6 +1101,21 @@ def test_signed_governing_definition_context_must_match_selected_definition(sibl
     assert assess(sibling, mixed_base)["semantic_use_eligible"] is True
     with pytest.raises(ValueError, match="governing definition context differs from selected typed definition occurrences"):
         bindings.prepare_bound_norm_component_v2(**arguments)
+
+
+@pytest.mark.parametrize("retain_background", [False, True], ids=["definition", "with-retained-context"])
+def test_official_definition_requirement_accepts_the_selected_typed_occurrence(mixed_base, retain_background):
+    from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as bindings
+
+    arguments = _build_official_bound_mixed_case(
+        mixed_base, definition_context_purpose="definition", retain_definition_background=retain_background)
+    unit = arguments["unit_bindings"][1]
+    report = bindings.prepare_bound_norm_component_v2(**arguments)
+    context = report["context_bindings"][1]
+    assert context["supplied_context_declaration"] == unit["context_declaration"]
+    references = context["supplied_context_declaration"]["context_references"]
+    assert sum(ref["purpose"] == "definition" for ref in references) == 1 + retain_background
+    assert report["semantic_use_eligible"] is False
 
 
 def test_direct_official_bound_norm_replays_exact_sources_context_and_current_reviews(
@@ -2499,6 +2522,41 @@ def test_release_review_replay_cannot_replace_independent_meaning_evidence(
     case = cloned(v2_saved[0]) if domain == "v2" else mixed_case
     _assess_review_attachment(sibling, case, domain, "prior-release-review-observation",
                               prior_release_review_observation, placement, blocker)
+
+
+@pytest.fixture(scope="module")
+def short_release_cli_receipt(tmp_path_factory):
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_lake_v2 as wire
+    from tests.unit.logic.autoformal import test_corpus_release_cli as release_fixture
+
+    request = release_fixture.closure_component.__wrapped__(tmp_path_factory)
+    directory = tmp_path_factory.mktemp("short-release-cli-receipt")
+    raw = wire.encode_parent_replay_value_v1(request)
+    path = directory / "closure.request"
+    path.write_bytes(raw)
+    result, receipt = release_fixture.run_cli(
+        ["validate-closure", "--request", str(path), "--request-sha256", fixture.sha(raw)],
+        cwd=directory, direct=True,
+    )
+    assert result.returncode == 0 and receipt["status"] == "success"
+    assert receipt["closure"]["local_replay_complete"] is True
+    assert receipt["closure"]["release_ready"] is False
+    assert receipt["source_semantics_verified"] is False
+    return result.stdout.encode("utf-8")
+
+
+@pytest.mark.parametrize("domain", ("v2", "v3"))
+@pytest.mark.parametrize(("placement", "blocker"), [
+    ("sole-review-attachment",
+     "whole_body_and_independent_process_evidence_required_for_each_review_obligation"),
+    ("definition-use", "definition_or_cross_reference_process_evidence_missing_or_changed"),
+    ("supplemental", None),
+])
+def test_short_release_cli_receipt_requires_independent_meaning_evidence(
+        sibling, v2_saved, mixed_case, short_release_cli_receipt, domain, placement, blocker):
+    case = cloned(v2_saved[0]) if domain == "v2" else mixed_case
+    _assess_review_attachment(sibling, case, domain, "short-release-cli-receipt",
+                              short_release_cli_receipt, placement, blocker)
 
 
 @pytest.fixture(scope="module")

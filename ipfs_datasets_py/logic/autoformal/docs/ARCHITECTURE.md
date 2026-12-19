@@ -466,6 +466,21 @@ This is a consistency check on saved local decisions. To establish the
 provenance of a new proof, retain the original request and checker
 evidence together with the result.
 
+## Reopen a document in the same session
+
+A clause ID can outlive its wording. [AutoformalSession](../__init__.py)
+keeps a private copy of the instrument for each document ID. A change to
+the text, jurisdiction, document type, segmentation, source coordinates
+or repeal edges retires that document’s rows, vocabulary, temporal data
+and repair attempts. An identical reopen or a workflow mark preserves
+the retry limit. The same check applies to shared document stores.
+
+A successful cycle must identify the current request and reproduce each
+displayed rule in order, including its rendering, offsets and temporal
+records. The session checks the source and rule again after consuming
+a callback result. A content ID in a clause or supervisor receipt is a
+diagnostic reference. It confers no proof, review or completion authority.
+
 ## Preserve source release and evaluation identity
 
 The U.S. Code scraper uses the [House catalog](https://uscode.house.gov/download.html)
@@ -1223,6 +1238,14 @@ extraction must reproduce the original records. This matters when an
 exception is also inside the parser span of a condition. If a unique
 reading cannot be recovered, strict compilation abstains. Explicit
 partial output must disclose the unsupported meaning.
+
+An attached scope limit can follow the action, as in ‘file notice to the
+extent practicable’. The compiler and renderer withhold the flat rule
+when this limit, ‘insofar as’, or ‘in the absence of’ would otherwise
+become part of an opaque action or object. The compiler checks the
+same limit on a continuation line against the preceding parsed duty
+span. A full stop or a blank line separates that check from the
+earlier duty. Quoted document titles retain their literal text.
 
 The [source-withheld renderer](../../legal_ir/canonical_decompiler.py)
 checks generated prose for hidden clauses, negated actors, reassigned

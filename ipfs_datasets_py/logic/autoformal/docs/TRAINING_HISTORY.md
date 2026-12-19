@@ -5220,3 +5220,24 @@ saved replay reproduced the prior comparison fields and verified the
 terminal reasons. These fictional cases measure the software route and
 recorded runtime. The [verified zero-step recovery kit](https://huggingface.co/Publicus/legal-ir-autoencoder/tree/a39be5e6d18045e3b4de30b09c930e5388198707/recovery/smollm2-135m-instruct-zero-step/1578e7bd-c4e03788)
 includes the model and empty optimizer state.
+
+### Source-bound SmolLM2 zero-step checkpoint refresh
+
+The existing offline importer loaded the pinned 135M SmolLM2 vendor weights
+against Datasets `81ec6fb0b0f5c38c74590fd189ec021f45adf0c7`. The 8,192-position
+checkpoint round-tripped all 134,515,008 parameter values bit for bit. Adam
+state was empty, with zero forward or optimizer steps. The historical
+migration still projects the exact archived source bytes. Both previously
+published and optimized workers reject the historical terminal target when
+called with their current source identities.
+
+### Check the zero-step restore origin
+
+The strict loader refused the `81ec6fb0` checkpoint in another checkout before
+its first forward. A tokenizer-only probe reproduced the mismatch using
+byte-identical worker and tokenizer inputs. The existing origin proof verified
+all five wrapper methods and the current file identities, found equal tokenizer
+semantics, and refused a changed truncation option. A fresh fictional fixture
+replayed at the original checkpoint origin. The next two attempts expired while
+waiting for an existing resource lease. A qualified inference-only relocation
+procedure and a fresh generation trace remain open.

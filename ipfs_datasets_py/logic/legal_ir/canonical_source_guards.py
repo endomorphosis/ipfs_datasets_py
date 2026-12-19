@@ -26,6 +26,7 @@ _APPROVAL_REQUIREMENT = re.compile(
 )
 
 _CONDITION_HEAD = r"(?:if|when(?:ever)?|where|provided\s+that)"
+_SCOPE_LIMIT_HEAD = r"(?:in\s+the\s+absence\s+of|insofar\s+as|to\s+the\s+extent)\b(?=\s+\S)"
 _UNREPRESENTED_CONDITION = re.compile(
     rf"\b(?:(?P<additive>not)\s+)?only\s+{_CONDITION_HEAD}\b"
     r"|\b(?:even\s+if|(?:as|so)\s+long\s+as|irrespective\s+of)\b"
@@ -34,10 +35,16 @@ _UNREPRESENTED_CONDITION = re.compile(
     r"|\b(?P<punctuated_biconditional>if\s*[,–—]\s*and\s+only\s+if\s*[,–—])"
     r"|\b(?P<modified_proviso>provided(?:\s+(?:however|further|always)\s+that\b"
     r"|\s*,\s*however\s*,(?:\s+that\b)?))"
-    # A fronted exception cannot become an ordinary condition or disappear.
+    # These clause heads can restrict either a preceding or a following act.
+    rf"|\b{_SCOPE_LIMIT_HEAD}"
+    # Other exception cues can be ordinary words outside a fronted clause.
     r"|\b(?P<fronted_restriction>whether\s+or\s+not|save\s+(?:if|when(?:ever)?|where)"
-    r"|(?:barring|absent|in\s+the\s+absence\s+of|insofar\s+as|to\s+the\s+extent)(?=\s+\S))\b"
+    r"|(?:barring|absent)(?=\s+\S))\b"
     r"|(?:\A|(?<=[.!?;]))[^\S\r\n]*otherwise(?=[^\S\r\n]*,)",
+    re.IGNORECASE,
+)
+_WRAPPED_SCOPE_LIMIT = re.compile(
+    rf"[^\S\r\n]*(?:,[^\S\r\n]*)?(?:\r\n?|\n)[^\S\r\n]*{_SCOPE_LIMIT_HEAD}",
     re.IGNORECASE,
 )
 _SUBJECT_TO = re.compile(r"subject\s+to\b", re.IGNORECASE)
@@ -639,6 +646,14 @@ def has_deemed_predicate(source_text: object, *, field_spans: object) -> bool:
     modal = _local_span(field_spans.get("modal"), len(source_text))
     match = _POST_MODAL_DEEMED.match(source_text, modal[1]) if modal is not None else None
     return match is not None and not any(_quoted_mask(source_text)[match.start():match.end()])
+
+
+def wrapped_scope_limit_end(source: str, position: int, *, quoted: bytearray) -> int | None:
+    """Find an attached limit split off the preceding parsed source span."""
+    match = _WRAPPED_SCOPE_LIMIT.match(source, position)
+    if match is not None and not any(quoted[match.start():match.end()]):
+        return match.end()
+    return None
 
 
 def drops_alternative_clause(observed: str, projected: str) -> bool:

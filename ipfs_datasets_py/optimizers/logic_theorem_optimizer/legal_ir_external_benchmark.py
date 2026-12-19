@@ -640,13 +640,21 @@ def load_external_expert_benchmark_packets(
 ) -> tuple[ExternalLegalExpertBenchmarkPacket, ...]:
     """Load a JSONL file of external expert benchmark packets."""
 
+    def unique_reference_fields(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        fields: dict[str, Any] = {}
+        for key, value in pairs:
+            if key in fields:
+                raise LegalIRExternalBenchmarkError(f"duplicate benchmark reference field {key!r}")
+            fields[key] = value
+        return fields
+
     packets: list[ExternalLegalExpertBenchmarkPacket] = []
     source = Path(path)
     for line_number, line in enumerate(source.read_text(encoding="utf-8").splitlines(), start=1):
         if not line.strip():
             continue
         try:
-            payload = json.loads(line)
+            payload = json.loads(line, object_pairs_hook=unique_reference_fields)
             if not isinstance(payload, Mapping):
                 raise LegalIRExternalBenchmarkError("line is not a JSON object")
             packets.append(ExternalLegalExpertBenchmarkPacket.from_mapping(payload))
