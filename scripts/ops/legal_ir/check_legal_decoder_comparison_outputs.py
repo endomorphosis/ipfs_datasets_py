@@ -2,8 +2,10 @@
 """Build comparison predictions using generated structure and source bindings.
 
 Preflight joins the saved generation to the frozen checkpoint and ordered
-challenge inputs before selection. Selection uses no canonical references
-or semantic scores. Every challenge row is accounted for, and the exact
+challenge inputs before selection. Current comparisons replay saved tokens
+with the frozen checkpoint codec. Historical v1 retains its receipt checks.
+Selection uses no canonical references or semantic scores. Every challenge
+row is accounted for, and the exact
 ``lake build legal`` gate receives only the supported, unqualified deontic
 fragment. Build success measures representation compilation.
 """
@@ -71,10 +73,22 @@ def _digest_pin(value, label):
     return value
 
 
-def _comparison_checkpoints(directory, summary, latent_package_path, pins, *, prepared_sha256):
+def _read_checkpoint_codec(path, expected_sha256, pins, owner, label):
+    checkpoint, pins[path] = _read_snapshot(
+        path, max_bytes=owner.MAX_BYTES, expected_sha256=expected_sha256, label=label)
+    require(type(checkpoint) is dict and checkpoint.get("schema") == owner.SCHEMA
+            and owner.checkpoint_digest(checkpoint) == expected_sha256,
+            label + " canonical identity differs")
+    return checkpoint.get("codec")
+
+
+def _comparison_checkpoints(directory, summary, latent_package_path, pins, *,
+                            prepared_sha256, source_checkpoint_path=None):
     """Join the completed comparison to its plan and frozen model identities."""
     from ipfs_datasets_py.logic.formalization.autoencoder import legal_384_package
-    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import modal_latent_formula
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import (
+        legal_formula_codec, legal_formula_learning, legal_hybrid_formula, modal_latent_formula,
+    )
     from scripts.ops.legal_ir.compare_legal_decoder_architectures import ARMS, LEGACY_SCHEMA, SCHEMA as comparison_schema
 
     schema = summary.get("schema")
@@ -125,10 +139,24 @@ def _comparison_checkpoints(directory, summary, latent_package_path, pins, *, pr
         "existing_source": ("source", source_sha256),
         "existing_latent": ("latent", formula_sha256),
     }
+    codecs = {}
+    if schema == comparison_schema:
+        source_path = source_checkpoint_path or source_ref.get("path")
+        require(type(source_path) is str and bool(source_path), "source checkpoint path required")
+        codecs["existing_source"] = _read_checkpoint_codec(
+            Path(source_path).resolve(), source_sha256, pins, legal_formula_learning, "source checkpoint")
+        codecs["existing_latent"] = formula.get("codec")
     for row in frozen:
         name = f"{row['arm']}-{row['seed']}"
-        checkpoints[name] = ("hybrid", _digest_pin(row["checkpoint"].get("sha256"), "hybrid checkpoint"))
-    return checkpoints, plan, package_path
+        checkpoint_sha256 = _digest_pin(row["checkpoint"].get("sha256"), "hybrid checkpoint")
+        checkpoints[name] = ("hybrid", checkpoint_sha256)
+        if schema == comparison_schema:
+            codecs[name] = _read_checkpoint_codec(
+                directory / name / "checkpoint.json", checkpoint_sha256, pins, legal_hybrid_formula,
+                "hybrid checkpoint")
+    for codec in codecs.values():
+        legal_formula_codec.validate_codec(codec)
+    return checkpoints, codecs, plan, package_path
 
 
 def _generation_rows(generation, source_rows, *, kind, checkpoint_sha256, dimension):
@@ -221,6 +249,7 @@ def select_candidates(source_rows, generated_rows, *, toolchain):
 def run(args):
     from ipfs_datasets_py.logic.autoformal.legal_pilot_lake import MAX_ROWS, build_legal_pilot
     from ipfs_datasets_py.logic.formalization.autoencoder import legal_384_package
+    from scripts.ops.legal_ir.summarize_legal_decoder_comparison import _validate_saved_token_traces
     run_directory = Path(args.run_directory).resolve()
     output = Path(args.output_directory).resolve()
     require(not output.exists(), "fresh output directory required")
@@ -230,8 +259,9 @@ def run(args):
     prepared, prepared_sha256 = _read_snapshot(prepared_path)
     require(type(summary.get("runs")) is list and bool(summary["runs"]), "completed comparison runs required")
     pins = {summary_path: summary_sha256, prepared_path: prepared_sha256, Path(__file__).resolve(): sha(__file__)}
-    checkpoints, plan, package_path = _comparison_checkpoints(
-        run_directory, summary, getattr(args, "latent_package", None), pins, prepared_sha256=prepared_sha256)
+    checkpoints, codecs, plan, package_path = _comparison_checkpoints(
+        run_directory, summary, getattr(args, "latent_package", None), pins, prepared_sha256=prepared_sha256,
+        source_checkpoint_path=getattr(args, "source_checkpoint", None))
     source_rows = prepared["challenge"]
     dimension = plan["latent_contract"]["dimension"]
     require(type(dimension) is int and dimension == 384, "comparison latent dimension differs")
@@ -252,6 +282,8 @@ def run(args):
         predictions, pins[predictions_path] = _read_snapshot(predictions_path)
         rows = _generation_rows(predictions.get("generation"), source_rows, kind=kind,
                                 checkpoint_sha256=checkpoint_sha256, dimension=dimension)
+        if name in codecs:
+            _validate_saved_token_traces(rows, codecs[name], require_decoded_tokens=True)
         generations.append((name, checkpoint_sha256, rows))
     require(names == checkpoints.keys(), "completed comparison model coverage differs")
     selections = [
@@ -307,6 +339,8 @@ def main(argv=None):
     parser.add_argument("--run-directory", required=True)
     parser.add_argument("--output-directory", required=True)
     parser.add_argument("--latent-package", help="Local copy matching the latent package SHA-256 in the frozen plan")
+    parser.add_argument("--source-checkpoint",
+                        help="Local copy matching the source checkpoint SHA-256 in the frozen plan")
     parser.add_argument("--toolchain", required=True)
     parser.add_argument("--lake-executable", required=True)
     parser.add_argument("--timeout-seconds", type=float, default=60)

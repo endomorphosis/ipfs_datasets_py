@@ -353,7 +353,9 @@ def build_comparison_case(tmp_path, comparison_schema=comparison.SCHEMA):
     from types import SimpleNamespace
 
     from ipfs_datasets_py.logic.formalization.autoencoder import legal_384_package
-    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import modal_latent_formula
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import (
+        legal_formula_codec, legal_formula_learning, legal_hybrid_formula, modal_latent_formula,
+    )
 
     directory = tmp_path / "comparison"
     directory.mkdir()
@@ -368,13 +370,25 @@ def build_comparison_case(tmp_path, comparison_schema=comparison.SCHEMA):
     challenge[0]["source_sha256"] = hashlib.sha256(challenge[0]["source_text"].encode()).hexdigest()
     prepared_ref = comparison.write(directory / "prepared-inputs.json", {"challenge": challenge})
 
+    current = comparison_schema == comparison.SCHEMA
+    names = ["existing_source", "existing_latent", *(f"{arm}-7" for arm in comparison.ARMS)]
+    codec = legal_formula_codec.fit_codec([
+        {"id": name, "source_text": challenge[0]["source_text"], "canonical_ir": rule(object=name)}
+        for name in [*names, "different result"]
+    ])
     latent_checkpoint = {"schema": modal_latent_formula.SCHEMA, "model_state": {"fixture": [1.0]}}
+    if current:
+        latent_checkpoint["codec"] = codec
     package = directory / "inert-package.json"
     package.write_bytes(legal_384_package._raw({
         "schema": legal_384_package.SCHEMA,
         "formula_checkpoint": latent_checkpoint,
     }))
-    source_pin = comparison.digest({"model_state": {"fixture": [0.0]}})
+    source_path = directory / "source-checkpoint.json"
+    source_checkpoint = {"schema": legal_formula_learning.SCHEMA, "codec": codec, "model_state": {"fixture": [0.0]}}
+    if current:
+        source_path.write_bytes(legal_formula_learning._raw(source_checkpoint))
+    source_pin = legal_formula_learning.checkpoint_digest(source_checkpoint)
     latent_pin = modal_latent_formula.checkpoint_digest(latent_checkpoint)
     frozen = []
     models = {
@@ -383,9 +397,15 @@ def build_comparison_case(tmp_path, comparison_schema=comparison.SCHEMA):
     }
     for i, arm in enumerate(comparison.ARMS, start=2):
         name = f"{arm}-7"
-        checkpoint_pin = comparison.digest({"model_state": {"fixture": [float(i)]}})
+        folder = directory / name
+        folder.mkdir()
+        checkpoint_path = folder / "checkpoint.json"
+        checkpoint = {"schema": legal_hybrid_formula.SCHEMA, "codec": codec, "model_state": {"fixture": [float(i)]}}
+        if current:
+            checkpoint_path.write_bytes(legal_hybrid_formula._raw(checkpoint))
+        checkpoint_pin = legal_hybrid_formula.checkpoint_digest(checkpoint)
         entry = {"arm": arm, "seed": 7, "checkpoint": {
-            "path": str(directory / name / "checkpoint.json"), "sha256": checkpoint_pin,
+            "path": str(checkpoint_path), "sha256": checkpoint_pin,
         }}
         frozen.append(entry)
         models[name] = ("hybrid", checkpoint_pin, entry)
@@ -393,7 +413,7 @@ def build_comparison_case(tmp_path, comparison_schema=comparison.SCHEMA):
     frozen_ref = comparison.write(directory / "frozen-heads.json", frozen)
     plan = {
         "schema": comparison_schema,
-        "source_checkpoint": {"path": "unneeded-source-checkpoint.json", "sha256": source_pin},
+        "source_checkpoint": {"path": str(source_path), "sha256": source_pin},
         "latent_package": {"path": str(package), "sha256": comparison.sha(package)},
         "latent_contract": {"dimension": 384, "representation_id": "published_legal384_learned_projection/v1",
                             "encoder_sha256": comparison.sha(package)},
@@ -412,7 +432,7 @@ def build_comparison_case(tmp_path, comparison_schema=comparison.SCHEMA):
     }
     for name, (kind, checkpoint_pin, entry) in models.items():
         folder = directory / name
-        folder.mkdir()
+        folder.mkdir(exist_ok=True)
         prediction = {
             "source_sha256": challenge[0]["source_sha256"],
             "status": "decoded",
@@ -422,6 +442,8 @@ def build_comparison_case(tmp_path, comparison_schema=comparison.SCHEMA):
         }
         if kind == "latent":
             prediction["id"] = challenge[0]["id"]
+        if current:
+            prediction["generated_token_ids"] = legal_formula_codec.encode_target(codec, prediction["canonical_ir"])
         if kind != "source":
             vector_key = "raw_latent" if kind == "latent" else "latent"
             prediction["latent_sha256"] = comparison.digest(challenge[0][vector_key])
@@ -494,6 +516,45 @@ def test_comparison_build_refuses_other_checkpoint_predictions(tmp_path, monkeyp
     assert not Path(args.output_directory).exists()
 
 
+@pytest.mark.parametrize(("model", "damage", "reason"), [
+    ("existing_source", "candidate", "token trace differs"),
+    ("existing_latent", "candidate", "token trace differs"),
+    ("hybrid_ce-7", "candidate", "token trace differs"),
+    ("hybrid_ce-7", "missing_trace", "token trace missing"),
+    ("hybrid_ce-7", "invalid_trace", "token trace does not decode"),
+    ("existing_source", "checkpoint", "source checkpoint SHA-256 differs"),
+    ("hybrid_ce-7", "checkpoint", "hybrid checkpoint SHA-256 differs"),
+])
+def test_current_comparison_build_replays_frozen_token_traces_before_preparation(
+        tmp_path, monkeypatch, model, damage, reason):
+    from scripts.ops.legal_ir import check_legal_decoder_comparison_outputs as checker
+
+    args, directory, _ = build_comparison_case(tmp_path)
+    if damage == "checkpoint":
+        checkpoint = (directory / "source-checkpoint.json" if model == "existing_source"
+                      else directory / model / "checkpoint.json")
+        checkpoint.write_bytes(checkpoint.read_bytes() + b"\n")
+    else:
+        path = directory / model / "challenge.json"
+        payload = comparison.read(path)
+        generation = payload["generation"]
+        for row in (generation["rows"][0], generation["reports"][0]["rows"][0]):
+            if damage == "candidate":
+                row["canonical_ir"] = rule(object="different result")
+            elif damage == "missing_trace":
+                del row["generated_token_ids"]
+            else:
+                row["generated_token_ids"][-1] = 100_000
+        path.write_text(json.dumps(payload), encoding="utf-8")
+    prepared, builds = record_comparison_preparation(monkeypatch)
+
+    with pytest.raises(ValueError, match=reason):
+        checker.run(args)
+
+    assert prepared == builds == []
+    assert not Path(args.output_directory).exists()
+
+
 @pytest.mark.parametrize(("damage", "reason"), [
     ("detached_rows", "generation rows"),
     ("projected_vector", "generation vector"),
@@ -539,19 +600,24 @@ def test_comparison_build_refuses_unbound_generation_before_preparation(tmp_path
 
 
 @pytest.mark.parametrize(("schema", "relocate"), [
-    (comparison.SCHEMA, False),
-    (comparison.SCHEMA, True),
-    (comparison.LEGACY_SCHEMA, False),
-], ids=["current", "relocated-package", "historical-v1"])
+    (comparison.SCHEMA, None),
+    (comparison.SCHEMA, "latent"),
+    (comparison.LEGACY_SCHEMA, None),
+    (comparison.SCHEMA, "source"),
+], ids=["current", "relocated-package", "historical-v1", "relocated-source"])
 def test_comparison_build_accepts_checkpoint_bound_wire(tmp_path, monkeypatch, schema, relocate):
     from scripts.ops.legal_ir import check_legal_decoder_comparison_outputs as checker
 
     args, directory, models = build_comparison_case(tmp_path, schema)
     package = directory / "inert-package.json"
+    source_checkpoint = directory / "source-checkpoint.json"
     expected_package_sha256 = comparison.sha(package)
-    if relocate:
+    if relocate == "latent":
         package = package.rename(tmp_path / "restored-inert-package.json")
         args.latent_package = str(package)
+    elif relocate == "source":
+        source_checkpoint = source_checkpoint.rename(tmp_path / "restored-source-checkpoint.json")
+        args.source_checkpoint = str(source_checkpoint)
     prepared, builds = record_comparison_preparation(monkeypatch)
 
     result = checker.run(args)
@@ -562,6 +628,10 @@ def test_comparison_build_accepts_checkpoint_bound_wire(tmp_path, monkeypatch, s
         name: identity[1] for name, identity in models.items()
     }
     assert result["input_sha256"][str(package)] == expected_package_sha256
+    if schema == comparison.SCHEMA:
+        assert result["input_sha256"][str(source_checkpoint)] == models["existing_source"][1]
+        assert all(result["input_sha256"][entry["checkpoint"]["path"]] == pin
+                   for kind, pin, entry in models.values() if kind == "hybrid")
     assert all(row["challenge_count"] == row["excluded_count"] == 1 for row in result["models"])
     assert not result["admitted"] and not result["sealed_target_files_opened"]
 
