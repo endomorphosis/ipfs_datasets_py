@@ -356,6 +356,15 @@ evidence ID, rebuilds the compiler change specification, and checks the
 original task ID. The verifier keeps a copy of the proof map it submitted.
 Clearing the caller's copy leaves the original receipts intact.
 
+The Leanstral shadow runner gives the encoder its own copy of the legal
+sample. It builds the prompt and projection from one observation of the
+selected features and keeps the original prover signal. It checks the
+complete sample, including the embedding, before sending the prompt and
+before accepting feedback. If the sample changes during generation, the
+runner saves the response without starting a proof check. If it changes
+during verification, the runner keeps any returned proof receipts and
+withholds trusted guidance and reward.
+
 Guidance can use a successful validation only with the task, proposal
 and receipt contents that produced it. The verifier keeps this link in
 memory. A saved diagnostic remains readable but cannot grant trust on
