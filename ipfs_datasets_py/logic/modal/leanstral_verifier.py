@@ -614,7 +614,6 @@ class LeanstralAuditVerifier:
             compiled = self._compile_example(
                 example,
                 request=request,
-                single_example=len(reference_examples) == 1,
                 index=index,
             )
             compiler_checks.append(compiled["compiler_check"])
@@ -701,7 +700,6 @@ class LeanstralAuditVerifier:
         example: LegalSample | Mapping[str, Any],
         *,
         request: LeanstralAuditRequest,
-        single_example: bool,
         index: int,
     ) -> Dict[str, Any]:
         reference = _normalize_reference_example(example)
@@ -712,29 +710,33 @@ class LeanstralAuditVerifier:
         compiler_reasons: List[str] = []
         request_spans = {}
         request_format = "raw_span_v1"
-        if single_example:
-            # A supplied witness cannot replace the audit request's commitments.
-            pinned_hash = str(request.evidence.get("modal_ir_hash", "")).strip()
-            if pinned_hash:
-                if expected_hash and pinned_hash != expected_hash:
-                    compiler_reasons.append("conflicting_expected_modal_ir_hash")
-                expected_hash = pinned_hash
-            raw_spans = request.evidence.get("source_span_hashes")
-            if raw_spans is not None and not isinstance(raw_spans, Mapping):
-                compiler_reasons.append("invalid_source_span_hashes")
-            elif raw_spans:
-                request_format = str(request.evidence.get("source_span_hash_format") or "raw_span_v1")
-                if not expected_spans:
-                    expected_spans = dict(raw_spans)
-                    source_span_hash_format = request_format
-                elif request_format != source_span_hash_format:
-                    # Packet attestations include offsets and formula identity.
-                    # Replay both encodings against the very same source.
-                    request_spans = dict(raw_spans)
-                    if set(request_spans) != set(expected_spans):
-                        compiler_reasons.append("conflicting_source_span_hashes")
-                elif dict(raw_spans) != expected_spans:
+        # A request-level commitment applies to every witness, including
+        # repeated examples. Per-example evidence may add independent checks.
+        pinned_hash = str(request.evidence.get("modal_ir_hash", "")).strip()
+        if pinned_hash:
+            if expected_hash and pinned_hash != expected_hash:
+                compiler_reasons.append("conflicting_expected_modal_ir_hash")
+            expected_hash = pinned_hash
+        raw_spans = request.evidence.get("source_span_hashes")
+        if raw_spans is not None and not isinstance(raw_spans, Mapping):
+            compiler_reasons.append("invalid_source_span_hashes")
+        elif raw_spans:
+            request_format = str(request.evidence.get("source_span_hash_format") or "raw_span_v1")
+            if not expected_spans:
+                expected_spans = dict(raw_spans)
+                source_span_hash_format = request_format
+            elif request_format != source_span_hash_format:
+                # Packet attestations include offsets and formula identity.
+                # Replay both encodings against the very same source.
+                request_spans = dict(raw_spans)
+                if set(request_spans) != set(expected_spans):
                     compiler_reasons.append("conflicting_source_span_hashes")
+            elif dict(raw_spans) != expected_spans:
+                compiler_reasons.append("conflicting_source_span_hashes")
+
+        for spans, encoding in ((expected_spans, source_span_hash_format), (request_spans, request_format)):
+            if spans and encoding.strip().lower() not in {"raw_span_v1", "introspection_packet_v1"}:
+                compiler_reasons.append("unsupported_source_span_hash_format")
 
         sample = reference["sample"]
         if sample is None:
@@ -1263,37 +1265,52 @@ def verify_leanstral_audit_hammer_candidates(
             trusted=False,
             reasons=("missing_drafted_logic_candidates",),
         )
-    semantic_context = (
-        request.evidence.get("semantic_context") if isinstance(request.evidence, Mapping) else None
-    )
+    audit_validation = validate_leanstral_audit_response(request, response)
+    if not audit_validation.accepted:
+        return LeanstralHammerVerificationReport(
+            task_id=request.request_id,
+            proposal_task_id="",
+            accepted=False,
+            trusted=False,
+            reasons=tuple(audit_validation.reasons) or ("audit_schema_rejected",),
+        )
+    semantic_context = request.evidence.get("semantic_context")
     semantic_context = dict(semantic_context) if isinstance(semantic_context, Mapping) else {}
     target_sample_id = str(semantic_context.get("sample_id") or "").strip()
-    ordered_examples = sorted(
-        examples,
-        key=lambda example: (
-            0 if _normalized_example_sample_id(example) == target_sample_id else 1,
-            _normalized_example_sample_id(example),
-        ),
-    )
     audit_verifier = LeanstralAuditVerifier(verifier_config)
     sample: Optional[LegalSample] = None
     compile_reasons: List[str] = []
-    for index, example in enumerate(ordered_examples):
-        compiled = audit_verifier._compile_example(
-            example,
-            request=request,
-            single_example=len(ordered_examples) == 1,
-            index=index,
-        )
+    # The public entry point can be called without the worker's preceding audit.
+    # Replay all supplied copies before sending even one obligation to Hammer.
+    for index, example in enumerate(sorted(examples, key=_normalized_example_sample_id)):
+        compiled = audit_verifier._compile_example(example, request=request, index=index)
         compiler_check = compiled["compiler_check"]
-        if not compiler_check.accepted:
-            compile_reasons.extend(compiler_check.reasons)
-            continue
+        compile_reasons.extend(
+            _failed_deterministic_reasons((compiler_check,), compiled["span_checks"])
+        )
         candidate_sample = compiled.get("sample")
-        if isinstance(candidate_sample, LegalSample):
+        if not isinstance(candidate_sample, LegalSample):
+            continue
+        if target_sample_id and candidate_sample.sample_id != target_sample_id:
+            if _normalized_example_sample_id(example) == target_sample_id:
+                compile_reasons.append("audit_sample_id_mismatch")
+            continue
+        if sample is None:
             sample = candidate_sample
-            break
-    if sample is None:
+        # Resolve the target from the recompiled sample, never just a caller label.
+        # A different example in the same cluster need not share these local pins.
+        if sample.sample_id == candidate_sample.sample_id:
+            for field, digest in (
+                ("modal_ir_hash", compiler_check.actual_modal_ir_hash),
+                ("source_text_hash", hashlib.sha256(candidate_sample.text.encode("utf-8")).hexdigest()),
+            ):
+                for prefix in ("expected_", "actual_"):
+                    pinned = semantic_context.get(prefix + field)
+                    if pinned and pinned != digest:
+                        compile_reasons.append(f"semantic_context_{prefix}{field}_mismatch")
+    if sample is None and target_sample_id:
+        compile_reasons.append("missing_recompiled_target_sample")
+    if compile_reasons or sample is None:
         return LeanstralHammerVerificationReport(
             task_id=request.request_id,
             proposal_task_id="",

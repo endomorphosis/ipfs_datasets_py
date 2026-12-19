@@ -2,6 +2,14 @@
 
 from __future__ import annotations
 
+import copy
+import hashlib
+from dataclasses import replace
+
+import pytest
+
+from ipfs_datasets_py.logic.modal import leanstral_verifier as owner
+
 from ipfs_datasets_py.logic.integration.reasoning.hammer import (
     CallableHammerBackendRunner,
     HammerBackendResult,
@@ -355,7 +363,7 @@ def test_leanstral_hammer_verifier_keeps_failed_reconstruction_untrusted() -> No
     assert report.candidate_results[0].verified_guidance == ()
 
 
-def test_audit_candidates_are_recompiled_and_sent_through_hammer() -> None:
+def _candidate_audit():
     sample = build_us_code_sample(
         title="5",
         section="552",
@@ -417,11 +425,14 @@ def test_audit_candidates_are_recompiled_and_sent_through_hammer() -> None:
             "witness": None,
         }
     )
+    return sample, request, response
 
-    report = verify_leanstral_audit_hammer_candidates(
+
+def _verify_candidate_audit(request, response, examples, calls=None):
+    return verify_leanstral_audit_hammer_candidates(
         request,
         response,
-        examples=[sample],
+        examples=examples,
         verifier_config=LeanstralVerifierConfig(
             canonical_recompile_backend="packet_canonical",
         ),
@@ -432,8 +443,13 @@ def test_audit_candidates_are_recompiled_and_sent_through_hammer() -> None:
                 timeout_seconds=1,
             )
         ),
-        backends=[_proved_backend()],
+        backends=[_proved_backend(calls)],
     )
+
+
+def test_audit_candidates_are_recompiled_and_sent_through_hammer() -> None:
+    sample, request, response = _candidate_audit()
+    report = _verify_candidate_audit(request, response, [sample])
 
     assert report.accepted is True
     assert report.trusted is True
@@ -445,3 +461,117 @@ def test_audit_candidates_are_recompiled_and_sent_through_hammer() -> None:
         if check.checker_name == "leanstral_hammer_candidate_contract"
     )
     assert contract_check.details["grounding_match_count"] >= 2
+
+
+@pytest.mark.parametrize("case", [
+    "matched", "repeated", "wrong-modal", "wrong-spans", "wrong-packet", "wrong-local-span",
+    "missing-target", "foreign-response", "foreign-obligation",
+])
+def test_audit_candidates_cannot_replace_bound_examples(case):
+    sample, request, response = _candidate_audit()
+    evidence = copy.deepcopy(request.evidence)
+    spans = owner._source_span_hashes_for_sample(sample)
+    examples = [sample, sample] if case in {"repeated", "wrong-modal", "wrong-spans"} else [sample]
+    if case == "wrong-local-span":
+        spans[next(iter(spans))] = "0" * 64
+        examples = [dict(
+            example_id=sample.sample_id, title=sample.title, section=sample.section,
+            text=sample.text, citation=sample.citation, modal_ir_hash=sample.modal_ir.canonical_hash(),
+            source_span_hashes=spans,
+        )]
+    else:
+        if case == "wrong-packet":
+            spans = {
+                formula.formula_id: owner._source_span_attestation_hash(sample, formula)
+                for formula in sample.modal_ir.formulas
+            }
+            evidence["source_span_hash_format"] = "introspection_packet_v1"
+        if case in {"wrong-spans", "wrong-packet"}:
+            spans[next(iter(spans))] = "0" * 64
+        evidence["source_span_hashes"] = spans
+        evidence["modal_ir_hash"] = "0" * 64 if case == "wrong-modal" else sample.modal_ir.canonical_hash()
+    if case == "missing-target":
+        evidence["semantic_context"]["sample_id"] = "unavailable-sample"
+    request = LeanstralAuditRequest.build(
+        evidence=evidence, prompt="audit", model="Leanstral", proof_obligation_ids=request.proof_obligation_ids,
+    )
+    response = replace(response, request_id=request.request_id)
+    if case == "foreign-response":
+        response = replace(response, request_id="unrelated-request")
+    if case == "foreign-obligation":
+        response = replace(response, proof_obligation_ids=("unrelated-obligation",))
+    calls = []
+    report = _verify_candidate_audit(request, response, examples, calls)
+    expected = case in {"matched", "repeated"}
+    assert report.accepted is expected
+    assert report.trusted is expected
+    assert bool(calls) is expected
+    if not expected:
+        assert report.reasons
+        assert not report.candidate_results
+
+
+@pytest.mark.parametrize("case", [
+    "matching-packet", "unrelated-companion", "matching-context",
+    "expected_source_text_hash", "actual_source_text_hash", "expected_modal_ir_hash",
+    "actual_modal_ir_hash", "unknown-span-format", "mislabeled-source",
+    "bad-earlier-copy", "bad-later-copy", "foreign-cache",
+])
+def test_hammer_audit_checks_selected_source_and_each_copy(case):
+    sample, request, response = _candidate_audit()
+    evidence = copy.deepcopy(request.evidence)
+    context = evidence["semantic_context"]
+    text_hash = hashlib.sha256(sample.text.encode("utf-8")).hexdigest()
+    for prefix in ("expected_", "actual_"):
+        context[prefix + "source_text_hash"] = text_hash
+        context[prefix + "modal_ir_hash"] = sample.modal_ir.canonical_hash()
+    if case in context:
+        context[case] = "0" * 64
+
+    examples = [sample]
+    if case == "matching-packet":
+        evidence.update(
+            source_span_hash_format="introspection_packet_v1",
+            source_span_hashes={
+                formula.formula_id: owner._source_span_attestation_hash(sample, formula)
+                for formula in sample.modal_ir.formulas
+            },
+        )
+    elif case == "unknown-span-format":
+        evidence.update(
+            source_span_hash_format="unrecognized",
+            source_span_hashes=owner._source_span_hashes_for_sample(sample),
+        )
+    elif case == "unrelated-companion":
+        examples.insert(0, build_us_code_sample(title="1", section="1", text="The clerk shall file reports."))
+    elif case == "mislabeled-source":
+        context["sample_id"] = "other-sample"
+        examples = [dict(
+            sample_id="other-sample", title=sample.title, section=sample.section,
+            text=sample.text, citation=sample.citation, modal_ir_hash=sample.modal_ir.canonical_hash(),
+            source_span_hashes=owner._source_span_hashes_for_sample(sample),
+        )]
+    elif case in {"bad-earlier-copy", "bad-later-copy"}:
+        spans = owner._source_span_hashes_for_sample(sample)
+        spans[next(iter(spans))] = "0" * 64
+        examples.insert(0 if case == "bad-earlier-copy" else 1, dict(
+            sample_id=sample.sample_id, title=sample.title, section=sample.section,
+            text=sample.text, citation=sample.citation, modal_ir_hash=sample.modal_ir.canonical_hash(),
+            source_span_hashes=spans,
+        ))
+    request = LeanstralAuditRequest.build(
+        evidence=evidence, prompt="audit", model="Leanstral", proof_obligation_ids=request.proof_obligation_ids,
+    )
+    response = replace(response, request_id=request.request_id, request_cache_key=request.cache_key)
+    assert owner.validate_leanstral_audit_response(request, response).accepted
+    if case == "foreign-cache":
+        response = replace(response, request_cache_key="0" * 64)
+    calls = []
+    report = _verify_candidate_audit(request, response, examples, calls)
+    expected = case in {"matching-packet", "unrelated-companion", "matching-context"}
+    assert report.accepted is expected
+    assert report.trusted is expected
+    assert bool(calls) is expected
+    if not expected:
+        assert report.reasons
+        assert not report.candidate_results

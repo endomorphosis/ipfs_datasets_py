@@ -1,5 +1,15 @@
 # Current handoff
 
+## Check audit evidence before proof dispatch
+
+[LIR-14 and LIR-22](ARCHITECTURE.md#leanstral-audits-and-submitted-proofs)
+now keep request hashes in force for multiple examples. Direct Hammer
+verification checks the response, recompiled target and source evidence
+before calling a backend. The 35 focused software cases include 23 prior
+false acceptances. Matching packet attestations, repeated valid examples
+and independently identified companions still pass. These tests use
+fictional backends and give no new Lean or statutory credit.
+
 ## Check punctuation before crediting a round trip
 
 The [separated-period comparison](guides/uscode_source_coordinates.md#preserving-a-space-before-a-final-period) reuses the parent and two frozen fallback checkpoints. The [cache](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/ef720c5604bac2876afbeff31a3b5fcc167977f0/experiments/20261219-ipfs-uscode-period-proofs-v1) includes the 8 refusals, 9,509 exact copies and 13 ambiguous section searches. Use the stored rank with the release and split. A copied phrase can still assign the wrong actor or flatten a qualification. Keep the 9,197 flagged copies out of semantic scoring and inspect the 312 unflagged hypotheses separately. No model or legal decision was promoted.
