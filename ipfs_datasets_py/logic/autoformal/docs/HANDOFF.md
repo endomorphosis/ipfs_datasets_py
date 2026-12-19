@@ -4189,6 +4189,21 @@ One unprofiled case-41 comparison passed on `b118426f` and `5ad97bc0`. Test-loop
 
 ## Reconcile durable proof-cache selectors on reload
 
+Under DQK-067 a warm disk cache could export references to damaged
+proof files when the index itself had not changed. Explicit export
+now checks each listed proof against its content ID and rechecks the
+files before replacing the live index or a separate snapshot. Reads
+by content ID and ordinary writes keep their existing behavior.
+
+On disposable copies of a two-proof fictional cache from Publicus,
+16 damaged exports previously reported success and failed to reopen.
+All 16 now preserve the previous index and refuse the export. Eight
+intact controls reopened with both proofs and the original selection.
+The 21 regression cases passed within 1,845 local software checks.
+The native fixture loader pins the extended unit test. Nine installed
+Lean cases and one managed SQL case were excluded. No archive changed
+and no new proof was issued.
+
 DQK-067 now keeps index exports out of a disk cache's own proof
 record directory. On disposable copies of a two-record fictional
 cache restored from Publicus, four unsafe destinations previously

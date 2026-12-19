@@ -5291,3 +5291,71 @@ def test_compatibility_export_rechecks_directory_when_temporary_file_is_synced(
     assert not list(dest.glob("*.tmp"))
     assert not (cache.root / "records" / index.name).exists()
     assert LegalProofCache(root=cache.root).get_by_profile(current.profile) == current
+
+
+@pytest.mark.parametrize("separate", [False, True])
+@pytest.mark.parametrize("revision", ["selected", "older"])
+@pytest.mark.parametrize("change", ["identical", "missing", "truncated", "swapped", "after-sync"])
+def test_index_export_rechecks_every_listed_proof(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, separate: bool, revision: str, change: str,
+) -> None:
+    import os
+
+    cache = LegalProofCache(root=tmp_path / "proofs")
+    prior, artifact, receipt, _, context = _bound_record()
+    cache.put(prior)
+    current = cache.put(artifact, profile=prior.profile, jurisdiction=prior.jurisdiction)
+    index = cache.root / "index.json"
+    destination = tmp_path / "previous.json" if separate else index
+    if separate:
+        cache.export_index_json_compat(destination)
+    original = {p: p.read_bytes() for p in (index, destination)}
+    record, other = (current, prior) if revision == "selected" else (prior, current)
+    records = cache.root / "records"
+    path = records / f"{record.content_cid}.json"
+    saved = path.read_bytes()
+    wrong = (records / f"{other.content_cid}.json").read_bytes()
+
+    with monkeypatch.context() as patch:
+        if change == "missing":
+            path.unlink()
+        elif change == "truncated":
+            path.write_bytes(saved[:80])
+        elif change == "swapped":
+            path.write_bytes(wrong)
+        elif change == "after-sync":
+            sync = os.fsync
+
+            def replace_proof_after_sync(fd):
+                sync(fd)
+                path.write_bytes(wrong)
+
+            patch.setattr(os, "fsync", replace_proof_after_sync)
+        else:
+            path.write_bytes(saved)
+
+        if change != "identical":
+            with pytest.raises(LegalProofIntegrityError, match="proof record"):
+                cache.export_index_json_compat(destination if separate else None)
+            assert all(p.read_bytes() == data for p, data in original.items())
+            assert not list(destination.parent.glob("*.tmp"))
+            assert cache.get(record.content_cid) == record
+            path.write_bytes(saved)
+
+    result = cache.export_index_json_compat(destination if separate else None)
+    assert result["record_count"] == 2
+    assert _load_json(destination)["record_cids"] == sorted([prior.content_cid, current.content_cid])
+    if separate:
+        assert index.read_bytes() == original[index]
+    cold = LegalProofCache(root=cache.root)
+    assert cold.get_by_profile(prior.profile) == current
+    assert cold.get(prior.content_cid).theorem_receipt_results(expected_context=context) == (receipt,)
+
+
+def test_memory_index_export_needs_no_local_proof_directory(tmp_path: Path) -> None:
+    cache = LegalProofCache()
+    record = cache.put(_legal_artifact(), profile="memory-only")
+    path = tmp_path / "archive" / "index.json"
+    cache.export_index_json_compat(path)
+    assert _load_json(path)["record_cids"] == [record.content_cid]
+    assert not (path.parent / "records").exists()
