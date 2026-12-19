@@ -5072,12 +5072,20 @@ def test_aggregate_v4_ranked_recipe_reaches_evaluator_with_genuine_component_cus
     elif damage=="selected-body":ranked[0]["examples"][0]["source_text"]="Changed ranked source."
     calls=[]
     def simulated_rank(*args,**kwargs):
-        calls.append((args,kwargs));return deepcopy(candidate)
-    monkeypatch.setattr(structured,"build_reviewed_rich_context_candidates_v4",simulated_rank)
+        calls.append((args, kwargs))
+        endpoint_order = [[ref for example in row["examples"] for ref in example["selected_endpoint_refs"]]
+                          for row in ranked]
+        return deepcopy((candidate, endpoint_order))
+    monkeypatch.setattr(structured,"_build_reviewed_rich_context_candidates",simulated_rank)
     retrieval_inputs=dict(preparation_inputs=dict(endpoint_admissions=endpoint_admissions,
         split_manifest=context["split_manifest"],expected_split_manifest_sha256=ch.digest(context["split_manifest"])),
-        at_time_utc=components[0]["admission_inputs"]["at_time_utc"],current_endpoint_observations=observations)
-    args=(object(),queries,None,None,None,[])
+        at_time_utc=components[0]["admission_inputs"]["at_time_utc"],current_endpoint_observations=observations,
+        forbidden_reference_formal_sha256s={query["id"]: [] for query in queries})
+    preparation = {"formal_endpoints": [
+        {"admission_id": identity, "unit_id": row["unit_id"],
+         "formal_view_sha256": ch.digest(row["canonical_ir"])}
+        for identity, supplied in offered.items() for row in supplied["rows"]]}
+    args=(object(),queries,preparation,None,None,[])
     kwargs=dict(retrieval_inputs=retrieval_inputs,example_consumer_inputs=offered)
     if damage:
         with pytest.raises(ValueError): structured.prepare_reviewed_ranked_training_context_v4(*args,**kwargs)

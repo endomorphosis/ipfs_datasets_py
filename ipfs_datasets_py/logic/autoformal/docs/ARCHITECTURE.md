@@ -592,6 +592,10 @@ in `prepared_evaluation_inputs_verified`.
 V2 also checks that each saved batch uses the decoder schema selected for
 its arm and records inference without training. Its decoded count and
 status must agree with the ordered rows before they contribute to scores.
+Replay checks the full challenge and intervention metrics with the same
+scorer as the producer, including row dispositions, abstention reasons
+and the complete count. The saved run summary must agree with those
+metrics for each arm and intervention.
 Earlier comparison plans retain their descriptive replay policy.
 
 Before opening sealed challenge targets, V2 checks all seven prepared

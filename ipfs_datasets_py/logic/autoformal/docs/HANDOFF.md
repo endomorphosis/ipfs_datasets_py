@@ -12808,6 +12808,10 @@ Installed Lean 4.34.1 on AArch64 compiled both retained mixed §7214 alternative
 
 Saved normal-source retention now counts recorded emitted tokens by generation outcome for the frozen cohort, excluding the opening BOS and including recorded terminal tokens. Failed invocations preserve every case with token counts unavailable, including older records that omit the trace field. Eighteen local tests replayed saved fictional and generic controls. Inference compute, monetary cost, and legal acceptance remain unmeasured.
 
+The V2 decoder comparison replays complete saved challenge and intervention scores and reconciles the case observations and run summaries. Five fictional controls reproduced accounting gaps, and all 114 selected local tests passed. The older archive formats retain their descriptive replay.
+
+Reviewed V3 and V4 ranked contexts preserve the original endpoint order through alias grouping. Each complete unit example appears once, in first-ranked order. Sixteen local tests covered the two interleaved-alias regressions and the existing context and evaluator controls.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer

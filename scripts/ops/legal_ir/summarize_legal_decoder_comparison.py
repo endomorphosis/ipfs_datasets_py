@@ -4,7 +4,8 @@
 References are opened only after verifying the completed comparison and every
 frozen checkpoint. Current comparisons check each observed decoder batch,
 replay saved decoded tokens with the corresponding checkpoint codec, and check
-the latent baseline's projection ID.
+the latent baseline's projection ID. Challenge and intervention measurements
+must also agree with the full score replay and the saved run summary.
 Older records can report descriptive counts when this evidence is missing.
 Counts describe authored compositions, without statistical independence or
 statutory semantic qualification claims.
@@ -415,7 +416,8 @@ def _replay_visible_panel(directory, name, panel, rows, checkpoint_sha256, recor
     return metrics
 
 
-def _challenge_metrics(directory, name, filename, challenge, targets, *, checkpoint_sha256, control="normal",
+def _challenge_metrics(directory, name, filename, challenge, targets, *, checkpoint_sha256, recorded_summary,
+                       control="normal",
                        latent_enabled=None, expected_latent_digests=None, shared_projected_inputs=None,
                        checkpoint_codec=_UNPINNED, require_decoded_tokens=False):
     path = directory / name / filename
@@ -462,6 +464,15 @@ def _challenge_metrics(directory, name, filename, challenge, targets, *, checkpo
     metrics = summarize_rows(rows)
     require(metrics["exact"] == report["metrics"]["exact"] and metrics["decoded"] == report["metrics"]["decoded"],
             "aggregate metrics differ")
+    if require_decoded_tokens:
+        from scripts.ops.legal_ir.compare_legal_decoder_architectures import score
+
+        references = [{"id": row["id"], "canonical_ir": targets[row["id"]]} for row in challenge]
+        replay = score(predictions, challenge, references)
+        label = name + "/" + control
+        require(digest(report["metrics"]) == digest(replay), "saved challenge measurements differ from replay: " + label)
+        replay_summary = {key: value for key, value in replay.items() if key != "rows"}
+        require(digest(recorded_summary) == digest(replay_summary), "challenge summary differs from replay: " + label)
     _record_panel_latent_inputs(predictions, shared_projected_inputs, "challenge")
     groups = {}
     for field in ("family_group", "actor_action_group"):
@@ -633,6 +644,7 @@ def summarize(directory, *, corpus_path=None, target_path=None):
         entry["name"]: PRODUCER_ARMS[entry["arm"]][0] if entry["kind"] == "hybrid" else None
         for entry in summary["runs"]
     }
+    scores_by_model = {entry["name"]: entry["scores"] for entry in summary["runs"]}
     models, normal_vectors = {}, {}
     projected_inputs, raw_inputs = {}, {}
     panel_inputs = {
@@ -644,6 +656,7 @@ def summarize(directory, *, corpus_path=None, target_path=None):
         models[name], normal_vectors[name] = _challenge_metrics(
             directory, name, "challenge.json", challenge, targets,
             checkpoint_sha256=checkpoint_pins[name], latent_enabled=latent_enabled[name],
+            recorded_summary=scores_by_model[name].get("challenge"),
             shared_projected_inputs=panel_inputs[name], checkpoint_codec=checkpoint_codecs[name],
             require_decoded_tokens=require_decoded_tokens)
     other_panels = {}
@@ -704,6 +717,7 @@ def summarize(directory, *, corpus_path=None, target_path=None):
             controlled, _ = _challenge_metrics(
                 directory, name, "challenge-" + control + ".json", challenge, targets,
                 checkpoint_sha256=checkpoint_pins[name], control=control, latent_enabled=enabled,
+                recorded_summary=scores_by_model[name].get("challenge_" + control),
                 expected_latent_digests=expected_vectors[control], checkpoint_codec=checkpoint_codecs[name],
                 require_decoded_tokens=require_decoded_tokens)
             sensitivity[name][control] = {
