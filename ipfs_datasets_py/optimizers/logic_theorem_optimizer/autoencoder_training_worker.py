@@ -3970,9 +3970,10 @@ class TorchReviewedDecoderBackend:
         model_owner, optimizer_owner = self.model, self.optimizer
         llama_buffers = tuple((value, value.detach().clone()) for _, value in model_owner.named_buffers())
         rotary = dict(model_owner.named_modules()).get("model.rotary_emb") if projected_model else None
-        plain_rotary = ((rotary, "original_inv_freq", rotary.original_inv_freq,
-                         rotary.original_inv_freq.detach().clone()),) if (
-            rotary is not None and "original_inv_freq" not in rotary._buffers) else ()
+        rotary_binding = ((rotary, "original_inv_freq", rotary.original_inv_freq,
+                           rotary.original_inv_freq.detach().clone(),
+                           "original_inv_freq" in rotary._buffers,
+                           "original_inv_freq" in rotary._non_persistent_buffers_set),) if rotary is not None else ()
         parameters = tuple(model_owner.parameters())
         model_state, optimizer_state = self._model_state(), optimizer_owner.state_dict()
         self._finite_state(model_state)
@@ -3993,8 +3994,9 @@ class TorchReviewedDecoderBackend:
         def owner_identity():
             return (id(self.model), id(self.optimizer), tuple(id(value) for value in model_owner.parameters()),
                     tuple((name, id(value)) for name, value in model_owner.named_buffers()),
-                    tuple((name, id(getattr(module, name, None)), name in module._buffers)
-                          for module, name, original, saved in plain_rotary),
+                    tuple((name, id(getattr(module, name, None)), name in module._buffers,
+                           name in module._non_persistent_buffers_set)
+                          for module, name, *_ in rotary_binding),
                     tuple(id(module) for module in model_owner.modules()),
                     tuple(tuple(id(value) for value in group["params"])
                           for group in optimizer_owner.param_groups))
@@ -4031,7 +4033,7 @@ class TorchReviewedDecoderBackend:
                         or (torch.get_num_threads(), torch.get_float32_matmul_precision()) != torch_settings
                         or not self._same(self._model_state(), model_state, _finite_reference=finite_cpu_reference)
                         or not all(self._same(value, saved) for value, saved in llama_buffers)
-                        or not all(self._same(value, saved) for _, _, value, saved in plain_rotary)):
+                        or not all(self._same(value, saved) for _, _, value, saved, *_ in rotary_binding)):
                     raise TrainingJobValidationError("shared prefix model state changed")
 
             state += (check_prefix_epoch,)
@@ -4066,13 +4068,17 @@ class TorchReviewedDecoderBackend:
                     with torch.no_grad():
                         for value, saved in llama_buffers:
                             value.copy_(saved)
-                        for module, name, original, saved in plain_rotary:
-                            if name in module._buffers or name in module._parameters:
-                                # Undo a callback's changed registration through
-                                # Module's public API, restoring the original
-                                # plain binding before other independent state.
-                                delattr(module, name)
-                            setattr(module, name, original)
+                        for module, name, original, saved, registered, nonpersistent in rotary_binding:
+                            current_registered = name in module._buffers
+                            if (getattr(module, name, None) is not original
+                                    or current_registered != registered
+                                    or (name in module._non_persistent_buffers_set) != nonpersistent):
+                                if not (registered and current_registered) and hasattr(module, name):
+                                    delattr(module, name)
+                                if registered:
+                                    module.register_buffer(name, original, persistent=not nonpersistent)
+                                else:
+                                    setattr(module, name, original)
                             original.copy_(saved)
                         for parameter, original, saved, requires_grad in gradients:
                             parameter.requires_grad_(requires_grad)
@@ -4101,8 +4107,8 @@ class TorchReviewedDecoderBackend:
                 and self._same(optimizer_owner.state_dict(), optimizer_state)
                 and self._same(self._optimizer_steps, optimizer_steps)
                 and all(self._same(value, saved) for value, saved in llama_buffers)
-                and all(getattr(module, name, None) is original and name not in module._buffers
-                        and self._same(original, saved) for module, name, original, saved in plain_rotary)
+                and all(getattr(module, name, None) is original and self._same(original, saved)
+                        for module, name, original, saved, *_ in rotary_binding)
                 and all(parameter.grad is original and parameter.requires_grad is requires_grad
                         and (original is None or self._same(original, saved))
                         for parameter, original, saved, requires_grad in gradients)
@@ -4852,9 +4858,13 @@ def _reviewed_envelope_tokens_by_first_byte(pieces):
     return tuple(tuple(group) for group in tokens)
 
 
-def _reviewed_envelope_argmax(scores, state, pieces, eos, literal_index=None):
+def _reviewed_envelope_argmax(scores, state, pieces, eos, first_byte_index=None):
     """Select the highest existing logit whose complete token fits the envelope."""
-    from .legal_ir_grammar_decoder import _reviewed_envelope_initial, _reviewed_envelope_token_state
+    from .legal_ir_grammar_decoder import (
+        _reviewed_envelope_advance,
+        _reviewed_envelope_initial,
+        _reviewed_envelope_token_state,
+    )
 
     token = int(scores.argmax().item())
     successor = _reviewed_envelope_token_state(state, pieces, eos, token)
@@ -4862,17 +4872,27 @@ def _reviewed_envelope_argmax(scores, state, pieces, eos, literal_index=None):
         return token, successor
     # Stable ordering preserves the ordinary lowest-ID tie break. Do not
     # sample, manufacture a token or offer an unconstrained fallback.
-    if literal_index is None or (state and type(state[-1]) is not bytes):
+    if first_byte_index is None or (state and state[-1] == "string"):
         ordered = scores.argsort(descending=True, stable=True).tolist()
     elif not state:
         ordered = [eos] if 0 <= eos < scores.numel() else []
     else:
-        literal = state[-1]
-        candidates = [token for token in literal_index[literal[0]]
-                      if literal.startswith(pieces[token]) or pieces[token].startswith(literal)]
-        if state == _reviewed_envelope_initial():
-            # EOS can also represent an abstention before the first body byte.
-            candidates = sorted([*candidates, eos])
+        symbol = state[-1]
+        if type(symbol) is bytes:
+            candidates = [token for token in first_byte_index[symbol[0]]
+                          if symbol.startswith(pieces[token]) or pieces[token].startswith(symbol)]
+            if state == _reviewed_envelope_initial():
+                # EOS can also represent an abstention before the first body byte.
+                candidates = sorted([*candidates, eos])
+        else:
+            # Derive viable ASCII leading bytes from the same parser that
+            # checks the whole piece, including a number's closing delimiter.
+            candidates = sorted(
+                token
+                for byte in range(32, 127)
+                if first_byte_index[byte] and _reviewed_envelope_advance(state, bytes((byte,))) is not None
+                for token in first_byte_index[byte]
+            )
         ordered = [candidates[index] for index in scores[candidates].argsort(descending=True, stable=True).tolist()]
     for token in ordered:
         successor = _reviewed_envelope_token_state(state, pieces, eos, token)

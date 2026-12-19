@@ -3039,3 +3039,94 @@ def test_direct_release_closure_report_requires_independent_meaning_evidence(
         sibling, case, domain, "direct-release-closure-report",
         direct_release_closure_report, placement, blocker,
     )
+
+
+def test_direct_official_nested_realization_binds_both_definitions(sibling, mixed_case):
+    from ipfs_datasets_py.logic.autoformal import corpus_norm_definition_adapter as graphs
+    from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as bindings
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_shared_lake as preservation
+
+    first, second = _official_two_governing_definitions(sibling, mixed_case)
+    inputs = _build_official_bound_mixed_case(
+        mixed_case, definition_context_purpose="governing definition", include_all_definition_context=True,
+    )
+    prepared = bindings.prepare_bound_norm_component_v2(**inputs)
+    handoff = {
+        "report": prepared,
+        "expected_report_sha256": norm.norm_review_sha256(prepared),
+        "preparation_inputs": inputs,
+    }
+    args, options = fixture.reviewed_assessment_arguments_v2(sibling, mixed_case)
+    admission = sibling.assess_reviewed_norm_admission_v3(*args, **options)
+    assert admission["semantic_use_eligible"] and admission["fixture_only"]
+    assert admission["training_mask"] == admission["evaluation_gold_mask"] == 0
+    custody = {
+        "expected_admission_sha256": norm.norm_review_sha256(admission),
+        "bound_component_inputs": handoff,
+        "expected_bound_component_inputs_sha256": bindings.bound_norm_component_inputs_sha256(handoff),
+    }
+    graph = graphs.build_reviewed_source_bound_norm_graph_v4(admission, *args, **options, **custody)
+    plan_options = {
+        "expected_graph_sha256": graphs.norm_definition_graph_sha256(graph),
+        "toolchain": "leanprover/lean4:v4.34.1",
+        "instance_identity_profile": preservation.REVIEWED_SOURCE_USE_IDENTITY_PROFILE,
+        **options,
+        **custody,
+    }
+    preserved = preservation.prepare_reviewed_source_bound_norm_preservation_corpus_v4(
+        graph, admission, *args, **plan_options,
+    )
+    realization_options = {
+        "expected_preservation_sha256": preservation.reviewed_preservation_corpus_sha256(preserved),
+        "definition_application_profile": preservation.REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE,
+        **plan_options,
+    }
+    realization = preservation.prepare_reviewed_source_bound_definition_realization_corpus_v2(
+        preserved, graph, admission, *args, **realization_options,
+    )
+    actual = realization.to_dict()
+    assert actual["proof_status"] == actual["lean_compilation_status"] == "not_executed"
+    assert not any(actual["authority"].values())
+    assert actual["training_mask"] == actual["evaluation_gold_mask"] == 0
+    assert len(actual["units"]) == 4
+    applications = actual["definition_applications"]
+    signed_uses = mixed_case["declaration"]["definition_uses"]
+    ordered_norms = [row["unit_id"] for row in mixed_case["declaration"]["units"] if row["kind"] == "norm"]
+    assert [group["unit_id"] for group in applications] == [first["unit_id"], *ordered_norms]
+    assert sum(len(group["applications"]) for group in applications) == 1 + len(signed_uses) == 4
+    definition_step, = applications[0]["applications"]
+    assert definition_step["definition_unit_id"] == second["unit_id"]
+    direct_steps = {}
+    for group in applications[1:]:
+        steps = group["applications"]
+        for earlier, later in zip(steps, steps[1:]):
+            assert later["original_typed_expression"] == earlier["expanded_typed_expression"]
+            assert later["original_argument_roles"] == earlier["expanded_argument_roles"]
+        for step in steps:
+            direct_steps[step["definition_use_record_cid"]] = step
+            if step["definition_unit_id"] == first["unit_id"]:
+                assert step["definition_typed_expression"] == definition_step["expanded_typed_expression"]
+    assert set(direct_steps) == {row["record_cid"] for row in graph["definition_use_records"]}
+    for use in graph["definition_use_records"]:
+        step = direct_steps[use["record_cid"]]
+        assert step["unit_id"] == use["use_unit_id"] and step["definition_unit_id"] == use["definition_unit_id"]
+        assert step["target_typed_paths"] == use["target_typed_paths"]
+    selection = actual["selection"]
+    assert selection["definition_unit_id"] == first["unit_id"]
+    assert selection["governing_definition"]["definition_unit_id"] == second["unit_id"]
+    assert selection["governing_edge"]["record_cid"] == definition_step["definition_edge_cid"]
+    assert selection["governing_edge"]["use"]["definition_unit_id"] == second["unit_id"]
+    assert selection["governing_edge"]["use"]["use_unit_id"] == first["unit_id"]
+    assert {row["definition_use_record_cid"] for row in selection["occurrences"]} == {
+        row["record_cid"] for row in graph["definition_use_records"]
+    }
+    validator = preservation.validate_reviewed_source_bound_definition_realization_corpus_v2
+    expected = preservation.reviewed_preservation_corpus_sha256(realization)
+    assert validator(realization, preserved, graph, admission, *args, expected_realization_sha256=expected,
+                     **realization_options) == realization
+
+    changed_options = deepcopy(realization_options)
+    changed_options["observed_artifact_sha256s"][second["source_artifact_id"]] = None
+    with pytest.raises(ValueError):
+        validator(realization, preserved, graph, admission, *args, expected_realization_sha256=expected,
+                  **changed_options)

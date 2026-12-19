@@ -2671,18 +2671,29 @@ def compare_reviewed_llama_source_conditioning_profiles(
 
 def compare_reviewed_llama_rich_conditioning_profiles(
         standard, field_layouts, *, expected_standard_sha256, expected_field_layouts_sha256,
-        reviewed_context_split_manifest, expected_reviewed_context_records_sha256):
-    """Replay two Llama prompt layouts with one complete reviewed TRAIN context.
+        reviewed_context_split_manifest, expected_reviewed_context_records_sha256,
+        expected_projected_context_records_sha256=None):
+    """Replay two Llama prompt layouts with the same reviewed TRAIN context.
 
     Both saved observations must bind the same full TRAIN/heldout split,
     independently selected context records, expanded source wires, checkpoint
     pair, producer sources, tokenizer, and generation budgets. The comparison
     checks saved evidence and pairs full-payload scores without model execution
     or current review replay.
+
+    By default both layouts must use full expanded TRAIN context. An independent
+    projected-context digest opts in to comparing two source-exemplar projections
+    of the same full TRAIN inputs.
     """
+    projection = expected_projected_context_records_sha256
+    if projection is not None and (
+            type(projection) is not str or re.fullmatch(r"[0-9a-f]{64}", projection) is None):
+        raise InvalidEvaluationArtifactError("Llama compact conditioning comparison requires an exact projected context SHA-256")
     return _compare_reviewed_source_conditioning(
         standard, field_layouts, expected_standard_sha256, expected_field_layouts_sha256, family="Llama",
-        rich_conditioning_inputs=(reviewed_context_split_manifest, expected_reviewed_context_records_sha256),
+        rich_conditioning_inputs=(
+            reviewed_context_split_manifest, expected_reviewed_context_records_sha256, projection,
+        ),
     )
 
 
@@ -2700,6 +2711,10 @@ def _compare_reviewed_source_conditioning(standard, field_layouts, standard_sha2
         result["schema"] = "reviewed-llama-rich-conditioning-comparison/v1"
         result["scope"] = "paired_public_prompt_layouts_with_one_frozen_reviewed_TRAIN_context"
         result["reviewed_context_records_sha256"] = rich_conditioning_inputs[1]
+        if rich_conditioning_inputs[2] is not None:
+            result["scope"] = "paired_public_prompt_layouts_with_one_frozen_reviewed_source_exemplar_projection"
+            fixed = result["before_source_generation"]["fixed_commitment"]
+            result.update({key: fixed[key] for key in _CONTEXT_PROJECTION_FIELDS})
     result["compared_conditioning_profiles"] = {
         key: result[key + "_source_generation"]["fixed_commitment"]["generation_policy"]["conditioning_profile"]
         for key in ("before", "after")
@@ -3786,7 +3801,10 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
                 "Llama cache comparison requires the same checkpoint pair, source and declarations")
     if source_conditioning_family:
         rich_conditioning = rich_conditioning_inputs is not None
+        projected_context = rich_conditioning_inputs[2] if rich_conditioning else None
         required_context = "full reviewed TRAIN context" if rich_conditioning else "source-only"
+        if projected_context is not None:
+            required_context = "compact source exemplars"
         require(prior_generation is not None
                 and all(("rich_training_context" in config) == rich_conditioning
                          for config in (prior_config, next_config)),
@@ -3801,8 +3819,14 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
                     and type(policy) is dict and policy.get("conditioning_profile") == profile,
                     f"{source_conditioning_family} conditioning comparison requires standard and field-layout observations in order")
             if rich_conditioning:
-                require(generation["input_receipt"]["context_mode"] == "rich_full_ast",
-                        "Llama rich conditioning comparison requires full expanded TRAIN context")
+                if projected_context is None:
+                    require(generation["input_receipt"]["context_mode"] == "rich_full_ast",
+                            "Llama rich conditioning comparison requires full expanded TRAIN context")
+                else:
+                    require(generation["input_receipt"]["context_mode"] == "compact_profile",
+                            "Llama compact conditioning comparison requires compact source exemplars")
+                    require(fixed.get("projected_context_records_sha256") == projected_context,
+                            "Llama compact conditioning comparison differs from independently selected compact context")
                 require(type(rich_conditioning_inputs[1]) is str
                         and fixed["context_records_sha256"] == rich_conditioning_inputs[1],
                         "Llama rich conditioning comparison differs from independently selected TRAIN records")

@@ -9337,7 +9337,11 @@ def test_reviewed_builtin_rotary_generation_restores_tensor_value_and_binding(mo
         ran.append(True)
         if damage == "registration":
             delattr(rotary, "original_inv_freq")
-            rotary.register_buffer("original_inv_freq", original.detach().clone(), persistent=False)
+            replacement = original.detach().clone()
+            if "original_inv_freq" in registered:
+                rotary.original_inv_freq = replacement
+            else:
+                rotary.register_buffer("original_inv_freq", replacement, persistent=False)
             gradients[0][0].grad = torch.ones_like(gradients[0][0])
         elif damage == "equal_value_rebinding":
             rotary.original_inv_freq = original.detach().clone()
@@ -15423,16 +15427,48 @@ def test_reviewed_llama_envelope_indexed_fallback_preserves_whole_piece_selectio
     index = worker._reviewed_envelope_tokens_by_first_byte(pieces)
     actual = worker._reviewed_envelope_argmax(scores, state, pieces, 1, index)
     assert actual == expected
-    if phase == "value":
-        assert widths == [len(pieces)]
-    else:
-        assert all(width < len(pieces) for width in widths)
+    assert all(width < len(pieces) for width in widths)
     # The known highest model score may still be used unchanged when admitted.
     viable = scores.clone()
     viable[expected[0]] = 30.
     widths.clear()
     assert worker._reviewed_envelope_argmax(viable, state, pieces, 1, index) == expected
     assert not widths
+
+
+
+@pytest.mark.parametrize(("prefix", "invalid", "valid"), [
+    (b'{"argument_roles":[{', b'"roles"x', b'"roles":['),
+    (b'{"argument_roles":[{"roles":[]', b'}x', b'}]'),
+    (b'{"argument_roles":[0', b'.0x', b'.01]'),
+    (b'{"argument_roles":["\\', b'uxxxx', b'u0041"]'),
+    (b'{"argument_roles":["\\u', b'0000x"!', b'0041"]'),
+])
+def test_reviewed_llama_envelope_nested_fallback_preserves_complete_piece_and_ties(
+        monkeypatch, prefix, invalid, valid):
+    torch = pytest.importorskip("torch")
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_grammar_decoder as grammar
+
+    cursor = grammar._reviewed_envelope_advance(grammar._reviewed_envelope_initial(), prefix)
+    successor = grammar._reviewed_envelope_advance(cursor, valid)
+    assert grammar._reviewed_envelope_advance(cursor, invalid) is None
+    assert successor is not None
+    pieces = (None, None, b' ', invalid, valid, valid + b',"ass', b'\n', b'\x00')
+    scores = torch.tensor([9., 8., 7., 6., 4., 4., 3., 2.])
+    select = worker._reviewed_envelope_argmax
+    assert select(scores, cursor, pieces, 1) == (4, successor)
+
+    widths = []
+    original_sort = torch.Tensor.argsort
+
+    def record_sort(tensor, *args, **kwargs):
+        widths.append(tensor.numel())
+        return original_sort(tensor, *args, **kwargs)
+
+    monkeypatch.setattr(torch.Tensor, "argsort", record_sort)
+    index = worker._reviewed_envelope_tokens_by_first_byte(pieces)
+    assert select(scores, cursor, pieces, 1, index) == (4, successor)
+    assert widths == [3]
 
 
 def test_reviewed_llama_envelope_forward_uses_literal_index_without_injecting_tokens(monkeypatch):

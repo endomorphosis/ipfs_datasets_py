@@ -7134,7 +7134,7 @@ def reviewed_aggregate_rich_retention_artifacts():
                         for component in options["reviewed_training_context"]["components"]])
 
 
-def _observed_shared_rich_retention_pair(directory, tokenizer):
+def _observed_shared_rich_retention_pair(directory, tokenizer, **context_options):
     from pathlib import Path
 
     from tests.unit.optimizers.logic_theorem_optimizer import test_autoencoder_training_worker as models
@@ -7168,7 +7168,7 @@ def _observed_shared_rich_retention_pair(directory, tokenizer):
         assert producer.observation()["last_call"]["completed"] is True
         return artifact
 
-    options = {**fixture.kwargs, "backend_identity": identity}
+    options = {**fixture.kwargs, "backend_identity": identity, **context_options}
     before = observed(options)
     backend.pair = (b"Second fictional model state", b"Second fictional optimizer state")
     for role, raw in zip(("model_checkpoint", "optimizer_checkpoint"), backend.pair, strict=True):
@@ -7193,7 +7193,7 @@ def observed_shared_rich_retention_pair(tmp_path_factory):
 
 
 @pytest.fixture(scope="module")
-def observed_rich_retention_inputs_with_current_tokenizer(tmp_path_factory):
+def current_rich_retention_tokenizer():
     from pathlib import Path
 
     from tokenizers import Tokenizer
@@ -7214,10 +7214,14 @@ def observed_rich_retention_inputs_with_current_tokenizer(tmp_path_factory):
         unk_token="[UNK]", pad_token="[PAD]", model_max_length=4096,
         clean_up_tokenization_spaces=False,
     )
-    tokenizer = models.worker.ReviewedPretrainedTokenizer(
+    return models.worker.ReviewedPretrainedTokenizer(
         frontend, bos_token_id=257, eos_token_id=0, vocab_size=53549)
+
+
+@pytest.fixture(scope="module")
+def observed_rich_retention_inputs_with_current_tokenizer(tmp_path_factory, current_rich_retention_tokenizer):
     return _observed_shared_rich_retention_pair(
-        tmp_path_factory.mktemp("observed-rich-current-tokenizer"), tokenizer)
+        tmp_path_factory.mktemp("observed-rich-current-tokenizer"), current_rich_retention_tokenizer)
 
 
 @pytest.fixture(scope="module")
@@ -7225,10 +7229,7 @@ def observed_rich_retention_with_current_tokenizer(observed_rich_retention_input
     return observed_rich_retention_inputs_with_current_tokenizer.pair
 
 
-@pytest.fixture(scope="module")
-def reviewed_llama_rich_layout_panels(observed_rich_retention_inputs_with_current_tokenizer):
-    observed = observed_rich_retention_inputs_with_current_tokenizer
-
+def _llama_context_layout_panels(observed):
     def with_layout(artifact, conditioning_profile):
         offered = artifact.to_dict()
         observation = offered["metadata"]["source_generation_observation"]
@@ -7249,6 +7250,20 @@ def reviewed_llama_rich_layout_panels(observed_rich_retention_inputs_with_curren
         operands={"reviewed_context_split_manifest": observed.split_manifest,
                   "expected_reviewed_context_records_sha256": observed.context_records_sha256},
     )
+
+
+@pytest.fixture(scope="module")
+def reviewed_llama_rich_layout_panels(observed_rich_retention_inputs_with_current_tokenizer):
+    return _llama_context_layout_panels(observed_rich_retention_inputs_with_current_tokenizer)
+
+
+@pytest.fixture(scope="module")
+def reviewed_llama_compact_layout_panels(tmp_path_factory, current_rich_retention_tokenizer):
+    observed = _observed_shared_rich_retention_pair(
+        tmp_path_factory.mktemp("observed-compact-llama-layouts"), current_rich_retention_tokenizer,
+        context_projection="reviewed-source-exemplars/v1",
+    )
+    return _llama_context_layout_panels(observed)
 
 
 def _compare_llama_rich_layouts(standard, layouts, **operands):
@@ -7296,6 +7311,8 @@ def test_reviewed_llama_rich_layouts_compare_the_same_full_context(reviewed_llam
     assert report["before_outcome_counts"]["abstained"] == report["after_outcome_counts"]["abstained"] == 3
     assert report["before_source_generation"]["input_receipt"] == report["after_source_generation"]["input_receipt"]
     assert report["before_source_generation"]["input_receipt"]["context_mode"] == "rich_full_ast"
+    assert report["scope"] == "paired_public_prompt_layouts_with_one_frozen_reviewed_TRAIN_context"
+    assert "projected_context_records_sha256" not in report
     assert report["reviewed_context_records_sha256"] == panels.operands["expected_reviewed_context_records_sha256"]
     assert report["split_manifest_sha256"] == _producer_digest(panels.operands["reviewed_context_split_manifest"])
     assert "retention_rate" not in report
@@ -7303,6 +7320,75 @@ def test_reviewed_llama_rich_layouts_compare_the_same_full_context(reviewed_llam
                   "training_review_signatures_reverified", "loaded_checkpoint_identity_verified",
                   "heldout_generalization_established", "proof_authority"):
         assert report[field] is False
+
+
+def test_reviewed_llama_compact_layouts_compare_the_same_projected_context(reviewed_llama_compact_layout_panels):
+    panels = reviewed_llama_compact_layout_panels
+    receipt = panels.standard.to_dict()["metadata"]["source_generation_observation"]["last_call"]["input_receipt"]
+    projection_sha256 = receipt["projected_context_records_sha256"]
+    report = _compare_llama_rich_layouts(
+        panels.standard, panels.layouts, **panels.operands,
+        expected_projected_context_records_sha256=projection_sha256,
+    )
+    assert report["schema"] == "reviewed-llama-rich-conditioning-comparison/v1"
+    assert report["scope"] == "paired_public_prompt_layouts_with_one_frozen_reviewed_source_exemplar_projection"
+    assert report["denominator"] == report["paired_exactness_transitions"]["denominator"] == 3
+    for side in ("before", "after"):
+        assert report[f"{side}_source_generation"]["input_receipt"] == receipt
+    assert receipt["context_mode"] == "compact_profile"
+    assert report["context_projection"] == "reviewed-source-exemplars/v1"
+    assert report["projected_context_records_sha256"] == projection_sha256
+    assert report["reviewed_context_records_sha256"] == panels.operands["expected_reviewed_context_records_sha256"]
+    assert report["reviewed_context_records_sha256"] != projection_sha256
+    assert report["current_admission_replayed"] is report["loaded_checkpoint_identity_verified"] is report["proof_authority"] is False
+
+
+@pytest.mark.parametrize(("damage", "diagnostic"), [
+    ("implicit-projection", "requires full expanded TRAIN context"),
+    ("full-before", "requires compact source exemplars"),
+    ("full-after", "requires compact source exemplars"),
+    ("wrong-projection-pin", "independently selected compact context"),
+    ("malformed-projection-pin", "exact projected context SHA-256"),
+    ("wrong-full-pin", "independently selected TRAIN records"),
+    ("resealed-projection-pin", "projection differs from reviewed TRAIN records"),
+    ("changed-checkpoint", "same checkpoint pair"),
+])
+def test_reviewed_llama_compact_layouts_refuse_unmatched_context(
+        reviewed_llama_compact_layout_panels, reviewed_llama_rich_layout_panels, damage, diagnostic, monkeypatch):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics
+
+    panels = reviewed_llama_compact_layout_panels
+    standard, layouts = panels.standard, panels.layouts
+    receipt = standard.metadata["source_generation_observation"]["last_call"]["input_receipt"]
+    operands = {
+        **panels.operands,
+        "expected_projected_context_records_sha256": receipt["projected_context_records_sha256"],
+    }
+    if damage == "implicit-projection":
+        del operands["expected_projected_context_records_sha256"]
+    elif damage == "full-before":
+        standard = reviewed_llama_rich_layout_panels.standard
+    elif damage == "full-after":
+        layouts = reviewed_llama_rich_layout_panels.layouts
+    elif damage == "wrong-projection-pin":
+        operands["expected_projected_context_records_sha256"] = "d" * 64
+    elif damage == "malformed-projection-pin":
+        operands["expected_projected_context_records_sha256"] = "d" * 63
+    elif damage == "wrong-full-pin":
+        operands["expected_reviewed_context_records_sha256"] = "d" * 64
+    elif damage == "resealed-projection-pin":
+        offered = layouts.to_dict()
+        observation = offered["metadata"]["source_generation_observation"]
+        for value in (observation["input_commitment"], observation["context"], observation["last_call"]["input_receipt"]):
+            value["projected_context_records_sha256"] = "d" * 64
+        layouts = _recommit_profiled_retention(layouts, offered)
+    else:
+        layouts = panels.changed_checkpoint
+
+    monkeypatch.setattr(legal_ir_semantic_metrics, "evaluate_complete_norm_payloads",
+                        lambda *_: pytest.fail("different compact layout inputs reached scoring"))
+    with pytest.raises(_producer_owner.InvalidEvaluationArtifactError, match=diagnostic):
+        _compare_llama_rich_layouts(standard, layouts, **operands)
 
 
 @pytest.mark.parametrize(("damage", "diagnostic"), [

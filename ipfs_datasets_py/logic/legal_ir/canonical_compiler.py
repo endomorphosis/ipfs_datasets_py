@@ -145,12 +145,18 @@ del _CONFIG_PAYLOAD
 
 _TOKEN_RE: Final = re.compile(r"[a-z0-9]+")
 _PERMISSION_WITHOUT_RE: Final = re.compile(r"[\s,]*(?P<marker>without)\s+(?=\S)", re.IGNORECASE)
+_ACTION_SEQUENCE_WORD: Final = r"(?:then|afterward|thereafter)\b"
 _ACTION_COORDINATION_RE: Final = re.compile(
-    r"\b(?:and|or|nor)\b[\s,]*(?:(?P<sequence>then|afterward|thereafter)\b[\s,]*)?",
+    rf"\b(?:and|or|nor)\b[\s,]*(?:(?P<sequence>{_ACTION_SEQUENCE_WORD})[\s,]*)?",
     re.IGNORECASE,
 )
 _ACTION_COORDINATION_ADVERB_RE: Final = re.compile(
     r"\A(?:also|additionally|alternatively|else)\b[\s,]+",
+)
+# Match actual Roman numerals rather than all words made up of their letters.
+_ROMAN_LIST_LABEL: Final = r"(?=[ivxlcdm])m{0,3}(?:cm|cd|d?c{0,3})(?:xc|xl|l?x{0,3})(?:ix|iv|v?i{0,3})"
+_ACTION_COORDINATION_LABELS_RE: Final = re.compile(
+    rf"\A(?:\((?:[0-9]+|[a-z]|{_ROMAN_LIST_LABEL})\)[\s,]*)+",
 )
 _CARDINAL_COMPARATOR: Final = (
     r"(?:at least|at most|exactly|(?:(?:no|not) )?(?:more|less|fewer) than|"
@@ -829,15 +835,21 @@ def _unrepresented_action_coordination(value: object, actions: Sequence[str]) ->
         if any(quoted[match.start():match.end()]):
             continue
         tail = _readable_atom_key(text[match.end():])
-        # A coordination adverb can precede the verb. Keep checking the
-        # original tail too, and require a known verb for either reading.
+        # A numbered item can intervene between the conjunction and a
+        # second verb or sequence word. Its labels alone imply no predicate.
         after_adverb = _ACTION_COORDINATION_ADVERB_RE.sub("", tail, count=1)
-        if tail and (
-            match["sequence"]
-            or any(
-                continuation in verbs or any(continuation.startswith(verb + " ") for verb in verbs)
-                for continuation in {tail, after_adverb}
-            )
+        after_labels = _ACTION_COORDINATION_LABELS_RE.sub("", after_adverb, count=1)
+        if tail and (match["sequence"] or (
+            after_labels != after_adverb and re.match(_ACTION_SEQUENCE_WORD, after_labels)
+        )):
+            return True
+        continuations = {
+            tail, after_adverb, after_labels,
+            _ACTION_COORDINATION_ADVERB_RE.sub("", after_labels, count=1),
+        }
+        if any(
+            continuation in verbs or any(continuation.startswith(verb + " ") for verb in verbs)
+            for continuation in continuations
         ):
             return True
     return False

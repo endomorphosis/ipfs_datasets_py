@@ -15205,3 +15205,43 @@ The two managed arms used the same three fictional held-out cases, complete revi
 The standard arm emitted 16 tokens over 59 actual forwards and used 90.299 evaluation-process CPU seconds. The field-layout arm emitted 11 tokens over 55 forwards and used 93.031 CPU seconds. In both arms the same two rows stopped before a decode forward. The archived forward geometry records this separately from the richer per-row phase receipt available on future runs.
 
 The saved evaluator reproduced the six dispositions and exact-output counts from the retained outputs. The physical pair receipt has SHA-256 `15b9ec084191c69f55a4ae217c39ccfd94fd21787aa25a296ed531f38588f90e` and the scoring replay has SHA-256 `d8c84cf524f6f4274d3902fb7a81299fd0d3c66031a6e5b6c3fe5a5fa64479ca`. This comparison measures generation under the selected budgets. Statutory fidelity and cost per accepted formalization remain unmeasured.
+
+### Retain numbered predicates and compare compact decoder layouts
+
+The independent flat compiler and both reverse-rendering profiles now detect further
+action predicates behind a continuation label such as "(ii)" when the existing
+declared-verb or explicit sequence evidence establishes the second action. A numbered
+noun, statutory citation, and a parenthesized literal remain valid. The corrected
+candidate passed all 1,475 selected compiler and renderer cases, including the same
+20 new numbered-action cases. Baseline and inverse records are retained.
+
+While preserving the original whole-token and stable tie rules, the Llama envelope
+uses parser-approved leading bytes to narrow fallback ranking in nested JSON states.
+All 206 synthetic score vectors using the pinned 49,152-token tokenizer chose exactly
+the same tokens and reached the same parser states. Median selector CPU time across
+the 138 nested-state vectors was 3.46 ms before and 0.32 ms after. This is selection-only
+timing and leaves end-to-end generation accuracy unmeasured. Read-only Llama and Qwen2
+validation also restores the original rotary tensor binding when callback behavior
+changes the tensor or its registered/ordinary storage. The repeated wide worker
+cohort passed all 247 cases, including the four rotary cases that failed before the
+restoration correction.
+
+The existing saved Llama evaluator can directly compare two compact source-exemplar
+layouts with an independently pinned projection, full selected TRAIN population,
+held-out split, checkpoint pair, tokenizer, and equal budgets. A full-context report
+paired with a compact one is refused. The composed candidate passed all 20 selected
+comparator cases, including the previous full and source-only paths. The matched
+fictional tokenizer readback of the three compact inputs found 1,256, 1,267 and 965
+prompt positions for the standard layout and 1,548, 1,559 and 1,257 for field layouts.
+Each preserves all 3,500 requested output-token slots; no compact model inference
+was performed for these two matched layouts.
+
+The official-source fictional regression reaches nested definition realization and
+Lean source preparation with two distinct operative uses, three signed direct use
+links, and an additional nested governing-definition link. Every step retains its
+typed path and source and role lineage. Removing the current observation for the
+second governing definition causes replay to refuse. The full admission owning file
+passed 490 selected cases. The real Title 10 review kit still has six unsigned
+requests, 54 unanswered fields and 42 deferred questions. There is no new Lean build,
+statutory interpretation selection, corpus admission, or training checkpoint in this
+batch.

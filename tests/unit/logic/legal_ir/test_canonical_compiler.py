@@ -1428,6 +1428,7 @@ def test_only_combined_actor_alias_cannot_establish_a_single_institution(actor, 
         "file notice and appear",
         "file notice or appear",
         "file or submit",
+        pytest.param("file notice and (ii) submit backup report", id="numbered-distinct-verb"),
     ],
 )
 def test_single_modal_coordination_cannot_lose_the_second_predicate(predicate):
@@ -1436,6 +1437,7 @@ def test_single_modal_coordination_cannot_lose_the_second_predicate(predicate):
         objects=(
             "notice", "backup_report", "notice_and_submit_backup_report",
             "notice_and_appear", "notice_or_appear",
+            "notice_and_(ii)_submit_backup_report",
         ),
     )
     source = f"The agency shall {predicate}."
@@ -3899,7 +3901,14 @@ def test_attached_necessity_tail_preserves_plain_conditions_and_quoted_words(sou
     assert result.canonical_ir.rules == (CanonicalRule("P", "agency", "file", object_atom, conditions=conditions),)
 
 
-@pytest.mark.parametrize("continuation", ["and also", "or alternatively"], ids=["additive", "alternative"])
+@pytest.mark.parametrize(
+    "continuation",
+    [
+        pytest.param("and also", id="additive"),
+        pytest.param("or alternatively", id="alternative"),
+        pytest.param("and (ii)", id="numbered-neighbor"),
+    ],
+)
 def test_partial_projection_drops_unrepresented_scoped_predicate_and_keeps_neighbor(continuation):
     source = (
         f"The agency shall file notice {continuation} file backup report. "
