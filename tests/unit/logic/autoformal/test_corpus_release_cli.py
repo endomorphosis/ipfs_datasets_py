@@ -1219,6 +1219,14 @@ def _physical_closure_request(material, *, map_damage=None, reviewed_version=2, 
             corpus_rows[0]["source_checksum"] = wrong
         elif packaged_corpus_variant == "published-schema-prefixed-source-checksum":
             corpus_rows[0]["source_checksum"] = "sha256:" + corpus_rows[0]["source_checksum"]
+        elif packaged_corpus_variant == "published-schema-matching-official-source-url":
+            corpus_rows[0]["official_source_url"] = material["capture"]["documents"][0]["source_url"]
+        elif packaged_corpus_variant == "published-schema-null-official-source-url":
+            corpus_rows[0]["official_source_url"] = None
+        elif packaged_corpus_variant == "published-schema-wrong-official-source-url":
+            documents = material["capture"]["documents"]
+            assert documents[0]["source_url"] != documents[1]["source_url"]
+            corpus_rows[0]["official_source_url"] = documents[1]["source_url"]
         elif packaged_corpus_variant in ("published-schema-verification-failed",
                                          "published-schema-verification-conflict"):
             corpus_rows[0]["verification_result"] = packaged_corpus_variant.rsplit("-", 1)[1]
@@ -7091,6 +7099,9 @@ def test_physical_v4_requires_selected_viewer_release_point(physical_closure_mat
     "published-schema-missing-provenance",
     "published-schema-wrong-title",
     "published-schema-wrong-qualifier",
+    "published-schema-matching-official-source-url",
+    "published-schema-null-official-source-url",
+    "published-schema-wrong-official-source-url",
 ])
 def test_physical_v4_checks_the_declared_selected_viewer_schema(tmp_path, variant):
     from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
@@ -7107,7 +7118,12 @@ def test_physical_v4_checks_the_declared_selected_viewer_schema(tmp_path, varian
         with pytest.raises(release.ReleaseCoordinatorError, match="published row source verification is not verified"):
             release.validate_uscode_release_closure_v4(raw, expected_request_sha256=pin)
         return
-    if variant not in ("published-schema-complete", "published-schema-prefixed-source-checksum"):
+    if variant == "published-schema-wrong-official-source-url":
+        with pytest.raises(release.ReleaseCoordinatorError, match="published row official source URL differs"):
+            release.validate_uscode_release_closure_v4(raw, expected_request_sha256=pin)
+        return
+    if variant not in ("published-schema-complete", "published-schema-prefixed-source-checksum",
+                       "published-schema-matching-official-source-url", "published-schema-null-official-source-url"):
         with pytest.raises(release.ReleaseCoordinatorError, match="HF corpus rows differ.*published row"):
             release.validate_uscode_release_closure_v4(raw, expected_request_sha256=pin)
         return

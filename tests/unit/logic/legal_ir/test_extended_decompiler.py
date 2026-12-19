@@ -964,7 +964,9 @@ def test_relational_scalar_contracts_identify_the_first_refusal_guard(scalar, me
 
 
 # Fictional controlled statements with independently authored temporal values.
-from ipfs_datasets_py.logic.TDFOL.compiler_repairs import TemporalDeadline, compile_temporal_deadline
+from ipfs_datasets_py.logic.TDFOL.compiler_repairs import (
+    TemporalDeadline, compile_temporal_deadline, parse_temporal_deadline,
+)
 from ipfs_datasets_py.logic.legal_ir.extended_contracts import (
     EXTENDED_DEADLINE_IR_SCHEMA, EXTENDED_IR_SCHEMA, ExtendedDeadlineLegalIR,
 )
@@ -1148,6 +1150,55 @@ def test_existing_tdfol_business_day_candidate_retains_legacy_constraint_identit
         "relation": "after", "unit": "business_days",
         "constraint_id": "tdfol-deadline:ce72a7b410cd7d7da95088be",
     }]
+
+
+@pytest.mark.parametrize("boundary", ["within", "not later than", "no later than"])
+@pytest.mark.parametrize("relation", ["after", "before", "from"])
+def test_tdfol_legacy_calendar_deadline_keeps_its_quantity_unit_and_trigger(boundary, relation):
+    source = f"File {boundary} 3 calendar days {relation} receipt of notice."
+    result = compile_temporal_deadline(source, provenance_id="calendar-source")
+    [item] = result["constraints"]
+    assert {key: value for key, value in item.items() if key != "constraint_id"} == {
+        "anchor": "receipt_of_notice", "anchor_type": "event", "inclusive": True, "offset": 3,
+        "relation": relation, "unit": "calendar_days",
+    }
+    assert "unresolved_deadline_attachments" not in result
+
+
+@pytest.mark.parametrize("clause", [
+    'less than 3 calendar days after event "receipt_of_notice"',
+    'less than 2 business days before event "dispatch"',
+    'within 1 calendar day from event "delivery"',
+    'on or before instant "audit_cutoff"',
+    'after event or instant "review"',
+])
+def test_tdfol_repair_reuses_the_complete_authored_deadline_inside_a_clause(clause):
+    deadline = parse_temporal_deadline(clause)
+    assert deadline is not None
+    result = compile_temporal_deadline(f"File {clause}; sign the register before the next hearing.")
+    [item, other] = result["constraints"]
+    assert {key: value for key, value in item.items() if key != "constraint_id"} == deadline.to_dict()
+    assert other["anchor"] == "the_next_hearing" and other["unit"] == "instant"
+
+
+@pytest.mark.parametrize("scope", [
+    'less than 3 business days before event "receipt", Sundays excepted',
+    'less than 3 business days before event "receipt" or event "filing"',
+])
+def test_tdfol_repair_keeps_unclear_authored_deadline_scope_without_a_partial_order(scope):
+    result = compile_temporal_deadline(f"File {scope}; sign before the hearing.")
+    [item] = result["constraints"]
+    assert item["anchor"] == "the_hearing"
+    assert "unresolved_deadline_attachments" in result or "unresolved_day_count_modifiers" in result
+
+
+def test_tdfol_repair_does_not_extract_a_quoted_authored_deadline():
+    result = compile_temporal_deadline(
+        'Display “less than 3 business days before event "filing"”; sign before the hearing.'
+    )
+    [item] = result["constraints"]
+    assert item["anchor"] == "the_hearing"
+    assert "unresolved_deadline_attachments" not in result
 
 
 @pytest.mark.parametrize(("deadline", "exclusion"), [

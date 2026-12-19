@@ -1563,6 +1563,13 @@ class LegalProofCache:
 
             index_stamp = self._disk_index_stamp
             record = self._get_record(cid)
+            if not self._legacy_index_allowed():
+                raise LegalProofCacheError("proof index policy changed during selection")
+            # Without an index the selector relies on the entire record
+            # population, including the absence of competing revisions.
+            if index_stamp is None and _record_inventory(records_dir) != self._verified_record_generations:
+                self._disk_selectors_need_reload = True
+                raise LegalProofIntegrityError("proof record population changed during indexless selection")
             if (_entry_generation(path) != generation
                     or self._current_disk_index_stamp() != index_stamp):
                 self._disk_selectors_need_reload = True

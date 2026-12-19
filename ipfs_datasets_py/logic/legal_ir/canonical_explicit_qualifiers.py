@@ -33,6 +33,8 @@ from ipfs_datasets_py.logic.legal_ir.canonical_contracts import (
 from ipfs_datasets_py.logic.legal_ir.canonical_source_guards import (
     DAY_COUNT_MODIFIER_UNREPRESENTED,
     analyze_canonical_source,
+    has_unrepresented_condition_direction,
+    separate_scope_provisos,
     unresolved_duration_spans,
 )
 from ipfs_datasets_py.utils.cid_utils import cid_for_dag_json
@@ -195,13 +197,15 @@ def _qualifiers(text, facet, table, *, calendar_dates=False):
 
 def _split_clauses(text, *, source_commas=False):
     leading = ""
+    core_start = 0
     if text.startswith("if "):
         if "," not in text:
             raise _ParseError("explicit_qualifier.leading_condition_delimiter", "A leading condition requires its separating comma.")
-        leading, text = text[3:].split(",", 1)
+        leading, remainder = text[3:].split(",", 1)
         if not leading.strip():
             raise _ParseError("explicit_qualifier.empty_clause", "An explicit qualifier clause cannot be empty.")
-        text = text.strip()
+        core_start = len(text) - len(remainder.lstrip())
+        text = remainder.strip()
     # Preserve any date comma for exact consumption by the v4 temporal table.
     text = text.replace(", unless ", " unless ")
     if not source_commas and ("," in text or "," in leading):
@@ -224,7 +228,7 @@ def _split_clauses(text, *, source_commas=False):
             exceptions = clause
     if source_commas and ("," in conditions or "," in exceptions):
         raise _ParseError("explicit_qualifier.unsupported_punctuation", "Date commas are supported only in temporal qualifiers.")
-    return core, conditions, exceptions
+    return core, conditions, exceptions, core_start
 
 
 def _parse(source, vocabulary, modal_surfaces, *, calendar_dates=False, source_commas=False):
@@ -235,7 +239,11 @@ def _parse(source, vocabulary, modal_surfaces, *, calendar_dates=False, source_c
 
 
 def _parse_with_temporal(source, vocabulary, modal_surfaces, *, calendar_dates=False, source_commas=False):
-    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import extract_override_clause_details
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import (
+        _mental_state,
+        extract_condition_details,
+        extract_override_clause_details,
+    )
 
     if len(source) > MAX_SOURCE_CHARS or any(ord(character) > 127 for character in source):
         raise _ParseError("explicit_qualifier.source_bound_or_alphabet", "The source must fit the bounded ASCII grammar.")
@@ -248,11 +256,12 @@ def _parse_with_temporal(source, vocabulary, modal_surfaces, *, calendar_dates=F
         raise _ParseError("explicit_qualifier.unrepresented_override",
                           "The flat canonical rule cannot preserve this override clause.")
     tables = _tables(vocabulary, calendar_dates=calendar_dates, source_commas=source_commas)
-    core, condition_text, exception_text = _split_clauses(body, source_commas=source_commas)
+    core, condition_text, exception_text, core_start = _split_clauses(body, source_commas=source_commas)
     conditions = _qualifiers(condition_text, "conditions", tables["conditions"])
     exceptions = _qualifiers(exception_text, "exceptions", tables["exceptions"], calendar_dates=calendar_dates)
     rules, attempts, last_error = {}, 0, None
     for actor, after_actor in _consume_prefix(core, tables["actor"]):
+        modal_start = core_start + len(core) - len(after_actor)
         for surface, modality in modal_surfaces:
             if not after_actor.startswith(surface + " "):
                 continue
@@ -269,17 +278,31 @@ def _parse_with_temporal(source, vocabulary, modal_surfaces, *, calendar_dates=F
                         last_error = error
                         continue
                     rule = CanonicalRule(modality, actor, action, object_atom, conditions, exceptions, temporal)
-                    rules[rule.rule_cid] = rule, temporal_text
+                    rules[rule.rule_cid] = rule, temporal_text, tail, (modal_start, modal_start + len(surface))
     if len(rules) > 1:
         raise _ParseError("explicit_qualifier.ambiguous_complete_parse", "Multiple distinct complete parses require clarification.")
     if not rules:
         if last_error is not None:
             raise last_error
         raise _ParseError("explicit_qualifier.unmapped_core_or_unsupported_syntax", "Named actor, modality, action, object, and complete clause structure must match exactly.")
-    rule, temporal_text = next(iter(rules.values()))
+    rule, temporal_text, predicate, modal_span = next(iter(rules.values()))
     if calendar_dates and any(contains_named_calendar_date(atom) for atom in (rule.actor, rule.action, rule.object)):
         raise _ParseError("explicit_qualifier.opaque_calendar_date",
                           "A named calendar boundary requires a separate temporal atom.")
+    if _mental_state(predicate):
+        raise _ParseError("explicit_qualifier.unrepresented_mental_state",
+                          "The flat canonical rule cannot preserve the predicate's mental-state qualifier.")
+    observed_conditions = extract_condition_details(body)
+    field_spans = {"subject": (core_start, modal_span[0] - 1), "modal": modal_span}
+    _, scope_proviso = separate_scope_provisos(body, field_spans=field_spans, conditions=observed_conditions)
+    if scope_proviso:
+        raise _ParseError("explicit_qualifier.unrepresented_scope_proviso",
+                          "The flat condition list cannot resolve a subject-to scope dependency.")
+    if has_unrepresented_condition_direction(
+        body, support_span=(0, len(body)), field_spans=field_spans, conditions=observed_conditions,
+    ):
+        raise _ParseError("explicit_qualifier.unrepresented_condition_direction",
+                          "The flat condition list cannot preserve the relation expressed by this clause.")
     return rule, temporal_text
 
 

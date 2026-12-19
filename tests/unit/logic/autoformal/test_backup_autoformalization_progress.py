@@ -99,6 +99,46 @@ def test_dataset_adapter_preserves_the_parent_commit_and_refuses_creation():
     client.create_repo.assert_not_called()
 
 
+@pytest.mark.parametrize("repo_type", ["model", "dataset"])
+@pytest.mark.parametrize("execute", [False, True])
+@pytest.mark.parametrize("conflict", [False, True])
+def test_backup_checks_omitted_hub_destination_at_pinned_revision(
+    tmp_path, monkeypatch, repo_type, execute, conflict
+):
+    app = worker()
+    owner = app.load_hub_publisher()
+    data = b'{"example":true}'
+    source = tmp_path / "manifest.json"
+    source.write_bytes(data)
+    pin = dict(path=str(source), bytes=len(data), sha256=app.digest(data))
+    repo = app.HUB_REPOS[repo_type]
+    path = "releases/example/manifest.json"
+    plan = dict(schema=owner.PLAN_SCHEMA, manifest_pin=pin, repository_id=repo, private_new=False,
+                operations=[dict(path_in_repo=path, file_pin=pin)])
+    client = Mock()
+    client.repo_info.return_value = dict(sha=COMMIT, private=False, siblings=[])
+    client.get_paths_info.return_value = [
+        dict(path=path, size=len(data), lfs=dict(size=len(data),
+             sha256="0" * 64 if conflict else pin["sha256"]))
+    ]
+    monkeypatch.setitem(sys.modules, "huggingface_hub",
+                        SimpleNamespace(HfApi=lambda: client, CommitOperationAdd=SimpleNamespace))
+    job = dict(kind="huggingface", repo_type=repo_type, release="example", plan=plan)
+    if conflict:
+        with pytest.raises(ValueError, match="remote LFS payload"):
+            app.huggingface(job, execute)
+    else:
+        result = app.huggingface(job, execute)
+        assert result["status"] == ("verified" if execute else "ready")
+        if execute:
+            assert result["receipt"]["idempotent_reuse"]
+    assert client.get_paths_info.call_args_list == [
+        call(repo, [path], repo_type=repo_type, revision=COMMIT)
+    ] * (2 if execute and not conflict else 1)
+    client.create_commit.assert_not_called()
+    client.create_repo.assert_not_called()
+
+
 def local_git(directory, *args):
     return subprocess.check_output(
         ["git", "-C", str(directory), "-c", "user.name=Fixture",

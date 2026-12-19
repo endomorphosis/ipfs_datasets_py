@@ -2015,6 +2015,39 @@ def test_prior_admission_records_require_separate_review_evidence(
 
 
 @pytest.fixture(scope="module")
+def partial_adjudication_report():
+    from ipfs_datasets_py.logic.autoformal import legal_norm_content_responses_v1 as responses
+    from tests.unit.logic.autoformal import test_legal_norm_interpretation_review_v1 as review
+    from tests.unit.logic.autoformal import test_legal_norm_content_responses_v1 as ordinary
+
+    data = ordinary.signed_content(responses, review, review.materialize(norm, with_context=True))
+    data["registry"]["mode"] = data["policy"]["mode"] = "external_pinned_trust"
+    review.refresh(data)
+    fixture.refresh_source_reports({"content": ordinary, "norm": review}, data)
+    report = fixture.assess(legacy, fixture.signed_case(legacy, data))
+    assert report["common_body_authenticated_under_selected_trust"] is True
+    assert report["adjudication_prerequisites_satisfied_under_selected_trust"] is True
+    fixture.assert_unapplied(report)
+    return report
+
+
+@pytest.mark.parametrize("domain", ("v2", "v3"))
+@pytest.mark.parametrize("document", ("partial-assessment", "partial-authority"))
+@pytest.mark.parametrize(("placement", "blocker"), [
+    ("sole-review-attachment", "whole_body_and_independent_process_evidence_required_for_each_review_obligation"),
+    ("definition-use", "definition_or_cross_reference_process_evidence_missing_or_changed"),
+    ("supplemental", None),
+])
+def test_partial_adjudication_reports_require_independent_process_evidence(
+        sibling, v2_saved, mixed_case, partial_adjudication_report, domain, document, placement, blocker):
+    case = cloned(v2_saved[0]) if domain == "v2" else mixed_case
+    report = (partial_adjudication_report if document == "partial-assessment"
+              else partial_adjudication_report["raw_adjudication_authority_assessment"])
+    raw = json.dumps(report, ensure_ascii=True, indent=1).encode("utf-8-sig")
+    _assess_review_attachment(sibling, case, domain, document, raw, placement, blocker)
+
+
+@pytest.fixture(scope="module")
 def ordinary_review_documents():
     from ipfs_datasets_py.logic.autoformal import legal_norm_content_responses_v1 as responses
     from tests.unit.logic.autoformal import test_legal_norm_interpretation_review_v1 as review
@@ -2702,3 +2735,48 @@ def test_reviewed_v3_statutory_review_identities(sibling, mixed_case, field):
         assert report["blockers"] == ["fictional_identity_promoted_to_statutory_evidence"]
         assert report["training_mask"] == report["evaluation_gold_mask"] == 0
         assert report["permitted_uses"] == [] and not report["semantic_use_eligible"]
+
+
+@pytest.mark.parametrize("domain", ["v2", "v3"])
+@pytest.mark.parametrize(("kind", "marker", "statutory", "blocked"), [
+    ("revision", "fixture:old-code-revision", True, True),
+    ("context", "fictional-application-context", True, True),
+    ("definition", "example:reviewed-definition", True, False),
+    ("source", "fixture:source-version", False, False),
+    ("model", "fixture:local-diagnostic-model", True, False),
+])
+def test_signed_admission_checks_statutory_dependency_pin_identities(
+        sibling, mixed_case, v2_saved, domain, kind, marker, statutory, blocked):
+    """All input bodies, signatures and asserted dependencies remain fictional."""
+    from ipfs_datasets_py.logic.autoformal import legal_graph_dependencies as deps
+
+    owner, case = (legacy, cloned(v2_saved[0])) if domain == "v2" else (sibling, mixed_case)
+    if statutory:
+        fixture.synthetic_reviewed_ids(case)
+    fixture.reviewed_refresh_manifest_v2(case)
+    manifest = case["manifest"]
+    artifacts = deepcopy(manifest["artifacts"])
+    pin = fixture.sha(b"fictional dependency evidence")
+    artifacts[1]["dependency_pins"][kind] = [{"key": marker, "sha256": pin}]
+    case["manifest"] = deps.build_dependency_manifest(
+        artifacts, manifest["edges"], expected_artifact_ids=manifest["expected_artifact_ids"],
+    )
+    case["observed_pins"] = dict(case["observed_pins"], **{kind: {marker: pin}})
+    prepare_admission = (owner.prepare_reviewed_norm_admission_v2 if domain == "v2"
+                         else owner.prepare_reviewed_norm_admission_v3)
+    case["preparation"] = prepare_admission(case["declaration"], **prepare_args(case))
+    refresh_signed_reviews(case, owner)
+    assert_signatures_valid(case)
+    assert all(claim["subject"]["dependency_manifest_sha256"] == case["manifest"]["manifest_sha256"]
+               for claim in case["reviews"])
+    if domain == "v2":
+        report = fixture.assess_reviewed_fixture_v2(owner, case)
+    else:
+        report = assess(owner, case)
+    assert report["review_authority"]["review_prerequisites_satisfied_under_selected_trust"]
+    assert report["semantic_use_eligible"] is not blocked
+    assert report["permitted_uses"] == ([] if blocked else case["declaration"]["permitted_uses"])
+    assert report["training_mask"] == report["evaluation_gold_mask"] == int(statutory and not blocked)
+    assert report["blockers"] == (["fictional_identity_promoted_to_statutory_evidence"] if blocked else [])
+    assert report["human_identity_and_competence_verified"] is False
+    assert report["corpus_admitted"] is False

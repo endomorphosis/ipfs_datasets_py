@@ -31,6 +31,14 @@ A fitting or retrieval wrapper must require its actual consumed population and
 authorize that complete population before producing side effects. Checking a
 manifest alone does not authorize an unspecified input batch.
 
+Reviewed contrastive masks also check the enrolled sources of the complete
+signed endpoint components. A governing definition can be absent from both
+vector lanes and still make those masks unavailable when its source appears
+outside TRAIN. The check compares the split's content fingerprints even
+when the manifest assigns separate lineage labels. It covers enrolled
+sources and leaves unavailable dependency enrollment to the existing corpus
+selection process.
+
 The existing operation policy is unchanged:
 
 | Operation | Allowed splits |
@@ -117,6 +125,13 @@ outcomes separately. Missing predictions, legacy predictions without an
 outcome, and conflicting or unrecognized outcome fields keep separate
 counts. An empty cohort has unavailable rates. The validity score and
 selection receipts continue to use their existing checks.
+
+Decompiler term checks match whole words and phrases in alternative readings.
+For example, `mayor` supplies no evidence for a required or forbidden `may`.
+The exact authored reading can still satisfy a required fragment such as
+`conflict` in `conflicted`. Forbidden terms continue to apply to that reading.
+These are comparisons of reported prose. They leave interpretation and proof
+to their respective review and verification steps.
 
 When a prediction reports a citation's source ID, jurisdiction, URL
 or span, each reported value must agree with the selected reference.

@@ -403,7 +403,7 @@ def assess_reviewed_norm_admission_v3(preparation, registry, policy, reviews, *,
         and row["status"] == "authenticated" for row in authority["reviews"])]
     if not _distinct_pair(current, keys):
         blockers.append("independent_review_roles_missing")
-    blockers.extend(legacy._reviewed_identity_blockers(body, detached["policy"], detached["reviews"]))
+    blockers.extend(legacy._reviewed_identity_blockers(body, detached["policy"], detached["reviews"], manifest))
     body_ref = {"artifact_id": body["component_id"], "sha256": prepared["declaration_sha256"]}
     evidence = detached["evidence_artifacts"]
     if evidence.get(body["component_id"]) != norm._wire(body):

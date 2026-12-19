@@ -29,11 +29,14 @@ _CONDITION_HEAD = r"(?:if|when(?:ever)?|where|provided\s+that)"
 _UNREPRESENTED_CONDITION = re.compile(
     rf"\b(?:(?P<additive>not)\s+)?only\s+{_CONDITION_HEAD}\b"
     r"|\b(?:even\s+if|(?:as|so)\s+long\s+as|irrespective\s+of)\b"
-    r"|\b(?:on\s+condition\s+that|in\s+the\s+event\s+that)\b"
+    r"|\b(?:(?:on\s+(?:the\s+)?|upon\s+)condition\s+that|in\s+the\s+event\s+that)\b"
+    r"|\bas\s+a\s+condition\s+of\b"
+    r"|\b(?P<punctuated_biconditional>if\s*[,–—]\s*and\s+only\s+if\s*[,–—])"
     r"|\b(?P<modified_proviso>provided(?:\s+(?:however|further|always)\s+that\b"
     r"|\s*,\s*however\s*,(?:\s+that\b)?))"
     # A fronted exception cannot become an ordinary condition or disappear.
-    r"|\b(?P<fronted_restriction>whether\s+or\s+not|save\s+(?:if|when(?:ever)?|where)|barring(?=\s+\S))\b"
+    r"|\b(?P<fronted_restriction>whether\s+or\s+not|save\s+(?:if|when(?:ever)?|where)"
+    r"|(?:barring|absent|in\s+the\s+absence\s+of|insofar\s+as|to\s+the\s+extent)(?=\s+\S))\b"
     r"|(?:\A|(?<=[.!?;]))[^\S\r\n]*otherwise(?=[^\S\r\n]*,)",
     re.IGNORECASE,
 )
@@ -582,6 +585,12 @@ def has_unrepresented_condition_direction(
         start, end = match.span()
         if match["additive"] is not None or any(quoted[start:end]):
             continue
+        if (match["punctuated_biconditional"] is not None
+                and support is not None and support[1] <= start
+                and source_text[support[1]:start].strip() in ("", ",")):
+            # A punctuated biconditional can be entirely outside the
+            # parser's predicate span, even though it qualifies that duty.
+            return True
         if support is not None and end < support[0]:
             # Some fronted clauses are omitted from both parser span lists.
             # Bind one only across the first unquoted comma to the adjacent norm.

@@ -109,6 +109,13 @@ unknown constructors and extra fields refuse this observation profile. This
 bounded JSON grammar validates the captured representation; it is not a Python
 implementation of Lean elaboration or kernel type checking.
 
+Physical whole-norm capture treats a Lean JSON error from either selected
+module as a failure, just as it treats a located text error. The original and
+probe module paths are matched exactly, with the same relative `./` prefix
+allowed in both formats. Warnings and foreign-module errors remain outside
+this selected-input check. Retained-log replay issues no new receipt or proof
+authority.
+
 ## Execute within the existing owned resource boundary
 
 `build_definition_use_preservation_elaboration_native_v2` accepts the preparation

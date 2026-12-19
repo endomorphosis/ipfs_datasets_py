@@ -3486,11 +3486,15 @@ def _prepare_reviewed_mixed_decoder_continuation(registry, *, admission_profile,
     chain, seen = [], set()
     bound_stages = {}
 
-    def check_v4_split(receipt, stage, origin):
+    def check_v4_components(receipt, stage, rows, origin):
         split_sha = stage["split_manifest_artifact"]["sha256"]
-        need(all(component["receipt"]["input_sha256s"].get("split_manifest") == split_sha
-                 for component in receipt["components"]),
-             f"continuation {origin} component split commitment differs from staged split")
+        positions = {row["id"]: index for index, row in enumerate(rows)}
+        for component in receipt["components"]:
+            indices = [positions[row_id] for row_id in component["row_ids"]]
+            need(indices == sorted(indices),
+                 f"continuation {origin} component row order differs from staged rows")
+            need(component["receipt"]["input_sha256s"].get("split_manifest") == split_sha,
+                 f"continuation {origin} component split commitment differs from staged split")
 
     while True:
         need(len(chain) < MAX_REVIEWED_HISTORY and selected["sha256"] not in seen,
@@ -3529,7 +3533,7 @@ def _prepare_reviewed_mixed_decoder_continuation(registry, *, admission_profile,
                     stage, rows, read_raw, consumer, bound_implementation)
             else:
                 _reviewed_component_parent_memberships(stage["consumer_receipt"], rows, consumer, admission_version="v3")
-                check_v4_split(stage["consumer_receipt"], stage, "staged")
+                check_v4_components(stage["consumer_receipt"], stage, rows, "staged")
         chain.append((selected, stage, rows, history, manifest))
         if selected["sha256"] == previous["stage_artifact_sha256"]:
             break
@@ -3619,7 +3623,7 @@ def _prepare_reviewed_mixed_decoder_continuation(registry, *, admission_profile,
                  == binding["current_bound_component_inputs_sha256"] == bound_sha,
                  "source-bound continuation endpoint bound transport commitment differs")
         else:
-            check_v4_split(current_receipt, stage, "binding")
+            check_v4_components(current_receipt, stage, rows, "binding")
         # A corrected component can change between stages. Each decoder receipt
         # still has to describe the component population prepared at its endpoint.
         staged_components = stage["consumer_receipt"]["components"]

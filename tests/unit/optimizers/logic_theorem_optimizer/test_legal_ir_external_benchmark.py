@@ -1482,6 +1482,19 @@ def test_external_benchmark_keeps_distinct_nonlatin_citations_in_the_denominator
         pytest.param("required", "préavis", "preavis", False, id="accent-remains-significant"),
         pytest.param("required", "Ａvis", "AVIS", False, id="compatibility-forms-stay-distinct"),
         pytest.param("required", "notice", "NOTICE", True, id="ascii-case-retained"),
+        pytest.param("required", "must", "The agency mustered its officers.", False, id="required-modal-prefix"),
+        pytest.param("required", "may", "The mayor files notice.", False, id="required-modal-in-actor"),
+        pytest.param("required", "avis", "PRÉAVIS", False, id="required-word-suffix"),
+        pytest.param("required", "a", "a\u0332", False, id="required-letter-with-combining-mark"),
+        pytest.param("required", "within ten days", "The label says within ten dayside.", False,
+                     id="required-phrase-final-word-prefix"),
+        pytest.param("forbidden", "may", "The mayor must file notice.", True, id="forbidden-modal-in-actor"),
+        pytest.param("forbidden", "may not", "The result is maybe or not.", True, id="forbidden-phrase-absent"),
+        pytest.param("required", "must", "The agency (MUST) file notice.", True, id="punctuated-modal"),
+        pytest.param("required", "within ten days", "File within ten days, after notice.", True,
+                     id="whole-phrase-before-punctuation"),
+        pytest.param("forbidden", "may", "The mayor MAY file notice.", False, id="explicit-forbidden-modal"),
+        pytest.param("required", "a-a", "xa-a-a", True, id="overlapping-match-at-word-boundary"),
     ],
 )
 def test_external_benchmark_compares_canonical_unicode_decompiler_terms(
@@ -1516,6 +1529,23 @@ def test_external_benchmark_compares_canonical_unicode_decompiler_terms(
     assert retained.accepted
     assert report.to_dict()["external_validity"]["packet_count"] == 2
     assert report.external_validity_score == (1.0 if accepted else 0.5)
+
+
+def test_external_benchmark_limits_authored_required_fragments_to_exact_reading():
+    packet = _packets()[1]
+    exact = _prediction(packet)
+    assert "conflicted" in exact["decompiled_text"]
+    assert evaluate_external_legal_expert_benchmark([packet], [exact]).accepted
+
+    alternative = {**exact, "decompiled_text": exact["decompiled_text"] + " See the notice."}
+    rejected = evaluate_external_legal_expert_benchmark([packet], [alternative]).packet_results[0]
+    assert rejected.block_reasons == ("decompiler_missing_required_terms",)
+    assert rejected.detail["decompiler_expectations"]["missing_required_terms"] == ["conflict"]
+
+    whole_term = {**alternative, "decompiled_text": alternative["decompiled_text"].replace(
+        "conflicted client", "client with a conflict",
+    )}
+    assert evaluate_external_legal_expert_benchmark([packet], [whole_term]).accepted
 
 
 @pytest.mark.parametrize(

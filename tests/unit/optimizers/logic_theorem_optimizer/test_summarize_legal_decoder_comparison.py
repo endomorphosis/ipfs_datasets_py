@@ -212,6 +212,7 @@ def saved_comparison(tmp_path, request):
 
 def test_frozen_comparison_credits_each_model_on_its_own_saved_outputs(saved_comparison):
     report = comparison.summarize(saved_comparison)
+    assert "evaluation_panel_selection" not in report
     assert report["prepared_fitting_inputs_verified"] is True
     assert report["prepared_evaluation_inputs_verified"] is True
     assert report["decoded_token_traces_required"] is True
@@ -230,6 +231,104 @@ def test_frozen_comparison_credits_each_model_on_its_own_saved_outputs(saved_com
     assert transfer["semantic_accuracy"] is None
     assert report["latent_sensitivity"]["hybrid_ce-13"]["disabled_latent"]["control_metrics"]["count"] == 2
     assert report["statutory_semantic_accuracy_verified"] is False
+
+
+def _summary_with_panel_pins(run):
+    summary = _read(run / "summary.json")
+    for entry in summary["runs"]:
+        entry["output_panel_sha256s"] = {
+            path.stem: hashlib.sha256(path.read_bytes()).hexdigest()
+            for path in (run / entry["name"]).glob("*.json") if path.name != "checkpoint.json"
+        }
+    return summary
+
+
+@pytest.mark.parametrize("entrypoint", ["independent-api", "unselected-api", "independent-cli"])
+def test_summarizer_reads_each_selected_panel_once_with_its_pin(saved_comparison, monkeypatch, entrypoint):
+    run = saved_comparison
+    summary = _summary_with_panel_pins(run)
+    summary_path = run / "summary.json"
+    summary_sha256 = _write(summary_path, summary)["sha256"]
+    expected_summary_sha256 = None if entrypoint == "unselected-api" else summary_sha256
+    expected = {run / entry["name"] / f"{slug}.json": pin for entry in summary["runs"]
+                for slug, pin in entry["output_panel_sha256s"].items()}
+    assert len(expected) == 42
+    observed = {}
+    original = comparison._read_artifact
+
+    def observe(path, **kwargs):
+        if path == summary_path or path in expected:
+            assert path not in observed, f"unexpected second read: {path}"
+            observed[path] = kwargs.get("expected_sha256", comparison._UNPINNED)
+        return original(path, **kwargs)
+
+    monkeypatch.setattr(comparison, "_read_artifact", observe)
+    if entrypoint == "independent-cli":
+        output = run.parent / "verified-summary.json"
+        assert comparison.main([str(run), "--output", str(output), "--expected-summary-sha256", summary_sha256]) == 0
+        report = _read(output)
+    elif entrypoint == "independent-api":
+        report = comparison.summarize(run, expected_summary_sha256=summary_sha256)
+    else:
+        report = comparison.summarize(run)
+    assert observed == {**expected, summary_path: expected_summary_sha256 or comparison._UNPINNED}
+    assert report["inputs"]["summary"]["sha256"] == summary_sha256
+    assert report["evaluation_panel_selection"] == {
+        "expected_summary_sha256": expected_summary_sha256, "verified_panel_count": len(expected),
+    }
+
+
+@pytest.mark.parametrize("panel", ["challenge", "heldout", "dataset-transfer", "challenge-zero_latent"])
+def test_summarizer_refuses_replaced_panel_bytes_in_offered_complete_selection(saved_comparison, panel):
+    run = saved_comparison
+    _write(run / "summary.json", _summary_with_panel_pins(run))
+    path = run / "existing_latent" / f"{panel}.json"
+    body = _read(path)
+    path.write_bytes(path.read_bytes() + b"\n ")
+    assert _read(path) == body
+    with pytest.raises(ValueError, match=rf"artifact bytes differ: .*existing_latent/{panel}\.json"):
+        comparison.summarize(run)
+
+
+@pytest.mark.parametrize("damage", ["missing-panel", "missing-model", "unoffered"])
+def test_summarizer_refuses_incomplete_panel_selection_before_references(saved_comparison, monkeypatch, damage):
+    run = saved_comparison
+    summary_path = run / "summary.json"
+    if damage != "unoffered":
+        summary = _summary_with_panel_pins(run)
+        if damage == "missing-panel":
+            del summary["runs"][0]["output_panel_sha256s"]["tuning"]
+        else:
+            del summary["runs"][0]["output_panel_sha256s"]
+        _write(summary_path, summary)
+    original = comparison._read_artifact
+
+    def forbid_target(path, **kwargs):
+        assert path.name != "sealed-evaluation-targets.json", "panel coverage was checked too late"
+        return original(path, **kwargs)
+
+    monkeypatch.setattr(comparison, "_read_artifact", forbid_target)
+    with pytest.raises(ValueError, match="panel"):
+        if damage == "unoffered":
+            comparison.summarize(run, expected_summary_sha256=hashlib.sha256(summary_path.read_bytes()).hexdigest())
+        else:
+            comparison.summarize(run)
+
+
+def test_summarizer_refuses_stale_independent_summary_before_other_reads(saved_comparison, monkeypatch):
+    run = saved_comparison
+    summary_path = run / "summary.json"
+    offered_sha256 = _write(summary_path, _summary_with_panel_pins(run))["sha256"]
+    summary_path.write_bytes(summary_path.read_bytes() + b"\n")
+    original = comparison._read_artifact
+
+    def forbid_other_reads(path, **kwargs):
+        assert path == summary_path, "another artifact was opened before the summary pin was checked"
+        return original(path, **kwargs)
+
+    monkeypatch.setattr(comparison, "_read_artifact", forbid_other_reads)
+    with pytest.raises(ValueError, match=r"artifact bytes differ: .*summary\.json"):
+        comparison.summarize(run, expected_summary_sha256=offered_sha256)
 
 
 @pytest.mark.parametrize(("schema", "seeds"), [
@@ -728,6 +827,62 @@ def test_prepared_evaluation_order_must_match_the_pinned_corpus(saved_comparison
     monkeypatch.setattr(comparison, "_read_artifact", guard_target_read)
     with pytest.raises(ValueError, match="prepared evaluation sources differ from the pinned corpus: challenge"):
         comparison.summarize(run)
+
+
+@pytest.mark.parametrize(("changed_split", "existing_split"), [
+    ("train", "challenge"),
+    ("train", "heldout"),
+    ("oov", "train"),
+])
+def test_frozen_comparison_requires_disjoint_prepared_source_ids(
+        saved_comparison, monkeypatch, changed_split, existing_split):
+    run = saved_comparison
+    corpus_path = run.parent / "prepared" / "corpus.json"
+    preparation_path = run / "prepared-inputs.json"
+    plan_path, summary_path = run / "plan.json", run / "summary.json"
+    heads_path = run / "frozen-heads.json"
+    corpus, prepared = _read(corpus_path), _read(preparation_path)
+    plan, summary = _read(plan_path), _read(summary_path)
+    heads = _read(heads_path)
+    repeated_id = prepared[existing_split][0]["id"]
+    corpus["splits"][changed_split][0]["id"] = prepared[changed_split][0]["id"] = repeated_id
+    plan["prepared_inputs"] = _write(preparation_path, prepared)
+    plan["corpus_sha256"] = _write(corpus_path, corpus)["sha256"]
+    if changed_split == "train":
+        manifest = comparison.digest(producer.training_rows(prepared["train"] + prepared["development"]))
+        plan["fit_manifests"]["training_manifest_sha256"] = manifest
+        entries = {entry["name"]: entry for entry in summary["runs"]}
+        for head in heads:
+            name = f"{head['arm']}-{head['seed']}"
+            checkpoint = run / name / "checkpoint.json"
+            stored = _read(checkpoint)
+            stored["training_manifest_sha256"] = manifest
+            head["checkpoint"] = _write(checkpoint, stored, canonical=True)
+            entries[name].update(head)
+            panels = producer.EVALUATION_PANELS + tuple(
+                "challenge-" + control for control in producer._evaluation_controls("hybrid", head["arm"]))
+            for panel in panels:
+                report_path = run / name / (panel + ".json")
+                report = _read(report_path)
+                for batch in report["generation"]["reports"]:
+                    batch["checkpoint_sha256"] = head["checkpoint"]["sha256"]
+                _write(report_path, report)
+    summary["frozen_heads"] = _write(heads_path, heads)
+    summary["plan_sha256"] = _write(plan_path, plan)["sha256"]
+    _write(summary_path, summary)
+    selected_summary = _write(summary_path, _summary_with_panel_pins(run))
+    read_artifact = comparison._read_artifact
+    target_access = []
+
+    def observe(path, **kwargs):
+        if Path(path).name == "sealed-evaluation-targets.json":
+            target_access.append(path)
+        return read_artifact(path, **kwargs)
+
+    monkeypatch.setattr(comparison, "_read_artifact", observe)
+    with pytest.raises(ValueError, match="unique prepared source IDs required across partitions"):
+        comparison.summarize(run, expected_summary_sha256=selected_summary["sha256"])
+    assert not target_access
 
 
 def test_comparison_requires_the_comparison_latent_width(saved_comparison):

@@ -658,6 +658,7 @@ def read_planned_physical_whole_norm_type_capture_v2(
     error in either selected input invalidates the capture.
     """
     from . import legal_corpus_definition_use_preservation_elaboration_v2 as preparer
+    from ..backends.kernel.lean import parse_lean_json_messages
 
     _pin(expected_preparation_sha256, "physical elaboration preparation")
     _pin(expected_stdout_sha256, "physical elaboration stdout")
@@ -712,12 +713,19 @@ def read_planned_physical_whole_norm_type_capture_v2(
     original_axiom_line, = original_lines
     probe_path = re.escape(name)
     source_path = re.escape(manifest["source_path"])
-    location = rf"(?:\./)*(?:{probe_path}|{source_path}):[0-9]+:[0-9]+:"
+    selected_path = re.compile(rf"(?:\./)*(?:{probe_path}|{source_path})")
+    location = selected_path.pattern + r":[0-9]+:[0-9]+:"
     severity = r"error(?:\([^()\r\n]+\))?:"
     selected_error = re.compile(rf"[ \t]*(?:{severity}[ \t]+{location}|{location}[ \t]*{severity})")
     stdout_lines = re.split(r"\r?\n", stdout)
     stderr_lines = re.split(r"\r?\n", stderr)
-    _need(not any(selected_error.match(line) for stream in (stdout_lines, stderr_lines) for line in stream),
+    _need(not any(selected_error.match(line) for stream in (stdout_lines, stderr_lines) for line in stream)
+          and not any(
+              message.get("severity") == "error"
+              and isinstance(message.get("fileName"), str)
+              and selected_path.fullmatch(message["fileName"])
+              for stream in (stdout, stderr) for message in parse_lean_json_messages(stream)
+          ),
           "Lean error in a selected physical elaboration input")
 
     info = r"info: (?:\./)*"

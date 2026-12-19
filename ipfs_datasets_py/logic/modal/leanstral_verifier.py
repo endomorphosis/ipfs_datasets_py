@@ -1103,6 +1103,8 @@ class LeanstralAuditVerifier:
                             status = LeanstralVerificationOutcome.REJECTED
                         break
                     receipts[theorem.theorem_id] = {
+                        # Time and output remaining at dispatch are part of the request ID.
+                        "request_bounds": outcome.request.bounds.to_dict(),
                         "request_digest": outcome.request_digest,
                         "receipt_id": outcome.receipt.receipt_id,
                         "toolchain_hash": budget.toolchain_hash,

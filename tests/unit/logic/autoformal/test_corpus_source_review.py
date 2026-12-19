@@ -1098,6 +1098,65 @@ def test_official_review_keeps_distinct_logical_occurrences_across_repackaging(
         ]
 
 
+@pytest.mark.parametrize(("prefix", "suffix", "edition", "release", "provision", "requires_alignment"), [
+    pytest.param("雪.\n", "", "authored", "release-one", "usc:us:99:10002(a);subsection=1", True,
+                 id="shifted-byte-coordinates"),
+    pytest.param("", "\nAn editorial margin.", "authored", "release-one", "usc:us:99:10002(a)(1)", True,
+                 id="changed-view-with-same-coordinates"),
+    pytest.param("雪.\n", "", "another-edition", "release-one", "usc:us:99:10002(a);subsection=1", False,
+                 id="separate-edition"),
+    pytest.param("雪.\n", "", "authored", "release-two", "usc:us:99:10002(a);subsection=1", False,
+                 id="separate-release"),
+    pytest.param("雪.\n", "", "authored", "release-one", "usc:us:99:10002(a);subsection=2", False,
+                 id="separate-provision"),
+])
+def test_official_review_requires_alignment_between_views_of_one_provision(
+        owner, prefix, suffix, edition, release, provision, requires_alignment):
+    from ipfs_datasets_py.logic.autoformal import corpus_source
+
+    selected_text = "The fictional clerk shall file notice."
+    documents, occurrences = [], []
+    for index, (before, after, ed, release_id, provision_id) in enumerate((
+            ("", "", "authored", "release-one", "usc:us:99:10002(a)(1)"),
+            (prefix, suffix, edition, release, provision))):
+        text = before + selected_text + after
+        raw = f"<html><body>{text}</body></html>".encode()
+        version = corpus_source.build_source_version(
+            source_id=f"fixture:reserialized-official:{index}", release_id=release_id,
+            edition=ed, provision_id=provision_id, raw_bytes=raw, expected_raw_sha256=sha(raw),
+            extracted_text=text, expected_extracted_sha256=sha(text.encode()),
+            extraction_profile="authored-fixture-view/v1", normalization_profile="authored-fixture-UTF8/v1",
+            media_type="text/html")
+        occurrence = corpus_source.build_source_occurrence(
+            version, expected_raw_sha256=sha(raw), extracted_text=text,
+            expected_extracted_sha256=sha(text.encode()), start_char=len(before),
+            end_char=len(before + selected_text), start_utf8=len(before.encode()),
+            end_utf8=len((before + selected_text).encode()))
+        context = corpus_source.build_context_declaration(
+            occurrence, expected_occurrence_cid=occurrence["record_cid"],
+            availability="required_unavailable", reason="An authored pending source review.",
+            missing_requirements=["authority"])
+        documents.append(dict(source_version=version, raw_bytes=raw, extracted_text=text,
+            expected_raw_sha256=sha(raw), expected_extracted_sha256=sha(text.encode())))
+        occurrences.append(dict(source_occurrence=occurrence, context=context,
+            retained_unit_label=f"fixture:provision-view:{index}", unanswered_question_ids=["authority_edition"]))
+    assert documents[0]["expected_raw_sha256"] != documents[1]["expected_raw_sha256"]
+    assert documents[0]["expected_extracted_sha256"] != documents[1]["expected_extracted_sha256"]
+    assert occurrences[0]["source_occurrence"]["span_sha256"] == occurrences[1]["source_occurrence"]["span_sha256"]
+    arguments = dict(document_inputs=documents, occurrence_inputs=occurrences, pending_interpretations=[])
+    repin_official_inputs(arguments)
+
+    if requires_alignment:
+        with pytest.raises(contracts.CorpusContractError, match="same logical official revision.*alignment"):
+            owner.prepare_official_source_review_requests_v2(**arguments)
+    else:
+        preparation = owner.prepare_official_source_review_requests_v2(**arguments)
+        assert preparation["manifest"]["counts"]["requests"] == 2
+        assert [row["source_occurrence"] for row in preparation["requests"]] == [
+            row["source_occurrence"] for row in occurrences
+        ]
+
+
 def official_scoped_occurrence_case():
     arguments = official_occurrence_case()
     first, second = (item["source_occurrence"]["record_cid"] for item in arguments["occurrence_inputs"][2:])

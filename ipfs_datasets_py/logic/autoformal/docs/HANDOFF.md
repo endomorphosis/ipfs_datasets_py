@@ -1,5 +1,27 @@
 # Current handoff
 
+## Preserve existing Hub destinations in large releases
+
+Follow the [shared outbox checks](OPERATIONS.md#verify-a-destination-missing-from-a-hub-summary).
+At an immutable Publicus model revision, 64 previously verified paths
+were missing from the repository summary. An offline replay of the old
+publisher proposed writing an occupied path even with different bytes.
+The repaired worker checked the omitted paths at that revision, reused
+the exact file and refused the changed one. The remote comparison used
+an anonymous read-only client. Existing receipts and release names stay
+unchanged.
+
+## Recover the request behind a Lean registry receipt
+
+For LIR-14 and LIR-22, follow the [per-theorem replay procedure](ARCHITECTURE.md#reconstructing-a-registry-request).
+The previous capture lost the time and output limits remaining at dispatch.
+The new installed Lean 4.34.1 audit checked nine fictional theorems with
+empty axiom reports. Reconstructing the nine requests matched the earlier
+receipt digests. Changing any one bound or substituting another theorem
+changed the digest. Keep the original records and their qualification
+limits. A recovered request does not confer statutory review or training
+eligibility.
+
 ## Preserve a modifier before a numbered list
 
 After a split-policy update, [check the compact context producers](guides/legal_compact_content_source_binding_v1.md#check-split-intervals-before-using-the-compact-cache).
@@ -13700,6 +13722,38 @@ Saved held-out retention recomputes the exact ordered exposure commitment from b
 
 Canonical-body EOS now reports the same decoded text that passed the existing codec check and selected the terminal token. A second tokenizer callback can no longer replace the body or invalidate it after EOS selection. Two scripted regressions reproduce both outcomes, and all 25 selected terminal, wire and time-budget controls pass locally.
 
+The physical V4 HTML release checks a selected schema-bearing viewer row's declared official source URL against the reviewed source. Matching URLs, omitted URLs, and null URLs remain supported. The identity-text profile continues to bind its reviewed raw source checksum.
+
+A warm disk-backed proof lookup checks legacy index policy again after replay. If the authority moved or cannot be read, the lookup refuses without counting a hit. Exact content-ID replay remains available.
+
+The canonical compiler now withholds a duty when an explicit condition-of clause or a comma- or dash-punctuated biconditional would otherwise disappear from its typed IR. The shared guard associates a clipped biconditional with the adjacent predicate. Quoted titles still round-trip literally, and explicit partial mode retains independent rules. Compiler projection v37 preserves the existing flat condition model.
+
+The saved held-out evaluator checks the full tokenizer contract and exact canonical full-wire invalid outputs without importing generation code. The signed fictional source-contrast controls now prepare their tokenizer and row receipts through the maintained source-only input owner and record matching output tokens. The baseline reproduced eleven failures and five passing refusal controls. All 110 selected local tests then passed, including canonical payloads falsely marked invalid, ordered held-out exposures, and matched Qwen and Llama context controls.
+
+Canonical flat projection v38 keeps fronted restrictions visible when the parser omits them from the duty span. Alternate condition-of wording, absence clauses, and limits such as “to the extent practicable” now require explicit scope resolution. Partial projection retains neighboring independent rules, and quoted titles and ordinary actor adjectives remain literal.
+
+Reviewed V2 and V3 admission treat partial norm-content adjudication assessments and their authority summaries as review inputs. These reports document authentication and custody while proposed choices remain unapplied. Both reports can accompany independent evidence on signed review obligations. Governing definition and cross-reference citations continue to require independent process evidence.
+
+The reviewed rich-context screen uses the typed reader's default schema for detached roots. A reidentified held-out formula with an omitted, null or empty schema marker is refused before the producer callback. Unrelated TRAIN annotations continue through the existing reviewed context path. The signed fictional replay reproduced three false acceptances and passed 58 local controls after the fix.
+
+Reviewed V4 replay checks the order of each component's rows against its saved stage. It checks archived stages and both endpoint receipts. A consistently readdressed intermediate receipt with reversed rows reproduced the earlier acceptance. Ordinary V4 and source-bound V5 continuation controls retain their existing stage identities.
+
+The external expert benchmark now checks complete words and phrases in alternate decompiler readings. A required or forbidden modal cannot match inside an unrelated word. Unicode normalization and the exact authored reading retain their existing role. The authored reading can meet its original required fragments, and forbidden terms still apply. Seven local baseline failures reproduced.
+
+The retained physical whole-norm type-capture reader now rejects Lean JSON errors from either exact selected module on stdout or stderr. It uses the same selected paths as the existing text diagnostic check. Foreign-module diagnostics and warnings remain outside that check. Four false acceptances reproduced on the published baseline. The local fixtures exercise retained observation checks without issuing a new proof receipt.
+
+Reviewed V2 and V3 admission now check explicit fictional identity markers in the signed legal dependency closure, including root, source, revision, context and definition pin keys. Passing signatures and current dependency observations remain distinct from statutory eligibility. The four baseline false acceptances involved matched revision or context pins. Ordinary pins, model-only diagnostics and fictional fixture admission keep their existing behavior.
+
+Deadline repair retains an explicitly directed calendar window's quantity, unit and trigger. It reuses the existing typed parser for complete authored strict and inclusive bounds and preserves named anchor types. Quoted examples stay opaque, and an unresolved suffix cannot supply a partial ordering. The existing business-day control retains its historical constraint identity.
+
+Official source-review intake requires a common coordinate view for the same logical provision, release and edition, including equivalent U.S. Code subsection spellings. Two local false acceptances enrolled the same passage from differently packaged views. Distinct ranges in one view, and separate provisions, releases or editions, remain supported. Cross-view correspondence continues to use the existing alignment path.
+
+An indexless proof lookup now checks the same record population after replay. Restoring a competing proof can invalidate an inferred selection even when the selected record stays intact. The lookup refuses without counting a hit. An existing committed index keeps its selection, and exact CID reads retain each proof. Three fictional indexless cases reproduced the earlier acceptance.
+
+Reviewed contrastive mask preparation checks already-enrolled sources of each complete signed endpoint component. An enrolled governing definition outside TRAIN blocks the entire mask even when neither vector lane uses that definition and the manifest assigns it a separate lineage label. Three signed fictional V2, V3 and V4 baselines reproduced ready masks for that case. TRAIN definitions and unrelated held-out rows remained eligible. Unknown and analogy masks retain their existing exclusions.
+
+Current frozen decoder comparisons require unique source IDs across the complete prepared population before sealed references are opened. A matching corpus, checkpoint history and independently pinned output panels cannot qualify a training identity reused for challenge, held-out or transfer. Three previously accepted overlaps reproduced. Completed historical comparison formats keep their existing reporting scope.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer
@@ -14429,3 +14483,26 @@ issued as a successful reconstruction. Ordinary predicates and quoted titles
 retain the same typed inverse.
 Six cases reproduced the defect before the fix. All 1,324 related compiler,
 decompiler and round-trip tests passed on the integrated source.
+
+### Select the exact saved decoder outputs
+
+New decoder comparison summaries commit the files emitted for each evaluation
+panel and control. Both the scoring replay and the challenge build checker can
+take an independent summary digest. The digest selects the panel roster and
+the exact bytes consumed. A different candidate and a valid matching token
+trace previously reached build preparation when both copies agreed. The pinned
+reader refuses that replacement before preparation. The earlier unpinned
+formats remain readable with their original scope.
+All 212 local comparison, preparation and replay tests passed on the
+integrated source, including both exact output readers.
+
+### Keep qualifiers visible in explicit canonical recompilation
+
+The explicit inverse checks the predicate and condition spans after selecting a
+unique vocabulary match. Across all four existing qualifier profiles it
+withholds canonical IR when a mental-state qualification, a subject-to scope
+dependency or the direction of a condition would disappear. Matching the whole
+sentence to named action and object atoms is insufficient for these cases.
+Ordinary named qualifiers and quoted titles retain their supported readings.
+The baseline reproduced 24 incorrect successes. All 1,515 local canonical
+compilation, reconstruction and source-grounding cases passed after the fix.

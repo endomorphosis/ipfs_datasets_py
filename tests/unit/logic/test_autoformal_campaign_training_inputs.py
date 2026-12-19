@@ -5329,7 +5329,8 @@ def test_reviewed_source_bound_v5_ancestry_refuses_repinned_mismatch(
 
 
 @pytest.mark.parametrize("changed_endpoint", [
-    None, "parent", "current", "staged", "intermediate", "missing-parent-pin", "missing-current-pin",
+    None, "parent", "current", "staged", "intermediate", "intermediate-row-order",
+    "missing-parent-pin", "missing-current-pin",
 ])
 def test_reviewed_v4_ancestry_retains_original_proof_shape(tmp_path, changed_endpoint):
     data = _reviewed_mixed_cycle_fixture(tmp_path)
@@ -5347,9 +5348,9 @@ def test_reviewed_v4_ancestry_retains_original_proof_shape(tmp_path, changed_end
         with pytest.raises(ValueError, match="exact lowercase reviewed SHA256"):
             inputs.prepare_reviewed_mixed_decoder_continuation_v4(data.registry, **args)
         return
-    if changed_endpoint in ("staged", "intermediate"):
+    if changed_endpoint in ("staged", "intermediate", "intermediate-row-order"):
         stage = _reviewed_doc(data.registry, current)
-        if changed_endpoint == "intermediate":
+        if changed_endpoint.startswith("intermediate"):
             next_options = _reviewed_successor_options(data, data.deepcopy(options), data.registry,
                                                        current, tmp_path / "third-v4")
             last = inputs.stage_reviewed_mixed_cycle_inputs_v4(data.registry, **next_options)
@@ -5358,10 +5359,21 @@ def test_reviewed_v4_ancestry_retains_original_proof_shape(tmp_path, changed_end
             args = _reviewed_stage_ancestry_kwargs(data, original, (last, receipt))
             inputs.prepare_reviewed_mixed_decoder_continuation_v4(data.registry, **args)
         # Keep both endpoint receipts intact while changing the archived stage.
-        component = stage["consumer_receipt"]["components"][0]["receipt"]
-        assert component["input_sha256s"]["split_manifest"] == stage["split_manifest_artifact"]["sha256"]
-        component["input_sha256s"]["split_manifest"] = "0" * 64
-        if changed_endpoint == "intermediate":
+        component, = stage["consumer_receipt"]["components"]
+        receipt = component["receipt"]
+        if changed_endpoint == "intermediate-row-order":
+            rows = _reviewed_doc(data.registry, stage["rows_artifact"])
+            assert [row["id"] for row in rows] == component["row_ids"]
+            assert len(rows) > 1
+            component["row_ids"].reverse()
+            receipt["rows"].reverse()
+            receipt["input_sha256s"]["rows"] = data.fixtures.digest(list(reversed(rows)))
+            message = "continuation staged component row order differs from staged rows"
+        else:
+            assert receipt["input_sha256s"]["split_manifest"] == stage["split_manifest_artifact"]["sha256"]
+            receipt["input_sha256s"]["split_manifest"] = "0" * 64
+            message = "continuation staged component split commitment differs"
+        if changed_endpoint.startswith("intermediate"):
             middle = _reviewed_decoder_put_json(data.registry, tmp_path / "middle.json", stage)
             stage = _reviewed_doc(data.registry, last)
             stage["parent_artifact"] = middle
@@ -5369,8 +5381,7 @@ def test_reviewed_v4_ancestry_retains_original_proof_shape(tmp_path, changed_end
         args.update(stage_artifact=ref, expected_stage_sha256=ref["sha256"])
         args["current_training_binding"]["stage_artifact_sha256"] = ref["sha256"]
         args["expected_current_training_binding_sha256"] = data.fixtures.digest(args["current_training_binding"])
-        with pytest.raises(inputs.ReviewedDecoderInputValidationError,
-                           match="continuation staged component split commitment differs"):
+        with pytest.raises(inputs.ReviewedDecoderInputValidationError, match=message):
             inputs.prepare_reviewed_mixed_decoder_continuation_v4(data.registry, **args)
         return
     if changed_endpoint is not None:
