@@ -14749,3 +14749,15 @@ The full-context run stopped at the 3,072 MiB resident-memory limit during the f
 ### Preserve checked occurrence archive custody in release receipts
 
 A successful physical V4 closure receipt now pairs the exact checked occurrence archive SHA-256 with the regenerated occurrence CID. A selected canonical null archive fails before replay. The same 16 local checks passed on the isolated `e9409852` and `c1a78e3e` bases. The pinned historical replay preserved three conditional occurrences, 30 declarations, and zero training and gold masks. Current replay still refuses stale review evidence.
+
+### Bounded prefill for full decoder prompts
+
+`builtin-llama-bounded-prefill-kv/v1` runs CPU BF16 eager Llama prefill in chunks of at most 256 positions while preserving the full tokens, masks, positions, cache checks and existing per-case deadline. An interrupted prefill returns an incomplete case and cannot be reused as a shared-prefix donor. The saved-artifact reader checks the exact profile. All 85 worker, saved-artifact and inference tests passed in the implementation checkout and on the integrated main base.
+
+The exact archived 135M model and optimizer passed a managed reimport. All 272 model tensor-storage blocks and optimizer RNG bytes matched. The reimport performed zero model forwards and zero optimizer steps. Nine checkpoint files were read back byte for byte from Publicus/legal-ir-autoencoder at `021fc58fe336d6ceff76e21b391bbdbff2f63418`. Each dispatched arm used the same three signed fictional held-out inputs and unchanged limits.
+
+| Inference context | Complete | Incomplete | Invalid | Physical forwards | Peak sampled RSS (MiB) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Source only | 0 | 2 | 1 | 239 | 2445.1 |
+
+The rich arm lacks a verified complete observation in this run. The host did not show enough qualifying headroom to dispatch compact source examples, full permitted training context. Independent review of statutory meaning and comparative model quality remain open.
