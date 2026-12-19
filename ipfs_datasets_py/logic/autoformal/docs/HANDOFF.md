@@ -1,5 +1,29 @@
 # Current handoff
 
+## Check a passive status reading before assigning a modality
+
+The [source coordinate guide](guides/uscode_source_coordinates.md#review-passive-status-words-in-their-original-span) shows how to reopen one selected TRAIN occurrence in the existing `ipfs_uscode` index. The reader retains both versions of an aligned location, the original UTF-8 interval, unanswered scope questions and the reason for each refusal. In the sample, the House text helped locate three passages whose scope still prevented a reading.
+
+Use the [compact source preview](guides/legal_compact_content_source_binding_v1.md#review-changes-to-both-cache-profiles) before merging independent producer edits. A checkpoint restore guard and new span checks reached the same cache reader by different paths. The preview now covers the inputs of both cache profiles. Its 58 focused tests passed locally. Prior receipts keep their original producer identities.
+
+The offline proof records and the local compiler run are separate engineering evidence. Legal review, edition selection, held-out generalization and full coverage remain open.
+
+## Recheck producer pins on cache restart
+
+Both a saved census and a worker completion let an incomplete rendering
+survive a restart. The prior producer list omitted the two files that
+determine whether a rendering covers every clause. With [the updated
+fingerprint](ARCHITECTURE.md#reopen-cached-spans-when-coverage-rules-change),
+each test cache compiled the affected sentence once and recorded the
+missing second duty as a gap. A current seal survived alongside it.
+
+The [cache regressions](../../../../tests/unit/logic/test_span_cache.py)
+also cover ambiguous saved pins and a failed snapshot write across two
+batches. The [ingest checks](../../../../tests/unit/logic/test_ingest_ipfs_uscode_corpus.py)
+exercise the first claim after reopening. These runs used temporary local
+catalogs. Existing archives, approved edit scopes and review decisions
+are unchanged.
+
 ## Keep incomplete compilations open during repair
 
 The [supervisor](../supervisor_loop.py), [span evidence](../span_evidence.py),
@@ -14889,3 +14913,23 @@ Full-call CPU instrumentation of the existing zero-step, compact-source decoder 
 The managed compact diagnostic used the same zero-step checkpoint, three fictional rows and prior resource and per-row limits. Code-local timing measured 45.05 CPU seconds in 2,047 typed input snapshots within 94.30 total evaluation CPU seconds. Inclusive boundary timings overlap. The earlier whole-evaluation profiler exceeded the deadline. The selective diagnostic returned 78 tokens across the three rows and zero exact LegalIR outputs.
 
 The reviewed input snapshot reuses up to 512 already validated frames for exact strings of at most 128 characters within one traversal. Every occurrence still consumes its original frame budget. The isolated fixture benchmark measured 85.89 to 63.00 ms CPU per context input pass and matched commitments and failure behavior across 38 boundary controls. The complete norm review owning file and selected reviewed admission and consumer binding controls passed 170 tests. A focused 20-test subset passed again on the newer publication base. Managed timing on the changed implementation and independent Title 10 review remain pending.
+
+### Bind the carried proof source map to its build output
+
+When proof validation requires manifest output binding and the manifest declares a typed source-map output, the proof artifact must carry a map with that digest. This also applies when the policy allows a map to be absent for older manifests without a source-map output. The legacy optional-map route is covered directly. Local regressions reproduced acceptance of changed source text, a different valid span range, and omission with an explicitly pinned source-map output.
+
+### Sample the verified compact decoder call
+
+A lower-overhead diagnostic completed on the same three fictional compact inputs and the same zero-step checkpoint as the earlier managed comparison. The selected source and resource leases closed, and the independent readback matched all four saved outputs and all three original frame witnesses. Evaluation used 92.0 process CPU seconds, including 11.3 seconds measured inside 84 model forwards. The review-input snapshot appeared in 437 of 918 delivered Python stack samples. Inclusive stacks overlap, and native calls can delay sample delivery. These counts locate repeated review work in that earlier source epoch. All three outputs were incomplete.
+
+The isolated source-record comparison prototype preserved nine retained prompt frame digests and reduced the rich-input record validation median from 2.45 ms to 0.35 ms. Its combined local tokenizer and record median was 29.80 ms before and 27.67 ms after. The existing decoder loader binds the whole worker file, so this trial remains private pending an explicit source transition with checkpoint qualification. The newer review snapshot owner already reuses short immutable string frames within each invocation, while retaining the current byte and structure checks. That change has its own local qualification. The timed diagnostic above predates it.
+
+### Official context resolution covers all governing definitions
+
+An official source declaration that closes a missing definition requirement must reference every governing occurrence selected by the typed norm. A signed fictional two-definition case formerly accepted one of the two occurrences for both supported requirement labels. Both incomplete cases now fail. The complete alternatives, retained background references, and adjacent aligned-source cases passed together in 14 local checks on the current code. The six real Title 10 review returns remain pending independent signed answers, applicable reviewer trust, and governing-edition selection.
+
+### Managed compact comparison after the reviewed snapshot change
+
+Two separate source-bound zero-step imports verified the same 134,515,008 vendor parameters. Each fictional fixture was independently replayed against its checkout. The projected examples, three complete tokenized input frames and resource limits matched. Signed context commitments and checkpoint archive bytes retain their separate source identities.
+
+Mean CPU time per context-input return was 86.27 ms on 5382bff7 and 63.96 ms on d6a32715. The single matched pair used the same 20-second per-row stop. Evaluation CPU was 90.39 and 89.20 seconds with 79 and 93 body tokens, respectively. The observed work differs with the time stop. Both arms produced zero exact full typed outputs. These measurements cover three fictional inputs and leave comparative model quality and independently reviewed statutory evaluation open.

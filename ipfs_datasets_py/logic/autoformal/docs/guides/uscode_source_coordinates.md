@@ -1,5 +1,46 @@
 # Exact supplied-text coordinates for U.S. Code spans
 
+## Review passive status words in their original span
+
+An authorization of appropriations and a grant of permission to a person can both contain “is authorized”. The surrounding language determines which question to ask. In the example below the system keeps a funding condition open. It cannot infer from the cue alone that funds were appropriated.
+
+### Reopen one occurrence
+
+1. Download the [passive status lookup](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/05797ff6c6cfd443fd2c50af37f26ee8a438c27f/experiments/20261219-ipfs-uscode-passive-status-lookup-v1) and verify it locally. The SHA-256 of `index.json` is `87897a891e68228107c959ffa982754ff01f1fa897df8a1a60733681cb73c722`. Select rank 408 from `positions.jsonl.gz` for this example. Use the entire `selector` object. The rank alone does not identify the source.
+2. Use the same pinned [ipfs_uscode](https://huggingface.co/datasets/justicedao/ipfs_uscode/tree/91ca1838853ac82d7a12dd4ab47d9686f47667f9) release directory and TRAIN partitions as the source inspection. Supply bytes from the historical House archive `Online@119-102not101`, SHA-256 `e03a4a5ed875a259e5fe759afa0b3c7be0ac9c447a3f93f84bed4fa0b0f502c4`. The archive provides a second observation of boundaries. It cannot establish the controlling edition.
+3. Call [the review function](../../../../../scripts/ops/legal_ir/check_legal_uscode_family_bridge.py) with between 1 and 24 distinct selectors from the same shard. The example assumes `position` is the verified position record and the caller already has the local release inputs.
+
+```python
+from scripts.ops.legal_ir.check_legal_uscode_family_bridge import prepare_indexed_status_review
+
+review = prepare_indexed_status_review(
+    [position["selector"]],
+    relative_path="data/corpus/part-000000.parquet",
+    revision="91ca1838853ac82d7a12dd4ab47d9686f47667f9",
+    release_root=release_root,
+    partitions=partitions,
+    house_archive=house_archive,
+    toolchain="leanprover/lean4:v4.34.1",
+)
+row, = review["rows"]
+if row["status"] == "conditional":
+    print(row["slots"]["cue"], row["assumptions"])
+else:
+    print(row["reason"])
+```
+
+At rank 408 the cue starts at code point 2447 and byte 2458 of the decoded text field. It ends just before code point 2463 and byte 2474. Each `projected` interval lists the start and exclusive end in code points followed by the start and exclusive end in UTF-8 bytes. Use these offsets on the original text. The `nonspace_coordinates` values count code points after dropping whitespace in each whole view. A reference earlier in the section can move the offsets in the view that omits references.
+
+A match can establish a location while leaving the scope ambiguous. In a 24-passage replay, 19 locations aligned. The reader produced 16 conditional readings and kept eight refusals, including three of the aligned locations. Inspect the prefix, governing provision, party, exceptions, timing and unresolved references before judging any reading. An unlinked status can remain useful without a deontic projection.
+
+### Check the proof record separately
+
+Preparation returns Lean source and names to check. A separate local Lean 4.34.1 run on the 24-passage example reported no axiom dependencies for all 271 requested names. The theorems express consequences of the written premises. Neither compilation nor a lossless text reconstruction establishes legal equivalence.
+
+The larger experimental archive uses its own recorded emitter. The [fit cache](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/696536cb447fb658f44d2fb5492f7dad0d915ab1/experiments/20261219-ipfs-uscode-passive-fit-proofs-v1) has 1,576 occurrences and three proof forms for the same fixed goals. The [second cache](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/bbea3b2848bbf8fcd5357e35c2d824849b7854f2/experiments/20261219-ipfs-uscode-passive-contrast-proofs-v1) keeps 390 development and 299 reserved occurrences separate. Their index digests are `0b04d2194e9960d94541eac792ee7c9c39ac08c827ec310cfa4d8cab34b33b40` and `f216405aa25251aa8bc13106792e405bf8585e1db2698c8bc564fb78cf2f2ded`, respectively. Follow each folder’s `USAGE.md` to join an archive to the original lookup offline. A cache role alone does not establish membership in a later training run.
+
+For parallel review, use the lookup’s `--workers`, `--worker` and `--export` options with the same index digest and worker count across participants. Retain the split group and source span ID in each response. A change to the input release, partition, assumptions or proof statement requires a fresh comparison.
+
 ## Recover a quoted definition from the training index
 
 Consider a fictional sentence.

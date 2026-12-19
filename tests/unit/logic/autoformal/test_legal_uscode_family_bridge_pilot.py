@@ -4899,3 +4899,203 @@ def test_quoted_definition_rejects_unbound_physical_rows(tmp_path, monkeypatch):
     (opts["release_root"]/opts["relative_path"]).write_bytes(b"wrong")
     with pytest.raises(ValueError):
         pilot.prepare_indexed_definition_review([first], **opts)
+
+
+def _indexed_status_inputs(tmp_path, monkeypatch, passages, sections=None, *, headings=None):
+    import io
+    import zipfile
+    from xml.sax.saxutils import escape
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
+
+    opts, spans = _definition_inputs(tmp_path, monkeypatch, passages)
+    if sections is None:
+        sections = ["<content>" + escape(value) + "</content>" for value in passages]
+    xml = ['<uscDoc xmlns="http://xml.house.gov/schemas/uslm/1.0">',
+           '<docPublicationName>Online@119-102not101</docPublicationName>']
+    for i, spec in enumerate(sections, 1):
+        if spec is None:
+            continue
+        for body in spec if isinstance(spec, tuple) else [spec]:
+            label = headings[i-1] if headings is not None else "Preamble 𝄞."
+            xml.append(f'<section identifier="/us/usc/t5/s{i}"><heading>{label}</heading>{body}</section>')
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as archive:
+        archive.writestr("usc05.xml", ("".join(xml) + "</uscDoc>").encode())
+    raw = buf.getvalue()
+    monkeypatch.setattr(ingest, "_HOUSE_COMPARISON_ARCHIVE", (len(raw), hashlib.sha256(raw).hexdigest()))
+    return [v["selector"] for v in spans], dict(opts, house_archive=raw), spans
+
+
+def test_indexed_status_preserves_roles_unicode_and_assumptions(tmp_path, monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import legal_relational_contrast as contrast
+
+    sample = ["The café director is authorized and directed to file a 𝄞 record.",
+              "The agency is not authorized to share reports.",
+              "There is authorized to be appropriated $5 for grants.",
+              "The clerk is required to respond."]
+    wrap = '<content><p class="indent1" style="-uslm-lc:I12">{}</p></content>'
+    sections = ["<content>" + sample[0] + "</content>", *map(wrap.format, sample[1:])]
+    selectors, opts, spans = _indexed_status_inputs(tmp_path, monkeypatch, sample, sections)
+    report = pilot.prepare_indexed_status_review(selectors[::-1], **opts)
+    assert report["schema"] == "legal-uscode-indexed-status-readings/v1"
+    assert report["house_publication"] == "Online@119-102not101"
+    assert report["house_archive_sha256"] == hashlib.sha256(opts["house_archive"]).hexdigest()
+    assert report["population"]["partitions_sha256"] == opts["partitions"].sha256
+    assert report["population"]["split"] == "train" and report["toolchain"] == TOOLCHAIN
+    assert report["house_comparison_performed"] is report["index_accessed"] is True
+    for key in ("legal_authority", "semantic_acceptance", "governing_scope_selected", "admitted",
+                "proof_authority", "training_qualified", "lean_checked", "formalized", "model_executed",
+                "authority_inferred", "span_isolation_verified", "authorization_granted", "source_text_replaced",
+                "edition_equivalence_verified"):
+        assert report[key] is False
+    assert [row["interval"] for row in report["rows"]] == spans[::-1]
+    expected = [("directedAuthorization", "positive", ["allowed", "required"]),
+                ("authorization", "negated", ["noPermission"]),
+                ("appropriationAuthorization", "positive", []), ("requirement", "positive", ["required"])]
+    for row, span, original, values in zip(reversed(report["rows"]), spans, sample, expected, strict=True):
+        rel, pol, readings = values
+        assert row["status"] == "conditional"
+        assert row["parent"]["split"] == "train" and row["parent"]["entry_cid"] == span["selector"]["entry_cid"]
+        assert row["reference"]["review_reasons"] == [] and row["site"]["path"] == [1]
+        assert row["site"]["scope_above_section_verified"] is False
+        assert row["site"]["block_kind"] == "content" and row["site"]["comparator_only"] is True
+        assert row["site"]["suffix_sha256"] == hashlib.sha256(original.encode()).hexdigest()
+        assert row["site"]["indentation_unresolved"] is (row["site"]["part"] == "p")
+        mention = row["mention"]
+        assert mention["key"] == span["selector"]["source_span_id"]
+        assert (mention["relation"], mention["polarity"], mention["candidates"]) == values
+        assert list(contrast.power_bridges(rel, pol)) == readings
+        assert {"open_dependency", "profile_blocker", "applicability"} <= set(row["assumptions"])
+        assert row["prefix"] == "" and row["initial"] + " ".join(mention[s] for s in
+            ("subject", "cue", "payload")) + mention["ending"] == original
+        for key, pair in row["slots"].items():
+            sub, coords = pair["in_interval"], pair["projected"]
+            assert original[sub["char_start"]:sub["char_end"]] == mention[key]
+            assert original.encode()[sub["utf8_start"]:sub["utf8_end"]].decode() == mention[key]
+            assert coords == [span["char_start"] + sub["char_start"], span["char_start"] + sub["char_end"],
+                              span["byte_start"] + sub["utf8_start"], span["byte_start"] + sub["utf8_end"]]
+        assert len(row["obligations"]) == (15 if len(readings) == 2 else 13)
+        assert set(row["obligations"]) <= set(report["obligations"])
+    budget = report["rows"][1]
+    assert "funding_not_observed" in budget["assumptions"]
+    assert any(k.endswith(".only_status") for k in budget["obligations"])
+    assert not any(".project_" in k for k in budget["obligations"])
+    assert report["rows"][3]["slots"]["cue"]["projected"][2] > report["rows"][3]["slots"]["cue"]["projected"][0]
+    lean = report["lean"]
+    assert hashlib.sha256(lean.encode()).hexdigest() == report["lean_sha256"]
+    assert len(set(report["obligations"])) == len(report["obligations"]) == lean.count("#print axioms ")
+    assert "useBridge" in lean and "viaProjection" in lean and "serializedUTF8" in lean
+    assert "sorry" not in lean and "axiom " not in lean and "import " not in lean
+    assert "𝄞" in lean and "café" in lean
+
+
+def test_indexed_status_boundaries_are_observed_and_never_silently_trimmed(tmp_path, monkeypatch):
+    core = "The agency is authorized to process requests."
+    prefix = "§ 5 𝄞 "
+    first = prefix + core
+    selectors, opts, spans = _indexed_status_inputs(tmp_path, monkeypatch, [first, first], [
+        f"<num>{prefix}</num><content>{core}</content>", f"<content>{first}</content>"])
+    report = pilot.prepare_indexed_status_review(selectors, **opts)
+    row, other = report["rows"]
+    assert row["status"] == "conditional" and row["prefix"] == prefix
+    assert row["suffix"]["char_start"] == len(prefix)
+    assert row["suffix"]["utf8_start"] == len(prefix.encode())
+    assert row["suffix"]["text"] == core
+    assert row["mention"]["subject"] == "The agency"
+    assert "unassigned" in report["lean"] and prefix in report["lean"]
+    assert other["status"] == "refused" and other["reason"] == "power.subject_scope"
+    assert other["interval"] == spans[1] and other["interval"]["source_text"] == first
+
+
+def test_indexed_status_keeps_every_open_occurrence_and_reason(tmp_path, monkeypatch):
+    text = "The officer is entitled to a hearing."
+    plain = f"<content>{text}</content>"
+    passages = [text] * 7 + ["The officer may serve.", "The agency is not authorized and directed to collect fees.",
+                              "The board is responsible for reports and is required to file."]
+    sections = [None, (plain, plain), "<content>The officer is required to file.</content>",
+                f'<subsection status="repealed">{plain}</subsection>', f'<content><p class="other">{text}</p></content>',
+                f'<content><i>{text}</i></content>', f'<paragraph><chapeau/>{plain}</paragraph>']
+    sections += [f"<content>{value}</content>" for value in passages[7:]]
+    selectors, opts, spans = _indexed_status_inputs(tmp_path, monkeypatch, passages, sections)
+    report = pilot.prepare_indexed_status_review(selectors, **opts)
+    assert report["lean"] is report["lean_sha256"] is None
+    assert report["obligations"] == []
+    assert [s["interval"] for s in report["rows"]] == spans
+    assert all(r["status"] == "refused" and not r["obligations"] and "mention" not in r for r in report["rows"])
+    assert [v["reason"] for v in report["rows"]] == [
+        "reference_review", "reference_review", "reference_review", "context_status", "paragraph_layout",
+        "marked_up", "attached_context", "no_passive_cue", "power.negative_conjunction", "multiple_cues"]
+
+
+def test_indexed_status_reference_contact_cannot_be_a_training_label(tmp_path, monkeypatch):
+    text = "The board is eligible for funding."
+    body = f'<content><ref href="/us/usc/t5/s9">The exception. </ref>{text}</content>'
+    selectors, opts, _ = _indexed_status_inputs(tmp_path, monkeypatch, [text], [body])
+    result = pilot.prepare_indexed_status_review(selectors, **opts)
+    only, = result["rows"]
+    assert only["status"] == "refused" and only["reason"] == "reference_review"
+    assert only["reference"]["contact_indices"] == [0] and "reference_interval" in only["reference"]["review_reasons"]
+    assert result["lean"] is None
+
+
+def test_indexed_status_requires_exact_local_source_and_house_bytes(tmp_path, monkeypatch):
+    selectors, opts, _ = _indexed_status_inputs(tmp_path, monkeypatch, ["The court is empowered to act."])
+    select, = selectors
+    for invalid in ([], selectors * 2, selectors * 25, [dict(select, source_text_sha256="0" * 64)],
+                    [dict(select, source_span_id="uscode-span-" + "f" * 64)]):
+        with pytest.raises(ValueError):
+            pilot.prepare_indexed_status_review(invalid, **opts)
+    blob = opts["house_archive"]
+    for delta in (dict(house_archive=blob[:-1]), dict(house_archive=blob[:-1] + b"x"),
+                  dict(house_archive=bytearray(blob)), dict(toolchain="latest"), dict(revision="main")):
+        with pytest.raises(ValueError):
+            pilot.prepare_indexed_status_review(selectors, **(opts | delta))
+    file = opts["release_root"] / opts["relative_path"]
+    file.write_bytes(file.read_bytes() + b"!")
+    with pytest.raises(ValueError):
+        pilot.prepare_indexed_status_review(selectors, **opts)
+
+
+def test_indexed_status_binds_both_nonspace_reference_views_to_the_same_suffix(tmp_path, monkeypatch):
+    # The reference precedes the selected span. Indexing omitted its visible text.
+    # A second copy in the full view must still block a unique assignment.
+    clause = "No officer is authorized to inspect a file."
+    mark = "§ 𝄞 "
+    title = "Preamble 𝄞."
+    headings = [f'<ref href="/us/usc/t5/s2">{value}</ref>{title}' for value in ("Note", clause)]
+    sections = [f"<num>{mark}</num><content>{clause}</content>"] * 2
+    selectors, opts, _ = _indexed_status_inputs(
+        tmp_path, monkeypatch, [mark + clause] * 2, sections, headings=headings)
+    report = pilot.prepare_indexed_status_review(selectors, **opts)
+    verified, ambiguous = report["rows"]
+    assert verified["status"] == "conditional"
+    assert verified["reference"]["contact_indices"] == []
+    assert verified["mention"]["polarity"] == "noSubject"
+    assert verified["mention"]["candidates"] == ["noPermission"]
+    assert "quantifier_domain" in verified["assumptions"]
+    assert "unassigned_prefix" in verified["assumptions"]
+    first = len("".join((title + mark).split()))
+    last = first + len("".join(clause.split()))
+    assert verified["nonspace_coordinates"] == {
+        "indexed": [first, last], "elided": [first, last], "full": [first + 4, last + 4],
+        "matched_view": "elided",
+    }
+    assert ambiguous["status"] == "refused"
+    assert ambiguous["reason"] == "second_or_elided_mention"
+    assert "mention" not in ambiguous and not ambiguous["obligations"]
+
+
+def test_indexed_status_never_interprets_the_absence_of_a_prohibition_as_a_grant(tmp_path, monkeypatch):
+    clause = "The officer is not prohibited from requesting a report."
+    selectors, opts, _ = _indexed_status_inputs(tmp_path, monkeypatch, [clause])
+    report = pilot.prepare_indexed_status_review(selectors, **opts)
+    only, = report["rows"]
+    assert only["status"] == "conditional"
+    assert only["mention"]["relation"] == "prohibition" and only["mention"]["polarity"] == "negated"
+    assert only["mention"]["candidates"] == []
+    assert "modal_bridge" not in only["assumptions"]
+    assert any(goal.endswith(".no_modal_link") for goal in only["obligations"])
+    assert not any(".project_" in goal for goal in only["obligations"])
+    start = len("Preamble𝄞.")
+    coords = [start, start + len("".join(clause.split()))]
+    assert only["nonspace_coordinates"] == dict(indexed=coords, full=coords, elided=coords, matched_view="full")

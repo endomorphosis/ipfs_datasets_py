@@ -165,7 +165,7 @@ def _guidance(*, proved: bool = True, trusted: bool = True) -> HammerGuidanceArt
     )
 
 
-def _manifest(output_sha256: str):
+def _manifest(output_sha256: str, *additional_outputs: LegalIRBuildDigest):
     return build_legal_ir_build_manifest(
         sources={
             "doc-proof-carrying": {
@@ -193,6 +193,7 @@ def _manifest(output_sha256: str):
                 role="output",
                 schema_version=LEGAL_IR_PROOF_CARRYING_ARTIFACT_SCHEMA_VERSION,
             ),
+            *additional_outputs,
         ),
         metadata={"legal_ir_output_sha256": output_sha256},
     )
@@ -318,6 +319,85 @@ def test_proof_consumer_requires_bounded_source_spans(start, end, text, valid):
             and diagnostic.metadata["code"] == "span_offsets_invalid"
             for diagnostic in result.diagnostics
         )
+
+
+def _manifest_with_source_map(artifact):
+    return _manifest(
+        artifact.legal_ir_output_sha256,
+        LegalIRBuildDigest(
+            artifact_id=artifact.source_map.source_map_id,
+            sha256=artifact.source_map_sha256,
+            role="output",
+            schema_version=artifact.source_map.schema_version,
+        ),
+    )
+
+
+@pytest.mark.parametrize("change", ["unchanged", "document-text", "span-range"])
+def test_proof_consumer_honors_pinned_manifest_source_map(change):
+    original = _artifact()
+    source_map = original.source_map
+    manifest = _manifest_with_source_map(original)
+    source, = source_map.sources
+    span, = source_map.spans
+    if change == "document-text":
+        text = source.normalized_text.replace("shall", "could")
+        source = replace(source, normalized_text=text)
+        span = replace(span, normalized_text=text)
+    elif change == "span-range":
+        span = replace(span, start_offset=4, normalized_text=span.normalized_text[4:])
+    payload = replace(
+        original,
+        build_manifest=manifest,
+        build_manifest_sha256="",
+        source_map=replace(source_map, sources=(source,), spans=(span,)),
+        source_map_sha256="",
+        package_sha256="",
+    ).to_dict()
+
+    result = validate_legal_ir_proof_carrying_artifact(
+        payload,
+        expected_build_manifest_sha256=manifest.manifest_sha256(),
+        expected_legal_ir_output_sha256=original.legal_ir_output_sha256,
+    )
+    compiler = validate_legal_ir(payload)
+    assert result.valid is (change == "unchanged")
+    assert compiler.payload["proof_artifact_validation"]["valid"] is result.valid
+    if change != "unchanged":
+        assert {diagnostic.code for diagnostic in result.diagnostics} == {
+            "build_manifest_source_map_binding_mismatch",
+        }
+
+
+@pytest.mark.parametrize("pinned", [False, True], ids=["optional", "manifest-pinned"])
+def test_proof_consumer_keeps_optional_map_policy_only_without_manifest_pin(pinned):
+    original = _artifact()
+    manifest = _manifest_with_source_map(original) if pinned else original.build_manifest
+    policy = replace(
+        original.verification_policy,
+        require_source_map=False,
+        require_source_traceability=False,
+    )
+    payload = build_legal_ir_proof_carrying_artifact(
+        legal_ir_outputs=original.legal_ir_outputs,
+        proof_obligations=original.proof_obligations,
+        hammer_guidance_artifacts=original.hammer_guidance_artifacts,
+        translation_records=original.translation_records,
+        reconstruction_receipts=original.reconstruction_receipts,
+        route_results=original.route_results,
+        unsupported_diagnostics=original.unsupported_diagnostics,
+        build_manifest=manifest,
+        verification_policy=policy,
+    ).to_dict()
+
+    result = validate_legal_ir_proof_carrying_artifact(
+        payload,
+        expected_build_manifest_sha256=manifest.manifest_sha256(),
+        expected_legal_ir_output_sha256=original.legal_ir_output_sha256,
+    )
+    assert result.valid is (not pinned)
+    if pinned:
+        assert {diagnostic.code for diagnostic in result.diagnostics} == {"source_map_missing"}
 
 
 @pytest.mark.parametrize("consumer", ["validate", "load", "export"])

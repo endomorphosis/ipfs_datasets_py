@@ -425,7 +425,8 @@
         "LIR-14"
       ],
       "evidence_ids": [
-        "uslm-119-102-development"
+        "uslm-119-102-development",
+        "ipfs-uscode-status-coverage-and-producer-review-v146"
       ]
     },
     {
@@ -613,7 +614,8 @@
         "LIR-03"
       ],
       "evidence_ids": [
-        "uslm-119-102-development"
+        "uslm-119-102-development",
+        "ipfs-uscode-status-coverage-and-producer-review-v146"
       ]
     },
     {
@@ -900,7 +902,8 @@
         "LIR-14"
       ],
       "evidence_ids": [
-        "uslm-119-102-development"
+        "uslm-119-102-development",
+        "ipfs-uscode-status-coverage-and-producer-review-v146"
       ]
     },
     {
@@ -1452,7 +1455,8 @@
       "evidence_ids": [
         "selected-coordinate-paired-transport-20261020-01",
         "selected-coordinate-context-intake-20261020-01",
-        "selected-coordinate-three-cache-join-20261020-01"
+        "selected-coordinate-three-cache-join-20261020-01",
+        "ipfs-uscode-status-coverage-and-producer-review-v146"
       ],
       "id": "source-context-intake",
       "notes": " Newer opt-in raw/paired/context/join transport is separately qualified and committed on431c9c7; see selected_git_delivery. Legacy historical transport flags retain their original observation scope; default adoption/publication and semantic/crosswalk gates remain separate.",
@@ -11827,7 +11831,7 @@
       "successor_evidence_id": "parent-shared-native-20261020-01"
     }
   ],
-  "last_updated_at_utc": "2026-12-19T14:24:21+00:00",
+  "last_updated_at_utc": "2026-12-19T18:47:33+00:00",
   "limits": [
     "Selected current owners and selected evidence references; a curated navigation catalog, not an exhaustive audit or a second task board.",
     "Recorded hashes are historical observations. Check validates explicit paths/APIs, not numerical qualification.",
@@ -42249,6 +42253,39 @@
       "required_for_catalog_check": false,
       "root": "artifact_workspace",
       "scope": "Managed compact diagnostic on previous source and exact isolated software timing and current-base qualification.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "evidence_ordinal": 747,
+      "id": "official-definition-resolution-completeness-20261219",
+      "observed_bytes": 2280,
+      "observed_sha256": "b5a6efa14ed8fc4e84fe7dc82b7574c4ad1721e7ceaba22ba58977a652813ae0",
+      "path": "/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/official-definition-resolution-completeness-20261219.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "Fictional signed official definition resolution and preserved adjacent admission paths.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "evidence_ordinal": 748,
+      "id": "published-snapshot-matched-compact-managed-20261219",
+      "observed_bytes": 6532,
+      "observed_sha256": "63ee3e9d7e7e58abcdfab527cd33e4cee92072130cea0d8d384b9896125a5a45",
+      "path": "/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/published-snapshot-matched-compact-managed-20261219.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "Two managed zero-step compact diagnostics at matched model frames with original resource limits.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "evidence_ordinal": 749,
+      "id": "ipfs-uscode-status-coverage-and-producer-review-v146",
+      "observed_bytes": 46968,
+      "observed_sha256": "e05b0e06542fa0d8291fe15544b2e786b95d09f51824c0c343e3be84517abe7d",
+      "path": "/home/barberb/lift_coding/workspace/uscode-native-release-ziDJfHBK/ipfs_uscode/ipfs-uscode-status-coverage-and-producer-review-v146.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "Reopened 24 TRAIN occurrences. Compared 19 aligned locations, kept eight refusals and compiled 271 conditional and shared goals separately. Six changed producers reached eleven compact consumers. All 58 focused checks passed. No admission, historical replay upgrade or legal interpretation.",
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
     }
   ]

@@ -898,7 +898,7 @@ def bind_reviewed_occurrences(case, source_bindings):
 
 def _official_bound_source_inputs(case, source_fixture, *, unrelated_definition_context=False,
                                   definition_context_purpose="governing definition",
-                                  retain_definition_background=False):
+                                  retain_definition_background=False, include_all_definition_context=False):
     arguments = source_fixture.official_occurrence_case()
     scope_document = arguments["document_inputs"][0]
     scope_only = arguments["occurrence_inputs"][0]
@@ -930,11 +930,17 @@ def _official_bound_source_inputs(case, source_fixture, *, unrelated_definition_
         if ordinal == 1:
             definition_cid = (scope_ref["record_cid"] if unrelated_definition_context
                               else units[0]["occurrence"]["record_cid"])
-            definition = {"record_cid": definition_cid,
-                          "record_kind": "source_occurrence", "purpose": definition_context_purpose}
+            definition_ids = [definition_cid]
+            if include_all_definition_context:
+                uses = case["declaration"]["definition_uses"]
+                by_id = {candidate["unit_id"]: candidate for candidate in units}
+                definition_ids = [by_id[use["definition_unit_id"]]["occurrence"]["record_cid"]
+                                  for use in uses if use["use_unit_id"] == unit["unit_id"]]
+            definitions = [{"record_cid": cid, "record_kind": "source_occurrence",
+                            "purpose": definition_context_purpose} for cid in definition_ids]
             context = sources.build_context_declaration(occurrence, expected_occurrence_cid=occurrence["record_cid"],
                 availability="declared_context", reason="Both authored context records are supplied.",
-                context_references=[*original["context_references"], definition])
+                context_references=[*original["context_references"], *definitions])
         contexts.append(context)
     arguments["document_inputs"] = [*documents_by_cid.values(), scope_document]
     arguments["occurrence_inputs"].append(scope_only)
@@ -945,7 +951,7 @@ def _official_bound_source_inputs(case, source_fixture, *, unrelated_definition_
 def _build_official_bound_mixed_case(mixed_base, *, source_assessment_time=None,
                                     unrelated_definition_context=False, response_directory=None,
                                     producer_pin_profile=None, definition_context_purpose="governing definition",
-                                    retain_definition_background=False):
+                                    retain_definition_background=False, include_all_definition_context=False):
     from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as bindings
     from tests.unit.logic.autoformal import test_corpus_source_bindings as binding_fixture
 
@@ -957,7 +963,8 @@ def _build_official_bound_mixed_case(mixed_base, *, source_assessment_time=None,
     source_args, supplied_contexts = _official_bound_source_inputs(
         mixed_base, source_fixture, unrelated_definition_context=unrelated_definition_context,
         definition_context_purpose=definition_context_purpose,
-        retain_definition_background=retain_definition_background)
+        retain_definition_background=retain_definition_background,
+        include_all_definition_context=include_all_definition_context)
     prep, registry, policy, groups, options, _ = source_fixture.official_pending_assessment(
         binding_fixture.source_owner, {**source_args, "producer_pin_profile": producer_pin_profile})
     data = typed_fixture.official_v2_signed_typed_data.__wrapped__(dict(data={"arguments": source_args},
@@ -2885,3 +2892,76 @@ def test_signed_admission_checks_statutory_dependency_pin_identities(
     assert report["blockers"] == (["fictional_identity_promoted_to_statutory_evidence"] if blocked else [])
     assert report["human_identity_and_competence_verified"] is False
     assert report["corpus_admitted"] is False
+
+
+def _official_two_governing_definitions(sibling, case):
+    first, second = _reviewed_two_definition_fixture(case, recursive=False)
+    declaration = case["declaration"]
+    _, _, duty, permission = declaration["units"]
+    declaration["units"] = [first, permission, duty, second]
+
+    # Use distinct governing definitions for the officer and supervisor.
+    request = json.loads(case["relational_inputs"][permission["unit_id"]]["request_raw"])
+    second_use = next(use for use in declaration["definition_uses"] if use["use_unit_id"] == permission["unit_id"])
+    first_path, second_path = second_use["target_typed_paths"]
+    atom = request["expression"]
+    for token in first_path.split("/")[1:]:
+        atom = atom[int(token)] if type(atom) is list else atom[token]
+    assert atom["symbol"] == "AppointedByBoard"
+    atom["symbol"] = "CoveredOfficer"
+    symbols = request["expression"]["signature"]["symbols"]
+    declaration_row = next(row for row in symbols if row["name"] == "AppointedByBoard")
+    symbols.append(dict(declaration_row, name="CoveredOfficer"))
+    request["argument_roles"].append({"symbol": "CoveredOfficer", "roles": ["officer"]})
+    request["expression"] = ast.TypedExpression.from_dict(dict(request["expression"], content_digest="")).to_dict()
+
+    source_text = ("If the officer is a covered officer and the supervisor is an officer appointed by the Board, "
+                   "the officer may inspect the register under that supervisor at that event and time.")
+    raw = source_text.encode("utf-8")
+    digest = fixture.sha(raw)
+    prior_version = permission["source_version"]
+    version = sources.build_source_version(source_id=prior_version["source_id"], release_id=prior_version["release_id"],
+        edition=prior_version["edition"], provision_id=prior_version["provision_id"], raw_bytes=raw,
+        expected_raw_sha256=digest, extracted_text=source_text, expected_extracted_sha256=digest,
+        extraction_profile="identity/v1", normalization_profile="identity/v1", media_type="text/plain")
+    occurrence = sources.build_source_occurrence(version, expected_raw_sha256=digest, extracted_text=source_text,
+        expected_extracted_sha256=digest, start_char=0, end_char=len(source_text), start_utf8=0, end_utf8=len(raw))
+    permission.update(source_version=version, occurrence=occurrence)
+    case["source_inputs"][permission["unit_id"]] = {"raw_bytes": raw, "extracted_text": source_text}
+
+    second_use.update(use_occurrence_cid=occurrence["record_cid"], target_typed_paths=[second_path])
+    declaration["definition_uses"].append(dict(deepcopy(second_use), definition_unit_id=first["unit_id"],
+        defined_predicate="CoveredOfficer", target_typed_paths=[first_path]))
+    _reviewed_dependency_fixture_report(case, permission, request, relational.prepare_mixed_relational_norm_v1,
+                                      relational.mixed_relational_norm_report_sha256)
+    case["preparation"] = prepare(sibling, case)
+    refresh_signed_reviews(case, sibling)
+    return first, second
+
+
+@pytest.mark.parametrize("purpose", ["definition", "governing definition"])
+@pytest.mark.parametrize("include_all", [False, True], ids=["missing-second-definition", "complete-definition-set"])
+def test_official_resolved_definition_context_covers_every_selected_use(sibling, mixed_case, include_all, purpose):
+    from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as bindings
+
+    first, second = _official_two_governing_definitions(sibling, mixed_case)
+    assert_signatures_valid(mixed_case)
+    assert assess(sibling, mixed_case)["semantic_use_eligible"] is True
+    arguments = _build_official_bound_mixed_case(mixed_case, definition_context_purpose=purpose,
+                                                include_all_definition_context=include_all)
+    link = arguments["unit_bindings"][1]
+    group = arguments["binding_report"]["records"][1]
+    assert group["structured_source_binding_declared_under_selected_profile"] is True
+    assert group["binding_declaration_record"]["choice"]["resolved_context_ref"]["record_cid"] == (
+        link["context_declaration"]["record_cid"])
+    resolved = {ref["record_cid"] for ref in link["context_declaration"]["context_references"]
+                if ref["purpose"] == purpose}
+    expected = {unit["occurrence"]["record_cid"] for unit in (first, second)}
+    assert resolved == (expected if include_all else {first["occurrence"]["record_cid"]})
+    if not include_all:
+        with pytest.raises(ValueError, match="governing definition context differs from selected typed definition occurrences"):
+            bindings.prepare_bound_norm_component_v2(**arguments)
+        return
+    report = bindings.prepare_bound_norm_component_v2(**arguments)
+    assert report["context_bindings"][1]["supplied_context_declaration"] == link["context_declaration"]
+    assert report["semantic_use_eligible"] is False

@@ -917,8 +917,10 @@ def _prepare_bound_norm_component(binding_report, *, binding_replay_inputs,
                 for ref in references if ref['purpose'] == 'definition'}
         declared_definitions = {(ref['record_kind'], ref['record_cid'])
             for ref in references if ref['purpose'] == 'governing definition'}
-        if (official and unit['kind'] == 'norm'
-                and 'definition' in old_context['missing_requirements']):
+        missing = old_context['missing_requirements']
+        resolves_official_definition = (official and unit['kind'] == 'norm'
+            and ('definition' in missing or 'governing definition' in missing))
+        if resolves_official_definition and 'definition' in missing:
             # Apply the governing-occurrence check to the newly supplied
             # answers. Earlier context is retained as independent evidence.
             original_definitions = {(ref['record_kind'], ref['record_cid'])
@@ -926,12 +928,15 @@ def _prepare_bound_norm_component(binding_report, *, binding_replay_inputs,
             resolved_definitions = {(ref['record_kind'], ref['record_cid'])
                 for ref in references if ref['purpose'] == 'definition'}
             declared_definitions.update(resolved_definitions - original_definitions)
-        if aligned_definitions or declared_definitions:
+        if aligned_definitions or declared_definitions or resolves_official_definition:
             selected_definitions = {('source_occurrence', unit_occurrences[use['definition_unit_id']])
                 for use in prepared_unit['canonical_ir']['definition_uses'] if use['use_unit_id'] == unit['unit_id']}
             if aligned_definitions and aligned_definitions != selected_definitions:
                 _fail('aligned definition context differs from selected typed definition occurrences')
-            if not declared_definitions <= selected_definitions:
+            # A newly closed definition requirement must cover every typed
+            # governing occurrence. Retained background stays independent.
+            if not declared_definitions <= selected_definitions or (
+                    resolves_official_definition and declared_definitions != selected_definitions):
                 _fail('governing definition context differs from selected typed definition occurrences')
         context_catalog = catalog['records'] if official else component_records
         for reference in supplied['context_references']:
