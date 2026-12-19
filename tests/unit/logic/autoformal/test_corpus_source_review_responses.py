@@ -1942,6 +1942,121 @@ def test_record_official_response_from_exact_return_files(
     assert_no_authority(owner, report)
 
 
+@pytest.mark.parametrize("case", [
+    "exact", "explicit-open", "unresolved-open", "unresolved-complete", "stale-preparation",
+    "stale-subject", "self-reference", "missing-decision", "bad-expiry",
+    "wrong-signer", "changed-response", "existing-output",
+])
+def test_prepare_official_source_claim_for_detached_signing(
+    owner, official_v2_signed_typed_data, tmp_path, case,
+):
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_lake_v2 as wire
+    from ipfs_datasets_py.logic.profile_g import signing_cid
+
+    data = clone_case(official_v2_signed_typed_data)
+    preparation = data["preparation"]
+    arguments = dict(data["data"]["arguments"])
+    selection = {name: arguments.pop(name) for name in tuple(arguments) if name.startswith("expected_")}
+    selection["expected_preparation_manifest_sha256"] = ref(preparation["manifest"])["sha256"]
+    group = data["groups"][0]
+    signed = group["reviews"][0]
+    entry = data["response_bindings"][0]["responses"][0]
+    raw = group["evidence_artifacts"][entry["artifact_id"]]
+    parameters = {
+        **{name: signed[name] for name in (
+            "key_id", "signer_did", "expires_at_utc", "registry_sha256", "policy_sha256",
+        )},
+        **{name: signed["interpretation"][name] for name in ("decision", "rationale", "ambiguity")},
+        "response_artifact_id": entry["artifact_id"],
+        "context_status": signed["context_closure"]["status"],
+    }
+    if case in {"explicit-open", "unresolved-open"}:
+        parameters["context_status"] = "open"
+    if case in {"unresolved-open", "unresolved-complete", "self-reference"}:
+        response = deepcopy(data["response_inputs"][0][0])
+        if case == "self-reference":
+            response["answers"][0]["evidence_refs"] = [
+                {"artifact_id": entry["artifact_id"], "sha256": entry["raw_sha256"]},
+            ]
+        else:
+            response["answers"][0].update(disposition="unresolved", evidence_refs=[],
+                finding={"status": "unavailable", "statement": "Fictional source evidence is pending."})
+        raw = canonical(author(owner, data, response, ordinal=0))
+    if case == "stale-preparation":
+        raw = canonical(reseal(dict(json.loads(raw), preparation_manifest_sha256="0" * 64)))
+    if case == "stale-subject":
+        raw = canonical(reseal(dict(json.loads(raw), subject_ref=ref(preparation["subjects"][1]))))
+    if case == "missing-decision":
+        del parameters["decision"]
+    if case == "bad-expiry":
+        parameters["expires_at_utc"] = signed["issued_at_utc"]
+    if case == "wrong-signer":
+        parameters["signer_did"] = "fictional-signer-without-a-did"
+
+    repo = Path(__file__).resolve().parents[4]
+    output = tmp_path / "unsigned-claim.json"
+    command = [
+        sys.executable, str(repo / "scripts/ops/legal_ir/check_legal_review_admission.py"),
+        "prepare-official-source-review-claim", "--output", str(output),
+    ]
+    documents = {
+        "source-inputs": wire.encode_parent_replay_value_v1(arguments),
+        "selection": canonical(selection),
+        "preparation": canonical(preparation),
+        "response": raw,
+        "signing-parameters": canonical(parameters),
+    }
+    for role, payload in documents.items():
+        path = tmp_path / role
+        path.write_bytes(payload + (b" " if (role, case) == ("response", "changed-response") else b""))
+        command.extend((f"--{role}", str(path), f"--{role}-sha256", sha(payload)))
+    if case == "existing-output":
+        output.write_bytes(b"already retained")
+    result = subprocess.run(command, cwd=repo, capture_output=True, text=True, timeout=30,
+                            env=dict(os.environ, IPFS_DATASETS_PY_MINIMAL_IMPORTS="1"))
+    refused = {
+        "unresolved-complete": "unresolved source answers cannot be declared complete",
+        "stale-preparation": "typed source response differs from exact declared inputs",
+        "stale-subject": "typed source response differs from exact declared inputs",
+        "self-reference": "source response cannot cite itself as evidence",
+        "missing-decision": "closed source claim signing parameters fields required",
+        "bad-expiry": "nonempty validity interval required",
+        "wrong-signer": "absolute signer DID required",
+        "changed-response": "response record bytes differ from expected SHA256",
+        "existing-output": "overwrite refused",
+    }
+    if case in refused:
+        assert result.returncode == 1 and refused[case] in result.stderr, result.stderr
+        if case == "existing-output":
+            assert output.read_bytes() == b"already retained"
+        else:
+            assert not output.exists()
+        return
+
+    assert result.returncode == 0, result.stderr
+    claim = json.loads(output.read_bytes())
+    assert "signature" not in claim
+    assert claim["signer_did"] == signed["signer_did"] and claim["signature_alg"] == "EdDSA"
+    assert claim["context_closure"]["status"] == parameters["context_status"]
+    expected_unresolved = [preparation["requests"][0]["context_slot_ids"][0]] if case == "unresolved-open" else []
+    assert claim["context_closure"]["unresolved"] == expected_unresolved
+    assert [row["slot_id"] for row in claim["context_closure"]["obligations"]] == preparation["requests"][0]["context_slot_ids"]
+    assert all(row["evidence_refs"] == [{"artifact_id": entry["artifact_id"], "sha256": sha(raw)}]
+               for row in claim["context_closure"]["obligations"])
+    assert json.loads(result.stdout)["signing_cid"] == signing_cid(claim)
+    emitted_signature = data["signers"][0].sign(claim)
+    assert signing_cid(emitted_signature) == signing_cid(claim)
+    if case == "exact":
+        assert emitted_signature == signed
+    group["reviews"][0] = emitted_signature
+    group["evidence_artifacts"][entry["artifact_id"]] = raw
+    entry["raw_sha256"] = sha(raw)
+    report = assess(owner, data)
+    assert report["manifest"]["counts"]["authenticated_typed_responses"] == 2
+    assert report["response_results"][0]["typed_answer_declarations_complete"] is (case != "unresolved-open")
+    assert_no_authority(owner, report)
+
+
 @pytest.mark.parametrize(
     "case",
     ["signed", "pending", "wrong_preparation", "invalid_signature", "different_input_bytes", "injected_pin"],
