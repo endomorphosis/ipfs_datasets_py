@@ -601,6 +601,7 @@ jobs:
           tests/integration/logic/test_duckdb_proof_authority.py \
           --deselect tests/integration/logic/backends/test_kernel_backends.py::test_lean_native_v2_expected_type_and_dependency_policy \
           --deselect tests/integration/logic/backends/test_kernel_backends.py::test_lean_native_v3_proof_cache_round_trip_and_exact_reuse_context \
+          --deselect tests/integration/logic/backends/test_kernel_backends.py::test_lean_native_name_literal_preserves_exact_proposition \
           --deselect tests/integration/logic/backends/test_kernel_backends.py::test_lean_native_quoted_identifier_preserves_expected_goal \
           --deselect tests/integration/logic/backends/test_kernel_backends.py::test_lean_native_registry_target_matches_only_its_generated_proposition \
           --deselect tests/integration/logic/backends/test_kernel_backends.py::test_lean_native_proposal_requires_both_submitted_proofs \
@@ -618,6 +619,7 @@ jobs:
         python -m pytest -c /dev/null --noconftest --rootdir="$GITHUB_WORKSPACE" \
           tests/integration/logic/backends/test_kernel_backends.py::test_lean_native_v2_expected_type_and_dependency_policy \
           tests/integration/logic/backends/test_kernel_backends.py::test_lean_native_v3_proof_cache_round_trip_and_exact_reuse_context \
+          tests/integration/logic/backends/test_kernel_backends.py::test_lean_native_name_literal_preserves_exact_proposition \
           tests/integration/logic/backends/test_kernel_backends.py::test_lean_native_quoted_identifier_preserves_expected_goal \
           tests/integration/logic/backends/test_kernel_backends.py::test_lean_native_registry_target_matches_only_its_generated_proposition \
           tests/integration/logic/backends/test_kernel_backends.py::test_lean_native_proposal_requires_both_submitted_proofs \
@@ -633,6 +635,7 @@ jobs:
         expected = Counter({
             "test_lean_native_v2_expected_type_and_dependency_policy": 1,
             "test_lean_native_v3_proof_cache_round_trip_and_exact_reuse_context": 1,
+            "test_lean_native_name_literal_preserves_exact_proposition": 1,
             "test_lean_native_quoted_identifier_preserves_expected_goal": 1,
             "test_lean_native_registry_target_matches_only_its_generated_proposition": 1,
             "test_lean_native_proposal_requires_both_submitted_proofs": 1,
@@ -1600,6 +1603,7 @@ jobs:
         path: |
           native-lean-v3-result.json
           native-lean-cases/**/native-lean-proof-cache-v3.json
+          native-lean-cases/**/native-lean-name-literal.json
           native-lean-cases/**/native-cold-cache-proof-policy.json
           native-lean-cases/**/proof-policy.json
           native-lean-cases/**/commands.jsonl
