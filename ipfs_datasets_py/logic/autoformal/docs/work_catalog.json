@@ -42386,6 +42386,17 @@
       "required_for_catalog_check": false,
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY",
       "scope": "Trusted proof evidence, decoder selector timing and related offline qualification."
+    },
+    {
+      "evidence_ordinal": 759,
+      "id": "paired-retrieval-and-recipient-roles-20261219",
+      "path": "/home/barberb/codex-recovery/2026-12-16/current-paired-reviewed-retrieval-tZd8Ryjf/paired-retrieval-and-recipient-roles-20261219.json",
+      "observed_bytes": 6396,
+      "observed_sha256": "5ecfdab11f86bc2b6c165feeb95c732d4bc59be520548531a914d3f995e29615",
+      "root": "artifact_workspace",
+      "required_for_catalog_check": false,
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY",
+      "scope": "Paired retrieval judgments, recipient preservation and rollout evidence checks."
     }
   ]
 }

@@ -3550,6 +3550,58 @@ def _reviewed_retrieval_cutoffs(populations, methods, cutoffs, field, lanes, pos
     }
 
 
+def _reviewed_retrieval_paired_cutoffs(
+        populations, methods, cutoffs, field, lanes, positive, query_groups, baseline):
+    """Bound paired hit differences under the same unresolved judgments."""
+    uncertainty = set(lanes.values()) - {positive, "incompatible", "inapplicable"}
+    group_sizes = Counter(query_groups.values())
+    group_count = len(group_sizes)
+    query_count = len(populations)
+
+    def hit_support(case, cutoff):
+        aliases, judgments = populations[case["id"]]
+        chosen = {aliases[cid] for cid in case["ranked_candidate_ids"][:cutoff]}
+        labels = {cid: lanes[judgments[cid][field]] for cid in chosen}
+        return positive in labels.values(), {cid for cid, lane in labels.items() if lane in uncertainty}
+
+    def upper_difference(candidate, reference):
+        candidate_hit, candidate_unknown = candidate
+        reference_hit, reference_unknown = reference
+        if reference_hit:
+            return 0 if candidate_hit or candidate_unknown else -1
+        # A shared unknown cannot make this arm hit while the reference misses.
+        return int(candidate_hit or bool(candidate_unknown - reference_unknown))
+
+    comparisons = {}
+    for name, method in methods.items():
+        if name == baseline:
+            continue
+        by_cutoff = {}
+        for cutoff in cutoffs:
+            lower_by_group, upper_by_group = Counter(), Counter()
+            for candidate, reference in zip(method["cases"], methods[baseline]["cases"], strict=True):
+                group = query_groups[candidate["id"]]
+                candidate_support = hit_support(candidate, cutoff)
+                reference_support = hit_support(reference, cutoff)
+                lower_by_group[group] -= upper_difference(reference_support, candidate_support)
+                upper_by_group[group] += upper_difference(candidate_support, reference_support)
+            lower = lower_by_group.total() / query_count
+            upper = upper_by_group.total() / query_count
+            grouped_lower = math.fsum(lower_by_group[group] / count for group, count in group_sizes.items()) / group_count
+            grouped_upper = math.fsum(upper_by_group[group] / count for group, count in group_sizes.items()) / group_count
+            by_cutoff[str(cutoff)] = {
+                "query_count": query_count,
+                "hit_rate_difference": lower if lower == upper else None,
+                "hit_rate_difference_bounds": [lower, upper],
+                "source_exposure_group_hit_rate_difference": (
+                    grouped_lower if grouped_lower == grouped_upper else None
+                ),
+                "source_exposure_group_hit_rate_difference_bounds": [grouped_lower, grouped_upper],
+            }
+        comparisons[name] = by_cutoff
+    return {"baseline": baseline, "source_exposure_group_count": group_count, "methods": comparisons}
+
+
 RELATIONAL_PREDICATE_PATTERN_PROFILE = "relational-predicate-pattern/v1"
 
 
@@ -3653,7 +3705,8 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
         random_order_checkpoint=None, expected_random_order_checkpoint_sha256=None,
         replay_raw_cosine=False, joint_checkpoint=None, expected_joint_checkpoint_sha256=None,
         judgment_ledger=None, expected_judgment_ledger_sha256=None,
-        predicate_pattern_profile=None, compare_query_rankings=False, prepare_judgment_template=False):
+        predicate_pattern_profile=None, compare_query_rankings=False, prepare_judgment_template=False,
+        paired_method_baseline=None):
     """Posthoc exact payload diagnostics over frozen reviewed-retriever DATA.
 
     Input commitments use this owner's existing complete-payload JSON wire.
@@ -3720,6 +3773,13 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
     its ledger binding and does not authenticate signatures, make legal
     judgments, or turn the labels into training masks.
 
+    Supply paired_method_baseline with a completed judgment ledger to report
+    matched hit-rate differences against that method at each cutoff. Both arms
+    share one judgment for each eligible distinct candidate on a query, even
+    if they ranked different physical aliases. Bounds vary unresolved
+    judgments jointly on the selected sample. Group-weighted differences
+    give each bound source exposure group equal weight.
+
     Set prepare_judgment_template=True with independently pinned V4 index and
     eligibility replay to prepare the exact blank evaluation ledger and its
     reviewed input materials. Give only evaluation_judgment_template to the
@@ -3773,6 +3833,10 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
     if replay_joint and joint_checkpoint is not random_order_checkpoint:
         original.append(joint_checkpoint)
     has_judgments = judgment_ledger is not None
+    need(paired_method_baseline is None or (
+        has_judgments and type(paired_method_baseline) is str
+        and paired_method_baseline in rankings and len(rankings) > 1),
+        "paired method comparison requires a completed judgment ledger and a baseline among multiple methods")
     need(type(prepare_judgment_template) is bool, "prepare_judgment_template must be Boolean")
     need(not prepare_judgment_template or replay, "judgment template requires eligibility replay")
     need(not prepare_judgment_template or not has_judgments,
@@ -4104,13 +4168,17 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
         population = _reviewed_retrieval_judgment_population(
             judgments, commitments, query_bindings, eligible_by_query, formal_hashes, indexed_endpoints)
         query_groups = {qid: binding["source_exposure_group"] for qid, binding in query_bindings.items()}
-        reviewed_metrics = dict(
-            semantic_relevance_metrics=_reviewed_retrieval_cutoffs(
-                population, methods, cutoffs, "semantic_relation", _SEMANTIC_JUDGMENT_LANES, "compatible", query_groups),
-            legal_applicability_metrics=_reviewed_retrieval_cutoffs(
-                population, methods, cutoffs, "legal_applicability", _APPLICABILITY_JUDGMENT_LANES, "applicable",
-                query_groups),
-        )
+        reviewed_metrics = {}
+        for metric, field, lanes, positive in (
+            ("semantic_relevance_metrics", "semantic_relation", _SEMANTIC_JUDGMENT_LANES, "compatible"),
+            ("legal_applicability_metrics", "legal_applicability", _APPLICABILITY_JUDGMENT_LANES, "applicable"),
+        ):
+            scores = _reviewed_retrieval_cutoffs(population, methods, cutoffs, field, lanes, positive, query_groups)
+            if paired_method_baseline is not None:
+                scores["paired_method_differences"] = _reviewed_retrieval_paired_cutoffs(
+                    population, methods, cutoffs, field, lanes, positive, query_groups, paired_method_baseline,
+                )
+            reviewed_metrics[metric] = scores
         need(sha(_complete_norm_payload_copy(judgment_ledger)) == expected_judgment_ledger_sha256,
              "evaluation judgment ledger changed during scoring")
         commitments["evaluation_judgments"] = expected_judgment_ledger_sha256

@@ -15139,3 +15139,13 @@ Use `assess-official-source-response-files --include-response-readiness` on the 
 ### Keep original parent timing in decoder benchmarks
 
 The offline V12 audit now retains the saved full-parent wall time for each arm, separately from producer callback and comparison time. Replaying the selected physical receipt recovered 110.824 seconds of parent wall time and 15.750 seconds for the callback. All three outputs were incomplete, so cost per correctly accepted result remains undefined. The composed 33-case suite passed using exact preserved receipts and controls.
+
+### Compare reviewed retrieval methods on paired queries
+
+Set `paired_method_baseline` to one method in the existing complete-norm retrieval scorer with the same independently selected completed evaluation ledger. The scorer reports each other method's hit-rate difference at every cutoff, with query weighting and equal weighting across source exposure groups. Shared unknown judgments apply to both arms on each query, including physical aliases of the same eligible candidate. The ranges describe uncertainty in the reviewed sample. They are independent of legal authority and statistical extrapolation. All 536 semantic-metrics cases and 71 selected retrieval retention cases passed.
+
+The retained fictional GTE comparison selected four candidates per query. Learned and raw GTE agreed on the first physical ID in two of three ranks and on the full order in one. BM25 selected a different first ID on all three queries. This readback measures ranking overlap. The original raw report remains identified by its digest. Independent relevance and legal applicability judgments are unavailable for these saved outputs.
+
+The independent compiler and source-withheld renderer now refuse flat rule shapes that would hide a recipient or beneficiary recognized by the shared parser. This covers recognized arguments across the action and object boundary and next to a separate temporal qualifier. Quoted titles, separately supported deadlines and ordinary object phrases retain their prior handling. The compiler, renderer and independent qualifier suites passed 1,403 cases.
+
+The throughput rollout gate requires each mandatory evidence domain to be an object before checking its contents. A saved mixed regression made from a fictional positive packet and original benchmark rows offered in place of the matched benchmark now fails at that domain. The standalone original historical report retains its previous decision. All 52 rollout gate cases passed. No promotion follows from these software controls.

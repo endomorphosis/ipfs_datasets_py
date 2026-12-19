@@ -1015,8 +1015,11 @@ def throughput_remediation_rollout_gate(
         "ablations",
     )
     for domain in required_domains:
-        if domain not in payload or payload.get(domain) in (None, {}, []):
+        value = payload.get(domain)
+        if value in (None, {}, []):
             failures.append(f"evidence_missing:{domain}")
+        elif domain != "stages" and not isinstance(value, Mapping):
+            failures.append(f"evidence_invalid:{domain}")
 
     stage_items = payload.get("stages")
     completed_stages: list[str] = []

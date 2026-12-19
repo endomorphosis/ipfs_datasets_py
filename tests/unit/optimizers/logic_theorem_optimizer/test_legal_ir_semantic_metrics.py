@@ -3693,3 +3693,96 @@ def test_retrieval_judgments_join_v4_aliases_to_the_same_train_role(reviewed_con
         "compatible": 1, "incompatible": 0, "unknown": 0, "analogy": 0,
     }
     assert report["legal_applicability_metrics"]["methods"]["raw"]["1"]["hit_rate"] == 1
+
+
+def test_retrieval_judgments_compare_paired_method_changes_on_the_same_queries(fictional_retrieval_judgments):
+    owner, args, options, ledger, digest = fictional_retrieval_judgments
+    evaluate = owner.evaluate_complete_norm_retrieval_rankings
+    judged = dict(judgment_ledger=ledger, expected_judgment_ledger_sha256=digest(ledger))
+    original = evaluate(*args, **options, **judged)
+    paired = evaluate(*args, **options, **judged, paired_method_baseline="raw")
+
+    for field in ("semantic_relevance_metrics", "legal_applicability_metrics"):
+        comparison = paired[field].pop("paired_method_differences")
+        assert comparison["baseline"] == "raw"
+        assert set(comparison["methods"]) == {"joint", "lexical"}
+        assert comparison["methods"]["joint"]["4"]["hit_rate_difference"] == 0
+        assert comparison["methods"]["joint"]["4"]["hit_rate_difference_bounds"] == [0, 0]
+        at_one = comparison["methods"]["joint"]["1"]
+        assert at_one["hit_rate_difference"] is None
+        expected = [0.5, 1.0] if field == "semantic_relevance_metrics" else [-1.0, -0.5]
+        assert at_one["query_count"] == 2
+        assert at_one["hit_rate_difference_bounds"] == expected
+        assert at_one["source_exposure_group_hit_rate_difference_bounds"] == expected
+    assert paired == original
+
+
+def test_retrieval_judgments_equal_uncertain_aliases_do_not_create_a_paired_difference(fictional_retrieval_judgments):
+    owner, args, options, ledger, digest = fictional_retrieval_judgments
+    rankings = args[0]
+    first = ledger["queries"][0]
+    first["candidates"][0].update(semantic_relation="unknown", legal_applicability="unknown")
+
+    # Each first query gets a different physical ID for the same formal view.
+    # The second query uses identical choices in both methods.
+    for mode, cid in (("joint", "alias-a"), ("raw", "a")):
+        row = rankings[mode]["rows"][0]
+        offset = row["retrieved_ids"].index(cid)
+        for key in ("retrieved_ids", "retrieved_endpoint_refs"):
+            row[key].insert(0, row[key].pop(offset))
+    rankings["raw"]["rows"][1] = deepcopy(rankings["joint"]["rows"][1])
+    options["expected_rankings_sha256"] = ledger["input_commitments"]["rankings"] = digest(rankings)
+
+    report = owner.evaluate_complete_norm_retrieval_rankings(
+        *args, **options, judgment_ledger=ledger, expected_judgment_ledger_sha256=digest(ledger),
+        paired_method_baseline="raw",
+    )
+    for field in ("semantic_relevance_metrics", "legal_applicability_metrics"):
+        scores = report[field]
+        assert scores["methods"]["joint"]["1"]["indeterminate_hit_queries"] == 1
+        assert scores["methods"]["raw"]["1"]["indeterminate_hit_queries"] == 1
+        observed = scores["paired_method_differences"]["methods"]["joint"]["1"]
+        assert observed["hit_rate_difference"] == observed["source_exposure_group_hit_rate_difference"] == 0
+        assert observed["hit_rate_difference_bounds"] == [0, 0]
+        assert observed["source_exposure_group_hit_rate_difference_bounds"] == [0, 0]
+
+
+def test_retrieval_judgments_equal_weight_paired_source_exposure_groups(fictional_retrieval_judgments):
+    owner, args, options, ledger, digest = fictional_retrieval_judgments
+    rankings, references, _ = args
+    third = deepcopy(ledger["queries"][0])
+    third.update(id="q3")
+    third["query_binding"].update(source_sha256="7" * 64, split_sample_id="heldout-2")
+    ledger["queries"].append(third)
+    references.append({**deepcopy(references[0]), "id": "q3"})
+    for mode, producer in rankings.items():
+        row = deepcopy(producer["rows"][0])
+        row.update(id="q3", **third["query_binding"])
+        if mode in {"joint", "raw"}:
+            offset = row["retrieved_ids"].index("b" if mode == "joint" else "a")
+            for key in ("retrieved_ids", "retrieved_endpoint_refs"):
+                row[key].insert(0, row[key].pop(offset))
+        producer["rows"].append(row)
+    for field, payload in (("rankings", rankings), ("references", references)):
+        options[f"expected_{'reference_rows' if field == 'references' else field}_sha256"] = (
+            ledger["input_commitments"][field]) = digest(payload)
+
+    report = owner.evaluate_complete_norm_retrieval_rankings(
+        *args, **options, judgment_ledger=ledger, expected_judgment_ledger_sha256=digest(ledger),
+        paired_method_baseline="raw",
+    )
+    observed = report["semantic_relevance_metrics"]["paired_method_differences"]["methods"]["joint"]["1"]
+    # The first group contains an uncertain gain and a definite loss. The
+    # other group has one definite gain.
+    assert observed["query_count"] == 3
+    assert observed["hit_rate_difference_bounds"] == [0, 1 / 3]
+    assert observed["source_exposure_group_hit_rate_difference_bounds"] == [0.25, 0.5]
+
+
+@pytest.mark.parametrize("baseline,judged", [("missing", True), (True, True), ("raw", False)])
+def test_retrieval_judgments_refuse_unbound_paired_method_comparison(fictional_retrieval_judgments, baseline, judged):
+    owner, args, options, ledger, digest = fictional_retrieval_judgments
+    if judged:
+        options.update(judgment_ledger=ledger, expected_judgment_ledger_sha256=digest(ledger))
+    with pytest.raises(ValueError, match="paired method comparison requires"):
+        owner.evaluate_complete_norm_retrieval_rankings(*args, **options, paired_method_baseline=baseline)
