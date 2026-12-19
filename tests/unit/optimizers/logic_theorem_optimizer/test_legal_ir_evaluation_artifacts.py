@@ -7351,3 +7351,83 @@ def test_reviewed_heldout_JSON_annotations_scan_quoted_objects_once(
     structured._screen_reviewed_heldout_context({"source_text": json.dumps(notes)},
         heldout_evaluation=heldout, reference_rows=references)
     assert seen == list(range(32))
+
+
+@pytest.mark.parametrize("case", ["agree", "distinct_paths", "same_row_bytes", "same_row_sha256",
+                                  "cross_row_bytes", "cross_row_sha256"])
+def test_saved_checked_handoff_requires_one_descriptor_per_compiled_path(case):
+    from ipfs_datasets_py.logic.autoformal.corpus_contracts import seal_record
+    from ipfs_datasets_py.utils.cid_utils import canonical_dag_json_bytes, cid_for_dag_json
+
+    def digest(value):
+        return hashlib.sha256(canonical_dag_json_bytes(value)).hexdigest()
+
+    def declaration(module, name):
+        return {"declaration": f"{module}.{name}", "axiom_dependencies": [], "compiled_artifact": {
+            "path": "compiled/" + module.replace(".", "/") + ".olean",
+            "bytes": 256, "sha256": digest(module)}}
+
+    references, observed, units, rows = [], [], [], []
+    for ordinal in (1, 2):
+        unit_id = f"fixture:unit-{ordinal}"
+        occurrence = cid_for_dag_json({"occurrence": ordinal})
+        version = cid_for_dag_json({"version": ordinal})
+        ir = _producer_complete_norm()
+        ir["source_binding"].update(source_version_cid=version, occurrence_cid=occurrence)
+        ir["definition_uses"][0]["use_occurrence_cid"] = occurrence
+        text = f"Fictional notice {ordinal}."
+        reference = {"id": f"sample-{ordinal}", "unit_id": unit_id, "source_text": text, "canonical_ir": ir}
+        identity = {"id": reference["id"], "source_text_sha256": _producer_text_digest(text),
+                    "canonical_ir_sha256": _producer_digest(ir)}
+        physical = {"entry_cid": digest(f"entry-{ordinal}"), "record_sha256": digest(unit_id),
+            "legal_id": f"fixture:notice-{ordinal}", "source_cid": digest(text), "release_point": "v1",
+            "manifest_sha256": digest("manifest"), "parquet_path": "fixtures/notice.parquet",
+            "parquet_sha256": digest("parquet"), "repository_id": "fixture/corpus", "revision": "fixture-revision",
+            "unit_id": unit_id, "source_version_cid": version, "source_occurrence_cid": occurrence,
+            "document_revision": ir["source_binding"]["document_revision"]}
+        checked = {"corpus_row": physical, "kind": "norm", "complete_ir_sha256": digest(ir),
+            **{field: cid_for_dag_json({field: ordinal}) for field in (
+                "graph_unit_record_cid", "graph_ast_record_cid", "interpretation_record_cid")},
+            "checked_declarations": [declaration(f"Fixture.Unit{ordinal}", f"check_{index}") for index in range(5)]}
+        checked["checked_declarations"].append(declaration("Fixture.Shared", f"apply_{ordinal}"))
+        references.append(reference)
+        observed.append({**identity, "unit_id": unit_id, "occurrence_cid": occurrence})
+        units.append({"id": reference["id"], "unit_id": unit_id, "source_version_cid": version})
+        rows.append({**identity, "verified_corpus_row": physical, "checked_occurrence": checked})
+
+    first, second = [row["checked_occurrence"]["checked_declarations"] for row in rows]
+    if case == "distinct_paths":
+        second[-1] = declaration("Fixture.Separate", "apply_2")
+        second[-1]["compiled_artifact"]["bytes"] += 1
+    elif case != "agree":
+        artifact = (first[1] if case.startswith("same_row_") else second[-1])["compiled_artifact"]
+        if case.endswith("_bytes"):
+            artifact["bytes"] += 1
+        else:
+            artifact["sha256"] = digest("inconsistent compiled bytes")
+
+    review_cid = cid_for_dag_json({"review": "fictional"})
+    join = {"bound_component_identity": {"component": "fixture:checked"},
+        "bound_component_inputs_sha256": digest("bound"), "admission_assessment_sha256": digest("assessment"),
+        "admission_inputs_sha256": digest("admission"), "input_sha256s": {"rows": digest(references)},
+        "provenance_kind": "fictional_fixture", "heldout_evaluation": {"dependency_group": {"source_units": units}}}
+    admission = {**join, "evaluation_gold_mask": 0, "rows": observed}
+    receipt = seal_record({**join, "schema": "legal-reviewed-corpus-evaluation-handoff/v1", "rows": rows,
+        "request_sha256": digest("request"), "reviewed_corpus_graph": {"graph_sha256": digest("graph"),
+            "graph_cid": cid_for_dag_json({"graph": "fictional"}), "current_review_observation_cid": review_cid},
+        "reviewed_evaluation_gold_mask": 0, "training_mask": 0, "evaluation_executed": False,
+        "proof_authority": False, "corpus_admitted": False,
+        "retained_checked_corpus_occurrences": {"archive_sha256": digest("archive"),
+            "occurrences_cid": cid_for_dag_json({"occurrences": "fictional"}),
+            "scope": "retained-conditional-observation", "retained_packet_sha256": digest("packet"),
+            "retained_receipt_sha256": digest("build"), "current_review_observation_cid": review_cid,
+            "native_execution_performed": False, "proof_authority": False,
+            "checked_under_explicit_hypotheses": True, "formal_assumptions": [],
+            "source_definition_premise_required": True, "fixture_only": True}})
+    evidence = {"receipt": receipt, "sha256": digest(receipt)}
+
+    if case in {"agree", "distinct_paths"}:
+        _producer_owner._check_saved_physical_corpus_handoff(evidence, admission, references)
+    else:
+        with pytest.raises(_producer_owner.InvalidEvaluationArtifactError, match="physical corpus handoff differs"):
+            _producer_owner._check_saved_physical_corpus_handoff(evidence, admission, references)

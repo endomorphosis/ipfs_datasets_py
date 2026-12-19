@@ -143,6 +143,15 @@ eligible TRAIN IR row for it. Any downstream attachment must
 preserve the signed reference and authenticate its custody role
 before applying the ordinary TRAIN checks to the other references.
 
+## Keep compiled file identities consistent in saved held-out evidence
+
+Each compiled Lean path in a retained checked-reference handoff must have
+one byte count and one digest across all declarations and rows. The saved
+evaluator previously accepted contradictory descriptors for the same file.
+The original three-row saved fixture still verifies. The focused controls
+refuse byte-count and digest conflicts both within and across rows.
+The original Lean qualification remains attached to its recorded build.
+
 ## Check late refusals before learning from proof feedback
 
 An explicit refusal after the 64th observation could be missed when

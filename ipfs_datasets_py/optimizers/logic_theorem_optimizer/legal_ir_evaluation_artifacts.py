@@ -1576,6 +1576,7 @@ def _check_saved_physical_corpus_handoff(evidence, admission, references):
     if with_archive:
         row_fields.add("checked_occurrence")
     declarations = set()
+    compiled_files = {}
     fields = {"entry_cid", "record_sha256", "legal_id", "source_cid", "release_point", "manifest_sha256",
               "parquet_path", "parquet_sha256", "repository_id", "revision", "unit_id", "source_version_cid",
               "source_occurrence_cid", "document_revision"}
@@ -1617,6 +1618,8 @@ def _check_saved_physical_corpus_handoff(evidence, admission, references):
                     need(artifact["path"] == "compiled/" + module + ".olean"
                          and type(artifact["bytes"]) is int and artifact["bytes"] > 0)
                     contracts.require_sha256(artifact["sha256"], "compiled reference artifact SHA256")
+                    file_identity = (artifact["bytes"], artifact["sha256"])
+                    need(compiled_files.setdefault(artifact["path"], file_identity) == file_identity)
                     declarations.add(name)
         except ValueError as error:
             raise InvalidEvaluationArtifactError(message) from error
