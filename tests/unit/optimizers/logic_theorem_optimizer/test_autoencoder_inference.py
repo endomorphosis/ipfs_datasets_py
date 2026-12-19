@@ -6281,6 +6281,17 @@ def test_reviewed_inference_v12_original_parent_restores_pristine_v5_and_scores_
             physical_calls.append("original parent")
             return {**deepcopy(physical_inputs), "evaluation_binding": binding}
 
+    def fresh_admission():
+        if physical_corpus:
+            return inference._copy_source_bound_replay_value(data.live)
+        return deepcopy(data.live)
+
+    if physical_corpus:
+        snapshot = fresh_admission()
+        assert inference._same_source_bound_role_value(snapshot, deepcopy(data.live))
+        assert all(snapshot[role] is not data.live[role] for role in data.live)
+        del snapshot
+
     # Fixture source preparation finishes before entering the test-private runtime owner.
     facts = request.getfixturevalue("reviewed_physical_owner")
     assets_dir = facts.root / "pristine-v5-assets"
@@ -6400,7 +6411,7 @@ def test_reviewed_inference_v12_original_parent_restores_pristine_v5_and_scores_
         assert policy.get("resource_grant_requested", False) is False
 
     packet = SimpleNamespace(write_request=lambda: selected, source_guard=source_guard,
-        asset_policy=asset_policy, fresh_admission=lambda: deepcopy(data.live), context_callbacks={})
+        asset_policy=asset_policy, fresh_admission=fresh_admission, context_callbacks={})
     assert _reviewed_physical_run(
         _reviewed_physical_cli(monkeypatch), facts, packet, physical_provider=physical_provider) == 0
     parent = json.loads(capsys.readouterr().out.splitlines()[-1])

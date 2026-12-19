@@ -5335,6 +5335,43 @@ def test_source_bound_physical_v4_does_not_accept_the_legacy_checked_native_hand
             bound_component_inputs={}, expected_bound_component_inputs_sha256="0" * 64, checked_native={})
 
 
+def test_source_bound_physical_v4_reuses_opening_within_one_replay(
+        source_bound_physical_context_packet, monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as source
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+
+    packet = source_bound_physical_context_packet
+    calls = []
+    bounded = False
+    original_get = source._BoundSourceOpeningReuse.get
+
+    def observed_get(openings, commitment):
+        if bounded:
+            openings._remaining = 0
+        observed = original_get(openings, commitment)
+        calls.append((openings, commitment, observed is not None))
+        return observed
+
+    def replay():
+        return release.validate_uscode_release_closure_v4(
+            packet["raw"], expected_request_sha256=packet["request_sha256"],
+            current_review=_physical_v4_review_observation_inputs(packet["control"]),
+            **packet["source_options"])
+
+    monkeypatch.setattr(source._BoundSourceOpeningReuse, "get", observed_get)
+    regular = replay()
+    assert calls and calls[0][2] is False and any(hit for _, _, hit in calls)
+    retained = calls[0][0]
+    commitment = packet["source_options"]["expected_bound_component_inputs_sha256"]
+    assert all(openings is retained and key == commitment for openings, key, _ in calls)
+
+    calls.clear()
+    bounded = True
+    assert replay() == regular
+    assert calls and calls[0][0] is not retained
+    assert all(openings is calls[0][0] and key == commitment and not hit for openings, key, hit in calls)
+
+
 def test_source_bound_physical_v4_refuses_source_history_drift_after_descriptors_close(
         source_bound_physical_context_packet, monkeypatch):
     import errno

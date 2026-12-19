@@ -1487,7 +1487,8 @@ def _reviewed_mixed_preservation_project(graph, admission, replay, owners, pins,
 
 def _reviewed_mixed_preservation_operation(graph, admission, args, kwargs, *, expected_graph_sha256,
         expected_admission_sha256, toolchain, instance_identity_profile=None, offered=None,
-        source_bound=False, bound_component_inputs=None, expected_bound_component_inputs_sha256=None):
+        source_bound=False, bound_component_inputs=None, expected_bound_component_inputs_sha256=None,
+        opening_reuse=None):
     import inspect
     _reviewed_source_use_profile(instance_identity_profile, version=3)
     _reviewed_mixed_preservation_policy()
@@ -1523,6 +1524,8 @@ def _reviewed_mixed_preservation_operation(graph, admission, args, kwargs, *, ex
         validate_graph = graph_owner.validate_reviewed_source_bound_norm_graph_v4
         graph_options.update(bound_component_inputs=detached["bound_component_inputs"],
             expected_bound_component_inputs_sha256=detached["expected_bound_component_inputs_sha256"])
+        if opening_reuse is not None:
+            graph_options["_opening_reuse"] = opening_reuse
     checked_graph = validate_graph(detached["graph"], detached["admission"], *detached["args"],
         expected_graph_sha256=expected_graph_sha256, expected_admission_sha256=expected_admission_sha256,
         **graph_options)
@@ -1599,7 +1602,7 @@ def prepare_reviewed_source_bound_norm_preservation_corpus_v4(graph, admission, 
 def validate_reviewed_source_bound_norm_preservation_corpus_v4(preparation, graph, admission, *args,
         expected_preservation_sha256, expected_graph_sha256, expected_admission_sha256, toolchain,
         bound_component_inputs, expected_bound_component_inputs_sha256,
-        instance_identity_profile=None, **kwargs):
+        instance_identity_profile=None, _opening_reuse=None, **kwargs):
     """Regenerate the complete source-bound project from independently pinned inputs."""
     contracts.require_sha256(expected_preservation_sha256, "expected_preservation_sha256")
     if reviewed_preservation_corpus_sha256(preparation) != expected_preservation_sha256:
@@ -1608,7 +1611,7 @@ def validate_reviewed_source_bound_norm_preservation_corpus_v4(preparation, grap
         expected_graph_sha256=expected_graph_sha256, expected_admission_sha256=expected_admission_sha256,
         toolchain=toolchain, instance_identity_profile=instance_identity_profile, offered=preparation, source_bound=True,
         bound_component_inputs=bound_component_inputs,
-        expected_bound_component_inputs_sha256=expected_bound_component_inputs_sha256)
+        expected_bound_component_inputs_sha256=expected_bound_component_inputs_sha256, opening_reuse=_opening_reuse)
 
 
 # The physical release coordinator may load after this owner. Capture the

@@ -970,7 +970,8 @@ def prepare_physical_span_crosswalk_v4(unit_selection_raw, *, expected_unit_sele
 
 def _validate_uscode_release_byte_closure(request_raw: bytes, *, expected_request_sha256: str, reviewed_version: int, _captured_native_context=None,
         _native_transport="chunk-index/v1", original_parent_handle=None, _original_parent_context=None,
-        _retained_paired_cache_files=None, _dual_view_join_id=None, _bound_source_options=None) -> dict:
+        _retained_paired_cache_files=None, _dual_view_join_id=None, _bound_source_options=None,
+        _opening_reuse=None) -> dict:
     """Replay exact local package, source/IR/graph/dependency/Lean-text custody.
 
     The request uses the existing bounded plain-value replay codec, including
@@ -1229,7 +1230,7 @@ def _validate_uscode_release_byte_closure(request_raw: bytes, *, expected_reques
         expected_preservation_sha256=pins["preservation"], expected_graph_sha256=pins["graph"],
         expected_admission_sha256=pins["admission"], toolchain=replay["toolchain"], **kwargs,
         **({"instance_identity_profile": selected_profiles["instance_identity_profile"]} if selected_profiles else {}),
-        **(_bound_source_options or {}))
+        **(_bound_source_options or {}), **({"_opening_reuse": _opening_reuse} if _opening_reuse is not None else {}))
     if replay_admission_with_preservation:
         version_fence()
         _need(_canonical(admission) == admission_raw,
@@ -1521,7 +1522,7 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
         reviewed_version: int, _observe_checked_context=None, _native_transport="chunk-index/v1",
         original_parent_handle=None, replay_retained_artifacts=False, _retained_paired_cache_files=None,
         _observe_law_viewer=None, _bound_source_options=None, _include_verified_corpus_row_bindings=False,
-        _observe_realization_report=None) -> dict:
+        _observe_realization_report=None, _opening_reuse=None) -> dict:
     """Replay a reviewed, exact physical law/span/entity-to-IR component.
 
     Crosswalk bytes are versioned cross-reference dependencies of every reviewed
@@ -1854,6 +1855,8 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
     join_transport = {"_dual_view_join_id": dual_view_join_id} if dual_view else {}
     if _bound_source_options is not None:
         join_transport["_bound_source_options"] = _bound_source_options
+        if _opening_reuse is not None:
+            join_transport["_opening_reuse"] = _opening_reuse
 
     def core_replay(capture=None):
         _check_resource_operation_deadline()
@@ -3017,14 +3020,14 @@ def _release_v4_policy():
 
 def _validate_uscode_release_byte_closure_v4(request_raw, *, expected_request_sha256,
         _captured_native_context=None, _native_transport="direct-packet/v1", _retained_paired_cache_files=None,
-        _dual_view_join_id=None, _bound_source_options=None):
+        _dual_view_join_id=None, _bound_source_options=None, _opening_reuse=None):
     _release_v4_policy()
     _need(_native_transport == "direct-packet/v1", "physical V4 direct transport required")
     return _validate_uscode_release_byte_closure(request_raw,
         expected_request_sha256=expected_request_sha256, reviewed_version=4,
         _captured_native_context=_captured_native_context, _native_transport=_native_transport,
         _retained_paired_cache_files=_retained_paired_cache_files, _dual_view_join_id=_dual_view_join_id,
-        _bound_source_options=_bound_source_options)
+        _bound_source_options=_bound_source_options, _opening_reuse=_opening_reuse)
 
 
 def _physical_v4_current_review_selection(current_review, *, source_bound=False):
@@ -3099,7 +3102,7 @@ def _assess_release_current_review(args, kwargs, admission, selection):
     }
 
 
-def _observe_physical_v4_current_review(context, selection, *, source_options=None):
+def _observe_physical_v4_current_review(context, selection, *, source_options=None, opening_reuse=None):
     from . import corpus_contracts as contracts
 
     custody = {}
@@ -3109,7 +3112,7 @@ def _observe_physical_v4_current_review(context, selection, *, source_options=No
         identity = context["graph"]["admission_record"]["bound_component_identity"]
         assessed = _assess_release_source_bound_current_review(
             context["args"], context["kwargs"], context["admission"], selection,
-            expected_bound_component_identity=identity, **source_options)
+            expected_bound_component_identity=identity, opening_reuse=opening_reuse, **source_options)
         custody = {"bound_component_identity": identity,
                    "bound_component_inputs_sha256": source_options["expected_bound_component_inputs_sha256"]}
     return contracts.seal_record({
@@ -3668,6 +3671,14 @@ def validate_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
         _need(checked_native is None, "source-bound physical replay requires its separate Native observer")
     source_options = _physical_bound_source_selection(
         bound_component_inputs, expected_bound_component_inputs_sha256)
+    opening_reuse = None
+    if source_options is not None:
+        from . import corpus_source_bindings, training_cycle_inputs
+
+        # Reuse source preparation only inside this physical operation. Each
+        # readback and current-review decision still runs under its own inputs.
+        opening_reuse = corpus_source_bindings._BoundSourceOpeningReuse(
+            training_cycle_inputs.MAX_REVIEWED_ARTIFACT_BYTES)
     graph_selection = None
     for selected_graph, graph_label in (
             (expected_retained_modal_graph, "retained modal graph"),
@@ -3737,7 +3748,8 @@ def validate_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
                                else "retained modal eligibility")
                 _need((context["pins"]["graph"], context["graph"]["record_cid"]) == graph_selection,
                       description + " belongs to a different reviewed graph CID or digest")
-            review = _observe_physical_v4_current_review(context, selection, source_options=source_options)
+            review = _observe_physical_v4_current_review(context, selection, source_options=source_options,
+                opening_reuse=opening_reuse)
             checked = whole_project = None
             if native_selection is not None:
                 checked, whole_project = _observe_physical_v4_checked_native(
@@ -3760,7 +3772,8 @@ def validate_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
         replay_retained_artifacts=replay_retained_artifacts,
         _retained_paired_cache_files=paired_cache_snapshot, _observe_law_viewer=viewer_observer,
         _include_verified_corpus_row_bindings=graph_selection is not None,
-        **({"_bound_source_options": source_options} if source_options is not None else {}))
+        **({"_bound_source_options": source_options, "_opening_reuse": opening_reuse}
+           if source_options is not None else {}))
     whole_project = None
     if observer is not None:
         _need(len(observations) == 1, "exactly one closed current review observation required")
@@ -3972,7 +3985,8 @@ def _prepare_reviewed_corpus_consumer_handoff(request_raw, *, expected_request_s
 
 
 def _assess_release_source_bound_current_review(args, kwargs, admission, selection, *,
-        bound_component_inputs, expected_bound_component_inputs_sha256, expected_bound_component_identity):
+        bound_component_inputs, expected_bound_component_inputs_sha256, expected_bound_component_identity,
+        opening_reuse=None):
     from inspect import signature
 
     from . import corpus_source_bindings as sources
@@ -3988,7 +4002,8 @@ def _assess_release_source_bound_current_review(args, kwargs, admission, selecti
         current.arguments["at_time_utc"] = assessed["at_time_utc"]
         identity, digest = sources.validate_bound_norm_component_for_admission_v1(
             bound_component_inputs, dict(current.arguments), admission_version="v3",
-            current_source_binding_trust=current_source_trust)
+            current_source_binding_trust=current_source_trust,
+            **({"_opening_reuse": opening_reuse} if opening_reuse is not None else {}))
         _need(digest == expected_bound_component_inputs_sha256 and identity == expected_bound_component_identity,
               "current source binding differs from the independently pinned component")
         if current_source_trust is not None:
