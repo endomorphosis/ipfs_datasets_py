@@ -14829,3 +14829,19 @@ Completed profiled Llama source-only and rich-context observations re-tokenize t
 The existing managed 135M SmolLM2 bounded-prefill comparison closed all three arms on the same three signed fictional holdouts, checkpoint and generation limits. Source-only yielded two incomplete and one invalid outputs. Compact and full TRAIN context each yielded three incomplete outputs. All three arms had zero full nine-field matches. The saved product comparator rechecked the paired denominator. Owner-reported evaluation CPU time was 50.62, 91.10 and 95.73 seconds, respectively. This measures the fixed fixture and deadline. A completed comparative evaluation on independently reviewed statutory examples remains pending.
 
 The canonical source-bound live Lean build and packet replay qualified one signed fictional direct-document provision with two distinct definition uses and one visible unmapped block. The installed compiler produced ten modules, verified 30 conditional obligations with empty axiom lists and returned all 39 input files unchanged. The native receipt, Source read and caller-owned SDK reservation closed cleanly. The fixture leaves statutory admission, original managed-parent qualification and training and evaluation masks outside the observation.
+
+### Managed comparison with bounded SmolLM2 prefill
+
+The managed runner used the same zero-step 135M checkpoint, the same three signed fictional held-out rows, and the same 3,072 MiB resident limit and 20-second per-row generation limit. The e940985 full-context attempt reached its memory cap on the first 4,179-position prefill before a row returned. An older d16e95b shared-prefix run returned three incomplete rows under that cap. The new matched run uses the lossless bounded-prefill profile through a private comparison harness and the existing managed native runner.
+
+| Inference context | Supplied context tokens | Complete | Incomplete | Invalid | Emitted tokens | Physical forwards | Peak sampled RSS (MiB) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Source only | 0 | 0 | 2 | 1 | 236 | 239 | 2445.1 |
+| Compact source examples | 2,087 | 0 | 3 | 0 | 73 | 80 | 1916.5 |
+| Full permitted TRAIN context | 10,067 | 0 | 3 | 0 | 9 | 50 | 1953.4 |
+
+Supplied context tokens count the standalone saved context across the three rows, including its boundary tokens.
+
+Full-context prefill reached 3,584 of 4,179, 3,840 of 4,190, 3,099 of 3,099 positions in the three ordered frames. The unchanged deadline stopped the first two frames during prefill. The third frame emitted nine tokens before its deadline. The existing saved comparator revalidated all three artifacts and rescored the same held-out denominator without running a model. The published comparator reproduced the entire saved report. The compact run spent 11.57 CPU seconds inside model forwards out of 91.10 CPU seconds of evaluation. The full-context figures were 38.88 and 95.73 CPU seconds. The remaining time includes validation, token preparation, callbacks and other unseparated work. All three treatments had zero exact outputs, so CPU time per exact output is undefined. Independent statutory review and training results remain pending.
+
+The reviewed-inference parent now passes its accepted full aggregate TRAIN-context policy to the saved-result verifier. The verifier compares both the authorized context record population and rich payload against the child's output. The focused current-base custody and retention suite passed 29 cases.

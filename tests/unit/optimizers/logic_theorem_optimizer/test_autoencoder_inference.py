@@ -3888,15 +3888,11 @@ def test_reviewed_inference_aggregate_request_pins_compact_source_exemplars(tmp_
 
 @pytest.mark.parametrize("damage", [None, "context-inputs", "context-profile", "context-transport", "policy-admission"])
 def test_reviewed_inference_v8_binds_saved_aggregate_context_to_request(tmp_path, damage):
-    worker, request, policy = _reviewed_profiled_parent_policy_data(tmp_path, "producer")
-    aggregate_root = tmp_path / "aggregate"
-    aggregate_root.mkdir()
-    _, _, aggregate, _ = _reviewed_aggregate_request_data(aggregate_root)
-    request.update(schema=aggregate["schema"], training_context=aggregate["training_context"])
+    worker, request, generation, evaluation, write = _reviewed_llama_saved_output_case(
+        tmp_path, rich=True, bounded=True)
     context = request["training_context"]
     policy_sha = inference._reviewed_context_policy_admission_sha256(context)
-    commitment = dict(policy, context_profile=context["profile"], context_inputs_sha256=context["context_inputs_sha256"],
-                      context_transport=context["transport"])
+    commitment = generation["input_commitment"]
     if damage == "context-inputs":
         commitment["context_inputs_sha256"] = "e" * 64
     elif damage == "context-profile":
@@ -3905,19 +3901,12 @@ def test_reviewed_inference_v8_binds_saved_aggregate_context_to_request(tmp_path
         commitment["context_transport"] = "shared_json_v3"
     elif damage == "policy-admission":
         policy_sha = context["admission_inputs_sha256"]
-    generation = dict(schema="reviewed-decoder-source-producer-observation/v3", input_commitment=commitment,
-        input_profile_id="reviewed-decoder-profiled-producer/v1:" + worker._digest(worker._json_bytes(commitment)))
-    output = Path(request["output_directory"])
-    output.mkdir()
-    output_artifacts = {}
-    for name, value in (("evaluation", {}), ("loader", {}), ("generation", generation)):
-        path = output / (name + ".json")
-        raw = worker._json_bytes(value)
-        path.write_bytes(raw)
-        output_artifacts[name] = dict(path=str(path), sha256=worker._digest(raw), bytes=len(raw))
-    cycle = dict(output_artifacts=output_artifacts,
-        inference=dict(profile=request["schema"], **{key: ref["path"] for key, ref in output_artifacts.items()}),
-        current_training_policy_admission_sha256=policy_sha)
+    digest = worker._digest(worker._json_bytes(commitment))
+    generation.update(input_commitment_sha256=digest,
+        input_profile_id="reviewed-decoder-profiled-producer/v1:" + digest)
+    evaluation["metadata"]["source_generation_input_commitment_sha256"] = digest
+    cycle = write()
+    cycle["current_training_policy_admission_sha256"] = policy_sha
     if damage is None:
         inference._check_reviewed_evaluation_outputs(cycle, request)
     else:
@@ -4063,8 +4052,10 @@ def _assert_reviewed_aggregate_child_signed_replay(tmp_path, monkeypatch, *, qwe
         assert [len(row["examples"]) for row in fresh["rows"]] == [4, 4, 2]
         if qwen2_budget is not None:
             _, policy = _reviewed_frontend_selected_shared_policy(qwen2_budget, kwargs["context_transport"])
-            if projected_context:
-                policy.update(projected_context, context_record_population_sha256="a" * 64, rich_payload_sha256="b" * 64)
+            population = [{"id": row["id"], "context": {"permitted": [], "retrieved": [
+                {"id": example["id"], "content": example} for example in row["examples"]]}} for row in fresh["rows"]]
+            policy.update(projected_context, context_record_population_sha256=worker._digest(inputs._reviewed_wire(population)),
+                          rich_payload_sha256=worker._digest(inputs._reviewed_wire(fresh)))
             assert kwargs["context_policy_guard"](policy) is None
             for row in fresh["rows"]:
                 decoder_context = {"permitted": [], "retrieved": [
@@ -7605,6 +7596,10 @@ def _reviewed_llama_saved_output_case(tmp_path, *, rich, bounded=False, rich_tra
         receipt = inputs.prepare_reviewed_decoder_context_generation_inputs(payload["producer_arguments"],
             **source_options, expected_context_records_sha256=commitment["context_records_sha256"],
             context_transport=context.get("transport", "plain_json_v1"))["receipt"]
+        if inference._reviewed_aggregate_training_context(context):
+            context_records = [{key: argument[key] for key in ("id", "context")}
+                               for argument in payload["producer_arguments"]]
+            commitment["rich_payload_sha256"] = worker._digest(inputs._reviewed_wire({"rows": context_records}))
     else:
         receipt = inputs.prepare_reviewed_decoder_generation_inputs(
             payload["producer_arguments"], **source_options)["receipt"]
@@ -7732,6 +7727,38 @@ def test_reviewed_inference_llama_replays_source_and_train_context_across_profil
     assert request_path.read_bytes() == request_bytes
     with pytest.raises(ValueError, match="saved (source input replay|rich generation input receipt) differs"):
         inference._check_reviewed_evaluation_outputs(changed, selected)
+
+
+@pytest.mark.parametrize("changed", [
+    None, "context_record_population_sha256", "rich_payload_sha256",
+], ids=["exact", "context-records", "rich-payload"])
+def test_reviewed_inference_full_aggregate_receipt_binds_original_parent_selection(tmp_path, changed):
+    worker, request, generation, _, write = _reviewed_llama_saved_output_case(
+        tmp_path, rich=True, bounded=True)
+    request_path = tmp_path / "llama-request.json"
+    request_bytes = worker._json_bytes(request)
+    request_path.write_bytes(request_bytes)
+    _, _, selected = inference._read_reviewed_evaluation_request(
+        {"path": str(request_path), "bytes": len(request_bytes), "sha256": _sha(request_path)})
+    context = selected["training_context"]
+    assert "context_projection" not in context
+    _, policy = _reviewed_frontend_selected_shared_policy(
+        worker.REVIEWED_GENERATION_CONTEXT_MAX_TOKENS, context["transport"])
+    commitment = generation["input_commitment"]
+    policy.update(
+        context_record_population_sha256=commitment["context_records_sha256"],
+        rich_payload_sha256=commitment["rich_payload_sha256"],
+    )
+    cycle = write()
+    cycle["current_training_policy_admission_sha256"] = inference._reviewed_context_policy_admission_sha256(context)
+    inference._check_reviewed_evaluation_outputs(cycle, selected, approved_context_policy=policy)
+    if changed is not None:
+        different = "f" * 64
+        assert policy[changed] != different
+        with pytest.raises(ValueError, match="saved full aggregate TRAIN selection differs"):
+            inference._check_reviewed_evaluation_outputs(
+                cycle, selected, approved_context_policy={**policy, changed: different})
+    assert request_path.read_bytes() == request_bytes
 
 
 @pytest.mark.slow

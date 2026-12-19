@@ -42228,6 +42228,17 @@
       "root": "artifact_workspace",
       "scope": "Saved bounded-prefill token comparison and public input replay, scoped fictional qualification; six unsigned Title 10 requests and actual negative CLI checks.",
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "evidence_ordinal": 745,
+      "id": "bounded-prefill-matched-physical-and-aggregate-custody-20261219",
+      "observed_bytes": 1881,
+      "observed_sha256": "d571060fd2addcf36715474a08a5964406653c41efe9d71b189433c77987071f",
+      "path": "/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/bounded-prefill-matched-physical-and-aggregate-custody-20261219-v1.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "Controlled fictional managed inference under original limits, saved comparison, and exact full aggregate parent context custody revalidation.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
     }
   ]
 }
