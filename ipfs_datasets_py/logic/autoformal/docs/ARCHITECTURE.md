@@ -776,6 +776,15 @@ the root at depth zero and containers through depth 64. If the scan
 cannot finish within either limit, the record cannot authorize an update.
 A trusted observation of a failed reconstruction can still teach repair.
 
+When a feedback list carries its own decision, each child must also
+satisfy every enclosing restriction. Batch approval cannot fill in a
+missing verifier decision or version on the child. The trainer checks
+declared versions, sample identities and partitions even on isolated
+comparison arms. The comparison includes the enclosing fields in its
+input digest and keeps them when shuffling labels. An old comparison
+that discarded enclosing fields cannot authorize a replay with those
+fields. Lists without enclosing fields keep their original digest.
+
 ### Replaying a four-arm comparison
 
 Pass the complete `legal-ir-proof-feedback-causal-ablation-v2` report

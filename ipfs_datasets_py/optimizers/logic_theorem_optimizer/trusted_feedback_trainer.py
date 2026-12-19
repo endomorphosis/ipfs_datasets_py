@@ -389,7 +389,6 @@ class TrustedFeedbackTrainer:
                     sample = samples_by_id[sample_id]
                     if (
                         proof_record is None
-                        and self.config.require_ablation
                         and not _feedback_sample_matches(sample_id, sample, (item, *guard_layers))
                     ):
                         block("guardrail_blocked_count", "ablation_sample_identity_mismatch")
@@ -648,54 +647,66 @@ def _candidate_version_fingerprint(
     *,
     guard_layers: Iterable[Mapping[str, Any]] = (),
 ) -> str:
+    keys = ("proof_feedback_version_fingerprint", "version_fingerprint", "model_version_fingerprint")
     if record is not None:
-        for layer in (item, *guard_layers):
-            for key in (
-                "proof_feedback_version_fingerprint",
-                "version_fingerprint",
-                "model_version_fingerprint",
-            ):
-                claimed = str(layer.get(key) or "").strip()
-                if claimed and claimed != record.version_fingerprint:
-                    return "conflicting-record-version"
-        return record.version_fingerprint
-    for key in (
-        "proof_feedback_version_fingerprint",
-        "version_fingerprint",
-        "model_version_fingerprint",
-    ):
-        value = str(item.get(key) or "").strip()
-        if value:
-            return value
-    versions = item.get("versions")
-    if isinstance(versions, Mapping):
-        return _version_fingerprint(versions)
-    feedback_record = item.get("proof_feedback_record")
-    if isinstance(feedback_record, Mapping):
-        return str(feedback_record.get("version_fingerprint") or "")
-    return ""
+        selected = record.version_fingerprint
+    else:
+        selected = next(
+            (str(item[key]).strip() for key in keys if str(item.get(key) or "").strip()), ""
+        )
+        if not selected and isinstance(item.get("versions"), Mapping):
+            selected = _version_fingerprint(item["versions"])
+    for layer in (item, *guard_layers):
+        if any(str(layer.get(key) or "").strip() not in ("", selected) for key in keys):
+            return ""
+        if "versions" in layer and _version_fingerprint(layer["versions"]) != selected:
+            return ""
+    return selected
+
+
+_BATCH_FIELDS = (
+    "feedback_records", "trusted_feedback", "verified_guidance",
+    "hammer_guidance_artifacts", "guidance_items", "items",
+)
+
+
+@dataclass(frozen=True)
+class _BatchFeedback:
+    """One observed child with its enclosing restrictions, outermost first."""
+
+    child: Any
+    ancestors: tuple[tuple[str, dict[str, Any]], ...]
+
+    def to_dict(self) -> dict[str, Any]:
+        # The causal trial hashes the same selectors that its trainer consumes.
+        member = self.child
+        for field_name, guards in reversed(self.ancestors):
+            member = {**guards, field_name: [member]}
+        return member
 
 
 def _feedback_items(value: Any) -> list[Any]:
     if value is None:
         return []
-    if isinstance(value, LegalIRProofFeedbackRecord):
-        return [value]
-    if isinstance(value, Mapping):
-        # An envelope binding guidance to a proof record is one atomic item.
-        if carries_typed_proof_feedback(value):
+    if isinstance(value, Mapping) and not carries_typed_proof_feedback(value):
+        if not any(key in value for key in _BATCH_FIELDS):
             return [value]
+        batch = dict(value)
+        guards = {key: child for key, child in batch.items() if key not in _BATCH_FIELDS}
         nested: list[Any] = []
-        for key in (
-            "feedback_records",
-            "trusted_feedback",
-            "verified_guidance",
-            "hammer_guidance_artifacts",
-            "guidance_items",
-            "items",
-        ):
-            if key in value:
-                nested.extend(_feedback_items(value[key]))
+        for key in _BATCH_FIELDS:
+            if key not in batch:
+                continue
+            for member in _feedback_items(batch[key]):
+                if not guards:
+                    nested.append(member)
+                elif guards.get("guidance") or guards.get("feedback"):
+                    # A separate learning payload cannot also select this child.
+                    nested.append({})
+                elif isinstance(member, _BatchFeedback):
+                    nested.append(_BatchFeedback(member.child, ((key, guards), *member.ancestors)))
+                else:
+                    nested.append(_BatchFeedback(member, ((key, guards),)))
         return nested or [value]
     if isinstance(value, Sequence) and not isinstance(value, (bytes, bytearray, str)):
         return [item for child in value for item in _feedback_items(child)]
@@ -707,6 +718,17 @@ def _normalize_feedback(
 ) -> tuple[
     dict[str, Any], Optional[LegalIRProofFeedbackRecord], tuple[dict[str, Any], ...]
 ]:
+    if isinstance(value, _BatchFeedback):
+        item, record, layers = _normalize_feedback(value.child)
+        restrictions = tuple(guards for _, guards in value.ancestors)
+        if record is not None and any(
+            str(layer.get(key) or "").strip() not in ("", record.legal_ir_view)
+            for layer in restrictions for key in ("legal_ir_view", "target_component", "target_view")
+        ):
+            return {}, None, ()
+        # Restrictions may deny a child, but never grant trust or fill missing
+        # versions, sample IDs or partition attestations on its behalf.
+        return item, record, (*layers, *restrictions)
     record: Optional[LegalIRProofFeedbackRecord] = None
     raw_record: Any = None
     guard_layers: tuple[dict[str, Any], ...] = ()
@@ -950,6 +972,8 @@ def _partition(
         if any(claim and claim != record.partition.value for claim in claimed_partitions):
             return "mismatch"
         return record.partition.value
+    if any(claim and claim != ProofFeedbackPartition.TRAIN.value for claim in claimed_partitions):
+        return "mismatch"
     value = item.get("partition") or item.get("feedback_partition")
     return str(getattr(value, "value", value) or "").strip().lower()
 

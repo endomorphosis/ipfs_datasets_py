@@ -1,5 +1,19 @@
 # Current handoff
 
+## Preserve restrictions on proof feedback batches
+
+Flattening a list previously discarded its enclosing holdout, version,
+sample and rejection checks. Both the trainer and the four-arm comparison
+now keep those checks with each selected item. A rejected sibling leaves
+a separately authorized item usable. Mixed typed and legacy evidence
+still follows the existing separation rules.
+
+Local controls exercised both typed and legacy records, including a
+shuffled control that previously learned from a rejected item. The
+comparison also refuses an edit to an enclosing approval after scoring.
+The original sample and label fixtures remain local experiments.
+These checks establish no statutory authority or learned advantage.
+
 ## Attach checked declarations to exact reviewed TRAIN rows
 
 The [physical V4 TRAIN handoff](guides/legal_source_span_consumer_binding.md#attach-a-checked-lean-occurrence-to-a-training-row)
