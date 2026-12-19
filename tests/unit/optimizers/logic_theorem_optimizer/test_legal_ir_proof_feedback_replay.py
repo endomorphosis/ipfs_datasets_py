@@ -427,6 +427,64 @@ def test_replay_can_resume_after_an_interrupted_attempt(tmp_path, legacy, status
         assert not interruption_was_cached
 
 
+def _unsupported_replay_result(candidate, context, **bindings):
+    return _fresh(
+        candidate, context, status="unsupported_translation", translation_status="unsupported",
+        backend_proved=False, proof_checked=False, trusted=False, proof_receipt_id="",
+        reconstruction_receipt_id="", reconstruction_attempted=False,
+        reconstruction_verified=False, reconstruction_status="not_attempted", **bindings,
+    )
+
+
+@pytest.mark.parametrize(("bindings", "expected"), [
+    ({"versions_fingerprint": _versions("compiler-previous").fingerprint}, ReplayFailureClass.STALE_RECEIPT),
+    ({"compiler_schema_version": "previous-obligation-schema"}, ReplayFailureClass.COMPILER_SCHEMA_MISMATCH),
+])
+def test_bound_unsupported_replay_does_not_cache_results_from_previous_versions(tmp_path, bindings, expected):
+    _, inventory = _inventory(tmp_path)
+    calls = []
+
+    def executor(candidate, context):
+        calls.append(context.execution_key)
+        return _unsupported_replay_result(candidate, context, **(bindings if len(calls) == 1 else {}))
+
+    replay = HistoricalHammerProofFeedbackReplay(executor, state_dir=tmp_path / "state", policy=_policy())
+    prior = replay.run(inventory)
+    [outcome] = prior.outcomes
+    assert outcome.failure_class is expected
+    assert not outcome.cache_hit and not prior.feedback_replay.records
+    assert not replay.cache.path_for(outcome.execution_key).exists()
+
+    fresh, warm = replay.run(inventory), replay.run(inventory)
+    [current], [cached] = fresh.outcomes, warm.outcomes
+    assert calls == [outcome.execution_key] * 2
+    assert current.failure_class is cached.failure_class is ReplayFailureClass.UNSUPPORTED_TRANSLATION
+    assert current.cache_hit is False and cached.cache_hit is True
+    assert not fresh.feedback_replay.records and not warm.feedback_replay.records
+
+
+def test_bound_unsupported_replay_keeps_old_unbound_diagnostics_as_stale(tmp_path):
+    _, inventory = _inventory(tmp_path)
+    [candidate] = inventory.obligations
+
+    def executor(item, context):
+        pytest.fail("an existing unbound cache receipt must not authorize a fresh execution")
+
+    replay = HistoricalHammerProofFeedbackReplay(executor, state_dir=tmp_path / "state", policy=_policy())
+    key = replay._execution_key(candidate)
+    context = replay._context(candidate, key)
+    old = _unsupported_replay_result(candidate, context, versions_fingerprint=_versions("compiler-old").fingerprint)
+    assert replay.cache.put(key, old)
+    path = replay.cache.path_for(key)
+    saved = path.read_bytes()
+
+    report = replay.run(inventory)
+    [outcome] = report.outcomes
+    assert outcome.failure_class is ReplayFailureClass.STALE_RECEIPT
+    assert outcome.cache_hit and not report.feedback_replay.records
+    assert path.read_bytes() == saved
+
+
 @pytest.mark.parametrize("later_proves", [False, True], ids=["same-result", "conflicting-proof"])
 def test_concurrent_replay_keeps_the_first_selected_cache_result(tmp_path, monkeypatch, later_proves):
     _, inventory = _inventory(tmp_path)
@@ -622,6 +680,56 @@ def test_known_inventory_counts_can_be_enforced_before_execution(tmp_path):
     with pytest.raises(HistoricalHammerInventoryError, match="inventory mismatch"):
         coordinator.run(inventory)
     assert called is False
+
+
+@pytest.mark.parametrize("expected_unique_count", [None, 2])
+def test_direct_replay_inventory_refuses_duplicate_obligation_addresses(tmp_path, expected_unique_count):
+    _, inventory = _inventory(
+        tmp_path,
+        statements=("must_log(Clerk, Notice)", "must_archive(Clerk, Notice)"),
+    )
+    first, second = inventory.obligations
+    assert first.content_address != second.content_address
+    # Simulate combining two separately prepared inventory fragments that
+    # include the same obligation. Their occurrence count is still two.
+    duplicate = replace(inventory, obligations=(first, first))
+    calls = []
+
+    def executor(candidate, context):
+        calls.append(candidate.content_address)
+        raise TimeoutError("fictional test executor did not return a result")
+
+    state = tmp_path / "state"
+    coordinator = HistoricalHammerProofFeedbackReplay(
+        executor, state_dir=state,
+        policy=_policy(expected_unique_obligation_count=expected_unique_count, max_workers=1),
+    )
+    with pytest.raises(HistoricalHammerInventoryError, match="duplicate obligation content address"):
+        coordinator.run(duplicate)
+    assert calls == []
+    assert not state.exists()
+
+
+def test_replay_inventory_counts_a_timeout_for_each_unique_enrolled_obligation(tmp_path):
+    _, inventory = _inventory(tmp_path, statements=("must_log(Clerk, Notice)",) * 2)
+    calls = []
+
+    def executor(candidate, context):
+        calls.append(candidate.content_address)
+        raise TimeoutError("fictional test executor did not return a result")
+
+    coordinator = HistoricalHammerProofFeedbackReplay(
+        executor, state_dir=tmp_path / "state",
+        policy=_policy(expected_unique_obligation_count=1, max_workers=1),
+    )
+    report = coordinator.run(inventory).to_dict()
+    assert calls == [inventory.obligations[0].content_address]
+    assert inventory.obligations[0].occurrence_count == 2
+    assert report["inventory"]["obligation_occurrence_count"] == 2
+    assert report["inventory"]["duplicate_occurrence_count"] == 1
+    assert report["inventory"]["unique_obligation_count"] == report["replayed_obligation_count"] == 1
+    assert report["failure_counts"] == {"timeout": 1}
+    assert report["trusted_feedback_count"] == 0
 
 
 def test_jsonl_inputs_are_supported_and_malformed_input_fails_closed(tmp_path):

@@ -1731,7 +1731,9 @@ def test_lean_v3_version_output_charge_preserves_complete_source_input_capacity(
 # Before the closing reuse-context checks: 2d539650fd31cddfec43faea912fb19b34c9422f5c3ce23aa332c38acda16db0
 # Before the v9 archival and v12 coverage controls: 7dfbe6b488399e99e74e7551ab1433aee37e6ae4226f0328e9b7adb409ea39d7
 # Before the shadow repository handoff controls: 5ee9fbaf715741963578cc1e98eb7f76064d3e61ec759dffee0c935f8fe16c18
-_NATIVE_PROOF_CACHE_FIXTURE_SHA256 = "2a22a43ab7d61d020c066543ea7212af2ca0f5ef45a1a7519ea9f5b64f2601b2"
+# Before the final proof-cache acknowledgement and selected-artifact identity checks: 2a22a43ab7d61d020c066543ea7212af2ca0f5ef45a1a7519ea9f5b64f2601b2
+# Before legacy selection refused changed record payloads in every mode: b3c7b155d1279fafd815c7d10936609ee1158cf3339529598839655f262aecaa
+_NATIVE_PROOF_CACHE_FIXTURE_SHA256 = "c168367e39b94031c91b2134647ae42406adcc7482fcdc0b6635f2e50d912788"
 
 
 def _load_native_proof_cache_fixture_owner():

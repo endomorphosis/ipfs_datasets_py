@@ -1,5 +1,21 @@
 # Current handoff
 
+## Reuse the checked ordered-list comparison
+
+For two to eight numbered items sharing one printed modal, follow the
+[ordered-list guide](guides/uscode_source_coordinates.md#one-printed-modal-followed-by-an-ordered-list).
+Keep both modal scopes and every item together. The conditional Lean
+cache covers 365 TRAIN occurrences after screening. Original-position
+recovery reached 363 globally and 365 with a section node. The selected
+supervised control reconstructed 21 of 45 reserved bodies exactly.
+Those examples belong to TRAIN. No model met the full development
+criterion. Keep the independently measured retrieval and learned
+results separate, preserve the prior failures, and leave unresolved
+source readings for review.
+
+After a syntax change, [check all four catalog producers](guides/legal_compact_content_source_binding_v1.md#preview-a-syntax-or-split-policy-update-from-two-local-commits)
+before using compact receipts. Retain the earlier inputs for replay.
+
 ## Check each source behind a proof before using it for training
 
 For [checked feedback](ARCHITECTURE.md#checked-proof-feedback-and-training-updates),
@@ -12,6 +28,14 @@ They cover sources inherited through a premise, unused assumptions and
 distinct receipts with the same display ID. A separate replay of a
 saved Lean proof kept the held-out sample out of both the eligible set
 and the update count.
+
+If a stored feedback record fails replay, compare its trust flag, hash
+and version fingerprint with the original checked record. Preserve any
+counterexample or failed contract for inspection. A refusal on an outer
+batch also blocks the update. The local regression cases cover both
+training paths. Offline replay of a saved fictional Lean result kept
+its record ID, selected it only for HOLDOUT and rejected six altered
+copies through the mapping, JSON and JSONL readers.
 
 ## Check restored proofs before resuming cache writes
 
@@ -13539,6 +13563,22 @@ Saved source contrast replay uses the selected digest-omitted assembler before c
 
 Direct reviewed ranking now uses the same FP32 CPU geometry as saved replay, including under an outer BF16 autocast context. Three baselines reproduced changed raw, joint and random scores. Seven focused fixture cases passed with zero optimizer updates. A separate rich-context fixture abstained at example custody before ranking on both versions. Earlier checkpoints retain their original source bindings.
 
+The civil-deadline and effective-date scorers now compare the computed exclusive calendar cutoff with its endpoint setting. A strict and an inclusive deadline can share a date while admitting different days. Six local controls reproduced the former refusal. All 508 selected scorer and calendar cases passed, including installed Lean checks of the open boundary and its closed-endpoint counterexample. The [replay package](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/97d7f898f421aebce9c32f51877a693030de5baa/experiments/20261219-exclusive-calendar-cutoff-479223ab75a2) contains the fictional project, compiled witness and three empty axiom reports.
+
+External benchmarks award source-anchor coverage only for a valid nonempty range under the existing split parser. Citation labels and the full required-anchor denominator remain available for every packet. Five local cases reproduced excess credit for incomplete ranges. All 299 selected functional cases passed.
+
+The rich-context fixture now includes both governing definitions in its signed TRAIN split. The original custody check refused before ranking because those definition sources were absent. The repaired fixture keeps the same ranked examples and the same family exclusion. Five local cases passed on the current review and report-transport code. Direct and rich FP32 rankings agree under ambient BF16 autocast, and independent replay checks the eligible order, scores, weights and context. The fixture used zero optimizer updates.
+
+Source correspondence accepts package-relative relational reports in the sampled Object, parent Object, and mixed parent routes. Three controls reproduced refusal of the portable profile. After the fix, 146 correspondence cases and three downstream review cases passed. A second installation opened the unchanged mixed report with 111 typed targets and prepared 14 unsigned review obligations and five Lean obligations. The physical parent was fictional and the Lean project stayed uncompiled. The historical Object Lake adapter continues to use the local report profile.
+
+Historical replay now requires unique obligation addresses in a validated inventory before dispatch. The existing loader still combines repeated occurrences, and a timeout for an enrolled address stays in the replay denominator. Two controls reproduced the collapsed denominator and all twelve selected tests passed with the fix.
+
+Matched decoder reports expose the supplied context token counts per query and per panel. In the saved Qwen comparison, the source-only panel supplied zero separate context tokens and the rich panel supplied 17,481 across its three queries, including standalone tokenizer boundary markers. These counts describe supplied context and leave full prompt and compute accounting separate. Ten local saved-replay tests passed.
+
+Keep the native proof-cache fixture digest synchronized with its owning file. Three loader cases reproduced the stale digest. The selector tests now require refusal for renamed records and duplicate JSON keys, retain exact historical CID reads, and check selection after restoring the record. All 1,623 ordinary kernel and cache cases passed with 15 native cases deselected. The two affected installed Lean 4.34.1 cases passed separately after an earlier host resource refusal. Seven observed Lean commands finished with clean process closure, including five compilations. Cache reuse and refusal made no new Lean calls. The fixtures are fictional.
+
+Historical replay checks compiler schema, version commitments and exact obligation before classifying a worker result. Mismatched new results stay out of the cache. Earlier stored mismatches remain readable for inspection and supply no feedback. Three local regressions reproduced the failure and all 258 owning tests passed.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer
@@ -14004,3 +14044,85 @@ The frozen qualification passed all 1,199 owning cases and three downstream
 software cases. The latter checked graph and preservation preparation and
 current source trust with both a current and a revoked key. The binding tests
 ran in six disjoint groups covering the complete collected suite.
+
+
+### Replay reviewed relational inputs across installations
+
+Use the [package-relative transport](guides/legal_relational_norm_v1.md#replay-across-installations)
+to hand Object and Mixed reports to another installation. The signed V3
+context uses one producer pin profile for the complete component. Retain the
+original request bytes, complete portable reports and independent hashes, and
+select the profile before collecting review signatures.
+
+Two separate package installations reproduced the same fictional V3
+preparation and assessment byte for byte. They checked two fixture signatures
+and kept two different use occurrences. A source-bound V4 fixture also
+regenerates a graph with one definition and two uses and prepares a fresh
+15-obligation Lean project. The project binds the destination's local
+producers. Compilation, proof and statutory review remain pending for that
+fixture. Training and gold masks are zero.
+
+The original lowering file still supplies the default authored reports and
+the exact code identity used by counted and compact consumers.
+
+
+### Reopen paired source custody after current review
+
+A package-relative paired history now passes the same final custody check
+as an absolute-path history. The check projects the opening producer
+map into the sealed profile and verifies the live files after readback.
+The portable regression reached the final check and failed before the
+fix. The paired tests now retain signature, selected-page, reader-result,
+and late producer drift refusals.
+
+The pinned local Lean 4.34.1 case used the paired files and a separately
+signed fictional V3 meaning record. It checked one governing definition
+and two distinct uses, compiled 10 modules, and found empty axiom lists
+for all 30 conditional declarations. The observed component retains the
+local checked compilation and the reviewed graph. Corpus proof authority,
+statutory admission, training and gold use remain pending.
+
+### Acknowledge a proof cache write after checking the indexed files
+
+The legal compatibility index may already be committed when an
+independent restoration changes a listed proof. The acknowledgment check
+now verifies the selected proof and its retained history after directory
+sync. Refusal preserves the committed index and the observed files, and
+forces a selector reload. Six real file-change regressions reproduced the
+gap before the fix. The 124 selected cache tests passed on the composed
+source, including successful reopening after restoring the affected proof.
+
+### Keep source processing evidence separate from meaning review
+
+V2 and V3 now recognize the exact source adjudication, application,
+revision and history formats as review inputs. A signed source report
+can accompany an independent process record. It cannot supply that record
+for a review obligation or a governing definition use. Ten controls
+reproduced the false eligibility decision with genuine fictional
+source reports. The supplemental controls keep their eligibility under
+the supplied fictional trust. The Title 10 decisions remain pending.
+
+A mixed candidate that gives a legacy modal expression a non-Boolean
+result now reaches the unsupported disposition before a containing
+formula fails reconstruction. This keeps unsupported candidates visible
+in the syntax metrics and preserves the evaluated population.
+
+### Recheck the selected proof on warm cache reads
+
+A profile or source selection now verifies its selected file under the
+legacy cache lock even when the index has stayed in place. The checks
+cover removal, replacement, byte-identical restoration, and changes
+during proof replay. A stable selection reads the selected file's
+generation without scanning proof history. Explicit content-ID reads
+retain their archived scope.
+
+### V4 graph replay still depends on its producer installation
+
+In a separate two-installation fixture, both agents opened the same
+portable signed source and meaning inputs. The public V4 verifier then
+refused the first installation's exact graph in the second. The 30
+bound-component and 71 graph producer digests matched by package path.
+The absolute keys changed the bound identity and admission record through
+to the graph. The source occurrences, typed ASTs and definition uses
+matched. Keep the original graph and its proof packet with the original
+producer installation while preparing a fresh destination graph.

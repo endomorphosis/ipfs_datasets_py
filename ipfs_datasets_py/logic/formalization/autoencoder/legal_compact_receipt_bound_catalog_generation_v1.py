@@ -24,11 +24,11 @@ _SPECS = (
     ("custody", "logic/formalization/autoencoder/legal_compact_receipt_bound_source_generation_v1.py",
      "6037624e1ed109c2c1cd937724020747c3a1215a38fa9fe45776afa50addaea5"),
     ("generation", "logic/formalization/autoencoder/legal_compact_catalog_trained_generation_v1.py",
-     "986709cef99109f1714ba914932e0063d5e503091d129c7be7ceff07c03d608c"),
+     "063fd71272e762eef6bda5cd4576cef3c375060388b51c0719c1df8e961389df"),
     ("catalog", "logic/formalization/autoencoder/legal_compact_catalog_tokens_v1.py",
      "f83780d74ffb15eb5c007d37d8a4e2288782dae887a86436aeee4220e9bdfc4b"),
     ("batch", "logic/autoformal/legal_relational_catalog_batch_evaluation_v1.py",
-     "b177a41397122217c5b8a674d1ec82d84d0ce5e1678e15e25ec137b1e5871442"),
+     "1b75e03efbced445e050fa145e7c4d8e5c3a0e907f3146b79023eab5269aa26a"),
 )
 _AUTHORITY = {**custody._AUTHORITY, "catalog_training_verified": False,
               "source_encoder_authenticated": False, "generation_comparison_qualified": False}

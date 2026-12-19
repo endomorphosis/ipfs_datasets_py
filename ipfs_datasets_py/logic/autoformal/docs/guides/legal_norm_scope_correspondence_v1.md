@@ -217,6 +217,23 @@ admission remain unavailable; all authority flags and masks described above
 retain their false/zero values.
 
 
+## Relational reports from another installation
+
+The sampled Object, parent Object and mixed parent routes accept the
+[package-relative relational report](legal_relational_norm_v1.md#replay-across-installations)
+alongside its original request bytes and independent report and request digests.
+Keep the exported report unchanged. The mapping request commits that exact
+report, and replay retains its producer profile, typed inventory and unresolved
+source rows. The resulting correspondence records the receiving installation's
+producer paths for the work it performed here.
+
+The mixed parent route can carry the exact report into the unsigned review
+worksheet. The existing mixed preservation preparer can also use the same
+report and request to generate its Lean obligations. This path leaves all
+review answers and the interpretation unset. For the historical Object parent
+Lake adapter, prepare its local relational input separately under that adapter's
+original contract.
+
 ## Explicit mixed-sort parent correspondence
 
 The same owner adds `prepare_mixed_norm_scope_correspondence_v1` and

@@ -85,6 +85,8 @@ Relative clauses require an integer quantity, an explicit `calendar day(s)` or `
 
 The default quoted profile retains its `legal-surface-ir/v2` wire schema and literal temporal clauses. The historical TDFOL `compile_temporal_deadline` candidate API retains its provenance IDs. Use the strict `parse_temporal_deadline` and `render_temporal_deadline` in the same TDFOL owner for standalone controlled clauses.
 
+With an explicit trigger date, the deadline scorer and the effective-date scorer can evaluate a strict calendar-day clause such as `less than 2 calendar days after event "notice"`. The cutoff can share a civil date with an inclusive clause while admitting a different set of days. For these comparisons, `reference_deadline_intervals` and `candidate_deadline_intervals` record the ordered trigger and cutoff dates and both endpoint flags. Read `deadline_intervals_exact` for agreement of the computed intervals and their statement attachments. `due_dates_exact` compares the dates and their attachments. The separate typed comparison retains the actual trigger and deadline declaration.
+
 ## Governing fields in reviewed v2 IR
 
 Use `compare_relational_governing_fields_v1` to compare independently supplied `governing_context` and `definition_uses` projections of the existing reviewed v2 IR. The text scorer accepts the same projections through `reference_governing_fields` and `candidate_governing_fields`. The scorer keeps both projections outside the renderer and parser, and reports their exact agreement independently of normalized prose, AST structure, and original UTF-8. Changes to an effective date or a definition endpoint can therefore register when the typed expression and its prose are identical.

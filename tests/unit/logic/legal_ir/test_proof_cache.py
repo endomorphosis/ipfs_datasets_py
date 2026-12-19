@@ -3193,24 +3193,25 @@ def test_reload_rejects_renamed_record_without_losing_verified_indexes(
     assert cache.get(record.content_cid).to_dict() == before_wire
     assert cache._profile_index == {"legal-strict": record.content_cid}
     assert cache._source_index == {record.source_digest: {"legal-strict": record.content_cid}}
-    if with_index:
-        assert cache.get_by_profile("legal-strict").to_dict() == before_wire
-        assert cache.get_by_source_digest(record.source_digest).to_dict() == before_wire
-        assert cache.get_by_source_digest(
-            record.source_digest, profile="legal-strict"
-        ).to_dict() == before_wire
-    else:
-        with pytest.raises(LegalProofIntegrityError, match="filename"):
-            cache.get_by_profile("legal-strict")
-        with pytest.raises(LegalProofIntegrityError, match="filename"):
-            cache.get_by_source_digest(record.source_digest)
-        with pytest.raises(LegalProofIntegrityError, match="filename"):
-            cache.get_by_source_digest(record.source_digest, profile="legal-strict")
+    # A retained index cannot make a missing or renamed record current.
+    with pytest.raises(LegalProofIntegrityError, match="filename"):
+        cache.get_by_profile("legal-strict")
+    with pytest.raises(LegalProofIntegrityError, match="filename"):
+        cache.get_by_source_digest(record.source_digest)
+    with pytest.raises(LegalProofIntegrityError, match="filename"):
+        cache.get_by_source_digest(record.source_digest, profile="legal-strict")
     assert renamed_path.read_bytes() == original_bytes
     assert (index_path.read_bytes() if with_index else None) == index_bytes
     assert index_path.exists() is with_index
     with pytest.raises(LegalProofIntegrityError, match="filename"):
         LegalProofCache(root=cache.root)
+
+    renamed_path.rename(canonical_path)
+    assert cache.get_by_profile("legal-strict").to_dict() == before_wire
+    assert cache.get_by_source_digest(record.source_digest).to_dict() == before_wire
+    assert cache.get_by_source_digest(
+        record.source_digest, profile="legal-strict"
+    ).to_dict() == before_wire
 
 
 def test_reload_canonical_record_without_persisted_index(tmp_path: Path) -> None:
@@ -3936,18 +3937,23 @@ def test_duplicate_disk_json_keys_refuse_reload_without_replacing_proof_indexes(
     assert cache._source_index == {record.source_digest: {record.profile: record.content_cid}}
     assert cache.get(record.content_cid).theorem_receipt_results(
         expected_context=context) == (receipt,)
-    if location == "index":
-        with pytest.raises(LegalProofIntegrityError, match="duplicate proof cache JSON key"):
-            cache.get_by_profile(record.profile)
-    else:
-        assert cache.get_by_profile(record.profile).theorem_receipt_results(
-            expected_context=context) == (receipt,)
+    # Either the selector or its selected record can become invalid.
+    with pytest.raises(LegalProofIntegrityError, match="duplicate proof cache JSON key"):
+        cache.get_by_profile(record.profile)
+    with pytest.raises(LegalProofIntegrityError, match="duplicate proof cache JSON key"):
+        cache.get_by_source_digest(record.source_digest, profile=record.profile)
     assert target.read_text(encoding="utf-8") == text
 
     if location != "index":
         cache.clear()
         with pytest.raises(LegalProofIntegrityError, match="duplicate proof cache JSON key"):
             cache.get(record.content_cid)
+
+    target.write_text(json.dumps(original), encoding="utf-8")
+    assert cache.get_by_profile(record.profile).theorem_receipt_results(
+        expected_context=context) == (receipt,)
+    assert cache.get_by_source_digest(record.source_digest, profile=record.profile).theorem_receipt_results(
+        expected_context=context) == (receipt,)
 
 
 @pytest.mark.parametrize("location", ["manifest", "record"])
@@ -5909,3 +5915,156 @@ def test_put_keeps_the_published_proof_through_directory_sync(
         assert index.read_bytes() == original
     else:
         assert LegalProofCache(root=tmp_path).get_by_profile(proof.profile) == proof
+
+
+@pytest.mark.parametrize(("revision", "change"), [
+    ("selected", "stable"),
+    ("selected", "missing"),
+    ("selected", "rewrite"),
+    ("selected", "identical-replacement"),
+    ("historical", "missing"),
+    ("historical", "rewrite"),
+    ("historical", "identical-replacement"),
+])
+def test_put_rechecks_committed_proofs_after_index_directory_sync(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, revision: str, change: str,
+) -> None:
+    from ipfs_datasets_py.logic.legal_ir import proof_cache
+
+    cache = LegalProofCache(root=tmp_path)
+    mirrored = []
+    monkeypatch.setattr(cache, "_shadow_write", mirrored.append)
+    historical, _, prior_receipt, _, prior_context = _bound_record()
+    artifact, receipt, binding, context = _bound_fixture(obligation_id="obligation:post-index-sync")
+    selected = LegalProofRecord.build(
+        artifact, profile=historical.profile, jurisdiction=historical.jurisdiction,
+        theorem_receipts=(receipt,), proof_bindings=(binding,),
+    )
+    assert historical.source_digest == selected.source_digest and historical.content_cid != selected.content_cid
+    cache.put(historical)
+    mirrored.clear()
+
+    record, sibling = (selected, historical) if revision == "selected" else (historical, selected)
+    record_path = tmp_path / "records" / f"{record.content_cid}.json"
+    sibling_path = tmp_path / "records" / f"{sibling.content_cid}.json"
+    index = tmp_path / "index.json"
+    sync_directory = proof_cache._sync_directory
+    committed = []
+
+    def restore_after_commit(directory):
+        sync_directory(directory)
+        if directory != tmp_path or _load_json(index)["profiles"][selected.profile] != selected.content_cid:
+            return
+        assert not committed
+        committed.append((index.read_bytes(), record_path.read_bytes(), sibling_path.read_bytes()))
+        _, original, sibling_bytes = committed[0]
+        if change == "missing":
+            record_path.unlink()
+        elif change == "rewrite":
+            record_path.write_bytes(sibling_bytes)
+        elif change == "identical-replacement":
+            restored = tmp_path / "restored.json"
+            restored.write_bytes(original)
+            restored.replace(record_path)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(proof_cache, "_sync_directory", restore_after_commit)
+        if change == "stable":
+            assert cache.put(selected) == selected
+            assert mirrored == [selected]
+        else:
+            with pytest.raises(LegalProofIntegrityError, match="proof record"):
+                cache.put(selected)
+            assert not mirrored
+            assert cache._disk_selectors_need_reload
+    (published_index, original, sibling_bytes), = committed
+    assert index.read_bytes() == published_index
+    assert sibling_path.read_bytes() == sibling_bytes
+    assert LegalProofCache.read_exact(tmp_path, sibling.content_cid) == sibling
+    if change in {"missing", "rewrite"}:
+        if change == "missing":
+            assert not record_path.exists()
+        else:
+            assert record_path.read_bytes() == sibling_bytes
+        with pytest.raises(LegalProofIntegrityError):
+            cache.get_by_profile(selected.profile)
+        record_path.write_bytes(original)
+    else:
+        assert record_path.read_bytes() == original
+
+    for view in (cache, LegalProofCache(root=tmp_path)):
+        assert view.get_by_profile(selected.profile).theorem_receipt_results(expected_context=context) == (receipt,)
+        assert view.get(historical.content_cid).theorem_receipt_results(expected_context=prior_context) == (prior_receipt,)
+    assert index.read_bytes() == published_index
+
+
+@pytest.mark.parametrize("lookup", ("profile", "source", "source-profile"))
+@pytest.mark.parametrize("change", ("stable", "missing", "replacement", "identical", "during-replay"))
+def test_warm_disk_selector_rechecks_selected_file_without_index_change(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, lookup: str, change: str,
+) -> None:
+    from ipfs_datasets_py.logic.legal_ir import proof_cache
+
+    writer = LegalProofCache(root=tmp_path)
+    selected, artifact, receipt, _, context = _bound_record()
+    prior = writer.put(artifact, profile=selected.profile, jurisdiction=selected.jurisdiction)
+    writer.put(selected)
+    reader = LegalProofCache(root=tmp_path)
+    if lookup == "profile":
+        def select():
+            return reader.get_by_profile(selected.profile)
+    else:
+        def select():
+            profile = selected.profile if lookup == "source-profile" else None
+            return reader.get_by_source_digest(selected.source_digest, profile=profile)
+
+    assert select() == selected
+    index = tmp_path / "index.json"
+    index_before = index.read_bytes(), index.stat()
+    path = tmp_path / "records" / f"{selected.content_cid}.json"
+    original = path.read_bytes()
+    old_generation = proof_cache._record_generation(path)
+    sibling_path = tmp_path / "records" / f"{prior.content_cid}.json"
+    sibling = sibling_path.read_bytes()
+
+    if change == "missing":
+        path.unlink()
+    elif change in {"replacement", "identical"}:
+        restored = tmp_path / "restored.json"
+        restored.write_bytes(original if change == "identical" else sibling)
+        restored.replace(path)
+
+    with monkeypatch.context() as patch:
+        if change == "stable":
+            def no_inventory(_directory):
+                pytest.fail("stable selected generation must not scan the inventory")
+            patch.setattr(proof_cache, "_record_inventory", no_inventory)
+        if change == "during-replay":
+            verify = LegalProofRecord.verify_integrity
+
+            def remove_after_replay(record):
+                result = verify(record)
+                if record.content_cid == selected.content_cid:
+                    path.unlink()
+                return result
+            patch.setattr(LegalProofRecord, "verify_integrity", remove_after_replay)
+
+        if change in {"stable", "identical"}:
+            assert select().theorem_receipt_results(expected_context=context) == (receipt,)
+            refreshed = reader._verified_record_generations[path]
+            assert refreshed == proof_cache._record_generation(path)
+            assert (refreshed == old_generation) is (change == "stable")
+        else:
+            with pytest.raises(LegalProofIntegrityError, match="proof record|record_cids"):
+                select()
+
+    assert reader.get(selected.content_cid).theorem_receipt_results(expected_context=context) == (receipt,)
+    assert LegalProofCache.read_exact(tmp_path, prior.content_cid) == prior
+    if change in {"missing", "replacement", "during-replay"}:
+        with pytest.raises(LegalProofIntegrityError):
+            LegalProofCache(root=tmp_path)
+        path.write_bytes(original)
+    assert select() == selected
+    assert (index.read_bytes(), proof_cache._file_generation(index.stat())) == (
+        index_before[0], proof_cache._file_generation(index_before[1]))
+    assert sibling_path.read_bytes() == sibling

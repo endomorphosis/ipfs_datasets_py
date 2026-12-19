@@ -78,7 +78,7 @@ _SOURCE_SPECS = (
     ('ipfs_datasets_py.logic.syntax_core', 'logic/syntax_core/__init__.py', '20dd418d90360cdb42c64ba8b87bedcdb640228b460ef6c6ae60312365130e81'),
     ('ipfs_datasets_py.logic.parsers', 'logic/parsers/__init__.py', 'e75f0c2ffea0f0706a3d1768a794849e6c013b6647dc59ba331f44797c233386'),
     ('ipfs_datasets_py.logic.syntax_core.ast', 'logic/syntax_core/ast.py', 'ebb07747287f03f88e0dbaef689e4f2610e7f012637e2ef2c266a471b23a0cd9'),
-    ('ipfs_datasets_py.logic.syntax_core.algebra', 'logic/syntax_core/algebra.py', 'aad90ebbee71feaabaa0964b8764d0c61bbeb3e7a8ca9e1af7628f16d26fded0'),
+    ('ipfs_datasets_py.logic.syntax_core.algebra', 'logic/syntax_core/algebra.py', 'b34a780c5e415acc3300aa12642f4ac8c0b1ae0d3ff3099feda9ec1385713b48'),
     ('ipfs_datasets_py.logic.syntax_core.contracts', 'logic/syntax_core/contracts.py', 'ce6d49e05ca2b09a84a3125ed6ad4c4aae4adf2c5943d3a4fd4eeeb057b444a8'),
     ('ipfs_datasets_py.logic.syntax_core.signatures', 'logic/syntax_core/signatures.py', '49dd4fb0096661a05a15f056eb57248349e2b4e0b02e83239f36db36788c75bf'),
     ('ipfs_datasets_py.logic.syntax_core.diagnostics', 'logic/syntax_core/diagnostics.py', 'a291db3c2cea04ae8dd9221a5e5ddbebd419679c02a5a008034e3755e7650d8f'),

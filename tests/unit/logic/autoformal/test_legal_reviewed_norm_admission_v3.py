@@ -186,6 +186,29 @@ def mixed_case(mixed_base):
     return cloned(mixed_base)
 
 
+def portable_mixed_case(owner, original):
+    from ipfs_datasets_py.logic.autoformal import legal_relational_report_transport as transport
+
+    case = cloned(original)
+    profile = transport.PACKAGE_RELATIVE_PRODUCER_PINS_V1
+    for unit in case["declaration"]["units"]:
+        item = case["relational_inputs"][unit["unit_id"]]
+        lower = (transport.prepare_mixed_relational_norm_v1
+                 if unit["relational_profile"] == relational.MIXED_PROFILE
+                 else transport.prepare_relational_norm_v1)
+        report = lower(item["request_raw"], expected_request_sha256=unit["relational_request_sha256"],
+                       producer_pin_profile=profile)
+        item.update(report=report, expected_report_sha256=relational.relational_norm_report_sha256(report))
+    case["preparation"] = prepare(owner, case)
+    refresh_signed_reviews(case, owner)
+    return case
+
+
+@pytest.fixture(scope="module")
+def portable_mixed_base(sibling, mixed_base):
+    return portable_mixed_case(sibling, mixed_base)
+
+
 def assess(owner, case, **overrides):
     args, kwargs = fixture.reviewed_assessment_arguments_v2(owner, case)
     return owner.assess_reviewed_norm_admission_v3(*args, **dict(kwargs, **overrides))
@@ -203,6 +226,52 @@ def assert_signatures_valid(case):
         assert key['principal_id'] == claim['principal_id'] and key['signer_did'] == claim['signer_did']
         signature = base64.urlsafe_b64decode(claim['signature'] + '==')
         Ed25519PublicKey.from_public_bytes(bytes.fromhex(key['public_key_hex'])).verify(signature, cid.encode('ascii'))
+
+
+def test_portable_v3_replays_fresh_fictional_meaning_and_prepares_a_graph(sibling, mixed_base, portable_mixed_base):
+    from ipfs_datasets_py.logic.autoformal import corpus_norm_definition_adapter as graph_owner
+    from ipfs_datasets_py.logic.autoformal import corpus_parent_occurrence_adapter as pin_owner
+
+    from ipfs_datasets_py.logic.autoformal import legal_relational_report_transport as transport
+
+    case = portable_mixed_base
+    profile = pin_owner.PACKAGE_RELATIVE_PRODUCER_PINS_V1
+    prepared = case["preparation"]
+    producer_pins = sibling._reviewed_pins()
+    for module in (pin_owner, transport):
+        path = Path(module.__file__).resolve()
+        producer_pins[str(path)] = hashlib.sha256(path.read_bytes()).hexdigest()
+    assert prepared["producer_pins"] == pin_owner._scope_producer_pins(producer_pins, profile)
+    assert prepared["units"] == mixed_base["preparation"]["units"]
+    assert prepared["subject"]["ast_sha256"] == mixed_base["preparation"]["subject"]["ast_sha256"]
+    assert prepared["subject"]["context_packet_sha256"] != mixed_base["preparation"]["subject"]["context_packet_sha256"]
+    report = assess(sibling, case)
+    assert report["producer_pins"] == prepared["producer_pins"]
+    assert report["semantic_use_eligible"] is report["fixture_only"] is True
+    assert report["training_mask"] == report["evaluation_gold_mask"] == 0
+    assert_signatures_valid(case)
+    args, options = fixture.reviewed_assessment_arguments_v2(sibling, case)
+    digest = norm.norm_review_sha256(report)
+    assert sibling.validate_reviewed_norm_admission_v3(report, *args, expected_report_sha256=digest, **options) == report
+    graph = graph_owner.build_reviewed_norm_graph_v3(report, *args, expected_admission_sha256=digest, **options)
+    assert graph["admission_record"]["assessment_sha256"] == digest
+    assert graph["counts"]["definitions"] == 1 and graph["counts"]["definition_uses"] == 2
+    assert graph["graph"]["admitted"] is graph["graph"]["formalized"] is False
+
+
+def test_portable_v3_refuses_mixed_producer_profiles_and_legacy_review_subjects(sibling, mixed_base, portable_mixed_base):
+    case = cloned(portable_mixed_base)
+    unit = case["declaration"]["units"][0]["unit_id"]
+    case["relational_inputs"][unit] = mixed_base["relational_inputs"][unit]
+    with pytest.raises(ValueError, match="reviewed relational producer pin profiles differ"):
+        prepare(sibling, case)
+
+    case = cloned(portable_mixed_base)
+    case["reviews"] = deepcopy(mixed_base["reviews"])
+    assert_signatures_valid(case)
+    report = assess(sibling, case)
+    assert report["semantic_use_eligible"] is False and report["permitted_uses"] == []
+    assert all("signed_subject_differs" in row["blockers"] for row in report["review_authority"]["reviews"])
 
 
 def test_mixed_preparation_replays_each_full_source_version_once(sibling, mixed_case, monkeypatch):
@@ -855,7 +924,8 @@ def _official_bound_source_inputs(case, source_fixture, *, unrelated_definition_
 
 
 def _build_official_bound_mixed_case(mixed_base, *, source_assessment_time=None,
-                                    unrelated_definition_context=False, response_directory=None):
+                                    unrelated_definition_context=False, response_directory=None,
+                                    producer_pin_profile=None):
     from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as bindings
     from tests.unit.logic.autoformal import test_corpus_source_bindings as binding_fixture
 
@@ -867,7 +937,7 @@ def _build_official_bound_mixed_case(mixed_base, *, source_assessment_time=None,
     source_args, supplied_contexts = _official_bound_source_inputs(
         mixed_base, source_fixture, unrelated_definition_context=unrelated_definition_context)
     prep, registry, policy, groups, options, _ = source_fixture.official_pending_assessment(
-        binding_fixture.source_owner, source_args)
+        binding_fixture.source_owner, {**source_args, "producer_pin_profile": producer_pin_profile})
     data = typed_fixture.official_v2_signed_typed_data.__wrapped__(dict(data={"arguments": source_args},
         preparation=prep, registry=registry, policy=policy, groups=groups, at_time_utc=options["at_time_utc"]))
     units = mixed_base["declaration"]["units"]
@@ -1231,6 +1301,43 @@ def test_direct_official_signed_meaning_reaches_source_bound_graph_and_preservat
     assert result["preparation_only"] is True
     assert result["proof_status"] == result["lean_compilation_status"] == "not_executed"
     assert result["training_mask"] == result["evaluation_gold_mask"] == 0
+
+
+def test_portable_reviewed_meaning_reaches_fresh_source_bound_graph_and_preservation(sibling, portable_mixed_base):
+    from ipfs_datasets_py.logic.autoformal import corpus_norm_definition_adapter as graphs
+    from ipfs_datasets_py.logic.autoformal import corpus_parent_occurrence_adapter as pin_owner
+    from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as bindings
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_shared_lake as preservation
+
+    case = portable_mixed_base
+    profile = pin_owner.PACKAGE_RELATIVE_PRODUCER_PINS_V1
+    inputs = _build_official_bound_mixed_case(case, producer_pin_profile=profile)
+    assert pin_owner._producer_pin_profile(inputs["binding_report"]["manifest"]["producer_pins"]) == profile
+    bound = bindings.prepare_bound_norm_component_v2(**inputs)
+    assert bound["norm_preparation"] == case["preparation"]
+    handoff = {"report": bound, "expected_report_sha256": norm.norm_review_sha256(bound),
+               "preparation_inputs": inputs}
+    args, options = fixture.reviewed_assessment_arguments_v2(sibling, case)
+    admission = sibling.assess_reviewed_norm_admission_v3(*args, **options)
+    assert admission["fixture_only"] is admission["semantic_use_eligible"] is True
+    options.update(expected_admission_sha256=norm.norm_review_sha256(admission),
+                   bound_component_inputs=handoff,
+                   expected_bound_component_inputs_sha256=bindings.bound_norm_component_inputs_sha256(handoff))
+    graph = graphs.build_reviewed_source_bound_norm_graph_v4(admission, *args, **options)
+    assert graph["counts"]["definitions"] == 1 and graph["counts"]["definition_uses"] == 2
+    assert graph["source_occurrences"] == [unit["occurrence"] for unit in case["declaration"]["units"]]
+    assert graph["admission_record"]["bound_component_identity"]["norm_preparation_sha256"] == (
+        norm.norm_review_sha256(case["preparation"]))
+    prepared = preservation.prepare_reviewed_source_bound_norm_preservation_corpus_v4(
+        graph, admission, *args, expected_graph_sha256=graphs.norm_definition_graph_sha256(graph),
+        toolchain="leanprover/lean4:v4.34.1", **options).to_dict()
+    assert [unit["unit_id"] for unit in prepared["units"]] == [unit["unit_id"] for unit in admission["units"]]
+    assert len(prepared["preservation_obligations"]) == 15
+    assert prepared["native_producer_pins"]
+    assert all(Path(path).is_absolute() for path in prepared["native_producer_pins"])
+    assert prepared["preparation_only"] is True
+    assert prepared["lean_compilation_status"] == prepared["proof_status"] == "not_executed"
+    assert prepared["training_mask"] == prepared["evaluation_gold_mask"] == 0
 
 
 @pytest.mark.parametrize("revoke_source_key", [False, True], ids=["current-source", "revoked-source"])
@@ -2277,6 +2384,9 @@ def test_pending_source_review_is_not_independent_norm_review(
 
 
 def test_source_review_document_roles_remain_distinct_from_process_records():
+    from ipfs_datasets_py.logic.autoformal import corpus_source_adjudication as adjudications
+    from ipfs_datasets_py.logic.autoformal import corpus_source_application as applications
+    from ipfs_datasets_py.logic.autoformal import corpus_source_history as history
     from ipfs_datasets_py.logic.autoformal import corpus_source_review as source
     from ipfs_datasets_py.logic.autoformal import corpus_source_review_packets as packets
     from ipfs_datasets_py.logic.autoformal import corpus_source_review_responses as responses
@@ -2287,7 +2397,7 @@ def test_source_review_document_roles_remain_distinct_from_process_records():
     })
     assert not legacy._is_review_input(opaque, set())
 
-    for owner in (source, packets, responses):
+    for owner in (source, packets, responses, adjudications, applications, history):
         for name, schema in vars(owner).items():
             if name.endswith("_SCHEMA") and type(schema) is str:
                 assert legacy._is_review_input(norm._wire({"schema": schema}), set()), schema
@@ -2296,6 +2406,10 @@ def test_source_review_document_roles_remain_distinct_from_process_records():
         (source.CORPUS_KEYS, source.GROUP_MANIFEST_SCHEMA),
         (packets.COMPONENTS, packets.MANIFEST_SCHEMA),
         (responses.COMPONENTS, responses.MANIFEST_SCHEMA),
+        (adjudications.COMPONENTS, adjudications.MANIFEST_SCHEMA),
+        (applications.COMPONENTS, applications.MANIFEST_SCHEMA),
+        (applications.COMPONENTS, history.REVISION_MANIFEST_SCHEMA),
+        (history.COMPONENTS, history.MANIFEST_SCHEMA),
     ):
         bundle = {name: [] for name in fields}
         bundle["manifest"] = {"schema": schema}
@@ -2314,6 +2428,42 @@ def test_official_custody_replay_requires_independent_norm_review_evidence(
     blocker = ("whole_body_and_independent_process_evidence_required_for_each_review_obligation"
                if placement == "sole-review-attachment" else None)
     _assess_review_attachment(sibling, case, domain, "official-custody-replay", raw, placement, blocker)
+
+
+@pytest.fixture(scope="module")
+def source_activation_documents(custody_bound_mixed_case):
+    from tests.unit.logic.autoformal import test_corpus_source_history as history_fixture
+
+    inputs, _ = custody_bound_mixed_case
+    replay = inputs["binding_replay_inputs"]
+    steps = replay["history_replay_inputs"]
+    history = replay["history_report"]
+    return {
+        "adjudication": steps["genesis_inputs"]["adjudication_report"],
+        "application": steps["genesis_report"],
+        "revision": history_fixture.epoch_report(history, steps["current_epoch_id"]),
+        "history": history,
+    }
+
+
+@pytest.mark.parametrize("domain", ("v2", "v3"))
+@pytest.mark.parametrize(("stage", "placement"), [
+    *((stage, placement) for stage in ("adjudication", "application", "revision", "history")
+      for placement in ("sole-review-attachment", "supplemental")),
+    ("history", "definition-use"),
+])
+def test_source_activation_requires_independent_norm_review_evidence(
+        sibling, v2_saved, mixed_case, source_activation_documents, domain, stage, placement):
+    case = cloned(v2_saved[0]) if domain == "v2" else mixed_case
+    report = source_activation_documents[stage]
+    assert report["manifest"]["schema"] == f"legal-corpus-source-{stage}-manifest/v1"
+    assert report["pages"] and report["records"]
+    blocker = {
+        "sole-review-attachment": "whole_body_and_independent_process_evidence_required_for_each_review_obligation",
+        "definition-use": "definition_or_cross_reference_process_evidence_missing_or_changed",
+        "supplemental": None,
+    }[placement]
+    _assess_review_attachment(sibling, case, domain, stage, norm._wire(report), placement, blocker)
 
 
 @pytest.mark.parametrize("ambiguous_key", ("manifest", "schema"))

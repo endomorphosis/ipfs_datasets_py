@@ -172,6 +172,54 @@ def test_external_source_anchor_coverage_distinguishes_labels_from_bound_spans()
     assert "source_anchor_coverage" not in report.packet_results[0].to_dict()
 
 
+@pytest.mark.parametrize(("span", "measured"), [
+    pytest.param({"start": 0, "end": 17}, True, id="complete"),
+    pytest.param({"start": "0", "end": "+17"}, True, id="legacy-integer-text"),
+    pytest.param({}, False, id="no-span"),
+    pytest.param({"start": 0}, False, id="missing-end"),
+    pytest.param({"start": 17, "end": 0}, False, id="reversed"),
+    pytest.param({"start": 0, "end": 0}, False, id="empty-range"),
+    pytest.param({"start": False, "end": 17}, False, id="boolean-offset"),
+    pytest.param({"page": 7}, False, id="page-only"),
+])
+def test_external_source_anchor_coverage_requires_a_complete_half_open_range(span, measured):
+    reading = "A fictional lantern keeper must log each lantern."
+    packet = ExternalLegalExpertBenchmarkPacket.from_mapping({
+        "packet_id": "fictional-lantern-span",
+        "source_text": reading,
+        "expected_ir_families": ["deontic"],
+        "citations": [{
+            "citation": "Fictional Lantern Rules 7",
+            "source_id": "fictional-lantern",
+            "span": span,
+        }],
+        "proof_obligations": [{
+            "obligation_id": "fictional-log-duty",
+            "family": "deontic",
+            "statement": "Measure the lantern logging rule",
+        }],
+        "decompiler_expectations": {"expected_reading": reading},
+        "adjudication_metadata": {
+            "expert_id": "fictional-fixture",
+            "expert_role": "fixture author",
+            "authored_at": "2026-01-01",
+            "review_status": "expert_authored",
+        },
+    })
+    prediction = {
+        **_prediction(packet),
+        "citations": [citation.to_dict() for citation in packet.citations],
+    }
+
+    report = evaluate_external_legal_expert_benchmark([packet], [prediction])
+    assert report.accepted and report.packet_results[0].scores["citations"] == 1.0
+    coverage = report.to_dict()["source_anchor_coverage"]
+    assert coverage["required_anchor_count"] == 1
+    assert coverage["reference_span_count"] == coverage["matched_anchor_count"] == int(measured)
+    assert coverage["fully_matched_packet_count"] == int(measured)
+    assert coverage["required_anchor_coverage"] == coverage["full_packet_coverage"] == float(measured)
+
+
 def test_external_report_leaves_omitted_empty_graph_unmeasured():
     from dataclasses import replace
 

@@ -1,5 +1,59 @@
 # Exact supplied-text coordinates for U.S. Code spans
 
+## One printed modal followed by an ordered list
+
+Consider this fictional passage.
+
+```text
+(a) Café records
+The agency shall—
+(1) retain records; and
+(2) send copies.
+```
+
+There are two different questions. Do the logic families encode a given reading consistently? Does the law require that reading? The following check answers the first question under an explicit shared interpretation. It leaves the second question open.
+
+### Keep the statement separate from its proof
+
+Use the [family bridge](../../../../../scripts/ops/legal_ir/check_legal_uscode_family_bridge.py) with the original Unicode text and its exact selector.
+
+1. `enumerated_modal_positions(text)` records the actor, cue, dash, labels, item boundaries, connector and original prefix. It accepts two to eight flat items, an em dash, one supported printed modal and one ordered sequence of labels. Character intervals are half-open. The character count before the first item in this example differs from the UTF-8 byte count.
+2. Run the existing grounded decoder on each view’s `source_text` without exposing expected spans or identifiers. Each view borrows printed words from one list. An isolated view is a proposed reading. The algorithm treats the first word as a proposed action and the rest as opaque text. Retain the original for qualifications, cross-references and shared arguments.
+3. Pass the unmodified ordered predictions to `enumerated_modal_requests_for_predictions(source, predictions, checkpoint_sha256)`. Keep the whole group together. If one prediction fails, withhold the group. Matching hashes alone cannot authenticate either the source or the checkpoint.
+4. In the [Lean comparison owner](../../legal_source_family_lake.py), call `prepare_enumerated_ground_comparison` with consecutive triples of requests, their ordered groups and the selected toolchain. Recheck the report with `validate_enumerated_ground_comparison`. The triples cover deontic first-order logic, TDFOL and DCEC. The first-order and temporal content views omit the force of the modal. They cannot certify an obligation.
+5. Keep the two scopes distinct. One reading places the modal over all the combined contents. The other combines individually modalized items. For each scope the comparison uses one actor, one force, one connective and a shared interpretation. Two counterexamples show why a general rule distributing a modal across a conjunction or disjunction would be unsafe. The comparison neither chooses a scope nor proves the source’s attachment.
+6. Store the exact program and statement digests, proof terms, toolchain and complete axiom reports. A cache key must distinguish different versions of a theorem with the same name. Changing the connective changes the statement. Replaying the opposing witness must fail at the expected line.
+
+### Recover the wording and measure its position
+
+`enumerated_modal_wording_options(triples, connective=...)` reads the term projections and tests the supported cue and label spellings. The connective comes from the list statement. Supply no original wording, heading, selector, or preferred label sequence. For up to 75 ordered lists per batch use `recover_enumerated_indexed_wording` on the local training partition. Record its answer and digest before supplying original selectors to `compare_enumerated_wording_origins`. When a graph section is available, keep the assisted and global answers separate.
+
+The [frozen proof record](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/4cf953aacf1d8e76ed270b47516ff5827200bec3/experiments/20261219-ipfs-uscode-enumeration-v1-proofs) starts from 612 candidates in the TRAIN partition of [ipfs_uscode](https://huggingface.co/datasets/justicedao/ipfs_uscode/tree/91ca1838853ac82d7a12dd4ab47d9686f47667f9). The width-16 model matched all required fields for 610 lists. The disabled-trigger control matched 540. Of the 610, the historical House comparison withheld 245 lists for review. The remaining 365 include 336 conjunctions and 29 disjunctions. They cover 1,020 items. Across 27 separate programs, Lean 4.34.1 recorded 3,040 empty axiom reports for two successful proof variants. This includes five repeated helpers per program. All 365 opposing witnesses failed. The shorter witnesses saved eight bytes each.
+
+The [retrieval record](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/a73b0734e81b3c16092f5d2ac924a6b9ff8b9072/experiments/20261219-ipfs-uscode-enumeration-v1-positions) recovered 363 exact occurrences globally and all 365 when supplied a section. Only 57 bodies occupied the whole span. Retrieving the containing text supplied 9,165 prefix characters. These recovered characters belong to the retrieval score.
+
+### Compare the model with direct routing
+
+The [checkpoint archive](https://huggingface.co/Publicus/legal-ir-autoencoder/tree/e2a773f0624f1b5d6d4b5058e931ec79e01ca6cb/experiments/20261219-ipfs-uscode-enumeration-v1-policies) contains 252 snapshots with optimizer state. It includes a portable verifier and a reference forward pass. The supervised, preference, return-based and control heads share their initialization within each seed and width. Invalid proofs receive no length benefit. The two length-aware return-based objectives use the measured UTF-8 length of a successful witness and a separate Unicode edit reward. No section or search result enters the model.
+
+After excluding two overlapping or repeated examples the internal split was 271 for fitting, 47 for development and 45 reserved. All came from TRAIN. There were no disjunctions in development and only five among the reserved examples. None of the 21 configurations passed the predeclared development threshold for all seeds.
+
+On the reserved examples the fallback supervised head with 24 hidden units gave the same totals for three seeds. All 45 witnesses were shortest, 21 bodies matched exactly, and only two complete spans matched without retrieval. A loss of 76 character edits over 19,756 body characters conceals 24 inexact bodies and 1,013 omitted prefix characters. The corresponding sampled and exact return-based heads each produced 19 exact bodies and spent 1,570 proof bytes. Changing only the proof logits reduced this to 1,210 bytes without changing their word choices. Direct connector routing did as well. A width-8 edit lost validity on five cases for one seed. Do not infer that the edit generalizes.
+
+An earlier fixture failed twice during proof construction. One training input comparison and one evaluator import also failed before their corrected successors ran. The retained records preserve these failures. The earlier frozen and fictional reports inherited a false model-execution flag despite their recorded model readouts. Neither was a training run. These results do not qualify a model, a legal interpretation or held-out performance.
+
+### Check a downloaded directory
+
+Use the immutable links above. From a clean directory containing the selected package, inspect `verify.py.txt` and run `python3 -BIS verify.py.txt . INDEX_SHA256` with the corresponding digest below. For the model package, append `--decisions` to reproduce the saved choices with the standard library. The three local checks use Python 3.12.
+
+| Package | Index SHA-256 |
+| --- | --- |
+| Conditional proofs | `4a1e00624c4a677766d32dd37200aa4e03de3b941f4109f30866c9037f064a73` |
+| Retrieval and source positions | `3cd270a0d4a915534328fc4da83ec3445b64096300139db01d7f92c80b7e5fc4` |
+| Checkpoints and interventions | `16477c56d017104d8da9af572d3dfdd977d7f871e6d8abd00d51a9796e2366f1` |
+
+The catalog entry `ipfs-uscode-enumeration-conditional-v1` records the job results, exact revisions, and earlier failures. The standalone model check replayed 120,852 decisions across intermediate states, final states and interventions. These include repeated decisions on the same inputs.
+
 ## Conditions and exceptions between the modal and action
 
 `The café shall, if the permit is valid, display a notice.` is a fictional example. The modal is `shall`, the marker is `if`, the condition is `the permit is valid`, and the action starts after the second comma. Under the pilot’s interpretation, `unless` marks an exception. Neither construction alone tells us whether the permit is valid, which section defines a permit, or which interpretation a court would adopt.

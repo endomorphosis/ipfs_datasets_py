@@ -1187,3 +1187,80 @@ def test_reconstruction_failure_feedback_requires_matching_receipt_identity(
     )
     if eligible:
         assert record.receipt_ids == ("authored-failed-receipt",)
+
+
+@pytest.mark.parametrize("trusted", [True, False])
+@pytest.mark.parametrize("supplied", ["opposite", "string", "number", "null", "matching", "absent"])
+def test_feedback_reader_checks_supplied_training_eligibility(trusted, supplied):
+    record = _trusted_record(deterministic_trusted=trusted, route_statuses={})
+    assert record.eligible_for_training is trusted
+    wire = record.to_dict()
+    if supplied == "absent":
+        del wire["eligible_for_training"]
+    else:
+        wire["eligible_for_training"] = {
+            "matching": trusted, "opposite": not trusted, "number": int(trusted),
+            "string": str(trusted).lower(), "null": None,
+        }[supplied]
+    data = json.dumps(wire)
+    if supplied in ("absent", "matching"):
+        assert LegalIRProofFeedbackRecord.from_json(data) == record
+    else:
+        with pytest.raises(ProofFeedbackError):
+            LegalIRProofFeedbackRecord.from_json(data)
+
+
+@pytest.mark.parametrize("name", ["content_hash", "version_fingerprint", "record_id"])
+@pytest.mark.parametrize("invalid", ["", None, False, []])
+def test_feedback_reader_refuses_empty_identity_claims(name, invalid):
+    wire = _trusted_record().to_dict()
+    wire[name] = invalid
+    with pytest.raises(ProofFeedbackIntegrityError):
+        LegalIRProofFeedbackRecord.from_dict(wire)
+
+
+@pytest.mark.parametrize("name", ["counterexample", "minimal_failing_contract"])
+@pytest.mark.parametrize("invalid", [False, "", [], [{"verified": True}]])
+def test_feedback_reader_does_not_discard_malformed_evidence(name, invalid):
+    wire = _trusted_record().to_dict()
+    assert wire[name] is None
+    wire[name] = invalid
+    with pytest.raises(ProofFeedbackError):
+        LegalIRProofFeedbackRecord.from_dict(wire)
+
+
+@pytest.mark.parametrize("invalid", ["false", 1, 0, None])
+@pytest.mark.parametrize("method", ["create", "typed", "persisted"])
+def test_feedback_route_availability_requires_boolean_values(method, invalid):
+    from dataclasses import replace
+
+    route = "native_lean_reconstruction"
+    record = _trusted_record(route_availability={route: bool(invalid)})
+    wire = record.to_dict()
+    assert LegalIRProofFeedbackRecord.from_dict(wire) == record
+    with pytest.raises(ProofFeedbackError):
+        if method == "create":
+            _trusted_record(route_availability={route: invalid})
+        elif method == "typed":
+            replace(record, record_id="", route_availability={route: invalid})
+        else:
+            wire["route_availability"][route] = invalid
+            LegalIRProofFeedbackRecord.from_dict(wire)
+
+
+@pytest.mark.parametrize("reader", ["get", "replay", "jsonl"])
+def test_durable_feedback_readers_reject_conflicting_training_status(tmp_path, reader):
+    store = ProofFeedbackStore(tmp_path / "store")
+    selected = _trusted_record()
+    assert store.put(selected)
+    wire = selected.to_dict()
+    wire["eligible_for_training"] = False
+    path = store.records_path / f"{selected.record_id}.json"
+    path.write_text(json.dumps(wire) + "\n", encoding="utf-8")
+    with pytest.raises(ProofFeedbackError):
+        if reader == "get":
+            store.get(selected.record_id)
+        elif reader == "replay":
+            store.replay()
+        else:
+            load_proof_feedback_jsonl(path)

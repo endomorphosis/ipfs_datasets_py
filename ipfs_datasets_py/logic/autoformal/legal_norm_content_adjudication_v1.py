@@ -501,7 +501,11 @@ _SOURCE_REVIEW_COLLECTIONS = {
     frozenset({"manifest", "pages", "requests", "subjects", "dependency_manifests"}): (
         "legal-corpus-source-review-manifest/v1", "legal-corpus-official-source-review-manifest/v2"),
     frozenset({"manifest", "pages", "records"}): (
-        "legal-corpus-source-review-group-manifest/v1", "legal-corpus-official-source-review-group-manifest/v2"),
+        "legal-corpus-source-review-group-manifest/v1", "legal-corpus-official-source-review-group-manifest/v2",
+        "legal-corpus-source-adjudication-manifest/v1", "legal-corpus-source-application-manifest/v1",
+        "legal-corpus-source-revision-manifest/v1"),
+    frozenset({"manifest", "pages", "records", "epoch_manifests", "epoch_pages"}): (
+        "legal-corpus-source-history-manifest/v1",),
     frozenset({"manifest", "pages", "source_views", "official_documents", "document_parts", "parent_packets",
                "unit_packets", "response_guides", "question_catalog", "selector_projections", "comparison_evidence"}): (
         "legal-corpus-source-review-packets-manifest/v1", "legal-corpus-official-source-review-packets-manifest/v2"),
@@ -547,6 +551,27 @@ _REVIEW_INPUT_SCHEMAS = frozenset({
     "legal-corpus-pending-source-answer-adjudication/v1",
     "legal-corpus-typed-source-response-group/v1",
     "legal-corpus-typed-source-response-page/v1",
+    # The signed source decisions and their application/history records
+    # describe candidate source selections for the later meaning review.
+    "legal-corpus-source-adjudication-declaration/v1",
+    "legal-corpus-source-adjudication-signed-claim/v1",
+    "legal-corpus-source-adjudication-authority-assessment/v1",
+    "legal-corpus-source-adjudication-group/v1",
+    "legal-corpus-source-adjudication-page/v1",
+    "legal-corpus-source-application-declaration/v1",
+    "legal-corpus-source-application-signed-claim/v1",
+    "legal-corpus-source-application-authority-assessment/v1",
+    "legal-corpus-source-application-group/v1",
+    "legal-corpus-source-application-page/v1",
+    "legal-corpus-source-revision-declaration/v1",
+    "legal-corpus-source-revision-signed-claim/v1",
+    "legal-corpus-source-revision-authority-assessment/v1",
+    "legal-corpus-source-revision-group/v1",
+    "legal-corpus-source-revision-page/v1",
+    "legal-corpus-source-history-group/v1",
+    "legal-corpus-source-history-page/v1",
+    "legal-corpus-source-history-epoch/v1",
+    "legal-corpus-source-history-epoch-page/v1",
     "legal-corpus-source-binding-declaration/v1",
     "legal-corpus-source-binding-signed-claim/v1",
     "legal-corpus-source-binding-authority-assessment/v1",
@@ -1520,6 +1545,8 @@ def _validate_complete_norm_candidate_shape(candidate, *, known_source_binding, 
     if mixed:
         request["profile"] = relational.MIXED_PROFILE
     request_raw = norm._wire(request)
+    if mixed:
+        _require_offered_candidate_modal_bool(offered["typed_expression"])
     try:
         fragment = prepare(request_raw,
             expected_request_sha256=hashlib.sha256(request_raw).hexdigest())
@@ -1573,6 +1600,30 @@ def _validate_complete_norm_candidate_shape(candidate, *, known_source_binding, 
           "candidate syntax serialization cannot grant authority")
     _candidate_input_fence(original, detached, commitment)
     return returned
+
+
+def _require_offered_candidate_modal_bool(expression):
+    """Classify an unsupported modal sort before its parent rejects a non-formula."""
+    from ..syntax_core import ast, signatures
+
+    pending = [expression.get("root")] if type(expression) is dict else []
+    while pending:
+        node = pending.pop()
+        if type(node) is not dict:
+            continue
+        arguments = node.get("arguments")
+        if type(arguments) is list:
+            pending.extend(arguments)
+        extension = node.get("extension")
+        if node.get("kind") != "extension" or type(extension) is not dict:
+            continue
+        children = extension.get("children")
+        if type(children) is list:
+            pending.extend(children)
+        sort = node.get("sort")
+        if extension.get("payload_schema") == "legacy.deontic/v1" and type(sort) is dict:
+            if signatures.LogicSort.from_dict(sort) != ast.BOOL_SORT:
+                raise CompleteNormCandidateUnsupportedError("A legacy modal result must be exact Bool")
 
 
 __all__ += ["validate_complete_norm_known_input_v1", "validate_complete_norm_candidate_v1",

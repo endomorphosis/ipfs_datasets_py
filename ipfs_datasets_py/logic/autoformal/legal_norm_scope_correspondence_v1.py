@@ -230,6 +230,8 @@ def _owners():
 
 def _pins(owners):
     global _OWNER_PINS
+    from . import legal_relational_report_transport as transport
+
     scope, relational = owners
     _need(hashlib.sha256(Path(__file__).read_bytes()).hexdigest() == _SELF_PIN,
           "correspondence producer changed since import")
@@ -238,6 +240,7 @@ def _pins(owners):
         _need(path not in pins or pins[path] == value, "inconsistent shared producer pins")
         pins[path] = value
     pins[str(Path(__file__).resolve())] = _SELF_PIN
+    pins = transport.producer_pins(pins, transport.PACKAGE_RELATIVE_PRODUCER_PINS_V1)
     if _OWNER_PINS is None:
         _OWNER_PINS = dict(pins)
     _need(_OWNER_PINS == pins, "correspondence operation owners changed since first use")
@@ -391,6 +394,7 @@ def prepare_norm_scope_correspondence_v1(
     scope._load(replay["scope_declaration_raw"], replay["expected_scope_declaration_sha256"], "scope declaration")
     relational._parse(relational_request_raw, expected_relational_request_sha256)
     pins = _pins(owners)
+    from . import legal_relational_report_transport as transport
 
     def fence():
         _need(_snapshot(scope_report, relational_report, scope_replay_inputs)[1] == commitments,
@@ -404,7 +408,7 @@ def prepare_norm_scope_correspondence_v1(
     scope_validation = scope.validate_sampled_norm_scope_v1(
         snapshot["scope_report"], expected_report_sha256=expected_scope_report_sha256, **replay)
     fence()
-    checked = relational.validate_relational_norm_v1(
+    checked = transport.validate_relational_norm_v1(
         snapshot["relational_report"], relational_request_raw,
         expected_request_sha256=expected_relational_request_sha256,
         expected_report_sha256=expected_relational_report_sha256)
@@ -477,6 +481,8 @@ MIXED_PARENT_PROFILE = "parent-literal-occurrence-authored-mixed-correspondence/
 
 def _parent_correspondence_pins(owners, *, mixed=False):
     global _PARENT_OWNER_PINS, _MIXED_PARENT_OWNER_PINS
+    from . import legal_relational_report_transport as transport
+
     scope, relational = owners
     _need(hashlib.sha256(Path(__file__).read_bytes()).hexdigest() == _SELF_PIN,
           "parent correspondence producer changed since import")
@@ -486,6 +492,7 @@ def _parent_correspondence_pins(owners, *, mixed=False):
         _need(path not in pins or pins[path] == value, "inconsistent parent correspondence producers")
         pins[path] = value
     pins[str(Path(__file__).resolve())] = _SELF_PIN
+    pins = transport.producer_pins(pins, transport.PACKAGE_RELATIVE_PRODUCER_PINS_V1)
     if mixed:
         if _MIXED_PARENT_OWNER_PINS is None:
             _MIXED_PARENT_OWNER_PINS = dict(pins)
@@ -503,12 +510,16 @@ def _mixed_parent_correspondence_pins(owners):
 
 
 def _mixed_correspondence_callbacks(scope, relational):
+    from . import legal_relational_report_transport as transport
+
     callbacks = (_mixed_correspondence_callbacks, _parent_correspondence_snapshot,
         _mixed_parent_correspondence_pins, _parent_correspondence_pins,
         _prepare_parent_correspondence, _join, _typed_contexts, _parse, _wire,
         scope.validate_parent_norm_scope_v1, scope._parent_snapshot,
         scope._parent_finish, scope._parent_serialized_fence,
-        relational._mixed_parse, relational.validate_mixed_relational_norm_v1)
+        relational._mixed_parse, relational.validate_mixed_relational_norm_v1,
+        transport.validate_mixed_relational_norm_v1, transport.prepare_mixed_relational_norm_v1,
+        transport.report_pin_profile, transport.producer_pins)
     return tuple((function, getattr(function, "__code__", None),
                   id(getattr(function, "__defaults__", None)),
                   id(getattr(function, "__kwdefaults__", None))) for function in callbacks)
@@ -569,10 +580,12 @@ def _prepare_parent_correspondence(
           and offered_scope.get("profile") == scope.PARENT_PROFILE,
           "explicit parent literal occurrence scope required for correspondence v2")
     parse_relational = relational._mixed_parse if mixed else relational._parse
-    validate_relational = (relational.validate_mixed_relational_norm_v1 if mixed
-                           else relational.validate_relational_norm_v1)
     pin_reader = _mixed_parent_correspondence_pins if mixed else _parent_correspondence_pins
     parse_relational(relational_request_raw, expected_relational_request_sha256)
+    from . import legal_relational_report_transport as transport
+
+    validate_relational = (transport.validate_mixed_relational_norm_v1 if mixed
+                           else transport.validate_relational_norm_v1)
     request_wire = _wire(request, MAX_REQUEST_BYTES)
     replay = snapshot["scope_replay_inputs"]
 

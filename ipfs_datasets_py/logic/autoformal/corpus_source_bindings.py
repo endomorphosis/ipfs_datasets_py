@@ -817,6 +817,7 @@ def _prepare_bound_norm_component(binding_report, *, binding_replay_inputs,
     contracts.require_keys(inputs, {'declaration', 'expected_declaration_sha256',
         'source_inputs', 'relational_inputs', 'dependency_manifest', 'expected_manifest_sha256'},
         'complete existing reviewed norm preparation inputs')
+    original_norm_pins = norm_pins() if mixed_sort else None
     prepared = prepare_norm(**inputs)
     units = inputs['declaration']['units']
     links = detached['unit_bindings']
@@ -922,8 +923,18 @@ def _prepare_bound_norm_component(binding_report, *, binding_replay_inputs,
         # Admission owns a complete detached snapshot of this replay. Check
         # those same bytes before returning its regenerated preparation.
         check_detached_source()
+    prepared_norm_pins = prepared['producer_pins']
+    if mixed_sort:
+        # Scope the wire comparison while retaining the absolute live fence.
+        from . import legal_relational_report_transport as transport
+
+        pin_profile = base._producer_pin_profile(prepared_norm_pins, label='reviewed norm producer')
+        expected_norm_pins = transport.scoped_producer_pins(original_norm_pins, pin_profile)
+    else:
+        original_norm_pins = expected_norm_pins = prepared_norm_pins
     if (norm._snapshot(original)[1] != commitment or norm._snapshot(detached)[1] != commitment
-            or _bound_norm_source_pins(official) != pins or norm_pins() != prepared['producer_pins']):
+            or _bound_norm_source_pins(official) != pins or norm_pins() != original_norm_pins
+            or expected_norm_pins != prepared_norm_pins):
         _fail('bound component source, current trust, explicit inputs or preparation owners changed')
     result = {'schema': schema, 'profile': profile,
         'binding_manifest_sha256': expected_binding_manifest_sha256,
@@ -1450,7 +1461,10 @@ def _recheck_final_source_readback(plan):
         contracts.validate_record(plan.manifest, schema=MANIFEST_SCHEMA, fields=MANIFEST_FIELDS)
 
     try:
-        if _pins() != plan.manifest['producer_pins']:
+        opening_pins = _pins()
+        profile = base._producer_pin_profile(plan.manifest['producer_pins'])
+        expected_pins = base._scope_producer_pins(opening_pins, profile, owner_file=__file__)
+        if expected_pins != plan.manifest['producer_pins']:
             _fail('source producers changed before final source custody')
         check_cids()
         owners = {'alignment': parent_alignment.validate_parent_source_alignment,
@@ -1468,7 +1482,7 @@ def _recheck_final_source_readback(plan):
             if auth._verify_signature(claim, key) != 'valid':
                 _fail('original source signature changed during final custody')
         check_cids()
-        if _pins() != plan.manifest['producer_pins']:
+        if _pins() != opening_pins or plan.manifest['producer_pins'] != expected_pins:
             _fail('source producers changed during final source custody')
     except ResourceAdmissionDeadlineError:
         raise

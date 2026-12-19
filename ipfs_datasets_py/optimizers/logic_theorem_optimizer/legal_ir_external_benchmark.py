@@ -31,6 +31,7 @@ from .legal_ir_eval_splits import (
     TRAINING_OPERATION,
     LegalIRSplitExample,
     LegalIRSplitManifest,
+    _source_span,
     authorize_legal_ir_split_use,
 )
 from .legal_ir_family_evaluator import canonical_legal_ir_evaluation_family
@@ -1025,6 +1026,7 @@ def _citation_score(
     prediction: Mapping[str, Any],
 ) -> tuple[float, Mapping[str, Any], tuple[str, ...], _SourceAnchorCounts]:
     required = {}
+    reference_ranges = set()
     by_label = {}
     for citation in packet.citations:
         label = _citation_identity(citation.citation)
@@ -1036,6 +1038,17 @@ def _citation_score(
         if key not in required:
             required[key] = (citation, fields)
             by_label.setdefault(label, []).append(key)
+            span = _mapping(citation.span)
+            try:
+                # Use the same coordinates as the enrolled split sample. A
+                # label or page alone cannot establish a bounded source range.
+                _, start, _, _ = _source_span({
+                    "span_start": span.get("start"), "span_end": span.get("end"),
+                })
+            except ValueError:
+                continue
+            if start is not None:
+                reference_ranges.add(key)
 
     matched = set()
     source_bound = set()
@@ -1055,7 +1068,7 @@ def _citation_score(
         if len(candidates) == 1:
             key, = candidates
             matched.add(key)
-            if required[key][0].span and {"source_id", "span"} <= {name for name, _ in claimed_fields}:
+            if key in reference_ranges and {"source_id", "span"} <= {name for name, _ in claimed_fields}:
                 source_bound.add(key)
         elif not candidates and claimed_fields:
             conflicts.add(label)
@@ -1081,7 +1094,7 @@ def _citation_score(
         blocks.append("citation_provenance_mismatch")
     source_anchor_counts = _SourceAnchorCounts(
         required_anchor_count=len(required),
-        reference_span_count=sum(bool(citation.span) for citation, _ in required.values()),
+        reference_span_count=len(reference_ranges),
         matched_anchor_count=sum(key[0] not in conflicts for key in source_bound),
     )
     return len(matched) / len(required) if required else 1.0, detail, tuple(blocks), source_anchor_counts
@@ -1438,7 +1451,7 @@ def external_benchmark_acceptance_consistent(row: Mapping[str, Any]) -> bool:
 
 
 def _source_anchor_coverage(results: Sequence[ExternalBenchmarkPacketResult]) -> dict[str, Any]:
-    """Summarize co-observed source IDs and spans against the enrolled references."""
+    """Summarize co-observed source IDs and nonempty ranges for enrolled references."""
     packets = []
     for result in results:
         counts = result.source_anchor_counts

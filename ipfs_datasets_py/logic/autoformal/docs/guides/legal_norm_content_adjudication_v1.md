@@ -23,10 +23,11 @@ typed expression remain review inputs when attached on their own. Changing
 an attachment ID or reformatting its JSON does not make it a separate
 process record. This applies to current replay of an already prepared batch.
 
-An authenticated source-binding declaration and its review records establish
-source custody for the selected meaning proposal. Neither those records nor
-the complete source-binding report can supply the separate process evidence
-required for reviewed training or held-out evaluation.
+Authenticated source adjudication, application, revisions, history, and
+bindings remain inputs to meaning review. Their full reports and standalone
+records can accompany independent process evidence. V2 and V3 require that
+separate evidence for each review obligation and for the declared governing
+definition or cross-reference uses.
 
 The original attachment bytes still determine each signed digest. Other
 opaque evidence keeps its existing validation rules. Its contents and the

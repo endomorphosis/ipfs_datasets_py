@@ -9270,6 +9270,27 @@ def test_direct_official_source_bound_native_installed_preserves_signed_meaning(
     record_physical_build(digest, adjudication_custody_sha256=sha(custody))
 
 
+def test_portable_paired_source_bound_installed_lean_checks_both_uses(
+        bound_norm_installed_lake, tmp_path_factory, tmp_path, record_physical_build):
+    from ipfs_datasets_py.logic.autoformal import corpus_parent_occurrence_adapter as profiles
+    from tests.unit.logic.autoformal import test_corpus_source_bindings as sources
+
+    fixture = sources.portable_complete_mixed_handoff_case.__wrapped__(tmp_path_factory)
+    case = _prepare_source_bound_realization(fixture, nested=False)
+    (realization, preservation, graph, admission, *_), options = case
+    history = options["bound_component_inputs"]["preparation_inputs"]["binding_report"]["manifest"]
+    for pins in (history["producer_pins"], admission["producer_pins"]):
+        assert profiles._producer_pin_profile(pins) == profiles.PACKAGE_RELATIVE_PRODUCER_PINS_V1
+    assert graph["counts"]["definitions"] == 1 and graph["counts"]["definition_uses"] == 2
+    assert len({unit["occurrence_cid"] for unit in admission["units"]}) == 3
+    assert len(preservation.to_dict()["preservation_obligations"]) == 15
+    manifest = realization.to_dict()
+    assert len(manifest["expected_modules"]) == 10
+    assert len(manifest["preservation_obligations"]) == 30
+    record_physical_build(_assert_source_bound_component_replay(
+        bound_norm_installed_lake, case, tmp_path, retain_compiled_archive=True))
+
+
 def test_source_bound_nested_installed_lean_checks_all40_with_current_review(
         bound_norm_installed_lake, tmp_path, record_physical_build):
     case = _source_bound_realization_case(tmp_path, nested=True)

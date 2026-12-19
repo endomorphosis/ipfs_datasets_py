@@ -1472,6 +1472,10 @@ class LegalProofCache:
                     # The index is already committed. Keep its verified file
                     # and force a reload if the pending object changed.
                     record._checked_envelope()
+                    if stamp is not None:
+                        # A proof file can be restored independently of the
+                        # index while the parent directory is being synced.
+                        self._check_index_records(self._verified_record_generations)
                     self._disk_index_stamp = stamp
                     self._disk_selectors_need_reload = stamp is None
                 self._index_record(record)
@@ -1529,20 +1533,54 @@ class LegalProofCache:
             self._hits += 1
             return record
 
+    def _get_selected_proof(
+        self, select_cid: Callable[[], str], *, reload_on_miss: bool = False,
+    ) -> LegalProofRecord:
+        """Check the current legacy selection under the shared cache lock."""
+        if self.root is None or not self._legacy_index_allowed():
+            if self.root is None and reload_on_miss:
+                self._reload(automatic=True)
+            return self.get(select_cid())
+
+        records_dir = self.root / "records"
+        with self._disk_cache_lock(exclusive=False):
+            if self._disk_selectors_are_stale(True) or reload_on_miss:
+                self._reload_disk_cache(automatic=True)
+            cid = select_cid()
+            path = records_dir / _record_filename(cid)
+            generation = self._verified_record_generations.get(path)
+            if generation is None or _entry_generation(path) != generation:
+                # A restore can replace a payload without touching the index.
+                self._disk_selectors_need_reload = True
+                self._reload_disk_cache(automatic=True)
+                cid = select_cid()
+                path = records_dir / _record_filename(cid)
+                generation = self._verified_record_generations[path]
+
+            index_stamp = self._disk_index_stamp
+            record = self.get(cid)
+            if (_entry_generation(path) != generation
+                    or self._current_disk_index_stamp() != index_stamp):
+                self._disk_selectors_need_reload = True
+                raise LegalProofIntegrityError("proof record or index generation changed during selection")
+            return record
+
     def get_by_profile(self, profile: str) -> LegalProofRecord:
-        """Return the current profile selection, restoring disk indexes if needed."""
+        """Return the current profile selection with legacy disk generation checks."""
 
         profile = _require_profile(profile)
-        with self._lock:
-            if self._disk_selectors_are_stale():
-                self._reload(automatic=True)
+
+        def select_cid() -> str:
             cid = self._profile_index.get(profile)
             if cid is None:
                 self._misses += 1
                 raise LegalProofCacheError(
                     f"no proof record indexed for profile={profile!r}"
                 )
-            return self.get(cid)
+            return cid
+
+        with self._lock:
+            return self._get_selected_proof(select_cid)
 
     def get_by_source_digest(
         self,
@@ -1550,7 +1588,7 @@ class LegalProofCache:
         *,
         profile: str | None = None,
     ) -> LegalProofRecord:
-        """Return a cached proof record for a source digest.
+        """Return the current source selection with legacy disk generation checks.
 
         When *profile* is provided the source+profile index is preferred.
         Otherwise the sole matching record is returned; multiple profiles for
@@ -1558,12 +1596,8 @@ class LegalProofCache:
         """
 
         source_digest = _require_digest(source_digest, "source_digest")
-        with self._lock:
-            legacy_lookup = self.root is None or self._legacy_index_allowed()
-            if legacy_lookup and (
-                self._disk_selectors_are_stale(legacy_lookup) or not self._source_index.get(source_digest)
-            ):
-                self._reload(automatic=True)
+
+        def select_cid() -> str:
             by_profile = self._source_index.get(source_digest)
             if not by_profile:
                 self._misses += 1
@@ -1571,23 +1605,27 @@ class LegalProofCache:
                     f"no proof record for source_digest={source_digest!r}"
                 )
             if profile is not None:
-                profile = _require_profile(profile)
-                cid = by_profile.get(profile)
+                selected_profile = _require_profile(profile)
+                cid = by_profile.get(selected_profile)
                 if cid is None:
                     self._misses += 1
                     raise LegalProofCacheError(
                         f"no proof record for source_digest={source_digest!r} "
-                        f"profile={profile!r}"
+                        f"profile={selected_profile!r}"
                     )
-                return self.get(cid)
+                return cid
             if len(by_profile) > 1 or self._unresolved_profiles.get(source_digest):
                 profiles = ", ".join(sorted(by_profile))
                 raise LegalProofCacheError(
                     "multiple proof records for source_digest="
                     f"{source_digest!r}; specify profile (candidates: {profiles})"
                 )
-            cid = next(iter(by_profile.values()))
-            return self.get(cid)
+            return next(iter(by_profile.values()))
+
+        with self._lock:
+            return self._get_selected_proof(
+                select_cid, reload_on_miss=not self._source_index.get(source_digest),
+            )
 
     def contains(self, content_cid: str) -> bool:
         """Return True on cache hit without raising; does not count as get hit."""

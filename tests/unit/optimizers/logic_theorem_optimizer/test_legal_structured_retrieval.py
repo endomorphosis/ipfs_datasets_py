@@ -1665,13 +1665,10 @@ def test_ranked_context_cannot_restore_a_reference_excluded_governing_definition
         prepare(*args, **kwargs)
 
 
-@pytest.fixture(params=["v3", "v4"])
-def ranked_unindexed_governing_definitions(request, rich_fixture_owners):
+def _enroll_unindexed_governing_definitions(owner, case, version):
+    """Keep the complete component in TRAIN without exposing extra rank candidates."""
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_eval_splits as splits
 
-    version = request.param
-    owner, query_owner = rich_fixture_owners
-    case = getattr(owner.fixtures, "reviewed_pair_fixture_" + version)()
     inputs = case["preparation_inputs"]
     body = inputs["body"]
     manifest = splits.LegalIRSplitManifest.from_mapping(inputs["split_manifest"])
@@ -1700,7 +1697,16 @@ def ranked_unindexed_governing_definitions(request, rich_fixture_owners):
     [artifact] = [row for row in inputs["dependency_manifest"]["artifacts"] if row["artifact_id"] == artifact_id]
     artifact["artifact_sha256"] = case["observed_artifacts"][artifact_id] = split_sha
     owner._refresh_reviewed_pair_ledger(case, version)
+    return additional
 
+
+@pytest.fixture(params=["v3", "v4"])
+def ranked_unindexed_governing_definitions(request, rich_fixture_owners):
+    version = request.param
+    owner, query_owner = rich_fixture_owners
+    case = getattr(owner.fixtures, "reviewed_pair_fixture_" + version)()
+    additional = _enroll_unindexed_governing_definitions(owner, case, version)
+    digest = structured.reviewed_context_inputs_sha256
     args, kwargs = _fixed_vector_ranked_call(owner, query_owner, case, version)
     for identity, row in additional.items():
         supplied = kwargs["example_consumer_inputs"][identity]
@@ -1752,6 +1758,8 @@ def test_ranked_context_respects_reference_exclusion_for_unindexed_definition(ra
 
 
 def test_rich_v4_live_joint_ranking_and_replay_ignore_ambient_cpu_autocast(rich_fixture_owners):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics as metrics
+
     torch = pytest.importorskip("torch")
     owner, query_owner = rich_fixture_owners
     joint = structured.joint
@@ -1773,21 +1781,34 @@ def test_rich_v4_live_joint_ranking_and_replay_ignore_ambient_cpu_autocast(rich_
     model = joint.ReviewedLegalJointRetriever(checkpoint, expected_checkpoint_sha256=checkpoint_sha256)
     indexed, query, lane, expected = query_owner._reviewed_structural_query_fixture(
         owner, case, admission_version="v4", share_first_statute_family=True)
+    # Keep the original ranked family's exclusion when adding the definition rows.
+    _enroll_unindexed_governing_definitions(owner, indexed, "v4")
     args, kwargs = _rich_call_arguments((owner, indexed, query, lane, expected, model), version="v4")
     kwargs["retrieval_inputs"]["mode"] = "joint"
 
+    direct = query_owner._structural_call(model, owner, indexed, query, lane, expected, mode="joint", top_k=2)
+    assert direct["retrieved_count"] == 1
+    assert direct["model_forward_executed"] is True
+    ranked, = direct["rows"]
+    assert {entry["reason"] for entry in ranked["excluded_examples"]} == {"reference_source_family"}
+    vectors = {row["id"]: row["vector"] for row in indexed["preparation_inputs"]["formal_lane"]["rows"]}
+    eligible = vectors.keys() - {entry["id"] for entry in ranked["excluded_examples"]}
+    metrics._check_joint_ranking(ranked, lane["rows"][0]["vector"], vectors, eligible, model)
+    metrics._check_checkpoint_context(ranked, "joint", vectors, config["temperature"])
+
     build = structured.build_reviewed_rich_context_candidates_v4
     baseline = build(*args, **kwargs)
-    assert baseline["status"] == "candidate_only" and baseline["candidate_count"] == 1
+    assert baseline["status"] == "candidate_only" and baseline["candidate_count"] == 1, baseline["blockers"]
     assert baseline["model_forward_executed"] is True
     assert baseline["checkpoint_sha256"] == checkpoint_sha256
+    assert baseline["retrieval_result_sha256"] == digest(direct)
     row, = baseline["rows"]
     assert row["selected_representation_count"] == 2
 
     with torch.autocast(device_type="cpu", dtype=torch.bfloat16):
         observed = build(*args, **kwargs)
         assert torch.is_autocast_enabled("cpu")
-        assert observed["retrieval_result_sha256"] == baseline["retrieval_result_sha256"]
+        assert observed["retrieval_result_sha256"] == digest(direct)
         assert observed == baseline
         assert structured.validate_reviewed_rich_context_candidates_v4(
             baseline, *args, expected_candidate_sha256=digest(baseline), **kwargs) == baseline

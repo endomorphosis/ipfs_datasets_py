@@ -1455,6 +1455,19 @@ non-finite numbers fail decoding. Proof flags require boolean values.
 Migrating a legal record requires replay of its bound evidence before
 it can supply independent proof authority.
 
+The [legal cache](../../legal_ir/proof_cache.py) checks every proof
+file listed by the acknowledged compatibility index after syncing the
+containing directory. A restored, missing, or changed proof leaves the
+committed index and the observed files in place. The writer refuses that
+acknowledgment, and the next selector lookup reloads the disk state before
+returning evidence.
+
+The current disk-backed profile and source selectors also check the
+selected proof file before and after a warm read. A file restore can leave
+the index generation unchanged. A changed file triggers verified reload,
+and a stable selection checks the one file without scanning its history.
+An explicit content-ID lookup can still use its verified archival copy.
+
 The [store](../../common/duckdb_proof_store.py) evaluates each caller's
 trust and evidence limits against the serialized observation, including
 results produced or received while waiting. A refusal preserves the
@@ -1731,6 +1744,17 @@ The obligation must still refer to the exact training sample. A trusted
 sample cannot confer its status on a separate definition or premise.
 Sources outside the selected claim do not affect this decision. The
 partition check still excludes held-out examples from weight updates.
+
+On replay, `eligible_for_training` describes the trust derived from the
+proof record. A trusted HOLDOUT record can carry `true` and still be
+excluded from TRAIN. Older records can omit this flag, the content hash
+and the version fingerprint. When supplied, each must match the checked
+record. Route availability requires Boolean values. A damaged
+counterexample or failing contract must stop replay.
+
+A refusal on a feedback item, its batch or an enclosing wrapper vetoes
+the update. Setting the flag to `true` leaves all checks on the selected
+sample, receipt, target and partition in force.
 
 Cold USLM proof feedback opens the selected persisted proof by its exact
 CID. It verifies the record and its generation under the cache lock.

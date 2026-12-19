@@ -680,6 +680,8 @@ class LegalIRProofFeedbackRecord:
                 raise ProofFeedbackError(
                     "semantic slot values must be represented by SHA-256 digests"
                 )
+        for available in self.route_availability.values():
+            _trust_boolean(available, "route_availability")
         if any(status not in _ROUTE_STATES for status in self.route_statuses.values()):
             raise ProofFeedbackError("route_statuses contains an unsupported status")
         expected_partition = self.partition_policy.assign(self.partition_key_digest)
@@ -816,7 +818,7 @@ class LegalIRProofFeedbackRecord:
     ) -> "LegalIRProofFeedbackRecord":
         slots, slot_digests = _slot_features(semantic_slots)
         routes = {
-            _safe_identifier(key): bool(value)
+            _safe_identifier(key): value
             for key, value in sorted(
                 dict(route_availability or {}).items(), key=lambda item: str(item[0])
             )
@@ -915,6 +917,9 @@ class LegalIRProofFeedbackRecord:
         *,
         verify_content_address: bool = True,
     ) -> "LegalIRProofFeedbackRecord":
+        if not isinstance(value, Mapping):
+            raise ProofFeedbackError("proof feedback must be an object")
+        value = dict(value)
         allowed = {
             "backend_outcomes",
             "content_hash",
@@ -951,8 +956,16 @@ class LegalIRProofFeedbackRecord:
             raise ProofFeedbackError(f"unknown proof-feedback fields: {', '.join(sorted(unknown))}")
         counterexample = value.get("counterexample")
         contract = value.get("minimal_failing_contract")
+        if counterexample is not None and not isinstance(counterexample, Mapping):
+            raise ProofFeedbackError("counterexample must be an object or null")
+        if contract is not None and not isinstance(contract, Mapping):
+            raise ProofFeedbackError("minimal_failing_contract must be an object or null")
+        record_id = value.get("record_id", "") if verify_content_address else ""
+        if (verify_content_address and "record_id" in value
+                and (type(record_id) is not str or not record_id)):
+            raise ProofFeedbackIntegrityError("record_id must be a nonempty string")
         record = cls(
-            record_id=str(value.get("record_id") or "") if verify_content_address else "",
+            record_id=record_id,
             obligation_id=str(value.get("obligation_id") or ""),
             obligation_digest=str(value.get("obligation_digest") or ""),
             obligation_type=str(value.get("obligation_type") or ""),
@@ -969,7 +982,7 @@ class LegalIRProofFeedbackRecord:
                 str(item) for item in value.get("selected_premise_families", []) or []
             ),
             route_availability={
-                str(k): bool(v) for k, v in dict(value.get("route_availability") or {}).items()
+                str(k): v for k, v in dict(value.get("route_availability") or {}).items()
             },
             route_statuses={
                 str(k): str(v) for k, v in dict(value.get("route_statuses") or {}).items()
@@ -982,12 +995,12 @@ class LegalIRProofFeedbackRecord:
             ),
             counterexample=(
                 VerifiedCounterexampleFeedback.from_dict(counterexample)
-                if isinstance(counterexample, Mapping)
+                if counterexample is not None
                 else None
             ),
             minimal_failing_contract=(
                 MinimalFailingContractFeedback.from_dict(contract)
-                if isinstance(contract, Mapping)
+                if contract is not None
                 else None
             ),
             deterministic_trusted=_trust_boolean(value.get("deterministic_trusted", False), "deterministic_trusted"),
@@ -1004,16 +1017,24 @@ class LegalIRProofFeedbackRecord:
             versions=ProofFeedbackVersions.from_dict(_mapping(value.get("versions"))),
             schema_version=str(value.get("schema_version") or ""),
         )
+        # Older records can omit derived fields. A supplied field must agree
+        # with the verifier-owned payload before the record reaches a trainer.
+        if "eligible_for_training" in value:
+            eligible = _trust_boolean(value["eligible_for_training"], "eligible_for_training")
+            if eligible != record.eligible_for_training:
+                raise ProofFeedbackTrustError("eligible_for_training does not match the trust status")
         if not verify_content_address:
             return cls(**{**record.__dict__, "record_id": record.expected_record_id})
-        claimed_hash = str(value.get("content_hash") or record.content_hash)
-        if claimed_hash != record.content_hash:
-            raise ProofFeedbackIntegrityError(
-                "content_hash does not match canonical record content"
-            )
-        claimed_version = str(value.get("version_fingerprint") or record.version_fingerprint)
-        if claimed_version != record.version_fingerprint:
-            raise ProofFeedbackIntegrityError("version_fingerprint does not match record versions")
+        if "content_hash" in value:
+            claimed_hash = value["content_hash"]
+            if type(claimed_hash) is not str or claimed_hash != record.content_hash:
+                raise ProofFeedbackIntegrityError(
+                    "content_hash does not match canonical record content"
+                )
+        if "version_fingerprint" in value:
+            claimed_version = value["version_fingerprint"]
+            if type(claimed_version) is not str or claimed_version != record.version_fingerprint:
+                raise ProofFeedbackIntegrityError("version_fingerprint does not match record versions")
         return record
 
     @classmethod

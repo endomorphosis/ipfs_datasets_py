@@ -810,6 +810,61 @@ def _mixed_parent_validate(report, value):
         expected_report_sha256=subject.norm_scope_correspondence_sha256(report), **kwargs)
 
 
+@pytest.mark.parametrize("route", ["sampled-object", "parent-object", "parent-mixed"])
+def test_correspondence_replays_portable_relational_input_without_replacing_it(route, tmp_path, request):
+    from ipfs_datasets_py.logic.autoformal import legal_relational_report_transport as transport
+
+    if route == "sampled-object":
+        value, run = case(), prepare
+    elif route == "parent-object":
+        value, run = parent_correspondence_case(tmp_path), parent_correspondence_prepare
+    else:
+        value = _mixed_parent_case(tmp_path, request.getfixturevalue("mixed_retained_reports"))
+        run = _mixed_parent_prepare
+    legacy = run(value)
+    raw = value["relational_request_raw"]
+    prepare_report = (transport.prepare_mixed_relational_norm_v1 if route == "parent-mixed"
+                      else transport.prepare_relational_norm_v1)
+    portable = prepare_report(raw, expected_request_sha256=hashlib.sha256(raw).hexdigest(),
+                              producer_pin_profile=transport.PACKAGE_RELATIVE_PRODUCER_PINS_V1)
+    assert portable["producer_pins"] != legacy["relational_fragment"]["producer_pins"]
+    value["relational_report"] = portable
+    value["mapping"]["relational_report_sha256"] = digest(portable)
+    before = wire(portable)
+    result = run(value)
+    assert wire(value["relational_report"]) == before == wire(result["relational_fragment"])
+    assert result["input_pins"]["relational_report_sha256"] == digest(portable)
+    assert result["typed_context_inventory"] == legacy["typed_context_inventory"]
+    assert result["source_scope"] == legacy["source_scope"]
+    assert result["retained_unresolved"] == legacy["retained_unresolved"]
+    assert result["producer_pins"][str(Path(transport.__file__).resolve())] == hashlib.sha256(
+        Path(transport.__file__).read_bytes()).hexdigest()
+    assert result["training_mask"] == result["evaluation_gold_mask"] == 0
+    assert result["authority"] and all(flag is False for flag in result["authority"].values())
+
+    if route == "parent-mixed":
+        from ipfs_datasets_py.logic.autoformal import (
+            legal_norm_content_responses_v1 as responses,
+            legal_norm_interpretation_review_v1 as review,
+        )
+
+        (scope_report, relational_report, mapping_request_raw), pins = _mixed_parent_arguments(value)
+        review_inputs = {
+            "correspondence": result,
+            "expected_correspondence_sha256": subject.norm_scope_correspondence_sha256(result),
+            "correspondence_inputs": dict(scope_report=scope_report, relational_report=relational_report,
+                                          mapping_request_raw=mapping_request_raw, **pins),
+        }
+        preparation = review.prepare_mixed_parent_norm_review_evidence_v1(**review_inputs)
+        worksheet = responses.build_mixed_parent_norm_content_template_v1(
+            preparation, expected_preparation_sha256=review.norm_review_sha256(preparation),
+            **review_inputs,
+        )
+        assert worksheet["preparation"]["correspondence"]["relational_fragment"] == portable
+        assert worksheet["selected_interpretation"] is worksheet["signature"] is None
+        assert worksheet["response_submission_allowed"] is False
+
+
 def documentary_parent_source(tmp_path):
     from ipfs_datasets_py.logic.autoformal import legal_semantic_graph as graph
 

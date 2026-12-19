@@ -1450,6 +1450,31 @@ def test_complete_candidate_shared_metrics_match_existing_evaluator(version, val
     assert report['counts']['unsupported_complete'] == unsupported
 
 
+def test_mixed_candidate_modal_sort_is_counted_as_unsupported():
+    from ipfs_datasets_py.logic.autoformal import legal_norm_content_adjudication_v1 as candidates
+    from ipfs_datasets_py.logic.autoformal import legal_relational_norm_v1 as relational
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics as owner
+    from tests.unit.logic.autoformal import test_legal_relational_norm_v1 as fixtures
+    from tests.unit.optimizers.logic_theorem_optimizer import test_legal_ir_evaluation_artifacts as bridge
+
+    _, rows, known, _ = bridge._candidate_audit_fixture()
+    examples = [dict(case_id=row["id"], reference=row["canonical_ir"],
+        candidate=deepcopy(row["canonical_ir"]), outcome="complete") for row in rows]
+    (mixed,) = [row for row in examples if row["reference"]["profile"] == relational.MIXED_PROFILE]
+    expression = mixed["candidate"]["typed_expression"]
+    modal = next(node for _, node in fixtures._mixed_typed_nodes(expression["root"])
+                 if node["kind"] == "extension")
+    modal["sort"] = fixtures.OBJECT.to_dict()
+    fixtures._mixed_reseal_expression({"expression": expression})
+
+    report = owner.evaluate_complete_norm_candidate_syntax(examples,
+        known_candidate_inputs=known, candidate_syntax_profile=candidates.CANDIDATE_SYNTAX_PROFILE_V3)
+    assert report["denominator"] == 3
+    assert report["reference_counts"] == {"syntax_validated_unreviewed": 3, "unsupported": 0}
+    assert report["counts"] == {"syntax_validated_unreviewed": 2, "invalid_complete": 0,
+                               "unsupported_complete": 1, "not_checked": 0}
+
+
 @pytest.mark.parametrize('which', ['examples', 'known'])
 def test_complete_candidate_shared_metrics_fence_original_inputs(which, monkeypatch):
     from tests.unit.optimizers.logic_theorem_optimizer import test_legal_ir_evaluation_artifacts as bridge
