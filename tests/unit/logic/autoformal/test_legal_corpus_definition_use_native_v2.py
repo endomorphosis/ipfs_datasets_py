@@ -8604,18 +8604,21 @@ def _source_bound_realization_case(directory, *, nested=False):
     return _prepare_source_bound_realization(fixture, nested=nested)
 
 
-def _prepare_source_bound_realization(fixture, *, nested, definition_application_profile=None):
+def _prepare_source_bound_realization(fixture, *, nested, definition_application_profile=None,
+                                      preservation_producer_pin_profile=None):
     from ipfs_datasets_py.logic.autoformal import legal_reviewed_norm_admission_v3 as admission_owner
     from tests.unit.logic.autoformal.test_corpus_source_bindings import _lir02_arguments
 
     args, replay = fixture["norm_fixture"].reviewed_assessment_arguments_v2(admission_owner, fixture["case"])
     return _prepare_source_bound_realization_from_inputs(
         _lir02_arguments(fixture), args, replay, nested=nested,
-        definition_application_profile=definition_application_profile)
+        definition_application_profile=definition_application_profile,
+        preservation_producer_pin_profile=preservation_producer_pin_profile)
 
 
 def _prepare_source_bound_realization_from_inputs(
-        source_inputs, args, replay, *, nested, definition_application_profile=None):
+        source_inputs, args, replay, *, nested, definition_application_profile=None,
+        preservation_producer_pin_profile=None):
     from ipfs_datasets_py.logic.autoformal import corpus_norm_definition_adapter as graph_owner
     from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as source_owner
     from ipfs_datasets_py.logic.autoformal import legal_corpus_shared_lake as shared
@@ -8645,7 +8648,7 @@ def _prepare_source_bound_realization_from_inputs(
         **graph_options, **source_options,
     }
     preservation = shared.prepare_reviewed_source_bound_norm_preservation_corpus_v4(
-        graph, admission, *args, **preservation_options)
+        graph, admission, *args, producer_pin_profile=preservation_producer_pin_profile, **preservation_options)
     realization_options = {
         "expected_preservation_sha256": shared.reviewed_preservation_corpus_sha256(preservation),
         "definition_application_profile": definition_application_profile or (
@@ -9270,6 +9273,35 @@ def test_direct_official_source_bound_native_installed_preserves_signed_meaning(
     record_physical_build(digest, adjudication_custody_sha256=sha(custody))
 
 
+def test_portable_realization_checks_preservation_return_against_full_pin(tmp_path_factory, monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import (
+        corpus_contracts as contracts,
+        corpus_parent_occurrence_adapter as profiles,
+        legal_corpus_shared_lake as shared,
+    )
+    from ipfs_datasets_py.utils.cid_utils import canonical_dag_json_bytes
+    from tests.unit.logic.autoformal import test_corpus_source_bindings as sources
+
+    fixture = sources.portable_complete_mixed_handoff_case.__wrapped__(tmp_path_factory)
+    profile = profiles.PACKAGE_RELATIVE_PRODUCER_PINS_V1
+    fixture["arguments"]["producer_pin_profile"] = profile
+    (_, *args), options = _prepare_source_bound_realization(
+        fixture, nested=False, preservation_producer_pin_profile=profile)
+    del options["expected_realization_sha256"]
+    validate = shared.validate_reviewed_source_bound_norm_preservation_corpus_v4
+
+    def mismatched_preparation(*args, **kwargs):
+        checked = validate(*args, **kwargs)
+        manifest = {k: v for k, v in checked.to_dict().items() if k not in ("cid_scope", "record_cid")}
+        manifest["native_producer_pins"].pop(next(iter(manifest["native_producer_pins"])))
+        return shared.ReviewedPreservationCorpusPreparation(
+            canonical_dag_json_bytes(contracts.seal_record(manifest)).decode("utf-8"), checked.files)
+
+    monkeypatch.setattr(shared, "validate_reviewed_source_bound_norm_preservation_corpus_v4", mismatched_preparation)
+    with pytest.raises(ValueError, match="validated preservation differs from independently pinned preparation"):
+        shared.prepare_reviewed_source_bound_definition_realization_corpus_v2(*args, **options)
+
+
 def test_portable_paired_source_bound_installed_lean_checks_both_uses(
         bound_norm_installed_lake, tmp_path_factory, tmp_path, record_physical_build):
     from ipfs_datasets_py.logic.autoformal import corpus_parent_occurrence_adapter as profiles
@@ -9278,7 +9310,7 @@ def test_portable_paired_source_bound_installed_lean_checks_both_uses(
     fixture = sources.portable_complete_mixed_handoff_case.__wrapped__(tmp_path_factory)
     profile = profiles.PACKAGE_RELATIVE_PRODUCER_PINS_V1
     fixture["arguments"]["producer_pin_profile"] = profile
-    case = _prepare_source_bound_realization(fixture, nested=False)
+    case = _prepare_source_bound_realization(fixture, nested=False, preservation_producer_pin_profile=profile)
     (realization, preservation, graph, admission, *_), options = case
     history = options["bound_component_inputs"]["preparation_inputs"]["binding_report"]["manifest"]
     graph_pins = graph["admission_record"]["bound_component_identity"]["producer_pins"]
@@ -9289,6 +9321,7 @@ def test_portable_paired_source_bound_installed_lean_checks_both_uses(
     assert len(preservation.to_dict()["preservation_obligations"]) == 15
     manifest = realization.to_dict()
     for key in ("producer_pins", "native_producer_pins"):
+        assert profiles._producer_pin_profile(preservation.to_dict()[key]) == profile
         assert manifest[key] and all(Path(path).is_absolute() for path in manifest[key])
     assert len(manifest["expected_modules"]) == 10
     assert len(manifest["preservation_obligations"]) == 30
