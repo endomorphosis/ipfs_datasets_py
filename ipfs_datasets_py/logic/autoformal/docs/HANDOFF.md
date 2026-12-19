@@ -1,5 +1,22 @@
 # Current handoff
 
+## Keep both signed definition uses when expanding one reviewed duty
+
+The source-bound definition realization owner has an opt-in nested
+multi-use profile. It applies each reviewed use in its signed order,
+retains the original graph record and typed paths for each step, and
+joins the next step to the exact preceding expression and ordered roles.
+One whole-norm equivalence follows from the independently denoted
+original definitions. The source equality for each occurrence remains
+outside its quantified body statement.
+
+Both fictional signed orders passed local preparation. Direct V2
+validation rebuilt the project and refused altered application custody.
+The four-unit project emits 38 obligations under the limit of 40.
+The test for installed Lean selects the existing admitted compiler route.
+Its tool and resource admission are separate from software validation.
+Physical, release and incremental selection remain on the existing profiles.
+
 ## Reproduce a source-boundary retry
 
 The [printed boundary guide](guides/uscode_source_coordinates.md#recovering-printed-word-boundaries) gives the three artifact pins and a local example. Keep the first successful reading. In the 1,559-row TRAIN replay the final readout recovered 637 copies and left 128 unresolved. The layout rule could copy all 128. Keep its outputs separate from learned examples.
@@ -69,6 +86,21 @@ Full-length evaluation on a trained checkpoint and independent statutory
 review remain pending.
 
 ## Verify Lean process evidence before using the output
+
+The generic Lean backend checks supplied resource observations for
+both the version probe and compiler. A contradictory version result
+cannot populate the executable identity cache. A contradictory compiler
+result cannot establish a proof. The original code accepted 44 altered
+command records and nine inconsistent standalone outputs. All 66 focused
+checks now pass, including 13 controls. The wider software run passed
+1,410 with nine optional cases skipped. On refreshed support, 175
+overlapping checks passed with identical kernel and test files.
+
+The updated installed Lean 4.34.1 test checked the resource observations
+on both commands. It accepted a valid proof and a harmless warning,
+and rejected a wrong type and an unapproved dependency. That single
+fixture does not establish statutory correctness. The earlier registry
+timeout below remains unresolved. Existing receipt formats are unchanged.
 
 The version probe and compiler now reject internally inconsistent process
 observations, missing pipe readers, conflicting completion flags and
@@ -206,6 +238,15 @@ Reviewed structured context ranking uses the checkpoint's CPU FP32
 precision even inside an autocast caller. The same checkpoint and query
 therefore produce identical rankings and replay digests in both contexts.
 Previously saved candidate artifacts retain their original producer pins.
+
+## Retire pending verification when invalidating a proof-cache key
+
+Invalidating a key in the in-memory verification cache retires the
+producer for that key and wakes its waiters. A result that finishes after
+retirement cannot repopulate an empty key or overwrite a replacement.
+The proof corpus bridge therefore sees only the current cached evidence.
+Checks cover both an empty key and a replacement while the old producer
+is still running.
 
 ## Check late refusals before learning from proof feedback
 
@@ -13040,6 +13081,10 @@ The saved evaluator now accepts the live source-only Qwen field-layout policy. T
 Proof-feedback qualification now checks the observed compiler IR loss within each held-out family and repeat. One measured regression blocks a write under the existing tolerance even when the mean improves. Saved-report replay applies the same check. The exact local owning file passed all 75 tests, including within-tolerance and unobserved controls.
 
 Checkpoint-backed V4 retrieval evaluation now recomputes the exact float32 weights and mixed context for lexical, raw GTE and learned rankings. Previously, changed weights could keep the scores and ordering intact while changing decoder context. The 27 exact-source tests include four weight and context substitutions and the retained legacy descriptor-only comparison.
+
+The saved Qwen comparison pairs source-only inference and reviewed TRAIN-context inference on the same decoder checkpoint, source facts, tokenizer, and generation limits. It checks the exact held-out projection of the reviewed split and binds the supplied TRAIN records to a separate context-policy digest. All three fictional queries produced incomplete outputs in both arms of a tiny local Qwen2 run.
+
+The source-withheld round trip now refuses unquoted on condition that and in the event that clauses when the flat IR cannot carry the relation. Quoted titles remain literal. Explicit partial compilation keeps an independent supported rule and records the omitted clause. Eighteen baseline cases reproduced the defect, and all 24 focused cases passed locally. The deontic regression now checks that a conflicting retained obligation cannot promote a recovered prohibition, while a consistent retained prohibition keeps its existing readiness.
 
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections

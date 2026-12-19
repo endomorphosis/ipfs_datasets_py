@@ -701,3 +701,45 @@ def test_invalidate_removes_cache_entry() -> None:
     assert cache.invalidate(key) is True
     assert cache.get(key) is None
     assert cache.invalidate(key) is False
+
+
+@pytest.mark.parametrize("replace", [False, True], ids=["cold", "replacement"])
+def test_invalidating_pending_proof_prevents_corpus_reuse(replace: bool) -> None:
+    cache = ExactVerificationCache()
+    store = BackendProofCorpusStore(cache=cache)
+    key = _key()
+    unrelated = _key(assumptions=("assumption:other",))
+    observed_at = time.time()
+    cache.put_result(unrelated, _theorem(result_id="result:unrelated"), now=observed_at)
+    entered, release = threading.Event(), threading.Event()
+
+    def old_producer() -> TheoremResult:
+        entered.set()
+        assert release.wait(timeout=5)
+        return _theorem(result_id="result:retired")
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        leader = pool.submit(cache.get_or_compute, key, old_producer, now=observed_at)
+        try:
+            assert entered.wait(timeout=5)
+            removed = cache.invalidate(key)
+            assert cache.get(key, now=observed_at) is None
+            replacement = (
+                cache.put_result(key, _theorem(result_id="result:replacement"), now=observed_at)
+                if replace else None
+            )
+        finally:
+            release.set()
+        retired = leader.result(timeout=5)
+
+    current = cache.lookup(key, now=observed_at)
+    record = store.bridge_cache_hit(cache, key)
+    assert retired.reason is CacheLookupReason.MISS and retired.entry is None and not retired.usable
+    assert removed is True
+    assert cache.lookup(unrelated, now=observed_at).entry.result_id == "result:unrelated"
+    if replacement is None:
+        assert current.reason is CacheLookupReason.MISS
+        assert record is None
+    else:
+        assert current.entry.result_id == "result:replacement"
+        assert record.source_entry_digest == replacement.entry.entry_digest

@@ -1768,3 +1768,39 @@ def test_decompiler_distinguishes_coordinated_subjects_from_institutional_names(
         assert result.error.details == {"facet": "actor", "delimiter": "actor_coordination"}
         assert result.text is None and result.text_cid is None and result.component_trace == () and receipt is None
     assert result.request_cid == request.request_cid
+
+
+@pytest.mark.parametrize("calendar_profile", [False, True], ids=("frozen", "named-calendar"))
+@pytest.mark.parametrize(
+    ("actor", "object_atom"),
+    [
+        pytest.param("agency", "record_on_condition_that_a_clerk_consents", id="condition-tail"),
+        pytest.param("agency", "record_in_the_event_that_a_clerk_consents", id="event-tail"),
+        pytest.param("on_condition_that_a_clerk_consents,_agency", "record", id="condition-fronted"),
+        pytest.param("in_the_event_that_a_clerk_consents,_agency", "record", id="event-fronted"),
+    ],
+)
+def test_flat_decompiler_refuses_unrepresented_conditional_clause_in_opaque_atom(
+        calendar_profile, actor, object_atom):
+    rule = CanonicalRule("O", actor, "retain", object_atom)
+    request = _calendar_request(CanonicalRoundTripIR((rule,))) if calendar_profile else _request(rule)
+    result, receipt = SourceWithheldCanonicalDecompiler(profile=request.profile).decompile_with_receipt(request)
+
+    assert result.status is OperationStatus.ABSTAINED
+    assert result.error.code is CanonicalErrorCode.UNSUPPORTED_SEMANTICS
+    assert result.error.details == {"facet": "rule", "delimiter": "condition_direction"}
+    assert result.request_cid == request.request_cid
+    assert result.text is None and result.text_cid is None
+    assert result.component_trace == () and receipt is None
+
+
+@pytest.mark.parametrize("calendar_profile", [False, True], ids=("frozen", "named-calendar"))
+@pytest.mark.parametrize("head", ["on condition that", "in the event that"])
+def test_flat_decompiler_preserves_quoted_conditional_title(calendar_profile, head):
+    quoted = head.replace(" ", "_")
+    rule = CanonicalRule("O", "agency", "retain", f'record_titled_"{quoted}"')
+    request = _calendar_request(CanonicalRoundTripIR((rule,))) if calendar_profile else _request(rule)
+    result, receipt = SourceWithheldCanonicalDecompiler(profile=request.profile).decompile_with_receipt(request)
+    assert result.status is OperationStatus.SUCCESS
+    assert result.text == f'Agency must retain record titled "{head}".'
+    assert result.text_cid is not None and receipt is not None

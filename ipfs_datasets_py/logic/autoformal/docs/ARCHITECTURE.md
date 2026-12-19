@@ -1482,6 +1482,27 @@ the live result on the issuing thread. Even a clean build leaves actual
 source-definition truth, normative applicability, statutory interpretation,
 proof admission and release unresolved.
 
+### Applying two signed definition uses in one norm
+
+For nonphysical source-bound V2 realization, select
+`definition_application_profile="nested-multi-use-whole-norm-definition-expansion/v1"`
+with `instance_identity_profile="reviewed-source-use/v1"`. The existing
+four-unit dependency shape can carry both reviewed direct uses in one norm.
+Each step retains its own graph use record and exact typed paths. The next
+step consumes the preceding typed expression and ordered roles. The proof
+of the complete norm takes independently denoted original definition
+premises, deriving the intermediate definition from its original source.
+
+The compiler emits one combined source-path and body obligation for each
+occurrence, and two final application obligations per group. The four-unit
+fixture requires 38 obligations under the existing ceiling of 40. The
+source-path equality is independent of the quantified body statement.
+The original profile retains its per-occurrence theorem inventory.
+
+This profile supports complete project preparation and direct V2
+validation. Physical, release and incremental selectors remain on their
+existing profiles.
+
 ## Check the source used by admission and evaluation
 
 For V2 and V3 reviewed norm admission,
@@ -1716,6 +1737,17 @@ A tracked child may have changed groups or been reparented. A supplied
 native byte count must match the complete UTF-8 output on each stream.
 Neither command requests output files. A failed version observation leaves
 the identity cache empty.
+
+When the runner supplies a resource observation, both commands must
+report dispatch and a known, signal-free completion at process exit.
+The backend compares the requested limits with the selected command
+and checks the effective limits using the runner's own rounding rules.
+Admission can shorten wall time. An ambient proof operation can also
+shorten CPU time. An inherited file limit can be tighter. The current
+resident memory sample must fit within the sampled peak and the selected
+cap. A quick exit can leave both samples absent. Neither a sample nor the
+cap proves the true peak. Checking an output without the original request
+can establish only internal consistency.
 
 These checks apply at the runner boundary. A managed runner that observes
 native processes must return that observation. Injected runners that omit

@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -49,11 +50,14 @@ from ..process import (
     NativeProcessIdentity,
     NativeToolLifecycleObservation,
     NativeToolOutputObservation,
+    ToolResourceObservation,
     ToolRunLimits,
     ToolRunRequest,
     ToolRunResult,
     ToolRuntime,
     _is_cancelled as _tool_is_cancelled,
+    _requested_file_size_limit,
+    _tool_resource_limit_envelope,
 )
 from ..results import (
     CandidateResult,
@@ -1594,13 +1598,103 @@ def _native_lifecycle_matches(process: ToolRunResult, *, required: bool = False)
     return lifecycle.cleanup_confirmed is True
 
 
-def _lean_completion_matches(process: ToolRunResult) -> bool:
+def _reported_limit_fields(rows: tuple) -> dict:
+    """Read the process owner's ordered limit pairs without losing duplicate keys."""
+    if type(rows) is not tuple or any(
+        type(row) is not tuple or len(row) != 2 or type(row[0]) is not str
+        or (row[1] is not None and type(row[1]) not in (int, float, bool))
+        for row in rows
+    ):
+        raise ValueError("malformed native resource limits")
+    fields = dict(rows)
+    if len(fields) != len(rows):
+        raise ValueError("repeated native resource limit")
+    return fields
+
+
+def _same_limit_envelope(rows: tuple, expected: tuple) -> bool:
+    # Ordinary tuple equality equates True with 1, including for RLIMIT flags.
+    return rows == expected and all(type(r[1]) is type(e[1]) for r, e in zip(rows, expected))
+
+
+def _lean_resource_completion_matches(process: ToolRunResult, limits: ToolRunLimits | None,
+                                      *, require_admission: bool) -> bool:
+    """Reconcile live observations before caching a version or accepting a proof."""
+    observed = process.resource_observation
+    if observed is None:
+        # Legacy and injected executors can return no telemetry.
+        return True
+    if (type(observed) is not ToolResourceObservation or observed.dispatched is not True
+            or observed.cause_known is not True or observed.observed_trigger != "completed"
+            or observed.trigger_stage != "process_exit" or observed.signal_number is not None):
+        return False
+    try:
+        requested = _reported_limit_fields(observed.admission_requested_limits)
+        effective = _reported_limit_fields(observed.effective_limits)
+        if limits is None:
+            # The standalone output evaluator has no independently selected
+            # request. Check internal consistency using the same runner arithmetic.
+            basis = requested or effective
+            limits = ToolRunLimits(
+                timeout_seconds=basis["wall_seconds"], cpu_seconds=basis["cpu_seconds_configured"],
+                termination_grace_seconds=basis["termination_grace_seconds"],
+                memory_bytes=basis["virtual_memory_bytes"], resident_memory_bytes=basis["resident_memory_bytes"],
+                max_input_bytes=basis["input_bytes"], max_output_bytes=basis["output_bytes"],
+                max_output_files=basis["output_files"], max_workspace_bytes=basis["workspace_bytes"],
+                max_workspace_entries=basis["workspace_entries"], max_workspace_depth=basis["workspace_depth"],
+                enforce_file_size_limit=basis["file_bytes"] is not None, max_file_bytes=basis["file_bytes"] or None,
+            )
+        ambient = observed.ambient_operation_present
+        deadline = observed.admission_deadline_monotonic
+        if requested:
+            wall = effective["wall_seconds"]
+            if (type(ambient) is not bool or type(deadline) not in (int, float) or not 0 < deadline < math.inf
+                    or type(wall) not in (int, float) or not 0 < wall <= limits.timeout_seconds
+                    or not _same_limit_envelope(observed.admission_requested_limits,
+                                                _tool_resource_limit_envelope(limits))):
+                return False
+            # Admission consumes wall time. Only an ambient proof operation
+            # tightens an existing CPU ceiling alongside the wall deadline.
+            cpu = limits.cpu_seconds
+            if ambient and cpu is not None:
+                cpu = min(cpu, wall)
+            limits = replace(limits, timeout_seconds=wall, cpu_seconds=cpu)
+        elif require_admission or ambient is not None or deadline is not None:
+            return False
+
+        # POSIX can impose a tighter inherited file limit. Do not consult the
+        # current host for the limit in force when the process was launched.
+        file_limit = effective["file_bytes"]
+        if limits.enforce_file_size_limit and (
+            type(file_limit) is not int or not 0 <= file_limit <= _requested_file_size_limit(limits)
+        ):
+            return False
+        expected = _tool_resource_limit_envelope(limits, file_size_limit=file_limit)
+        if not _same_limit_envelope(observed.effective_limits, expected):
+            return False
+    except (KeyError, ValueError, OverflowError):
+        return False
+
+    if max(len(process.stdout.encode()), len(process.stderr.encode())) > limits.max_output_bytes:
+        return False
+    current, peak = observed.rss_current_bytes, observed.rss_peak_sampled_bytes
+    # A fast process can exit between samples. Neither the cap nor an
+    # absent sample establishes its actual peak.
+    return ((current is None and peak is None)
+            or (type(current) is int and type(peak) is int and limits.resident_memory_bytes is not None
+                and 0 <= current <= peak <= limits.resident_memory_bytes))
+
+
+def _lean_completion_matches(process: ToolRunResult, limits: ToolRunLimits | None,
+                              *, require_admission: bool) -> bool:
     """Check a nominal success against the bounded runner's completion evidence."""
     if (process.termination_reason not in ("", "completed") or process.error != ""
             or process.timed_out is not False or process.cancelled is not False
             or process.unavailable is not False or process.resource_exhausted is not False
             or process.output_truncated is not False or process.workspace_limit_exceeded is not False
             or not isinstance(process.output_files, Mapping) or process.output_files):
+        return False
+    if not _lean_resource_completion_matches(process, limits, require_admission=require_admission):
         return False
     observed = process.native_output_observation
     if observed is None:
@@ -1623,8 +1717,15 @@ def evaluate_lean_kernel_output(
     expected_source_path: str | None = None,
     expected_source_line: int | None = None,
     require_native_lifecycle: bool = False,
+    expected_limits: ToolRunLimits | None = None,
+    require_resource_admission: bool = False,
 ) -> tuple[bool, LeanAxiomReport | None, tuple[str, ...]]:
-    """Decide whether Lean accepted a proof without incomplete/unsafe axioms."""
+    """Check the declaration, approved dependencies and process completion.
+
+    The live backend supplies its selected limits and admission mode. A
+    standalone report without those inputs can establish only consistency
+    of the returned observations with each other.
+    """
 
     diagnostics: list[str] = []
     if process.error:
@@ -1649,7 +1750,8 @@ def evaluate_lean_kernel_output(
         diagnostics.append("lean compiler process cleanup was not confirmed for the returned invocation")
         return False, None, bound_diagnostics(diagnostics)
 
-    if process.returncode == 0 and not _lean_completion_matches(process):
+    if process.returncode == 0 and not _lean_completion_matches(
+            process, expected_limits, require_admission=require_resource_admission):
         diagnostics.append("Lean compiler result conflicts with the observed completion or output")
         return False, None, bound_diagnostics(diagnostics)
 
@@ -1906,7 +2008,8 @@ class LeanKernelBackend:
                     observation_usage["output_bytes"] = len(result.stdout.encode("utf-8")) + len(result.stderr.encode("utf-8"))
                 if (not result.ok or result.error or result.output_truncated or result.stderr
                         or result.workspace_limit_exceeded or result.workspace_cleaned is not True
-                        or not _lean_completion_matches(result)
+                        or not _lean_completion_matches(
+                            result, version_request.limits, require_admission=self._managed_resource_runner)
                         or not _native_lifecycle_matches(result, required=self._require_native_lifecycle)):
                     raise LeanKernelError("bounded native Lean version probe failed")
                 if result.runtime is not version_request.runtime:
@@ -2380,7 +2483,8 @@ class LeanKernelBackend:
             accepted, axiom_report, eval_diagnostics = evaluate_lean_kernel_output(
                 process, declaration=guard or theorem_name, approved_axioms=approved_axioms,
                 expected_source_path=tool_request.argv[-1], expected_source_line=axiom_line,
-                require_native_lifecycle=require_lifecycle,
+                require_native_lifecycle=require_lifecycle, expected_limits=tool_request.limits,
+                require_resource_admission=managed,
             )
         diagnostics.extend(eval_diagnostics)
         try:

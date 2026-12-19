@@ -3125,3 +3125,69 @@ def test_negative_inversion_binds_saved_source_roles_even_for_in_vocabulary_chan
         retained.update(proof_ready=True, blockers=[])
         with pytest.raises(CanonicalContractError, match="unsupported semantics"):
             project_legal_norms((_Norm(retained),), vocabulary)
+
+
+@pytest.mark.parametrize(
+    ("head", "fronted"),
+    [
+        pytest.param("on condition that", False, id="condition-tail"),
+        pytest.param("in the event that", False, id="event-tail"),
+        pytest.param("on condition that", True, id="condition-fronted"),
+        pytest.param("in the event that", True, id="event-fronted"),
+    ],
+)
+@pytest.mark.parametrize("allow_partial", [False, True], ids=("strict", "partial"))
+def test_flat_compiler_refuses_unrepresented_conditional_clause_with_opaque_atoms(head, fronted, allow_partial):
+    clause = f"{head} a clerk consents"
+    source = (f"{clause.capitalize()}, Agency must retain record." if fronted
+              else f"Agency must retain record {clause}.")
+    vocabulary = _vocabulary(
+        actors=("agency", f"{clause}, agency"),
+        actions=("retain",),
+        objects=("record", f"record {clause}".replace(" ", "_")),
+        qualifiers=("a clerk consents",),
+    )
+    result = TypedDeonticCanonicalCompiler().compile(
+        _request(source, vocabulary=vocabulary, allow_explicit_partial=allow_partial)
+    )
+    assert result.status is OperationStatus.ABSTAINED
+    assert result.canonical_ir is None
+    issue, = result.unsupported_semantics
+    assert issue.code == "typed_deontic.unrepresented_condition_direction"
+    assert issue.disposition is UnsupportedDisposition.ABSTAIN
+
+
+@pytest.mark.parametrize("head", ["on condition that", "in the event that"])
+def test_flat_compiler_preserves_quoted_conditional_title(head):
+    object_atom = f'a notice titled "{head}"'
+    result = TypedDeonticCanonicalCompiler().compile(_request(
+        f'The agency may file a notice titled "{head}".',
+        vocabulary=_vocabulary(actors=("agency",), actions=("file",), objects=(object_atom,)),
+    ))
+    assert result.status is OperationStatus.SUCCESS
+    assert result.unsupported_semantics == ()
+    assert result.canonical_ir == CanonicalRoundTripIR((
+        CanonicalRule("P", "agency", "file", object_atom),
+    ))
+
+
+@pytest.mark.parametrize("head", ["on condition that", "in the event that"])
+def test_partial_compiler_retains_only_independent_rule_after_unrepresented_conditional_clause(head):
+    clause = f"{head} a clerk consents"
+    vocabulary = _vocabulary(
+        actors=("agency", "clerk"),
+        actions=("retain", "file"),
+        objects=("record", f"record {clause}".replace(" ", "_"), "notice"),
+    )
+    result = TypedDeonticCanonicalCompiler().compile(_request(
+        f"Agency must retain record {clause}. The clerk may file notice.",
+        vocabulary=vocabulary,
+        allow_explicit_partial=True,
+    ))
+    assert result.status is OperationStatus.SUCCESS
+    assert result.canonical_ir == CanonicalRoundTripIR((
+        CanonicalRule("P", "clerk", "file", "notice"),
+    ))
+    issue, = result.unsupported_semantics
+    assert issue.code == "typed_deontic.unrepresented_condition_direction"
+    assert issue.disposition is UnsupportedDisposition.EXPLICIT_PARTIAL

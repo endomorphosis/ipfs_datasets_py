@@ -74,6 +74,8 @@ recorded run.
 
 ## What reconstruction measures
 
+The flat source-withheld round trip refuses unquoted `on condition that` and `in the event that` clauses whose relation the IR cannot represent. A vocabulary entry containing the whole phrase cannot hide the condition inside an actor or object. Quoted titles remain literal. Explicit partial compilation can retain an independent supported rule and records the refused clause.
+
 The output owner reports three different observations:
 
 | Observation | Comparison | Information retained |

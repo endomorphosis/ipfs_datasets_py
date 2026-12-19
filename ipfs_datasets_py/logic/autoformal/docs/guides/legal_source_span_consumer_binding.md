@@ -294,6 +294,18 @@ paired structural exactness, output dispositions and emitted tokens. The
 comparison operates on saved observations. Use retention comparison
 for a change of checkpoint under the same conditioning policy.
 
+Use `compare_reviewed_qwen_context_profiles` for the source-only versus
+reviewed TRAIN-context treatment. Pass both original evaluation artifacts,
+their independent content digests, and the two original split manifests.
+Select the rich context record digest from the original context-policy
+receipt. This binds the complete retrieved sources and typed annotations
+to the selected treatment. The source-only split must be the exact held-out projection of the rich
+split, including the parent manifest identity. The replay matches each
+retrieved source to its TRAIN entry and keeps the decoder pair, reviewed
+query rows, source preparation, tokenizer and generation policy fixed.
+The report keeps both encoder declarations and both split and dependency
+digests alongside the paired scores and emitted token counts.
+
 For completed source-only preparations, a saved retention comparison
 reconstructs the interpretation context and source wire from the
 reviewed rows. It checks the exact producer receipt fields, access flags,

@@ -1113,7 +1113,7 @@ class ExactVerificationCache:
                 else _evidence_authority(max_evidence_authority)
             )
             with self._lock:
-                # clear() can retire this producer while it computes outside the lock.
+                # Invalidation can retire this producer while it computes outside the lock.
                 if self._flights.get(key.digest) is not flight:
                     return VerificationCacheLookup(
                         entry=None,
@@ -1150,13 +1150,18 @@ class ExactVerificationCache:
                 flight.event.set()
 
     def invalidate(self, key: VerificationCacheKey) -> bool:
+        """Remove the selected entry and retire its pending producer."""
         if not isinstance(key, VerificationCacheKey):
             raise TypeError("key must be a VerificationCacheKey")
         with self._lock:
             removed = self._entries.pop(key.digest, None) is not None
             if removed:
                 self._stats["evictions"] += 1
-            return removed
+            flight = self._flights.pop(key.digest, None)
+            if flight is not None:
+                flight.entry = None
+                flight.event.set()
+            return removed or flight is not None
 
     def clear(self) -> None:
         with self._lock:

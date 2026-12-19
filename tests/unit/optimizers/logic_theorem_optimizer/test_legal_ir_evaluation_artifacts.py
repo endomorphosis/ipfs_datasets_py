@@ -6666,6 +6666,217 @@ def test_reviewed_rich_field_layout_policy_retains_the_explicit_qwen_budget(obse
     assert report["producer_route"] == "normal_rich_context_producer"
 
 
+@pytest.fixture(scope="module")
+def reviewed_Qwen2_context_comparison_panels(tmp_path_factory):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import (
+        legal_ir_eval_splits as splits, legal_span_consumer_binding as consumer,
+    )
+    from tests.unit.optimizers.logic_theorem_optimizer import test_autoencoder_training_worker as models
+
+    fixture = models._reviewed_qwen2_complete_rich_producer_fixture(
+        tmp_path_factory.mktemp("qwen2-context-comparison"), "rich", max_sequence_tokens=32768)
+    rich_options = fixture.kwargs
+    rich_manifest = splits.LegalIRSplitManifest.from_mapping(rich_options["split_manifest"])
+    source_manifest = dataclasses.replace(
+        rich_manifest,
+        examples=tuple(example for example in rich_manifest.examples
+                       if rich_manifest.assignments[example.sample_id] == splits.HOLDOUT_SPLIT),
+        assignments={sample_id: partition for sample_id, partition in rich_manifest.assignments.items()
+                     if partition == splits.HOLDOUT_SPLIT},
+        metadata={**rich_manifest.metadata, "source_only_projection_of": rich_manifest.digest},
+    ).to_dict()
+    source_options = {key: value for key, value in rich_options.items() if key not in {
+        "context_profile", "current_context_inputs_provider", "expected_context_inputs_sha256",
+        "context_policy_guard",
+    }}
+    source_options.update(
+        split_manifest=source_manifest,
+        binding=consumer.prepare_reviewed_source_span_consumer_binding_v3(
+            rich_options["rows"], expected_rows_sha256=_producer_digest(rich_options["rows"]),
+            split_manifest=source_manifest, expected_split_manifest_sha256=_producer_digest(source_manifest),
+            admission_inputs=fixture.runtime.current_admission_provider(),
+            expected_admission_inputs_sha256=rich_options["expected_admission_inputs_sha256"],
+            exposure_records=rich_options["exposure_records"],
+            expected_exposure_sha256=_producer_digest(rich_options["exposure_records"]),
+            operation="heldout_evaluation", allow_fictional_fixture=True, allow_heldout_evaluation=True,
+            heldout_evaluation_purpose=consumer.REVIEWED_HELDOUT_PURPOSE,
+        ),
+    )
+
+    def observe(options, encoder):
+        producer = models.worker.make_reviewed_decoder_source_producer_v3(fixture.runtime, **options)
+        declarations = {"encoder": encoder, "decoder": {
+            "id": options["backend_identity"]["backend_id"], "sha256": options["model_checkpoint"].sha256}}
+        forwards = []
+
+        def observe_forward(_model, _args, kwargs):
+            assert "labels" not in kwargs
+            forwards.append(kwargs["input_ids"].shape[1])
+
+        hook = fixture.backend.model.register_forward_pre_hook(observe_forward, with_kwargs=True)
+        try:
+            artifact = producer.evaluate(
+                compiler_commit="fixture:Qwen2-context-comparison", checkpoint_declarations=declarations)
+        finally:
+            hook.remove()
+        call = artifact.metadata["source_generation_observation"]["last_call"]
+        assert call["completed"] and call["input_receipt"] is not None
+        assert call["entry_pair_match"] is call["exit_pair_match"] is True
+        assert len(call["raw_generation_outputs"]) == 3
+        assert len(forwards) == sum(len(row["generated_token_ids"]) - 1 for row in call["raw_generation_outputs"])
+        assert len(forwards) >= 3
+        return artifact, forwards
+
+    source, source_forwards = observe(source_options, {"id": "fixture:source-only-unused-encoder", "sha256": "1" * 64})
+    context_policy_receipts = []
+
+    def preserve_context_policy(receipt):
+        result = rich_options["context_policy_guard"](receipt)
+        context_policy_receipts.append(deepcopy(receipt))
+        return result
+
+    rich, rich_forwards = observe(
+        {**rich_options, "context_transport": "shared_json_v3", "context_policy_guard": preserve_context_policy},
+        {"id": "fixture:reviewed-TRAIN-retrieval-encoder", "sha256": "2" * 64},
+    )
+    assert _producer_payload(source)["reference_population"] == _producer_payload(rich)["reference_population"]
+    assert _producer_payload(source)["empty_context_enforced_at_argument_boundary"] is True
+    assert _producer_payload(rich)["empty_context_enforced_at_argument_boundary"] is False
+    context_pin, = {receipt["context_record_population_sha256"] for receipt in context_policy_receipts}
+    return SimpleNamespace(source=source, rich=rich, context_policy_receipts=context_policy_receipts,
+                           native_forward_token_lengths={"before": source_forwards, "after": rich_forwards}, splits={
+        "source_only_split_manifest": source_manifest, "reviewed_context_split_manifest": rich_manifest.to_dict(),
+        "expected_reviewed_context_records_sha256": context_pin,
+    })
+
+
+def _compare_qwen_context(source, rich, **split_manifests):
+    return _producer_owner.compare_reviewed_qwen_context_profiles(
+        source, rich, expected_source_only_sha256=_producer_digest(source.to_dict()),
+        expected_reviewed_context_sha256=_producer_digest(rich.to_dict()), **split_manifests)
+
+
+def test_reviewed_Qwen2_compares_source_and_TRAIN_context_on_the_same_pair(
+        reviewed_Qwen2_context_comparison_panels, tmp_path):
+    panels = reviewed_Qwen2_context_comparison_panels
+    report = _compare_qwen_context(panels.source, panels.rich, **panels.splits)
+    assert report["schema"] == "reviewed-qwen-context-comparison/v1"
+    assert report["denominator"] == report["paired_exactness_transitions"]["denominator"] == 3
+    assert report["proof_authority"] is report["loaded_checkpoint_identity_verified"] is False
+    for arm in ("before", "after"):
+        assert report["generation_token_observations"][arm]["trace_row_count"] == 3
+        assert sum(report[arm + "_outcome_counts"].values()) == 3
+        assert report["generation_token_observations"][arm]["emitted_token_count"] == len(
+            panels.native_forward_token_lengths[arm])
+    assert report["reviewed_context_records_sha256"] == panels.splits["expected_reviewed_context_records_sha256"]
+    assert report["context_comparison"]["before"]["encoder"]["id"] == "fixture:source-only-unused-encoder"
+    assert report["context_comparison"]["after"]["encoder"]["id"] == "fixture:reviewed-TRAIN-retrieval-encoder"
+    assert report["context_comparison"]["before"]["split_manifest_sha256"] == _producer_digest(
+        panels.splits["source_only_split_manifest"])
+    assert report["context_comparison"]["after"]["split_manifest_sha256"] == _producer_digest(
+        panels.splits["reviewed_context_split_manifest"])
+    for name, value in {
+        "matched-source-context-report": report,
+        "source-only-artifact": panels.source.to_dict(),
+        "reviewed-context-artifact": panels.rich.to_dict(),
+        "paired-splits": panels.splits,
+        "context-policy-receipts": panels.context_policy_receipts,
+        "native-forward-token-lengths": panels.native_forward_token_lengths,
+    }.items():
+        (tmp_path / (name + ".json")).write_text(json.dumps(value, sort_keys=True, indent=2) + "\n")
+
+
+def test_reviewed_Qwen2_retention_still_rejects_changed_TRAIN_context(reviewed_Qwen2_context_comparison_panels):
+    panels = reviewed_Qwen2_context_comparison_panels
+    with pytest.raises(_producer_owner.InvalidEvaluationArtifactError, match="frozen producer inputs"):
+        _compare_reviewed_retention(panels.source, panels.rich)
+
+
+@pytest.mark.parametrize(("change", "diagnostic"), (
+    ("deadline", "matched source preparation, tokenizer and generation budgets"),
+    ("model", "same checkpoint pair"),
+    ("optimizer", "same checkpoint pair"),
+    ("dependency", "frozen heldout source, review or dependencies"),
+    ("split-projection", "source-only split must be the exact"),
+    ("retrieved-source", "reviewed source content differs from split manifest example"),
+    ("context-selection", "independently selected TRAIN records"),
+))
+def test_reviewed_Qwen2_context_comparison_refuses_resealed_mismatch(
+        reviewed_Qwen2_context_comparison_panels, change, diagnostic, monkeypatch):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_eval_splits as splits
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics
+
+    panels = reviewed_Qwen2_context_comparison_panels
+    source, rich = panels.source, panels.rich
+    manifests = deepcopy(panels.splits)
+    def reseal_manifest(artifact, manifest):
+        offered = artifact.to_dict()
+        payload = offered["compiler_artifact"]["reviewed_source_span_producer_evaluation"]
+        config = payload["configuration"]
+        config["input_sha256s"]["split_manifest"] = _producer_digest(manifest)
+        config["heldout_evaluation"]["split_manifest_sha256"] = config["input_sha256s"]["split_manifest"]
+        payload["heldout_evaluation"] = deepcopy(config["heldout_evaluation"])
+        for field in ("admission_before", "admission_after"):
+            payload[field]["heldout_evaluation"] = deepcopy(config["heldout_evaluation"])
+            payload[field]["input_sha256s"] = deepcopy(config["input_sha256s"])
+        return _reseal_reviewed_retention(artifact, offered)
+
+    if change == "context-selection":
+        manifests["expected_reviewed_context_records_sha256"] = "e" * 64
+    elif change in ("deadline", "model", "optimizer"):
+        offered = rich.to_dict()
+        commitment = offered["metadata"]["source_generation_observation"]["input_commitment"]
+        if change == "deadline":
+            commitment["generation_policy"]["max_generation_seconds"] += 1
+        else:
+            previous = commitment[change + "_checkpoint"]
+            selected = {**previous, "sha256": "e" * 64}
+            commitment[change + "_checkpoint"] = selected
+            commitment["assets"] = [selected if asset == previous else asset for asset in commitment["assets"]]
+            if change == "model":
+                config = offered["compiler_artifact"]["reviewed_source_span_producer_evaluation"]["configuration"]
+                config["checkpoint_declarations"]["decoder"]["sha256"] = "e" * 64
+        rich = _recommit_Qwen2_retention(rich, offered)
+    elif change == "split-projection":
+        manifest = splits.LegalIRSplitManifest.from_mapping(manifests["source_only_split_manifest"])
+        manifests["source_only_split_manifest"] = dataclasses.replace(
+            manifest, metadata={**manifest.metadata, "source_only_projection_of": "e" * 64}).to_dict()
+        source = reseal_manifest(source, manifests["source_only_split_manifest"])
+    elif change == "retrieved-source":
+        rich_manifest = splits.LegalIRSplitManifest.from_mapping(manifests["reviewed_context_split_manifest"])
+        config = _producer_payload(rich)["configuration"]
+        retrieved = next(iter(config["retrieved_examples"].values()))[0]["id"]
+        other_text = "The fictional library will accept a brass token in the morning."
+        new_content, new_fingerprint = splits.legal_ir_split_source_fingerprint(other_text, metadata=rich_manifest.metadata)
+        rich_manifest = dataclasses.replace(rich_manifest, examples=tuple(
+            dataclasses.replace(row, content_hash=new_content, token_fingerprint=new_fingerprint)
+            if row.sample_id == retrieved else row for row in rich_manifest.examples))
+        manifests["reviewed_context_split_manifest"] = rich_manifest.to_dict()
+        source_manifest = splits.LegalIRSplitManifest.from_mapping(manifests["source_only_split_manifest"])
+        manifests["source_only_split_manifest"] = dataclasses.replace(
+            source_manifest, metadata={**source_manifest.metadata,
+                                       "source_only_projection_of": rich_manifest.digest}).to_dict()
+        rich = reseal_manifest(rich, manifests["reviewed_context_split_manifest"])
+        source = reseal_manifest(source, manifests["source_only_split_manifest"])
+    else:
+        offered = source.to_dict()
+        payload = offered["compiler_artifact"]["reviewed_source_span_producer_evaluation"]
+        config = payload["configuration"]
+        heldout = deepcopy(config["heldout_evaluation"])
+        group = heldout["dependency_group"]
+        group["dependency_manifest_sha256"] = "e" * 64
+        heldout["dependency_group_sha256"] = _producer_digest(group)
+        payload["heldout_evaluation"] = config["heldout_evaluation"] = heldout
+        for field in ("admission_before", "admission_after"):
+            payload[field]["heldout_evaluation"] = deepcopy(heldout)
+            payload[field]["input_sha256s"] = deepcopy(config["input_sha256s"])
+        source = _reseal_reviewed_retention(source, offered)
+    monkeypatch.setattr(legal_ir_semantic_metrics, "evaluate_complete_norm_payloads",
+                        lambda *_: pytest.fail("unmatched Qwen panels reached scoring"))
+    with pytest.raises(_producer_owner.InvalidEvaluationArtifactError, match=diagnostic):
+        _compare_qwen_context(source, rich, **manifests)
+
+
 def _assert_reviewed_rich_retention_counts(fixture):
     report = _compare_reviewed_retention(fixture["before"], fixture["after"])
     assert report["denominator"] == 3

@@ -2458,9 +2458,157 @@ def compare_reviewed_qwen_source_conditioning_profiles(
     return result
 
 
+def compare_reviewed_qwen_context_profiles(
+        source_only, reviewed_context, *, expected_source_only_sha256, expected_reviewed_context_sha256,
+        source_only_split_manifest, reviewed_context_split_manifest, expected_reviewed_context_records_sha256):
+    """Compare source-only and reviewed TRAIN context on one saved Qwen population.
+
+    Supply the original split manifests pinned by each artifact. The source-only
+    split is the exact heldout projection of the full reviewed-context split.
+    Both saved observations use the same checkpoint pair, prepared source facts,
+    tokenizer, generation policy and complete reviewed queries. Select the
+    exact retrieved records with the independent context-policy receipt digest.
+    """
+    result = _compare_reviewed_source_span_artifacts(
+        source_only, reviewed_context, expected_before_sha256=expected_source_only_sha256,
+        expected_after_sha256=expected_reviewed_context_sha256, cache_source_epoch_profile=None,
+        llama_cache_profiles=False,
+        qwen_context_inputs=((source_only_split_manifest, reviewed_context_split_manifest),
+                             expected_reviewed_context_records_sha256),
+    )
+    result["schema"] = "reviewed-qwen-context-comparison/v1"
+    result["scope"] = "paired_source_only_and_reviewed_TRAIN_context_on_one_frozen_heldout_component"
+    result["producer_route"] = "normal_source_and_reviewed_train_context"
+    result["reviewed_context_records_sha256"] = expected_reviewed_context_records_sha256
+    del result["retention_rate"]
+    return result
+
+
+def _check_qwen_context_split_projection(offered_manifests, configs, references):
+    import json
+    from dataclasses import replace
+    from . import legal_ir_eval_splits as splits, legal_span_consumer_binding as consumer
+
+    query_ids = {row["id"] for row in references}
+    query_items = [{"sample_id": row["id"]} for row in references]
+    manifests = []
+    try:
+        for offered, config in zip(offered_manifests, configs, strict=True):
+            snapshot = json.loads(consumer._preflight(offered))
+            pin = config["heldout_evaluation"]["split_manifest_sha256"]
+            guard = consumer._guard(snapshot, pin)
+            manifest, examples = consumer._manifest(snapshot, guard)
+            splits.authorize_legal_ir_split_use(manifest, operation="heldout_evaluation", items=query_items)
+            for row in references:
+                consumer._check_split_example_source(
+                    examples[row["id"]], row["source_text"], manifest.metadata, reviewed=True)
+            manifests.append(manifest)
+
+        source_only, reviewed_context = manifests
+        training_ids = reviewed_context.samples_by_split[splits.TRAIN_SPLIT]
+        rich = configs[1]
+        if (not training_ids or rich["heldout_evaluation"]["training_example_ids"] != training_ids
+                or set(reviewed_context.samples_by_split[splits.HOLDOUT_SPLIT]) != query_ids
+                or set(reviewed_context.assignments) != query_ids.union(training_ids)):
+            raise ValueError("reviewed context requires the complete TRAIN and heldout split")
+        projected = replace(
+            reviewed_context,
+            examples=tuple(row for row in reviewed_context.examples if row.sample_id in query_ids),
+            assignments={key: reviewed_context.assignments[key] for key in query_ids},
+            metadata={**reviewed_context.metadata, "source_only_projection_of": reviewed_context.digest},
+        )
+        if stable_digest(source_only.to_dict()) != stable_digest(projected.to_dict()):
+            raise ValueError("source-only split must be the exact reviewed-context heldout projection")
+
+        examples = {item.sample_id: item for item in reviewed_context.examples}
+        retrieved_ids = set()
+        for records in rich["retrieved_examples"].values():
+            for record in records:
+                identity = record["id"]
+                if identity not in retrieved_ids:
+                    if reviewed_context.assignments.get(identity) != splits.TRAIN_SPLIT:
+                        raise ValueError("retrieved example outside the reviewed TRAIN split")
+                    consumer._check_split_example_source(
+                        examples[identity], record["content"]["source_text"], reviewed_context.metadata,
+                        reviewed=True)
+                    retrieved_ids.add(identity)
+    except (ValueError, TypeError, KeyError, OverflowError, RecursionError) as error:
+        raise InvalidEvaluationArtifactError("Qwen context comparison split replay refused: " + str(error)) from error
+
+
+def _compare_qwen_context_inputs(prior, current, configs, payloads, split_manifests, expected_context_records_sha256):
+    source_only, rich = configs
+    if (prior is None or current is None or "rich_training_context" in source_only
+            or "rich_training_context" not in rich):
+        raise InvalidEvaluationArtifactError("Qwen context comparison requires source-only and reviewed TRAIN observations in order")
+
+    if (type(expected_context_records_sha256) is not str
+            or current["fixed_commitment"].get("context_records_sha256") != expected_context_records_sha256):
+        raise InvalidEvaluationArtifactError("Qwen context comparison differs from the independently selected TRAIN records")
+
+    context_commitments = {
+        "supplied_context_supported", "context_profile", "context_inputs_sha256", "context_records_sha256",
+        "rich_payload_sha256", "context_source_sha256", "max_context_tokens", "max_context_bytes",
+        "context_transport", "max_expanded_context_bytes", "shared_context_schema",
+    }
+    stripped_source, stripped_rich = (
+        {key: value for key, value in observation["fixed_commitment"].items() if key not in context_commitments}
+        for observation in (prior, current)
+    )
+    receipts = (prior["input_receipt"], current["input_receipt"])
+    if (stripped_source.get("schema") != "reviewed-decoder-source-producer-policy/v4"
+            or any(receipt is None for receipt in receipts)
+            or stable_digest(stripped_source) != stable_digest(stripped_rich)
+            or stable_digest(receipts[0]["tokenizer_contract"]) != stable_digest(receipts[1]["tokenizer_contract"])
+            or source_only["input_profile"]["max_context_tokens"] != 1):
+        raise InvalidEvaluationArtifactError("Qwen context comparison requires matched source preparation, tokenizer and generation budgets")
+    if (prior["checkpoint_pair"] != current["checkpoint_pair"]
+            or prior.get("checkpoint_source_commitments") != current.get("checkpoint_source_commitments")
+            or source_only["checkpoint_declarations"]["decoder"] != rich["checkpoint_declarations"]["decoder"]):
+        raise InvalidEvaluationArtifactError("Qwen context comparison requires the same checkpoint pair, source and decoder declaration")
+
+    def same_except(left, right, fields):
+        return stable_digest({key: value for key, value in left.items() if key not in fields}) == stable_digest(
+            {key: value for key, value in right.items() if key not in fields})
+
+    variable = {"profile", "retrieved_examples", "producer_arguments_sha256", "producer_outputs_sha256",
+        "admission_before_sha256", "admission_after_sha256", "checkpoint_declarations", "rich_training_context",
+        "reviewed_training_context_profile", "heldout_evaluation", "input_sha256s", "input_profile"}
+    source_heldout, rich_heldout = (config["heldout_evaluation"] for config in configs)
+    rich_group = {key: value for key, value in rich_heldout["dependency_group"].items()
+                  if key != "legal_dependency_pins"}
+    extra_unit_fields = {"source_raw_sha256", "source_extracted_sha256", "provision_identity", "source_identity"}
+    rich_group["source_units"] = [
+        {key: value for key, value in unit.items() if key not in extra_unit_fields} for unit in rich_group["source_units"]
+    ]
+    if (not same_except(source_only, rich, variable)
+            or not same_except(source_only["input_profile"], rich["input_profile"], {"profile_id", "max_context_tokens"})
+            or not same_except(source_only["input_sha256s"], rich["input_sha256s"], {"split_manifest"})
+            or not same_except(source_heldout, rich_heldout, {"purpose", "inference_context_profile",
+                "split_manifest_sha256", "training_example_ids", "dependency_group_sha256", "dependency_group"})
+            or stable_digest(source_heldout["dependency_group"]) != stable_digest(rich_group)):
+        raise InvalidEvaluationArtifactError("Qwen context comparison differs in the frozen heldout source, review or dependencies")
+    for field in ("admission_before", "admission_after"):
+        left, right = (payload[field] for payload in payloads)
+        if (not same_except(left, right, {"heldout_evaluation", "input_sha256s"})
+                or not same_except(left["input_sha256s"], right["input_sha256s"], {"split_manifest"})):
+            raise InvalidEvaluationArtifactError("Qwen context comparison requires the same independently observed query admission")
+    _check_qwen_context_split_projection(split_manifests, configs, payloads[0]["reference_population"])
+    return {
+        arm: {
+            "split_manifest_sha256": config["heldout_evaluation"]["split_manifest_sha256"],
+            "dependency_group_sha256": config["heldout_evaluation"]["dependency_group_sha256"],
+            "encoder": config["checkpoint_declarations"]["encoder"],
+            "inference_context_profile": config["heldout_evaluation"]["inference_context_profile"],
+        }
+        for arm, config in zip(("before", "after"), configs, strict=True)
+    }
+
+
 def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sha256,
                                              expected_after_sha256, cache_source_epoch_profile,
-                                             llama_cache_profiles, qwen_source_conditioning_profiles=False):
+                                             llama_cache_profiles, qwen_source_conditioning_profiles=False,
+                                             qwen_context_inputs=None):
     from hashlib import sha256
     from ipfs_datasets_py.logic.autoformal.legal_norm_content_adjudication_v1 import REVIEWED_USES
     from .legal_ir_semantic_metrics import (
@@ -3239,7 +3387,7 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
                     next_generation.get("checkpoint_source_commitments")
                 and prior_config["checkpoint_declarations"] == next_config["checkpoint_declarations"],
                 "Qwen conditioning comparison requires the same checkpoint pair, source and declarations")
-    if prior_generation is not None:
+    if prior_generation is not None and qwen_context_inputs is None:
         require(("checkpoint_source_commitments" in prior_generation) == ("checkpoint_source_commitments" in next_generation),
                 "retention checkpoint provenance routes differ")
         if "checkpoint_source_commitments" in prior_generation:
@@ -3261,11 +3409,12 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
         if prior_generation is not None:
             fixed["input_profile"] = {key: value for key, value in config["input_profile"].items() if key != "profile_id"}
         return fixed
-    require(stable_digest(fixed_configuration(prior_config)) == stable_digest(fixed_configuration(next_config))
-            and prior_config["checkpoint_declarations"]["encoder"] == next_config["checkpoint_declarations"]["encoder"]
-            and stable_digest(prior_payload["reference_population"]) == stable_digest(next_payload["reference_population"])
-            and stable_digest(prior_payload["producer_arguments"]) == stable_digest(next_payload["producer_arguments"])
-            and before.key.compiler_commit == after.key.compiler_commit,
+    require(stable_digest(prior_payload["reference_population"]) == stable_digest(next_payload["reference_population"])
+            and before.key.compiler_commit == after.key.compiler_commit
+            and (qwen_context_inputs is not None or (
+                stable_digest(fixed_configuration(prior_config)) == stable_digest(fixed_configuration(next_config))
+                and prior_config["checkpoint_declarations"]["encoder"] == next_config["checkpoint_declarations"]["encoder"]
+                and stable_digest(prior_payload["producer_arguments"]) == stable_digest(next_payload["producer_arguments"]))),
             "retention observations differ in frozen source, split, dependencies, context, compiler, encoder or budget")
 
     rich_retention = "rich_training_context" in prior_config
@@ -3356,8 +3505,15 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
     # validation of retained TRAIN references in a rich comparison.
     validate_panel(before, prior_payload, prior_config)
     validate_panel(after, next_payload, next_config)
-    if prior_generation is not None and not rich_retention:
-        for generation, payload in ((prior_generation, prior_payload), (next_generation, next_payload)):
+    context_comparison = None
+    if qwen_context_inputs is not None:
+        context_comparison = _compare_qwen_context_inputs(prior_generation, next_generation,
+            (prior_config, next_config), (prior_payload, next_payload), *qwen_context_inputs)
+    if prior_generation is not None:
+        for generation, payload, config in ((prior_generation, prior_payload, prior_config),
+                                            (next_generation, next_payload, next_config)):
+            if "rich_training_context" in config:
+                continue
             receipt = generation["input_receipt"]
             if receipt is not None:
                 try:
@@ -3382,9 +3538,9 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
             "denominator": len(cases), "paired_trace_count": paired, "cases": cases,
             "semantic_scoring_performed": False, "proof_authority": False,
         }
-    if rich_retention:
+    if rich_retention or context_comparison is not None:
         training_references = {}
-        for records in prior_config["retrieved_examples"].values():
+        for records in next_config["retrieved_examples"].values():
             for record in records:
                 training_references[record["id"]] = record["content"]["canonical_ir"]
         try:
@@ -3505,6 +3661,13 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
         }
     if cache_profile_evidence is not None:
         result["cache_source_epoch_profile"] = cache_profile_evidence
+    if context_comparison is not None:
+        result.update(
+            context_comparison=context_comparison,
+            rich_training_context=copy.deepcopy(next_config["rich_training_context"]),
+            current_training_admission_replayed=False,
+            training_review_signatures_reverified=False,
+        )
     if rich_retention:
         result.update(
             inference_context_profile=prior_config["heldout_evaluation"]["inference_context_profile"],
