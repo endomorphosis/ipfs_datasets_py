@@ -1540,6 +1540,8 @@ def _check_saved_physical_corpus_handoff(evidence, admission, references):
         for field in ("graph_cid", "current_review_observation_cid"):
             contracts.require_cid(graph[field], field, codecs=("dag-json",))
         if with_archive:
+            from ...logic.backends.kernel.lean import _lean_name
+
             retained = receipt[archive_key]
             contracts.require_keys(retained, {"archive_sha256", "occurrences_cid", "scope",
                 "retained_packet_sha256", "retained_receipt_sha256", "current_review_observation_cid",
@@ -1613,6 +1615,7 @@ def _check_saved_physical_corpus_handoff(evidence, admission, references):
                     name, artifact = obligation["declaration"], obligation["compiled_artifact"]
                     need(type(name) is str and "." in name and name not in declarations
                          and obligation["axiom_dependencies"] == [])
+                    _lean_name(name, "checked reference declaration")
                     contracts.require_keys(artifact, {"path", "bytes", "sha256"}, "checked reference compiled artifact")
                     module = name.rpartition(".")[0].replace(".", "/")
                     need(artifact["path"] == "compiled/" + module + ".olean"
