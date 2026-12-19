@@ -2590,7 +2590,8 @@ def compare_reviewed_qwen_source_conditioning_profiles(
 
 def compare_reviewed_qwen_context_profiles(
         source_only, reviewed_context, *, expected_source_only_sha256, expected_reviewed_context_sha256,
-        source_only_split_manifest, reviewed_context_split_manifest, expected_reviewed_context_records_sha256):
+        source_only_split_manifest, reviewed_context_split_manifest, expected_reviewed_context_records_sha256,
+        compact_context=None, expected_compact_context_sha256=None):
     """Compare source-only and reviewed TRAIN context on one saved Qwen population.
 
     Supply the original split manifests pinned by each artifact. The source-only
@@ -2598,40 +2599,50 @@ def compare_reviewed_qwen_context_profiles(
     Both saved observations use the same checkpoint pair, prepared source facts,
     tokenizer, generation policy and complete reviewed queries. Select the
     exact retrieved records with the independent context-policy receipt digest.
+    To compare all three treatments, supply the independently pinned
+    compact source-exemplar artifact and use full context as reviewed_context.
     """
     return _compare_reviewed_context_profiles(
         source_only, reviewed_context, expected_source_only_sha256, expected_reviewed_context_sha256,
         source_only_split_manifest, reviewed_context_split_manifest, expected_reviewed_context_records_sha256,
-        producer="qwen",
+        producer="qwen", compact_context=compact_context,
+        expected_compact_context_sha256=expected_compact_context_sha256,
     )
 
 
 def compare_reviewed_llama_context_profiles(
         source_only, reviewed_context, *, expected_source_only_sha256, expected_reviewed_context_sha256,
-        source_only_split_manifest, reviewed_context_split_manifest, expected_reviewed_context_records_sha256):
+        source_only_split_manifest, reviewed_context_split_manifest, expected_reviewed_context_records_sha256,
+        compact_context=None, expected_compact_context_sha256=None):
     """Replay saved Llama source-only and reviewed TRAIN-context observations.
 
     Both observations must share the exact checkpoint pair, heldout projection,
     query admission, tokenizer and generation policy. The independent context
     receipt selects the TRAIN records. No model is loaded or run during replay.
+    The optional compact artifact and digest select a third treatment from
+    the same full TRAIN selection and generation budget.
     """
     return _compare_reviewed_context_profiles(
         source_only, reviewed_context, expected_source_only_sha256, expected_reviewed_context_sha256,
         source_only_split_manifest, reviewed_context_split_manifest, expected_reviewed_context_records_sha256,
-        producer="llama",
+        producer="llama", compact_context=compact_context,
+        expected_compact_context_sha256=expected_compact_context_sha256,
     )
 
 
 def _compare_reviewed_context_profiles(
         source_only, reviewed_context, expected_source_only_sha256, expected_reviewed_context_sha256,
         source_only_split_manifest, reviewed_context_split_manifest, expected_reviewed_context_records_sha256,
-        *, producer):
+        *, producer, compact_context, expected_compact_context_sha256):
+    if (compact_context is None) != (expected_compact_context_sha256 is None):
+        raise InvalidEvaluationArtifactError("compact context requires its independently selected artifact digest")
     result = _compare_reviewed_source_span_artifacts(
         source_only, reviewed_context, expected_before_sha256=expected_source_only_sha256,
         expected_after_sha256=expected_reviewed_context_sha256, cache_source_epoch_profile=None,
         llama_cache_profiles=False,
         matched_context_inputs=((source_only_split_manifest, reviewed_context_split_manifest),
                                 expected_reviewed_context_records_sha256, producer),
+        compact_panel=(compact_context, expected_compact_context_sha256) if compact_context is not None else None,
     )
     result["schema"] = f"reviewed-{producer}-context-comparison/v1"
     result["scope"] = ("paired_source_only_and_reviewed_source_exemplars_on_one_frozen_heldout_component"
@@ -2640,16 +2651,23 @@ def _compare_reviewed_context_profiles(
     result["producer_route"] = "normal_source_and_reviewed_train_context"
     result["reviewed_context_records_sha256"] = expected_reviewed_context_records_sha256
     source_rows = result["before_source_generation"]["input_receipt"]["row_commitments"]
-    rich_rows = result["after_source_generation"]["input_receipt"]["row_commitments"]
-    observed_context = [{"id": row["id"], "tokens_including_bos_eos": row["context_tokens_including_bos_eos"]}
-                        for row in rich_rows]
+
+    def context_tokens(generation):
+        rows = [{"id": row["id"], "tokens_including_bos_eos": row["context_tokens_including_bos_eos"]}
+                for row in generation["input_receipt"]["row_commitments"]]
+        return {"total_tokens": sum(row["tokens_including_bos_eos"] for row in rows), "rows": rows}
+
     result["supplied_context_token_observations"] = {
         "scope": "saved_standalone_context_tokens_including_bos_eos",
         "before": {"total_tokens": 0, "rows": [
             {"id": row["id"], "tokens_including_bos_eos": 0} for row in source_rows]},
-        "after": {"total_tokens": sum(row["tokens_including_bos_eos"] for row in observed_context),
-                  "rows": observed_context},
+        "after": context_tokens(result["after_source_generation"]),
     }
+    if compact_context is not None:
+        result["schema"] = f"reviewed-{producer}-context-comparison/v2"
+        result["scope"] = "matched_source_only_source_exemplars_and_full_TRAIN_context_on_one_frozen_heldout_component"
+        result["supplied_context_token_observations"]["compact"] = context_tokens(
+            result["compact_context"]["source_generation"])
     del result["retention_rate"]
     return result
 
@@ -2704,6 +2722,18 @@ def _check_context_split_projection(offered_manifests, configs, references, *, s
                     retrieved_ids.add(identity)
     except (ValueError, TypeError, KeyError, OverflowError, RecursionError) as error:
         raise InvalidEvaluationArtifactError(scope + " split replay refused: " + str(error)) from error
+
+
+def _context_comparison_arm(config, observation):
+    heldout = config["heldout_evaluation"]
+    fixed = observation["fixed_commitment"]
+    return {
+        "split_manifest_sha256": heldout["split_manifest_sha256"],
+        "dependency_group_sha256": heldout["dependency_group_sha256"],
+        "encoder": config["checkpoint_declarations"]["encoder"],
+        "inference_context_profile": heldout["inference_context_profile"],
+        **{key: fixed[key] for key in _CONTEXT_PROJECTION_FIELDS if key in fixed},
+    }
 
 
 def _compare_context_inputs(prior, current, configs, payloads, split_manifests,
@@ -2767,22 +2797,39 @@ def _compare_context_inputs(prior, current, configs, payloads, split_manifests,
             raise InvalidEvaluationArtifactError(scope + " requires the same independently observed query admission")
     _check_context_split_projection(split_manifests, configs, payloads[0]["reference_population"], scope=scope)
     return {
-        arm: {
-            "split_manifest_sha256": config["heldout_evaluation"]["split_manifest_sha256"],
-            "dependency_group_sha256": config["heldout_evaluation"]["dependency_group_sha256"],
-            "encoder": config["checkpoint_declarations"]["encoder"],
-            "inference_context_profile": config["heldout_evaluation"]["inference_context_profile"],
-            **{key: observation["fixed_commitment"][key] for key in _CONTEXT_PROJECTION_FIELDS
-               if key in observation["fixed_commitment"]},
-        }
+        arm: _context_comparison_arm(config, observation)
         for arm, config, observation in zip(("before", "after"), configs, (prior, current), strict=True)
     }
+
+
+def _paired_complete_norm_scores(prior, current):
+    labels = {(1, 1): "retained", (1, 0): "lost", (0, 1): "gained", (0, 0): "still_incorrect"}
+    matches = {(1, 1): "matched_both", (1, 0): "matched_before_only",
+               (0, 1): "matched_after_only", (0, 0): "matched_neither"}
+    metric_names = prior["metric_numerators"]
+    joint_metric = "typed_expression_and_source_binding_exact"
+    match_counts = {metric: dict.fromkeys(matches.values(), 0) for metric in (*metric_names, joint_metric)}
+    cases = []
+    for left, right in zip(prior["cases"], current["cases"], strict=True):
+        before, after = left["scores"], right["scores"]
+        for metric in metric_names:
+            match_counts[metric][matches[before[metric], after[metric]]] += 1
+        before_joint = before["typed_expression_exact"] and before["source_binding_exact"]
+        after_joint = after["typed_expression_exact"] and after["source_binding_exact"]
+        match_counts[joint_metric][matches[before_joint, after_joint]] += 1
+        status = labels[before["full_nine_payload_exact"], after["full_nine_payload_exact"]]
+        cases.append({"id": left["case_id"], "before_outcome": left["outcome"],
+                      "after_outcome": right["outcome"], "status": status})
+    full_counts = match_counts["full_nine_payload_exact"]
+    return {"cases": cases, "counts": {status: full_counts[matches[pair]] for pair, status in labels.items()},
+            "paired_exactness_transitions": {"scope": "paired_literal_matches_to_the_same_reference",
+                                             "denominator": len(cases), "metric_counts": match_counts}}
 
 
 def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sha256,
                                              expected_after_sha256, cache_source_epoch_profile,
                                              llama_cache_profiles, qwen_source_conditioning_profiles=False,
-                                             matched_context_inputs=None):
+                                             matched_context_inputs=None, compact_panel=None):
     from hashlib import sha256
     from ipfs_datasets_py.logic.autoformal.legal_norm_content_adjudication_v1 import REVIEWED_USES
     from .legal_ir_semantic_metrics import (
@@ -3710,6 +3757,35 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
     if matched_context_inputs is not None:
         context_comparison = _compare_context_inputs(prior_generation, next_generation,
             (prior_config, next_config), (prior_payload, next_payload), *matched_context_inputs)
+    if compact_panel is not None:
+        compact_artifact, compact_digest = compact_panel
+        compact, compact_payload, compact_config, compact_observation = capture(compact_artifact, compact_digest)
+        compact_generation = normal_source_observation(compact, compact_payload, compact_config)
+        validate_panel(compact_artifact, compact_payload, compact_config)
+        require(context_comparison is not None and compact_generation is not None
+                and compact_generation["input_receipt"] is not None
+                and "context_projection" in compact_generation["fixed_commitment"]
+                and "context_projection" not in next_generation["fixed_commitment"],
+                "three-arm comparison requires compact source exemplars and full TRAIN context in order")
+        projection_fields = {"supplied_context_supported", *_CONTEXT_PROJECTION_FIELDS}
+        compact_policy, full_policy = (
+            {key: value for key, value in generation["fixed_commitment"].items() if key not in projection_fields}
+            for generation in (compact_generation, next_generation)
+        )
+        receipt_fields = {"context_mode", "prepared_records_sha256", "row_commitments", *_CONTEXT_PROJECTION_FIELDS}
+        compact_receipt, full_receipt = (
+            {key: value for key, value in generation["input_receipt"].items() if key not in receipt_fields}
+            for generation in (compact_generation, next_generation)
+        )
+        require(compact_artifact.key.compiler_commit == after.key.compiler_commit
+                and stable_digest(compact_payload["reference_population"]) == stable_digest(next_payload["reference_population"])
+                and stable_digest(fixed_configuration(compact_config)) == stable_digest(fixed_configuration(next_config))
+                and compact_config["checkpoint_declarations"] == next_config["checkpoint_declarations"]
+                and compact_generation["checkpoint_pair"] == next_generation["checkpoint_pair"]
+                and compact_generation.get("checkpoint_source_commitments") == next_generation.get("checkpoint_source_commitments")
+                and stable_digest(compact_policy) == stable_digest(full_policy)
+                and stable_digest(compact_receipt) == stable_digest(full_receipt),
+                "compact and full context require the same frozen TRAIN inputs, checkpoint, transport and budgets")
     if prior_generation is not None:
         for generation, payload, config in ((prior_generation, prior_payload, prior_config),
                                             (next_generation, next_payload, next_config)):
@@ -3774,25 +3850,10 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
             ),
         }
 
-    labels = {(1, 1): "retained", (1, 0): "lost", (0, 1): "gained", (0, 0): "still_incorrect"}
+    paired = _paired_complete_norm_scores(prior_scores, next_scores)
+    cases, counts = paired["cases"], paired["counts"]
     match_labels = {(1, 1): "matched_both", (1, 0): "matched_before_only",
                     (0, 1): "matched_after_only", (0, 0): "matched_neither"}
-    metric_names = prior_scores["metric_numerators"]
-    joint_metric = "typed_expression_and_source_binding_exact"
-    match_counts = {metric: dict.fromkeys(match_labels.values(), 0) for metric in (*metric_names, joint_metric)}
-    cases = []
-    for left, right in zip(prior_scores["cases"], next_scores["cases"], strict=True):
-        before_matches, after_matches = left["scores"], right["scores"]
-        for metric in metric_names:
-            match_counts[metric][match_labels[before_matches[metric], after_matches[metric]]] += 1
-        before_joint = before_matches["typed_expression_exact"] and before_matches["source_binding_exact"]
-        after_joint = after_matches["typed_expression_exact"] and after_matches["source_binding_exact"]
-        match_counts[joint_metric][match_labels[before_joint, after_joint]] += 1
-        status = labels[before_matches["full_nine_payload_exact"], after_matches["full_nine_payload_exact"]]
-        cases.append({"id": left["case_id"], "before_outcome": left["outcome"],
-                      "after_outcome": right["outcome"], "status": status})
-    full_counts = match_counts["full_nine_payload_exact"]
-    counts = {status: full_counts[match_labels[pair]] for pair, status in labels.items()}
     baseline_exact = counts["retained"] + counts["lost"]
     result = {"schema": "reviewed-source-span-retention/v1", "before_artifact_sha256": expected_before_sha256,
         "after_artifact_sha256": expected_after_sha256, "reference_population_sha256": before.key.sample_hash,
@@ -3807,10 +3868,7 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
         "complete_payload_coverage": {"before": complete_payload_coverage(prior_scores),
                                       "after": complete_payload_coverage(next_scores)},
         "runtime_observations": {"before": prior_observation, "after": next_observation},
-        "paired_exactness_transitions": {
-            "scope": "paired_literal_matches_to_the_same_reference",
-            "denominator": len(cases), "metric_counts": match_counts,
-        },
+        "paired_exactness_transitions": paired["paired_exactness_transitions"],
         "before_complete_norm_scores": prior_scores, "after_complete_norm_scores": next_scores,
         "producer_route": ("normal_rich_context_producer" if rich_retention else "normal_source_producer")
             if prior_generation is not None else "generic_callback",
@@ -3838,6 +3896,23 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
             "before": emitted_token_observation(previous),
             "after": emitted_token_observation(current),
         }
+        if compact_panel is not None:
+            compact_scores, compact_typed, compact_candidate = rescore(compact, compact_payload, compact_config)
+            result["compact_context"] = {
+                "artifact_sha256": compact_digest,
+                "context": _context_comparison_arm(compact_config, compact_generation),
+                "source_generation": compact_generation,
+                "runtime_observations": compact_observation,
+                "generation_token_observation": emitted_token_observation(compact),
+                "complete_norm_scores": compact_scores,
+                "complete_payload_coverage": complete_payload_coverage(compact_scores),
+                "source_only_to_compact": _paired_complete_norm_scores(prior_scores, compact_scores),
+                "compact_to_full": _paired_complete_norm_scores(compact_scores, next_scores),
+            }
+            if compact_typed is not None:
+                result["compact_context"]["canonical_typed_structure_scores"] = compact_typed
+            if compact_candidate is not None:
+                result["compact_context"]["candidate_syntax_scores"] = compact_candidate
 
     def paired_audit_coverage(prior, current, status, count_field):
         counts = dict.fromkeys(match_labels.values(), 0)
