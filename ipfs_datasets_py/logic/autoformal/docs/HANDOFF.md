@@ -15399,6 +15399,14 @@ The frozen panel contains the actual rankings, detached reference and candidates
 
 The fixture checkpoint and scope record were read back byte for byte from Publicus revision `b03ecc6a5df65b9574b06483f27c55571731d013`. The checkpoint contract records three optimizer steps and model state. Its optimizer state was not retained by the training owner.
 
+### Measure the V4 protected fixture with pinned GTE
+
+The existing source-verified encoder ran locally on the nine restored GTE-small assets at revision `17e1f347d17fe144873b1201da91788898c639cd`. It encoded four TRAIN source views, six TRAIN formal views and one held-out query. All 103 chunks embedded without truncation. The CPU projection took three optimizer steps on TRAIN before the query was encoded. The runner reaped its child and released its Source and resource leases. Peak RSS was 852,736 KiB under the 1,536 MiB resident limit.
+
+Lexical and learned retrieval placed `formal:a:2` third and `formal:b:2` fourth. Raw GTE cosine reversed those two. The first two ranks matched across methods. Eligibility excluded two same-family TRAIN views and the detached scorer produced three distinct blank judgment roles. The panel retains the complete ranking and replay inputs under SHA-256 `e6c3227296523a414fdac4b62e2946cf521cf2e0e527318a21063958ddbb0622`. The experiment uses fictional inputs. Relevance and legal-applicability metrics remain unset.
+
+The [three-step checkpoint and scope](https://huggingface.co/Publicus/legal-ir-autoencoder/tree/c9af9bfa6b995d0021b6efbc88ad791e5cedbf66/experiments/20261219-gte-v4-protected-fixture-72d05713-v1) passed anonymous byte and Git-blob readback. Its model state is retained under SHA-256 `fab0a864359daa3b8a53d1e75b44610dd16027f7e0145fdc231641fd0c69a5ab`. The checkpoint contract records that optimizer state was not retained.
+
 ### Preserve Lean Name literals in reviewed source structure
 
 The strict Lean source scanner now distinguishes a raw Name literal in an ordinary declaration body from import or namespace syntax. The literal still occupies a token slot. This preserves refusal for malformed import headers, and an actual later import still fails. The verifier continues to require the selected proposition, declaration and dependency report from the installed compiler.
