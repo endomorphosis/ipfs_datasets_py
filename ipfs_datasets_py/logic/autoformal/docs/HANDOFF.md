@@ -12656,6 +12656,10 @@ Evaluation graph summaries add measured build durations before rounding the tota
 
 Reviewed relation masks refuse an incompatible label for the same authenticated source and complete formal view even when two separately pinned assessments describe it. The mask retains its existing abstention for unknown or analogy labels. The local regression replays both assessments in V2 and retains the same-assessment controls in V2, V3, and V4.
 
+Direct and nested split views now refuse a malformed saved guard object, violation list, or blocked-operations field. A separate successful guard cannot clear that refusal. Local promotion and external benchmark tests used authored evidence.
+
+The official V2 response guide now points to the published signed-response CLI, history and binding assessment, and the signed fictional controls for exact source identity and revocation. The six Title 10 requests still await independently signed responses.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer

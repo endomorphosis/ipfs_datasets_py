@@ -1522,10 +1522,13 @@ def split_guard_from_payload(payload: Mapping[str, Any]) -> LegalIRSplitGuardRes
             view.get("split_guard"),
             campaign_report,
         ):
-            if isinstance(value, Mapping):
-                guard = _saved_split_guard(value)
-                if guard not in guards:
-                    guards.append(guard)
+            if value is None:
+                continue
+            if not isinstance(value, Mapping):
+                return LegalIRSplitGuardResult(passed=False)
+            guard = _saved_split_guard(value)
+            if guard not in guards:
+                guards.append(guard)
     if not guards:
         return current
     if len(guards) == 1:
@@ -1538,6 +1541,16 @@ def split_guard_from_payload(payload: Mapping[str, Any]) -> LegalIRSplitGuardRes
 
 
 def _saved_split_guard(value: Mapping[str, Any]) -> LegalIRSplitGuardResult:
+    raw_violations = value.get("violations", ())
+    raw_blocked = value.get("blocked_operations", ())
+    if not isinstance(raw_violations, (list, tuple)) or not all(
+        isinstance(item, Mapping) for item in raw_violations
+    ):
+        return LegalIRSplitGuardResult(passed=False)
+    if not isinstance(raw_blocked, str) and (
+        not isinstance(raw_blocked, (list, tuple)) or not all(isinstance(item, str) for item in raw_blocked)
+    ):
+        return LegalIRSplitGuardResult(passed=False)
     violations = tuple(
         LegalIRLeakageViolation(
             kind=_string(item.get("kind")),
@@ -1551,10 +1564,9 @@ def _saved_split_guard(value: Mapping[str, Any]) -> LegalIRSplitGuardResult:
             else {},
             protected_splits=tuple(_sequence_strings(item.get("protected_splits"))),
         )
-        for item in value.get("violations", ())
-        if isinstance(item, Mapping)
+        for item in raw_violations
     )
-    blocked = tuple(_sequence_strings(value.get("blocked_operations")))
+    blocked = _sequence_strings(raw_blocked)
     return LegalIRSplitGuardResult(
         passed=value.get("passed") is True and not violations,
         violations=violations,

@@ -99,6 +99,15 @@ registry, policy and group pins and an explicit evaluation time.
   `pending_interpretations`, with their independently selected document,
   occurrence and pending-interpretation population SHA-256 digests.
 
+For file-based official V2 returns, use
+[`check_legal_review_admission.py`](../../../../../scripts/ops/legal_ir/check_legal_review_admission.py)
+with the `assess-official-source-responses` subcommand. Run it once per
+original preparation. Supply the typed inputs and independently selected
+pins and UTC time in separate files, with their exact raw SHA-256 values.
+Keep every original request group, including groups without signed
+returns. An exit status of zero can still accompany pending questions.
+Read the assessment before advancing the selected preparation.
+
 Optional `source_review_limits` lowers the inherited profile. `limits` lowers
 the response profile. The saved typed report keeps the exact original raw
 assessment reference. An official V2 response can enter the existing
@@ -124,8 +133,15 @@ can activate a generation-one **candidate answer snapshot**. Activation copies
 all nine selected answer-variant references in order. It carries forward the
 original context availability and seven deferred questions. This operation
 leaves governing-source bindings, source decisions and reviewed legal meaning
-unselected. The history and physical-binding consumers still require legacy
-paired preparation with its alignment inputs.
+unselected. Official V2 can continue through
+[`assess_source_history`](../../corpus_source_history.py#L540) and
+[`assess_source_bindings`](../../corpus_source_bindings.py#L508) without a legacy paired alignment corpus.
+Signed fictional controls [replay the exact official history](../../../../../tests/unit/logic/autoformal/test_corpus_source_bindings.py#L545),
+[reject mismatched source references](../../../../../tests/unit/logic/autoformal/test_corpus_source_bindings.py#L578), and
+[withhold a declaration after effective revocation](../../../../../tests/unit/logic/autoformal/test_corpus_source_bindings.py#L609).
+Binding declarations record structured source choices. Physical governing-source application and
+statutory admission require separate qualification. The Title 10 requests still await
+independent signed review.
 
 Response bindings are a complete ordered list, one group per original request:
 `{request_cid, responses: [{review_id, artifact_id, raw_sha256}]}`. Entries match
