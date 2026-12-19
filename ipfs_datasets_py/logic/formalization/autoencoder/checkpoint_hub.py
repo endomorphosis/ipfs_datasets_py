@@ -537,6 +537,69 @@ _CITATION_PROJECT = {
     "USCodeReferenceScopes.lean": "45cff3df5a0e678563da26cbef627a70bb592599748d3604c7010fb521e0020d",
 }
 _CITATION_MODULES = ("USCodeReferences","USCodeReferenceCases",*("USCodeReferences%04d"%i for i in range(101,182)))
+_FINITE_BASE = "finite/v1/"
+_FINITE_LEXICAL = _FINITE_BASE + "checkpoints/lexical/"
+_FINITE_RUNTIME = _FINITE_BASE + "runtime/"
+_FINITE_INDEX = "cdc5994859c810a42dd3b95e3337a3dba6fee70eff9ad90824effe2bfd7c4ff1"
+_FINITE_PAIRS = "e18f87922514651659e962361a84c67d2d5ca3bc9d75a82184cf1094428d940b"
+_FINITE_CHECKPOINT = "1db866adebcf0ba41d034ea79ed7f8525eadb59e598e9082e228f886047b5a34"
+_FINITE_ARMS = ("w8","w16","w32","w64","first","remaining","balancedFirst","balancedRemaining")
+
+
+def _finite_inventory(record, profile, *, training):
+    """Development distribution. Deliberately separate from the v8 locked population."""
+    revisions, files = record["revisions"],record["files"]
+    required = {_FINITE_LEXICAL + name + ".json" for name in (*_FINITE_ARMS,"index")}
+    required.update(_FINITE_BASE+"pairs/"+k for k in ("train.jsonl","development.jsonl","index.json"))
+    required.update(_FINITE_RUNTIME+k for k in ("ORIGIN.json","requirements.txt","LICENSE",
+                    "ipfs_datasets_py/logic/autoformal/uscode_roundtrip.py"))
+    _require(profile=="finite" and record["models"]=={"finite":[_FINITE_CHECKPOINT]} and
+             revisions["dataset"]=="3e2fe88e4f45ef44d16dee4af70334fcdd6bfd34" and
+             required <= files.keys() and len(files)<=128, "wrong finite release")
+    plan = {}
+    for name,pin in files.items():
+        _require((name in required or name.startswith(_FINITE_RUNTIME)) and
+                 re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_./-]*",_name(name)) and type(pin) is dict
+                 and set(pin)=={"bytes","sha256"} and type(pin["bytes"]) is int and
+                 0<=pin["bytes"]<=MAX_FILE_BYTES and type(pin["sha256"]) is str and SHA.fullmatch(pin["sha256"]),
+                 "invalid finite pin")
+        if training or name.startswith(_FINITE_RUNTIME) or name in (
+                _FINITE_LEXICAL+"index.json",_FINITE_LEXICAL+"balancedRemaining.json"):
+            kind = "dataset" if name.startswith(_FINITE_BASE+"pairs/") else "model"
+            plan[name] = dict(pin,kind=kind,revision=revisions[kind])
+    _require(files[_FINITE_LEXICAL+"index.json"]["sha256"]==_FINITE_INDEX and
+             files[_FINITE_LEXICAL+"balancedRemaining.json"]["sha256"]==_FINITE_CHECKPOINT and
+             files[_FINITE_BASE+"pairs/index.json"]["sha256"]==_FINITE_PAIRS and
+             sum(pin["bytes"] for pin in files.values())<=MAX_PACKAGE_BYTES,"changed finite release")
+    return plan
+
+
+def _finite_index(root):
+    index = json.loads(_group_bytes(root/_FINITE_LEXICAL/"index.json",_FINITE_INDEX))
+    _require(index["schema"]=="uslm-finite-scaling/v1" and index["profile"]=="finite"
+             and index["training_only"] and not index["model_promoted"] and not index["meaning_selected"]
+             and set(index["checkpoints"])==set(_FINITE_ARMS) and
+             index["checkpoints"]["balancedRemaining"]["sha256"]==_FINITE_CHECKPOINT,"wrong finite index")
+    return index
+
+
+def _verify_finite_files(root,plan,training):
+    table = _finite_index(root)
+    for name,row in table["checkpoints"].items():
+        path = _FINITE_LEXICAL+name+".json"
+        _require(path==row["path"] and (not training and name!="balancedRemaining"
+                 or plan[path]["sha256"]==row["sha256"]), "different finite weights")
+    if training:
+        base = _FINITE_BASE+"pairs/"
+        pairs = json.loads(_group_bytes(root/base/"index.json",_FINITE_PAIRS))
+        _require(pairs["schema"]=="uslm-finite-train/v1" and table["cohort"]==pairs["cohort"]
+                 and set(pairs["files"])=={"train","development"} and pairs["training_only"],
+                 "different TRAIN cohort")
+        for label,entry in pairs["files"].items():
+            key = base+label+".jsonl"
+            _require(all(entry[k]==plan[key][k] for k in ("sha256","bytes")),"different TRAIN split")
+
+
 _CITATION_BASE = "references/v1/"
 _CITATION_CHECKPOINT = "a2923d34987b02ebbf62223f9044d12d1bd458496e68de4673cce012d6af33d5"
 _CITATION_PARENT = "928bfe2b73c697c70d2fa79681aac187f49494459b2b38acc4d834fe4cbdea08"
@@ -1357,7 +1420,7 @@ def _paired_inventory(path, sha256, profile, *, training, library, declarations=
     _require(type(record) is dict and set(record) == {"schema", "release", "files", "revisions", "models"}
              and record["schema"] in ("paired-uslm-download/v1", "paired-uslm-download/v2",
                                       "paired-uslm-download/v3", "paired-uslm-download/v4", _UNIFIED_DOWNLOAD, _BRANCH_DOWNLOAD,
-                                      _NEGATIVE_DOWNLOAD, _CITATION_DOWNLOAD)
+                                      _NEGATIVE_DOWNLOAD, _CITATION_DOWNLOAD,"paired-uslm-finite-development/v1")
              and record["release"] == _PAIRED_RELEASE
              and type(record["files"]) is dict and 1 <= len(record["files"]) <= (2816 if record["schema"]==_CITATION_DOWNLOAD else
                  2304 if record["schema"]==_NEGATIVE_DOWNLOAD else
@@ -1366,6 +1429,11 @@ def _paired_inventory(path, sha256, profile, *, training, library, declarations=
              and type(record["revisions"]) is dict and record["revisions"].keys() == _PAIRED_REPOS.keys()
              and all(type(v) is str and COMMIT.fullmatch(v) for v in record["revisions"].values()),
              "expected an immutable pair of Hub revisions")
+    if record["schema"]=="paired-uslm-finite-development/v1":
+        _require(not any((library,grouped,proofs,declarations,branches,negatives,citations)) and
+                 book is saved_group is saved_reading is saved_effect is saved_branch is
+                 saved_negative is saved_citation is None,"finite development files only")
+        return _finite_inventory(record,profile,training=training)
     choices = record["models"]
     _require(type(choices) is dict and 0 < len(choices) <= 64
              and all(re.fullmatch("[a-z]{2,32}", k) and k != "all" and type(v) is list
@@ -1578,6 +1646,9 @@ def fetch_paired_files(manifest, *, sha256, profile, out, training=False, librar
                      "missing or changed grouped declaration")
             plan[name] = dict(pin, kind="dataset", revision=record["revisions"]["dataset"])
             fetch(name, plan[name])
+    if _FINITE_LEXICAL+"index.json" in plan:
+        _verify_finite_files(root,plan,training)
+        details["development_only"] = True
     if _CITATION_BASE+"checkpoints/feedback.json" in plan:
         _verify_citation_files(root,plan)
         details["citation_proofs"] = _CITATION_BASE+"proofs/files.json" in plan

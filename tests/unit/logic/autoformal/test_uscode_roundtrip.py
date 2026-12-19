@@ -36,6 +36,43 @@ def test_finite_lean_has_independent_reverse_and_local_windows(words,monkeypatch
         p.parse_finite_term(term+" -- appended")
 
 
+def test_finite_second_batch_respects_development_aliases(monkeypatch):
+    def row(key):
+        return dict(id=key,split="train",wording="...",term="...",
+                    parents=[dict(parent=key,split="train",result="unique_literal")])
+    def segments(item, *, finite):
+        assert finite
+        for idx in (range(4099) if item["id"]=="tr" else [0]):
+            key = f'tile-{idx}'
+            src = "phrase w"+str(min(idx,4097))
+            dst = "roleA "+src
+            yield (dict(id=key,direction="encode",source=src,target=dst),
+                   dict(id=key+"d",direction="decode",source=dst,target=src))
+    monkeypatch.setattr(p,"inspect_finite_prediction",lambda *_:dict(supported=True))
+    monkeypatch.setattr(p,"_citation_segments",segments)
+    x,d = [row("tr")],[row("dev")]
+    banks,tune,drops = p.finite_training_batches(x,d)
+    assert p.finite_training_windows(x,d)==(banks["first"],tune,drops)
+    assert list(map(len,banks.values()))==[8192,2,8192]
+    assert {r["reason"] for r in drops} >= {"development_alias","batch_limit"}
+    keys = lambda batch: {(r["direction"],r["source"]) for r in batch}
+    assert not keys(banks["first"]) & keys(banks["remaining"])
+    assert keys(banks["balanced"]) <= keys(banks["first"]+banks["remaining"])
+    assert not keys(banks["first"]+banks["remaining"]) & keys(tune)
+    assert len(keys(banks["first"]+banks["remaining"]))==8194
+    with pytest.raises(ValueError):
+        p._balance_finite_windows(tune[::-1],[])
+
+
+def test_finite_public_replay_cannot_switch_heads(tmp_path):
+    with pytest.raises(ValueError,match="stage"):
+        p.load_finite_checkpoint(tmp_path,arm="../w8")
+    with pytest.raises(ValueError,match="missing"):
+        p.finite_training_data(tmp_path)
+    with pytest.raises(SystemExit):
+        p._paired_cli(["--profile","finite","--model-dir",str(tmp_path),"decode","--saved-citation","id"])
+
+
 def test_finite_roundtrip_does_not_certify_a_role():
     text = "No person may vote."
     term = p.finite_rule(text)

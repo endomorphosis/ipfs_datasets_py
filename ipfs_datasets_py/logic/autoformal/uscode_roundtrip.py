@@ -13206,6 +13206,114 @@ def _citation_release(base, *, arm="matched"):
     return [record]
 
 
+def _finite_release(root,arm):
+    from ..formalization.autoencoder import checkpoint_hub as hub
+    require(type(arm) is str and arm in hub._FINITE_ARMS, "unknown finite training stage")
+    table = hub._finite_index(root)["checkpoints"]
+    row = table[arm]
+    require(row["path"]==hub._FINITE_LEXICAL+arm+".json" and (root/row["path"]).resolve()==root/row["path"],
+            "wrong finite weight location")
+    return [row]
+
+
+def load_finite_checkpoint(directory, *, arm="balancedRemaining"):
+    """One self-contained experimental model. No validation or test selection."""
+    root = Path(directory).absolute()
+    records = _finite_release(root,arm)
+    return dict(_load_paired_records(root,records[0],records),profile="finite")
+
+
+def finite_training_data(directory):
+    """Public fit / internal development pairs, both from TRAIN. No protected labels."""
+    from ..formalization.autoencoder import checkpoint_hub as hub
+    root = Path(directory).absolute()
+    base = root/hub._FINITE_BASE/"pairs"
+    doc = json.loads(hub._group_bytes(base/"index.json",hub._FINITE_PAIRS))
+    require(doc["training_only"] and not doc["meaning_selected"] and doc["profile"]=="finite" and
+            doc["cohort"]==hub._finite_index(root)["cohort"], "different finite population")
+    def read(label):
+        entry = doc["files"][label]
+        data = hub._group_bytes(base/(label+".jsonl"),entry["sha256"])
+        rows = list(map(json.loads,data.splitlines()))
+        require(len(data)==entry["bytes"] and len(rows)==entry["rows"] and
+                all(row["split"]=="train" for row in rows),"changed finite pairs")
+        return rows
+    return read("train"),read("development")
+
+
+def score_finite_development(directory, *, arm="balancedRemaining"):
+    """Recompute free predictions, failure counts and both conditional losses."""
+    from . import uscode_proof_feedback as fb
+    model = load_finite_checkpoint(directory,arm=arm)
+    expected = _finite_release(Path(directory).absolute(),arm)[0]
+    _,dev = finite_training_data(directory)
+    observed = fb._scope_forecasts(model,dev,size=expected["batch_size"],citations=False,finite=True,tiled=True)
+    _scope_matches(dev,observed,citations=False,finite=True)
+    return dict(profile="finite",arm=arm,state_sha256=observed["weights"],
+                counts=observed["counts"],expected_counts=expected["counts"],
+                all_matched=observed["counts"]==expected["counts"],teacher_forced=observed["teacher_forced"],
+                training_only=True,meaning_selected=False,independent_review_required=False)
+
+
+def replay_finite_training(directory, *, out, arm="balancedRemaining", from_scratch=False):
+    """Replay one ancestry or its last stage. Compare tensors independently of run times.
+
+    A child normally starts from the exact published JSON. From scratch,
+    a local parent can differ in timing/provenance even when every weight
+    matches, so do not substitute the published parent during the run.
+    """
+    from ..formalization.autoencoder import checkpoint_hub as hub
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_aligned as aligned
+    root = Path(directory).absolute()
+    row = _finite_release(root,arm)[0]
+    book = hub._finite_index(root)
+    train,dev = finite_training_data(root)
+    banks,tune,excluded = finite_training_batches(train,dev)
+    first,more,balance = book["protocols"]
+    require(type(from_scratch) is bool and sha(wire(excluded))==first["excluded"] and
+            sha(wire(banks["first"]))==first["input_hash"] and sha(wire(tune))==first["tune_hash"] and
+            sha(wire(banks["remaining"]))==more["second_sha256"] and
+            sha(wire(banks["balanced"]))==balance["training_sha256"], "different finite training batches")
+    stages = [arm]
+    if from_scratch:
+        while (ancestor:=book["checkpoints"][stages[0]]["parent"]) is not None:
+            require(ancestor not in stages and ancestor in hub._FINITE_ARMS,"invalid finite parent")
+            stages.insert(0,ancestor)
+    out = Path(out).absolute()
+    require(out.resolve()==out,"canonical output required")
+    out.mkdir(parents=True,exist_ok=False)
+    records,previous = {},None
+    for name in stages:
+        info = book["checkpoints"][name]
+        direct = info["parent"] is None
+        balanced = name.startswith("balanced")
+        examples = banks["first" if direct else "balanced" if balanced else name]
+        require(aligned._sha(aligned._raw(examples))==info["pairs_sha256"] and
+                aligned._sha(aligned._raw(tune))==info["tune_sha256"], "different gradient or tuning inputs")
+        if direct:
+            previous = aligned.shared.train_paired_copy(examples,tune,hidden_size=info["hidden_size"],
+                embedding_dim=info["hidden_size"],epochs=first["epochs"],seed=first["seed"],
+                output_dir=out/name,copy_dropout=0.2,max_seconds=1200)
+        else:
+            if previous is None:
+                previous = load_finite_checkpoint(root,arm=info["parent"])["descriptor"]
+            options = (balance if balanced else more)["settings"]
+            previous = aligned.train_paired_copy_continuation(examples,tune,parent_descriptor=previous,
+                                                            output_dir=out/name,**options)
+        actual = aligned._load_parent(previous)["training"]
+        require(actual["optimizer_steps"]==info["steps"] and actual["epochs_completed"]==info["epochs"]
+                and actual["training_pairs_sha256"]==info["pairs_sha256"] and
+                actual["tuning_pairs_sha256"]==info["tune_sha256"], "incomplete finite replay")
+        records[name] = dict(expected=info["state_sha256"],actual=actual["final_state_sha256"],
+                             matched=actual["final_state_sha256"]==info["state_sha256"],
+                             checkpoint=previous,steps=actual["optimizer_steps"])
+    result = dict(profile="finite",arm=arm,stages=records,all_matched=all(v["matched"] for v in records.values()),
+                  parent=row["parent"],from_scratch=from_scratch,training_only=True,meaning_selected=False,
+                  validation_read=False,canary_read=False,holdout_read=False,model_promoted=False)
+    source._snapshot_write(out/"replay.json",wire(result))
+    return result
+
+
 def load_citation_checkpoint(directory, *, arm="matched"):
     """Load any of the sixteen public CPU arms, preserving its trained window layout."""
     root = Path(directory).absolute()
@@ -13654,6 +13762,8 @@ def paired_release_files(directory, profile, *, feedback_arm=None):
     if feedback_arm is not None:
         require(profile=="effect","feedback selection requires the effect profile")
         return _effect_feedback_release(base,feedback_arm)
+    if profile == "finite":
+        return _finite_release(base,"balancedRemaining")
     if profile == "citation":
         return _citation_release(base)
     if profile == "negative":
@@ -14030,7 +14140,7 @@ def citation_training_windows(train, development):
     return _site_windows(train,development,finite=False)
 
 
-def _site_windows(train,development,*,finite):
+def _site_windows(train,development,*,finite,banks=False):
     """Restrict *new* gradients to unique TRAIN tokens absent in development.
 
     Repeated literal handles are a collision-prone model alphabet. They are
@@ -14057,17 +14167,54 @@ def _site_windows(train,development,*,finite):
         return sha(pair[0]["id"].encode())
     reserved = {k for pair in tuning for k in identity(pair)}
     excluded, retained, identities = [], [], set()
+    late = []
     for pair in sorted(candidates,key=order):
         keys = set(identity(pair))
         reason = ("development_alias" if reserved & keys else "duplicate" if identities & keys else
                   "batch_limit" if len(retained)>=8192 else None)
         if reason:
             excluded.append(dict(id=pair[0]["id"],reason=reason))
+            if reason=="batch_limit" and banks:
+                late.append(pair)
         else:
             retained.extend(pair)
             identities.update(keys)
     require(0<len(retained)<=8192 and tuning and not identities & reserved, "no eligible site spans")
-    return retained,[v for pair in sorted(tuning,key=order)[:8] for v in pair],excluded
+    tune = [v for pair in sorted(tuning,key=order)[:8] for v in pair]
+    if not banks:
+        return retained,tune,excluded
+    remaining = []
+    for pair in late:
+        keys = set(identity(pair))
+        if not keys.intersection(identities):
+            identities.update(keys)
+            remaining.extend(pair)
+    require(len(remaining)<=8192 and not identities & reserved,"too many or overlapping continuation inputs")
+    return dict(first=retained,remaining=remaining,balanced=_balance_finite_windows(retained,remaining)),tune,excluded
+
+
+def _balance_finite_windows(first,remaining):
+    pairs = [p for batch in (first,remaining) for p in zip(batch[::2],batch[1::2],strict=True)]
+    require(0<len(pairs)<=8192 and all(a["direction"]=="encode" and b["direction"]=="decode"
+            and (a["source"],a["target"])==(b["target"],b["source"]) for a,b in pairs),
+            "expected bidirectional finite windows")
+    freq = Counter(t for a,_ in pairs for t in a["target"].split()
+                   if t.startswith(("role","place","word","ink","name")))
+    def key(pair):
+        tags = [freq[t] for t in pair[0]["target"].split() if t in freq]
+        require(tags,"empty finite token set")
+        return min(tags),sha(pair[0]["id"].encode())
+    return [row for pair in sorted(pairs,key=key)[:4096] for row in pair]
+
+
+def finite_training_batches(train,development):
+    """Extend the first TRAIN batch with unique remaining and rare-token windows.
+
+    The first and remaining sets have no common directional inputs with one
+    another or internal development. Balanced resamples *both* for continuation.
+    Exclusions describe the first pass only.
+    """
+    return _site_windows(train,development,finite=True,banks=True)
 
 
 def train_citation_windows(train, development, *, out, parent=None, hidden=8, epochs=4, seed=1729):
@@ -15719,7 +15866,8 @@ def _paired_cli(argv=None):
 
     parser = argparse.ArgumentParser(description="Offline U.S. Code paired decoders")
     parser.add_argument("--model-dir", type=Path, required=True, help="directory containing checkpoints/")
-    parser.add_argument("--profile", choices=(*_FILES_PROFILES,"collection","effect","negative","citation"), required=True)
+    parser.add_argument("--profile", choices=(*_FILES_PROFILES,"collection","effect","negative","citation","finite"), required=True)
+    parser.add_argument("--finite-arm",help="finite development stage, default balancedRemaining")
     parser.add_argument("--feedback-arm",choices=("locked","matched","checked","half","frozen"),
                         help="effect only, default without this option is the original scale model")
     parser.add_argument("--overlay", type=Path)
@@ -15758,7 +15906,8 @@ def _paired_cli(argv=None):
     check = sub.add_parser("score")
     update = sub.add_parser("replay-feedback",help="reproduce both provision updates and the half delta")
     update.add_argument("--output",type=Path,required=True)
-    replay = sub.add_parser("retrain", help="replay the collection, effect, negative or citation CPU training recipe")
+    sub.add_parser("development", help="rescore the internal finite development set")
+    replay = sub.add_parser("retrain", help="replay the collection, effect, negative, citation or finite CPU training recipe")
     replay.add_argument("--width",type=int,choices=(8,16,32,64),help="negative comparison width, default 64")
     replay.add_argument("--from-scratch", action="store_true", help="include the first training pass")
     replay.add_argument("--output", type=Path, required=True)
@@ -15781,6 +15930,14 @@ def _paired_cli(argv=None):
     try:
         require((args.overlay is None) == (args.overlay_sha256 is None), "supply both overlay and SHA256")
         extra = None if args.overlay is None else dict(path=args.overlay,sha256=args.overlay_sha256)
+        stage = "balancedRemaining" if args.finite_arm is None else args.finite_arm
+        require(args.finite_arm is None or profile=="finite","--finite-arm expects --profile finite")
+        require(args.action!="development" or profile=="finite","development expects --profile finite")
+        if profile=="finite":
+            require(args.action in ("files","retrain","development","encode","decode","roundtrip")
+                    and extra is None and all(getattr(args,k,None) is None for k in (
+                        "line","source_sha256","block","group","saved_group","saved_reading","saved_recovery",
+                        "enumeration_layout","list_layout","reading")),"use a plain finite input or its TRAIN replay")
         saved_effect = getattr(args,"saved_effect",None)
         saved_citation = getattr(args,"saved_citation",None)
         if saved_citation is not None:
@@ -15800,7 +15957,9 @@ def _paired_cli(argv=None):
                 "feedback selection is for effect inference, scoring or fine-tuning")
         if args.action == "files":
             require(extra is None, "files describes the pretrained parent only")
-            for row in paired_release_files(directory, profile, feedback_arm=arm):
+            rows = (_finite_release(directory.absolute(),stage) if profile=="finite" else
+                    paired_release_files(directory, profile, feedback_arm=arm))
+            for row in rows:
                 print(row["path"])
             return 0
         import torch
@@ -15808,6 +15967,10 @@ def _paired_cli(argv=None):
         if args.action == "replay-feedback":
             require(profile=="effect" and extra is None,"replay-feedback requires a plain provision base")
             result = replay_effect_feedback(directory,out=args.output)
+        elif args.action=="development":
+            result = score_finite_development(directory,arm=stage)
+        elif args.action=="retrain" and profile=="finite":
+            result = replay_finite_training(directory,out=args.output,arm=stage,from_scratch=args.from_scratch)
         elif args.action=="retrain" and profile=="citation":
             require(extra is None,"citation replay expects the published inputs")
             result = replay_citation_training(directory,out=args.output,from_scratch=args.from_scratch)
@@ -15825,7 +15988,8 @@ def _paired_cli(argv=None):
                 previous=extra, feedback_arm=arm, output=args.output, epochs=args.epochs, batch_size=args.batch_size,
                 learning_rate=args.learning_rate, seed=args.seed, scope=args.scope)
         else:
-            state = load_paired_release(directory, profile, overlay=extra, feedback_arm=arm)
+            state = (load_finite_checkpoint(directory,arm=stage) if profile=="finite" else
+                     load_paired_release(directory, profile, overlay=extra, feedback_arm=arm))
             if args.action.startswith("branch-"):
                 result = _branch_cli(args,state)
             elif args.action == "score":
@@ -15900,9 +16064,9 @@ def _paired_cli(argv=None):
                         result["lean_file_sha256"] = sha(data)
                     if args.action == "roundtrip":
                         result["reverse"] = predict_paired(state, profile, result["value"], "decode")
-                        if profile in ("negative","citation"):
+                        if profile in ("negative","citation","finite"):
                             result["wording_exact"] = result["reverse"].get("value")==text
-                            if profile=="citation":
+                            if profile in ("citation","finite"):
                                 result["roundtrip_and_cues"] = result["wording_exact"] and result["cue_check"]["supported"]
                 if saved_negative is not None or saved_citation is not None:
                     result["saved_wording_exact"] = (result["generated"] and
@@ -15911,7 +16075,7 @@ def _paired_cli(argv=None):
         return 0 if (result.get("generated",True) and result.get("reverse",{}).get("generated",True)
                      and result.get("all_matched",True) and result.get("roundtrip_and_cues",True)
                      and (saved_citation is None or result.get("saved_wording_exact",False))
-                     and (profile!="citation" or result.get("cue_check",{}).get("supported",True))) else 1
+                     and (profile not in ("citation","finite") or result.get("cue_check",{}).get("supported",True))) else 1
     except (ValueError, OSError, KeyError, TypeError) as exc:
         parser.error(str(exc))
 

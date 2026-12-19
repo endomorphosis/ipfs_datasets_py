@@ -10,6 +10,42 @@ import pytest
 from ipfs_datasets_py.logic.formalization.autoencoder import checkpoint_hub as hub
 
 
+def test_finite_distribution_excludes_training_by_default(tmp_path):
+    def pin(digest="0"*64):
+        return dict(bytes=1,sha256=digest)
+    base = hub._FINITE_LEXICAL
+    pairs = hub._FINITE_BASE+"pairs/"
+    runtime = hub._FINITE_RUNTIME
+    files = {base+k+".json":pin() for k in hub._FINITE_ARMS}
+    files[base+"index.json"] = pin(hub._FINITE_INDEX)
+    files[base+"balancedRemaining.json"] = pin(hub._FINITE_CHECKPOINT)
+    files[pairs+"index.json"] = pin(hub._FINITE_PAIRS)
+    files.update({pairs+k+".jsonl":pin() for k in ("train","development")})
+    files.update({runtime+k:pin() for k in ("ORIGIN.json","requirements.txt","LICENSE",
+                  "ipfs_datasets_py/logic/autoformal/uscode_roundtrip.py")})
+    manifest = tmp_path/"downloads.json"
+    def plan(**kwargs):
+        raw = json.dumps(dict(schema="paired-uslm-finite-development/v1",release=hub._PAIRED_RELEASE,
+                         files=files,models={"finite":[hub._FINITE_CHECKPOINT]},
+                         revisions=dict(model="f"*40,dataset="3e2fe88e4f45ef44d16dee4af70334fcdd6bfd34"))).encode()
+        manifest.write_bytes(raw)
+        return hub._paired_inventory(manifest,hashlib.sha256(raw).hexdigest(),"finite",library=False,**kwargs)
+    lean = plan(training=False)
+    assert len(lean)==6 and all(x["kind"]=="model" for x in lean.values())
+    assert all(k.startswith(runtime) or k in (base+"balancedRemaining.json",base+"index.json") for k in lean)
+    full = plan(training=True)
+    assert full.keys()==files.keys() and full[pairs+"train.jsonl"]["kind"]=="dataset"
+    with pytest.raises(ValueError):
+        plan(training=False,proofs=True)
+    files[runtime+"../alias"] = pin()
+    with pytest.raises(ValueError):
+        plan(training=False)
+    del files[runtime+"../alias"]
+    files[pairs+"index.json"] = pin()
+    with pytest.raises(ValueError):
+        plan(training=True)
+
+
 def _passage_sample(tmp_path, monkeypatch):
     from ipfs_datasets_py.logic.autoformal import corpus_index as ci, uscode_roundtrip as rt, uscode_uslm as u
     root = tmp_path/"sample"

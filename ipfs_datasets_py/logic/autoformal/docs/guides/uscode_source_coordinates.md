@@ -943,6 +943,44 @@ uses 767 verified files. It matched the three coverage files and
 117 passage files byte for byte without invoking a model or Lean.
 The older table below is the baseline for this increment.
 
+### Reproduce the finite-clause development models
+
+These eight small CPU checkpoints test the next step on the 31,061
+remaining parts. They add **zero** entries to v8 structural coverage.
+The [checkpoint index](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/4b661883362ede9dd546e665d9d310f7445e224e/releases/uslm-119-102-files-v1/finite/v1/checkpoints/lexical/index.json)
+records the source revision, selected input hashes, parent weights,
+timing and free generation counts. The [pair index](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/3e2fe88e4f45ef44d16dee4af70334fcdd6bfd34/releases/uslm-119-102-files-v1/finite/v1/pairs/index.json)
+pins 4,465 fit and 1,074 internal development rows, all in TRAIN.
+Keep the directories relative to `releases/uslm-119-102-files-v1` in
+a common download root. Every row contains `wording` and a candidate
+`term`, plus the source identity and physical parent. The legal
+interpretation and conditional scope remain open.
+
+Use `uscode_roundtrip.load_finite_checkpoint(root, arm="balancedRemaining")`
+and `predict_paired(model, "finite", text, "encode")`. Pass a generated
+value through `standalone_lean("finite", value)` to save a plain Lean 4
+file. Read the file as UTF-8 and run `predict_paired` with `"decode"`.
+The reader checks the exact declaration grammar without executing the file.
+Keep `cue_check` beside the text. The training target is a lexical hypothesis.
+A successful reconstruction can preserve a mistaken relation.
+
+| Training stage | Exact both ways out of 1,074 |
+|---|---:|
+| Widths 8, 16, 32 and 64 | 221, 518, 903, 1,004 |
+| Width 64 then first or remaining windows | 1,045, 1,036 |
+| Rare-token continuation of each | 1,047, 1,050 |
+
+Run `score_finite_development(root)` to check the last result. It includes
+22 wrong forward labels with a recovered text and two forward failures.
+The first and remaining batches have 8,192 and 5,970 distinct directional
+inputs after excluding development aliases and duplicates. The last stage
+resamples 8,192 examples across both batches. The continuations have
+different total step counts. Use `replay_finite_training(root, out=empty_path,
+arm="balancedRemaining", from_scratch=True)` for all three stages and
+compare every tensor-state hash. Supply a fresh output path. Without
+`from_scratch` the last stage starts at the published parent. No protected
+evaluation or proof-assistant feedback enters these eight training runs.
+
 ### Check the combined v8 Lean project
 
 Use the [rebuild and replay guide](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/31e5a20affd4c09333e42b94d5e1b4521cb8802f/releases/uslm-119-102-files-v1/evidence/group-project/v8/README.md).
