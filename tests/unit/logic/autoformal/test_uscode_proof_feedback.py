@@ -145,6 +145,11 @@ def test_citation_proof_reward_rejects_assistance_foreign_roles_and_unchecked_ti
     assert design["enrolled"]==design["eligible"]==1 and len(unit["paths"])==5
     assert {k:len(v.encode()) for k,v in bodies.items()}=={
         k:v["proof_utf8_bytes"] for k,v in attempts[0]["bindings"].items()}
+    opts = dict(proof_pin="a"*64,binary_pin="b"*64,source_partitions_sha256="c"*64,design=design)
+    policy = pr._strategy_policy(attempts,bodies=bodies,**opts)
+    assert policy["updates"]==1 and max(policy["after"],key=policy["after"].get)=="reuse"
+    with pytest.raises(ValueError,match="unknown proof catalog"):
+        pr._strategy_policy(attempts,bodies=dict(bodies),**opts)
     foreign = (r["term"].replace(".leaveExistenceNegative",".leave") if finite else
                r["term"].replace(".governing",".exception"))
     for key,value in (("teacher_forcing",True),("input_sha256","f"*64),("target_access",True),
