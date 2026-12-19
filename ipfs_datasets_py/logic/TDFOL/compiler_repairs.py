@@ -14,7 +14,8 @@ from typing import Any
 TDFOL_COMPILER_REPAIR_SCHEMA_VERSION = "legal-ir-tdfol-compiler-repair-v1"
 
 _WITHIN_RE = re.compile(
-    r"\bwithin\s+(?P<amount>\d+)\s+(?P<unit>business\s+days?|days?|weeks?|months?|years?)"
+    r"\b(?P<boundary>within|(?:not|no)\s+later\s+than)\s+(?P<amount>\d+)\s+"
+    r"(?P<unit>(?:calendar\s+|business\s+)?days?|weeks?|months?|years?)\b"
     r"(?:\s+(?P<relation>after|from|before)\s+(?P<anchor>[^,.;]+))?",
     re.IGNORECASE,
 )
@@ -31,12 +32,12 @@ _RELATIVE_RELATIONS = {"after", "from", "before"}
 _ORDERED_RELATIONS = {"before_or_at": "on or before", "before": "before", "after": "after"}
 _ANCHOR_TYPES = {"event": "event", "instant": "instant", "event_or_instant": "event or instant"}
 _EXPLICIT_RELATIVE_RE = re.compile(
-    r'(?P<boundary>within|less than) (?P<offset>0|[1-9][0-9]{0,8}) '
+    r'\b(?P<boundary>within|less than) (?P<offset>0|[1-9][0-9]{0,8}) '
     r'(?P<unit>calendar|business) (?P<days>days?) (?P<relation>after|from|before) '
     rf'event "(?P<anchor>{_DEADLINE_ANCHOR})"'
 )
 _EXPLICIT_ORDER_RE = re.compile(
-    r'(?P<relation>on or before|before|after) (?P<anchor_type>event or instant|event|instant) '
+    r'\b(?P<relation>on or before|before|after) (?P<anchor_type>event or instant|event|instant) '
     rf'"(?P<anchor>{_DEADLINE_ANCHOR})"'
 )
 
@@ -119,6 +120,21 @@ def compile_temporal_deadline(text: str, *, provenance_id: str = "") -> dict[str
 
     source = str(text or "")
     provenance_ids = [str(provenance_id).strip()] if str(provenance_id).strip() else []
+    quoted = _quoted_mask(source)
+    windows = [match for match in _WITHIN_RE.finditer(source) if not quoted[match.start()]]
+    authored = {}
+    for pattern in (_EXPLICIT_RELATIVE_RE, _EXPLICIT_ORDER_RE):
+        for match in pattern.finditer(source):
+            start, end = match.span()
+            if quoted[start] or any(left <= start < right for left, right in authored):
+                continue
+            if pattern is _EXPLICIT_ORDER_RE and any(
+                    window.start() < start < window.end() for window in windows):
+                continue
+            deadline = parse_temporal_deadline(match[0])
+            if deadline is not None:
+                authored[start, end] = deadline
+
     unresolved = unresolved_duration_details(source)
     modifiers = [item for item in unresolved if "exclusion_span" in item]
     # The legacy relation set has no undirected "of". Never substitute
@@ -131,39 +147,53 @@ def compile_temporal_deadline(text: str, *, provenance_id: str = "") -> dict[str
         # The legacy grammar also retains explicit "from" and "before"
         # anchors. Require full coverage and no attached restriction.
         own = _WITHIN_RE.fullmatch(source, start, end)
-        if (own and own["relation"] and own["relation"].lower() in _RELATIVE_RELATIONS
+        if (start, end) in authored or (
+                own and own["relation"] and own["relation"].lower() in _RELATIVE_RELATIONS
                 and not has_attached_restriction(own["anchor"])):
             continue
         attachments.add((start, end))
     modified_spans = [item["span"] for item in modifiers] + list(attachments)
-    quoted = _quoted_mask(source)
 
-    def unsupported_candidate(match: re.Match[str]) -> bool:
-        left, right = match.span()
+    def unsupported_candidate(left, right):
         return bool(quoted[left]) or any(left < end and start < right for start, end in modified_spans)
 
     constraints: list[dict[str, Any]] = []
-    occupied: list[tuple[int, int]] = []
-    for match in _WITHIN_RE.finditer(source):
-        if unsupported_candidate(match):
+    occupied = list(authored)
+
+    def add(item):
+        item["constraint_id"] = f"tdfol-deadline:{_digest({'item': item, 'provenance_ids': provenance_ids})[:24]}"
+        constraints.append(item)
+
+    for (start, end), deadline in sorted(authored.items()):
+        if unsupported_candidate(start, end):
+            continue
+        # The controlled clause keeps its typed anchor and complete bound.
+        # A suffix can change its scope; do not let the looser ordering
+        # grammar reinterpret the interior of that authored clause.
+        if re.match(r"\s*(?:[.;]|$)", source[end:]) is None:
+            attachments.add((start, end))
+            continue
+        add(deadline.to_dict())
+    for match in windows:
+        start, end = match.span()
+        if unsupported_candidate(start, end) or any(start < right and left < end for left, right in authored):
+            continue
+        occupied.append((start, end))
+        if match["boundary"].lower() != "within" and match["relation"] is None:
+            attachments.add((start, end))
             continue
         relation = _atom(match.group("relation") or "from_trigger")
         anchor = _anchor(match.group("anchor") or "governing_event")
-        item = {
+        add({
             "anchor": anchor,
             "anchor_type": "event",
             "inclusive": True,
             "offset": int(match.group("amount")),
             "relation": relation,
             "unit": _canonical_unit(match.group("unit")),
-        }
-        item["constraint_id"] = (
-            f"tdfol-deadline:{_digest({'item': item, 'provenance_ids': provenance_ids})[:24]}"
-        )
-        constraints.append(item)
-        occupied.append(match.span())
+        })
     for match in _ORDER_RE.finditer(source):
-        if unsupported_candidate(match) or any(start <= match.start() < end for start, end in occupied):
+        if unsupported_candidate(*match.span()) or any(start <= match.start() < end for start, end in occupied):
             continue
         raw_relation = _atom(match.group("relation"))
         relation = (
@@ -171,18 +201,14 @@ def compile_temporal_deadline(text: str, *, provenance_id: str = "") -> dict[str
             if raw_relation in {"not_later_than", "no_later_than", "on_or_before"}
             else raw_relation
         )
-        item = {
+        add({
             "anchor": _anchor(match.group("anchor")),
             "anchor_type": "event_or_instant",
             "inclusive": relation in {"before_or_at", "until"},
             "offset": 0,
             "relation": relation,
             "unit": "instant",
-        }
-        item["constraint_id"] = (
-            f"tdfol-deadline:{_digest({'item': item, 'provenance_ids': provenance_ids})[:24]}"
-        )
-        constraints.append(item)
+        })
     result = {
         "constraints": constraints,
         "provenance_ids": provenance_ids,
@@ -210,6 +236,7 @@ def _canonical_unit(value: Any) -> str:
         "month": "months",
         "year": "years",
         "business_day": "business_days",
+        "calendar_day": "calendar_days",
     }.get(unit, unit)
 
 

@@ -907,12 +907,17 @@ def _require_reviewed_provenance(body, units):
             "fictional source identities cannot be promoted to statutory evidence")
 
 
-def _reviewed_identity_blockers(body, policy, reviews):
+def _reviewed_identity_blockers(body, policy, reviews, manifest):
     # The signed claims bind the participating keys, principals and evidence.
     # Other registered keys may be out of scope for this particular decision.
-    if body["provenance_kind"] == "statutory" and (
-        _has_fictional_identity(policy) or _has_fictional_identity(reviews)
-    ):
+    if body["provenance_kind"] != "statutory":
+        return []
+    # The exact dependency closure is part of the same signed subject.
+    legal_pins = (pin["key"] for artifact in manifest["artifacts"]
+                  for kind in ("root", "source", "revision", "context", "definition")
+                  for pin in artifact["dependency_pins"][kind])
+    if (_has_fictional_identity(policy) or _has_fictional_identity(reviews)
+            or any(_has_fictional_identity(key, "dependency_id") for key in legal_pins)):
         return ["fictional_identity_promoted_to_statutory_evidence"]
     return []
 
@@ -1281,7 +1286,7 @@ def assess_reviewed_norm_admission_v2(preparation, registry, policy, reviews, *,
         and row["status"] == "authenticated" for row in authority["reviews"])]
     if not _distinct_pair(current, keys):
         blockers.append("independent_review_roles_missing")
-    blockers.extend(_reviewed_identity_blockers(body, detached["policy"], detached["reviews"]))
+    blockers.extend(_reviewed_identity_blockers(body, detached["policy"], detached["reviews"], manifest))
     body_ref = {"artifact_id": body["component_id"], "sha256": prepared["declaration_sha256"]}
     evidence = detached["evidence_artifacts"]
     if evidence.get(body["component_id"]) != norm._wire(body):

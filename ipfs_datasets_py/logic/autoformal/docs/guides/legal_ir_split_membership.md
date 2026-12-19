@@ -118,6 +118,13 @@ outcome, and conflicting or unrecognized outcome fields keep separate
 counts. An empty cohort has unavailable rates. The validity score and
 selection receipts continue to use their existing checks.
 
+Decompiler term checks match whole words and phrases in alternative readings.
+For example, `mayor` supplies no evidence for a required or forbidden `may`.
+The exact authored reading can still satisfy a required fragment such as
+`conflict` in `conflicted`. Forbidden terms continue to apply to that reading.
+These are comparisons of reported prose. They leave interpretation and proof
+to their respective review and verification steps.
+
 When a prediction reports a citation's source ID, jurisdiction, URL
 or span, each reported value must agree with the selected reference.
 A matching row cannot clear a conflicting declaration for that label.

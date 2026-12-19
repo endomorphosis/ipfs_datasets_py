@@ -172,8 +172,11 @@ component, interpretation, governing context, source actors, units,
 historical aliases, document revisions, typed expression, definition
 evidence and versioned cross references. Assessment also checks the
 selected policy and process, participating reviewers, their keys and
-the evidence they cite. The latter check can block permitted uses
-and both masks even when all signatures authenticate.
+the evidence they cite. It checks the legal dependency identities in the
+signed manifest's root, source, revision, context and definition pins as
+well. An explicit fixture marker in any of those pins blocks permitted
+uses and both masks even when the signatures and current dependency
+observations otherwise pass.
 
 The checks recognize the fixture and fictional labels in structured
 IDs and versions, including `fixture:`, `fictional:`, `fictional-` and

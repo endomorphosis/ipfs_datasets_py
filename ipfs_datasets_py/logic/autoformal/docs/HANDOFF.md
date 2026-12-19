@@ -13738,6 +13738,14 @@ The reviewed rich-context screen uses the typed reader's default schema for deta
 
 Reviewed V4 replay checks the order of each component's rows against its saved stage. It checks archived stages and both endpoint receipts. A consistently readdressed intermediate receipt with reversed rows reproduced the earlier acceptance. Ordinary V4 and source-bound V5 continuation controls retain their existing stage identities.
 
+The external expert benchmark now checks complete words and phrases in alternate decompiler readings. A required or forbidden modal cannot match inside an unrelated word. Unicode normalization and the exact authored reading retain their existing role. The authored reading can meet its original required fragments, and forbidden terms still apply. Seven local baseline failures reproduced.
+
+The retained physical whole-norm type-capture reader now rejects Lean JSON errors from either exact selected module on stdout or stderr. It uses the same selected paths as the existing text diagnostic check. Foreign-module diagnostics and warnings remain outside that check. Four false acceptances reproduced on the published baseline. The local fixtures exercise retained observation checks without issuing a new proof receipt.
+
+Reviewed V2 and V3 admission now check explicit fictional identity markers in the signed legal dependency closure, including root, source, revision, context and definition pin keys. Passing signatures and current dependency observations remain distinct from statutory eligibility. The four baseline false acceptances involved matched revision or context pins. Ordinary pins, model-only diagnostics and fictional fixture admission keep their existing behavior.
+
+Deadline repair retains an explicitly directed calendar window's quantity, unit and trigger. It reuses the existing typed parser for complete authored strict and inclusive bounds and preserves named anchor types. Quoted examples stay opaque, and an unresolved suffix cannot supply a partial ordering. The existing business-day control retains its historical constraint identity.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer

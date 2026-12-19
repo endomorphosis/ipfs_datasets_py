@@ -1246,6 +1246,7 @@ def test_checked_release_type_capture_preserves_exact_retained_provenance(releas
 @pytest.mark.parametrize("diagnostic", [
     "type-error", "alias-error", "original-error", "probe-module-error",
     "source-module-error", "coded-error", "coded-prefix", "foreign-error", "warning", "coded-warning",
+    "json-probe-error", "json-source-error", "json-foreign-error", "json-warning",
 ])
 def test_checked_release_type_capture_refuses_errors_in_selected_inputs(
         stream, diagnostic, no_execution):
@@ -1266,13 +1267,28 @@ def test_checked_release_type_capture_refuses_errors_in_selected_inputs(
         "coded-warning": f"{source}:2:1: warning(lean.unusedVariables): unused variable",
         "foreign-error": f"Other/{probe}:{state['type_report_line']}:0: error: unrelated input",
         "warning": f"warning: {probe}:{state['type_report_line']}:0: the message mentions an error:",
+        "json-probe-error": json.dumps({
+            "severity": "error", "fileName": probe, "pos": {"line": 1, "column": 7}, "data": "import failed",
+        }),
+        "json-source-error": json.dumps({
+            "severity": "error", "fileName": "./" + source, "pos": {"line": 1, "column": 0},
+            "data": "declaration unavailable",
+        }),
+        "json-foreign-error": json.dumps({
+            "severity": "error", "fileName": "Other/" + probe, "pos": {"line": 1, "column": 0},
+            "data": "unrelated input",
+        }),
+        "json-warning": json.dumps({
+            "severity": "warning", "fileName": source, "pos": {"line": 1, "column": 0},
+            "data": "the message mentions an error:",
+        }),
     }[diagnostic]
     logs = {name: case[name] for name in ("stdout", "stderr")}
     logs[stream] += message.encode("utf-8") + b"\n"
     options = dict(case["options"], **{f"expected_{stream}_sha256": sha(logs[stream])})
     read = elaboration_native.read_checked_release_physical_whole_norm_type_capture_v2
 
-    if diagnostic in ("foreign-error", "warning", "coded-warning"):
+    if diagnostic in ("foreign-error", "warning", "coded-warning", "json-foreign-error", "json-warning"):
         observed = read(case["request"], case["files"], logs["stdout"], logs["stderr"], **options)
         assert observed["type_capture"] == canonical({case["request"].declaration_id: case["row"]})
         assert observed["provenance"]["authority"] == owner.AUTHORITY

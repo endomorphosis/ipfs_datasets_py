@@ -312,8 +312,9 @@ class ProofObligationExpectation:
 class DecompilerExpectation:
     """Expected decompiler surface behavior for an external benchmark packet.
 
-    Term rules govern scoring when supplied. Otherwise the output must match
-    the complete expected reading after the same case and Unicode normalization.
+    Term rules govern scoring when supplied. Alternative readings match whole
+    words and phrases. The exact expected reading can satisfy a required
+    fragment as authored, and forbidden terms still apply to that reading.
     """
 
     expected_reading: str = ""
@@ -1247,6 +1248,25 @@ def _decompiler_score(
     def term_key(value: str) -> str:
         return unicodedata.normalize("NFC", value).lower()
 
+    def word_component(character: str) -> bool:
+        # Some combining marks remain separate code points after NFC.
+        return character.isalnum() or character == "_" or unicodedata.category(character).startswith("M")
+
+    def contains_term(term: str, text: str) -> bool:
+        literal = term_key(term)
+        if not literal:
+            return False
+        word_start = word_component(literal[0])
+        word_end = word_component(literal[-1])
+        start = text.find(literal)
+        while start != -1:
+            end = start + len(literal)
+            if ((not word_start or start == 0 or not word_component(text[start - 1]))
+                    and (not word_end or end == len(text) or not word_component(text[end]))):
+                return True
+            start = text.find(literal, start + 1)
+        return False
+
     # Null and empty text are legacy absence markers. Preserve malformed values
     # as conflicts with supplied text, including falsy non-text values.
     outputs = {
@@ -1257,11 +1277,14 @@ def _decompiler_score(
     }
     output_conflict = len(outputs) > 1
     text = (next(iter(outputs)) or "") if len(outputs) == 1 else ""
-    missing_terms = tuple(term for term in expected.required_terms if term_key(term) not in text)
-    forbidden_hits = tuple(term for term in expected.forbidden_terms if term_key(term) in text)
+    same_reading = bool(text) and text == term_key(expected.expected_reading.strip())
+    missing_terms = tuple(term for term in expected.required_terms if not (
+        contains_term(term, text) or (same_reading and term_key(term) in text)
+    ))
+    forbidden_hits = tuple(term for term in expected.forbidden_terms if contains_term(term, text))
     reading_matches = None
     if not expected.required_terms and not expected.forbidden_terms:
-        reading_matches = bool(text) and text == term_key(expected.expected_reading.strip())
+        reading_matches = same_reading
 
     def reports_round_trip_success(observation: Any) -> bool:
         if type(observation) in (bool, int, float):

@@ -2735,3 +2735,48 @@ def test_reviewed_v3_statutory_review_identities(sibling, mixed_case, field):
         assert report["blockers"] == ["fictional_identity_promoted_to_statutory_evidence"]
         assert report["training_mask"] == report["evaluation_gold_mask"] == 0
         assert report["permitted_uses"] == [] and not report["semantic_use_eligible"]
+
+
+@pytest.mark.parametrize("domain", ["v2", "v3"])
+@pytest.mark.parametrize(("kind", "marker", "statutory", "blocked"), [
+    ("revision", "fixture:old-code-revision", True, True),
+    ("context", "fictional-application-context", True, True),
+    ("definition", "example:reviewed-definition", True, False),
+    ("source", "fixture:source-version", False, False),
+    ("model", "fixture:local-diagnostic-model", True, False),
+])
+def test_signed_admission_checks_statutory_dependency_pin_identities(
+        sibling, mixed_case, v2_saved, domain, kind, marker, statutory, blocked):
+    """All input bodies, signatures and asserted dependencies remain fictional."""
+    from ipfs_datasets_py.logic.autoformal import legal_graph_dependencies as deps
+
+    owner, case = (legacy, cloned(v2_saved[0])) if domain == "v2" else (sibling, mixed_case)
+    if statutory:
+        fixture.synthetic_reviewed_ids(case)
+    fixture.reviewed_refresh_manifest_v2(case)
+    manifest = case["manifest"]
+    artifacts = deepcopy(manifest["artifacts"])
+    pin = fixture.sha(b"fictional dependency evidence")
+    artifacts[1]["dependency_pins"][kind] = [{"key": marker, "sha256": pin}]
+    case["manifest"] = deps.build_dependency_manifest(
+        artifacts, manifest["edges"], expected_artifact_ids=manifest["expected_artifact_ids"],
+    )
+    case["observed_pins"] = dict(case["observed_pins"], **{kind: {marker: pin}})
+    prepare_admission = (owner.prepare_reviewed_norm_admission_v2 if domain == "v2"
+                         else owner.prepare_reviewed_norm_admission_v3)
+    case["preparation"] = prepare_admission(case["declaration"], **prepare_args(case))
+    refresh_signed_reviews(case, owner)
+    assert_signatures_valid(case)
+    assert all(claim["subject"]["dependency_manifest_sha256"] == case["manifest"]["manifest_sha256"]
+               for claim in case["reviews"])
+    if domain == "v2":
+        report = fixture.assess_reviewed_fixture_v2(owner, case)
+    else:
+        report = assess(owner, case)
+    assert report["review_authority"]["review_prerequisites_satisfied_under_selected_trust"]
+    assert report["semantic_use_eligible"] is not blocked
+    assert report["permitted_uses"] == ([] if blocked else case["declaration"]["permitted_uses"])
+    assert report["training_mask"] == report["evaluation_gold_mask"] == int(statutory and not blocked)
+    assert report["blockers"] == (["fictional_identity_promoted_to_statutory_evidence"] if blocked else [])
+    assert report["human_identity_and_competence_verified"] is False
+    assert report["corpus_admitted"] is False
