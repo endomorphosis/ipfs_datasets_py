@@ -173,6 +173,17 @@ def push_selected(worktree, url, commit, ref, current, child_pins=()):
     """Check the server's actual advertisement and preserve the repository's hook."""
     previous = os.fsdecode(git(worktree, "rev-parse", "--path-format=absolute", "--git-path",
                                "hooks/pre-push", raw=True).stdout.removesuffix(b"\n"))
+    pack_options = ()
+    if url.startswith(("http://", "https://")):
+        # Smart HTTP can still request a thin pack despite --no-thin.
+        # Disable delta search in a promisor store so it cannot demand
+        # missing old blobs as preferred bases.
+        promisor = git(worktree, "config", "--name-only", "--get-regexp",
+                       r"^(extensions\.partialclone|remote\..*\.promisor)$", check=False)
+        if promisor.returncode not in (0, 1):
+            raise Deferred("cannot inspect Git promisor configuration")
+        if promisor.returncode == 0:
+            pack_options = ("-c", "pack.window=0")
     # A normal fast-forward alone can succeed if a peer published an
     # intermediate ancestor between our preflight and this connection.
     expected = f"{commit} {commit} {ref} {current or '0' * 40}"
@@ -207,8 +218,9 @@ def push_selected(worktree, url, commit, ref, current, child_pins=()):
             encoding="utf-8", errors="surrogateescape",
         )
         guard.chmod(0o700)
-        return git(worktree, "-c", f"core.hooksPath={hooks}", "push", "--porcelain",
-                   "--no-follow-tags", "--recurse-submodules=no", url, f"{commit}:{ref}",
+        return git(worktree, "-c", f"core.hooksPath={hooks}", *pack_options,
+                   "push", "--porcelain", "--no-thin", "--no-follow-tags", "--recurse-submodules=no",
+                   url, f"{commit}:{ref}",
                    check=False)
 
 
