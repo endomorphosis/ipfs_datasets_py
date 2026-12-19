@@ -11128,6 +11128,120 @@ def compare_effect_languages(loaded,rows):
     return value
 
 
+
+_EFFECT_FEEDBACK_LOCK = "6115fef8264fd7e2866db25a1f8a7c5aa6ebd557c8d943406c2ca3a00672b89b"
+_EFFECT_FEEDBACK_ROOT = "effects/v1/feedback/"
+
+
+def _effect_public_metadata(base):
+    """Load a fixed choice. Never infer authority from a mutable directory or rank on a test set."""
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy as pointer
+
+    root = Path(base).absolute()/_EFFECT_FEEDBACK_ROOT
+    def read(key,digest):
+        raw = pointer._read(root/key,bound=1<<16)
+        require(sha(raw)==digest,"different provision feedback catalog")
+        return json.loads(raw)
+    lock = read("lock.json",_EFFECT_FEEDBACK_LOCK)
+    selection = read("selection.json",lock["selection_sha256"])
+    arm = selection["arms"][selection["winner"]]
+    index = _effect_catalog(base)
+    parent = index["checkpoints"][_EFFECT_SCALE]
+    require(lock["schema"]=="legal-uslm-effect-lock/v1" and lock["winner"]==selection["winner"]
+            and lock["weights"]==arm["weights"] and lock["checkpoint_sha256"]==arm["checkpoint_sha256"]
+            and lock["cohort_sha256"]==selection["manifest_sha256"]==index["manifest_sha256"]
+            and lock["cache_sha256"]==selection["cache_sha256"]
+            and parent["checkpoint_sha256"]==selection["arms"]["frozen"]["checkpoint_sha256"]
+            and parent["weights"]==selection["arms"]["frozen"]["weights"]
+            and not selection["canary_read"] and not selection["holdout_read"] and not lock["protected_inference"]
+            and set(lock["arms"])==set(selection["arms"])=={"frozen","matched","checked","half"}
+            and selection["retention"][lock["winner"]]["eligible"],"changed provision checkpoint selection")
+    return lock,selection
+
+
+def _effect_feedback_release(base,arm):
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_feedback as fb
+
+    lock,selection = _effect_public_metadata(base)
+    parent, = _effect_release(base,_EFFECT_SCALE)
+    if arm=="locked":
+        arm = lock["winner"]
+    require(arm in lock["arms"],"unknown provision feedback arm")
+    if arm=="frozen":
+        return [parent]
+    entry = selection["arms"][arm]
+    update = dict(path=_EFFECT_FEEDBACK_ROOT+arm+".json",schema=fb.SCHEMA,kind="paired_feedback",family="effect",
+                  sha256=entry["checkpoint_sha256"],state_sha256=entry["weights"],hidden_size=entry["hidden"],
+                  parent_sha256=parent["sha256"],pairs_sha256=parent["pairs_sha256"],
+                  evidence_sha256=selection["evidence_sha256"])
+    require(entry["training"]["training_pairs_sha256"]==parent["pairs_sha256"],
+            "different provision training pairs")
+    return [update,parent]
+
+
+def replay_effect_feedback(directory, *, out):
+    """Reproduce two CPU optimizations and the interpolation using archived training-only choices.
+
+    The pin binds the case certificates. This does not run Lean again. Compare
+    the tensor identities independently of run times and wrapper metadata.
+    """
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_feedback as fb
+    import torch
+
+    base, out = Path(directory).absolute(), Path(out).absolute()
+    require(not out.exists() and out.resolve()==out and base.resolve()==base and base not in out.parents
+            and torch.get_num_threads()==1,"fresh external output and one CPU thread required")
+    lock,selection = _effect_public_metadata(base)
+    root = base/_EFFECT_FEEDBACK_ROOT
+    def read(key,digest,bound=65536):
+        raw = fb.pointer._read(root/key,bound=bound)
+        require(sha(raw)==digest,"different provision feedback evidence")
+        return json.loads(raw)
+    plan = read("design.json",selection["design_sha256"])
+    cert = read("certificates.json",selection["evidence_sha256"],8<<20)
+    cohorts = _effect_training_files(base)
+    rows,train = cohorts["train"]
+    parent = load_effect_scale(base,_EFFECT_SCALE)
+    choices = cert["choices"]
+    require(plan["manifest_sha256"]==lock["cohort_sha256"] and plan["checkpoint"]==parent["descriptor"]["sha256"]
+            and plan["scale_index"]==_EFFECT_SCALE_INDEX and not plan["holdout_read"] and not plan["canary_read"]
+            and plan["cache_sha256"]==lock["cache_sha256"]==cert["cache_sha256"]
+            and cert["design_sha256"]==selection["design_sha256"] and cert["counts"]==selection["comparisons"]
+            and cert["choices_sha256"]==sha(fb.raw(choices))
+            and set(cert["cases"])=={r["id"] for r in rows} and len(rows)==plan["train"]
+            and len(cohorts["validation"][0])==plan["validation"]
+            and {c["id"] for c in choices}=={i+"/"+d for i,c in cert["cases"].items()
+                 if c["status"]=="used" for d in ("encode","decode")} and len(choices)==cert["counts"]["used"]*2
+            and all(len(set([c["target"],*c["rejected"]]))==3 and c["reward"]==1.0 for c in choices),
+            "changed provision feedback population")
+    options = dict(parent_descriptor=parent["descriptor"],evidence_sha256=selection["evidence_sha256"])
+    out.mkdir()
+    candidates = _matched_candidates(train,choices,options,out,plan["update_rate"],plan["epochs"],
+                                     plan["reward_weight"],plan["seed"])
+    results = {}
+    for name,desc in candidates.items():
+        state = fb.load_update(desc,**options)
+        expected = selection["arms"][name]
+        history = state["training"]
+        if name=="half":
+            require(history["control"]==candidates["matched"]["sha256"]
+                    and history["treatment"]==candidates["checked"]["sha256"]
+                    and history["coefficient"]==0.5,"different blend")
+        else:
+            require(history["choices_sha256"]==cert["choices_sha256"] and
+                    history["schedule_sha256"]==expected["training"]["schedule_sha256"],"different update schedule")
+        require(history["updates"]==expected["training"]["updates"] and not history["evaluation_used_for_updates"],
+                "different provision updates")
+        result = dict(descriptor=desc,weights=history["final_state_sha256"],reference=expected["weights"],
+                      exact_weights=history["final_state_sha256"]==expected["weights"],updates=history["updates"],
+                      validation=score_paired(dict(state,profile="effect"),"effect",*cohorts["validation"]))
+        results[name] = result
+        source._snapshot_write(out/(name+".json"),wire(result))
+    return dict(profile="effect",winner=lock["winner"],results=results,checkpoint_sha256=lock["checkpoint_sha256"],
+                holdout_read=False,canary_read=False,model_promoted=False,proof_reexecuted=False,
+                exact_weights=all(x["exact_weights"] for x in results.values()),**_LIMITS)
+
+
 # Offline routes for the published USLM 119-102 paired evaluation checkpoints.
 # These hashes name the public catalog bytes. The files can be downloaded
 # independently without trusting a mutable Hub revision or unpickling data.
@@ -11178,7 +11292,7 @@ def _collection_release(base):
     return [selected,parent]
 
 
-def paired_release_files(directory, profile):
+def paired_release_files(directory, profile, *, feedback_arm=None):
     """Resolve just the selected model and its load-time dependencies.
 
     A continuation is self-contained. A checked update needs the actual parent
@@ -11188,6 +11302,9 @@ def paired_release_files(directory, profile):
     from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_feedback as fb
 
     base = Path(directory).absolute()
+    if feedback_arm is not None:
+        require(profile=="effect","feedback selection requires the effect profile")
+        return _effect_feedback_release(base,feedback_arm)
     if profile == "collection":
         return _collection_release(base)
     if profile == "effect":
@@ -11214,10 +11331,10 @@ def paired_release_files(directory, profile):
     return lineage
 
 
-def load_paired_release(directory, profile, *, overlay=None):
+def load_paired_release(directory, profile, *, overlay=None, feedback_arm=None):
     """Load pinned JSON weights on CPU. No downloads, solver or external model calls."""
     base = Path(directory).absolute()
-    selected = paired_release_files(base, profile)
+    selected = paired_release_files(base, profile, feedback_arm=feedback_arm)
     parent = _load_paired_records(base, selected[0], selected)
     if profile == "collection":
         require("useBoundary" in parent["config"]["vocabulary"], "missing collection edge marker")
@@ -12705,7 +12822,7 @@ def score_paired(loaded, profile, rows, examples):
 
 def train_paired_release(directory, profile, *, train_file, validation_file, output,
                          train_limit=16, validation_limit=4, train_offset=0, validation_offset=0,
-                         previous=None, **settings):
+                         previous=None, feedback_arm=None, **settings):
     """Fit a fresh overlay and replay validation without passing targets to inference."""
     from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_adapter as adapter
 
@@ -12713,7 +12830,8 @@ def train_paired_release(directory, profile, *, train_file, validation_file, out
     validation = read_paired_examples(validation_file, profile, split="validation",
                                       limit=validation_limit, offset=validation_offset)
     _check_paired_splits(train, validation)
-    parent = load_paired_release(directory, profile)
+    parent = (load_paired_release(directory, profile) if feedback_arm is None else
+              load_paired_release(directory, profile, feedback_arm=feedback_arm))
     start = parent if previous is None else adapter.load(parent, **previous, profile=profile)
     before = score_paired(start, profile, *validation)
     child = adapter.fit(parent, train[1], profile=profile, previous=previous, output=output, **settings)
@@ -12923,6 +13041,8 @@ def _paired_cli(argv=None):
     parser = argparse.ArgumentParser(description="Offline U.S. Code paired decoders")
     parser.add_argument("--model-dir", type=Path, required=True, help="directory containing checkpoints/")
     parser.add_argument("--profile", choices=(*_FILES_PROFILES,"collection","effect"), required=True)
+    parser.add_argument("--feedback-arm",choices=("locked","matched","checked","half","frozen"),
+                        help="effect only, default without this option is the original scale model")
     parser.add_argument("--overlay", type=Path)
     parser.add_argument("--overlay-sha256")
     sub = parser.add_subparsers(dest="action", required=True)
@@ -12946,6 +13066,8 @@ def _paired_cli(argv=None):
             item.add_argument("--reading", choices=("opaque","coordinated"))
             item.add_argument("--lean-out", type=Path)
     check = sub.add_parser("score")
+    update = sub.add_parser("replay-feedback",help="reproduce both provision updates and the half delta")
+    update.add_argument("--output",type=Path,required=True)
     replay = sub.add_parser("retrain", help="replay the collection or effect CPU training recipe")
     replay.add_argument("--from-scratch", action="store_true", help="include the first training pass")
     replay.add_argument("--output", type=Path, required=True)
@@ -12968,14 +13090,20 @@ def _paired_cli(argv=None):
     try:
         require((args.overlay is None) == (args.overlay_sha256 is None), "supply both overlay and SHA256")
         extra = None if args.overlay is None else dict(path=args.overlay,sha256=args.overlay_sha256)
+        arm = args.feedback_arm
+        require(arm is None or (profile=="effect" and args.action not in ("retrain","replay-feedback")),
+                "feedback selection is for effect inference, scoring or fine-tuning")
         if args.action == "files":
             require(extra is None, "files describes the pretrained parent only")
-            for row in paired_release_files(directory, profile):
+            for row in paired_release_files(directory, profile, feedback_arm=arm):
                 print(row["path"])
             return 0
         import torch
         torch.set_num_threads(1)
-        if args.action == "retrain":
+        if args.action == "replay-feedback":
+            require(profile=="effect" and extra is None,"replay-feedback requires a plain provision base")
+            result = replay_effect_feedback(directory,out=args.output)
+        elif args.action == "retrain":
             require(profile in ("collection","effect") and extra is None, "retrain expects a collection or effect base")
             replay_fn = replay_effect_scale if profile == "effect" else replay_collection_training
             result = replay_fn(directory,out=args.output,from_scratch=args.from_scratch)
@@ -12983,10 +13111,10 @@ def _paired_cli(argv=None):
             result = train_paired_release(directory, profile, train_file=args.train,
                 validation_file=args.validation, train_limit=args.train_limit, validation_limit=args.validation_limit,
                 train_offset=args.train_offset, validation_offset=args.validation_offset,
-                previous=extra, output=args.output, epochs=args.epochs, batch_size=args.batch_size,
+                previous=extra, feedback_arm=arm, output=args.output, epochs=args.epochs, batch_size=args.batch_size,
                 learning_rate=args.learning_rate, seed=args.seed, scope=args.scope)
         else:
-            state = load_paired_release(directory, profile, overlay=extra)
+            state = load_paired_release(directory, profile, overlay=extra, feedback_arm=arm)
             if args.action == "score":
                 data = read_paired_examples(args.validation, profile, split="validation",
                                             limit=args.validation_limit, offset=args.validation_offset)

@@ -129,6 +129,40 @@ def test_provision_scale_is_pinned_and_the_development_choice_is_not_a_fallback(
 
 
 
+def test_provision_user_can_reopen_the_selected_checkpoint_without_silently_switching_arms(tmp_path,monkeypatch):
+    folder = tmp_path/p._EFFECT_FEEDBACK_ROOT
+    folder.mkdir(parents=True)
+    arm = dict(weights="1"*64,checkpoint_sha256="2"*64,hidden=32,training=dict(training_pairs_sha256="3"*64))
+    parent = dict(arm,weights="a"*64,checkpoint_sha256="b"*64)
+    names = ["frozen","matched","checked","half"]
+    selection = dict(winner="matched",arms={x:arm if x!="frozen" else parent for x in names},
+                     cache_sha256="c"*64,manifest_sha256="4"*64,retention={"matched":{"eligible":True}},
+                     canary_read=False,holdout_read=False,evidence_sha256="5"*64)
+    control = dict(schema="legal-uslm-effect-lock/v1",winner="matched",cohort_sha256=selection["manifest_sha256"],
+                   weights=arm["weights"],checkpoint_sha256=arm["checkpoint_sha256"],protected_inference=False,
+                   arms=names,cache_sha256=selection["cache_sha256"],selection_sha256=p.sha(p.wire(selection)))
+    (folder/"lock.json").write_bytes(p.wire(control))
+    (folder/"selection.json").write_bytes(p.wire(selection))
+    monkeypatch.setattr(p,"_EFFECT_FEEDBACK_LOCK",p.sha(p.wire(control)))
+    monkeypatch.setattr(p,"_effect_catalog",lambda _:dict(checkpoints={p._EFFECT_SCALE:parent},manifest_sha256="4"*64))
+    baseline = dict(sha256=parent["checkpoint_sha256"],pairs_sha256="3"*64)
+    monkeypatch.setattr(p,"_effect_release",lambda *_:[baseline])
+    for key in ("locked","matched","half","checked"):
+        entry,original = p.paired_release_files(tmp_path,"effect",feedback_arm=key)
+        assert original==baseline and entry["parent_sha256"]==baseline["sha256"]
+        assert entry["path"]==p._EFFECT_FEEDBACK_ROOT+("matched" if key=="locked" else key)+".json"
+        assert entry["evidence_sha256"]==selection["evidence_sha256"]
+    assert p.paired_release_files(tmp_path,"effect",feedback_arm="frozen")==[baseline]
+    with pytest.raises(ValueError,match="feedback selection"):
+        p.paired_release_files(tmp_path,"ground",feedback_arm="locked")
+    with pytest.raises(ValueError,match="unknown provision"):
+        p.paired_release_files(tmp_path,"effect",feedback_arm="../elsewhere")
+    (folder/"selection.json").write_bytes(p.wire(selection)+b" ")
+    with pytest.raises(ValueError,match="feedback catalog"):
+        p.load_paired_release(tmp_path,"effect",feedback_arm="locked")
+    assert p.paired_release_files(tmp_path,"effect")==[baseline]
+
+
 def test_provision_finite_language_is_not_greedy_or_a_hardwired_modal_label(monkeypatch):
     original = "Nothing in this section shall be construed to require filing."
     stream,table,options,term = p._effect_language(original,"encode")
