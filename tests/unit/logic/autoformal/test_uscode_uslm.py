@@ -307,6 +307,65 @@ def test_surface_coordination_keeps_every_byte_or_abstains():
             u.list_boundaries(seq)
 
 
+def _branch(tmp_path, content):
+    data = DOC[:DOC.index(b"<chapeau>")] + content.encode() + DOC[DOC.index(b"</section>"):]
+    rows = parse(data)
+    raw = b"".join(map(u.wire,rows))
+    (tmp_path/"usc01.xml.jsonl").write_bytes(raw)
+    entry = {"member":"usc01.xml","rows_sha256":u.sha(raw),"xml_sha256":u.sha(data),
+             "counts":{"blocks":sum("block" in b for b in rows)}}
+    items = {v.row["block"]:(v,) for v in u.contexts(tmp_path,entry)}
+    return u.branch_structure(items[1][0],u._list_contexts(tmp_path,entry),items)
+
+
+def test_branch_records_silent_levels_and_resumptions(tmp_path):
+    text = """<chapeau>For this paragraph—</chapeau>
+    <paragraph>
+      <subparagraph><content>é; or</content></subparagraph>
+      <subparagraph><content>b; and</content></subparagraph>
+    </paragraph>
+    <paragraph><chapeau>An object that—</chapeau>
+      <subparagraph><content>is new.</content></subparagraph>
+      <subparagraph><content>is clean.</content></subparagraph>
+      <continuation>Until July.</continuation>
+    </paragraph>
+    <continuation>After notice.</continuation>"""
+    group = _branch(tmp_path,text)
+    assert group["status"]=="mapped"
+    assert [v["block"] for v in group["pieces"]]==list(range(1,9))
+    assert group["pieces"][1]["size"]==[5,6]
+    layout=u.branch_layout(group["vertices"])
+    slots,n=u.branch_positions(layout)
+    assert n==8 and slots[1]["opening"] is None
+    assert [r["projection"] for r in slots if r["children"]]==[[0,2,6,7],[0,1,2],[3,4,5,6]]
+    group["vertices"][1]["stop"]+=1
+    with pytest.raises(ValueError,match="shifted"):
+        u.branch_layout(group["vertices"])
+    for old,new,gap in [
+        ("é; or","", "empty_or_untrimmed"),
+        ("<paragraph>",'<paragraph status="repealed">',"owner_or_status"),
+        ("<paragraph>","<paragraph><continuation>Early.</continuation>","noncontiguous"),
+        ("<paragraph>","<paragraph><content>Separate.</content>","other_parent_text"),
+    ]:
+        refused=_branch(tmp_path,text.replace(old,new,1))
+        assert refused["status"]=="open" and refused["gap"]==gap
+        assert not refused["pieces"] and not refused["vertices"]
+
+
+@pytest.mark.parametrize("layout", [
+    [], [[2,False,False],[0,False,False],[0,False,False]],
+    [[2,True,False],[0,True,False],[0,False,False]],
+    [[2,True,False],[0,False,False],[0,False,True]],
+    [[2,True,False],[0,False,False],[0,False,False],[0,False,False]],
+    [[1,True,False],[0,False,False],[0,False,False]],
+    [[2,1,False],[0,False,False],[0,False,False]],
+    [[2,True,False],[0,False,False],[2,False,False]],
+])
+def test_branch_layout_rejects_a_lost_or_invented_line(layout):
+    with pytest.raises(ValueError):
+        u.branch_positions(layout)
+
+
 def test_nested_ends_with_different_levels_and_order(tmp_path):
     raw = (DOC[:DOC.index(b"<chapeau>")] + """
     <chapeau>The term “item” means—</chapeau>

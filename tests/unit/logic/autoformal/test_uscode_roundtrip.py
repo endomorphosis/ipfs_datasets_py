@@ -8,6 +8,64 @@ from ipfs_datasets_py.logic.autoformal import legal_source_family_lake as lake
 from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_paired_copy as pointer
 
 
+def _branch_case():
+    leaf = [0,False,False]
+    shape = [[2,True,True],[2,False,False],leaf,leaf,[2,True,True],leaf,leaf]
+    words = 'For this purpose—\nfish; or\npear; and\nan “item” that—\nremains dry.\nweighs "é".\nUntil July.\nAfter notice.'
+    return shape, words
+
+
+def test_nested_collection_endpoint_does_not_leak_the_outer_operator():
+    layout,text = _branch_case()
+    views = p.branch_inputs(layout,text)
+    assert views[0] == "For this purpose—\n pear; and\n Until July.\nAfter notice."
+    term = p.branch_reference(layout,text)
+    assert p.branch_prose(term) == text
+    shape,terms = p.parse_branch_term(term)
+    assert shape == layout
+    assert [p.parse_collection_term(v)[-1] for v in terms] == ["and","or",None]
+    # A wrong operator can still reconstruct. Reject it separately at scoring.
+    changed = term.replace(".conjunction", ".disjunction", 1)
+    assert p.branch_prose(changed) == text and changed != term
+    for value in (term+" ",term.replace('pear', 'plum',1),
+                  term.replace('true','false',1), term+"\n#eval 1",
+                  term.replace('(2,','(02,',1),term.replace("collectionOf", "bad",1)):
+        with pytest.raises(ValueError):
+            p.parse_branch_term(value)
+    with pytest.raises(ValueError):
+        p.branch_reference(layout,text+"\nExtra")
+    with pytest.raises(ValueError):
+        p.branch_reference(layout,text.replace("pear; and","pear; plus"))
+
+
+def test_branch_free_generation_has_no_reference_or_fallback(monkeypatch):
+    layout,text = _branch_case()
+    term = p.branch_reference(layout,text)
+    _,terms = p.parse_branch_term(term)
+    views = p.branch_inputs(layout,text)
+    model = {"profile":"collection","descriptor":{"sha256":"a"*64},"training":{"final_state_sha256":"b"*64}}
+    outputs = dict(zip(views+terms, terms+views, strict=True))
+    calls = []
+    def fake(loaded,profile,values,direction):
+        assert loaded is model and profile=="collection" and len(values)<=2
+        calls.extend(values)
+        return [dict(generated=outputs[v] is not None,value=outputs[v],
+                     target_access=False,teacher_forcing=False,fallback_used=False) for v in values]
+    monkeypatch.setattr(p,"predict_paired_batch",fake)
+    def infer():
+        return p.predict_branches(model, [(layout,text)], "encode", batch_size=2)[0]
+    assert infer()["value"]==term and calls==views
+    rows=p.predict_branches(model,[term,term+" trailing"],"decode",batch_size=2)
+    assert rows[0]["value"]==text and calls==views+terms
+    assert rows[1]["status"]=="unsupported_input" and not rows[1]["parts"]
+    outputs[views[1]]=terms[1].replace("pear","plum")
+    assert infer()["status"]=="inconsistent_projection"
+    outputs[views[1]]=None
+    assert infer()["status"]=="incomplete_projection"
+    outputs[views[1]]=terms[1].replace(".disjunction",".conjunction")
+    assert infer()["value"]!=term
+
+
 @pytest.mark.parametrize("text,head,verb,channel,direction,mode", [
     ("Nothing in this section shall prohibit a separate order.",
      "this section", "prohibit", "direct", "exclusion", "NShall"),

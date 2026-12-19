@@ -8,6 +8,61 @@ from ipfs_datasets_py.logic.autoformal import uscode_proof_feedback as pr
 
 
 
+def test_branch_source_match_is_independent_of_prose_and_cycle():
+    from copy import deepcopy
+    row = dict(id="usc01.xml:1",split="train",text_sha256="b"*64,reference_sha256="a"*64,
+               layout=[[2,True,False],[0,False,False],[0,False,False]])
+    def done(pin):
+        return dict(status="generated",local=["generated"],output_sha256=pin)
+    checks = dict(forward=True,reverse=True,prose_cycle=True,term_cycle=True,both=True,four=True)
+    sample = dict(id=row["id"],split=row["split"],checks=checks,
+                  source_sha256=pr.sha(pr.wire(row)),forward=done("a"*64),reverse=done("b"*64),
+                  prose_cycle=done("b"*64),term_cycle=done("a"*64))
+    assert pr._branch_match(row,sample)
+    for key in ("source_sha256","id","split","term_cycle"):
+        changed=deepcopy(sample)
+        if key=="term_cycle":
+            del changed[key]
+        else:
+            changed[key]="wrong"
+        with pytest.raises(ValueError):
+            pr._branch_match(row,changed)
+    wrong = deepcopy(sample)
+    wrong["forward"].update(attempt="copied with wrong connector",
+                            output_sha256=pr.sha(b"copied with wrong connector"))
+    with pytest.raises(ValueError,match="mismatched"):
+        pr._branch_match(row,wrong)
+    wrong["checks"].update(forward=False,both=False,four=False)
+    assert not pr._branch_match(row,wrong)
+    wrong["forward"]["attempt"]=""
+    with pytest.raises(ValueError,match="lost"):
+        pr._branch_match(row,wrong)
+
+
+def test_branch_unit_renders_the_parse_and_translation_with_escaped_literals():
+    p = pr.pairs
+    layout = [[2,True,False],[0,False,False],[0,False,False]]
+    text = 'The rule applies to—\nan unsafe road;\na café.'
+    term = p.branch_reference(layout,text)
+    vertices = p.source.branch_positions(layout)[0]
+    row = dict(id="usc01.xml:1",layout=layout,vertices=vertices,reference=term,status="candidate",
+               reference_sha256=pr.sha(term.encode()),text=text,text_sha256=pr.sha(text.encode()))
+    shard = p._branch_unit([(row,term,False)],1)
+    assert len(shard["paths"])==2 and "#print axioms realized" in shard["source"]
+    assert "theorem translated" in shard["source"] and "emitted.tree choose = some" in shard["source"]
+    assert "unsafe" not in shard["source"] and "unsafe" in shard["expected"].decode()
+    assert "(choose 0)" in shard["source"]
+    loc,=shard["locations"]
+    assert loc["origin"]=="rule" and loc["cases"]==loc["completions"]==2
+    assert loc["observation_sha256"]==pr.sha(shard["expected"])
+    assert loc["roles"]==["alternative"] and shard["message"]=="checked branch alternatives\n"
+    assert loc["line_sha256"]==pr.sha(shard["source"].splitlines(keepends=True)[loc["line"]-1].encode())
+    with pytest.raises(ValueError,match="unbound"):
+        p._branch_unit([(row,term,True),(row,term,True)],2)
+    with pytest.raises(ValueError,match="unbound"):
+        p._branch_unit([(row,term.replace(".unspecified",".conjunction"),True)],2)
+
+
 def test_provision_frame_links_do_not_select_a_meaning_or_fix_a_forecast():
     p = pr.pairs
     text = "Nothing in this section shall be construed to restrict access."

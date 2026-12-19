@@ -6846,6 +6846,176 @@ _COLLECTION_ITEMS = "8f38f057e48cedf273ae5adb96264292e83c19dd624ef83d3ed336fd19b
 _COLLECTION_NOMINALS = "92481b77f0852e13b5fa37cd90f87297abf5ad11d6780489da80f17fa8106a36"
 
 
+_BRANCH_INPUTS = "5a5374fb9302111225e866409085c615b27b67a6fbee03fe5a0c7269e4351cfd"
+_BRANCH_FORECASTS = "aec3d267ad23f71e06ebdfca0dac5ec47bba86882e0c0370356f68b9d864800b"
+_BRANCH_PROTOCOL = "802c4ac45ca4129fb71f78a11d21bd847292715d7e5fd4c83ba30e8aa200193b"
+
+
+def _branch_forecast_index(directory):
+    """Pinned observations from the frozen collection model, including incomplete and inconsistent views."""
+    from . import uscode_definitions as d
+
+    summary = d._pinned_json(directory/"summary.json",_BRANCH_FORECASTS)
+    lock = d._pinned_json(directory/"protocol.json",_BRANCH_PROTOCOL)
+    require(summary["protocol"] == _BRANCH_PROTOCOL and lock["anchor"] == _BRANCH_INPUTS and
+            lock["profile"] == "collection" and lock["target_access"] is lock["training"] is False,
+            "wrong branch model or batch plan")
+    index = {}
+    for label in lock["order"]:
+        name = label or "unbound"
+        path, report = directory/(name+".jsonl"), summary["splits"][name]
+        require(path == path.resolve() and file_sha(path) == report["sha256"], "changed branch predictions")
+        start = len(index)
+        with path.open("rb") as f:
+            for line in f:
+                item = json.loads(line)
+                require(item["split"] == label and item["lock"] == _BRANCH_PROTOCOL
+                        and item["id"] not in index and line == wire(item), "wrong branch stratum")
+                index[item["id"]] = item
+        require(len(index)-start == report["counts"]["roots"], "incomplete branch prediction stratum")
+    return index,summary,lock
+
+
+def _branch_match(row, forecast):
+    """Verify exact term and exact wording independently. No credit for successful prose alone."""
+    require(row["id"]==forecast["id"] and row["split"]==forecast["split"]
+            and forecast["source_sha256"]==sha(wire(row)), "foreign branch prediction")
+    checks = forecast["checks"]
+    for key,expected in (("forward","reference_sha256"), ("reverse","text_sha256"),
+                         ("prose_cycle","text_sha256"), ("term_cycle","reference_sha256")):
+        present = (key in ("forward","reverse") or
+                   forecast["forward" if key=="prose_cycle" else "reverse"]["status"]=="generated")
+        require((key in forecast)==present, "missing or extra branch observation")
+        item = forecast.get(key,{})
+        exact = present and item["status"]=="generated" and item["output_sha256"]==row[expected]
+        require(checks[key] is exact, "mismatched branch comparison")
+        if present:
+            require(len(item["local"]) == sum(bool(r[0]) for r in row["layout"])
+                    and (not exact or all(v=="generated" for v in item["local"])),
+                    "missing branch view")
+            if not exact:
+                value = item["attempt"]
+                require((None if value is None else sha(value.encode())) == item["output_sha256"]
+                        and (value is not None)==(item["status"]=="generated"), "lost failed prediction")
+    require(checks["both"] is (checks["forward"] and checks["reverse"])
+            and checks["four"] is (checks["both"] and checks["term_cycle"] and checks["prose_cycle"]),
+            "branch outcome mismatch")
+    return checks["forward"]
+
+
+def _branch_population(directory, forecast, batch_size):
+    """Every supported occurrence receives its own declaration, including explicit rule fallback."""
+    from . import uscode_definitions as d, corpus_index
+
+    manifest = d._pinned_json(directory/"summary.json",_BRANCH_INPUTS)
+    path = directory/"sources.jsonl"
+    require(manifest["prior"]==corpus_index._BRANCH_PRIOR and path==path.resolve() and
+            file_sha(path)==manifest["source_sha256"], "different branch sources")
+    groups, enrolled = [], set()
+    with path.open("rb") as f:
+        for line in f:
+            row = json.loads(line)
+            require(line==wire(row) and row["id"] not in enrolled, "noncanonical or repeated branch source")
+            enrolled.add(row["id"])
+            if row["status"] != "candidate":
+                require(row["status"] in ("open","unsupported") and row["id"] not in forecast,
+                        "unexpected branch prediction")
+                continue
+            obs = forecast.pop(row["id"],None)
+            require(obs is not None,"missing branch prediction")
+            matched = _branch_match(row,obs)
+            groups.append(((row,row["reference"],matched),obs))
+            if len(groups)==batch_size:
+                yield groups
+                groups = []
+    require(not forecast and len(enrolled) == manifest["counts"]["roots"], "incomplete branch population")
+    if groups:
+        yield groups
+
+
+def _branch_index_rows(batch, locations, counts, added):
+    for ((source,_,matched),obs), site in zip(batch, locations, strict=True):
+        require(site["id"] == source["id"] and site["source_sha256"] == sha(wire(source))
+                and site["origin"]==("exact_prediction" if matched else "rule"), "wrong branch index row")
+        counts["declarations"] += 1
+        counts[site["origin"]] += 1
+        counts["views"] += len(site["roles"])
+        counts["cases"] += site["cases"]
+        counts["unmarked"] += site["roles"].count("alternative")
+        counts["ambiguous"] += site["completions"] > 1
+        counts["comparisons"] += len(site["roles"])*site["cases"]
+        for k in ("alternative","control"):
+            counts[k] += site["cases"]*site["roles"].count(k)
+        checks = obs["checks"]
+        require(not checks["both"] or matched, "unchecked branch operator")
+        for k in ("all","forward","reverse","both","four"):
+            if k=="all" or checks[k]:
+                added[k].update(t["id"] for t in source["targets"])
+        yield wire(dict(site,split=source["split"],checks=checks,targets=source["targets"],
+                        text_sha256=source["text_sha256"],layout_sha256=source["layout_sha256"],
+                        forecast_sha256=sha(wire(obs)),meaning_selected=False,statutory_force_verified=False))
+
+
+def check_branch_corpus(directory, *, forecast, proof, proof_sha256, rebuilt, rebuilt_sha256,
+                        lake_executable, out, batch_size=128):
+    """Elaborate mixed list declarations and replay paired witnesses from local source-built objects.
+
+    A conditional interpretation proof is paired with a separate parse
+    equality for *all* choices. Missing connectors remain parameters.
+    The native reader also checks source words, counts and concrete rivals.
+    """
+    from collections import Counter,defaultdict
+    from . import uscode_definitions as d, uscode_uslm as u, corpus_index, legal_relational_contrast
+    from ...optimizers.logic_theorem_optimizer import uscode_archive_resume as custody
+
+    out = custody._canonical(out,existing=False)
+    require(type(batch_size) is int and 1 <= batch_size <= 256 and not out.exists() and
+            all(custody._canonical(p,directory=True) not in out.parents
+                for p in (directory,forecast,proof,rebuilt)), "new branch output required")
+    models, summary, protocol = _branch_forecast_index(forecast)
+    require(proof_sha256 == d._USLM_PROOF_SOURCE, "wrong branch corpus proof library")
+    checked = d.local_rebuilt_corpus(proof,manifest_sha256=proof_sha256,rebuilt=rebuilt,
+                                    rebuilt_sha256=rebuilt_sha256,lake_executable=lake_executable)
+    owners = (pairs,d,u,corpus_index,legal_relational_contrast)
+    def producers():
+        return {__name__:file_sha(Path(__file__)),**{m.__name__:file_sha(Path(m.__file__)) for m in owners}}
+    plan = dict(schema="legal-uslm-composed-collection/v1",sources=_BRANCH_INPUTS,
+                forecasts=_BRANCH_FORECASTS,protocol=_BRANCH_PROTOCOL,profile=protocol["profile"],
+                checkpoint_sha256=protocol["checkpoint_sha256"],state_sha256=protocol["state"],
+                proof_sha256=proof_sha256,rebuilt_sha256=rebuilt_sha256,batch_size=batch_size,
+                producers=producers(),toolchain=checked["receipt"]["toolchain"],
+                binaries=checked["receipt"]["binaries"],prior_sha256=corpus_index._BRANCH_PRIOR)
+    out.mkdir(exist_ok=False)
+    u._snapshot_write(out/"plan.json",wire(plan))
+    base = pairs._branch_library()
+    shared,compiled = _check_group_unit(checked,checked["inputs"],base,out/base["module"])
+    imports = {**checked["inputs"],**compiled}
+    results,counts,added = [shared],Counter(),defaultdict(set)
+    with (out/"index.jsonl").open("xb") as stream:
+        for n,batch in enumerate(_branch_population(directory,models,batch_size),1):
+            unit = pairs._branch_unit([pair for pair,_ in batch],n)
+            result,_ = _check_group_unit(checked,imports,unit,out/unit["module"])
+            require(result["rows"]==len(batch) and result["axiom_reports"]==2*len(batch),
+                    "incomplete branch proof")
+            results.append(result)
+            stream.writelines(_branch_index_rows(batch,unit["locations"],counts,added))
+            stream.flush()
+    unique = {k:len(v) for k,v in added.items()}
+    require(unique == summary["unique"] and counts["declarations"] == summary["counts"]["roots"]
+            and counts["exact_prediction"]==summary["counts"]["forward"]
+            and counts["views"] == summary["counts"]["views"]
+            and producers()==plan["producers"], "changed observations or branch sources")
+    receipt = dict(plan,results=results,counts=counts,unique=unique,
+                   axiom_reports=sum(z["axiom_reports"] for z in results),
+                   seconds=sum(z["seconds"]+z.get("read_seconds",0.0) for z in results),
+                   index_sha256=file_sha(out/"index.jsonl"),passed=True,
+                   independent_review_required=False,downloaded_objects_loaded=False,
+                   automatic_semantic_approval=False,formalized=False,meaning_selected=False,
+                   statutory_force_verified=False,training_qualified=False,admitted=False)
+    u._snapshot_write(out/"receipt.json",wire(receipt))
+    return receipt
+
+
 def _check_group_unit(checked, imports, unit, target):
     """Build and reopen a fresh local capture before counting even one statement."""
     from . import uscode_definitions as d, uscode_uslm as u

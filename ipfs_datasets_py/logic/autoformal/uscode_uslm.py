@@ -1896,6 +1896,152 @@ def list_boundaries(texts):
     return join, parts
 
 
+def branch_structure(ctx, outline, material):
+    """Recover one complete printed subtree, including silent USLM levels and resumptions.
+
+    A branch consults the final printed line of each child. This is where
+    an *outer* marker can occur, even when that child is itself a list.
+    Leads on ancestors of silent levels are observed context only. No
+    connective, continuation scope or inherited legal force is supplied.
+    """
+    nodes, children, blocks = outline
+    row = ctx.row
+    root, first, owner = row["node"], row["block"], row["owner"]
+    require(ctx.path and ctx.path[-1] == nodes.get(root) and first in blocks.get(root, ())
+            and row["container"] == "chapeau" and material[first][0] == ctx, "not a branch source")
+    result = dict(id=ctx.key, member=ctx.member, block=first, owner=owner, node=root,
+                  surrounding=[b for step in ctx.path[:-1] for b in blocks.get(step["node"], ())
+                               if material[b][0].row["container"] in ("chapeau","continuation","proviso")],
+                  status="open", vertices=[], pieces=[])
+    vertices, pieces, seen = [], [], set()
+
+    class Gap(Exception):
+        pass
+
+    def take(b, path, role):
+        view = material[b][0]
+        v = view.row
+        require(view.member == ctx.member and view.path == path and v["block"] == b
+                and v["node"] == path[-1]["node"] and sha(v["text"].encode()) == v["sha256"],
+                "wrong branch occurrence")
+        if b != first + len(pieces):
+            raise Gap("noncontiguous")
+        if not owner or v["owner"] != owner or v["status_in_path"]:
+            raise Gap("owner_or_status")
+        if not v["text"] or not v["text"].strip() or v["text"] != v["text"].strip():
+            raise Gap("empty_or_untrimmed")
+        if len(pieces) >= 1024:
+            raise Gap("block_bound")
+        pieces.append(dict(block=b, node=v["node"], role=role, part=v["part"], container=v["container"],
+                           begin=[v["char"], v["utf8"]], size=[len(v["text"]), len(v["text"].encode())],
+                           sha256=v["sha256"]))
+        return len(pieces) - 1
+
+    def visit(key, path, depth, parent):
+        require(key not in seen and nodes[key] == path[-1] and depth <= 64, "broken branch ancestry")
+        seen.add(key)
+        ids = blocks.get(key, [])
+        candidates = children.get(key, [])
+        kinds = [(material[b][0].row["part"], material[b][0].row["container"]) for b in ids]
+        slot = len(vertices)
+        entry = dict(node=key, parent=parent, depth=depth, element=nodes[key]["type"],
+                     start=len(pieces), opening=None, children=[], continuation=None)
+        vertices.append(entry)
+        if not candidates:
+            if len(ids) != 1 or kinds[0] not in (("p","content"), ("content","content")):
+                raise Gap("absent_or_multiple_item_blocks")
+            take(ids[0], path, "item")
+        else:
+            if not 2 <= len(candidates) <= 61:
+                raise Gap("arity")
+            if len({nodes[k]["type"] for k in candidates}) != 1:
+                raise Gap("mixed_child_levels")
+            if kinds[:1] == [("chapeau","chapeau")]:
+                entry["opening"] = take(ids[0], path, "opening")
+                ids, kinds = ids[1:], kinds[1:]
+            elif parent is None:
+                raise Gap("uncertain_opening")
+            if kinds and kinds != [("continuation","continuation")]:
+                raise Gap("other_parent_text")
+            for k in candidates:
+                require(nodes[k]["parent"] == key, "foreign branch child")
+                entry["children"].append(visit(k, (*path,nodes[k]), depth+1, slot))
+            if ids:
+                entry["continuation"] = take(ids[0], path, "continuation")
+        entry["stop"] = len(pieces)
+        return slot
+
+    try:
+        visit(root, ctx.path, 0, None)
+        if not vertices[0]["children"] or vertices[0]["opening"] != 0 or pieces[0]["block"] != first:
+            raise Gap("unattached_opening")
+    except Gap as exc:
+        return dict(result, gap=str(exc))
+    return dict(result, status="mapped", vertices=vertices, pieces=pieces)
+
+
+def branch_layout(vertices):
+    """Project only arity and physical line roles. Require a single tree in source order."""
+    require(type(vertices) is list and 3 <= len(vertices) <= 2047, "invalid branch vertices")
+    layout = []
+    pending = [(None,0)]
+    for i,v in enumerate(vertices):
+        require(pending and (v["parent"],v["depth"]) == pending.pop()
+                and type(v["children"]) is list, "branch ancestry mismatch")
+        n = len(v["children"])
+        for j in reversed(v["children"]):
+            require(type(j) is int and i < j < len(vertices) and vertices[j]["parent"] == i,
+                    "misplaced branch child")
+            pending.append((i,v["depth"]+1))
+        layout.append([n, v["opening"] is not None, v["continuation"] is not None])
+    require(not pending, "truncated branch")
+    slots, size = branch_positions(layout)
+    for i,v in enumerate(vertices):
+        r = slots[i]
+        require(all(v[name] == r[name] for name in ("children","opening","continuation","start","stop")),
+                "shifted branch layout")
+    return layout
+
+
+def branch_positions(layout):
+    """Compute the input-local coordinates from a public preorder shape, without legal labels."""
+    require(type(layout) is list and 3 <= len(layout) <= 2047, "invalid branch layout")
+    slots = []
+    cursor = 0
+
+    def walk(depth, parent, carrier):
+        nonlocal cursor
+        i = len(slots)
+        require(i < len(layout) and depth <= 64, "missing or deep branch")
+        marker = layout[i]
+        require(type(marker) is list and len(marker) == 3, "invalid branch marker")
+        n, head, tail = marker
+        require(type(n) is int and type(head) is bool and type(tail) is bool
+                and ((2 <= n <= 61 and (head or carrier is not None)) or
+                     (0 == n and not head and not tail and parent is not None)), "bad branch roles")
+        if head:
+            carrier = cursor
+        r = dict(parent=parent, depth=depth, opening=cursor if head else None, carrier=carrier,
+                 children=[], start=cursor, continuation=None)
+        slots.append(r)
+        cursor += int(head or n == 0)
+        for _ in range(n):
+            r["children"].append(walk(depth+1, i, carrier))
+        if tail:
+            r["continuation"] = cursor
+            cursor += 1
+        r["stop"] = cursor
+        if n:
+            r["projection"] = [carrier] + [slots[j]["stop"]-1 for j in r["children"]]
+            if tail:
+                r["projection"].append(cursor-1)
+        return i
+
+    walk(0, None, None)
+    require(len(slots) == len(layout) and cursor <= 1024, "trailing or oversized branch")
+    return slots, cursor
+
+
 def nested_root(ctx, outline, material):
     """Parse a numbered tree without flattening a single leaf or guessing an inherited operator."""
     nodes, children, blocks = outline

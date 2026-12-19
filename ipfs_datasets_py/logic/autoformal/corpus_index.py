@@ -2741,6 +2741,157 @@ def _provision_entries(root):
     return entries
 
 
+_BRANCH_PRIOR = "322df4f0d1710714aa4aa8f12305d6ea2d58a7c6ab9298153af1dcb4a87cec2d"
+
+
+def _branch_gaps(path, report):
+    from collections import defaultdict
+    from .uscode_uslm import require, file_sha, member_names
+
+    result = defaultdict(lambda: defaultdict(list))
+    require(path == path.resolve() and file_sha(path) == report["files"]["remaining.tsv"],
+            "changed branch starting ledger")
+    enrolled, valid = set(), set(member_names())
+    with path.open(encoding="utf8",newline="") as f:
+        require(next(f,"") == "\t".join(_OPEN_PARTS)+"\n", "changed branch gap columns")
+        for line in f:
+            key,prior,kind,flags,pin,original = line.removesuffix("\n").split("\t")
+            member,block,offset = key.split(":")
+            require(key not in enrolled and member in valid and kind in ("f","s")
+                    and prior in ("outside","no_declaration"), "invalid branch gap")
+            enrolled.add(key)
+            result[member][int(block)].append((key,int(offset),kind,int(flags),pin,original))
+    require(len(enrolled)==report["counts"]["remaining"], "incomplete branch gap ledger")
+    return result
+
+
+def _branch_targets(name, gaps, outline, material, counts, blocks):
+    """Nominate the nearest actual opening, with one disposition per remaining part."""
+    from collections import defaultdict
+    from .uscode_uslm import sha, require
+
+    _, _, by_node = outline
+    roots, eligible = set(), defaultdict(list)
+    for member,b,wording,parts in blocks:
+        require(member == name and b in material, "missing branch book context")
+        ctx = material[b][0]
+        row = ctx.row
+        require(ctx.member == name and row["block"] == b and row["text"] == wording, "foreign branch gap")
+        counts["blocks"] += 1
+        items = gaps.pop(b, None)
+        if items is None:
+            continue
+        spans = {p[5]:p for p in parts if p[7] in ("s","f")}
+        related = [v for node in ctx.path for v in by_node.get(node["node"],())
+                   if v <= b and material[v][0].row["container"]=="chapeau"]
+        for key,offset,kind,flags,pin,original in items:
+            counts["remaining"] += 1
+            require(key == ctx.key+":"+str(offset) and 0 <= offset < len(row["text"]),
+                    "bad branch gap offset")
+            part = spans.pop(offset,None)
+            require(part and (part[0],part[1],part[2],part[6],part[7]) ==
+                    (b,row["node"],row["owner"] or 0,flags,kind), "shifted branch source")
+            segment = "".join(part[8:11])
+            stop = offset+len(segment)
+            require(wording[offset:stop] == segment and sha(segment.encode()) == pin,
+                    "changed branch gap words")
+            if not row["owner"] or flags & (8|16|128|256):
+                counts["excluded"] += 1
+            elif not related:
+                counts["no_opening"] += 1
+            else:
+                counts["nominated"] += 1
+                head = max(related)
+                roots.add(head)
+                eligible[b].append(dict(id=key,block=b,offset=offset,stop=stop,kind=kind,flags=flags,
+                                        begin=list(part[3:5]),
+                                        text_sha256=pin,history_sha256=original,nearest=head))
+    require(not gaps, "missing branch book")
+    return sorted(roots), eligible
+
+
+def _branch_row(ctx, outline, material, eligible):
+    from . import uscode_uslm as u, uscode_definitions as d, uscode_roundtrip as rt
+    from .uscode_uslm import require, sha, wire
+
+    row = u.branch_structure(ctx,outline,material)
+    row.update(meaning_selected=False,training_qualified=False,admitted=False,formalized=False)
+    if row["status"] != "mapped":
+        return row
+    pieces, vertices = row["pieces"], row["vertices"]
+    layout = u.branch_layout(vertices)
+    links, lines, targets = [], [], []
+    for part in pieces:
+        b = part["block"]
+        node,link = material[b]
+        text = node.row["text"]
+        require(link["block"] == b and link["sha256"] == part["sha256"] == sha(text.encode()),
+                "foreign branch crosswalk")
+        links.append(link)
+        lines.append(text)
+        for item in eligible.get(b,()):
+            targets.append(item)
+    require(targets and any(r["nearest"] == row["block"] for r in targets), "unbound branch nomination")
+    text = "\n".join(lines)
+    split = links[0]["split"] if d._joint_section(links) else None
+    row.update(layout=layout, text=text, text_sha256=sha(text.encode()), parents=links, split=split,
+               targets=targets, layout_sha256=sha(wire(layout)))
+    try:
+        term = rt.branch_reference(layout,text)
+    except ValueError as exc:
+        return dict(row, status="unsupported", gap=str(exc))
+    return dict(row,status="candidate",reference=term,reference_sha256=sha(term.encode()))
+
+
+def branch_sources(directory, *, coverage, inventory, crosswalk, counts):
+    """Yield complete source nominations after the provision pass. No model calls or new coverage.
+
+    The earlier ledger commits to normalized source hashes. Exhaust this stream
+    to check the denominator. A crosswalk split is an observation only. Model
+    selection and eligibility for training are separate from this projection.
+    """
+    from pathlib import Path
+    from ...optimizers.logic_theorem_optimizer import uscode_archive_resume as custody
+    from . import uscode_uslm as u, uscode_definitions as d
+    from .uscode_uslm import require
+
+    root, folder, source, links = (custody._canonical(Path(v).absolute(),directory=True)
+                                   for v in (directory,coverage,inventory,crosswalk))
+    report = d._pinned_json(custody._canonical(folder/"summary.json"), _BRANCH_PRIOR)
+    books = d._pinned_json(custody._canonical(root/"corpus/books.json"), u._PUBLIC_BOOKS_SHA256)
+    require(not counts and report["books_sha256"] == u._PUBLIC_BOOKS_SHA256, "wrong branch history")
+    for k in ("manifest.json",*(name+".jsonl" for name in u.member_names())):
+        custody._canonical(source/k)
+        custody._canonical(links/k)
+    custody._canonical(links/"parents.jsonl")
+    tree = u.open_inventory(source,manifest_sha256=books["inventory_sha256"])
+    cross = u.open_crosswalk(links,inventory_sha256=books["inventory_sha256"],
+                             crosswalk_sha256=books["crosswalk_sha256"])
+    gaps = _branch_gaps(folder/"remaining.tsv", report)
+    for spec,parent in zip(tree["members"],cross["members"],strict=True):
+        name = spec["member"]
+        require(name==parent["member"], "different branch members")
+        outline = u._list_contexts(source,spec)
+        material = {ctx.row["block"]:(ctx,x) for ctx,x in u.joined_contexts(source,spec,links,parent)}
+        records = gaps.pop(name,{})
+        roots, eligible = _branch_targets(name,records,outline,material,counts,
+                                         u.published_body_blocks(root, member=name))
+        counts["books"] += 1
+        for b in roots:
+            row = _branch_row(material[b][0],outline,material,eligible)
+            counts["roots"] += 1
+            counts[row["status"]] += 1
+            if "gap" in row:
+                counts["gap:"+row["gap"]] += 1
+            else:
+                counts["split:"+str(row["split"])] += 1
+            yield row
+        del material, outline
+    require(not gaps and counts["blocks"] == books["counts"]["blocks"] and
+            counts["remaining"] == report["counts"]["remaining"] ==
+            counts["excluded"]+counts["no_opening"]+counts["nominated"], "wrong branch denominator")
+
+
 def _provision_join(rows, entries, delta, gaps, counts):
     """Only an exact source occurrence outside the previous union can increase it."""
     from .uscode_definitions import _tsv

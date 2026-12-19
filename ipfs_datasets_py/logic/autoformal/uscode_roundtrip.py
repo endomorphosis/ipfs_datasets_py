@@ -10157,6 +10157,453 @@ _COLLECTION_FIT = "legal-uslm-collection-copy/v1"
 _COLLECTION_MARKED = "legal-uslm-collection-site-copy/v1"
 
 
+# A local projection is a collection input. It contains exactly one
+# endpoint per direct child, including final lines at deeper levels.
+# The XML outline is data in both directions. It carries no connectors.
+_BRANCH_SHAPE = re.compile(r"\(([0-9]{1,2}), (true|false), (true|false)\)")
+_BRANCH_LOCAL = re.compile(_COLLECTION_HEAD.pattern + _LIST_ITEM.pattern +
+                           "(?:, " + _LIST_ITEM.pattern + r")*\]" + _COLLECTION_TAIL.pattern[:-2])
+
+
+def branch_inputs(layout, wording):
+    """Make overlapping local views from a printed outline, without reading any labels."""
+    slots, count = source.branch_positions(layout)
+    require(type(wording) is str and 0 < len(wording.encode()) <= (1 << 20),
+            "expected bounded branch wording")
+    lines = wording.split("\n")
+    require(len(lines) == count and all(line and line == line.strip() and
+            not re.search(r"[\x00-\x1f]", line) for line in lines), "invalid branch lines")
+    return ["\n".join((" " if 1 <= j <= len(slot["children"]) else "") + lines[k]
+                     for j,k in enumerate(slot["projection"]))
+            for slot in slots if slot["children"]]
+
+
+def _branch_weave(layout, views):
+    """Join occurrence slots, never word matches. Every use must agree, including indent."""
+    slots, count = source.branch_positions(layout)
+    lines = [None] * count
+    parents = [slot for slot in slots if slot["children"]]
+    require(type(views) is list and len(views) == len(parents), "missing or extra branch projection")
+    for slot, text in zip(parents, views, strict=True):
+        require(type(text) is str and 0 < len(text.encode()) <= 65536, "invalid branch projection")
+        parts = text.split("\n")
+        require(len(parts) == len(slot["projection"]), "shifted branch endpoint")
+        for j,(k,word) in enumerate(zip(slot["projection"],parts,strict=True)):
+            inside = 1 <= j <= len(slot["children"])
+            require(word.startswith(" ") == inside, "misplaced branch indentation")
+            line = word[int(inside):]
+            require(line and line.strip() == line and lines[k] in (None,line), "inconsistent branch wording")
+            lines[k] = line
+    require(None not in lines, "uncovered branch slot")
+    text = "\n".join(lines)
+    require(branch_inputs(layout, text) == views, "irreversible branch wording")
+    return text
+
+
+def branch_term(layout, terms):
+    """Compose strict collection terms. A wrong connector is kept available for comparison."""
+    require(type(terms) is list and len(terms) <= 1023, "expected local terms")
+    _branch_weave(layout, [collection_prose(term) for term in terms])
+    shape = ", ".join(f"({n}, {str(l).lower()}, {str(t).lower()})" for n,l,t in layout)
+    value = "branchOf [" + shape + "] [" + ", ".join("("+term+")" for term in terms) + "]"
+    require(len(value.encode()) <= 2 << 20, "branch term too large")
+    return value
+
+
+def parse_branch_term(value):
+    """Read one canonical constructor as data. Do not execute generated Lean."""
+    start = "branchOf ["
+    require(type(value) is str and 0 < len(value.encode()) <= 2 << 20 and value.startswith(start),
+            "invalid branch constructor")
+    pos, layout, terms = len(start), [], []
+    while True:
+        m = _BRANCH_SHAPE.match(value,pos)
+        require(m and len(layout) < 2047, "invalid branch shape")
+        layout.append([int(m[1]),m[2] == "true",m[3] == "true"])
+        pos = m.end()
+        if not value.startswith(", ",pos):
+            break
+        pos += 2
+    source.branch_positions(layout)
+    require(value.startswith("] [(",pos), "missing branch projections")
+    pos += 4
+    while True:
+        m = _BRANCH_LOCAL.match(value,pos)
+        require(m and value.startswith(")",m.end()) and len(terms) < 1023, "invalid branch projection")
+        terms.append(m[0])
+        pos = m.end() + 1
+        if not value.startswith(", (",pos):
+            break
+        pos += 3
+    require(value[pos:] == "]" and branch_term(layout, terms) == value, "noncanonical branch term")
+    return layout, terms
+
+
+def branch_prose(term):
+    layout, terms = parse_branch_term(term)
+    return _branch_weave(layout, [collection_prose(t) for t in terms])
+
+
+def branch_reference(layout, wording):
+    """Deterministic grammar target. Never call this to repair a free prediction."""
+    parts = [_collection_parts(view) for view in branch_inputs(layout, wording)]
+    term = branch_term(layout, [collection_term(p) for p in parts])
+    require(branch_prose(term) == wording, "lost branch wording")
+    return term
+
+
+def predict_branches(loaded, requests, direction, *, batch_size=32):
+    """Apply the existing collection checkpoint to every local view, in source order.
+
+    Supply (layout, normalized wording) to encode, or just a canonical term
+    to decode. Every input receives an outcome. No reference answer, receipt,
+    hidden crosswalk or fallback is made available to the model.
+    """
+    require(loaded["profile"] == "collection" and direction in ("encode","decode")
+            and type(batch_size) is int and 1 <= batch_size <= 64 and
+            type(requests) in (list,tuple) and 0 < len(requests) <= 128, "bad branch inference")
+    rows, calls = [], []
+    for req in requests:
+        row = dict(status="unsupported_input", generated=False, direction=direction,
+                   parts=[], target_access=False, teacher_forcing=False, fallback_used=False,
+                   lean_checked=False, meaning_selected=False, profile="collection",
+                   checkpoint_sha256=loaded["descriptor"]["sha256"],
+                   state_sha256=loaded["training"]["final_state_sha256"])
+        rows.append(row)
+        try:
+            if direction == "encode":
+                require(type(req) in (tuple,list) and len(req)==2, "missing branch outline")
+                layout, text = req
+                inputs = branch_inputs(layout, text)
+            else:
+                layout, inputs = parse_branch_term(req)
+            row["layout"] = layout
+            row["input_sha256"] = sha(wire(req))
+            calls.extend((row,v) for v in inputs)
+        except ValueError:
+            continue
+    for start in range(0,len(calls),batch_size):
+        batch = calls[start:start+batch_size]
+        output = predict_paired_batch(loaded, "collection", [v for _,v in batch], direction)
+        for (row,_), part in zip(batch, output, strict=True):
+            require(part["target_access"] is part["teacher_forcing"] is part["fallback_used"] is False,
+                    "assisted branch projection")
+            row["parts"].append(part)
+    for row in rows:
+        if not row["parts"]:
+            continue
+        if not all(p["generated"] for p in row["parts"]):
+            row["status"] = "incomplete_projection"
+            continue
+        try:
+            values = [p["value"] for p in row["parts"]]
+            result = (branch_term if direction=="encode" else _branch_weave)(row["layout"], values)
+        except ValueError:
+            row["status"] = "inconsistent_projection"
+        else:
+            row.update(generated=True, status="generated", value=result)
+    return rows
+
+
+_BRANCH_LEAN = r'''abbrev Position := Nat × Bool × Bool
+structure Branch where
+  shape : List Position
+  groups : List Packet
+
+def branchOf (shape : List Position) (groups : List Packet) : Branch := ⟨shape,groups⟩
+
+def Boundary.choose (silent : Bool) : Boundary → Bool
+  | .conjunction => true
+  | .disjunction => false
+  | .unspecified => silent
+
+-- Every unmarked slot has its own choice. A global setting is just one experiment.
+def applyGroup (stack : List Tree) (i n : Nat) (flag : Bool) : Option (List Tree) :=
+  let kids := stack.take n
+  if Nat.beq kids.length n then
+    match kids with
+    | [] => none
+    | [_] => none
+    | x :: y :: rest =>
+      let q := rest.foldl (fun l r => Tree.join i flag l r) (.join i flag x y)
+      some (q :: stack.drop n)
+  else none
+
+abbrev Work := Option (List Tree × List Packet)
+
+def step (choose : Nat → Bool) (work : Work) (row : Position × Nat) : Work :=
+  let ((n,head,tail),i) := row
+  match work with
+  | none => none
+  | some (stack,groups) =>
+    if Nat.beq n 0 then
+      if head || tail then none else some (Tree.atom i :: stack, groups)
+    else
+      match groups with
+      | [] => none
+      | group :: rest =>
+        if Nat.beq n group.items.length && group.continuation.isSome == tail then
+          match applyGroup stack i n (group.boundary.choose (choose i)) with
+          | none => none
+          | some next => some (next, rest)
+        else none
+
+def Branch.tree (b : Branch) (choose : Nat → Bool) : Option Tree :=
+  match b.shape.zipIdx.reverse.foldl (step choose) (some ([], b.groups.reverse)) with
+  | none => none
+  | some ([],_) => none
+  | some ([_],_ :: _) => none
+  | some ([q],[]) => some q
+  | some (_ :: _ :: _,_) => none
+
+def Branch.correct (b : Branch) (choose : Nat → Bool) (site : Option Nat)
+    {E A : Type} (name : Nat → String) (i : Interpretation E A) (x : E) (t : Nat) : Prop :=
+  ∀ q : Tree, b.tree choose = some q →
+    (relDenote i (q.form name site) (updateEnvironment emptyEnvironment "x" x) t ↔
+     q.meaning site (fun k => i.atom (name k) [x] t))
+
+theorem translate (b : Branch) (choose : Nat → Bool) (site : Option Nat)
+    {E A : Type} (name : Nat → String) (i : Interpretation E A) (x : E) (t : Nat) :
+    b.correct choose site name i x t :=
+  fun q _ => USCodeNested.translation name q site i x t
+
+-- Confirm a real rival on a common interpretation. No assertion about applicability.
+theorem contrast (q : Tree) (k : Nat) (v : Nat → Bool)
+    (witness : q.read none v ≠ q.read (some k) v) :
+    ¬ ∃ out, Means q none v out ∧ Means q (some k) v out :=
+  fun ⟨out,a,b⟩ => witness (((responds q none v out).mp a).symm.trans
+    ((responds q (some k) v out).mp b))
+
+theorem compatible (q : Tree) (k : Nat) (v : Bool) :
+    ∃ out, Means q none (fun _ => v) out ∧ Means q (some k) (fun _ => v) out :=
+  USCodeNested.compatible q none (some k) _ ((stable q none v).trans (stable q (some k) v).symm)
+
+-- Under a one-sided rule the same disagreement need not force opposite conclusions.
+theorem openHead (q : Tree) (k : Nat) (v : Nat → Bool) (polarity : Bool) :
+    ∃ out, OneWay q none v polarity out ∧ OneWay q (some k) v polarity out :=
+  oneSided q none (some k) v polarity
+
+#print axioms translate
+#print axioms contrast
+#print axioms compatible
+#print axioms openHead
+'''
+
+
+def _branch_library():
+    pre = ("import USCode\nimport USCodeNested\n\nnamespace USCodeMixed\n"
+           "open USCodeNested LegalRelationalAstPreservation\nset_option autoImplicit false\n\n")
+    name = "USCodeMixed"
+    code = pre + _COLLECTION_LEAN + "\n" + _BRANCH_LEAN + "\nend USCodeMixed\n"
+    paths = {name+"."+n:name+".lean" for n in re.findall(r"^#print axioms (\w+)",code,re.M)}
+    return dict(module=name, source=code, paths=paths)
+
+
+def _branch_reader(name):
+    from . import uscode_definitions as d
+    rules = d._ENUM_READBACK
+    markers = rules[rules.index("def innerMarker"):rules.index("def recoverEnumeration")]
+    outline = _tree_decoder_readback()
+    printer = outline[outline.index("def outlineString"):outline.index("def observe")]
+    return "import "+name+"\nopen "+name+" USCodeMixed USCodeNested\n"+markers+printer+r'''
+structure Pending where
+  left : Nat
+  opening : String
+  items : List String
+  resume : Option String
+
+def wording (part : Fragment) : String := part.1 ++ part.2
+
+def checkMarks (p : Packet) : Option String := do
+  let mut seen := #[]
+  for t in p.items.dropLast do
+    seen := seen.push (← innerMarker t.2)
+  let cue ← seen.back?
+  guard (seen.all (fun c => c == "" || c == cue))
+  let expected := if cue == "and" then Boundary.conjunction else
+    if cue == "or" then Boundary.disjunction else Boundary.unspecified
+  guard (p.boundary == expected && lastMarker (← p.items.getLast?).2)
+  if let some tail := p.continuation then guard (lastMarker tail.2)
+  return cue
+
+-- The last line of every child has to match the paired observation in
+-- its parent, even if that line is itself a continuation after a sublist.
+def recover (b : Branch) : Option (Array String × Array String × Array Nat × Array Nat) := do
+  let mut parents : List Pending := []
+  let mut groups := b.groups
+  let mut text : Array String := #[]
+  let mut marks : Array String := #[]
+  let mut keys : Array Nat := #[]
+  let mut atoms : Array Nat := #[]
+  for ((n,head,tail),i) in b.shape.zipIdx do
+    guard (i == 0 || !parents.isEmpty)
+    if n == 0 then
+      guard (!head && !tail)
+      let current :: _ := parents | none
+      let endLine :: _ := current.items | none
+      atoms := atoms.push i
+      text := text.push endLine
+      for _ in [:parents.length] do
+        let current :: rest := parents | none
+        let word :: more := current.items | none
+        guard (word == (← text.back?))
+        if current.left == 1 then
+          guard more.isEmpty
+          if let some after := current.resume then text := text.push after
+          parents := rest
+        else
+          parents := { current with left := current.left-1, items := more } :: rest
+          break
+    else
+      let p :: rest := groups | none
+      guard (2 ≤ n && n ≤ 61 && n == p.items.length && tail == p.continuation.isSome)
+      groups := rest
+      let intro := wording p.opening
+      if head then
+        text := text.push intro
+      else
+        let above :: _ := parents | none
+        guard (intro == above.opening)
+      keys := keys.push i
+      marks := marks.push (← checkMarks p)
+      parents := ⟨n,intro,p.items.map wording,p.continuation.map wording⟩ :: parents
+  guard (parents.isEmpty && groups.isEmpty && !text.isEmpty && !keys.isEmpty)
+  return (text,marks,keys,atoms)
+
+def exercise (b : Branch) (keys atoms : Array Nat)
+    (trials : List (List String)) : Option (Array String) := do
+  let mut results := #[]
+  let mut round := 0
+  for words in trials do
+    guard (words.length == keys.size)
+    let tree ← b.tree (fun _ => round == 0)
+    guard (tree.read none (fun _ => true) && !tree.read none (fun _ => false))
+    results := results.push (outlineString tree) |>.push (toString tree.total) |>.push (toString (tree.positive none))
+    for (word,k) in words.zip keys.toList do
+      guard (word.length == atoms.size)
+      let mut bits := Array.replicate b.shape.length false
+      for (c,a) in word.toList.zip atoms.toList do
+        guard (c == '0' || c == '1')
+        bits := bits.set! a (c == '1')
+      let v := fun j => (bits[j]?).getD false
+      let before := tree.read none v
+      let after := tree.read (some k) v
+      guard (before != after)
+      let yes := tree.positive (some k)
+      let count := tree.positive none
+      let distance := (max count yes) - (min count yes)
+      guard (0 < distance)
+      results := results.push (toString k) |>.push (if before then "10" else "01")
+      results := results.push (toString yes) |>.push (toString distance) |>.push word
+    round := round + 1
+  return results
+
+def observe (b : Branch) (trials : List (List String)) : Option (List String) := do
+  let (text,marks,keys,atoms) ← recover b
+  guard (trials.length == if marks.contains "" then 2 else 1)
+  let answers ← exercise b keys atoms trials
+  return [toString text.size,toString marks.size] ++ text.toList ++ marks.toList ++ answers.toList
+
+def main : IO Unit := do
+  IO.FS.withFile "observed.tsv" .write fun h => do
+    for (key,b,trials) in entries do
+      let some fields := observe b trials | throw (IO.userError ("unbound branch " ++ key))
+      h.putStrLn (String.intercalate "\t" (key :: fields))
+  IO.println "checked branch alternatives"
+'''
+
+
+def _branch_formula(layout, terms):
+    """Independent preorder expansion. Each unmarked branch keeps its own Boolean parameter."""
+    slots, _ = source.branch_positions(layout)
+    cues = iter(parse_collection_term(t)[-1] for t in terms)
+    labels = {i:next(cues) for i,v in enumerate(slots) if v["children"]}
+    require(next(cues,"end")=="end","extra branch connective")
+    values = {}
+    for i in reversed(range(len(slots))):
+        children = slots[i]["children"]
+        if not children:
+            values[i] = f"(.atom {i})"
+            continue
+        flag = {"and":"true","or":"false", None:f"(choose {i})"}[labels[i]]
+        first,*rest = children
+        value = values[first]
+        for child in rest:
+            value = f"(.join {i} {flag} {value} {values[child]})"
+        values[i] = value
+    return values[0]
+
+
+def _branch_observation(layout, terms, text, key):
+    from . import uscode_definitions as d, legal_relational_contrast as contrast
+    cues = [parse_collection_term(v)[-1] for v in terms]
+    analysis = contrast.branch_contrasts(layout,cues)
+    fields = [key,len(text.split("\n")),len(terms),*text.split("\n"),*(t or "" for t in cues)]
+    witnesses = []
+    for reading in analysis["alternatives"]:
+        fields.extend([reading["formula"],analysis["assignments"],reading["positive"]])
+        trials = []
+        for r in reading["trials"]:
+            fields.extend(r[k] for k in ("pivot","change","on_swap","disagree","witness"))
+            trials.append(r["witness"])
+        witnesses.append(trials)
+    return d._tsv(*fields), witnesses, analysis
+
+
+def _branch_unit(records, number):
+    """Emit source-auditable data plus per-site truth conditions and a checked witness reader."""
+    from . import uscode_uslm as u
+
+    require(type(number) is int and 0 <= number <= 9999 and 1 <= len(records) <= 256,
+            "invalid branch shard")
+    module = f"USCodeBranch{number:04d}"
+    lines = ["import USCode","import USCodeMixed","namespace "+module,
+             "open USCodeMixed USCodeNested LegalRelationalAstPreservation", "set_option autoImplicit false",
+             "set_option maxRecDepth 4096"]
+    paths, index, checks, calls = {}, [], [], []
+    for row,term,learned in records:
+        key = row["id"]
+        require(type(learned) is bool and u._clause_key(key+":0")
+                and key not in {o["id"] for o in index} and row["status"] == "candidate"
+                and sha(term.encode()) == row["reference_sha256"] and term == row["reference"]
+                and sha(row["text"].encode()) == row["text_sha256"], "unbound branch declaration")
+        layout,terms = parse_branch_term(term)
+        require(layout == row["layout"] == u.branch_layout(row["vertices"])
+                and term == branch_reference(layout,row["text"]), "unmatched branch reading")
+        local = "S"+str(len(index))
+        obs, trials, analysis = _branch_observation(layout,terms,row["text"],key)
+        expression = re.sub(_LIST_STR,lambda m:_list_literal(json.loads(m[0])),term)
+        lines.append("namespace "+local)
+        index.append(dict(id=key,line=len(lines)+1,module=module,term_sha256=sha(term.encode()),
+                          line_sha256=sha(("def emitted : Branch := "+expression+"\n").encode()),
+                          source_sha256=sha(wire(row)),observation_sha256=sha(obs),
+                          roles=[c["role"] for c in analysis["alternatives"][0]["trials"]],
+                          cases=len(trials),completions=analysis["completions"],
+                          origin="exact_prediction" if learned else "rule"))
+        lines.extend(["def emitted : Branch := "+expression,
+                      "def probes : List (List String) := "+json.dumps(trials),
+                      "def formula ("+("choose" if analysis["completions"]>1 else "_choose")+
+                      " : Nat → Bool) : Tree := "+_branch_formula(layout, terms),
+                      "theorem realized (choose : Nat → Bool) :",
+                      "    emitted.tree choose = some (formula choose) := rfl",
+                      "#print axioms realized",
+                      "theorem translated (choose : Nat → Bool) (site : Option Nat) {E A : Type}",
+                      "    (name : Nat → String) (i : Interpretation E A) (x : E) (t : Nat) :",
+                      "    (relDenote i ((formula choose).form name site)",
+                      "        (updateEnvironment emptyEnvironment \"x\" x) t ↔",
+                      "     (formula choose).meaning site (fun k => i.atom (name k) [x] t)) :=",
+                      "  translate emitted choose site name i x t (formula choose) (realized choose)",
+                      "#print axioms translated","end "+local])
+        paths[module+"."+local+".realized"] = module+".lean"
+        paths[module+"."+local+".translated"] = module+".lean"
+        checks.append(obs)
+        calls.append("("+json.dumps(key)+", "+local+".emitted, "+local+".probes)")
+    lines.extend(["def entries : Array (String × Branch × List (List String)) := #["+ ", ".join(calls)+"]",
+                  "end "+module])
+    return dict(module=module,source="\n".join(lines)+"\n",paths=paths,locations=index,
+                reader=_branch_reader(module),message="checked branch alternatives\n",expected=b"".join(checks))
+
+
 def _collection_binding(row):
     """Keep terminal parent text distinct and check each original unindented block."""
     from . import uscode_definitions as defs

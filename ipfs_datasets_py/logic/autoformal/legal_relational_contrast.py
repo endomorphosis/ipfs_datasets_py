@@ -3278,6 +3278,71 @@ def _nested_witness(shape, children, pivot, spelling, records=None):
     return "".join(out)
 
 
+def branch_contrasts(layout, marks):
+    """Compare each n-ary connector using disjoint leaf occurrences.
+
+    Unmarked sites have two independent local choices. Their all-and
+    and all-or settings bound every monotone completion. Change exactly
+    one group at a time from each bound, including printed-marker
+    counterfactuals as controls. No legal interpretation is chosen.
+    """
+    from . import uscode_uslm as source
+    slots, _ = source.branch_positions(layout)
+    positions = [i for i,v in enumerate(slots) if v["children"]]
+    require(len(positions) == len(marks) and all(v in ("and","or",None) for v in marks),
+            "incomplete printed branch choices")
+    cues = dict(zip(positions,marks,strict=True))
+    kids = {i:tuple(slots[i]["children"]) for i in reversed(range(len(slots)))}
+    leaves = sum(not children for children in kids.values())
+    total = 1 << leaves
+    alternatives = []
+    for default in (("and","or") if None in marks else ("and",)):
+        shape = tuple((len(v["children"]), (cues[i] or default) if i in cues else "")
+                      for i,v in enumerate(slots))
+        if len(positions) > 1:
+            require(kids == _branch_children(shape), "inconsistent preorder children")
+        truth, expr = {}, {}
+        for i,children in kids.items():
+            if not children:
+                truth[i] = 2,1
+                expr[i] = "a"+str(i)
+                continue
+            conjunction = shape[i][1]=="and"
+            first,*rest = children
+            q = expr[first]
+            count,yes = truth[first]
+            for j in rest:
+                size,num = truth[j]
+                q = ("c" if conjunction else "d")+str(i)+"("+q+","+expr[j]+")"
+                yes = yes*num if conjunction else count*size - (count-yes)*(size-num)
+                count *= size
+            truth[i] = count,yes
+            expr[i] = q
+        require(truth[0][0] == total, "wrong branch leaf coverage")
+        trials = []
+        for pivot in positions:
+            data = _paired_distribution(shape,kids,pivot)
+            direction = "01" if shape[pivot][1]=="and" else "10"
+            require(set(data)=={"00","11",direction} and all(n>0 for n,w in data.values())
+                    and sum(n for n,w in data.values())==total
+                    and sum(n for k,(n,w) in data.items() if k[0]=="1")==truth[0][1],
+                    "vacuous or inconsistent branch comparison")
+            examples = {k:w for k,(n,w) in data.items()}
+            require(all(_nested_witness(shape,kids,pivot,w)==k for k,w in examples.items()),
+                    "branch witness changed")
+            trials.append(dict(pivot=pivot,printed=cues[pivot],change=direction,
+                               role="alternative" if cues[pivot] is None else "control",
+                               on_swap=data["11"][0]+data.get("01",(0,None))[0],
+                               disagree=data[direction][0],witness=examples[direction]))
+        alternatives.append(dict(default=default,formula=expr[0],positive=truth[0][1],trials=trials))
+    if None in marks:
+        require(alternatives[0]["positive"] < alternatives[1]["positive"], "lost silent choice")
+    return dict(assignments=total,leaves=leaves,completions=1<<marks.count(None),
+                alternatives=alternatives, independent_leaf_occurrences=True,
+                meaning_selected=False, unconditional_contradiction_proved=False,
+                independent_review_required=False)
+
+
 def nested_contrasts(shape, *, records=None):
     """Exact coordinate sensitivity in a single-object free Boolean interpretation.
 

@@ -549,6 +549,27 @@ def test_connector_counts_match_every_small_assignment(outer,inner):
         assert 0 < item["disagreement"] < 16 and counts["00"] and counts["11"]
 
 
+def test_branch_contrasts_distinguish_omissions_from_printed_controls():
+    leaf = [0,False,False]
+    layout = [[2,True,False],leaf,[2,True,False],leaf,leaf]
+    report = c.branch_contrasts(layout,[None,"or"])
+    assert report["assignments"]==8 and report["completions"]==2
+    a,b=report["alternatives"]
+    assert a["formula"]=="c0(a1,d2(a3,a4))" and a["positive"]==3
+    assert b["formula"]=="d0(a1,d2(a3,a4))" and b["positive"]==7
+    assert [t["role"]for t in a["trials"]]==["alternative","control"]
+    assert [(t["disagree"],t["change"])for t in a["trials"]]==[(4,"01"),(2,"10")]
+    assert [t["on_swap"] for t in b["trials"]]==[3,5]
+    assert not report["meaning_selected"] and not report["unconditional_contradiction_proved"]
+    assert not report["independent_review_required"]
+    assert c.branch_contrasts(layout,[None,None])["completions"]==4
+    flat = c.branch_contrasts([[2,True,False],leaf,leaf],["and"])
+    assert flat["alternatives"][0]["positive"]==1 and flat["completions"]==1
+    for marks in ([None],["or","but"],["and","or","and"]):
+        with pytest.raises(ValueError,match="branch choices"):
+            c.branch_contrasts(layout,marks)
+
+
 def test_tree_branch_large_exact_mass_and_malformed_structures():
     shape = ((2,"and"),(0,""),(64,"or"))+((0,""),)*64
     outcome = c.nested_contrasts(shape)

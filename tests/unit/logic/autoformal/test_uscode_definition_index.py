@@ -5,6 +5,39 @@ import pytest
 from ipfs_datasets_py.logic.autoformal import corpus_index as ci, uscode_uslm as u
 
 
+def test_branch_coverage_requires_matching_physical_gap_and_parent(tmp_path):
+    from collections import Counter
+    from types import SimpleNamespace
+    from ipfs_datasets_py.logic.autoformal import uscode_definitions as d
+    member = "usc01.xml"
+    hdr = d._tsv(*ci._OPEN_PARTS)
+    body = "A. café."
+    key = member+":2:3"
+    pin = u.sha(body[3:].encode())
+    ledger = hdr+d._tsv(key,"outside","s",97,pin,"e"*64)
+    path = tmp_path/"remaining.tsv"
+    path.write_bytes(ledger)
+    report = dict(files={path.name:u.sha(ledger)},counts=dict(remaining=1))
+    a = dict(block=1,node=8,container="chapeau",text="Choose—",owner=8)
+    b = dict(block=2,node=9,container="content",text=body,owner=8)
+    def item(row):
+        return (SimpleNamespace(row=row, key=member+":"+str(row["block"]), member=member,
+                                path=[{"node":i} for i in range(8,row["node"]+1)]),)
+    def targets(words):
+        locations = ci._branch_gaps(path,report)
+        blocks = [(member,1,a["text"],[]),(member,2,body,[(2,9,8,11,13,3,97,"s",words)])]
+        return ci._branch_targets(member,locations[member],({},{},{8:[1],9:[2]}),
+                                  {1:item(a),2:item(b)},Counter(),blocks)
+    roots,eligible=targets("café.")
+    assert roots==[1] and eligible[2][0]["nearest"]==1
+    assert eligible[2][0]["stop"]==8 and eligible[2][0]["begin"]==[11,13]
+    with pytest.raises(ValueError,match="changed branch gap words"):
+        targets("cafe.")
+    path.write_bytes(ledger+ledger[len(hdr):])
+    with pytest.raises(ValueError,match="changed branch starting ledger"):
+        targets("café.")
+
+
 def test_provision_graph_keeps_byte_and_character_offsets_separate():
     from collections import Counter
     source = "§9. This section applies to filings."
