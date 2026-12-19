@@ -42375,6 +42375,17 @@
       "required_for_catalog_check": false,
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY",
       "scope": "Rank-blind reviewed retrieval packet and controls for parser coordination, feedback views and benchmark replay."
+    },
+    {
+      "evidence_ordinal": 758,
+      "id": "trusted-proof-binding-and-indexed-envelope-20261219",
+      "path": "/home/barberb/codex-recovery/2026-12-16/current-publicus-citation-decoder-VCQwZE3Z/trusted-proof-binding-and-indexed-envelope-20261219.json",
+      "observed_bytes": 7366,
+      "observed_sha256": "9e197d04ec4090044353a27f7a7722b3082e646ecf364108fb5b56791b21e6b3",
+      "root": "artifact_workspace",
+      "required_for_catalog_check": false,
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY",
+      "scope": "Trusted proof evidence, decoder selector timing and related offline qualification."
     }
   ]
 }

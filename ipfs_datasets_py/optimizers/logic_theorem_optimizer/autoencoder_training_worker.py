@@ -4563,6 +4563,7 @@ class TorchReviewedDecoderBackend:
                     del output
 
             envelope_pieces = None
+            envelope_literal_index = None
             if json_envelope:
                 from .legal_ir_grammar_decoder import _reviewed_envelope_byte_pieces, _reviewed_envelope_initial
 
@@ -4575,6 +4576,7 @@ class TorchReviewedDecoderBackend:
                     envelope_pieces = _reviewed_envelope_byte_pieces(serialization, vocab, bos, eos)
                 except ValueError as error:
                     raise TrainingJobValidationError(str(error)) from error
+                envelope_literal_index = _reviewed_envelope_tokens_by_first_byte(envelope_pieces)
                 current()
 
             # All sources and full requested output budgets pass before the
@@ -4770,7 +4772,7 @@ class TorchReviewedDecoderBackend:
                         # unconstrained argmax and is never a posthoc append.
                         if envelope_pieces is not None:
                             token, envelope_state = _reviewed_envelope_argmax(
-                                logits[0, -1], envelope_state, envelope_pieces, eos)
+                                logits[0, -1], envelope_state, envelope_pieces, eos, envelope_literal_index)
                         else:
                             token = eos if terminal_eos else int(logits[0, -1].argmax().item())
                         if qwen2_model and not 0 <= token < vocab:
@@ -4813,9 +4815,18 @@ class TorchReviewedDecoderBackend:
 __all__ += ["ReviewedPretrainedTokenizer", "TorchReviewedDecoderBackend"]
 
 
-def _reviewed_envelope_argmax(scores, state, pieces, eos):
+def _reviewed_envelope_tokens_by_first_byte(pieces):
+    """Index the immutable tokenizer pieces in token ID order."""
+    tokens = [[] for _ in range(256)]
+    for token, piece in enumerate(pieces):
+        if piece:
+            tokens[piece[0]].append(token)
+    return tuple(tuple(group) for group in tokens)
+
+
+def _reviewed_envelope_argmax(scores, state, pieces, eos, literal_index=None):
     """Select the highest existing logit whose complete token fits the envelope."""
-    from .legal_ir_grammar_decoder import _reviewed_envelope_token_state
+    from .legal_ir_grammar_decoder import _reviewed_envelope_initial, _reviewed_envelope_token_state
 
     token = int(scores.argmax().item())
     successor = _reviewed_envelope_token_state(state, pieces, eos, token)
@@ -4823,7 +4834,19 @@ def _reviewed_envelope_argmax(scores, state, pieces, eos):
         return token, successor
     # Stable ordering preserves the ordinary lowest-ID tie break. Do not
     # sample, manufacture a token or offer an unconstrained fallback.
-    for token in scores.argsort(descending=True, stable=True).tolist():
+    if literal_index is None or (state and type(state[-1]) is not bytes):
+        ordered = scores.argsort(descending=True, stable=True).tolist()
+    elif not state:
+        ordered = [eos] if 0 <= eos < scores.numel() else []
+    else:
+        literal = state[-1]
+        candidates = [token for token in literal_index[literal[0]]
+                      if literal.startswith(pieces[token]) or pieces[token].startswith(literal)]
+        if state == _reviewed_envelope_initial():
+            # EOS can also represent an abstention before the first body byte.
+            candidates = sorted([*candidates, eos])
+        ordered = [candidates[index] for index in scores[candidates].argsort(descending=True, stable=True).tolist()]
+    for token in ordered:
         successor = _reviewed_envelope_token_state(state, pieces, eos, token)
         if successor is not None:
             return token, successor

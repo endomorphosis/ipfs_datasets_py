@@ -2412,3 +2412,104 @@ def test_official_v2_typed_responses_replay_from_pinned_files(
         refused = report["response_results"][0]
         assert refused["signature_authentication_status"] == "rejected"
         assert refused["authenticated_typed_content"] is False
+
+
+@pytest.mark.parametrize(("case", "status", "dependencies_current", "returncode"), [
+    ("pending", "awaiting_returns", False, 0),
+    ("partial", "awaiting_complete_authenticated_answers", True, 0),
+    ("one-role", "awaiting_complete_authenticated_answers", True, 0),
+    ("unresolved", "awaiting_complete_authenticated_answers", True, 0),
+    ("invalid-signature", "unauthenticated_returns", True, 1),
+    ("complete", "complete_authenticated_answers", True, 0),
+    ("complete-selected-trust", "complete_authenticated_answers", True, 0),
+    ("stale-observations", "complete_authenticated_answers", False, 0),
+])
+def test_official_file_assessment_opt_in_reports_source_response_readiness(
+    owner, official_v2_signed_typed_data, tmp_path, case, status, dependencies_current, returncode,
+):
+    data = clone_case(official_v2_signed_typed_data)
+    preparation = data["preparation"]
+    example = data["groups"][0]
+    reviews = deepcopy(example["reviews"])
+    evidence = example["evidence_artifacts"]["fixture:source-declaration"]
+    for ordinal, (subject, group) in enumerate(zip(preparation["subjects"], data["groups"], strict=True)):
+        group["reviews"] = []
+        group["evidence_artifacts"] = {}
+        if case == "pending" or (case == "partial" and ordinal > 0):
+            continue
+        group["evidence_artifacts"]["fixture:source-declaration"] = evidence
+        for original in reviews[:1] if case == "one-role" else reviews:
+            review = deepcopy(original)
+            review["review_id"] += f":{ordinal}"
+            review["subject"] = deepcopy(subject)
+            review["interpretation"].update(
+                reviewed_graph_sha256=subject["graph_sha256"], reviewed_ast_sha256=subject["ast_sha256"],
+            )
+            group["reviews"].append(review)
+
+    trust_mode = (
+        "external_pinned_trust" if case in {"complete-selected-trust", "stale-observations"}
+        else "synthetic_fixture"
+    )
+    data = signed_typed_case(
+        owner, data, trust_mode=trust_mode,
+        disposition="unresolved" if case == "unresolved" else "evidence_declared",
+    )
+    if case == "invalid-signature":
+        data["groups"][0]["reviews"][0]["signature"] = "A" * 86
+    if case == "stale-observations":
+        stale_id = preparation["subjects"][0]["required_dependency_ids"][0]
+        data["groups"][0]["observed_artifact_sha256s"][stale_id] = None
+
+    custody = tmp_path / "custody"
+    retained = [] if case == "pending" else range(len(data["groups"]))
+    groups = retain_official_response_custody(custody, data, retained)
+    output = tmp_path / "assessment"
+    command = official_response_custody_command(custody, data, groups, output)
+    replay = case == "complete"
+    if replay:
+        command.extend(("--output-format", "adjudication-source-inputs"))
+    options = dict(
+        cwd=Path(__file__).resolve().parents[4], capture_output=True, text=True, timeout=45,
+        env=dict(os.environ, IPFS_DATASETS_PY_MINIMAL_IMPORTS="1"),
+    )
+
+    # The old exit code and summary shape are stable for both zero returns and
+    # complete returns, including when exporting adjudication replay inputs.
+    legacy_summary = legacy_raw = None
+    if case in {"pending", "complete"}:
+        legacy_path = tmp_path / "default-assessment"
+        legacy_command = command[:]
+        legacy_command[legacy_command.index("--output") + 1] = str(legacy_path)
+        default = subprocess.run(legacy_command, **options)
+        assert default.returncode == 0, default.stderr
+        legacy_summary = json.loads(default.stdout)
+        legacy_keys = {"output", "counts", "assessment_sha256", "returns_manifest_sha256"}
+        assert legacy_summary.keys() == (legacy_keys | {"output_sha256"} if replay else legacy_keys)
+        legacy_raw = legacy_path.read_bytes()
+
+    inspected = subprocess.run([*command, "--include-response-readiness"], **options)
+    assert inspected.returncode == returncode, inspected.stderr
+    summary = json.loads(inspected.stdout)
+    assert summary.pop("source_response_readiness") == {
+        "status": status,
+        "source_dependencies_current_under_selected_observations": dependencies_current,
+        "source_adjudication_pending": True,
+    }
+    raw = output.read_bytes()
+    if legacy_summary is not None:
+        assert raw == legacy_raw
+        summary["output"] = legacy_summary["output"]
+        assert summary == legacy_summary
+
+    if replay:
+        from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_lake_v2 as wire
+
+        report = wire.decode_parent_replay_value_v1(
+            raw, expected_payload_sha256=summary["output_sha256"],
+        )["source_inputs"]["typed_response_report"]
+    else:
+        report = json.loads(raw)
+    assert summary["counts"] == report["manifest"]["counts"]
+    assert summary["counts"]["accepted_adjudications"] == summary["counts"]["applied_source_decisions"] == 0
+    assert_no_authority(owner, report)

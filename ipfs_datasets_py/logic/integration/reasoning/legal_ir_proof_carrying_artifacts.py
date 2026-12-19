@@ -1414,6 +1414,24 @@ def _validate_obligation_evidence(
                 "proof_obligations",
             ))
     require_trusted_native = policy.require_trusted_proofs and policy.require_native_reconstruction_verified
+    trusted_proof_obligations: set[str] = set()
+    if policy.require_trusted_proofs and not require_trusted_native:
+        # A proof policy without native reconstruction can accept any of
+        # these evidence types, but proof and trust must come from one item.
+        trusted_proof_obligations.update(
+            obligation_id
+            for guidance in value.hammer_guidance_artifacts
+            if guidance.proved and guidance.trusted
+            for obligation_id in (guidance.obligation_id, *(guidance.proof_obligation_ids or ()))
+        )
+        trusted_proof_obligations.update(
+            receipt.obligation_id for receipt in value.reconstruction_receipts
+            if receipt.backend_proved and receipt.trusted
+        )
+        trusted_proof_obligations.update(
+            str(route.get("obligation_id") or "") for route in value.route_results
+            if route.get("proved") is True and route.get("trust_satisfied") is True
+        )
     trusted_native_receipts = set()
     if require_trusted_native:
         # Evidence bindings summarize all routes. A trusted kernel policy must
@@ -1522,7 +1540,10 @@ def _validate_obligation_evidence(
                     metadata={"failure_reasons": list(binding.failure_reasons)},
                 )
             )
-        if policy.require_trusted_proofs and not binding.trusted and not unsupported_allowed:
+        trusted_proof = binding.trusted if require_trusted_native else (
+            obligation.obligation_id in trusted_proof_obligations
+        )
+        if policy.require_trusted_proofs and not trusted_proof and not unsupported_allowed:
             diagnostics.append(
                 _obligation_diagnostic(
                     "proof_not_trusted",

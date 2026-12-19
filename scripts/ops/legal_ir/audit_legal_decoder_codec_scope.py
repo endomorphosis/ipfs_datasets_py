@@ -288,11 +288,20 @@ def _read_completed_reviewed_v12(request_artifact, parent_artifact):
             and type(parent.get("original_child_identity")) is dict
             and callbacks.get("child_identity") == parent["original_child_identity"],
             "completed reviewed V12 parent and original child receipts required")
+    timing = {}
+    if "elapsed_seconds" in parent:
+        elapsed = parent["elapsed_seconds"]
+        try:
+            valid_elapsed = type(elapsed) in (int, float) and elapsed >= 0 and math.isfinite(elapsed)
+        except OverflowError:
+            valid_elapsed = False
+        require(valid_elapsed, "original V12 parent elapsed seconds must be a finite nonnegative number")
+        timing["original_parent_elapsed_seconds"] = elapsed
     supervisor_dispatch._validate_reviewed_physical_corpus_evaluation(
         parent, child, request, reference.sha256, child_artifact)
     if not physical:
         inference._check_reviewed_evaluation_outputs(child, request)
-    return request, child
+    return request, child, timing
 
 
 def audit_reviewed_v12(request_artifact, parent_artifact):
@@ -300,7 +309,7 @@ def audit_reviewed_v12(request_artifact, parent_artifact):
     from ipfs_datasets_py.logic.autoformal import training_cycle_inputs as inputs
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_inference as inference
 
-    request, child = _read_completed_reviewed_v12(request_artifact, parent_artifact)
+    request, child, timing = _read_completed_reviewed_v12(request_artifact, parent_artifact)
 
     # References can enter this offline calculation only after the original
     # source-only generation and its saved measurements have been checked.
@@ -328,6 +337,7 @@ def audit_reviewed_v12(request_artifact, parent_artifact):
         "reference_fits_output_budget_count": sum(row["fits_output_budget"] for row in measured),
         "max_reference_tokens_including_bos_eos": max(row["reference_tokens_including_bos_eos"] for row in measured),
         "rows": measured, "model_execution_performed": False, "training_executed": False,
+        **timing,
     }
 
 
@@ -341,8 +351,10 @@ def compare_reviewed_v12(before_request_artifact, before_parent_artifact,
         LegalIREvaluationArtifact, stable_digest,
     )
 
-    before_request, before_child = _read_completed_reviewed_v12(before_request_artifact, before_parent_artifact)
-    after_request, after_child = _read_completed_reviewed_v12(after_request_artifact, after_parent_artifact)
+    before_request, before_child, before_timing = _read_completed_reviewed_v12(
+        before_request_artifact, before_parent_artifact)
+    after_request, after_child, after_timing = _read_completed_reviewed_v12(
+        after_request_artifact, after_parent_artifact)
     require(before_parent_artifact["sha256"] != after_parent_artifact["sha256"],
             "reviewed V12 comparison requires two distinct original parent receipts")
     handoff_sha256 = before_request.get("physical_corpus_handoff_sha256")
@@ -361,9 +373,9 @@ def compare_reviewed_v12(before_request_artifact, before_parent_artifact,
         "schema": "reviewed-v12-parent-retention/v1",
         "physical_corpus_handoff_sha256": handoff_sha256,
         "before": {"request_artifact": before_request_artifact, "parent_artifact": before_parent_artifact,
-                   "evaluation_artifact": before_output},
+                   "evaluation_artifact": before_output, **before_timing},
         "after": {"request_artifact": after_request_artifact, "parent_artifact": after_parent_artifact,
-                  "evaluation_artifact": after_output},
+                  "evaluation_artifact": after_output, **after_timing},
         "retention": retention,
         "model_execution_performed": False,
         "training_executed": False,

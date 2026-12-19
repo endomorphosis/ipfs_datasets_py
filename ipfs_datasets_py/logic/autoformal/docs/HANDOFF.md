@@ -15123,3 +15123,19 @@ Local installed-Lean collection found 24 cases, including three pointwise cases 
 A saved readback paired the standard layout source-only and rich TRAIN-context observations under the same frozen Llama checkpoint pair, producer sources, reviewed query population and generation policy. Both returned zero exact full payloads on the three fictional queries. Source-only emitted 256 tokens and took 49.001 evaluation process CPU seconds. Rich context emitted 16 tokens and took 90.299 evaluation process CPU seconds. The readback checked all 62 loaded repository modules against the published evaluator tree. This is observed CPU and output evidence for this pair. The legal acceptance denominator and monetary cost per correctly accepted formalization remain unset.
 
 The current model-free scored replay also retained the recorded top-two budget. All three learned joint rankings used two aliases of one TRAIN unit at that cutoff. Lexical retrieval covered two units for each query, and raw GTE did so for one. The replay preserved the original prefixes and left example applicability and decoder permission unresolved.
+
+### Require proof and trust on the same evidence record
+
+For an explicitly selected trusted-proof policy that does not require native reconstruction, one guidance item, reconstruction receipt or historical route must both prove the requested obligation and carry its trust decision. A separate advisory or trust-only record cannot satisfy the proof policy. Four mixed-evidence false acceptances reproduced through artifact validation and proof export. All 169 owning tests passed. Strict native requirements and archival summaries retain their established paths.
+
+The opt-in JSON-envelope decoder now indexes tokenizer pieces by their leading byte. At a fixed literal it ranks only candidates that can match that literal, then checks each complete piece with the same grammar, allowing EOS on the original transitions. Legal candidates retain the original logit order and the lowest-ID tie break. All 84 retained tokenizer states chose the same token under authored logits. Median fixed-literal CPU time across 42 cases fell from 234.3 ms to 10.3 ms over three matched trials. The 78 selected ordinary tests cover envelope rules, cached prefill and inference. The managed comparison still requires capacity. These timings measure token selection and leave complete-model output quality open.
+
+The pinned Publicus v8 citation manifest supplies 17 profile entries across 2,605 files. Its paired runtime produces profile-specific Lean constructors and normalized wording. It is recorded separately from the complete typed LegalIR decoder comparison. The two Title 10 worksheet cohorts still await independent review returns and selected governing context.
+
+### Inspect statutory review readiness in automation
+
+Use `assess-official-source-response-files --include-response-readiness` on the existing review CLI when automation needs structured states for returned answers. It distinguishes missing, partial, unauthenticated and complete authenticated declarations. Dependency currency and the pending adjudication state are separate fields. The default response, existing exit codes and exported assessment bytes have the same contract. In 307 local tests the option preserved existing positive and pending dispositions. Admission remains with the independent adjudication path.
+
+### Keep original parent timing in decoder benchmarks
+
+The offline V12 audit now retains the saved full-parent wall time for each arm, separately from producer callback and comparison time. Replaying the selected physical receipt recovered 110.824 seconds of parent wall time and 15.750 seconds for the callback. All three outputs were incomplete, so cost per correctly accepted result remains undefined. The composed 33-case suite passed using exact preserved receipts and controls.
