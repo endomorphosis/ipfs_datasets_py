@@ -482,8 +482,8 @@ def _require_disjoint_heldout_near_duplicates(queries, training_rows, metadata):
 
 def _screen_reviewed_heldout_context(value, *, heldout_evaluation, reference_rows):
     """Refuse heldout identities and recoverable typed answers in context."""
-    from ...logic.syntax_core.algebra import alpha_equivalent, semantic_identity
-    from ...logic.syntax_core.ast import NodeKind, TypedExpression
+    from ...logic.syntax_core.algebra import alpha_equivalent, free_variables, semantic_identity
+    from ...logic.syntax_core.ast import LOGIC_NODE_SCHEMA_VERSION, LogicNode, NodeKind, TypedExpression
     from . import legal_span_consumer_binding as bound
 
     group = heldout_evaluation["dependency_group"]
@@ -496,6 +496,7 @@ def _screen_reviewed_heldout_context(value, *, heldout_evaluation, reference_row
     targets = set()
     typed_targets = set()
     typed_structures = {}
+    detached_roots = {}
 
     def decode_expression(item):
         encoded = {key: child for key, child in item.items() if key != "content_digest"}
@@ -504,16 +505,13 @@ def _screen_reviewed_heldout_context(value, *, heldout_evaluation, reference_row
         except (TypeError, ValueError):
             return None
 
-    def structure_key(expression):
+    def structure_key(root, signature, symbols):
         # A larger or reordered signature can still carry the same typed answer.
-        used_symbols = {node.symbol for node in expression.root.walk()
+        used_symbols = {node.symbol for node in root.walk()
                         if node.kind in (NodeKind.CONSTANT, NodeKind.APPLICATION, NodeKind.PREDICATE)}
-        signature = expression.signature
-        declarations = sorted((symbol for symbol in signature.symbols if symbol.name in used_symbols),
-                              key=lambda symbol: symbol.name)
         vocabulary = {"family": signature.family.to_dict(), "profile": signature.profile.to_dict(),
-                      "symbols": [symbol.to_dict() for symbol in declarations]}
-        return bound._guard(vocabulary).sha256, semantic_identity(expression.root)
+                      "symbols": [symbols[name].to_dict() for name in sorted(used_symbols & symbols.keys())]}
+        return bound._guard(vocabulary).sha256, semantic_identity(root)
 
     for row in reference_rows:
         canonical_ir = row["canonical_ir"]
@@ -534,7 +532,10 @@ def _screen_reviewed_heldout_context(value, *, heldout_evaluation, reference_row
         if type(expression) is dict and "expression_id" in expression:
             decoded = decode_expression(expression)
             if decoded is not None:
-                typed_structures.setdefault(structure_key(decoded), []).append(decoded.root)
+                key = structure_key(decoded.root, decoded.signature, decoded.signature.symbol_map())
+                typed_structures.setdefault(key, []).append(decoded.root)
+                if not free_variables(decoded.root):
+                    detached_roots.setdefault(decoded.root.kind, {}).setdefault(key[1], []).append(decoded.root)
     digests = targets | typed_targets | {group["declaration_sha256"], group["dependency_manifest_sha256"],
                          heldout_evaluation["dependency_group_sha256"]}
     digests.update(artifact["artifact_sha256"] for artifact in group["dependencies"])
@@ -632,7 +633,39 @@ def _screen_reviewed_heldout_context(value, *, heldout_evaluation, reference_row
 
     nodes = 0
 
-    def screen(item, depth=0):
+    def screen_expression(expression):
+        nonlocal remaining
+        _require(expression.content_digest not in typed_targets,
+                 "query target subtree in rich producer context")
+        if not typed_structures:
+            return
+        root = expression.root
+        signature = expression.signature
+        symbols = signature.symbol_map()
+        candidates = typed_structures.get(structure_key(root, signature, symbols), ())
+        _require(not any(alpha_equivalent(root, candidate) for candidate in candidates),
+                 "alpha-equivalent query target subtree in rich producer context")
+        descendants = root.walk()
+        next(descendants)
+        # A closed formula can remain intact inside a larger expression. Use
+        # its enclosing signature to compare only the vocabulary it uses.
+        for child in descendants:
+            if child.kind not in detached_roots:
+                continue
+            remaining -= len(bound._preflight(child.to_dict()))
+            _require(remaining >= 0, "rich producer context JSON scan bound exceeded")
+            if not free_variables(child):
+                candidates = typed_structures.get(structure_key(child, signature, symbols), ())
+                _require(not any(alpha_equivalent(child, candidate) for candidate in candidates),
+                         "alpha-equivalent query target subtree in rich producer context")
+
+    # Only fields consumed as logical children inherit the envelope's scope.
+    structural_child_roles = {
+        "node": {"arguments": "node", "extension": "extension"},
+        "extension": {"children": "node"},
+    }
+
+    def screen(item, depth=0, *, signature_role=None):
         nonlocal nodes, remaining
         nodes += 1
         _require(nodes <= bound.MAX_NODES and depth <= bound.MAX_DEPTH,
@@ -646,7 +679,12 @@ def _screen_reviewed_heldout_context(value, *, heldout_evaluation, reference_row
                     reject_reference(literal.group())
         elif type(item) in (dict, list):
             _require(bound._guard(item).sha256 not in targets, "query target subtree in rich producer context")
-            if (type(item) is dict and (typed_targets or typed_structures) and "expression_id" in item
+            if type(item) is list:
+                for child in item:
+                    screen(child, depth + 1, signature_role=signature_role)
+                return
+            envelope_root = False
+            if ((typed_targets or typed_structures) and "expression_id" in item
                     and type(item.get("root")) is dict and type(item.get("signature")) is dict):
                 # Decode through the typed reader before comparing identities.
                 # Scalar IDs can normalize to text. A substituted digest cannot
@@ -655,14 +693,29 @@ def _screen_reviewed_heldout_context(value, *, heldout_evaluation, reference_row
                 _require(remaining >= 0, "rich producer context JSON scan bound exceeded")
                 decoded = decode_expression(item)
                 if decoded is not None:
-                    _require(decoded.content_digest not in typed_targets,
-                             "query target subtree in rich producer context")
-                    if typed_structures:
-                        candidates = typed_structures.get(structure_key(decoded), ())
-                        _require(not any(alpha_equivalent(decoded.root, candidate) for candidate in candidates),
-                                 "alpha-equivalent query target subtree in rich producer context")
-            for child in (*item.keys(), *item.values()) if type(item) is dict else item:
-                screen(child, depth + 1)
+                    envelope_root = True
+                    screen_expression(decoded)
+            kind = item.get("kind")
+            if (signature_role is None and type(kind) is str and kind in detached_roots
+                    and item.get("schema_version") == LOGIC_NODE_SCHEMA_VERSION):
+                # The root alone carries its closed binding structure, while
+                # a full expression retains the vocabulary check above.
+                remaining -= len(bound._preflight(item))
+                _require(remaining >= 0, "rich producer context JSON scan bound exceeded")
+                try:
+                    root = LogicNode.from_dict(item)
+                except (TypeError, ValueError):
+                    root = None
+                if root is not None and not free_variables(root):
+                    candidates = detached_roots[kind].get(semantic_identity(root), ())
+                    _require(not any(alpha_equivalent(root, candidate) for candidate in candidates),
+                             "alpha-equivalent query target subtree in rich producer context")
+            for key in item:
+                screen(key, depth + 1)
+            field_roles = structural_child_roles.get(signature_role, {})
+            for key, child in item.items():
+                child_role = "node" if envelope_root and key == "root" else field_roles.get(key)
+                screen(child, depth + 1, signature_role=child_role)
 
     screen(value)
 

@@ -551,13 +551,16 @@ class ExternalBenchmarkPacketResult:
     block_reasons: tuple[str, ...] = ()
     detail: Mapping[str, Any] = field(default_factory=dict)
     source_anchor_counts: _SourceAnchorCounts | None = field(default=None, repr=False)
+    # Empty is the legacy constructor's unspecified commitment. An evaluated
+    # packet with no prediction records an explicit null.
+    prediction_digest: str | None = ""
 
     @property
     def minimum_score(self) -> float:
         return min(self.scores.values()) if self.scores else 0.0
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        payload = {
             "accepted": self.accepted,
             "block_reasons": list(self.block_reasons),
             "detail": _json_value(self.detail),
@@ -566,6 +569,9 @@ class ExternalBenchmarkPacketResult:
             "scores": {key: round(value, 12) for key, value in sorted(self.scores.items())},
             "status": "accepted" if self.accepted else "failed",
         }
+        if self.prediction_digest != "":
+            payload["prediction_digest"] = self.prediction_digest
+        return payload
 
 
 @dataclass(frozen=True, slots=True)
@@ -732,7 +738,7 @@ def evaluate_external_legal_expert_benchmark(
     if any(packet_id not in packet_ids for packet_id in by_packet):
         raise LegalIRExternalBenchmarkError("prediction is outside the selected benchmark population")
     results = tuple(
-        _evaluate_packet(packet, by_packet.get(packet.packet_id, {})) for packet in resolved
+        _evaluate_packet(packet, by_packet.get(packet.packet_id)) for packet in resolved
     )
     report = ExternalBenchmarkReport(
         packet_results=results,
@@ -871,8 +877,11 @@ def _prediction_completed(disposition: Any) -> bool:
 
 def _evaluate_packet(
     packet: ExternalLegalExpertBenchmarkPacket,
-    prediction: Mapping[str, Any],
+    prediction: Mapping[str, Any] | None,
 ) -> ExternalBenchmarkPacketResult:
+    missing_prediction = prediction is None
+    if missing_prediction:
+        prediction = {}
     if "packet_digest" in prediction and (
         type(prediction["packet_digest"]) is not str or prediction["packet_digest"] != packet.digest
     ):
@@ -880,6 +889,10 @@ def _evaluate_packet(
             "prediction packet digest does not match the selected benchmark packet"
         )
 
+    # Hash and score the same captured JSON observation. A missing prediction
+    # has no commitment, whereas an explicitly supplied empty row does.
+    prediction = _snapshot_prediction(prediction, persisted=True)
+    prediction_digest = None if missing_prediction else "sha256:" + _stable_digest(prediction)
     disposition = {
         field: prediction[field] for field in _COMPLETED_PREDICTION_DISPOSITIONS if field in prediction
     }
@@ -895,6 +908,7 @@ def _evaluate_packet(
             block_reasons=("prediction_not_complete",),
             detail={"prediction_disposition": disposition},
             source_anchor_counts=source_anchor_counts,
+            prediction_digest=prediction_digest,
         )
 
     primary_ir, alternate_ir = prediction.get("candidate_ir"), prediction.get("predicted_ir")
@@ -938,6 +952,7 @@ def _evaluate_packet(
             "semantic_equivalence": semantic_detail,
         },
         source_anchor_counts=source_anchor_counts,
+        prediction_digest=prediction_digest,
     )
 
 
@@ -1423,6 +1438,10 @@ def external_benchmark_acceptance_consistent(row: Mapping[str, Any]) -> bool:
             or row.get("block_reasons") != [] or set(scores) != _EXTERNAL_SCORE_NAMES
             or not _full_score(row.get("minimum_score")) or not all(map(_full_score, scores.values()))):
         return False
+    if "prediction_digest" in row:
+        digest = row["prediction_digest"]
+        if type(digest) is not str or re.fullmatch(r"sha256:[0-9a-f]{64}", digest) is None:
+            return False
     detail = _mapping(row.get("detail"))
     if "prediction_disposition" in detail and not _prediction_completed(detail["prediction_disposition"]):
         return False

@@ -2286,6 +2286,69 @@ def test_checked_feedback_requires_current_selection_through_update(samples, mon
         assert model.state.to_dict() == before
 
 
+@pytest.mark.parametrize("change", ["unchanged", "reordered", "reordered-warm-cache", "changed-modal-force"])
+def test_checked_feedback_update_uses_the_bound_formula_content(samples, change):
+    from copy import deepcopy
+    from dataclasses import replace
+
+    _, holdout = samples
+    sample = build_us_code_sample(
+        title="5", section="551-order-fixture",
+        text="Officers shall report. Clerks may inspect.",
+    )
+    formulas = sample.modal_ir.formulas
+    assert len(formulas) >= 2
+    if change == "reordered-warm-cache":
+        # Make formula IDs disagree with source order in this unlinked fixture.
+        assert sample.modal_ir.frame_logic.triples == []
+        ids = [formula.formula_id for formula in reversed(formulas)]
+        formulas = [replace(formula, formula_id=identity) for formula, identity in zip(formulas, ids, strict=True)]
+        sample = replace(sample, modal_ir=replace(sample.modal_ir, formulas=formulas))
+        assert formulas[0].formula_id > formulas[-1].formula_id
+    assert formulas[0].operator != formulas[-1].operator
+    assert formulas[0].provenance.start_char < formulas[-1].provenance.start_char
+    versions = _versions()
+    record, target = _current_feedback_fixture(deepcopy(sample), versions)
+
+    if change in {"reordered", "reordered-warm-cache"}:
+        offered_formulas = list(reversed(formulas))
+    elif change == "changed-modal-force":
+        offered_formulas = [
+            replace(formulas[0], operator=formulas[-1].operator), *formulas[1:],
+        ]
+    else:
+        offered_formulas = list(formulas)
+    offered = replace(sample, modal_ir=replace(sample.modal_ir, formulas=offered_formulas))
+    assert (proof_feedback_sample_digest(offered) == target.sample_sha256) == (change != "changed-modal-force")
+    offered_order = tuple(formula.formula_id for formula in offered_formulas)
+
+    def update(current, *, warm=False):
+        model = AdaptiveModalAutoencoder(compute_device="python")
+        if warm:
+            model._legal_ir_view_feature_keys_for(current)
+        before = model.state.to_dict()
+        report = apply_trusted_feedback_weight_updates(
+            model, [record], {current.sample_id: current},
+            current_proof_targets={target.obligation_id: target},
+            expected_versions=versions, ablation_evidence=_ablation(current.sample_id, holdout.sample_id),
+        )
+        return report, model.state.to_dict(), before
+
+    reference, expected, initial = update(sample)
+    assert reference.applied_count == 1 and expected != initial
+    assert "legal-ir:modal-operator:deontic:O" in expected["feature_legal_ir_view_logits"]
+    assert expected["applied_leanstral_guidance_ids"] == expected["applied_proof_feedback_ids"] == [record.record_id]
+    outcome, actual, before = update(offered, warm=change == "reordered-warm-cache")
+    assert tuple(formula.formula_id for formula in offered.modal_ir.formulas) == offered_order
+    if change == "changed-modal-force":
+        assert outcome.applied_count == 0
+        assert outcome.block_reasons == {"proof_feedback_current_sample_mismatch": 1}
+        assert actual == before == initial
+    else:
+        assert outcome.applied_count == 1
+        assert actual == expected
+
+
 @pytest.mark.parametrize("stage", ["copy", "before-commit"])
 @pytest.mark.parametrize("change", ["unchanged", "equivalent", "removed", "revised"])
 def test_typed_feedback_keeps_the_current_training_sample(samples, monkeypatch, stage, change):

@@ -2017,6 +2017,82 @@ def test_positive_quantity_preservation_fences_final_cardinality_replay(monkeypa
     assert observations == [1, 1]
 
 
+@pytest.mark.parametrize("profile", ["pointwise", "quantity"])
+def test_preservation_rejects_a_replay_change_restored_after_project_assembly(monkeypatch, profile):
+    if profile == "pointwise":
+        from ipfs_datasets_py.logic.autoformal import legal_counted_relation_binding_v1 as producer
+
+        raw = canonical(producer.authored_counted_relation_binding_request_v1())
+        report = producer.prepare_counted_relation_binding_v1(raw, expected_request_sha256=sha(raw))
+        validator = "validate_counted_relation_binding_v1"
+        prepare_project = owner.prepare_counted_relation_binding_ast_preservation
+        project_profile = owner.POINTWISE_RELATION_PROFILE
+        report_key = "relation_report"
+        report_pin_key = "relation_report_sha256"
+
+        def change(replayed):
+            detail = next(row for row in replayed["argument_roles"] if row["symbol"] == "Detail")
+            assert detail["roles"] == ["actor", "object", "event", "time"]
+            detail["roles"][:2] = ["object", "actor"]
+
+        def check_generated(value):
+            detail = next(row for row in value["support_profile"]["argument_roles"] if row["symbol"] == "Detail")
+            assert detail["roles"] == ["object", "actor", "event", "time"]
+    else:
+        from ipfs_datasets_py.logic.autoformal import legal_counted_frame_threshold_v2 as producer
+
+        report, raw = _positive_quantity_preservation_capture("exactly", 1)
+        alternate, _ = _positive_quantity_preservation_capture("exactly", 2)
+        validator = "validate_counted_quantity_v4"
+        prepare_project = owner.prepare_counted_quantity_ast_preservation
+        project_profile = owner.QUANTITY_COUNTED_PROFILE
+        report_key = "quantity_report"
+        report_pin_key = "quantity_report_sha256"
+
+        def change(replayed):
+            replayed.update(deepcopy(alternate), request=deepcopy(report["request"]))
+
+        def check_generated(value):
+            assert value["threshold"] == 2
+            assert "quantityFiniteExactly 2 member" in value["quantity_expected_theorem_types"][
+                "quantity_denotation_matches_finite"]
+
+    checked_reports = []
+    original_validator = getattr(producer, validator)
+    original_hash = owner.preparation_sha256
+    report_pin = sha(canonical(report))
+    params = {"expected_report_sha256": report_pin, "expected_request_sha256": sha(raw), "toolchain": TOOLCHAIN}
+    clean = prepare_project(report, raw, **params)
+
+    def validate_then_change(offered, request_raw, **pins):
+        checked = original_validator(offered, request_raw, **pins)
+        assert sha(canonical(checked)) == report_pin
+        checked_reports.append(checked)
+        if len(checked_reports) == 1:
+            change(checked)
+        return checked
+
+    def hash_then_restore(preparation):
+        digest = original_hash(preparation)
+        metadata = preparation.to_dict()
+        if metadata["profile"] == project_profile:
+            assert len(checked_reports) == 1
+            check_generated(metadata)
+            inputs = json.loads(dict(preparation.files)["preservation-inputs.json"])
+            assert inputs[report_pin_key] == report_pin
+            assert inputs[report_key] != report
+            checked_reports[0].clear()
+            checked_reports[0].update(deepcopy(report))
+        return digest
+
+    monkeypatch.setattr(producer, validator, validate_then_change)
+    monkeypatch.setattr(owner, "preparation_sha256", hash_then_restore)
+    with pytest.raises(ValueError, match=r"complete (?:pointwise|quantity) preservation replay differs"):
+        offered = prepare_project(report, raw, **params)
+        assert offered != clean
+    assert len(checked_reports) == 1
+
+
 @pytest.mark.parametrize('quantity', ['at_least','exactly'])
 @pytest.mark.parametrize('threshold', [0,1,2,4])
 def test_positive_quantity_preservation_reuses_mixed_route_and_independent_Fin_contract(quantity, threshold):

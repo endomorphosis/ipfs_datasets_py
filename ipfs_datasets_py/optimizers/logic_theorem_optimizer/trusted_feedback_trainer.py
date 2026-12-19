@@ -20,7 +20,7 @@ import math
 import threading
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from copy import deepcopy
-from dataclasses import dataclass, field, fields
+from dataclasses import dataclass, field, fields, replace
 from enum import Enum
 from typing import Any, Final, Optional
 
@@ -411,6 +411,16 @@ class TrustedFeedbackTrainer:
                         if proof_feedback_sample_digest(sample) != target.sample_sha256:
                             block("guardrail_blocked_count", "proof_feedback_current_sample_mismatch")
                             continue
+                        # Formula list order is not part of the selected
+                        # sample's wire identity. Use the pinned source
+                        # spans before extracting the bounded features.
+                        sample = replace(sample, modal_ir=replace(
+                            sample.modal_ir,
+                            formulas=sorted(sample.modal_ir.formulas, key=lambda formula: (
+                                formula.provenance.source_id, formula.provenance.start_char,
+                                formula.provenance.end_char, formula.formula_id,
+                            )),
+                        ))
                         item = _proof_feedback_learning_payload(proof_record)
                         reason = _proof_selection_block_reason(proof_record, target, live_targets, live_samples)
                         if reason:

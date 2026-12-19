@@ -526,6 +526,10 @@ def test_shared_project_writer_loader_preserve_exact_manifest_and_all_modules(
         "binary_changed",
         "workspace_not_cleaned",
         "error_on_success",
+        "compiler_error_stdout",
+        "compiler_error_stderr",
+        "compiler_error_json",
+        "compiler_warning",
         "postrun_revalidation_refused",
         "missing_binary",
     ],
@@ -598,6 +602,15 @@ def test_fake_native_build_requires_every_definition_norm_axiom_and_unchanged_bi
             stderr = f"'{name}' depends on axioms: [Classical.choice]"
         elif failure == "foreign_location":
             stdout = "info: Foreign.lean:1:0: " + stdout
+        elif failure == "compiler_error_stdout":
+            source = theorem_bindings[0]["module_path"]
+            stdout += f"\nerror: {source}:8:0: authored Lean compiler diagnostic"
+        elif failure == "compiler_error_stderr":
+            stderr = "error: authored Lean compiler diagnostic"
+        elif failure == "compiler_error_json":
+            stderr = json.dumps({"severity": "error", "data": "authored Lean compiler diagnostic"})
+        elif failure == "compiler_warning":
+            stderr = "warning: authored example mentions an error without reporting one"
         captured.update(outputs)
         return native.process.ToolRunResult(
             interface_version="authored-fake-build/v1",
@@ -628,9 +641,13 @@ def test_fake_native_build_requires_every_definition_norm_axiom_and_unchanged_bi
         lake_executable=str(executable),
         output_directory=output,
     )
-    assert receipt["build_passed"] is (failure is None)
-    assert receipt["composition_obligations_checked"] is (failure is None)
-    assert receipt["lean_compilation_verified"] is (failure is None)
+    passed = failure in {None, "compiler_warning"}
+    assert receipt["build_passed"] is passed
+    assert receipt["composition_obligations_checked"] is passed
+    assert receipt["lean_compilation_verified"] is passed
+    if failure in {"compiler_error_stdout", "compiler_error_stderr", "compiler_error_json"}:
+        assert receipt["returncode"] == 0
+        assert "authored Lean compiler diagnostic" in receipt["stdout"] + receipt["stderr"]
     assert receipt["backend_executed"] is True
     assert receipt["binaries_unchanged"] is (failure not in {"binary_changed", "missing_binary"})
     assert receipt["workspace_cleaned"] is (failure != "workspace_not_cleaned")
@@ -3540,19 +3557,27 @@ def test_reviewed_source_bound_preservation_v4_retains_signed_mixed_graph_and_ch
     _check_source_bound_mixed_project(tmp_path, nested=False)
 
 
+def test_portable_source_bound_preservation_checks_exact_child_producers(tmp_path):
+    _check_source_bound_mixed_project(tmp_path, nested=False, portable=True)
+
+
 def test_nested_governing_definition_reaches_source_bound_project_and_consumer(tmp_path):
     _check_source_bound_mixed_project(tmp_path, nested=True)
 
 
-def _check_source_bound_mixed_project(tmp_path, *, nested):
+def _check_source_bound_mixed_project(tmp_path, *, nested, portable=False):
     from ipfs_datasets_py.logic.autoformal import corpus_norm_definition_adapter as graph_owner
+    from ipfs_datasets_py.logic.autoformal import corpus_parent_occurrence_adapter as producer_profiles
     from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as source_owner
     from ipfs_datasets_py.logic.autoformal import legal_reviewed_norm_admission_v3 as admission_owner
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_consumer_binding as consumer
     from tests.unit.logic.autoformal.test_corpus_source_bindings import _lir02_arguments, _lir02_complete_case
 
-    fixture = _lir02_complete_case(tmp_path, source_owner, mixed=True, nested=nested)
+    profile = producer_profiles.PACKAGE_RELATIVE_PRODUCER_PINS_V1 if portable else None
+    fixture = _lir02_complete_case(tmp_path, source_owner, mixed=True, nested=nested, producer_pin_profile=profile)
     source_inputs = _lir02_arguments(fixture)
+    if portable:
+        source_inputs["producer_pin_profile"] = profile
     source_report = source_owner.prepare_bound_norm_component_v2(**source_inputs)
     args, replay = fixture["norm_fixture"].reviewed_assessment_arguments_v2(admission_owner, fixture["case"])
     assert args[0] == source_report["norm_preparation"]
@@ -3580,7 +3605,7 @@ def _check_source_bound_mixed_project(tmp_path, *, nested):
     }
     prepared = shared.prepare_reviewed_source_bound_norm_preservation_corpus_v4(
         graph, admission, *args, bound_component_inputs=bound_inputs,
-        expected_bound_component_inputs_sha256=bound_sha256, **preservation_options,
+        expected_bound_component_inputs_sha256=bound_sha256, producer_pin_profile=profile, **preservation_options,
     )
     manifest = prepared.to_dict()
     files = dict(prepared.files)
@@ -3598,6 +3623,8 @@ def _check_source_bound_mixed_project(tmp_path, *, nested):
         assert record["definition_use_record_cids"] == [entry["record_cid"] for entry in graph["definition_use_records"]]
     for pins in (graph["producer_pins"], identity["producer_pins"]):
         assert all(manifest["producer_pins"][path] == digest for path, digest in pins.items())
+    for field in ("producer_pins", "native_producer_pins"):
+        assert producer_profiles._producer_pin_profile(manifest[field]) == profile
     assert bindings["units"] == manifest["units"]
     expected_count = 4 if nested else 3
     assert len(manifest["units"]) == len(graph["unit_records"]) == expected_count
@@ -3607,7 +3634,11 @@ def _check_source_bound_mixed_project(tmp_path, *, nested):
     for unit in manifest["units"]:
         child = files[unit["child_manifest_path"]]
         assert sha(child.encode("utf-8")) == unit["child_manifest_sha256"]
-        assert json.loads(child)["theorems"] == unit["preservation_obligations"]
+        child_record = json.loads(child)
+        assert child_record["theorems"] == unit["preservation_obligations"]
+        secondary = "native_producer_pins" if unit["child_family"] == "deontic_fol" else "mixed_producer_pins"
+        for field in ("producer_pins", secondary):
+            assert producer_profiles._producer_pin_profile(child_record[field]) == profile
         assert len(unit["original_child_files"]) == 7
         for entry in unit["original_child_files"]:
             assert sha(files[entry["companion_path"]].encode("utf-8")) == entry["sha256"]
@@ -3691,10 +3722,14 @@ def _check_source_bound_mixed_project(tmp_path, *, nested):
                       if entry["original_path"] == "preservation-inputs.json"]
         companion_path = companion["companion_path"]
         child_manifest_path = mixed["child_manifest_path"]
-        files[companion_path] += "\n"
-        companion["sha256"] = sha(files[companion_path].encode("utf-8"))
         child_manifest = json.loads(files[child_manifest_path])
-        child_manifest["file_sha256"][companion["original_path"]] = companion["sha256"]
+        if portable:
+            producer = next(iter(child_manifest["mixed_producer_pins"]))
+            child_manifest["mixed_producer_pins"][producer] = "0" * 64
+        else:
+            files[companion_path] += "\n"
+            companion["sha256"] = sha(files[companion_path].encode("utf-8"))
+            child_manifest["file_sha256"][companion["original_path"]] = companion["sha256"]
         child_manifest = contracts.seal_record({key: value for key, value in child_manifest.items()
                                                  if key not in ("record_cid", "cid_scope")})
         files[child_manifest_path] = canonical_dag_json_bytes(child_manifest).decode("utf-8")
@@ -3705,7 +3740,9 @@ def _check_source_bound_mixed_project(tmp_path, *, nested):
         bindings["units"] = manifest["units"]
         files["reviewed-input-bindings.json"] = canonical_dag_json_bytes(bindings).decode("utf-8") + "\n"
         forged = reviewed_preservation_reseal_fixture_v2(prepared, manifest, files)
-        with pytest.raises(ValueError, match="mixed preservation differs from complete original regeneration"):
+        refusal = ("offered portable child differs from complete current preservation" if portable
+                   else "mixed preservation differs from complete original regeneration")
+        with pytest.raises(ValueError, match=refusal):
             validate(forged)
 
 

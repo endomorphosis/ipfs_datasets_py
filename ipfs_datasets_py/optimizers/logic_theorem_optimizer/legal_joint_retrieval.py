@@ -719,38 +719,40 @@ def _train_reviewed_retriever(preparation, registry, policy, reviews, *,
     import torch
     config = _reviewed_config(torch, _admission_version=_admission_version, seed=seed, joint_dimension=joint_dimension,
         learning_rate=learning_rate, temperature=temperature)
-    source, formal = _reviewed_input_tensors(
-        torch, source_rows, formal_rows, positive_rows, negative_rows, check_labels=bool(steps))
-    with torch.device("cpu"):
-        model = _model(torch, config)
-    initial = _state(model)
-    positive = torch.tensor(positive_rows, dtype=torch.bool, device="cpu")
-    negative = torch.tensor(negative_rows, dtype=torch.bool, device="cpu")
-    optimizer = torch.optim.Adam(model.parameters(), lr=learning_rate)
-    losses, started = [], time.monotonic()
-    model.train()
-    for _ in range(steps):
-        optimizer.zero_grad(set_to_none=True)
-        projected_source, projected_formal = model(source, formal)
-        # The canonical objective is already symmetric. Call it once.
-        loss = objective.masked_multi_positive_contrastive_loss(projected_source, projected_formal,
-            positive_mask=positive, permitted_negative_mask=negative, temperature=temperature)
-        _require(bool(torch.isfinite(loss)), "nonfinite reviewed retrieval loss")
-        loss.backward()
-        _require(all(parameter.grad is not None and bool(torch.isfinite(parameter.grad).all())
-                     for parameter in model.parameters()), "nonfinite or missing reviewed retrieval gradients")
-        torch.nn.utils.clip_grad_norm_(model.parameters(), 5, error_if_nonfinite=True)
-        optimizer.step()
-        _require(all(bool(torch.isfinite(parameter).all()) for parameter in model.parameters()),
-                 "nonfinite reviewed retrieval parameters")
-        losses.append(float(loss.detach()))
-    model.eval()
-    with torch.no_grad():
-        projected_source, projected_formal = model(source, formal)
-        scores = projected_source @ projected_formal.T
-        allowed_scores = scores.masked_fill(~(positive | negative), -torch.inf)
-        source_recall = float(positive.gather(1, allowed_scores.argmax(dim=1).unsqueeze(1)).float().mean())
-        formal_recall = float(positive.gather(0, allowed_scores.argmax(dim=0).unsqueeze(0)).float().mean())
+    # Keep the reviewed input check, fit and recall on the same float32 path.
+    with torch.autocast(device_type="cpu", enabled=False):
+        source, formal = _reviewed_input_tensors(
+            torch, source_rows, formal_rows, positive_rows, negative_rows, check_labels=bool(steps))
+        with torch.device("cpu"):
+            model = _model(torch, config)
+        initial = _state(model)
+        positive = torch.tensor(positive_rows, dtype=torch.bool, device="cpu")
+        negative = torch.tensor(negative_rows, dtype=torch.bool, device="cpu")
+        optimizer = torch.optim.Adam(model.parameters(), lr=learning_rate)
+        losses, started = [], time.monotonic()
+        model.train()
+        for _ in range(steps):
+            optimizer.zero_grad(set_to_none=True)
+            projected_source, projected_formal = model(source, formal)
+            # The canonical objective is already symmetric. Call it once.
+            loss = objective.masked_multi_positive_contrastive_loss(projected_source, projected_formal,
+                positive_mask=positive, permitted_negative_mask=negative, temperature=temperature)
+            _require(bool(torch.isfinite(loss)), "nonfinite reviewed retrieval loss")
+            loss.backward()
+            _require(all(parameter.grad is not None and bool(torch.isfinite(parameter.grad).all())
+                         for parameter in model.parameters()), "nonfinite or missing reviewed retrieval gradients")
+            torch.nn.utils.clip_grad_norm_(model.parameters(), 5, error_if_nonfinite=True)
+            optimizer.step()
+            _require(all(bool(torch.isfinite(parameter).all()) for parameter in model.parameters()),
+                     "nonfinite reviewed retrieval parameters")
+            losses.append(float(loss.detach()))
+        model.eval()
+        with torch.no_grad():
+            projected_source, projected_formal = model(source, formal)
+            scores = projected_source @ projected_formal.T
+            allowed_scores = scores.masked_fill(~(positive | negative), -torch.inf)
+            source_recall = float(positive.gather(1, allowed_scores.argmax(dim=1).unsqueeze(1)).float().mean())
+            formal_recall = float(positive.gather(0, allowed_scores.argmax(dim=0).unsqueeze(0)).float().mean())
     # Fail if producer sources, supplied evidence, current observations or
     # review/purpose state changed while the numerical operation was running.
     after = compile_masks(preparation, registry, policy, reviews, **replay)

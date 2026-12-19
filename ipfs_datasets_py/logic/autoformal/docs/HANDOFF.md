@@ -13633,6 +13633,20 @@ Temporal scoring keeps rule and release IDs, creation dates, source custody, and
 
 The typed primary feedback trainer checks the live sample source and parsed view before updating and before committing the paired head updates. Removing or revising the selected sample causes the transaction to roll back. Equivalent sample copies stay eligible. The checks preserve the normalized-text consistency rule and replay the selected proof without re-reading the training embedding.
 
+Pointwise relation and positive-quantity preservation compare the complete producer replay against the pinned report before preparing Lean text. Project assembly uses a detached copy of that report. Local controls exercise changed actor and object order and an exactly-two replay offered under an exactly-one report pin.
+
+Reviewed retrieval performs its input comparison, fitting, and recall calculation in the selected float32 scope under ambient CPU autocast. V2 through V4 local fixtures check the resulting checkpoint bytes and metrics. The caller's autocast setting still applies outside that scope.
+
+The bounded typed primary feedback update orders its detached formulas by the pinned source spans before selecting features. Reordering the stored formula list preserves the weight update, including when the feature cache was warmed on the reordered sample. Changing a formula's modal force still changes the selected content and prevents the update.
+
+Shared definition builds use the canonical Lean diagnostic parser on both compiler streams. A zero exit and complete dependency observations still require a clean diagnostic capture. Local authored controls cover plain and JSON compiler errors and an ordinary warning.
+
+Physical V4 replay checks each selected published viewer row's source checksum against the signed raw source in both the identity-text and official HTML paths. The identity-view fixtures accept the matching bare or prefixed checksum and refuse a checksum from a different reviewed source.
+
+Modal prose and fLogic reconstruction ignore scope connectors inside quoted source literals. They preserve punctuation inside a quoted operand of a real condition. The original source and the explicit typed clauses retain their existing representation.
+
+External benchmark result rows commit to the captured prediction used for scoring. A missing output records a null commitment and an explicit empty output has its own digest. An independently retained promotion selection now distinguishes predictions even when their scores and semantic comparisons agree. Saved reports from before the field was added retain their original selection digests.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer
@@ -14212,6 +14226,36 @@ cover close errors, delayed EOF and delayed close after EOF. The two
 installed Lean 4.34.1 checks cover proposition and dependency matching,
 and exact disk-cache reuse for the fictional proof fixture.
 
+### Replay portable physical V4 requests
+
+With the package-relative option, a V4 physical request commits to
+portable aggregate and child preservation records and a portable
+source/span/entity join. Both installations replay the same signed
+review inputs, source metadata and physical files. The join verifies its
+locally loaded intake before projecting the producer observations into
+the request. A fresh realization verifies and records its own local
+producer files after checking the full returned preservation against its
+independent pin. Retained-file replay rechecks the portable join's
+producer roster after replaying the files.
+
+The two earlier preflights stopped at the child preservation comparison
+and at the coordinate join. In the expanded fictional fixture, both
+installations accepted the same complete request at the original digest.
+The physical release observations retained their respective local owner
+paths. A separate installed Lean check built ten modules and checked
+thirty conditional declarations with empty axiom lists.
+
+The installed whole-norm test on `09a20b3f` also used the exact V4 request
+already replayed by both installations. It joined one fictional definition
+and two distinct source uses to the ten compiled modules, retained all
+thirty declaration bindings, and passed the archive and fixture handoff
+checks. The receiving installation reproduced the archived occurrence
+record from retained bytes without reopening the five original physical
+tables. Proof authority and admission remain pending. The
+[verified archive](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/e208782b2d82dc7f9c249a44b00ab063b782b5f4/experiments/20261219-portable-v4-fictional-checked-corpus-v1)
+contains the request, compiler packet, emitted occurrence record, and
+qualification receipts.
+
 ### LIR-20 · Compare predicate patterns in frozen retrieval
 
 The optional `relational-predicate-pattern/v1` comparison is part of
@@ -14233,3 +14277,41 @@ small comparison shows no gain at rank one. The original exclusions
 were producer reports. Semantic relevance, usefulness and legal
 applicability still require independent judgments. No fitting, new
 inference, Lean execution or statutory review took place in this replay.
+
+### LIR-20 · Compare each query with the other saved rankings
+
+On the same three fictional queries, `compare_query_rankings=True`
+reproduced the independent enumeration of all six assignments. Each
+query had two other rankings for the same four eligible TRAIN views.
+All three queries belonged to one held-out component.
+
+| Pattern hits at rank one | Original rankings | Other rankings | Difference |
+| --- | ---: | ---: | ---: |
+| Lexical | 2/3 | 1/6 | +50 percentage points |
+| Raw GTE | 1/3 | 2/6 | 0 |
+| Learned alignment | 1/3 | 2/6 | 0 |
+
+Raw GTE gained one third at cutoffs two and three. Learned scores
+varied by query, but the order stayed fixed and the difference was
+zero at every cutoff. The original literal and pattern reports were
+byte-identical on replay. These are saved V3 outputs with reported
+exclusions. More independently judged groups are needed to assess
+usefulness and legal relevance. Keep these results out of training
+labels and promotion decisions.
+
+### Screen closed formulas in reviewed retrieval context
+
+A TRAIN annotation can carry a held-out typed formula as a detached
+root or as a closed child inside a larger typed expression. The context
+screen now detects the complete formula after node IDs or bound variable
+names change. For a child of a valid expression, it compares the
+vocabulary used by the child under the enclosing signature. An
+independent formula using a different declaration, argument order, or
+quantifier stays available. Structural matching of detached nodes
+requires closed variable bindings. Exact held-out bytes are still screened.
+Annotation fields outside the expression grammar are screened on their own.
+
+The original signed fictional fixture reached the producer when its
+TRAIN text carried a renamed root or a renamed formula inside a typed
+wrapper. All 86 focused checks passed, including producer dispatch, saved rich-panel replay
+and a detached formula embedded in a parser-ignored annotation.

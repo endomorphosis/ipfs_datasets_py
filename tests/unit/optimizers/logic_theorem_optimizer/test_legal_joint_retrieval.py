@@ -1611,6 +1611,44 @@ def test_direct_reviewed_v4_retrieval_preserves_fp32_under_cpu_autocast(reviewed
     assert checkpoint_before["progress"]["optimizer_steps"] == 0
 
 
+@pytest.mark.parametrize(("version", "steps"), [("v2", 1), ("v3", 1), ("v4", 1), ("v4", 0)])
+def test_reviewed_training_preserves_fp32_under_cpu_autocast(version, steps, monkeypatch):
+    from tests.unit.logic.formalization.autoencoder import test_alignment_relation_mask_handoff as owner
+
+    case = getattr(owner.fixtures, f"reviewed_pair_fixture_{version}")()
+    args, options = owner.reviewed_mask_arguments_v2(case)
+    train = {
+        "v2": retrieval.train_reviewed_retriever,
+        "v3": retrieval.train_reviewed_retriever_v3,
+        "v4": retrieval.train_reviewed_retriever_v4,
+    }[version]
+    baseline = train(*args, **options, steps=steps, joint_dimension=8)
+    assert baseline["checkpoint"]["config"]["dtype"] == "float32"
+    assert bool(baseline["report"]["changed_parameter_names"]) is (steps > 0)
+
+    forward_dtypes = []
+    original_model = retrieval._model
+
+    def observe_model(torch_module, config):
+        model = original_model(torch_module, config)
+
+        def observe_forward(_model, _inputs, output):
+            forward_dtypes.append(tuple(value.dtype for value in output))
+
+        model.register_forward_hook(observe_forward)
+        return model
+
+    monkeypatch.setattr(retrieval, "_model", observe_model)
+    with torch.autocast(device_type="cpu", dtype=torch.bfloat16):
+        observed = train(*args, **options, steps=steps, joint_dimension=8)
+        assert torch.is_autocast_enabled("cpu")
+
+    assert observed["report"]["checkpoint_sha256"] == baseline["report"]["checkpoint_sha256"]
+    assert forward_dtypes == [(torch.float32, torch.float32)] * (steps + 1)
+    for name in ("losses", "training_source_positive_recall_at_1", "training_formal_positive_recall_at_1"):
+        assert observed["report"][name] == baseline["report"][name]
+
+
 def _reviewed_v4_fixed_comparison(*, share_first_statute_family=False, evidence_out=None,
                                   split_metadata=None, exclude_artifact=False, retain_formal_lane=False, query=None,
                                   random_checkpoint_out=None, joint_checkpoint_out=None,

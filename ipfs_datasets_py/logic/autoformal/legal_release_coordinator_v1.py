@@ -603,6 +603,7 @@ def _validate_retained_paired_join_v4(report, inputs, kwargs, *,
     import stat
     from pathlib import Path, PurePosixPath
     from tempfile import TemporaryDirectory
+    from . import corpus_parent_occurrence_adapter as producer_profiles
     from . import legal_source_span_entity_join_v1 as joins
     from . import legal_paired_manifest_inventory_v1 as inventory
     from . import legal_paired_payload_intake_v1 as payload
@@ -614,6 +615,8 @@ def _validate_retained_paired_join_v4(report, inputs, kwargs, *,
     _need(hashlib.sha256(original).hexdigest() == expected_report_sha256,
           "retained join report differs from independent pin")
     historical = joins._read_json(original, joins.MAX_REPORT_BYTES, "retained join snapshot")
+    join_pin_profile = producer_profiles._producer_pin_profile(
+        historical.get("producer_pins"), label="retained coordinate join producer")
     _need(type(inputs) in (list, tuple) and len(inputs) == 6,
           "six exact original coordinate join inputs required")
     _need(type(kwargs) is dict and set(kwargs) in (
@@ -687,7 +690,8 @@ def _validate_retained_paired_join_v4(report, inputs, kwargs, *,
               and all(type(value) is int and -(2**63) <= value < 2**63 for value in row)
               and row[0] >= 0 and row[1] >= 0 and stat.S_ISREG(row[2]) and row[3] == size,
               "historical coordinate witness shape or declared size differs")
-    owner_pins = joins._coordinate_owner_pins(joins._owners())
+    owner_options = {"producer_pin_profile": join_pin_profile} if join_pin_profile is not None else {}
+    owner_pins = joins._coordinate_owner_pins(joins._owners(), **owner_options)
 
     def originals_unchanged():
         _need(type(inputs) in (list, tuple) and len(inputs) == 6,
@@ -711,7 +715,7 @@ def _validate_retained_paired_join_v4(report, inputs, kwargs, *,
               "historical pinned join report changed")
 
     def owners_unchanged():
-        _need(joins._coordinate_owner_pins(joins._owners()) == owner_pins,
+        _need(joins._coordinate_owner_pins(joins._owners(), **owner_options) == owner_pins,
               "retained coordinate replay owner sources changed")
 
     primary = None
@@ -742,6 +746,8 @@ def _validate_retained_paired_join_v4(report, inputs, kwargs, *,
                 location["repository_root"] = str(root)
             runtime_raw = joins._wire(runtime_request, joins.MAX_REQUEST_BYTES)
             runtime_kwargs = dict(initial_kwargs, expected_request_sha256=hashlib.sha256(runtime_raw).hexdigest())
+            if join_pin_profile is not None:
+                runtime_kwargs["producer_pin_profile"] = join_pin_profile
             runtime_inputs = (runtime_raw, source_raw, dict(source_snapshot), paired_raw,
                               dict(manifest_snapshot), entity_raw)
             runtime_locations = runtime_request["paired_bundles"]
@@ -2155,7 +2161,8 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
             unit_lookup, unit_bindings = {}, []
             unit_corpus_keys = []
             reviewed_corpus_sources = {}
-            reviewed_source_checksums = {} if reviewed_version == 4 and dual_view else None
+            # Both V4 profiles verify the signed raw source for each physical row.
+            reviewed_source_checksums = {} if reviewed_version == 4 else None
             prepared_view, previous_row = [], None
             for unit, selected in zip(declaration["units"], unit_maps, strict=True):
                 _check_resource_operation_deadline()
@@ -5400,6 +5407,8 @@ def _source_bound_admission_replay_callbacks():
         _source_bound_preservation.validate_reviewed_source_bound_norm_preservation_corpus_v4,
         _source_bound_preservation._reviewed_mixed_preservation_operation,
         _source_bound_preservation._reviewed_mixed_preservation_owners,
+        _source_bound_preservation._reviewed_mixed_preservation_project,
+        _source_bound_preservation._portable_preservation_child,
         _source_bound_graph.validate_reviewed_source_bound_norm_graph_v4,
         _source_bound_graph._validate_reviewed_source_bound_norm_graph_v4,
         _source_bound_graph._reviewed_graph_operation,

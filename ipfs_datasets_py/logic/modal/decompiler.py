@@ -15,7 +15,9 @@ import json
 import re
 from dataclasses import asdict, dataclass, field
 from functools import lru_cache
-from typing import Any, Dict, Iterable, List, Mapping, Sequence, Tuple
+from typing import Any, Callable, Dict, Iterable, Iterator, List, Mapping, Sequence, Tuple
+
+from ipfs_datasets_py.logic.legal_ir.canonical_source_guards import _quoted_mask
 
 from ipfs_datasets_py.optimizers.logic_theorem_optimizer.frame_bm25_selector import (
     FrameCandidate,
@@ -3915,34 +3917,83 @@ def _inferred_condition_values_from_source_span(
         for prefix_text, prefix_key in ordered_prefixes
         if (prefix_text, prefix_key) not in prioritized_prefixes
     )
-    lowered_span = span_text.lower()
     inferred: List[str] = []
     inferred_lower: set[str] = set()
-    for prefix_text, prefix_key in prioritized_prefixes:
-        if prefix_key == "under":
+    prefixes = [(text, key) for text, key in prioritized_prefixes if key != "under"]
+    for prefix_key, clause in _inferred_scope_clauses(
+        document=document,
+        formula=formula,
+        span_text=span_text,
+        prefixes=prefixes,
+        trim_unquoted=_trim_inferred_condition_clause,
+    ):
+        if not clause:
             continue
-        pattern = re.compile(rf"(?<!\w){re.escape(prefix_text)}(?!\w)", re.IGNORECASE)
-        for match in pattern.finditer(lowered_span):
-            clause = _trim_inferred_condition_clause(span_text[match.start() :])
-            if not clause:
-                continue
-            token_count = len(_tokenize_for_similarity(clause))
-            if token_count < 2 or token_count > max_tokens:
-                continue
-            parsed_clause = _typed_clause_slot(clause, slot="condition")
-            if parsed_clause is None:
-                continue
-            _, parsed_prefix_key, scoped_value = parsed_clause
-            if not scoped_value or parsed_prefix_key != prefix_key:
-                continue
-            clause_lower = clause.lower()
-            if clause_lower in inferred_lower:
-                continue
-            inferred.append(clause)
-            inferred_lower.add(clause_lower)
-            if len(inferred) >= max_candidates:
-                return inferred
+        token_count = len(_tokenize_for_similarity(clause))
+        if token_count < 2 or token_count > max_tokens:
+            continue
+        parsed_clause = _typed_clause_slot(clause, slot="condition")
+        if parsed_clause is None:
+            continue
+        _, parsed_prefix_key, scoped_value = parsed_clause
+        if not scoped_value or parsed_prefix_key != prefix_key:
+            continue
+        clause_lower = clause.lower()
+        if clause_lower in inferred_lower:
+            continue
+        inferred.append(clause)
+        inferred_lower.add(clause_lower)
+        if len(inferred) >= max_candidates:
+            return inferred
     return inferred
+
+
+def _inferred_scope_clauses(
+    *,
+    document: ModalIRDocument,
+    formula: ModalIRFormula,
+    span_text: str,
+    prefixes: Sequence[Tuple[str, str]],
+    trim_unquoted: Callable[[str], str],
+) -> Iterator[Tuple[str, str]]:
+    """Find unquoted scope heads and preserve quotes inside their operands."""
+    source = str(document.normalized_text or "")
+    quoted = False
+    if any(delimiter in source for delimiter in ('"', "'", "“", "‘")):
+        start = max(0, min(len(source), int(formula.provenance.start_char)))
+        end = max(start, min(len(source), int(formula.provenance.end_char)))
+        mask = _quoted_mask(source)[start:end]
+        if any(mask):
+            # Mask before clipping to a formula: the opening quote can be
+            # outside this span. Keep offsets for the literal operand.
+            raw_span = source[start:end]
+            if _clean_text(raw_span) != _clean_text(span_text):
+                # The codec may have selected a smaller editorially cleaned
+                # window. Do not extend that window to recover a condition.
+                window = re.compile(r"\s+".join(re.escape(word) for word in span_text.split()))
+                bounds = window.search(raw_span)
+                if bounds is None or window.search(raw_span, bounds.start() + 1) is not None:
+                    return
+                raw_span = bounds.group()
+                mask = mask[bounds.start():bounds.end()]
+            span_text = raw_span
+            view = "".join(
+                "\ufffc" if hidden else char for char, hidden in zip(span_text, mask, strict=True)
+            )
+            quoted = True
+    if not quoted:
+        view = span_text
+    for prefix_text, prefix_key in prefixes:
+        phrase = r"\s+".join(re.escape(word) for word in prefix_text.split())
+        pattern = re.compile(rf"(?<!\w){phrase}(?!\w)", re.IGNORECASE)
+        for match in pattern.finditer(view):
+            if not quoted:
+                yield prefix_key, trim_unquoted(span_text[match.start():])
+                continue
+            boundary = _INFERRED_CONDITION_CLAUSE_SPLIT_RE.search(view, match.end())
+            stop = boundary.start() if boundary else len(view)
+            clause = _clean_text(span_text[match.start():stop])
+            yield prefix_key, _strip_uscode_gpo_attribution_fragment(clause)
 
 
 def _formula_source_span_text(

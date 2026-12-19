@@ -80,6 +80,7 @@ from .decompiler import (
     DecodedModalText,
     decode_modal_ir_document,
     decoded_modal_phrase_slot_text_map,
+    _inferred_scope_clauses,
     _legal_semantic_atoms_from_text,
     _modal_force_label,
     _modal_polarity_slots,
@@ -6357,42 +6358,44 @@ def _inferred_condition_values_from_source_span(
         for prefix_text, prefix_key in ordered_prefixes
         if (prefix_text, prefix_key) not in prioritized_prefixes
     )
-    lowered_span = span_text.lower()
     inferred: List[str] = []
     inferred_lower: set[str] = set()
-    for prefix_text, prefix_key in prioritized_prefixes:
-        pattern = re.compile(rf"(?<!\w){re.escape(prefix_text)}(?!\w)", re.IGNORECASE)
-        for match in pattern.finditer(lowered_span):
-            clause = _trim_inferred_condition_clause(span_text[match.start() :])
-            clause = _strip_uscode_gpo_attribution_fragment(clause)
-            clause = _TRAILING_SECTION_PUNCT_RE.sub("", _clean_non_empty_string(clause))
-            if not clause:
-                continue
-            token_count = len(
-                [
-                    token
-                    for token in re.split(
-                        r"[_\s]+",
-                        _clean_non_empty_string(clause).replace("-", "_").lower(),
-                    )
-                    if token
-                ]
-            )
-            if token_count < 2 or token_count > max_tokens:
-                continue
-            typed_clause = _typed_clause_key_value(clause, clause_type="condition")
-            if typed_clause is None:
-                continue
-            parsed_prefix_key, scoped_value = typed_clause
-            if not scoped_value or parsed_prefix_key != prefix_key:
-                continue
-            clause_lower = clause.lower()
-            if clause_lower in inferred_lower:
-                continue
-            inferred.append(clause)
-            inferred_lower.add(clause_lower)
-            if len(inferred) >= max_candidates:
-                return inferred
+    for prefix_key, clause in _inferred_scope_clauses(
+        document=modal_ir,
+        formula=formula,
+        span_text=span_text,
+        prefixes=prioritized_prefixes,
+        trim_unquoted=_trim_inferred_condition_clause,
+    ):
+        clause = _strip_uscode_gpo_attribution_fragment(clause)
+        clause = _TRAILING_SECTION_PUNCT_RE.sub("", _clean_non_empty_string(clause))
+        if not clause:
+            continue
+        token_count = len(
+            [
+                token
+                for token in re.split(
+                    r"[_\s]+",
+                    _clean_non_empty_string(clause).replace("-", "_").lower(),
+                )
+                if token
+            ]
+        )
+        if token_count < 2 or token_count > max_tokens:
+            continue
+        typed_clause = _typed_clause_key_value(clause, clause_type="condition")
+        if typed_clause is None:
+            continue
+        parsed_prefix_key, scoped_value = typed_clause
+        if not scoped_value or parsed_prefix_key != prefix_key:
+            continue
+        clause_lower = clause.lower()
+        if clause_lower in inferred_lower:
+            continue
+        inferred.append(clause)
+        inferred_lower.add(clause_lower)
+        if len(inferred) >= max_candidates:
+            return inferred
     return inferred
 
 
@@ -6429,51 +6432,53 @@ def _inferred_exception_values_from_source_span(
         for prefix_text, prefix_key in ordered_prefixes
         if (prefix_text, prefix_key) not in prioritized_prefixes
     )
-    lowered_span = span_text.lower()
     inferred: List[str] = []
     inferred_lower: set[str] = set()
-    for prefix_text, prefix_key in prioritized_prefixes:
-        pattern = re.compile(rf"(?<!\w){re.escape(prefix_text)}(?!\w)", re.IGNORECASE)
-        for match in pattern.finditer(lowered_span):
-            clause = _trim_inferred_condition_clause(span_text[match.start() :])
-            if not clause:
-                continue
-            token_count = len(
-                [
-                    token
-                    for token in re.split(
-                        r"[_\s]+",
-                        _clean_non_empty_string(clause).replace("-", "_").lower(),
-                    )
-                    if token
-                ]
-            )
-            if token_count < 2 or token_count > max_tokens:
-                continue
-            typed_clause = _typed_clause_key_value(clause, clause_type="exception")
-            if typed_clause is None:
-                continue
-            parsed_prefix_key, _ = typed_clause
-            if parsed_prefix_key != prefix_key:
-                continue
-            parsed_condition_clause = _typed_clause_key_value(
-                clause,
-                clause_type="condition",
-            )
-            if (
-                parsed_condition_clause is not None
-                and parsed_condition_clause[0] == parsed_prefix_key
-                and not parsed_prefix_key.startswith("except")
-                and parsed_prefix_key != "unless"
-            ):
-                continue
-            clause_lower = clause.lower()
-            if clause_lower in inferred_lower:
-                continue
-            inferred.append(clause)
-            inferred_lower.add(clause_lower)
-            if len(inferred) >= max_candidates:
-                return inferred
+    for prefix_key, clause in _inferred_scope_clauses(
+        document=modal_ir,
+        formula=formula,
+        span_text=span_text,
+        prefixes=prioritized_prefixes,
+        trim_unquoted=_trim_inferred_condition_clause,
+    ):
+        if not clause:
+            continue
+        token_count = len(
+            [
+                token
+                for token in re.split(
+                    r"[_\s]+",
+                    _clean_non_empty_string(clause).replace("-", "_").lower(),
+                )
+                if token
+            ]
+        )
+        if token_count < 2 or token_count > max_tokens:
+            continue
+        typed_clause = _typed_clause_key_value(clause, clause_type="exception")
+        if typed_clause is None:
+            continue
+        parsed_prefix_key, _ = typed_clause
+        if parsed_prefix_key != prefix_key:
+            continue
+        parsed_condition_clause = _typed_clause_key_value(
+            clause,
+            clause_type="condition",
+        )
+        if (
+            parsed_condition_clause is not None
+            and parsed_condition_clause[0] == parsed_prefix_key
+            and not parsed_prefix_key.startswith("except")
+            and parsed_prefix_key != "unless"
+        ):
+            continue
+        clause_lower = clause.lower()
+        if clause_lower in inferred_lower:
+            continue
+        inferred.append(clause)
+        inferred_lower.add(clause_lower)
+        if len(inferred) >= max_candidates:
+            return inferred
     return inferred
 
 

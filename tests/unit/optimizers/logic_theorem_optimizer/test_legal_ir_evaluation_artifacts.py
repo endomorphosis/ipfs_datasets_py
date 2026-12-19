@@ -7671,7 +7671,8 @@ def _reidentify_heldout_expression(payload):
     "annotated-envelope", "annotated-root", "unrelated-annotated-envelope",
     "typed-content-digest", "embedded-digest", "wrong-digest", "unrelated-digest",
     "shared-quote-annotated-expression", "shared-quote-unrelated-annotation", "reidentified-expression",
-    "detached-root", "annotated-detached-root", "unrelated-detached-root", "shared-signature",
+    "detached-root", "reidentified-detached-root", "wrapped-reidentified-expression", "annotated-detached-root",
+    "unrelated-detached-root", "shared-signature",
 ])
 def test_reviewed_rich_heldout_screens_JSON_text_before_producer(monkeypatch, encoding):
     import json
@@ -7682,6 +7683,21 @@ def test_reviewed_rich_heldout_screens_JSON_text_before_producer(monkeypatch, en
     if encoding == "reidentified-expression":
         payload = _reidentify_heldout_expression(reference["typed_expression"])
         assert payload["content_digest"] != reference["typed_expression"]["content_digest"]
+    elif encoding == "reidentified-detached-root":
+        payload = _reidentify_heldout_expression(reference["typed_expression"])["root"]
+        assert payload != reference["typed_expression"]["root"]
+    elif encoding == "wrapped-reidentified-expression":
+        from dataclasses import replace
+
+        from ipfs_datasets_py.logic.syntax_core import ast
+        from ipfs_datasets_py.logic.syntax_core.algebra import alpha_equivalent
+
+        original = ast.TypedExpression.from_dict(reference["typed_expression"])
+        alias = ast.TypedExpression.from_dict(_reidentify_heldout_expression(reference["typed_expression"]))
+        wrapped = replace(alias, root=ast.mk_not("heldout:wrapper", alias.root), content_digest="")
+        assert alpha_equivalent(alias.root, original.root)
+        assert not alpha_equivalent(wrapped.root, original.root)
+        payload = wrapped.to_dict()
     elif encoding == "typed-content-digest":
         payload = reference["typed_expression"]["content_digest"]
     elif encoding in ("embedded-digest", "unrelated-digest"):
@@ -7873,7 +7889,7 @@ def test_reviewed_heldout_JSON_text_filter_keeps_parser_guards(reviewed_rich_JSO
 
 @pytest.mark.parametrize("encoding", ["direct", "nested", "annotated", "digest-omitted-expression",
                                       "wrong-digest", "embedded-digest", "unrelated", "reidentified-expression",
-                                      "detached-root"])
+                                      "detached-root", "reidentified-detached-root"])
 def test_reviewed_aggregate_rich_retention_screens_serialized_targets_before_scoring(
         reviewed_aggregate_rich_retention_artifacts, monkeypatch, encoding):
     import json
@@ -7883,6 +7899,8 @@ def test_reviewed_aggregate_rich_retention_screens_serialized_targets_before_sco
     target = deepcopy(fixture["rows"][2]["canonical_ir"]["typed_expression"])
     if encoding == "reidentified-expression":
         target = _reidentify_heldout_expression(target)
+    elif encoding == "reidentified-detached-root":
+        target = _reidentify_heldout_expression(target)["root"]
     elif encoding == "digest-omitted-expression":
         del target["content_digest"]
     elif encoding == "wrong-digest":
@@ -7955,9 +7973,10 @@ def test_reviewed_heldout_JSON_text_filter_keeps_parser_guards_for_scalar_ids(
     assert context == original
 
 
-@pytest.mark.parametrize("change", ["alpha-alias", "ordered-roles", "quantifier"])
+@pytest.mark.parametrize("detached", [False, True], ids=["envelope", "detached-root"])
+@pytest.mark.parametrize("change", ["alpha-alias", "ordered-roles", "quantifier", "free-bindings"])
 def test_reviewed_heldout_screen_matches_alpha_aliases_and_keeps_distinct_readings(
-        reviewed_rich_JSON_screen_inputs, change):
+        reviewed_rich_JSON_screen_inputs, detached, change):
     from ipfs_datasets_py.logic.syntax_core import ast
     from ipfs_datasets_py.logic.syntax_core.signatures import INDIVIDUAL_SORT, many_sorted_fol_signature
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_structured_retrieval as structured
@@ -7971,21 +7990,69 @@ def test_reviewed_heldout_screen_matches_alpha_aliases_and_keeps_distinct_readin
         arguments = tuple(ast.mk_variable(f"{identity}:{name}", name, sort) for name in names)
         atom = ast.mk_predicate(f"{identity}:assign", "Assign", arguments[::-1] if swap else arguments)
         build = ast.mk_exists if exists else ast.mk_forall
-        root = build(f"{identity}:bind", [ast.Binder(name, sort) for name in names], atom)
+        root = atom if change == "free-bindings" else build(
+            f"{identity}:bind", [ast.Binder(name, sort) for name in names], atom)
         return ast.TypedExpression(identity, root, signature).to_dict()
 
     target = expression("test:target", ("actor", "recipient"))
     references[-1]["canonical_ir"]["typed_expression"] = target
-    candidate = expression("test:example", ("sender", "receiver"),
+    names = ("actor", "recipient") if change == "free-bindings" else ("sender", "receiver")
+    candidate = expression("test:example", names,
                            swap=change == "ordered-roles", exists=change == "quantifier")
     assert candidate["content_digest"] != target["content_digest"]
-    if change == "alpha-alias":
+    if detached:
+        candidate = candidate["root"]
+        assert candidate != target["root"]
+    if change == "alpha-alias" or (change == "free-bindings" and not detached):
         with pytest.raises(ValueError, match="query target subtree"):
             structured._screen_reviewed_heldout_context(candidate,
                 heldout_evaluation=heldout, reference_rows=references)
     else:
         structured._screen_reviewed_heldout_context(candidate,
             heldout_evaluation=heldout, reference_rows=references)
+
+
+def _expression_with_changed_used_declaration(reference):
+    from ipfs_datasets_py.logic.syntax_core.ast import NodeKind, TypedExpression
+
+    candidate = _reidentify_heldout_expression(reference)
+    del candidate["content_digest"]
+    used = {node.symbol for node in TypedExpression.from_dict(candidate).root.walk()
+            if node.kind in (NodeKind.CONSTANT, NodeKind.APPLICATION, NodeKind.PREDICATE)}
+    declaration = next(symbol for symbol in candidate["signature"]["symbols"] if symbol["name"] in used)
+    declaration["metadata"]["context"] = "independent fixture material"
+    return TypedExpression.from_dict(candidate)
+
+
+@pytest.mark.parametrize("wrapped", [False, True], ids=["root", "child"])
+def test_reviewed_heldout_screen_keeps_envelope_with_a_distinct_vocabulary(
+        reviewed_rich_JSON_screen_inputs, wrapped):
+    from dataclasses import replace
+
+    from ipfs_datasets_py.logic.syntax_core.ast import mk_not
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_structured_retrieval as structured
+
+    heldout, references = reviewed_rich_JSON_screen_inputs
+    decoded = _expression_with_changed_used_declaration(references[-1]["canonical_ir"]["typed_expression"])
+    if wrapped:
+        decoded = replace(decoded, root=mk_not("context:wrapper", decoded.root), content_digest="")
+    structured._screen_reviewed_heldout_context(decoded.to_dict(),
+        heldout_evaluation=heldout, reference_rows=references)
+
+
+def test_reviewed_heldout_screen_detects_detached_root_in_ignored_ast_annotation(
+        reviewed_rich_JSON_screen_inputs):
+    from ipfs_datasets_py.logic.syntax_core.ast import TypedExpression
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_structured_retrieval as structured
+
+    heldout, references = reviewed_rich_JSON_screen_inputs
+    reference = references[-1]["canonical_ir"]["typed_expression"]
+    carrier = _expression_with_changed_used_declaration(reference)
+    annotated = carrier.to_dict()
+    annotated["root"]["children"] = [_reidentify_heldout_expression(reference)["root"]]
+    assert TypedExpression.from_dict(annotated) == carrier
+    with pytest.raises(ValueError, match="alpha-equivalent query target subtree"):
+        structured._screen_reviewed_heldout_context(annotated, heldout_evaluation=heldout, reference_rows=references)
 
 
 @pytest.mark.parametrize("wrapper, refused", [

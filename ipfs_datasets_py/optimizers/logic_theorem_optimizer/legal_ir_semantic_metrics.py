@@ -3540,6 +3540,51 @@ def _retrieval_predicate_pattern(payload):
     return profile, typed, tuple(roles[name] for name in aliases)
 
 
+def _query_ranking_control(methods, cutoffs, grid, bindings, eligible):
+    """Score each reference against other recorded orders under the same exclusions."""
+    from fractions import Fraction
+
+    if len({row["source_sha256"] for row in bindings.values()}) != len(bindings):
+        raise ValueError("query ranking control requires distinct source digests")
+    groups = {}
+    for qid, row in bindings.items():
+        if not row["split_sample_id"].strip() or not row["source_exposure_group"].strip():
+            raise ValueError("query ranking control requires a protected sample and exposure group")
+        key = row["source_split"], frozenset(eligible[qid])
+        groups.setdefault(key, []).append(qid)
+    donors = {qid: [other for other in group if other != qid]
+              for group in groups.values() if len(group) > 1 for qid in group}
+    count = len(donors)
+    scores = {}
+    for name, method in methods.items():
+        by_query = {case["id"]: case for case in method["cases"]}
+        scores[name] = {}
+        for k in cutoffs:
+            # Keep the producer's actual prefix, including aliases. An
+            # abstention contributes an empty prefix on either side.
+            prefixes = {q: by_query[q]["ranked_candidate_ids"][:k] for q in donors}
+            original_hits = other_hits = different = 0
+            other_sum = Fraction()
+            for qid, others in donors.items():
+                original_hits += by_query[qid]["cutoff_matches"][str(k)]["predicate_pattern_exact"]
+                different += sum(prefixes[qid] != prefixes[other] for other in others)
+                hits = sum(any(grid[qid][cid]["predicate_pattern_exact"] for cid in prefixes[other])
+                           for other in others)
+                other_hits += hits
+                # Each comparable query has equal weight regardless of how
+                # many other queries share its eligible candidate set.
+                other_sum += Fraction(hits, len(others))
+            scores[name][str(k)] = dict(
+                original_hits=original_hits, other_hits=other_hits, different_prefix_pairs=different,
+                original_rate=original_hits / count if count else None,
+                mean_other_rate=float(other_sum / count) if count else None,
+                rate_difference=float((original_hits - other_sum) / count) if count else None,
+            )
+    return dict(metric="predicate_pattern_exact", comparable_query_count=count,
+                unpaired_query_ids=[qid for qid in bindings if qid not in donors],
+                ordered_pair_count=sum(map(len, donors.values())), methods=scores)
+
+
 def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidate_rows, *,
         expected_rankings_sha256, expected_reference_rows_sha256, expected_candidate_rows_sha256,
         ranking_depth, cutoffs=(1, 3), current_index_handoff=None,
@@ -3548,7 +3593,7 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
         random_order_checkpoint=None, expected_random_order_checkpoint_sha256=None,
         replay_raw_cosine=False, joint_checkpoint=None, expected_joint_checkpoint_sha256=None,
         judgment_ledger=None, expected_judgment_ledger_sha256=None,
-        predicate_pattern_profile=None):
+        predicate_pattern_profile=None, compare_query_rankings=False):
     """Posthoc exact payload diagnostics over frozen reviewed-retriever DATA.
 
     Input commitments use this owner's existing complete-payload JSON wire.
@@ -3594,6 +3639,11 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
     including excluded candidates. Source, interpretation, governing context,
     definition use and cross-reference identity remain separate diagnostics.
     A matching pattern need not be useful, applicable or equivalent.
+    Set compare_query_rankings=True with this profile to compare each
+    query's hits with those from using other saved orders in its protected
+    split and eligible candidate set. This measures the association between
+    references and rankings, without rerunning inference or establishing
+    that a change to the input text caused a ranking to change.
 
     The optional independently pinned complete-norm-retrieval-judgments/v1
     ledger adds evaluation-only rank outcomes. Its input_commitments are the
@@ -3613,6 +3663,9 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
     def sha(value):return hashlib.sha256(_complete_norm_payload_wire(value)).hexdigest()
     def pin(value):return type(value) is str and len(value)==64 and all(c in '0123456789abcdef' for c in value)
     def identity(value):return type(value) is str and 0<len(value)<=512
+    need(type(compare_query_rankings) is bool, "compare_query_rankings must be Boolean")
+    need(not compare_query_rankings or predicate_pattern_profile is not None,
+         "query ranking control requires the predicate pattern profile")
     need(type(rankings) is dict and 1<=len(rankings)<=8 and type(reference_rows) is list
          and type(candidate_rows) is list and 1<=len(reference_rows)<=128 and 1<=len(candidate_rows)<=128
          and len(reference_rows)*len(candidate_rows)<=4096, 'bounded complete retrieval comparison population required')
@@ -3957,15 +4010,19 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
     if replay:
         commitments["eligibility_evidence"] = expected_eligibility_evidence_sha256
     reviewed_metrics = None
-    if has_judgments:
+    if has_judgments or compare_query_rankings:
+        purpose = "evaluation judgment" if has_judgments else "query ranking control"
         query_bindings = {}
         for qid in order:
             source, inputs = expected_rows[qid][:2] if replay else (query_sources[qid], query_inputs.get(qid, {}))
             need(source is not None and all(key in inputs for key in input_split_fields),
-                 "evaluation judgment requires a frozen protected source role for every query")
+                 f"{purpose} requires a frozen protected source role for every query")
             query_bindings[qid] = {"source_sha256": source, **{key: inputs[key] for key in input_split_fields}}
         sample_ids = {binding["split_sample_id"] for binding in query_bindings.values()}
-        need(len(sample_ids) == len(query_bindings), "evaluation judgments require unique protected split sample IDs")
+        need(len(sample_ids) == len(query_bindings), f"{purpose} requires unique protected split sample IDs")
+    if compare_query_rankings:
+        control = _query_ranking_control(methods, cutoffs, grid, query_bindings, eligible_by_query)
+    if has_judgments:
         need(all(_complete_norm_payload_shape(value) for value in bank.values()),
              "evaluation judgments require complete candidate payloads including their source and scope")
         population = _reviewed_retrieval_judgment_population(
@@ -4004,6 +4061,8 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
             evaluation_judgment_schema=_RETRIEVAL_JUDGMENT_SCHEMA,
             evaluation_review_authentication_verified=False,
         )
+    if compare_query_rankings:
+        result["query_ranking_control"] = control
     if compare_patterns:
         result["predicate_pattern_profile"] = predicate_pattern_profile
         result["scope"] = ("posthoc_payload_predicate_pattern_and_pinned_evaluation_judgment_comparison"

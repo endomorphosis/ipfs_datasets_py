@@ -1028,7 +1028,7 @@ def _physical_closure_request(material, *, map_damage=None, reviewed_version=2, 
         native_transport="chunk-index/v1",
         foreign_dependency_version="fictional-external-legal-dependency/v1",
         packaged_graph_variant=None, packaged_corpus_variant=None, whole_norm_profiles=None,
-        crosswalk_artifact_id="fixture:physical-crosswalk-map"):
+        crosswalk_artifact_id="fixture:physical-crosswalk-map", preservation_producer_pin_profile=None):
     from copy import deepcopy
     from dataclasses import fields
     from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_lake_v2 as transport
@@ -1185,6 +1185,8 @@ def _physical_closure_request(material, *, map_damage=None, reviewed_version=2, 
                 expected_graph_sha256=control["graph_sha"],
                 expected_admission_sha256=control["admission_sha"], toolchain=shared_fixture.TOOLCHAIN,
                 instance_identity_profile=whole_norm_profiles["instance_identity_profile"],
+                **({"producer_pin_profile": preservation_producer_pin_profile}
+                   if preservation_producer_pin_profile is not None else {}),
                 **source_options, **control["kwargs"])
 
     corpus_rows = [dict(entry_cid=(unit["source_version"]["raw_artifact"]["cid"]
@@ -1196,9 +1198,8 @@ def _physical_closure_request(material, *, map_damage=None, reviewed_version=2, 
     if packaged_corpus_variant is not None and packaged_corpus_variant.startswith("published-schema-"):
         from ipfs_datasets_py.processors.legal_data.uscode_release_schema import SCHEMA_VERSION
 
-        assert material["official_dual_view"]
-        for row, law, unit in zip(corpus_rows, material["laws"], material["units"], strict=True):
-            row.update(title=law["title"], section=law["section"], schema_version=SCHEMA_VERSION,
+        for row, document, unit in zip(corpus_rows, material["capture"]["documents"], material["units"], strict=True):
+            row.update(title=document["title"], section=document["section"], schema_version=SCHEMA_VERSION,
                 admission_status="admitted", admission_reason="signed fictional viewer fixture",
                 source_checksum=unit["source_version"]["raw_artifact"]["sha256"],
                 verification_result="verified", acquisition_time="2024-01-01T00:00:00Z")
@@ -1386,7 +1387,8 @@ def _physical_closure_request(material, *, map_damage=None, reviewed_version=2, 
     join_args = [_physical_wire(join_request), source_raw, metadata, _physical_wire(paired_request),
                  paired_bytes, info_raw]
     join_kwargs = dict(expected_request_sha256=hashlib.sha256(join_args[0]).hexdigest())
-    joined = join.prepare_source_span_entity_join_manifest_v3(*join_args, **join_kwargs)
+    joined = join.prepare_source_span_entity_join_manifest_v3(
+        *join_args, producer_pin_profile=preservation_producer_pin_profile, **join_kwargs)
     def plain(value):
         if type(value) in (tuple, list):
             return [plain(child) for child in value]
@@ -3947,7 +3949,7 @@ def source_bound_physical_context_packet(tmp_path_factory):
 
 def _source_bound_physical_context_packet(root, *, modal=False, capture_archive=False, source_history_case=None,
                                           crosswalk_artifact_id="fixture:physical-crosswalk-map",
-                                          definition_application_profile=None):
+                                          definition_application_profile=None, preservation_producer_pin_profile=None):
     from ipfs_datasets_py.logic.autoformal import (
         corpus_source_bindings as bindings, legal_corpus_definition_use_lake_v2 as wire,
         legal_release_coordinator_v1 as release,
@@ -3972,7 +3974,7 @@ def _source_bound_physical_context_packet(root, *, modal=False, capture_archive=
                     definition_application_profile=definition_application_profile)
     request, control = _physical_closure_request(material, reviewed_version=3, return_control=True,
         native_transport="direct-packet/v1", whole_norm_profiles=profiles,
-        crosswalk_artifact_id=crosswalk_artifact_id)
+        crosswalk_artifact_id=crosswalk_artifact_id, preservation_producer_pin_profile=preservation_producer_pin_profile)
     raw = wire.encode_parent_replay_value_v1(request, max_bytes=release.MAX_CLOSURE_REQUEST_BYTES_V3)
     packet = dict(request=request, raw=raw, request_sha256=hashlib.sha256(raw).hexdigest(),
         control=control, source_options={key: control[key] for key in
@@ -5783,18 +5785,53 @@ def test_source_bound_physical_context_replays_both_independent_inputs(source_bo
     assert context["release_ready"] is context["proof_verified"] is context["native_execution_performed"] is False
 
 
-def test_source_bound_physical_context_replays_package_relative_graph(tmp_path_factory):
-    from ipfs_datasets_py.logic.autoformal import (
-        corpus_parent_occurrence_adapter as producer_pins,
-        legal_release_coordinator_v1 as release,
-    )
+@pytest.fixture(scope="module", params=[False, True], ids=["local-preservation", "portable-preservation"])
+def package_relative_physical_packet(request, tmp_path_factory):
+    from ipfs_datasets_py.logic.autoformal import corpus_parent_occurrence_adapter as producer_pins
     from tests.unit.logic.autoformal import test_corpus_source_bindings as sources
 
     history = sources.portable_complete_mixed_handoff_case.__wrapped__(tmp_path_factory)
     profile = producer_pins.PACKAGE_RELATIVE_PRODUCER_PINS_V1
     history["arguments"]["producer_pin_profile"] = profile
     packet = _source_bound_physical_context_packet(
-        tmp_path_factory.mktemp("physical-portable-graph"), source_history_case=history)
+        tmp_path_factory.mktemp("physical-portable-graph-" + str(request.param)), source_history_case=history,
+        preservation_producer_pin_profile=profile if request.param else None)
+    return packet, profile, request.param
+
+
+def _physical_join_replay_inputs(packet):
+    from ipfs_datasets_py.logic.autoformal import (
+        legal_corpus_definition_use_lake_v2 as transport,
+        legal_release_coordinator_v1 as release,
+    )
+
+    request = packet["request"]
+    artifacts = {item["artifact_id"]: item for item in request["artifacts"]}
+    join = artifacts[request["component"]["source_span_entity_join"]]
+    joined = release._load_dual_view_join(join["payload"], join["sha256"])
+    replay = artifacts[request["component"]["replay"]]
+    replay_inputs = transport.decode_parent_replay_value_v1(
+        replay["payload"], expected_payload_sha256=replay["sha256"], max_bytes=release.MAX_CLOSURE_REQUEST_BYTES)
+    retained = {}
+    for bundle in joined["paired_bundles"]:
+        payload = bundle["payload_intake"]
+        for table in payload["tables"].values():
+            path = table["path_in_repo"]
+            retained[path] = (Path(payload["repository_root"]) / path).read_bytes()
+    return joined, replay_inputs["join_args"], replay_inputs["join_kwargs"], retained
+
+
+def test_source_bound_physical_context_replays_package_relative_graph(package_relative_physical_packet):
+    from copy import deepcopy
+
+    from ipfs_datasets_py.logic.autoformal import (
+        corpus_parent_occurrence_adapter as producer_pins,
+        legal_release_coordinator_v1 as release,
+        legal_source_package_intake_v1 as source,
+        legal_source_span_entity_join_v1 as joins,
+    )
+
+    packet, profile, portable_preservation = package_relative_physical_packet
     graph = packet["control"]["graph"]
     assert producer_pins._producer_pin_profile(graph["producer_pins"]) == profile
     context = release.validate_reviewed_physical_realization_context_v2(
@@ -5802,6 +5839,72 @@ def test_source_bound_physical_context_replays_package_relative_graph(tmp_path_f
     assert context["graph_sha256"] == packet["request"]["pins"]["graph"]
     assert context["bound_component_inputs_sha256"] == packet["source_options"]["expected_bound_component_inputs_sha256"]
     assert context["release_ready"] is context["proof_verified"] is context["native_execution_performed"] is False
+    if portable_preservation:
+        control = packet["control"]
+        prepared = control["preparation"].to_dict()
+        assert producer_pins._producer_pin_profile(prepared["native_producer_pins"]) == profile
+        joined, join_args, join_kwargs, retained = _physical_join_replay_inputs(packet)
+        assert producer_pins._producer_pin_profile(joined["producer_pins"]) == profile
+        for bundle in joined["paired_bundles"]:
+            payload = bundle["payload_intake"]
+            assert producer_pins._producer_pin_profile(payload["source_pins"]) == profile
+        assert release._validate_retained_paired_join_v4(
+            joined, join_args, join_kwargs, expected_report_sha256=joins.source_span_entity_join_manifest_sha256(joined),
+            retained_paired_file_bytes=retained) == joined
+
+        changed = deepcopy(joined)
+        intake = changed["source_metadata_intake"]
+        origin = next(iter(intake["producer_origins"].values()))
+        origin["spec_origin"] = profile + ":unrelated.py"
+        changed["source_metadata_intake_sha256"] = source.source_package_intake_sha256(intake)
+        with pytest.raises(ValueError, match="join report differs from full replay"):
+            joins.validate_source_span_entity_join_manifest_v3(
+                changed, *join_args, expected_report_sha256=joins.source_span_entity_join_manifest_sha256(changed),
+                **join_kwargs)
+
+        args, options = source_bound_physical_realization_inputs(packet)
+        local = control["shared"].prepare_reviewed_physical_definition_realization_corpus_v2(*args, **options)
+        manifest = local.to_dict()
+        assert manifest["reviewed_preservation_sha256"] == packet["request"]["pins"]["preservation"]
+        for field in ("producer_pins", "native_producer_pins"):
+            assert manifest[field] and all(Path(path).is_absolute() for path in manifest[field])
+        assert producer_pins._scope_producer_pins(
+            manifest["native_producer_pins"], profile) == prepared["native_producer_pins"]
+
+
+@pytest.mark.parametrize("package_relative_physical_packet", [True], indirect=True, ids=["portable"])
+def test_retained_portable_join_rechecks_projection_owner_at_close(package_relative_physical_packet, monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import (
+        corpus_parent_occurrence_adapter as producer_pins,
+        legal_release_coordinator_v1 as release,
+        legal_source_span_entity_join_v1 as joins,
+    )
+
+    packet, _, _ = package_relative_physical_packet
+    joined, args, kwargs, retained = _physical_join_replay_inputs(packet)
+    owner_file = Path(producer_pins.__file__).resolve()
+    old_read = Path.read_bytes
+    observe = joins._coordinate_bundle_file_witnesses
+    closing_file_recheck = False
+
+    def files(*args, **kwargs):
+        nonlocal closing_file_recheck
+        result = observe(*args, **kwargs)
+        if sys._getframe(1).f_code.co_name == "current_files_unchanged":
+            closing_file_recheck = True
+        return result
+
+    def read(path):
+        body = old_read(path)
+        return body + b"\n" if closing_file_recheck and path == owner_file else body
+
+    monkeypatch.setattr(joins, "_coordinate_bundle_file_witnesses", files)
+    monkeypatch.setattr(Path, "read_bytes", read)
+    with pytest.raises(ValueError, match="retained coordinate replay owner sources changed"):
+        release._validate_retained_paired_join_v4(
+            joined, args, kwargs, expected_report_sha256=joins.source_span_entity_join_manifest_sha256(joined),
+            retained_paired_file_bytes=retained)
+    assert closing_file_recheck
 
 
 def test_source_bound_physical_context_refuses_law_replacement_after_detached_readback(
@@ -7006,6 +7109,28 @@ def test_physical_v4_checks_the_declared_selected_viewer_schema(tmp_path, varian
         return
     if variant not in ("published-schema-complete", "published-schema-prefixed-source-checksum"):
         with pytest.raises(release.ReleaseCoordinatorError, match="HF corpus rows differ.*published row"):
+            release.validate_uscode_release_closure_v4(raw, expected_request_sha256=pin)
+        return
+    report = release.validate_uscode_release_closure_v4(raw, expected_request_sha256=pin)
+    assert report["local_replay_complete"] is True
+    assert report["release_ready"] is report["admitted"] is False
+
+
+@pytest.mark.parametrize("variant", [
+    "published-schema-complete",
+    "published-schema-prefixed-source-checksum",
+    "published-schema-wrong-source-checksum",
+])
+def test_physical_v4_identity_view_binds_published_source_checksum(physical_closure_material_v3, variant):
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+
+    material = physical_closure_material_v3
+    assert material["official_dual_view"] is False
+    request = reviewed_physical_whole_norm_control_v2(
+        material, packaged_corpus_variant=variant, derive_realization=False)
+    raw, pin = request["physical_request_raw"], request["physical_request_sha256"]
+    if variant == "published-schema-wrong-source-checksum":
+        with pytest.raises(release.ReleaseCoordinatorError, match="published row source checksum differs"):
             release.validate_uscode_release_closure_v4(raw, expected_request_sha256=pin)
         return
     report = release.validate_uscode_release_closure_v4(raw, expected_request_sha256=pin)
