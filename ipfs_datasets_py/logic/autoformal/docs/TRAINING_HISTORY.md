@@ -5358,3 +5358,9 @@ The reviewed input snapshot reuses up to 512 already validated frames for exact 
 Two separate source-bound zero-step imports verified the same 134,515,008 vendor parameters. Each fictional fixture was independently replayed against its checkout. The projected examples, three complete tokenized input frames and resource limits matched. Signed context commitments and checkpoint archive bytes retain their separate source identities.
 
 Mean CPU time per context-input return was 86.27 ms on 5382bff7 and 63.96 ms on d6a32715. The single matched pair used the same 20-second per-row stop. Evaluation CPU was 90.39 and 89.20 seconds with 79 and 93 body tokens, respectively. The observed work differs with the time stop. Both arms produced zero exact full typed outputs. These measurements cover three fictional inputs and leave comparative model quality and independently reviewed statutory evaluation open.
+
+### Finite-reference decoder prefix comparison
+
+At the guarded model prefix, the existing CPU state comparison uses already validated finite reference weights for exact byte equality. Signed-zero, live mutation, nonfinite input and fallback checks are covered by 52 local worker cases.
+
+A managed diagnostic used the same 134,515,008 vendor weights, three exact fictional tokenized input frames and the same per-row stop. Mean CPU time per prefix check was 217.05 ms on the control and 125.50 ms with the change. The control emitted 93 body tokens and the changed worker emitted 98. Their evaluation CPU times were 89.93 and 91.32 seconds. Each arm produced zero exact full typed outputs. The result measures the guarded check on a single matched diagnostic pair. Independent statutory review and model-quality evaluation remain open.

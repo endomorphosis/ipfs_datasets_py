@@ -1726,6 +1726,8 @@ def test_flat_decompiler_refuses_unrepresented_operator(calendar_profile, rule, 
 
 @pytest.mark.parametrize("atom", [
     "within_10_days_excluding_applications", "within_10_days_of_filing_or_receipt",
+    "within_10_days,_whichever_is_sooner", "within_10_days,_whichever_deadline_comes_first",
+    "within_10_days_of_detection,_whichever_comes_sooner",
 ])
 def test_deadline_attachment_cannot_hide_in_a_controlled_atom(atom):
     from ipfs_datasets_py.logic.legal_ir.canonical_explicit_qualifiers import ExplicitQualifierCanonicalCompiler

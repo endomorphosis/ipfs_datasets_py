@@ -7226,6 +7226,7 @@ def test_reviewed_local_loader_finite_state_bounds_temporary_tensor_elements(mon
         return original(item)
     monkeypatch.setattr(torch, "isfinite", bounded)
     backend = object.__new__(worker.TorchReviewedDecoderBackend)
+    backend.model_profile = None
     backend._finite_state({"state": [value]})
     assert sum(visited) == value.numel() and len(visited) > 1
     assert torch.equal(value, torch.ones_like(value))
@@ -7245,6 +7246,7 @@ def test_reviewed_local_loader_finite_state_chunk_boundary_nonfinite_refuses(mon
         return original(item)
     monkeypatch.setattr(torch, "isfinite", bounded)
     backend = object.__new__(worker.TorchReviewedDecoderBackend)
+    backend.model_profile = None
     with pytest.raises(worker.TrainingJobValidationError, match="nonfinite or oversized"):
         backend._finite_state({"state": value})
     assert not bool(original(value[position]))
@@ -7254,6 +7256,7 @@ def test_reviewed_local_loader_finite_state_preserves_empty_scalar_and_nested_ty
     import torch
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_training_worker as worker
     backend = object.__new__(worker.TorchReviewedDecoderBackend)
+    backend.model_profile = None
     backend._finite_state({"empty": torch.empty((0, 200000)), "scalar": torch.tensor(-0.),
         "nested": [torch.ones(3, dtype=torch.bool), (torch.arange(8), None, "metadata", 1, True, 1.25)]})
     for value in (float("inf"), float("nan"), object(), {object(): 1}):
@@ -7268,6 +7271,7 @@ def test_reviewed_local_loader_finite_state_preserves_aggregate_byte_bound_befor
     import torch
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_training_worker as worker
     backend = object.__new__(worker.TorchReviewedDecoderBackend)
+    backend.model_profile = None
     monkeypatch.setattr(worker, "MAX_REVIEWED_DECODER_STATE_BYTES", 16)
     calls = []
     original = torch.isfinite
@@ -15084,12 +15088,39 @@ def test_reviewed_llama_bounded_prefill_deadline_discards_would_be_donor(
     assert backend.snapshot_checkpoint() == before
 
 
-@pytest.mark.parametrize("damage", ["denied", "cache-shape", "model-epoch"])
+def test_reviewed_llama_prefix_epoch_compares_finite_cpu_weights_as_exact_bytes(
+        reviewed_llama_shared_prefix_fixture, monkeypatch):
+    fixture = reviewed_llama_shared_prefix_fixture
+    backend, torch = fixture.backend, fixture.torch
+    backend.model.eval()
+    parameter = next(backend.model.parameters())
+    storage = parameter.untyped_storage().data_ptr()
+    compare = torch.equal
+    observed_dtypes = []
+
+    def observe(left, right):
+        if left.untyped_storage().data_ptr() == storage:
+            observed_dtypes.append(left.dtype)
+        return compare(left, right)
+
+    with backend._preserve_readonly_state(projected_model=False, _guard_prefix_epoch=True) as state:
+        with monkeypatch.context() as patch:
+            patch.setattr(torch, "equal", observe)
+            state[-1]()
+
+    assert observed_dtypes == [torch.uint8]
+    nonfinite = torch.tensor([float("nan")], dtype=torch.bfloat16)
+    assert not backend._same(nonfinite, nonfinite.clone())
+
+
+@pytest.mark.parametrize("damage", ["denied", "cache-shape", "model-epoch", "signed-zero", "nonfinite-weight"])
 def test_reviewed_llama_bounded_prefill_refuses_chunk_boundary_faults_and_restores_pair(
         reviewed_llama_shared_prefix_fixture, damage):
     fixture = reviewed_llama_shared_prefix_fixture
     backend = fixture.backend
     rows, _ = _reviewed_llama_bounded_prefill_rows(fixture, "AB")
+    if damage == "signed-zero":
+        next(backend.model.parameters()).data.view(-1)[0] = 0.0
     before = backend.snapshot_checkpoint()
     denial = PermissionError("the existing owner denied further decoder work")
     forwarded = []
@@ -15101,6 +15132,10 @@ def test_reviewed_llama_bounded_prefill_refuses_chunk_boundary_faults_and_restor
             layer.keys = layer.keys[..., :-1, :]
         elif damage == "model-epoch":
             next(module.parameters()).data.view(-1)[0].add_(1)
+        elif damage == "signed-zero":
+            next(module.parameters()).data.view(-1)[0] = -0.0
+        elif damage == "nonfinite-weight":
+            next(module.parameters()).data.view(-1)[0] = float("nan")
 
     def execution_guard():
         if damage == "denied" and forwarded:

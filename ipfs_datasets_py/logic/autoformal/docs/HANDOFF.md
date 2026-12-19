@@ -14955,3 +14955,15 @@ The flat canonical compiler now reports the source span of unsupported exclusive
 Saved evaluation requires the same EOS-terminated token body under an identical tokenizer contract to have consistent decoded text or transport disposition. This check applies within a saved observation and between the selected frozen panels. Independent replay reproduced the retained three-arm SmolLM2 comparison exactly. The fixture remained incomplete or invalid under its recorded outcomes.
 
 Lexical BM25 now counts each document’s terms in one pass and retains its previous scores, tie order and explanations. On generated fictional formal labels with 10,000 distinct terms, median rank CPU fell from 602.83 ms to 0.39 ms after index construction. The emitted rankings and explanations matched exactly. Existing byte and comparison budgets still apply. The local compiler, decompiler, retrieval and saved-evaluation suites qualify these software changes. Real statutory interpretation and new Lean execution remain outside these observations.
+
+### Local proof traceability, deadline selectors and model-prefix checks
+
+Strict proof-artifact validation now follows the selected derivation to a retained source span, including transitively through a parent. An unrelated span and an unsupported derived-only lineage no longer satisfy that strict policy. Existing v1 receipts retain their wire shape. All 148 local proof, source-map and compiler-API cases passed.
+
+Canonical compilation preserves unresolved deadline selectors such as “whichever is sooner” and anchored comparisons. It records the source window and can keep an independently supported rule in explicit partial mode. Source-withheld rendering rejects an opaque atom that would silently discard the comparison. Numeric conjunction coverage now distinguishes two complete cues from a mixed qualifier requiring a typed attachment. All 1335 compiler and decompiler cases passed, including the published exclusivity and modal-disjunction controls.
+
+### Finite-reference decoder prefix comparison
+
+At the guarded model prefix, the existing CPU state comparison uses already validated finite reference weights for exact byte equality. Signed-zero, live mutation, nonfinite input and fallback checks are covered by 52 local worker cases.
+
+A managed diagnostic used the same 134,515,008 vendor weights, three exact fictional tokenized input frames and the same per-row stop. Mean CPU time per prefix check was 217.05 ms on the control and 125.50 ms with the change. The control emitted 93 body tokens and the changed worker emitted 98. Their evaluation CPU times were 89.93 and 91.32 seconds. Each arm produced zero exact full typed outputs. The result measures the guarded check on a single matched diagnostic pair. Independent statutory review and model-quality evaluation remain open.
