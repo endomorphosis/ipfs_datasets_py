@@ -546,6 +546,53 @@ _FINITE_CHECKPOINT = "1db866adebcf0ba41d034ea79ed7f8525eadb59e598e9082e228f88604
 _FINITE_ARMS = ("w8","w16","w32","w64","first","remaining","balancedFirst","balancedRemaining")
 
 
+
+_FINITE_SELECTED = "12dde19fda5d58ed21aa7d9be479484f6a1242f0dc616c44f38dd4fc74cc8d99"
+_FINITE_UPDATES = ("matched","checked","half")
+_FINITE_FILES = {
+    "checkpoints/feedback.json": "5b183a876be206a8d084e3327f4714368efc9e0768dff2a48ccaab130342e6dc",
+    "checkpoints/lexical/index.json": _FINITE_INDEX,
+    "pairs/index.json": _FINITE_PAIRS,
+    "feedback/files.json": "bfbb405d1598a024d4002691a732cdfb663a761b9c77538beec91e5f6f22c2e1",
+    "strategies/files.json": "a6a2dea666ff206272145c8765fc766e765706a62eedb0752df125f788a1fb1c",
+    "strategies/lock.json": "0571b42577922c2189d602732601825bda82c6cb9de43ad110428a31d796d790",
+    "graph/receipt.json": "2ee92553a5063f646fbbdb8952848df4163b003cb04a91e2f5074d0d3310200b",
+}
+
+
+def _finite_manifest(root,name):
+    return json.loads(_group_bytes(Path(root).absolute()/_FINITE_BASE/name,_FINITE_FILES[name]))
+
+
+def _finite_selection(root):
+    """The locked model is a checked descendant of the lexical parent, with zero reward coefficient."""
+    from_parent = _finite_index(root)
+    parent = from_parent["checkpoints"]["balancedRemaining"]
+    book = _finite_manifest(root,"checkpoints/feedback.json")
+    lock = _finite_manifest(root,"strategies/lock.json")
+    selection = book["selection"]
+    rows = book["checkpoints"]
+    _require(book["schema"]=="uslm-finite-feedback/v1" and book["profile"]=="finite"
+             and set(rows)==set(_FINITE_UPDATES) and book["head"]==lock["chosen"]==selection["best"]=="matched"
+             and book["selection_sha256"]==lock["selection"] and book["lexical_sha256"]==_FINITE_INDEX
+             and book["cohort"]==lock["cohort"]==from_parent["cohort"]==book["design"]["manifest_sha256"]
+             and book["training_only"] and book["model_promoted"] is False
+             and all(selection[k+"_read"] is False for k in ("validation","canary","holdout"))
+             and parent["sha256"]==book["design"]["reference"]==_FINITE_CHECKPOINT
+             and rows["matched"]["sha256"]==lock["checkpoint"]==_FINITE_SELECTED
+             and rows["matched"]["state_sha256"]==lock["weights"] and rows["matched"]["reward_weight"]==0
+             and lock["graph"]==_FINITE_FILES["graph/receipt.json"] and not lock["fallback_learned"],
+             "different finite selection")
+    for name,row in rows.items():
+        score = selection["scores"][name]
+        _require(row["parent_sha256"]==parent["sha256"] and row["evidence_sha256"]==selection["design"]
+                 and row["sha256"]==score["checkpoint"] and row["state_sha256"]==score["weights"]
+                 and row["path"]==_FINITE_BASE+"checkpoints/updates/"+name+".json"
+                 and row["pairs_sha256"]==book["design"]["inputs_sha256"] and row["hidden_size"]==64,
+                 "different finite update")
+    return book
+
+
 def _finite_inventory(record, profile, *, training):
     """Development distribution. Deliberately separate from the v8 locked population."""
     revisions, files = record["revisions"],record["files"]

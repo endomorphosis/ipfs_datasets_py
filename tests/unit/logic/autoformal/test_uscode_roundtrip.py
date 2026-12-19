@@ -64,6 +64,31 @@ def test_finite_second_batch_respects_development_aliases(monkeypatch):
         p._balance_finite_windows(tune[::-1],[])
 
 
+def test_finite_feedback_arm_restores_the_parent_and_never_substitutes_development(tmp_path,monkeypatch):
+    from ipfs_datasets_py.logic.formalization.autoencoder import checkpoint_hub as hub
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_paired_copy_feedback as fb
+    assert p._finite_stage(tmp_path,None)=="balancedRemaining"
+    path = tmp_path/hub._FINITE_BASE/"checkpoints/updates"
+    path.mkdir(parents=True)
+    assert p._finite_stage(tmp_path,None)=="matched"
+    with pytest.raises(ValueError):
+        p.load_finite_checkpoint(tmp_path)
+    parent = dict(schema=fb.aligned.SCHEMA,path=hub._FINITE_LEXICAL+"balancedRemaining.json")
+    plan = dict(training_only=True)
+    selected = dict(schema=fb.SCHEMA,path=hub._FINITE_BASE+"checkpoints/updates/matched.json")
+    selection = dict(design=p.sha(p.wire(plan)),scores={"matched":dict(counts=dict(rows=3))})
+    index = dict(checkpoints={"matched":selected},selection=selection,selection_sha256=p.sha(p.wire(selection)),
+                 design=plan)
+    monkeypatch.setattr(hub,"_finite_index",lambda root:dict(checkpoints=dict(balancedRemaining=parent)))
+    monkeypatch.setattr(hub,"_finite_selection",lambda root:index)
+    first,last = p.paired_release_files(tmp_path,"finite")
+    assert first["counts"]==dict(rows=3) and last==parent
+    selection["scores"]["matched"]["counts"]["rows"] = 4
+    with pytest.raises(ValueError,match="proof design"):
+        p._finite_release(tmp_path,"matched")
+    assert p._finite_release(tmp_path,"balancedRemaining")==[parent]
+
+
 def test_finite_public_replay_cannot_switch_heads(tmp_path):
     with pytest.raises(ValueError,match="stage"):
         p.load_finite_checkpoint(tmp_path,arm="../w8")

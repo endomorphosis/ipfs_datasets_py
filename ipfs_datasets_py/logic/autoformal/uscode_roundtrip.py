@@ -13530,9 +13530,32 @@ def _citation_release(base, *, arm="matched"):
     return [record]
 
 
+def _finite_stage(root,arm):
+    from ..formalization.autoencoder import checkpoint_hub as hub
+    if arm is None:
+        # Preserve the original development distribution. A partial v9
+        # installation must not silently substitute its lexical parent.
+        version = root/hub._FINITE_BASE
+        locked = any((version/name).exists() for name in
+                     ("checkpoints/feedback.json","strategies","checkpoints/updates","proofs","graph"))
+        return "matched" if locked else "balancedRemaining"
+    require(type(arm) is str and arm in (*hub._FINITE_ARMS,*hub._FINITE_UPDATES), "unknown finite training stage")
+    return arm
+
+
 def _finite_release(root,arm):
     from ..formalization.autoencoder import checkpoint_hub as hub
-    require(type(arm) is str and arm in hub._FINITE_ARMS, "unknown finite training stage")
+    arm = _finite_stage(root,arm)
+    if arm in hub._FINITE_UPDATES:
+        from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_feedback as fb
+        book = hub._finite_selection(root)
+        selection = book["selection"]
+        row = book["checkpoints"][arm]
+        parent = _finite_release(root,"balancedRemaining")[0]
+        require(sha(wire(selection))==book["selection_sha256"] and sha(wire(book["design"]))==selection["design"]
+                and row["schema"]==fb.SCHEMA and parent["schema"]==fb.aligned.SCHEMA
+                and (root/row["path"]).resolve()==root/row["path"],"changed finite parent or proof design")
+        return [dict(row,counts=selection["scores"][arm]["counts"],batch_size=32),parent]
     table = hub._finite_index(root)["checkpoints"]
     row = table[arm]
     require(row["path"]==hub._FINITE_LEXICAL+arm+".json" and (root/row["path"]).resolve()==root/row["path"],
@@ -13540,8 +13563,8 @@ def _finite_release(root,arm):
     return [row]
 
 
-def load_finite_checkpoint(directory, *, arm="balancedRemaining"):
-    """One self-contained experimental model. No validation or test selection."""
+def load_finite_checkpoint(directory, *, arm=None):
+    """Load the locked update and its original parent, or an explicit development stage."""
     root = Path(directory).absolute()
     records = _finite_release(root,arm)
     return dict(_load_paired_records(root,records[0],records),profile="finite")
@@ -13656,8 +13679,9 @@ def _paired_cycles(model,items,*,profile,lexical=False,tiled=False):
     return forecasts
 
 
-def score_finite_development(directory, *, arm="balancedRemaining"):
+def score_finite_development(directory, *, arm=None):
     """Recompute free predictions, failure counts and both conditional losses."""
+    arm = _finite_stage(Path(directory).absolute(),arm)
     model = load_finite_checkpoint(directory,arm=arm)
     expected = _finite_release(Path(directory).absolute(),arm)[0]
     _,dev = finite_training_data(directory)
@@ -13669,7 +13693,7 @@ def score_finite_development(directory, *, arm="balancedRemaining"):
                 training_only=True,meaning_selected=False,independent_review_required=False)
 
 
-def replay_finite_training(directory, *, out, arm="balancedRemaining", from_scratch=False):
+def replay_finite_training(directory, *, out, arm=None, from_scratch=False):
     """Replay one ancestry or its last stage. Compare tensors independently of run times.
 
     A child normally starts from the exact published JSON. From scratch,
@@ -13679,7 +13703,13 @@ def replay_finite_training(directory, *, out, arm="balancedRemaining", from_scra
     from ..formalization.autoencoder import checkpoint_hub as hub
     from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_aligned as aligned
     root = Path(directory).absolute()
+    arm = _finite_stage(root,arm)
     row = _finite_release(root,arm)[0]
+    feedback = arm in hub._FINITE_UPDATES
+    if feedback:
+        import torch
+        from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_feedback as fb
+        require(torch.get_num_threads()==1,"run single-threaded for CPU feedback replay")
     book = hub._finite_index(root)
     train,dev = finite_training_data(root)
     banks,tune,excluded = finite_training_batches(train,dev)
@@ -13688,15 +13718,20 @@ def replay_finite_training(directory, *, out, arm="balancedRemaining", from_scra
             sha(wire(banks["first"]))==first["input_hash"] and sha(wire(tune))==first["tune_hash"] and
             sha(wire(banks["remaining"]))==more["second_sha256"] and
             sha(wire(banks["balanced"]))==balance["training_sha256"], "different finite training batches")
-    stages = [arm]
+    if feedback:
+        choices,plan = _finite_controls(root,train,dev,banks["balanced"])
+    stages = ["balancedRemaining" if feedback else arm]
     if from_scratch:
         while (ancestor:=book["checkpoints"][stages[0]]["parent"]) is not None:
             require(ancestor not in stages and ancestor in hub._FINITE_ARMS,"invalid finite parent")
             stages.insert(0,ancestor)
     out = Path(out).absolute()
-    require(out.resolve()==out,"canonical output required")
+    require(out.resolve()==out and root!=out and root not in out.parents,"fresh external output required")
     out.mkdir(parents=True,exist_ok=False)
     records,previous = {},None
+    if feedback and not from_scratch:
+        previous = load_finite_checkpoint(root,arm="balancedRemaining")["descriptor"]
+        stages = []
     for name in stages:
         info = book["checkpoints"][name]
         direct = info["parent"] is None
@@ -13721,8 +13756,22 @@ def replay_finite_training(directory, *, out, arm="balancedRemaining", from_scra
         records[name] = dict(expected=info["state_sha256"],actual=actual["final_state_sha256"],
                              matched=actual["final_state_sha256"]==info["state_sha256"],
                              checkpoint=previous,steps=actual["optimizer_steps"])
+    if feedback:
+        options = dict(parent_descriptor=previous,evidence_sha256=sha(wire(plan)))
+        updates = _matched_candidates(banks["balanced"],choices,options,out,**plan["schedule"])
+        require(set(updates)==set(hub._FINITE_UPDATES),"missing finite comparison")
+        for key,descriptor in updates.items():
+            info = _finite_release(root,key)[0]
+            actual = fb.load_update(descriptor,**options)["training"]
+            require(actual["training_pairs_sha256"]==info["pairs_sha256"]
+                    and actual["updates"]==info["steps"],"different finite gradient schedule")
+            records[key] = dict(expected=info["state_sha256"],actual=actual["final_state_sha256"],
+                                matched=actual["final_state_sha256"]==info["state_sha256"],
+                                checkpoint=descriptor,steps=actual["updates"])
     result = dict(profile="finite",arm=arm,stages=records,all_matched=all(v["matched"] for v in records.values()),
-                  parent=row["parent"],from_scratch=from_scratch,training_only=True,meaning_selected=False,
+                  parent="balancedRemaining" if feedback else row["parent"],from_scratch=from_scratch,
+                  checked_controls=len(choices) if feedback else 0,lean_executed=False,
+                  training_only=True,meaning_selected=False,
                   validation_read=False,canary_read=False,holdout_read=False,model_promoted=False)
     source._snapshot_write(out/"replay.json",wire(result))
     return result
@@ -13886,10 +13935,64 @@ def _reference_rows(root,label):
     return rows
 
 
+def _finite_controls(root,train,dev,tiles):
+    """Rebuild the proof-guided comparisons from the pinned public TRAIN evidence."""
+    from ..formalization.autoencoder import checkpoint_hub as hub
+    book = hub._finite_selection(root)
+    plan = book["design"]
+    cache = hub._finite_manifest(root,"feedback/files.json")
+    def fetch(key):
+        return hub._group_bytes(root/hub._FINITE_BASE/"feedback"/key,cache["files"][key]["sha256"])
+    receipt = json.loads(fetch("receipt.json"))
+    require(cache["training_only"] is receipt["training_only"] is receipt["passed"] is True
+            and cache["proof_receipt_sha256"]==cache["files"]["receipt.json"]["sha256"]==plan["proofs"]
+            and cache["inputs_catalog"]==book["cohort"]==receipt["manifest_sha256"]
+            and receipt["train_sha256"]==plan["source"]==sha(b"".join(map(wire,train)))
+            and receipt["development_sha256"]==plan["development"]==sha(b"".join(map(wire,dev)))
+            and receipt["inputs_sha256"]==sha(wire(tiles)) and sha(wire(plan))==book["selection"]["design"]
+            and not receipt["meaning_selected"],"different finite training evidence")
+    return _site_controls(train,tiles,receipt,cache,fetch,plan,finite=True),plan
+
+
+def _site_controls(train,tiles,receipt,cache,fetch,plan,*,finite):
+    """Check source spelling, term, reader, active bits and every rival before feedback."""
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_feedback as fb
+    for key in ("cases.json","choices.json","witnesses.json","index.json"):
+        require(receipt["files"][key]==cache["files"][key]["sha256"],"different active controls")
+    cases = json.loads(fetch("cases.json"))
+    marks = json.loads(fetch("index.json"))
+    require(len(train)==receipt["rows"]==len(marks) and [v["id"] for v in marks]==[r["id"] for r in train],
+            "wrong training occurrence")
+    observed = []
+    for unit in receipt["reports"]:
+        name = unit["module"]
+        for suffix,field in (("lean/"+name+".lean","source_sha256"),
+                             ("theorems/"+name+".json","paths_sha256"),
+                             ("readers/"+name+".lean","reader_sha256"),
+                             ("observed/"+name+".tsv","readback_sha256")):
+            if field in unit:
+                require(sha(fetch(suffix))==unit[field],"changed site proof material")
+        if name==("USCodeFiniteCases" if finite else "USCodeReferenceCases"):
+            expected = _negative_frame_unit(cases,finite=True) if finite else _citation_cases(cases)
+            require(expected["expected"]==fetch("observed/"+name+".tsv"),"different active witnesses")
+        elif unit["rows"]:
+            observed.extend((name,row) for row in fetch("observed/"+name+".tsv").splitlines(keepends=True))
+    for mark,row,(name,line) in zip(marks,train,observed,strict=True):
+        require(mark["module"]==name and mark["readback_sha256"]==sha(line)
+                and line.split(b"\t")[0]==row["id"].encode() and line.split(b"\t")[-1]==row["wording"].encode()+b"\n"
+                and mark["term_sha256"]==sha(row["term"].encode()),"site proof does not match source")
+    controls = _finite_responses if finite else _citation_responses
+    choices,witnesses = controls(train,tiles,marks,cases)
+    require(wire(choices)==fetch("choices.json") and wire(witnesses)==fetch("witnesses.json")
+            and len(choices)==receipt["controls"]==plan["controls"]
+            and plan["choices_sha256"]==fb.sha(fb.raw(choices)) and plan["inputs_sha256"]==fb.sha(fb.raw(tiles)),
+            "invalid proof-derived controls")
+    return choices
+
+
 def _citation_training_release(root):
     """Recover the training split and all active controls from pinned material only."""
     from ..formalization.autoencoder import checkpoint_hub as hub
-    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_feedback as fb
 
     corpus = hub._citation_manifest(root,"pairs/manifest.json")
     cache = hub._citation_manifest(root,"feedback/files.json")
@@ -13903,38 +14006,12 @@ def _citation_training_release(root):
             and corpus["cohort"]==book["cohort"]==receipt["manifest_sha256"]==plan["manifest_sha256"]
             and corpus["design"]==sha(wire(plan))==book["selection"]["design"]
             and not any(corpus[k] for k in ("validation","canary","holdout")), "different reference proof cache")
-    for key in ("cases.json","choices.json","witnesses.json","index.json"):
-        require(receipt["files"][key]==cache["files"][key]["sha256"],"different active controls")
     train,dev = (_reference_rows(root,k) for k in ("train","development"))
     whole = _citation_examples(_definition_batches(train)[0])
     tune = _citation_examples(dev)[:16]
     tiles,validation,excluded = citation_training_windows(train,dev)
-    cases = json.loads(fetch("cases.json"))
-    marks = json.loads(fetch("index.json"))
-    require(len(train)==receipt["rows"]==len(marks) and len(whole)==2*len(train)
-            and [v["id"] for v in marks]==[r["id"] for r in train],"wrong training occurrence")
-    observed = []
-    for unit in receipt["reports"]:
-        name = unit["module"]
-        for suffix,field in (("lean/"+name+".lean","source_sha256"),
-                             ("theorems/"+name+".json","paths_sha256"),
-                             ("readers/"+name+".lean","reader_sha256"),
-                             ("observed/"+name+".tsv","readback_sha256")):
-            if field in unit:
-                require(sha(fetch(suffix))==unit[field],"changed reference proof material")
-        if name=="USCodeReferenceCases":
-            require(_citation_cases(cases)["expected"]==fetch("observed/"+name+".tsv"),"different active witnesses")
-        elif unit["rows"]:
-            observed.extend((name,row) for row in fetch("observed/"+name+".tsv").splitlines(keepends=True))
-    for mark,row,(name,line) in zip(marks,train,observed,strict=True):
-        require(mark["module"]==name and mark["readback_sha256"]==sha(line)
-                and line.split(b"\t")[0]==row["id"].encode() and line.split(b"\t")[-1]==row["wording"].encode()+b"\n"
-                and mark["term_sha256"]==sha(row["term"].encode()),"reference proof does not match source")
-    choices,witnesses = _citation_responses(train,tiles,marks,cases)
-    require(wire(choices)==fetch("choices.json") and wire(witnesses)==fetch("witnesses.json")
-            and len(choices)==receipt["controls"]==plan["controls"]
-            and plan["choices_sha256"]==fb.sha(fb.raw(choices)) and plan["inputs_sha256"]==fb.sha(fb.raw(tiles)),
-            "invalid proof-derived controls")
+    require(len(whole)==2*len(train),"wrong training occurrence")
+    choices = _site_controls(train,tiles,receipt,cache,fetch,plan,finite=False)
     for label,rows in (("whole",_citation_examples(train)),("windows",tiles),("tune",validation),
                        ("exclusions",excluded),("choices",choices)):
         require(b"".join(map(wire,rows))==_citation_pair_file(root,label),"different training pairs")
@@ -14211,7 +14288,7 @@ def paired_release_files(directory, profile, *, feedback_arm=None):
         require(profile=="effect","feedback selection requires the effect profile")
         return _effect_feedback_release(base,feedback_arm)
     if profile == "finite":
-        return _finite_release(base,"balancedRemaining")
+        return _finite_release(base,None)
     if profile == "citation":
         return _citation_release(base)
     if profile == "negative":
@@ -16324,7 +16401,7 @@ def _paired_cli(argv=None):
     parser = argparse.ArgumentParser(description="Offline U.S. Code paired decoders")
     parser.add_argument("--model-dir", type=Path, required=True, help="directory containing checkpoints/")
     parser.add_argument("--profile", choices=(*_FILES_PROFILES,"collection","effect","negative","citation","finite"), required=True)
-    parser.add_argument("--finite-arm",help="finite development stage, default balancedRemaining")
+    parser.add_argument("--finite-arm",help="finite training stage, default matched for a locked release")
     parser.add_argument("--feedback-arm",choices=("locked","matched","checked","half","frozen"),
                         help="effect only, default without this option is the original scale model")
     parser.add_argument("--overlay", type=Path)
@@ -16387,7 +16464,7 @@ def _paired_cli(argv=None):
     try:
         require((args.overlay is None) == (args.overlay_sha256 is None), "supply both overlay and SHA256")
         extra = None if args.overlay is None else dict(path=args.overlay,sha256=args.overlay_sha256)
-        stage = "balancedRemaining" if args.finite_arm is None else args.finite_arm
+        stage = args.finite_arm
         require(args.finite_arm is None or profile=="finite","--finite-arm expects --profile finite")
         require(args.action!="development" or profile=="finite","development expects --profile finite")
         if profile=="finite":
