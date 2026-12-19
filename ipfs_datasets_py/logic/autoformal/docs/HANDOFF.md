@@ -13939,3 +13939,38 @@ All 562 owning tests passed on the frozen checkout, covering 100 parent
 occurrence, 108 alignment, 170 source review and 184 review packet cases.
 The earlier packet run detected producer changes during execution. Its
 failure report remains separate from the frozen run.
+
+### Portable candidate source history and bindings
+
+A signed fictional run on `0644a271` kept package-relative producer pins
+through the official preparation and typed responses. The adjudication,
+application, history and binding manifests then reverted to absolute keys.
+Both paired and official workflows now inherit the verified upstream profile
+through those stages. Each stage compares the actual producer paths and
+digests during its own execution.
+
+The revision continues to require the original preparation and ordered
+requests. Older activations remain historical, and a binding can refer only
+to the eligible answer variants of the selected current revision. Existing
+legacy reports keep absolute producer pins. This covers candidate source
+bindings. Relational report replay and the later reviewed norm, graph and
+Native owners still have their own producer and execution bindings.
+
+Two physical package installations reproduced the same paired binding
+report byte for byte with the original source files and selected signed
+inputs. The independent replay authenticated two fixture claims and
+retained one current revision candidate with nine active answer slots.
+The earlier revision stayed ineligible for current use. The second
+process received the exact report and public verification inputs.
+
+An independent Object relational check identified the next replay boundary.
+The original authored report replayed in its original installation. The
+second installation refused the identical report. Independent regeneration
+there matched every field outside the two producer maps and matched every
+producer digest by relative path. The absolute keys in the report and its
+nested fragment caused the difference.
+
+The frozen qualification passed all 1,199 owning cases and three downstream
+software cases. The latter checked graph and preservation preparation and
+current source trust with both a current and a revoked key. The binding tests
+ran in six disjoint groups covering the complete collected suite.

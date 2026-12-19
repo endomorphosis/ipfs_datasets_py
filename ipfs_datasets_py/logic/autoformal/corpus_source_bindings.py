@@ -523,12 +523,14 @@ def assess_source_bindings(history_report, history_replay_inputs, binding_regist
     if _digest(offered['manifest']) != expected_history_manifest_sha256:
         _fail('independently selected complete candidate history root differs')
     official = _replay_is_official(replay)
-    producers = _pins(official=True) if official else _pins()
+    original_pins = _pins(official=True) if official else _pins()
     from ...optimizers.logic_theorem_optimizer.resource_scheduler import _check_resource_operation_deadline
 
     _check_resource_operation_deadline()
     checked = history.validate_source_history(offered, **replay)
     _check_resource_operation_deadline()
+    profile = base._producer_pin_profile(checked['manifest']['producer_pins'])
+    producers = base._scope_producer_pins(original_pins, profile, owner_file=__file__)
     current_inputs = _current_inputs(replay)
     original = current_inputs['adjudication_replay_inputs']
     preparation = original['preparation']
@@ -608,7 +610,7 @@ def assess_source_bindings(history_report, history_replay_inputs, binding_regist
     report = {'manifest': manifest, 'pages': pages, 'records': records,
         **{target: checked[key] for key, target in HISTORY_COMPONENTS.items()}}
     if (source._aggregate_size(report) > bounds['max_collection_bytes']
-            or (_pins(official=True) if official else _pins()) != producers):
+            or (_pins(official=True) if official else _pins()) != original_pins):
         _fail('complete source binding output exceeds bound or producer pins changed')
     return report
 
@@ -642,6 +644,8 @@ def validate_source_bindings(report, *args, **kwargs):
     bounds = _limits(kwargs.get('limits'))
     _output_budget(report, bounds)
     expected = assess_source_bindings(*args, **kwargs)
+    official = expected['manifest']['profile'] == OFFICIAL_PROFILE
+    original_pins = _pins(official=True) if official else _pins()
     checked = {}
     for key, schema, fields in (('manifest', MANIFEST_SCHEMA, MANIFEST_FIELDS), ('pages', PAGE_SCHEMA, PAGE_FIELDS), ('records', GROUP_SCHEMA, GROUP_FIELDS)):
         values = [report[key]] if key == 'manifest' else report[key]
@@ -654,8 +658,10 @@ def validate_source_bindings(report, *args, **kwargs):
         right = [expected[key]] if key.endswith('manifest') else expected[key]
         if len(left) != len(right) or any(canonical_dag_json_bytes(a) != canonical_dag_json_bytes(b) for a, b in zip(left, right, strict=True)):
             _fail('source binding report differs from complete independent regeneration')
-    official = expected['manifest']['profile'] == OFFICIAL_PROFILE
-    if (_pins(official=True) if official else _pins()) != expected['manifest']['producer_pins']:
+    expected_pins = expected['manifest']['producer_pins']
+    profile = base._producer_pin_profile(expected_pins)
+    if ((_pins(official=True) if official else _pins()) != original_pins
+            or base._scope_producer_pins(original_pins, profile, owner_file=__file__) != expected_pins):
         _fail('source binding producers changed during validation')
     return checked
 

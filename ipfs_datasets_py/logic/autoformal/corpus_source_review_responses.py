@@ -365,11 +365,14 @@ def assess_source_review_responses(preparation, registry, policy, review_groups,
     # The detached group must still equal both independent binding populations.
     _bindings(bindings, expected_response_bindings_sha256, detached, groups,
         bounds, source_bounds, verify_hashes=True)
-    profile = source._producer_pin_profile(detached['manifest']['producer_pins']) if official else None
-    producer_pins = source._scope_producer_pins(_pins(official=True), profile) if official else _pins()
+    producer_pins = _pins(official=True) if official else _pins()
     assess_source = source.assess_official_source_review_groups_v2 if official else source.assess_source_review_groups
     raw_assessment = assess_source(detached, registry, policy, groups,
         **source_inputs, limits=source_review_limits)
+    profile = base._producer_pin_profile(raw_assessment['manifest']['producer_pins'],
+        label="source review producer")
+    scoped_producer_pins = base._scope_producer_pins(
+        producer_pins, profile, label="typed response producer", owner_file=__file__)
     result = {key: None if key == 'manifest' else [] for key in COMPONENTS}
     retained, inventory, counters = 0, [], Counter()
     caps = {'records': bounds['max_groups'], 'response_results': bounds['max_responses'],
@@ -454,7 +457,8 @@ def assess_source_review_responses(preparation, registry, policy, review_groups,
     result['pages'], page_refs = _pages(inventory, bounds)
     result['manifest'] = _seal(MANIFEST_SCHEMA, profile=PROFILE, limits=bounds, source_review_limits=source_bounds,
         preparation_manifest_sha256=preparation_sha, raw_source_assessment_ref=_ref(raw_assessment['manifest']),
-        response_bindings_sha256=expected_response_bindings_sha256, page_refs=page_refs, producer_pins=producer_pins,
+        response_bindings_sha256=expected_response_bindings_sha256, page_refs=page_refs,
+        producer_pins=scoped_producer_pins,
         counts={'groups': len(result['records']), 'pages': len(result['pages']), **{key: counters[key] for key in
             ('responses', 'authenticated_typed_responses', 'rejected_content_responses', 'incomplete_typed_responses',
              'different_answer_slots', 'unresolved_answer_slots', 'missing_authenticated_answer_slots')},
@@ -463,7 +467,7 @@ def assess_source_review_responses(preparation, registry, policy, review_groups,
         population_complete=True)
     if source._aggregate_size(result) > bounds['max_collection_bytes']:
         _fail("complete typed source response assessment exceeds collection byte bound")
-    current_pins = source._scope_producer_pins(_pins(official=True), profile) if official else _pins()
+    current_pins = _pins(official=True) if official else _pins()
     if current_pins != producer_pins:
         _fail("typed or inherited source review producers changed during assessment")
     return result
@@ -495,13 +499,16 @@ def validate_source_review_responses(report, *args, **kwargs):
     """Bound offered output first, then repeat complete source and response assessment."""
     detached = _detach(report, _limits(kwargs.get('limits')))
     expected = assess_source_review_responses(*args, **kwargs)
-    source._equal_components(detached, expected)
     raw_manifest_ref = expected['manifest']['raw_source_assessment_ref']
     official = raw_manifest_ref['schema'] == source.OFFICIAL_GROUP_MANIFEST_SCHEMA
+    producer_pins = _pins(official=True) if official else _pins()
     expected_pins = expected['manifest']['producer_pins']
-    profile = source._producer_pin_profile(expected_pins) if official else None
-    current_pins = source._scope_producer_pins(_pins(official=True), profile) if official else _pins()
-    if current_pins != expected['manifest']['producer_pins']:
+    profile = base._producer_pin_profile(expected_pins, label="typed response producer")
+    source._equal_components(detached, expected)
+    current_pins = _pins(official=True) if official else _pins()
+    if (current_pins != producer_pins
+            or base._scope_producer_pins(producer_pins, profile, label="typed response producer",
+                                         owner_file=__file__) != expected_pins):
         _fail("typed response producer pins changed during final comparison")
     return detached
 

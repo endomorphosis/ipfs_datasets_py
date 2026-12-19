@@ -1312,6 +1312,41 @@ def test_existing_source_authentication_replays_once_for_complete_population(
     assert len(report["records"]) == len(baseline_data["preparation"]["requests"])
 
 
+def test_paired_portable_typed_responses_replay_exact_signatures_after_relocation(
+    owner, tmp_path, monkeypatch
+):
+    profile = "package_relative/v1"
+    data = signed_typed_case(
+        owner, helper().signed_case(source_owner, tmp_path, producer_pin_profile=profile))
+    report = assess(owner, data)
+    raw_producer_pins = owner._pins()
+    package = Path(owner.__file__).resolve().parents[2]
+    assert report["manifest"]["producer_pins"] == {
+        f"{profile}:{Path(path).relative_to(package).as_posix()}": digest
+        for path, digest in raw_producer_pins.items()
+    }
+    assert report["manifest"]["counts"]["authenticated_typed_responses"] == 2
+    assert_no_authority(owner, report)
+
+    alternate = tmp_path / "alternate-checkout" / package.name
+    relocated = {}
+    for path, digest in raw_producer_pins.items():
+        source = Path(path)
+        target = alternate / source.relative_to(package)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        raw = source.read_bytes()
+        assert sha(raw) == digest
+        target.write_bytes(raw)
+        relocated[path] = str(target)
+    for module in tuple(sys.modules.values()):
+        path = getattr(module, "__file__", None)
+        if type(path) is str and path in relocated:
+            monkeypatch.setattr(module, "__file__", relocated[path])
+
+    assert assess(owner, data) == report
+    assert validate(owner, report, data) == report
+
+
 def test_producer_drift_during_real_source_signature_verification_refuses_all_new_results(
     owner, baseline_data, monkeypatch
 ):

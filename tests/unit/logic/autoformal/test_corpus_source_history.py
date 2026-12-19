@@ -607,6 +607,36 @@ def official_history_case():
     return data
 
 
+def portable_source_history_case(owner, tmp_path, *, official):
+    data = helper().portable_source_application_case(tmp_path, official=official)
+    at_time = data["at_time_utc"]
+    step = revision_step(owner, data, declared=at_time, issued=at_time)
+    return data, step, assess(owner, data, [step])
+
+
+def test_official_portable_history_qualifies_only_the_current_revision(owner, tmp_path):
+    from ipfs_datasets_py.logic.autoformal import corpus_parent_occurrence_adapter as base_owner
+
+    data, step, report = portable_source_history_case(owner, tmp_path, official=True)
+    profile = base_owner.PACKAGE_RELATIVE_PRODUCER_PINS_V1
+    expected = base_owner._scope_producer_pins(owner._pins(official=True), profile)
+    assert report["manifest"]["producer_pins"] == expected
+    assert epoch_report(report, GENESIS_ID) == data["genesis_report"]
+    assert epoch_report(report, REVISION_ID)["manifest"]["producer_pins"] == expected
+    assert report["manifest"]["counts"]["current_eligible_groups"] == 1
+    assert report["manifest"]["counts"]["current_eligible_answer_slots"] == 9
+    assert all(not row["current_candidate_refs_eligible_under_selected_history_profile"]
+               for row in report["records"] if row["epoch_id"] == GENESIS_ID)
+    assert_narrow_history(owner, report)
+    assert validate(owner, report, data, [step]) == report
+    wrong_profile = {
+        **report,
+        "manifest": reseal({**report["manifest"], "producer_pins": owner._pins(official=True)}),
+    }
+    with pytest.raises(contracts.CorpusContractError, match="complete independent regeneration"):
+        validate(owner, wrong_profile, data, [step])
+
+
 def test_signed_official_history_replays_without_parent_alignment(owner, official_history_case):
     data = official_history_case
     at_time = data["at_time_utc"]

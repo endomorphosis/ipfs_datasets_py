@@ -523,6 +523,47 @@ def official_binding_choice(data, ordinal=0):
     }
 
 
+@pytest.mark.parametrize("official", [False, True], ids=["paired", "official"])
+def test_portable_signed_binding_keeps_identity_and_refuses_mixed_loaded_roots(owner, tmp_path, monkeypatch, official):
+    from ipfs_datasets_py.logic.autoformal import corpus_parent_occurrence_adapter as base_owner
+
+    fixture = helper()
+    data, step, history = fixture.portable_source_history_case(history_owner, tmp_path, official=official)
+    selected = official_binding_choice(data) if official else None
+    signed = signed_case(owner, data, history, selected=selected)
+    report = assess(owner, signed, history, [step])
+    profile = base_owner.PACKAGE_RELATIVE_PRODUCER_PINS_V1
+    raw_pins = owner._pins(official=official)
+    assert report["manifest"]["producer_pins"] == base_owner._scope_producer_pins(raw_pins, profile)
+    assert report["manifest"]["counts"]["declared_structured_bindings"] == 1
+    assert report["manifest"]["counts"]["physical_governing_bindings_applied"] == 0
+    assert report["history_manifest"] == history["manifest"]
+    assert report["records"][0]["binding_declaration_record"]["current_history_group_ref"] == ref(current_group(history))
+    assert_narrow(owner, report)
+    assert validate(owner, report, signed, history, [step]) == report
+
+    package = Path(owner.__file__).resolve().parents[2]
+    alternate = tmp_path / "binding-review-installation" / package.name
+    copies = {}
+    for path, expected in raw_pins.items():
+        source = Path(path)
+        target = alternate / source.relative_to(package)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        raw = source.read_bytes()
+        assert sha(raw) == expected
+        target.write_bytes(raw)
+        copies[path] = str(target)
+    for module in tuple(sys.modules.values()):
+        path = getattr(module, "__file__", None)
+        if type(path) is str and path in copies:
+            monkeypatch.setattr(module, "__file__", copies[path])
+
+    # The binding producer is fenced to its import-time file. Moving the live
+    # modules' path labels leaves that producer anchored to the original root.
+    with pytest.raises(contracts.CorpusContractError, match="must share the same package root"):
+        validate(owner, report, signed, history, [step])
+
+
 @pytest.fixture(scope="module")
 def official_binding_history():
     fixture = helper()
