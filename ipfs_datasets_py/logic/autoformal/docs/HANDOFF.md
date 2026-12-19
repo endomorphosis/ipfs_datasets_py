@@ -4135,6 +4135,20 @@ One unprofiled case-41 comparison passed on `b118426f` and `5ad97bc0`. Test-loop
 
 ## Reconcile durable proof-cache selectors on reload
 
+A separate DQK-067 fix keeps payloads from interrupted writes out of
+compatibility exports. Reading such a payload by content ID used to
+add it to the exported inventory after promotion or export-only cutover.
+Eight of 17 initial checks failed. In two cases reopening the snapshot
+made an unambiguous source lookup report multiple proofs. Exact reads
+now leave those records unlisted. A successful `put` selects only the
+requested record, and a verified reload follows the stored index.
+
+All 43 focused checks passed, including 15 new cases. The original
+fixture bytes remain an exact prefix. With the loader digest updated,
+the broader selection passed 1,789 software checks including those 43.
+These tests used scripted theorem receipts. The selection excluded nine
+installed Lean cases and one managed SQL case.
+
 Under DQK-067, reading a historical proof by content ID and then
 exporting a separate snapshot could make that proof replace a pending
 selection. The cache now preserves the current selection after promotion

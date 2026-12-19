@@ -411,6 +411,12 @@ the current profile and source selections, even after that read. An
 explicit `reload()` still imports the disk selection. Use a separate
 cache instance if you need to compare that selection with the live one.
 
+A writer can save a proof payload and stop before updating the index.
+A lookup by exact content ID can still return the proof. That lookup
+leaves the payload out of exported inventories until a verified index
+includes it or a successful `put` selects it. If a writer already
+committed the selection elsewhere, use `reload()` to read that index.
+
 When the index policy is unavailable, restore access to the repository
 before retrying a selection or write. The cache checks the policy again
 before installing an automatic refresh and after syncing the temporary
