@@ -6266,7 +6266,7 @@ def chain_prose(value):
     return _chain_words(parse_chain_term(value))
 
 
-def _chain_lex(text):
+def _chain_lex(text, *, negative_cue=False):
     """Offer competing cuts from punctuation and word shapes. No target or resolver access."""
     from . import legal_flat_scope_dependencies_v3 as flat
 
@@ -6315,7 +6315,7 @@ def _chain_lex(text):
             label="word"+word.title()
         elif not a and source._PREFIX_CONDITION.search(mask[:cues[0].start()]):
             label="leading"
-        elif raw.startswith(("no ","No ")):
+        elif raw.startswith(("no ","No ")) or (negative_cue and not a and raw.startswith("None of ")):
             label="negative"
         elif end and a==end.start():
             label="ending"
@@ -6327,11 +6327,11 @@ def _chain_lex(text):
     return result
 
 
-def _chain_stream(value,direction,*,inputs=None):
+def _chain_stream(value,direction,*,inputs=None,negative_cue=False):
     require(direction in ("encode","decode"),"unknown chain direction")
     fields=parse_chain_term(value) if direction=="decode" else None
     text=_chain_words(fields) if fields else value
-    parts=_chain_lex(text)
+    parts=_chain_lex(text,negative_cue=negative_cue)
     if inputs is None:
         inputs,table=_literal_map([s for _,s,t in parts if not t.startswith("cue")],reserved=(),run_handle=True)
     else:
@@ -6358,7 +6358,7 @@ def _chain_stream(value,direction,*,inputs=None):
     return " ".join(tokens),table
 
 
-def _chain_output(tokens,direction,table):
+def _chain_output(tokens,direction,table,*,negative_cue=False):
     """Read only emitted markers and this input's literals. Never repair predicted roles."""
     require(direction in ("encode","decode") and 0<len(tokens)<192,"invalid chain output")
     term=direction=="encode"
@@ -6396,16 +6396,17 @@ def _chain_output(tokens,direction,table):
         value=chain_term([*map(list,zip(*rows,strict=True)),text[at:]])
     else:
         value=text
-    rebuilt,_=_chain_stream(value,"decode" if term else "encode",inputs={v:k for k,v in table.items()})
+    rebuilt,_=_chain_stream(value,"decode" if term else "encode",inputs={v:k for k,v in table.items()},
+                            negative_cue=negative_cue)
     require(rebuilt.split()==list(tokens),"different chain tokens")
     return value
 
 
-def _chain_pair(row,direction):
+def _chain_pair(row,direction,*,negative_cue=False):
     a,b,inv=("wording","term","decode") if direction=="encode" else ("term","wording","encode")
-    start,table=_chain_stream(row[a],direction)
-    end,_=_chain_stream(row[b],inv,inputs={v:k for k,v in table.items()})
-    require(_chain_output(end.split(),direction,table)==row[b],"irreversible chain")
+    start,table=_chain_stream(row[a],direction,negative_cue=negative_cue)
+    end,_=_chain_stream(row[b],inv,inputs={v:k for k,v in table.items()},negative_cue=negative_cue)
+    require(_chain_output(end.split(),direction,table,negative_cue=negative_cue)==row[b],"irreversible chain")
     return dict(id=row["id"]+"/"+direction,direction=direction,source=start,target=end)
 
 
@@ -6773,11 +6774,12 @@ def _chain_rivals(fields):
             yield i,mode,rival,_chain_words(spoken)
 
 
-def _chain_candidate(fields,text,direction,table):
+def _chain_candidate(fields,text,direction,table,*,negative_cue=False):
     forward=direction=="encode"
     v=chain_term(fields) if forward else text
-    encoded,_=_chain_stream(v,"decode" if forward else "encode",inputs={s:k for k,s in table.items()})
-    require(_chain_output(encoded.split(),direction,table)==v,"changed rival roles")
+    encoded,_=_chain_stream(v,"decode" if forward else "encode",inputs={s:k for k,s in table.items()},
+                            negative_cue=negative_cue)
+    require(_chain_output(encoded.split(),direction,table,negative_cue=negative_cue)==v,"changed rival roles")
     return encoded
 
 
@@ -11801,6 +11803,429 @@ def replay_effect_feedback(directory, *, out):
                 exact_weights=all(x["exact_weights"] for x in results.values()),**_LIMITS)
 
 
+_NEGATIVE_SCHEMA = "legal-uslm-negative-subjects/v1"
+_NEGATIVE_EXPOSURE = _NOUN_EXPOSURE | {"usc30.xml","usc32.xml","usc43.xml","usc47.xml","usc48.xml"}
+
+
+def _negative_pair_record(site):
+    from . import uscode_definitions as d
+    text, origin = site["text"], site["parent"]
+    reading = source.negative_subject(text,kind=site["kind"],flags=site["flags"])
+    require(sha(text.encode()) == site["text_sha256"] and site["status"] == "hypothesis"
+            and site["owner"] and reading and reading == site["analysis"]
+            and site["block"] == origin["block"] and site["block_sha256"] == origin["sha256"]
+            and site["stop"] == site["offset"] + len(text)
+            and site["id"] == f'{site["member"]}:{site["block"]}:{site["offset"]}'
+            and site["split"] == (origin["split"] if d._joint_section([origin]) else None),
+            "different negative source or origin")
+    term = negative_subject_term(text)
+    require(inspect_negative_prediction(text,term)["supported"] and chain_prose(term)==text,
+            "nonreversible negative hypothesis")
+    return dict(id=site["id"], source=site["id"], wording=text, normalized=text, term=term, site=site,
+                source_sha256=site["text_sha256"], member=site["member"], parents=[origin], split=site["split"],
+                modes=[reading["mode"]], choices=[reading["readings"]], arity=1, windows=[],
+                kind=site["kind"], ambiguous=len(reading["readings"])>1)
+
+
+def prepare_negative_pairs(directory, *, coverage, crosswalk, partitions, out):
+    """Freeze before fitting. Reuse the modal-series exclusion and authorization checks."""
+    from . import corpus_index as index, uscode_definitions as d
+    from . import legal_relational_contrast as contrast, legal_flat_scope_dependencies_v3 as flat
+    from . import legal_statutory_routing as routing
+    from ...optimizers.logic_theorem_optimizer import uscode_archive_resume as custody
+
+    out = custody._canonical(out, existing=False)
+    locations = [custody._canonical(p,directory=True) for p in (directory, coverage, crosswalk)]
+    require(not out.exists() and all(p not in out.parents for p in locations), "new negative output required")
+    books = d._pinned_json(custody._canonical(directory/"corpus/books.json"), source._PUBLIC_BOOKS_SHA256)
+    original = d._pinned_json(custody._canonical(crosswalk/"manifest.json"), books["crosswalk_sha256"])
+    require(partitions.verification_summary() == original["splits"], "different negative partitions")
+    pool, audit, survey, counts = [], [], Counter(), Counter()
+    for site in index.negative_sources(directory,coverage=coverage,crosswalk=crosswalk,counts=survey):
+        audit.append(wire(site))
+        if site["status"] == "hypothesis":
+            row = _negative_pair_record(site)
+            _screen_modal_pair(row,counts,_chain_pair,"chain token budget")
+            pool.append(row)
+    files = _save_modal_pairs(out,partitions,pool,counts,defaultdict(list),_chain_pair,exposure=_NEGATIVE_EXPOSURE)
+    require(counts["screened"] == survey["hypothesis"] and len(audit) == survey["hypothesis"]+survey["open"],
+            "missing negative sites")
+    source._snapshot_write(out/"sites.jsonl",b"".join(audit))
+    result = dict(schema=_NEGATIVE_SCHEMA,books_sha256=source._PUBLIC_BOOKS_SHA256,
+                  coverage_sha256=index._NEGATIVE_PRIOR,crosswalk_sha256=books["crosswalk_sha256"],
+                  partitions=partitions.verification_summary(),files=files,counts=dict(counts),survey=dict(survey),
+                  sites=file_sha(out/"sites.jsonl"),decisions=file_sha(out/"decisions.jsonl"),
+                  near_duplicate_threshold=_NEAR,exposure_titles=sorted(_NEGATIVE_EXPOSURE),
+                  producers={m.__name__:file_sha(Path(m.__file__)) for m in (source,index,d,contrast,flat,routing)},
+                  producer=file_sha(Path(__file__)), independent_review_required=False, meaning_selected=False,
+                  target="One candidate subject restriction with all negative readings.", **_LIMITS)
+    source._snapshot_write(out/"manifest.json",wire(result))
+    return result
+
+
+def read_negative_pairs(directory, *, manifest_sha256, partitions, split, operation):
+    from . import corpus_index as index, uscode_definitions as d
+
+    m = d._pinned_json(directory/"manifest.json",manifest_sha256)
+    require(m["books_sha256"] == source._PUBLIC_BOOKS_SHA256 and m["coverage_sha256"] == index._NEGATIVE_PRIOR
+            and m["near_duplicate_threshold"] == _NEAR and m["exposure_titles"] == sorted(_NEGATIVE_EXPOSURE)
+            and file_sha(directory/"sites.jsonl") == m["sites"]
+            and file_sha(directory/"decisions.jsonl") == m["decisions"], "different negative filters")
+    rows = _read_modal_pairs(directory,manifest_sha256,partitions,split,operation,_NEGATIVE_SCHEMA)
+    selected = {r["id"]:r["cluster"] for r in map(json.loads,(directory/"decisions.jsonl").read_bytes().splitlines())
+                if r["split"] == split and r["decision"] == "selected"}
+    require(selected == {r["id"]:r["cluster"] for r in rows}, "different negative selection")
+    bound = {r["id"]:sha(wire(r["site"])) for r in rows}
+    with (directory/"sites.jsonl").open("rb") as stream:
+        for raw in stream:
+            site = json.loads(raw)
+            if site["id"] in selected:
+                require(bound.pop(site["id"],None) == sha(raw), "changed negative source")
+    require(not bound, "missing negative source")
+    for row in rows:
+        parent, = row["parents"]
+        require(row["split"] == split == parent["split"] == partitions.binding_for(parent["parent"])["split"]
+                and (split=="train" or row["member"] not in _NEGATIVE_EXPOSURE)
+                and row == dict(_negative_pair_record(row["site"]),cluster=selected[row["id"]]),
+                "different negative example")
+    return rows
+
+
+def negative_development_split(rows):
+    """Within TRAIN only. Keep the whole physical section and repeated encoded inputs together."""
+    require(rows and len({r["id"] for r in rows})==len(rows)==len({r["cluster"] for r in rows}) and
+            all(r["split"]=="train" and len(r["parents"])==1 and r["parents"][0]["split"]=="train"
+                and r["parents"][0]["result"]=="unique_literal" for r in rows), "training sources only")
+    groups = {}
+    for r in rows:
+        parent = r["parents"][0]["parent"]
+        keys = [("parent",parent)] + [(d,k,_chain_pair(r,d)[k]) for d in ("encode","decode")
+                                       for k in ("source","target")]
+        prior = [groups[k] for k in keys if k in groups]
+        merged = set(keys).union(*prior)
+        for key in merged:
+            groups[key] = merged
+    train, development = [], []
+    for row in rows:
+        ids = sorted(k[1] for k in groups["parent",row["parents"][0]["parent"]] if k[0]=="parent")
+        digest = sha(wire(["negative-subject-development-v1",ids]))
+        (development if int(digest,16)%5==0 else train).append(row)
+    require(train and development, "empty training or development population")
+    return train, development
+
+
+
+def predict_negative_subjects(loaded, values, direction, *, lexical=True):
+    """Unconstrained chain decoding. With lexical=True label the leading literal
+    'None of ' the same way as 'No '. This uses input spelling alone, without
+    the negative grammar, a cue-mode table, reference answer or output repair.
+    """
+    return _paired_inference(loaded, "chain", values, direction, None, batch=True, negative_cue=lexical)
+
+
+def _negative_examples(rows, *, lexical=False):
+    return [_chain_pair(row,d,negative_cue=lexical) for row in rows for d in ("encode","decode")]
+
+
+_NEGATIVE_LIBRARY = """import USCode
+import USCodeConjunctions
+namespace USCodeNegative
+open USCodeBody USCodeModal USCodeAlternatives USCodeConjunctions
+set_option autoImplicit false
+
+""" + _CHAIN_LEAN[_CHAIN_LEAN.index("inductive Site"): _CHAIN_LEAN.index("def Packet.support")] + r"""
+variable {E : Type}
+
+-- The subject restricts a category. The conduct is the entire predicate.
+-- A context interprets both. Assignment of these meanings is a premise.
+structure Assignment (E : Type) where
+  category : String → E → Nat → Prop
+  enabled : Packet → E → Nat → Prop
+  conduct : String → E → Nat → Prop
+  obligation : (Nat → Prop) → Nat → Prop
+  permission : (Nat → Prop) → Nat → Prop
+  prohibition : (Nat → Prop) → Nat → Prop
+
+def Packet.context (p : Packet) (restriction predicate : String) (i : Assignment E) : Context E :=
+  ⟨i.category restriction, i.enabled p, i.conduct predicate,
+    i.obligation, i.permission, i.prohibition⟩
+
+def Packet.offers (p : Packet) (r : Reading) (c : Context E) (e : E) (t : Nat) : Prop :=
+  r ∈ p.readings 0 ∧ projected r c e t
+
+def Packet.checked (p : Packet) : Prop :=
+  ∀ r ∈ p.readings 0, ∀ f : Frame,
+    p.offers r f.context () 0 ↔ unqualified f r = true
+
+theorem responses (p : Packet) : p.checked :=
+  fun r hr f => ⟨fun h => (reflectedSingle f r).mp h.2,
+                 fun h => ⟨hr, (reflectedSingle f r).mpr h⟩⟩
+
+theorem quantified (p : Packet) (r : Reading) (c : Context E) (e : E) (t : Nat) :
+    p.offers r c e t ↔ r ∈ p.readings 0 ∧
+      ∀ x, c.category x t ∧ c.applies x t → content c x t r :=
+  ⟨fun h => ⟨h.1, (projection r c e t).mp h.2⟩,
+   fun h => ⟨h.1, (projection r c e t).mpr h.2⟩⟩
+
+theorem permission (p : Packet) (c : Context E) (e : E) (t : Nat) :
+    p.offers .noPermission c e t ↔ Reading.noPermission ∈ p.readings 0 ∧
+      ¬ ∃ x, (c.category x t ∧ c.applies x t) ∧ c.permission (c.conduct x) t :=
+  ⟨fun h => ⟨h.1, (deniesPermission c e t).mp h.2⟩,
+   fun h => ⟨h.1, (deniesPermission c e t).mpr h.2⟩⟩
+
+theorem obligation (p : Packet) (c : Context E) (e : E) (t : Nat) :
+    p.offers .noDuty c e t ↔ Reading.noDuty ∈ p.readings 0 ∧
+      ¬ ∃ x, (c.category x t ∧ c.applies x t) ∧ c.obligation (c.conduct x) t :=
+  ⟨fun h => ⟨h.1, (deniesExistence c e t).mp h.2⟩,
+   fun h => ⟨h.1, (deniesExistence c e t).mpr h.2⟩⟩
+
+theorem opposedPermission (p : Packet) (c : Context E) (e x : E) (t : Nat)
+    (cat : c.category x t) (live : c.applies x t)
+    (yes : projected .allowed c e t) (no : p.offers .noPermission c e t) : False :=
+  directConflict x cat live yes no.2
+
+theorem opposedDuty (p : Packet) (c : Context E) (e x : E) (t : Nat)
+    (cat : c.category x t) (live : c.applies x t)
+    (yes : projected .required c e t) (no : p.offers .noDuty c e t) : False :=
+  dutyConflict x cat live yes no.2
+
+theorem sameIdeal (c : Context E) (ideal : Nat → Nat → Prop) (e : E) (t : Nat) :
+    projected .forbidden (shared c ideal) e t ↔ projected .noPermission (shared c ideal) e t :=
+  prohibitionAsDenial c ideal e t
+
+theorem separateAssumptions :
+    ∃ c : Context Unit, (c.category () 0 ∧ c.applies () 0) ∧
+      projected .noPermission c () 0 ∧ ¬ projected .forbidden c () 0 := by
+  let c : Context Unit := ⟨fun _ _ => True, fun _ _ => True, fun _ _ => True,
+      fun _ _ => False, fun _ _ => False, fun _ _ => False⟩
+  exact ⟨c, ⟨True.intro, True.intro⟩,
+    (projection .noPermission c () 0).mpr (fun _ _ h => h),
+    fun h => (projection .forbidden c () 0).mp h () ⟨True.intro, True.intro⟩⟩
+
+theorem separateOmission :
+    ∃ c : Context Unit, (c.category () 0 ∧ c.applies () 0) ∧
+      projected .noDuty c () 0 ∧ ¬ projected .requiredOmission c () 0 := by
+  let c : Context Unit := ⟨fun _ _ => True, fun _ _ => True, fun _ _ => True,
+      fun _ _ => False, fun _ _ => False, fun _ _ => False⟩
+  exact ⟨c, ⟨True.intro, True.intro⟩,
+    (projection .noDuty c () 0).mpr (fun _ _ h => h),
+    fun h => (projection .requiredOmission c () 0).mp h () ⟨True.intro, True.intro⟩⟩
+
+-- An empty guard admits both sides of a purported conflict. No such
+-- pair is counted as a discriminating comparison.
+theorem emptyScope (p : Packet) (r : Reading) (hr : r ∈ p.readings 0)
+    (c : Context E) (e : E) (t : Nat) (h : ∀ x, ¬ (c.category x t ∧ c.applies x t)) :
+    p.offers r c e t := ⟨hr, inactive c e t h r⟩
+
+end USCodeNegative
+"""
+
+_NEGATIVE_GOAL = ": emitted.checked"
+_NEGATIVE_BODIES = {
+    "reuse": "responses emitted",
+    "components": ("fun r hr f => ⟨fun h => (reflectedSingle f r).mp h.2, "
+                   "fun h => ⟨hr, (reflectedSingle f r).mpr h⟩⟩"),
+    "directions": ("by\n  intro r hr f\n  constructor\n"
+                   "  · intro h\n    exact (reflectedSingle f r).mp h.2\n"
+                   "  · intro h\n    exact ⟨hr, (reflectedSingle f r).mpr h⟩"),
+}
+
+
+def _negative_library():
+    name = "USCodeNegative"
+    paths = {name+"."+k:name+".lean" for k in re.findall(r"^theorem (\w+)",_NEGATIVE_LIBRARY,re.M)}
+    return dict(module=name,source=_NEGATIVE_LIBRARY+"".join("#print axioms "+k+"\n" for k in paths),
+                paths=paths)
+
+
+def _negative_reader(module):
+    return "import "+module+"\nopen "+module+r"""
+open USCodeBody USCodeNegative
+set_option autoImplicit false
+
+def tag (s : String) : String := ((s.splitOn ".").getLast?).getD ""
+
+def inspectPacket (p : Packet) (group claim : String) : Option (List String) := do
+  let [b] := p.sites | none
+  guard (b.site == .stated && b.edge == .final && b.lead.isEmpty && p.ending == ".")
+  let det ← if b.subject.startsWith "None of " then some "None of" else
+    if b.subject.startsWith "No " then some "No" else none
+  guard (!group.isEmpty && !claim.isEmpty && b.subject == det ++ " " ++ group ++ " " && b.act == " " ++ claim)
+  let m ← match b.cue with
+    | "shall" => some Mode.negativeShall
+    | "must" => some .negativeMust
+    | "may" | "is permitted to" | "is allowed to" => some .negativeMay
+    | "is required to" => some .negativeRequired
+    | _ => none
+  guard (m == b.mode)
+  let rs := (p.readings 0).map (fun r => tag (reprStr r))
+  return [det, group, b.cue, claim, tag (reprStr m), String.intercalate "," rs, p.words]
+
+def main : IO Unit := do
+  IO.FS.withFile "observed.tsv" .write fun h => do
+    for (key,p,group,claim) in packets do
+      let some values := inspectPacket p group claim | throw (IO.userError ("wrong negative site " ++ key))
+      h.putStrLn (String.intercalate "\t" (key :: values))
+  IO.println "checked negative subjects"
+"""
+
+
+def _negative_unit(rows, number, *, strategies=False, recipe="reuse"):
+    """Bind the exact deterministic or accepted neural term to all reading options."""
+    from . import uscode_definitions as d
+    require(type(number) is int and 0 < number < 10000 and 1 <= len(rows) <= 256
+            and recipe in _NEGATIVE_BODIES and type(strategies) is bool, "invalid negative module")
+    module = f"USCodeNegative{number:04d}"
+    lines = ["import USCode","import USCodeNegative","namespace "+module,
+             "open USCodeBody USCodeNegative USCodeModal USCodeConjunctions",
+             "set_option autoImplicit false"]
+    paths, observed, packets, locs, seen = {}, [], [], [], set()
+    for row in rows:
+        key, text, term, site = row["id"],row["wording"],row["term"],row["site"]
+        analysis = source.negative_subject(text,kind=site["kind"],flags=site["flags"])
+        require(key == site["id"] == f'{site["member"]}:{site["block"]}:{site["offset"]}'
+                and site["member"] in source.member_names() and key not in seen
+                and re.fullmatch(r"usc[0-9]{2}[aA]?\.xml:[0-9]+:[0-9]+",key)
+                and site["owner"] and site["text_sha256"]==row["source_sha256"]==sha(text.encode())
+                and site["stop"] == site["offset"]+len(text) and text==site["text"]
+                and analysis==site["analysis"] and inspect_negative_prediction(text,term)["supported"]
+                and row["choices"]==[analysis["readings"]], "unbound negative declaration")
+        seen.add(key)
+        ns = "Local"+sha(wire([key,term]))
+        expr = re.sub(_LIST_STR,lambda m:_list_literal(json.loads(m[0])),term)
+        declaration = "def emitted : Packet := "+expr
+        require(_emitted_term("chain",declaration)==term,"changed negative spelling")
+        lines.extend(["namespace "+ns,declaration])
+        det,group,cue,claim = [text[slice(*analysis["positions"][k])]
+                               for k in ("determiner","restriction","cue","predicate")]
+        expected = d._tsv(key,det,group,cue,claim,_LEAN_MODES[analysis["mode"]],",".join(analysis["readings"]),text)
+        observed.append(expected)
+        locs.append(dict(id=key,module=module,namespace=ns,line=len(lines),source_sha256=site["text_sha256"],
+                         term_sha256=sha(term.encode()),readback_sha256=sha(expected)))
+        options = "["+", ".join("."+x for x in analysis["readings"])+"]"
+        lines.extend(["def restriction := "+_list_literal(group),
+                      "def predicate := "+_list_literal(claim),
+                      "def context {E : Type} (i : Assignment E) := emitted.context restriction predicate i",
+                      "theorem options : emitted.readings 0 = "+options+" := rfl",
+                      "theorem translated {E : Type} (i : Assignment E) (e : E) (t : Nat) (r : Reading) :",
+                      "    emitted.offers r (context i) e t ↔ r ∈ "+options+" ∧",
+                      "      ∀ x, i.category restriction x t ∧ i.enabled emitted x t →",
+                      "        content (context i) x t r := quantified emitted r (context i) e t"])
+        names = ["options","translated"]
+        for k,body in _NEGATIVE_BODIES.items():
+            if strategies or k==recipe:
+                names.append(k)
+                lines.extend(("theorem "+k+" "+_NEGATIVE_GOAL+" :=\n  "+body).split("\n"))
+        lines.append("end "+ns)
+        for k in names:
+            theorem = module+"."+ns+"."+k
+            paths[theorem] = module+".lean"
+            lines.append("#print axioms "+theorem)
+        packets.append("("+_list_literal(key)+", "+ns+".emitted, "+ns+".restriction, "+ns+".predicate)")
+    lines.extend(["def packets : Array (String × Packet × String × String) := #["+",\n  ".join(packets)+"]",
+                  "end "+module,""])
+    require(len(paths)==len(rows)*(2+(len(_NEGATIVE_BODIES) if strategies else 1)), "missing negative checks")
+    return dict(module=module,source="\n".join(lines),paths=paths,reader=_negative_reader(module),
+                expected=b"".join(observed),locations=locs,message="checked negative subjects\n")
+
+
+def _negative_modal_templates(directory):
+    """Compare the new deontic FOL and TDFOL projections with the actual archived Lean imports.
+
+    Only the exact namespace of each generated instance may change. Compare
+    complete files, including all preservation proofs, after that one rename.
+    """
+    from . import legal_relational_contrast as contrast
+    from ...optimizers.logic_theorem_optimizer import uscode_archive_resume as custody
+    base = custody._canonical(directory/"lean/library",directory=True)
+    def original(name,pin=None):
+        raw = custody._canonical(base/name).read_bytes()
+        require(pin is None or sha(raw)==pin, "changed negative template input")
+        return raw
+    module = original("USCodeModal.lean","13fc3c1c9d507404159ae72bf1f0c3eb77b033d2fc1d65370dba6b90e24a5231")
+    basis = original("USCodeUnified.lean","b26722bd08f14dd9ceea375d6c89cf04f7ede3bb6c14eef7d9a1a675d01a3e0c")
+    toolchain = original("lean-toolchain").decode().strip()
+    require(toolchain=="leanprover/lean4:v4.34.1","different negative toolchain")
+    files,paths,records = contrast._modal_templates(toolchain)
+    for k in ("Prelude","Semantics"):
+        name = "LegalRelationalAstPreservation/"+k+".lean"
+        require(files[name].encode()==original(name),"changed common relational source")
+    for line,(reading,row) in zip(module.decode().splitlines(),records.items(),strict=True):
+        require(re.fullmatch(r"import LegalRelationalAstPreservation\.Instance[0-9a-f]{64}",line),
+                "changed namespace")
+        local = line[7:]
+        generated = row["instance"]
+        raw = original(local.replace(".","/")+".lean")
+        new = files[generated.replace(".","/")+".lean"].encode()
+        require(generated.encode() in new and raw==new.replace(generated.encode(),local.encode()) and
+                basis.decode().splitlines().count("  | ."+reading+" => "+local+".formula_0 i t")==1,
+                "different deontic interpretation")
+        row.update(archived_instance=local,archived_source_sha256=sha(raw),generated_source_sha256=sha(new),
+                   namespace_only=True)
+    require(len(paths)==35 and list(records)==list(contrast._MODAL_FORMS), "incomplete negative templates")
+    return records
+
+
+def _negative_frame_unit(frames):
+    """Send worlds to Lean and independently compare all activation and answer bits."""
+    from . import uscode_definitions as d, legal_relational_contrast as contrast
+
+    name = "USCodeNegativeCases"
+    src = ["import USCode\nimport USCodeNegative\nnamespace "+name+"\n"
+           "open USCodeBody USCodeModal USCodeAlternatives USCodeConjunctions\nset_option autoImplicit false\n"]
+    observations, terms, locations = [], [], []
+    for label,shared in (("independent",False),("shared",True)):
+        context = frames["contexts"][label]
+        require(not context["errors"],"incomplete frame comparison")
+        for i,(raw,frame,answer) in enumerate(zip(contrast._modal_models(shared),context["interpretations"],
+                context["comparison"]["observations"],strict=True)):
+            require(raw==frame and raw["case"]==answer["case"] and re.fullmatch(r"[sv]\d+",raw["case"]),
+                    "wrong modal frame")
+            key = label+"/"+raw["case"]
+            marker = label+str(i)
+            # The two-world interpreter expects an additional qualifier atom.
+            # The unqualified reading never uses it.
+            expression = contrast._frame_term(dict(frame,atoms=dict(frame["atoms"],ClauseMarker=[])))
+            src.append(f'def {marker} : String × Frame := ("{key}", {expression})\n')
+            active = all([0,0] in raw["atoms"][k+"Marker"] for k in ("Category","Applies"))
+            require(answer["active"]==[active]*7 and len(answer["values"])==7 and
+                    all(type(v) is bool for v in answer["values"]) and (active or all(answer["values"])),
+                    "vacuous negative comparison")
+            observations.append(d._tsv(key,int(active),*map(int,answer["values"])))
+            terms.append(marker)
+            locations.append(dict(id=key))
+    src.append("def frames := ["+",".join(terms)+"]\n")
+    src.append("""theorem answers (f : Frame) (r : Reading) :
+    projected r f.context () 0 ↔ unqualified f r = true := reflectedSingle f r
+
+theorem activation (f : Frame) :
+    f.context.category () 0 ∧ f.context.applies () 0 ↔ (f.category && f.applies) = true :=
+  by
+    change (f.category = true ∧ f.applies = true) ↔ _
+    generalize f.category = c
+    generalize f.applies = a
+    cases c <;> cases a <;> decide
+end USCodeNegativeCases
+#print axioms USCodeNegativeCases.answers
+#print axioms USCodeNegativeCases.activation
+""")
+    reader = r"""import USCodeNegativeCases
+open USCodeNegativeCases USCodeBody USCodeConjunctions
+def main : IO Unit := do
+  IO.FS.withFile "observed.tsv" .write fun h => do
+    for (key, f) in frames do
+      let answers := [Reading.required,.allowed,.forbidden,.requiredOmission,
+                      .noPermission,.allowedOmission,.noDuty].map (unqualified f)
+      let bits := (f.category && f.applies) :: answers
+      h.putStrLn (String.intercalate "\t" (key :: bits.map (fun b => if b then "1" else "0")))
+  IO.println "checked negative modal frames"
+"""
+    require(len(locations)==len({x["id"] for x in locations})==182,"expected all modal templates")
+    paths = {name+"."+k:name+".lean" for k in ("answers","activation")}
+    return dict(module=name,source="".join(src),paths=paths,expected=b"".join(observations),
+                locations=locations,reader=reader,message="checked negative modal frames\n")
+
+
 # Offline routes for the published USLM 119-102 paired evaluation checkpoints.
 # These hashes name the public catalog bytes. The files can be downloaded
 # independently without trusting a mutable Hub revision or unpickling data.
@@ -12187,7 +12612,7 @@ def _inference_codec(profile, reading):
     }[profile]
 
 
-def _paired_inference(loaded, profile, values, direction, reading, *, batch):
+def _paired_inference(loaded, profile, values, direction, reading, *, batch, negative_cue=False):
     from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy as pointer
 
     _paired_codec(profile)
@@ -12197,6 +12622,10 @@ def _paired_inference(loaded, profile, values, direction, reading, *, batch):
             else reading is None, "a reading applies only to forward definitions and is required there")
     require(type(values) in (tuple, list) and 1 <= len(values) <= 64, "expected one to 64 inputs")
     stream, emit, maximum = _inference_codec(profile, reading)
+    require(type(negative_cue) is bool and (not negative_cue or profile=="chain"),"different lexical profile")
+    if negative_cue:
+        from functools import partial
+        stream, emit = partial(stream,negative_cue=True), partial(emit,negative_cue=True)
     if profile == "collection":
         stream, emit = _collection_codec("useBoundary" in loaded["config"]["vocabulary"])
     results, requests, pending = [], [], []

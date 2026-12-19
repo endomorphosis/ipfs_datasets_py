@@ -8,6 +8,109 @@ from ipfs_datasets_py.logic.autoformal import uscode_proof_feedback as pr
 
 
 
+def _negative_example(text="None of the documents in the office may be copied.",number=11,parent=None):
+    p = pr.pairs
+    member = "usc01.xml"
+    pin = pr.sha(text.encode())
+    source = dict(block=number,sha256=pin,parent=parent or "sec"+str(number),
+                  split="train",result="unique_literal",char_span=[0,len(text)],utf8_span=[0,len(text.encode())])
+    site = dict(text=text,text_sha256=pin,kind="s",flags=0,owner=True,member=member,offset=0,stop=len(text),
+                id=f"{member}:{number}:0",block_sha256=pin,block=number,status="hypothesis",
+                analysis=p.source.negative_subject(text),split="train",parent=source)
+    assert site["analysis"]["status"]=="hypothesis"
+    return dict(p._negative_pair_record(site),cluster=str(number))
+
+
+def test_negative_subject_lexical_option_reads_only_the_literal():
+    p = pr.pairs
+    row = _negative_example()
+    text = row["wording"]
+    original,table = p._chain_stream(text,"encode")
+    encoded,local = p._chain_stream(text,"encode",negative_cue=True)
+    assert original.startswith("run ") and encoded.startswith("negative ") and table==local
+    assert "mode" not in encoded and ".negativeMay" not in encoded
+    for pair in p._negative_examples([row],lexical=True):
+        field = "term" if pair["direction"]=="encode" else "wording"
+        assert p._chain_output(pair["target"].split(),pair["direction"],table,
+                               negative_cue=True)==row[field]
+    for text in ("No customer may leave.","The customer may leave."):
+        assert p._chain_stream(text,"encode",negative_cue=True)==p._chain_stream(text,"encode")
+
+
+def test_negative_development_split_separates_physical_parents_and_copy_markers():
+    p = pr.pairs
+    rows = [_negative_example("No applicant may enter.",1),
+            _negative_example("No applicant shall enter.",15),
+            _negative_example("None of the applicants may enter.",3)]
+    rows.append(_negative_example("None of the officers may enter.",41,parent="sec1"))
+    groups = p.negative_development_split(rows)
+    assert all(groups) and sum(map(len,groups))==len(rows)
+    for group in groups:
+        assert (rows[0] in group)==(rows[2] in group)==(rows[-1] in group)
+    for bad in (dict(rows[0],split="validation"),dict(rows[0],cluster=rows[1]["cluster"]),
+                dict(rows[0],parents=[])):
+        with pytest.raises(ValueError):
+            p.negative_development_split([bad,*rows[1:]])
+
+
+def test_negative_readback_options_and_contrasts_keep_the_alternatives():
+    from ipfs_datasets_py.logic.autoformal import legal_relational_contrast as contrast
+    p = pr.pairs
+    r = _negative_example()
+    unit = p._negative_unit([r],7)
+    assert len(unit["paths"])==3 and unit["expected"].count(b"\t")==7
+    assert b"forbidden,noPermission" in unit["expected"] and r["wording"].encode() in unit["expected"]
+    assert p._emitted_term("chain",unit["source"].splitlines()[unit["locations"][0]["line"]-1])==r["term"]
+    for damaged in (dict(r,term=r["term"].replace(".negativeMay",".permission")),
+                    dict(r,site=dict(r["site"],offset=1)),dict(r,choices=[["forbidden"]])):
+        with pytest.raises(ValueError):
+            p._negative_unit([damaged],7)
+    frames = contrast.modal_contrasts()
+    witnesses = pr._negative_witnesses(frames)
+    choices,audit = pr._negative_controls([r],witnesses,frames,unit["locations"],lexical=True)
+    assert len(choices)==2 and all(len({v["target"],*v["rejected"]})==3 for v in choices)
+    assert all("modenegativeMay" not in text for text in choices[0]["rejected"])
+    for entry in audit["reverse"][r["modes"][0]].values():
+        assert any(entry["original"])!=any(entry["changed"])
+    for bad in ({},dict(witnesses,**{r["modes"][0]:{}})):
+        with pytest.raises(ValueError):
+            pr._negative_controls([r],bad,frames,unit["locations"],lexical=True)
+    with pytest.raises(ValueError):
+        pr._negative_controls([dict(r,split="validation")],witnesses,frames,unit["locations"],lexical=True)
+    frames["contexts"]["independent"]["comparison"]["observations"][0]["active"]=[]
+    with pytest.raises(ValueError):
+        pr._negative_witnesses(frames)
+
+
+def test_negative_length_policy_rejects_assisted_or_misbound_predictions(monkeypatch):
+    from copy import deepcopy
+    p = pr.pairs
+    row = _negative_example()
+    parent = dict(descriptor=dict(sha256="a"*64),training=dict(final_state_sha256="b"*64))
+    def forecast(state,inputs,direction):
+        value = row["term"] if direction=="encode" else row["wording"]
+        return [dict(generated=True,status="generated",input_sha256=pr.sha(x.encode()),value=value,profile="chain",
+                     artifact_sha256="a"*64,state_sha256="b"*64,direction=direction,
+                     target_access=False,teacher_forcing=False,fallback_used=False) for x in inputs]
+    monkeypatch.setattr(p,"predict_negative_subjects",forecast)
+    monkeypatch.setattr(p,"_copy_loss",lambda *args: {})
+    design,obs,attempts,unit = pr._negative_policy_data([row],parent,"c"*64)
+    assert design["eligible"]==design["enrolled"]==1 and len(unit["paths"])==5
+    assert [binding["proof_utf8_bytes"] for binding in attempts[0]["bindings"].values()]==[
+        len(body.encode()) for body in p._NEGATIVE_BODIES.values()]
+    for field,value in (("teacher_forcing",True),("fallback_used",True),("target_access",True),
+                        ("artifact_sha256","e"*64),("input_sha256","c"*64),("value","changed")):
+        altered = deepcopy(obs)
+        altered["predictions"][0]["observations"]["encode"][field]=value
+        with pytest.raises(ValueError):
+            pr._negative_attempts([row],altered)
+    with pytest.raises(ValueError):
+        pr._negative_proof_sample([dict(row,split="holdout")])
+    obs["counts"]["both"]=0
+    with pytest.raises(ValueError):
+        pr._negative_attempts([row],obs)
+
+
 def test_branch_source_match_is_independent_of_prose_and_cycle():
     from copy import deepcopy
     row = dict(id="usc01.xml:1",split="train",text_sha256="b"*64,reference_sha256="a"*64,
