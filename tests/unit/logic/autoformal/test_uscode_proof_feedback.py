@@ -21,6 +21,49 @@ def _negative_example(text="None of the documents in the office may be copied.",
     return dict(p._negative_pair_record(site),cluster=str(number))
 
 
+def test_negative_training_and_declaration_share_the_public_lexical_codec(monkeypatch):
+    p = pr.pairs
+    r = _negative_example()
+    text,term = r["wording"],r["term"]
+    raw = dict(id=r["id"],text=text,reconstruction=text,lean=term,reading=None)
+    assert p._release_pair(raw,"negative")==p._negative_examples([r],lexical=True)
+    wrong = term.replace(".negativeMay",".permission")
+    assert p.read_paired_term("negative",p.standalone_lean("negative",term))==term
+    with pytest.raises(ValueError,match="negative"):
+        p._release_pair(dict(raw,lean=wrong),"negative")
+    desired = dict(descriptor=dict(sha256="a"*64),training=dict(final_state_sha256="b"*64),
+                   profile="negative",model=None,config={})
+    def forecast(model,config,src,direction,maximum):
+        examples = p._negative_examples([dict(r,term=wrong)],lexical=True)
+        pair, = [v for v in examples if v["direction"]==direction]
+        assert src==pair["source"]
+        return dict(status="generated",tokens=pair["target"].split(),target_access=False,teacher_forcing=False)
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_paired_copy as pointer
+    monkeypatch.setattr(pointer,"_generate",forecast)
+    forward = p.predict_paired(desired,"negative",text,"encode")
+    reverse = p.predict_paired(desired,"negative",forward["value"],"decode")
+    assert forward["value"]==wrong and reverse["value"]==text
+    assert forward["cue_check"]==reverse["cue_check"]==dict(status="different_force",supported=False)
+    assert not forward["fallback_used"]
+    with pytest.raises(ValueError,match="wrong decoder"):
+        p.predict_paired(desired,"chain",text,"encode")
+
+
+def test_negative_public_source_groups_preserve_exclusions_and_physical_split():
+    p = pr.pairs
+    r = _negative_example()
+    decision = dict(id=r["id"],cluster=r["cluster"],decision="selected",split="train")
+    manifest = dict(survey=dict(hypothesis=1,open=0),counts={})
+    group,order = p._negative_groups(manifest,{"train":[r]},[r["site"]],[decision])
+    assert order==[(r,"train","selected")] and group=={"train":[r]}
+    for ds in ([dict(decision,split="holdout")],[decision,decision],[dict(decision,cluster="new")]):
+        with pytest.raises(ValueError):
+            p._negative_groups(manifest,{"train":[r]},[r["site"]],ds)
+    manifest["counts"]["excluded:repeated"] = 1
+    group,order = p._negative_groups(manifest,{"train":[]},[r["site"]],[dict(decision,decision="repeated")])
+    assert order==[(r,"excluded-train","repeated")] and group=={"train":[],"excluded-train":[r]}
+
+
 def test_negative_subject_lexical_option_reads_only_the_literal():
     p = pr.pairs
     row = _negative_example()

@@ -12226,6 +12226,398 @@ def main : IO Unit := do
                 locations=locations,reader=reader,message="checked negative modal frames\n")
 
 
+def _negative_witnesses(frames):
+    """One nonvacuous frame must separate every allowed reading from both positive controls."""
+    from . import legal_relational_contrast as contrast
+    order = list(contrast._MODAL_FORMS)
+    result = {}
+    for mode in sorted(set(source._NEG_MODES.values())):
+        kept = contrast._CUE_READINGS[mode]
+        witness = result[mode] = {}
+        for profile in ("shared","independent"):
+            instances = []
+            for obs in frames["contexts"][profile]["comparison"]["observations"]:
+                require(len(obs["active"])==len(order)==len(obs["values"])
+                        and all(type(flag) is bool for flag in [*obs["active"],*obs["values"]]),
+                        "incomplete negative modal frame")
+                if not all(obs["active"]):
+                    continue
+                target = [obs["values"][order.index(k)] for k in kept]
+                rivals = [obs["values"][order.index(k)] for k in ("required","allowed")]
+                if all(target) and not any(rivals) or not any(target) and all(rivals):
+                    instances.append(dict(case=obs["case"], alternatives=list(kept), answers=target, rivals=rivals))
+            require(instances, "no active counterfactual for "+mode)
+            witness[profile] = dict(count=len(instances),first=instances[0])
+    return result
+
+
+def _negative_controls(rows, witnesses, frames, index, *, lexical, records=None):
+    """Negative controls for exact transcription. Never rank the alternatives of a single reading.
+
+    Keep every printed character in forward controls and change only the force.
+    Reverse controls change one printed modal with a distinguishable set of
+    alternatives. Overlap is allowed. A countermodel to equality of option sets
+    need not be a contradiction between the two captions.
+    """
+    from . import legal_relational_contrast as contrast
+    order = list(contrast._MODAL_FORMS)
+    require(type(lexical) is bool and rows and wire(witnesses)==wire(_negative_witnesses(frames)),
+            "unbound negative witnesses")
+    rivals = {}
+    for mode in set(r["modes"][0] for r in rows):
+        kept = contrast._CUE_READINGS[mode]
+        controls = rivals[mode] = {}
+        for word in ("shall","may","is required to"):
+            other = contrast._CUE_READINGS[source._NEG_MODES[word]]
+            if other==kept:
+                continue
+            for test in frames["contexts"]["independent"]["comparison"]["observations"]:
+                if not all(test["active"]):
+                    continue
+                a,b = [[test["values"][order.index(r)] for r in group] for group in (kept,other)]
+                if any(a)!=any(b):
+                    controls[word] = dict(case=test["case"],original=a,changed=b,other=list(other))
+                    break
+            if len(controls)==2:
+                break
+        require(len(controls)==2, "insufficient distinguishable cue substitutions")
+    choices, proofs = [], {}
+    for r,loc in zip(rows,index,strict=True):
+        key = r["id"]
+        text,term = r["wording"],r["term"]
+        mode, = r["modes"]
+        require(r["split"]=="train" and key==r["source"]==loc["id"] and key not in proofs
+                and loc["source_sha256"]==sha(text.encode()) and loc["term_sha256"]==sha(term.encode())
+                and inspect_negative_prediction(text,term)["supported"]
+                and r["choices"]==[list(contrast._CUE_READINGS[mode])] and
+                all(v["first"]["alternatives"]==r["choices"][0] and v["count"]>0 and
+                    (all(v["first"]["answers"]) and not any(v["first"]["rivals"])
+                     or not any(v["first"]["answers"]) and all(v["first"]["rivals"]))
+                    for v in witnesses[mode].values()), "unbound negative feedback")
+        row_hash = sha(wire(r)) if records is None else records[key]
+        proofs[key] = dict(row=row_hash,proof=sha(wire(loc)),mode=mode)
+        fields = parse_chain_term(term)
+        for sample in _negative_examples([r],lexical=lexical):
+            direction = sample["direction"]
+            table = _chain_stream(text if direction=="encode" else term,direction,negative_cue=lexical)[1]
+            wrong = []
+            if direction=="encode":
+                for m in ("O","P"):
+                    trial = list(fields)
+                    trial[5] = [_LEAN_MODES[m]]
+                    wrong.append(_chain_candidate(trial,text,direction,table,negative_cue=lexical))
+            else:
+                for cue in rivals[mode]:
+                    trial = list(fields)
+                    trial[2] = [cue]
+                    wrong.append(_chain_candidate(fields,_chain_words(trial),direction,table,
+                                                        negative_cue=lexical))
+            require(len({sample["target"],*wrong})==3,"repeated negative control")
+            choices.append(dict(id=sample["id"],target=sample["target"],rejected=wrong,reward=1.0))
+    return choices,dict(lexical=lexical,checked=proofs,forward=witnesses,reverse=rivals)
+
+
+def _fit_negative_grid(parent, inputs, tune, controls, design, out):
+    """One aligned continuation, paired equal-budget updates and a half-delta."""
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_feedback as learning
+    require(design["training_pairs_sha256"]==learning.sha(learning.raw(inputs))
+            and design["choices_sha256"]==learning.sha(learning.raw(controls))
+            and design["frozen"]==parent["descriptor"]["sha256"]
+            and design["weights"]==parent["training"]["final_state_sha256"], "different negative recipe")
+    anchor = learning.aligned.train_paired_copy_continuation(inputs,tune,
+                parent_descriptor=parent["descriptor"],output_dir=out/"anchor",**design["settings"])
+    base = learning.aligned._load_parent(anchor)
+    require(not base["training"]["added_vocabulary"] and base["training"]["training_pairs_sha256"]==
+            design["training_pairs_sha256"], "inherited negative training population differs")
+    auth = dict(parent_descriptor=anchor,evidence_sha256=design["evidence_sha256"])
+    updates = _matched_candidates(inputs,controls,auth,out,design["update_rate"],design["update_epochs"],
+                                         design["reward_strength"],design["update_seed"])
+    return base, auth, updates
+
+
+def _negative_matches(rows, result):
+    """Replay the direction and cycle checks against emitted bytes before using any prediction."""
+    predictions = result["predictions"]
+    require(result["target_access"] is False and len(predictions)==len(rows)==result["counts"]["rows"]>0
+            and len({r["id"] for r in rows})==len(rows),"incomplete negative observations")
+    forecasts = []
+    for r,v in zip(rows,predictions,strict=True):
+        obs = v["observations"]
+        require(v["id"]==r["id"] and v["row_sha256"]==sha(wire(r)) and
+                v["mode"]==r["modes"][0] and v["determiner"]==r["site"]["analysis"]["determiner"] and
+                inspect_negative_prediction(r["wording"],r["term"])["supported"],"changed negative record")
+        def read(key,direction,source):
+            if not source:
+                require(key not in obs,"unavailable cycle input")
+                return None
+            item = obs[key]
+            require(item["direction"]==direction and item["profile"]=="chain"
+                    and item["state_sha256"]==result["weights"] and item["artifact_sha256"]==result["checkpoint"]
+                    and item["generated"] is (item["status"]=="generated") is bool(item.get("value"))
+                    and item["input_sha256"]==sha(source.encode()) and
+                    item["target_access"] is item["teacher_forcing"] is item["fallback_used"] is False,
+                    "unbound negative prediction")
+            return item.get("value")
+        forward = read("encode","encode",r["wording"])
+        reverse = read("decode","decode",r["term"])
+        left = read("through_lean","decode",forward)
+        right = read("through_prose","encode",reverse)
+        a,b = forward==r["term"],reverse==r["wording"]
+        spelling = bool(forward and chain_prose(forward)==r["wording"])
+        description = inspect_negative_prediction(r["wording"],forward)
+        checks = dict(forward=a,reverse=b,both=a and b,spelling=spelling,
+                      through_lean=left==r["wording"],through_prose=right==r["term"],
+                      cycle_without_force=left==r["wording"] and not a)
+        require(description["supported"] is a and v["status"]==description["status"]
+                and wire(v["checks"])==wire(checks),"changed negative scores")
+        forecasts.append(dict(obs,id=r["id"],row_sha256=v["row_sha256"],both_exact=a and b,
+                              source_bound=a,text_preserved=spelling))
+    require(all(result["counts"][key]==sum(v["checks"][key] for v in predictions) for key in checks),
+            "changed negative totals")
+    return forecasts
+
+
+def _negative_emit(row, group, decision, outputs):
+    """Transfer the emitted string only after coverage of subject, force, wording and mode."""
+    winner = outputs["selected"]
+    exact = [key for key,v in outputs.items() if v["checks"]["forward"]]
+    both = [key for key,v in outputs.items() if v["checks"]["both"]]
+    require(all(v["id"]==row["id"] and v["row_sha256"]==sha(wire(row)) and
+                v["checks"]["forward"] is (v["observations"]["encode"].get("value")==row["term"]) and
+                v["checks"]["both"] is (v["checks"]["forward"] and
+                    v["observations"]["decode"].get("value")==row["wording"]) for v in outputs.values()),
+            "unbound negative forecast")
+    origin = "prediction" if "selected" in exact else "rule"
+    term = winner["observations"]["encode"]["value"] if origin=="prediction" else row["term"]
+    require(inspect_negative_prediction(row["wording"],term)["supported"],"unbound negative term")
+    site = row["site"]
+    link = dict(id=row["id"],split=row["split"],decision=decision,group=group,origin=origin,
+                site_sha256=sha(wire(site)),row_sha256=sha(wire(row)),history_sha256=site["history_sha256"],
+                text_sha256=row["source_sha256"],term_sha256=sha(term.encode()),
+                emitted_exact=sorted(exact),both=sorted(both),checks=winner["checks"],status=winner["status"],
+                alternatives=row["choices"][0],assumptions=site["analysis"]["assumptions"],
+                meaning_selected=False,source_semantics_verified=False)
+    return dict(row,term=term),link
+
+
+_NEGATIVE_REFERENCE = "718e683507ac8b082450b67ece85f0aade1b662e18fc3330ed43750f33eaa70f"
+
+
+def _negative_groups(manifest, groups, sites, decisions):
+    """Check enrollment, omissions and exclusions in the producer and offline archive."""
+    sources = {v["id"]:v for rows in groups.values() for v in rows}
+    require(len(sources)==sum(map(len,groups.values())),"repeated negative example")
+    by_key = {v["id"]:v for v in decisions}
+    require(len(by_key)==len(decisions),"duplicate negative decision")
+    counts,ordered = Counter(),[]
+    seen = set()
+    for site in sites:
+        require(site["id"] not in seen, "duplicate negative site")
+        seen.add(site["id"])
+        if site["status"]!="hypothesis":
+            require(site["status"]=="open" and site["id"] not in by_key,"unknown negative status")
+            counts["open"] += 1
+            continue
+        key = site["id"]
+        decision = by_key.pop(key,None)
+        require(decision and site["split"]==decision["split"],"negative origin changed")
+        if decision["decision"]=="selected":
+            require(key in sources and site["split"] in groups and sources[key]["split"]==site["split"],
+                    "missing selected negative site")
+            row = sources.pop(key)
+            require(row["site"]==site and row==dict(_negative_pair_record(site),cluster=decision["cluster"]),"negative source changed")
+            group = site["split"]
+        else:
+            row = dict(_negative_pair_record(site),cluster=decision["cluster"])
+            group = "excluded-"+(row["split"] or "unbound")
+            groups.setdefault(group,[]).append(row)
+            counts["excluded:"+decision["decision"]] += 1
+        ordered.append((row,group,decision["decision"]))
+    require(len(ordered)==manifest["survey"]["hypothesis"] and counts.pop("open",0)==manifest["survey"]["open"]
+            and not sources and not by_key and
+            dict(counts)=={k:n for k,n in manifest["counts"].items() if k.startswith("excluded:")},
+            "incomplete negative population")
+    return groups,ordered
+
+
+def _negative_join(read, groups, order, receipt_sha256, lock, *, lock_sha256, manifest_sha256, links_sha256):
+    """Check prediction provenance before reusing the observed term or accounting for fallback."""
+    result = read("receipt.json",receipt_sha256)
+    design = read("design.json",result["design_sha256"])
+    require(result["schema"]==design["schema"]=="legal-uslm-negative-evaluation/v1"
+            and design["lock_sha256"]==lock_sha256 and design["selected"]==lock["checkpoint_sha256"]
+            and design["weights"]==lock["weights"] and design["strategy"]==lock["recipe"]
+            and design["reference_sha256"]==_NEGATIVE_REFERENCE and design["comparisons"]==lock["arms"]
+            and design["cohort"]==manifest_sha256==lock["cohort_sha256"]
+            and result["lean_executed"] is result["meaning_selected"] is result["selection_changed"] is False
+            and result["weights_updated"] is result["fit_performed"] is False,"changed negative evaluation")
+    require(set(groups)==set(result["variants"]) and result["observed"]==len(order),"changed negative groups")
+    forecasts,rows,links = {},[],[]
+    for name,group in groups.items():
+        cohort = result["variants"][name]
+        require(set(cohort)==set(design["comparisons"]),"changed negative arms")
+        for arm,record in cohort.items():
+            is_selected = arm=="selected"
+            outputs = read(name+"-"+arm+".json",record["result_sha256"])
+            require(outputs["checkpoint"]==(design["selected"] if is_selected else _NEGATIVE_REFERENCE)
+                    and outputs["weights"]==(design["weights"] if is_selected else cohort["frozen128"]["weights"])
+                    and outputs["lexical"] is (arm!="frozen128") and outputs["batch_size"]==lock["batch_size"],
+                    "changed negative input or model")
+            _negative_matches(group,outputs)
+            for v in outputs.pop("predictions"):
+                forecasts.setdefault(v["id"],{})[arm] = v
+            require(record==dict(outputs,result_sha256=record["result_sha256"]),"different negative results")
+    for r,group,decision in order:
+        row,link = _negative_emit(r,group,decision,forecasts.pop(r["id"]))
+        rows.append(row)
+        links.append(link)
+    require(not forecasts and result["links_sha256"]==links_sha256
+            ==sha(b"".join(map(wire,links))),"unbound negative links")
+    return rows,links
+
+
+def _negative_release(base, *, width=64, arm="frozen"):
+    from ..formalization.autoencoder import checkpoint_hub as hub
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_feedback as fb
+
+    index = hub._negative_manifest(base,"checkpoints/index.json")
+    lock = hub._negative_manifest(base,"strategies/lock.json")
+    require(type(width) is int and width in index["widths"] and arm in index["names"]
+            and index["lexical"] is lock["lexical"] is True
+            and index["protocol_sha256"]==hub._NEGATIVE_PROTOCOL
+            and lock["checkpoint_sha256"]==hub._NEGATIVE_CHECKPOINT
+            and (lock["width"],lock["arm"],lock["weights"])==(64,"frozen",hub._NEGATIVE_WEIGHTS),
+            "wrong negative checkpoint or lexical recipe")
+    def row(key):
+        rec = index["checkpoints"][f"{width}/{key}"]
+        require(rec["path"]==f"{hub._NEGATIVE_BASE}checkpoints/w{width}/{key}.json"
+                and rec["hidden_size"]==width and rec["profile"]=="chain"
+                and rec["schema"]==(fb.aligned.SCHEMA if key in ("frozen","anchor") else fb.SCHEMA),
+                "wrong negative checkpoint address")
+        return rec
+    actual = row(arm)
+    if (width,arm)==(64,"frozen"):
+        require(actual["sha256"]==lock["checkpoint_sha256"] and actual["state_sha256"]==lock["weights"],
+                "selection changed")
+    if arm in ("frozen","anchor"):
+        return [actual]
+    anchor = row("anchor")
+    require(actual["parent_sha256"]==anchor["sha256"] and actual["evidence_sha256"]==hub._NEGATIVE_PROTOCOL,
+            "missing negative feedback evidence")
+    return [actual,anchor]
+
+
+def load_negative_checkpoint(directory, *, width=64, arm="frozen"):
+    """Load one released CPU comparison arm. Only 64/frozen was selected."""
+    base = Path(directory).absolute()
+    records = _negative_release(base,width=width,arm=arm)
+    return dict(_load_paired_records(base,records[0],records), profile="negative")
+
+
+def read_published_negative(directory, identifier):
+    """Read a pinned negative-subject declaration as data, including its prediction or rule origin."""
+    from ..formalization.autoencoder import checkpoint_hub as hub
+    entry = hub._negative_location(directory,identifier)
+    loc = entry["declaration"]
+    path = Path(directory).absolute()/loc["path"]
+    require(path.resolve()==path,"unexpected negative declaration alias")
+    term = read_paired_declaration(path,"negative",line=loc["line"],sha256=loc["source_sha256"])
+    wording = chain_prose(term)
+    require(sha(term.encode())==entry["term_sha256"] and sha(wording.encode())==entry["text_sha256"]
+            and inspect_negative_prediction(wording,term)["supported"], "changed saved negative declaration")
+    return dict(entry,term=term)
+
+
+def _negative_training_release(root, width):
+    """Recover recorded training controls from pinned active frames. No model output, holdout or grader."""
+    from ..formalization.autoencoder import checkpoint_hub as hub
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_feedback as fb
+    corpus = hub._negative_manifest(root,"pairs/manifest.json")
+    cache = hub._negative_manifest(root,"feedback/files.json")
+    design = hub._negative_manifest(root,"strategies/files.json")
+    base = root/hub._NEGATIVE_BASE
+    recipe = f"comparison/w{width}/plan.json"
+    plan = json.loads(hub._group_bytes(base/"strategies"/recipe,design["files"][recipe]["sha256"]))
+    require(plan["hidden"]==width and plan["lexical"] is corpus["lexical"] is True
+            and plan["protected_read"] is corpus["hidden_negative_evaluation_used"] is False
+            and plan["evidence_sha256"]==corpus["protocol_sha256"]==cache["protocol_sha256"]==hub._NEGATIVE_PROTOCOL,
+            "changed negative training protocol")
+    pins = cache["files"]
+    def fetch(k):
+        return hub._group_bytes(base/"feedback"/k,pins[k]["sha256"])
+    def record(k):
+        return json.loads(fetch(k+".json"))
+    protocol, receipt = record("protocol"), record("receipt")
+    require(pins["protocol.json"]["sha256"]==hub._NEGATIVE_PROTOCOL
+            and protocol["cache_sha256"]==pins["receipt.json"]["sha256"]
+            and protocol["certs_sha256"]==pins["proofs.json"]["sha256"]
+            and protocol["controls_sha256"]==pins["controls.json"]["sha256"]
+            and receipt["passed"] is True and receipt["development_used"] is False
+            and receipt["train_sha256"]==protocol["inputs"]["train"], "unbound training controls")
+    for name in ("frames.json","index.json","witnesses.json"):
+        require(receipt["files"][name]==pins[name]["sha256"],"wrong training frame pin")
+    for report in receipt["reports"]:
+        name = report["module"]
+        for suffix,field in (("lean/"+name+".lean","source_sha256"),
+                             ("theorems/"+name+".json","paths_sha256"),
+                             ("readers/"+name+".lean","reader_sha256"),
+                             ("observed/"+name+".tsv","readback_sha256")):
+            if field in report:
+                require(sha(fetch(suffix))==report[field],"changed feedback material")
+    def batch(label):
+        pin = corpus["files"][label]
+        data = hub._group_bytes(base/"pairs"/(label+".jsonl"),pin["sha256"])
+        rows = [json.loads(line) for line in data.splitlines()]
+        require(pin["source_sha256"]==protocol["inputs"][label] and len(rows)==pin["rows"]>0
+                and all(r["split"]=="train" for r in rows),"wrong negative split")
+        return [dict(r,wording=r["text"],source=r["id"]) for r in rows]
+    train, replay, dev = map(batch,("train","replay","development"))
+    require(len(train)==receipt["rows"] and
+            {r["parent"] for r in train+replay}.isdisjoint(r["parent"] for r in dev),
+            "overlapping training parents")
+    for r in train:
+        proposal = source.negative_subject(r["wording"])
+        require(proposal and proposal["status"]=="hypothesis","different training cue")
+        r.update(modes=[proposal["mode"]],choices=[proposal["readings"]])
+    controls, certs = _negative_controls(train,record("witnesses"),record("frames"),record("index"),
+                                         lexical=True,records={r["id"]:r["row_sha256"] for r in train})
+    require(wire(controls)==fetch("controls.json") and wire(certs)==fetch("proofs.json"),
+            "training contrasts differ from the proof cache")
+    inputs = _negative_examples(train+replay,lexical=True)
+    tune = _negative_examples(dev,lexical=True)
+    require(plan["training_pairs_sha256"]==corpus["training_pairs_sha256"]==fb.sha(fb.raw(inputs))
+            and corpus["tuning_pairs_sha256"]==fb.sha(fb.raw(tune))
+            and plan["choices_sha256"]==fb.sha(fb.raw(controls)), "changed negative training tensors")
+    return inputs,tune,controls,plan
+
+
+def replay_negative_training(directory, *, out, width=64):
+    """Repeat the training comparison from the specified frozen parent, without changing the lock."""
+    from ..formalization.autoencoder import checkpoint_hub as hub
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_feedback as fb
+    import torch
+
+    root, out = Path(directory).absolute(), Path(out).absolute()
+    require(not out.exists() and out.resolve()==out and root.resolve()==root and root not in out.parents
+            and torch.get_num_threads()==1, "fresh external output and one CPU thread required")
+    parent = load_negative_checkpoint(root,width=width)
+    inputs,tune,controls,plan = _negative_training_release(root,width)
+    catalog = hub._negative_manifest(root,"checkpoints/index.json")["checkpoints"]
+    out.mkdir(exist_ok=False)
+    base, auth, updates = _fit_negative_grid(parent,inputs,tune,controls,plan,out)
+    states = {}
+    for name in ("anchor","matched","checked","half"):
+        state = base if name=="anchor" else fb.load_update(updates[name],**auth)
+        digest = state["training"]["final_state_sha256"]
+        expected = catalog[f"{width}/{name}"]["state_sha256"]
+        states[name] = dict(state_sha256=digest,expected_sha256=expected,matched=expected==digest,
+                            checkpoint=state["descriptor"])
+    return dict(width=width,arms=states,all_matched=all(v["matched"] for v in states.values()),
+                parent=plan["frozen"],protocol_sha256=plan["evidence_sha256"],training_pairs=len(inputs),
+                tuning_pairs=len(tune),checked_controls=len(controls),holdout_read=False,
+                lean_executed=False,model_promoted=False,meaning_selected=False)
+
+
 # Offline routes for the published USLM 119-102 paired evaluation checkpoints.
 # These hashes name the public catalog bytes. The files can be downloaded
 # independently without trusting a mutable Hub revision or unpickling data.
@@ -12289,6 +12681,8 @@ def paired_release_files(directory, profile, *, feedback_arm=None):
     if feedback_arm is not None:
         require(profile=="effect","feedback selection requires the effect profile")
         return _effect_feedback_release(base,feedback_arm)
+    if profile == "negative":
+        return _negative_release(base)
     if profile == "collection":
         return _collection_release(base)
     if profile == "effect":
@@ -12333,7 +12727,7 @@ def load_paired_release(directory, profile, *, overlay=None, feedback_arm=None):
 def _paired_codec(profile):
     """Share the profile-specific reversible spellings with the scoring adapters."""
     from functools import partial
-    require(profile in (*_FILES_PROFILES, "collection", "effect"), "unknown USLM profile")
+    require(profile in (*_FILES_PROFILES, "collection", "effect", "negative"), "unknown USLM profile")
     pack = "enumeration" if profile == "enumeration" else "context"
     return {
         "ground": (parse_lean_term, None),
@@ -12346,6 +12740,7 @@ def _paired_codec(profile):
         "instrument": (parse_attribution_term, _instrument_pair),
         "quantity": (parse_quantity_term, _quantity_pair),
         "chain": (parse_chain_term, _chain_pair),
+        "negative": (parse_chain_term, partial(_chain_pair,negative_cue=True)),
         "class": (parse_class_term, _class_pair),
         "effect": (parse_effect_term, _effect_pair),
         "noun": (parse_noun_term, _noun_pair),
@@ -12382,7 +12777,7 @@ def _standalone_constructors(profile):
     if profile == "quantity":
         return (between(contrast._QUANTITY_CORE, "inductive Op where", "def pairOnly")
                 + between(_QUANTITY_LEAN, "structure Packet", "def Packet.words"))
-    if profile == "chain":
+    if profile in ("chain","negative"):
         return mode + between(_CHAIN_LEAN, "inductive Site", "def Bound.words")
     if profile == "class":
         return between(_CLASS_LEAN, "inductive ReadingSet", "def Packet.words")
@@ -12428,7 +12823,7 @@ def read_paired_term(profile, value):
 
 def _emitted_term(profile, line):
     """Undo *only* literal escapes used by our proof writers and check the round trip."""
-    require(profile in (*_FILES_PROFILES, "collection", "effect", "branch") and profile != "ground", "expected emitted data profile")
+    require(profile in (*_FILES_PROFILES, "collection", "effect", "branch","negative") and profile != "ground", "expected emitted data profile")
     kind = {"branch": "Branch", "definition": "Definition", "clause": "Clause",
             "action": "Ordered", "list": "Ordered", "enumeration": "Ordered"}.get(profile, "Packet")
     prefix = "def emitted : " + kind + " := "
@@ -12604,6 +12999,7 @@ def _inference_codec(profile, reading):
         "instrument": (_instrument_stream, _instrument_output, 192),
         "quantity": (_quantity_stream, _quantity_output, 35),
         "chain": (_chain_stream, _chain_output, 192),
+        "negative": (partial(_chain_stream,negative_cue=True), partial(_chain_output,negative_cue=True), 192),
         "class": (_class_stream, _class_output, 192),
         "effect": (_effect_stream, _effect_output, 192),
         "noun": (_noun_stream, _noun_output, 191),
@@ -12669,6 +13065,12 @@ def _paired_inference(loaded, profile, values, direction, reading, *, batch, neg
             row.update(status="invalid_prediction")
         else:
             row.update(generated=True, value=value)
+    if profile=="negative":
+        for src,row in zip(values,results,strict=True):
+            if row["generated"]:
+                term = row["value"] if direction=="encode" else read_paired_term(profile,src)
+                text = src if direction=="encode" else row["value"]
+                row["cue_check"] = inspect_negative_prediction(text,term)
     return results
 
 
@@ -13801,6 +14203,9 @@ def _release_pair(row, profile, *, marked=False):
                 and (expr == "atom") == (hint == "opaque")
                 and target == definition_prose(term) == f"“{head}” {_DEF_CUES[op]} {m[3]}.",
                 "changed definition, reading or reconstruction")
+    elif profile == "negative":
+        require(text==target and inspect_negative_prediction(text,term)["supported"],
+                "different negative wording, scope or cue")
     elif profile == "effect":
         effect = source.provision_effect(text)
         require(effect and effect["status"] == "hypothesis" and text == target == effect_prose(term)
@@ -13821,6 +14226,27 @@ def _release_pair(row, profile, *, marked=False):
     return [pair(item, d) for d in ("encode", "decode")]
 
 
+def _negative_window(path,split):
+    """Accept the two pinned compact tables. The validation role uses development inside TRAIN."""
+    from ..formalization.autoencoder import checkpoint_hub as hub
+    from io import BytesIO
+
+    label = {"train":"train","validation":"development"}[split]
+    require(path.name==label+".jsonl" and path.parent.name=="pairs"
+            and path.parent.parent.name=="v1" and path.parent.parent.parent.name=="negatives",
+            "choose the negative train or TRAIN development table")
+    manifest = hub._negative_manifest(path.parents[3],"pairs/manifest.json")
+    return BytesIO(hub._group_bytes(path,manifest["files"][label]["sha256"]))
+
+
+def _negative_window_row(row, split):
+    from ..formalization.autoencoder import checkpoint_hub as hub
+    require(row["split"]=="train","compact negative examples must be from TRAIN")
+    return dict(profile="negative",split=split,id=row["id"],cluster=row["cluster"],text=row["text"],
+                lean=row["term"],reconstruction=row["text"],reading=None,source_member=row["id"].split(":")[0],
+                record_sha256=row["row_sha256"],cohort_sha256=hub._NEGATIVE_FILES["pairs/manifest.json"])
+
+
 def read_paired_examples(path, profile, *, split, limit, offset=0, marked=None):
     """Read a bounded JSONL window, without test enrollment or label substitution."""
     from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy as pointer
@@ -13833,7 +14259,8 @@ def read_paired_examples(path, profile, *, split, limit, offset=0, marked=None):
             and path.resolve() == path and path.stat().st_size <= 128 << 20,
             "bounded canonical JSONL path required")
     rows, examples, identities = [], [], set()
-    with path.open("rb") as stream:
+    compact = profile=="negative" and path.parent.parent.name=="v1" and path.parent.parent.parent.name=="negatives"
+    with (_negative_window(path,split) if compact else path.open("rb")) as stream:
         for _ in range(offset):
             skip = stream.readline(512 << 10)
             require(0 < len(skip) < 512 << 10, "offset outside bounded rows")
@@ -13843,6 +14270,8 @@ def read_paired_examples(path, profile, *, split, limit, offset=0, marked=None):
                 break
             require(len(line) < 512 << 10, "oversized pair")
             row = pointer._json(line)
+            if compact:
+                row = _negative_window_row(row,split)
             require(type(row) is dict and set(row) == {
                 "profile", "split", "id", "cluster", "text", "lean", "reconstruction",
                 "reading", "source_member", "record_sha256", "cohort_sha256"}
@@ -14121,7 +14550,7 @@ def _paired_cli(argv=None):
 
     parser = argparse.ArgumentParser(description="Offline U.S. Code paired decoders")
     parser.add_argument("--model-dir", type=Path, required=True, help="directory containing checkpoints/")
-    parser.add_argument("--profile", choices=(*_FILES_PROFILES,"collection","effect"), required=True)
+    parser.add_argument("--profile", choices=(*_FILES_PROFILES,"collection","effect","negative"), required=True)
     parser.add_argument("--feedback-arm",choices=("locked","matched","checked","half","frozen"),
                         help="effect only, default without this option is the original scale model")
     parser.add_argument("--overlay", type=Path)
@@ -14134,6 +14563,7 @@ def _paired_cli(argv=None):
         inputs.add_argument("--input")
         inputs.add_argument("--input-file", type=Path)
         if direction == "decode":
+            inputs.add_argument("--saved-negative",help="read a saved negative subject by member:block:start")
             inputs.add_argument("--saved-effect",help="read one provision by member:block:start")
             inputs.add_argument("--saved-group", help="read a published grouped declaration by lead ID")
             inputs.add_argument("--saved-reading", help="recover a named layout with --profile collection")
@@ -14158,7 +14588,8 @@ def _paired_cli(argv=None):
     check = sub.add_parser("score")
     update = sub.add_parser("replay-feedback",help="reproduce both provision updates and the half delta")
     update.add_argument("--output",type=Path,required=True)
-    replay = sub.add_parser("retrain", help="replay the collection or effect CPU training recipe")
+    replay = sub.add_parser("retrain", help="replay the collection, effect or negative CPU training recipe")
+    replay.add_argument("--width",type=int,choices=(8,16,32,64),help="negative comparison width, default 64")
     replay.add_argument("--from-scratch", action="store_true", help="include the first training pass")
     replay.add_argument("--output", type=Path, required=True)
     fit = sub.add_parser("fit")
@@ -14181,6 +14612,11 @@ def _paired_cli(argv=None):
         require((args.overlay is None) == (args.overlay_sha256 is None), "supply both overlay and SHA256")
         extra = None if args.overlay is None else dict(path=args.overlay,sha256=args.overlay_sha256)
         saved_effect = getattr(args,"saved_effect",None)
+        saved_negative = getattr(args,"saved_negative",None)
+        if saved_negative is not None:
+            require(profile=="negative" and extra is None and args.line is args.source_sha256 is None,
+                    "saved-negative uses its locked decoder and recorded line")
+        require(getattr(args,"width",None) is None or profile=="negative","--width is for negative retraining")
         arm = args.feedback_arm
         if saved_effect is not None:
             require(profile=="effect" and arm in (None,"locked") and extra is None
@@ -14198,6 +14634,9 @@ def _paired_cli(argv=None):
         if args.action == "replay-feedback":
             require(profile=="effect" and extra is None,"replay-feedback requires a plain provision base")
             result = replay_effect_feedback(directory,out=args.output)
+        elif args.action=="retrain" and profile=="negative":
+            require(extra is None and not args.from_scratch, "negative replay starts at the frozen checkpoint")
+            result = replay_negative_training(directory,out=args.output,width=args.width or 64)
         elif args.action == "retrain":
             require(profile in ("collection","effect") and extra is None, "retrain expects a collection or effect base")
             replay_fn = replay_effect_scale if profile == "effect" else replay_collection_training
@@ -14220,7 +14659,11 @@ def _paired_cli(argv=None):
                 text, origin = args.input, None
                 retry = getattr(args, "saved_recovery", None)
                 named = retry if retry is not None else getattr(args, "saved_reading", None)
-                if saved_effect is not None:
+                if saved_negative is not None:
+                    origin = read_published_negative(directory,saved_negative)
+                    require(origin["checkpoint_sha256"]==state["descriptor"]["sha256"],"different negative head")
+                    text = origin.pop("term")
+                elif saved_effect is not None:
                     origin = read_published_effect(directory,saved_effect)
                     require(origin["checkpoint_sha256"]==state["descriptor"]["sha256"],"different provision head")
                     text = origin.pop("term")
@@ -14276,8 +14719,14 @@ def _paired_cli(argv=None):
                         result["lean_file_sha256"] = sha(data)
                     if args.action == "roundtrip":
                         result["reverse"] = predict_paired(state, profile, result["value"], "decode")
+                        if profile=="negative":
+                            result["wording_exact"] = result["reverse"].get("value")==text
+                if saved_negative is not None:
+                    result["saved_wording_exact"] = (result["generated"] and
+                                                     sha(result["value"].encode())==origin["text_sha256"])
         sys.stdout.buffer.write(wire(result))
-        return 0 if result.get("generated",True) and result.get("reverse",{}).get("generated",True) else 1
+        return 0 if (result.get("generated",True) and result.get("reverse",{}).get("generated",True)
+                     and result.get("all_matched",True)) else 1
     except (ValueError, OSError, KeyError, TypeError) as exc:
         parser.error(str(exc))
 

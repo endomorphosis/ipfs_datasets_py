@@ -336,6 +336,107 @@ def test_reading_uses_shared_collection_weights_without_changing_old_manifests(t
         plan()
 
 
+def test_negative_public_requests_bind_checkpoint_and_separate_training(tmp_path):
+    data,_ = _paired_inventory(tmp_path)
+    rt = hub._NEGATIVE_RUNTIME
+    data["schema"] = hub._NEGATIVE_DOWNLOAD
+    data["models"] = dict(effect=[hub._EFFECT_CHECKPOINT,hub._EFFECT_PARENT],
+                          collection=[hub._BRANCH_CHECKPOINT],negative=[hub._NEGATIVE_CHECKPOINT])
+    files = data["files"] = {}
+    dummy = dict(sha256="a"*64,bytes=1)
+    for k in ("LICENSE","requirements.txt","ORIGIN.json","ipfs_datasets_py/logic/autoformal/uscode_roundtrip.py",
+              "ipfs_datasets_py/logic/formalization/autoencoder/checkpoint_hub.py"):
+        files[rt+k] = dummy
+    b = hub._NEGATIVE_BASE
+    for k,pin in hub._NEGATIVE_FILES.items():
+        files[b+k] = dict(dummy,sha256=pin)
+    for width in (8,16,32,64):
+        for arm in ("frozen","anchor","matched","checked","half"):
+            files[b+f"checkpoints/w{width}/{arm}.json"] = dummy
+    files[b+"checkpoints/w64/frozen.json"] = dict(dummy,sha256=hub._NEGATIVE_CHECKPOINT)
+    for name in ("adjacent","development","replay","retention","train"):
+        files[b+"pairs/"+name+".jsonl"] = dummy
+    for name in ("summary.json","remaining.tsv"):
+        files["evidence/coverage/v5/"+name] = dummy
+    files[b+"proofs/sources/holdout.jsonl"] = files[b+"feedback/controls.json"] = dummy
+    manifest = tmp_path/"downloads.json"
+    def plan(training=False,**options):
+        body = hub._raw(data)
+        manifest.write_bytes(body)
+        return hub._paired_inventory(manifest,hashlib.sha256(body).hexdigest(),"negative",
+                                     training=training,library=False,**options)
+    normal = plan()
+    assert normal[b+"checkpoints/w64/frozen.json"]["kind"]=="model"
+    assert normal[b+"strategies/lock.json"]["kind"]=="dataset"
+    assert not any(k.startswith((b+"proofs/",b+"pairs/")) for k in normal)
+    lead = "usc02.xml:6415:0"
+    assert set(plan(saved_negative=lead))-set(normal)=={b+"proofs/lookup.json",b+"proofs/receipt.json"}
+    train = plan(training=True)
+    assert train[b+"checkpoints/w8/anchor.json"]["kind"]=="model"
+    assert train[b+"feedback/controls.json"]["kind"]=="dataset"
+    assert sum(k.startswith(b+"checkpoints/w") for k in train)==20
+    assert not any(k.startswith(b+"proofs/") for k in train)
+    assert b+"proofs/sources/holdout.jsonl" in plan(negatives=True)
+    for opts in (dict(saved_negative=lead,negatives=True),dict(saved_negative=lead,branches=True),
+                 dict(saved_negative="usc01.xml:0:0"),dict(saved_negative="../usc01.xml:1:0"),
+                 dict(saved_negative=lead,saved_effect=lead)):
+        with pytest.raises(ValueError):
+            plan(**opts)
+    files[b+"proofs/receipt.json"] = dummy
+    with pytest.raises(ValueError):
+        plan(saved_negative=lead)
+    data["models"]["negative"][0]="f"*64
+    with pytest.raises(ValueError):
+        plan()
+
+
+def test_compact_development_file_cannot_be_used_for_gradients(tmp_path,monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import uscode_roundtrip as p
+    directory = tmp_path/"negatives/v1/pairs"
+    directory.mkdir(parents=True)
+    text = "No applicant may enter."
+    row = dict(text=text,term=p.negative_subject_term(text),id="usc02.xml:5:0",
+               split="train",row_sha256="2"*64,cluster="c",parent="sec1")
+    raw = p.wire(row)
+    manifest = dict(files={"development":{"sha256":p.sha(raw)}})
+    monkeypatch.setattr(hub,"_negative_manifest",lambda root,n:manifest)
+    file = directory/"development.jsonl"
+    file.write_bytes(raw)
+    with pytest.raises(ValueError):
+        p.read_paired_examples(file,"negative",split="train",limit=1)
+    rows,data = p.read_paired_examples(file,"negative",split="validation",limit=1)
+    assert len(data)==2 and rows[0]["lean"]==row["term"] and rows[0]["reconstruction"]==text
+    file.write_bytes(raw+raw)
+    with pytest.raises(ValueError):
+        p.read_paired_examples(file,"negative",split="validation",limit=1)
+
+
+def test_negative_origin_and_declared_source_must_match(tmp_path,monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import uscode_roundtrip as rt
+    text = "None of the documents in the office may be copied."
+    term = rt.negative_subject_term(text)
+    raw = ("namespace Example\ndef emitted : Packet := "+term+"\nend Example\n").encode()
+    name,key = "USCodeNegative0101","usc01.xml:10:0"
+    path = tmp_path/hub._NEGATIVE_PROOFS/"lean"/(name+".lean")
+    path.parent.mkdir(parents=True)
+    path.write_bytes(raw)
+    meta = dict(counts={"checked":1},passed=True,meaning_selected=False,
+                results=[dict(module=name,source_sha256=rt.sha(raw))])
+    guide = dict(schema="uslm-negative-lookup/v1",checkpoint_sha256=hub._NEGATIVE_CHECKPOINT,
+                 receipt_sha256=hub._NEGATIVE_FILES["proofs/receipt.json"],
+                 entries={key:[name,2,rt.sha(term.encode()),rt.sha(text.encode()),"rule","selected","train"]})
+    monkeypatch.setattr(hub,"_negative_manifest",lambda root,k:guide if k.endswith("lookup.json") else meta)
+    record=rt.read_published_negative(tmp_path,key)
+    assert record["term"]==term and record["declaration_origin"]=="rule"
+    guide["entries"][key][3]="b"*64
+    with pytest.raises(ValueError):
+        rt.read_published_negative(tmp_path,key)
+    guide["entries"][key][3]=rt.sha(text.encode())
+    path.write_bytes(raw+b"-- changed")
+    with pytest.raises(ValueError):
+        rt.read_published_negative(tmp_path,key)
+
+
 def test_mixed_outline_requests_bind_profile_project_and_catalog(tmp_path):
     data,_ = _paired_inventory(tmp_path)
     runtime = hub._BRANCH_RUNTIME

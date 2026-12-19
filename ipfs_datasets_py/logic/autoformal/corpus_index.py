@@ -3089,16 +3089,19 @@ def negative_sources(directory, *, coverage, counts, crosswalk=None):
     the pinned physical crosswalk and independently enforce split restrictions.
     """
     from pathlib import Path
-    from ...optimizers.logic_theorem_optimizer import uscode_archive_resume as custody
     from . import uscode_uslm as u, uscode_definitions as d
     from .uscode_uslm import require, sha
 
-    root, folder = (custody._canonical(Path(v).absolute(), directory=True) for v in (directory, coverage))
-    report = d._pinned_json(custody._canonical(folder/"summary.json"), _NEGATIVE_PRIOR)
+    root, folder = (Path(v).absolute() for v in (directory,coverage))
+    require(all(p.is_dir() and p.resolve()==p for p in (root,folder)) and
+            (folder/"summary.json").resolve()==folder/"summary.json" and (folder/"summary.json").is_file(),
+            "canonical negative source and coverage required")
+    report = d._pinned_json(folder/"summary.json", _NEGATIVE_PRIOR)
     require(not counts and report["books_sha256"] == u._PUBLIC_BOOKS_SHA256, "wrong negative history")
     gaps = _branch_gaps(folder/"remaining.tsv", report)
     links = None
     if crosswalk is not None:
+        from ...optimizers.logic_theorem_optimizer import uscode_archive_resume as custody
         crosswalk = custody._canonical(Path(crosswalk).absolute(), directory=True)
         for k in ("manifest.json", "parents.jsonl", *(n+".jsonl" for n in u.member_names())):
             custody._canonical(crosswalk/k)
@@ -3127,6 +3130,163 @@ def negative_sources(directory, *, coverage, counts, crosswalk=None):
             counts["remaining"] == report["counts"]["remaining"] ==
             sum(counts[k] for k in ("other", "excluded", "hypothesis", "open")),
             "incomplete negative source ledger")
+
+
+def _negative_public_targets(root, prior):
+    """Bind every saved output to its original split, parent, declaration and readback."""
+    from collections import Counter
+    import json
+    from . import uscode_uslm as u, uscode_roundtrip as rt
+    from ..formalization.autoencoder import checkpoint_hub as hub
+    from .uscode_uslm import require, sha, wire
+
+    table = hub._negative_manifest(root,"proofs/files.json")
+    receipt = hub._negative_manifest(root,"proofs/receipt.json")
+    lookup = hub._negative_manifest(root,"proofs/lookup.json")
+    lock = hub._negative_manifest(root,"strategies/lock.json")
+    def read(key,pin=None):
+        item = table["files"][key]
+        raw = hub._group_bytes(root/hub._NEGATIVE_PROOFS/key,item["sha256"])
+        require(len(raw)==item["bytes"] and (pin is None or pin==item["sha256"]),"changed negative proof entry")
+        return raw
+    def lines(key,pin=None):
+        return list(map(json.loads,read(key,pin).splitlines()))
+    design = json.loads(read("design.json",receipt["design_sha256"]))
+    require(table["prior_sha256"]==_NEGATIVE_PRIOR and table["receipt_sha256"]==lookup["receipt_sha256"]==
+            hub._NEGATIVE_FILES["proofs/receipt.json"] and table["lock_sha256"]==design["lock_sha256"]==
+            hub._NEGATIVE_FILES["strategies/lock.json"] and table["checkpoint_sha256"]==lookup["checkpoint_sha256"]==
+            design["checkpoint_sha256"]==lock["checkpoint_sha256"]==hub._NEGATIVE_CHECKPOINT and
+            design["strategy"]==lock["recipe"] and design["weights"]==lock["weights"]==hub._NEGATIVE_WEIGHTS
+            and receipt["passed"] is True and receipt["meaning_selected"] is False,"changed negative proof bundle")
+    manifest = json.loads(read("sources/manifest.json",design["source_sha256"]))
+    require(manifest["coverage_sha256"]==_NEGATIVE_PRIOR and manifest["books_sha256"]==u._PUBLIC_BOOKS_SHA256
+            and manifest["crosswalk_sha256"]==json.loads(hub._group_bytes(
+                root/"corpus/books.json",u._PUBLIC_BOOKS_SHA256))["crosswalk_sha256"], "different source inventory")
+    sites = lines("sources/sites.jsonl",manifest["sites"])
+    decisions = lines("sources/decisions.jsonl",manifest["decisions"])
+    groups = {}
+    for split,op in rt._OPERATIONS.items():
+        mark = manifest["files"][split]
+        group = lines("sources/"+split+".jsonl",mark["sha256"])
+        require(len(group)==mark["rows"] and mark["operation"]==op and
+                all(r["split"]==split and (split=="train" or r["member"] not in rt._NEGATIVE_EXPOSURE)
+                    for r in group), "wrong negative split")
+        groups[split] = group
+    groups,order = rt._negative_groups(manifest,groups,sites,decisions)
+    links = read("predictions/links.jsonl")
+    rows,observations = rt._negative_join(lambda k,pin: json.loads(read("predictions/"+k,pin)),groups,order,
+            design["receipt_sha256"],lock,lock_sha256=design["lock_sha256"],
+            manifest_sha256=design["source_sha256"],links_sha256=sha(links))
+    step = design["shard_size"]
+    outputs = lines("index.jsonl",receipt["index_sha256"])
+    require(len(outputs)==len(rows)==design["observed"] and step==96,"missing negative declarations")
+    reports = iter(receipt["results"])
+    def check(unit):
+        stamp = next(reports)
+        mod = unit["module"]
+        require(stamp["module"]==mod and read("lean/"+mod+".lean",stamp["source_sha256"])==unit["source"].encode()
+                and read("theorems/"+mod+".json",stamp["paths_sha256"])==wire(unit["paths"])
+                and len(unit["paths"])==stamp["axiom_reports"],"changed negative source or theorem")
+        if "reader" in unit:
+            require(read("readers/"+mod+".lean",stamp["reader_sha256"])==unit["reader"].encode() and
+                    read("observed/"+mod+".tsv",stamp["readback_sha256"])==unit["expected"] and
+                    len(unit["locations"])==stamp["rows"],"changed negative compiled observation")
+    check(rt._negative_library())
+    eligible, counters = {},Counter()
+    for start in range(0,len(rows),step):
+        unit = rt._negative_unit(rows[start:start+step],101+start//step,recipe=lock["recipe"])
+        check(unit)
+        for idx,loc in enumerate(unit["locations"],start):
+            pair, joined = rows[idx], observations[idx]
+            key = pair["id"]
+            require(key==loc["id"]==joined["id"] and key not in eligible
+                    and outputs[idx]==dict(joined,declaration=loc)
+                    and lookup["entries"][key]==[loc["module"],loc["line"],loc["term_sha256"],loc["source_sha256"],
+                                                 joined["origin"],joined["decision"],joined["split"]],
+                    "changed negative address or disposition")
+            eligible[key] = (pair["site"],joined,loc)
+            counters.update((joined["origin"],joined["group"],joined["status"],"checked"))
+            counters["both"] += int(joined["checks"]["both"])
+            counters["alternatives"] += len(joined["alternatives"])
+    require(next(reports,None) is None and dict(counters)==receipt["counts"] and
+            receipt["axiom_reports"]==sum(s["axiom_reports"] for s in receipt["results"])
+            and set(eligible)==lookup["entries"].keys(),"negative declaration ledger incomplete")
+    # The archived physical bindings are commitments only. Recheck visible source even for open sites.
+    survey = Counter()
+    for row,archived in zip(negative_sources(root,coverage=prior,counts=survey),sites,strict=True):
+        require(wire(row)==wire(dict(archived,split=None,parent=None) if row["status"]=="hypothesis" else archived),
+                "unbound negative source occurrence")
+    require({k:v for k,v in manifest["survey"].items() if not k.startswith("split:")}==
+            {k:v for k,v in survey.items() if not k.startswith("split:")},"changed negative source survey")
+    return eligible,survey
+
+
+def published_negative_coverage(directory, *, out, coverage=None):
+    """Reproduce the negative-subject increment from plain downloads. No new Lean or model execution.
+
+    Start with exactly the preceding uncovered parts. The count is a union of
+    structural data declarations, including rule emissions and unresolved readings.
+    """
+    from collections import Counter,defaultdict
+    from pathlib import Path
+    from . import uscode_uslm as u, uscode_definitions as d
+    from ..formalization.autoencoder import checkpoint_hub as hub
+    from .uscode_uslm import require, file_sha
+
+    root,out = Path(directory).absolute(),Path(out).absolute()
+    prior = root/"evidence/coverage/v5" if coverage is None else Path(coverage).absolute()
+    require(all(v.resolve()==v for v in (root,prior,out)) and not out.exists() and
+            prior not in out.parents and root not in out.parents,"fresh external coverage output required")
+    targets,survey = _negative_public_targets(root,prior)
+    report = d._pinned_json(prior/"summary.json",_NEGATIVE_PRIOR)
+    titles = defaultdict(Counter)
+    source = prior/"remaining.tsv"
+    delta,rest = out/"parts.tsv",out/"remaining.tsv"
+    out.mkdir(parents=True,exist_ok=False)
+    with source.open("rb") as old,delta.open("xb") as new,rest.open("xb") as missing:
+        missing.write(next(old))
+        new.write(d._tsv("id","prior","history_sha256","group","origin","forward","reverse","through_lean",
+                         "through_prose","cycle_without_force","alternatives","term_sha256","module","line"))
+        for raw in old:
+            key,origin,kind,flags,pin,history = raw.decode().removesuffix("\n").split("\t")
+            counts = titles[key.partition(":")[0]]
+            if key not in targets:
+                counts["remaining"] += 1
+                counts["remaining:"+origin] += 1
+                counts["gap:"+kind+":"+flags] += 1
+                missing.write(raw)
+                continue
+            site,obs,loc = targets.pop(key)
+            require((site["kind"],site["flags"],site["text_sha256"],site["history_sha256"])==
+                    (kind,int(flags),pin,history),"negative occurrence changed")
+            checks = obs["checks"]
+            counts.update(("added",obs["origin"],"group:"+obs["group"]))
+            counts["alternatives"] += len(obs["alternatives"])
+            counts.update({key:int(v) for key,v in checks.items()})
+            new.write(d._tsv(key,origin,history,obs["group"],obs["origin"],
+                    *(int(checks[k]) for k in ("forward","reverse","through_lean","through_prose","cycle_without_force")),
+                    len(obs["alternatives"]),loc["term_sha256"],loc["module"],loc["line"]))
+    require(not targets and file_sha(source)==report["files"]["remaining.tsv"],"changed coverage base")
+    total = Counter()
+    for title,prev in report["titles"].items():
+        counts = titles[title]
+        counts.update(parts=prev["parts"],blocks=prev["blocks"],starting_union=prev["union_with_rules"],
+                      union_with_rules=prev["union_with_rules"]+counts["added"])
+        require(counts["remaining"]+counts["added"]==prev.get("remaining",0) and
+                counts["parts"]==counts["remaining"]+counts["union_with_rules"],"negative part imbalance")
+        total.update(counts)
+    require(set(titles)==set(report["titles"]) and total["parts"]==report["counts"]["parts"] and
+            total["added"]==survey["hypothesis"]==total["prediction"]+total["rule"] and
+            total["remaining"]==survey["open"]+survey["other"]+survey["excluded"],"changed coverage count")
+    result = dict(schema="legal-uslm-negative-coverage/v1",books_sha256=u._PUBLIC_BOOKS_SHA256,
+                  prior_sha256=_NEGATIVE_PRIOR,proof_index_sha256=hub._NEGATIVE_FILES["proofs/files.json"],
+                  checkpoint_sha256=hub._NEGATIVE_CHECKPOINT,titles=dict(titles),counts=dict(total),
+                  survey={k:v for k,v in survey.items() if not k.startswith("split:")},
+                  files={f.name:file_sha(f) for f in (delta,rest)},admitted=False,formalized=False,
+                  physical_crosswalk_replayed=False,independent_review_required=False,trained=False,
+                  lean_executed=False,legal_meaning_verified=False)
+    u._snapshot_write(out/"summary.json",u.wire(result))
+    return result
 
 
 def _branch_targets(name, gaps, outline, material, counts, blocks):
