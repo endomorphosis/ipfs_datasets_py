@@ -1,5 +1,21 @@
 # Current handoff
 
+## Replay aggregate TRAIN context in reviewed Qwen2 v10 requests
+
+The v10 request accepts the closed aggregate TRAIN envelope with
+`shared_json_v4` when its named 8192- or 16384-token context budget
+matches the generation policy. The v8 envelope keeps its existing shape.
+The child replays each component under its own approval and preserves the
+full retrieved rows.
+
+The focused local tests cover two independently signed fictional TRAIN
+components, including one source-bound component. Both budgets round-trip
+the retrieved rows through the lossless codec. An aliased role, revoked
+approval, or changed bound source leaf is refused before the loader.
+The tests use a simulated parent interface and a stand-in loader and
+producer. Physical parent execution and model performance remain unmeasured
+for this aggregate request.
+
 ## Recover a missed digit without changing a bound reading
 
 The [digit replay guide](guides/uscode_source_coordinates.md#retrying-a-digit-refusal) links the parent model, 13 intervention snapshots and the corresponding proof cache. Use `decode_indexed_with_digit_fallback` for source-only replay. Keep the parent first. Replacing it outright lost 129 previously bound readings with digits. A replay of 2,916 single-cue inputs and 118 two-subject inputs verified the selection rule on the installed implementation. The older Lean results stay attached to their original executable revision.
