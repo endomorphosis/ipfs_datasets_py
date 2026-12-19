@@ -579,19 +579,32 @@ def _observed_process_scope(lifecycle, pid, process):
             or current_parent.pid != lifecycle.parent_pid
             or current_parent.birth_ticks != lifecycle.parent_birth_ticks):
         return False
+    def valid_identity(identity):
+        return type(identity) is process.NativeProcessIdentity and all(
+            type(value) is int and value > 0 for value in (
+                identity.pid, identity.birth_ticks, identity.parent_pid,
+                identity.process_group_id, identity.session_id,
+            )
+        )
+
     leader = lifecycle.leader
-    if (type(leader) is not process.NativeProcessIdentity or type(pid) is not int or pid <= 0
+    if (not valid_identity(leader) or type(pid) is not int or pid <= 0
             or leader.pid != pid or leader.parent_pid != lifecycle.parent_pid
-            or leader.process_group_id != pid or leader.session_id != pid):
+            or leader.process_group_id != pid or leader.session_id != pid
+            or leader.birth_ticks < lifecycle.parent_birth_ticks):
         return False
-    for identity in (leader, *lifecycle.observed_descendants):
-        if type(identity) is not process.NativeProcessIdentity:
+    # Match the retained packet's chronology and distinguish reused PIDs by
+    # their birth ticks. Equal birth ticks within one scheduler tick are valid.
+    seen_descendants = set()
+    for descendant in lifecycle.observed_descendants:
+        if not valid_identity(descendant):
             return False
-        if not all(type(getattr(identity, name)) is int and getattr(identity, name) > 0
-                   for name in ("pid", "birth_ticks", "parent_pid", "process_group_id", "session_id")):
+        key = (descendant.pid, descendant.birth_ticks)
+        if (key in seen_descendants or descendant.pid == pid
+                or descendant.birth_ticks < leader.birth_ticks
+                or descendant.process_group_id != pid or descendant.session_id != pid):
             return False
-        if identity.process_group_id != leader.process_group_id or identity.session_id != leader.session_id:
-            return False
+        seen_descendants.add(key)
     return True
 
 

@@ -3897,3 +3897,25 @@ def test_attached_necessity_tail_preserves_plain_conditions_and_quoted_words(sou
     assert result.status is OperationStatus.SUCCESS
     assert result.unsupported_semantics == ()
     assert result.canonical_ir.rules == (CanonicalRule("P", "agency", "file", object_atom, conditions=conditions),)
+
+
+@pytest.mark.parametrize("continuation", ["and also", "or alternatively"], ids=["additive", "alternative"])
+def test_partial_projection_drops_unrepresented_scoped_predicate_and_keeps_neighbor(continuation):
+    source = (
+        f"The agency shall file notice {continuation} file backup report. "
+        "Company A shall withdraw notice."
+    )
+    opaque = f"notice {continuation} file backup report".replace(" ", "_")
+    vocabulary = _vocabulary(objects=("notice", "backup_report", opaque))
+    result = TypedDeonticCanonicalCompiler().compile(
+        _request(source, vocabulary=vocabulary, allow_explicit_partial=True)
+    )
+    assert result.status is OperationStatus.SUCCESS
+    assert result.canonical_ir.rules == (CanonicalRule("O", "company_a", "withdraw", "notice"),)
+    issue, = result.unsupported_semantics
+    assert issue.code == "typed_deontic.unrepresented_action_coordination"
+    assert source[issue.start:issue.end].rstrip(".") == source.split(".")[0]
+    assert {entry.field_path.split("/")[2] for entry in result.source_map} == {"0"}
+    assert {
+        source[entry.start:entry.end].rstrip(".") for entry in result.source_map
+    } == {"Company A shall withdraw notice"}

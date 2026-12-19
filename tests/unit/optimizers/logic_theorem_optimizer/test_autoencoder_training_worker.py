@@ -15351,3 +15351,82 @@ def test_reviewed_llama_envelope_does_not_promote_nested_noncanonical_json():
     assert grammar._reviewed_envelope_advance(grammar._reviewed_envelope_initial(), raw) == ()
     with pytest.raises(ValueError, match="duplicate reviewed artifact JSON key"):
         worker._reviewed_decoder_complete_norm_output(raw.decode("ascii"))
+
+
+@pytest.mark.parametrize("phase", ["start", "middle", "end", "value"])
+def test_reviewed_llama_envelope_indexed_fallback_preserves_whole_piece_selection(monkeypatch, phase):
+    torch = pytest.importorskip("torch")
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_grammar_decoder as grammar
+
+    start = grammar._reviewed_envelope_initial()
+    pieces = (None, None, b'{"source_text":', b'{"arg', b'{"argument_roles":[', b'ument_roles":[',
+              b'ument_roles":x', b'x', b']', b'}}', b'{"argument_roles":x')
+    state = {
+        "start": start,
+        "middle": grammar._reviewed_envelope_advance(start, pieces[3]),
+        "end": (),
+        "value": grammar._reviewed_envelope_advance(start, pieces[4]),
+    }[phase]
+    scores = torch.tensor([20., 7., 19., 7., 7., 4., 16., 12., 4., 9., 18.])
+    expected = worker._reviewed_envelope_argmax(scores, state, pieces, 1)
+    assert expected[0] == {"start": 1, "middle": 5, "end": 1, "value": 2}[phase]
+    widths = []
+    original_sort = torch.Tensor.argsort
+
+    def record_sort(tensor, *args, **kwargs):
+        widths.append(tensor.numel())
+        return original_sort(tensor, *args, **kwargs)
+
+    monkeypatch.setattr(torch.Tensor, "argsort", record_sort)
+    index = worker._reviewed_envelope_tokens_by_first_byte(pieces)
+    actual = worker._reviewed_envelope_argmax(scores, state, pieces, 1, index)
+    assert actual == expected
+    if phase == "value":
+        assert widths == [len(pieces)]
+    else:
+        assert all(width < len(pieces) for width in widths)
+    # The known highest model score may still be used unchanged when admitted.
+    viable = scores.clone()
+    viable[expected[0]] = 30.
+    widths.clear()
+    assert worker._reviewed_envelope_argmax(viable, state, pieces, 1, index) == expected
+    assert not widths
+
+
+def test_reviewed_llama_envelope_forward_uses_literal_index_without_injecting_tokens(monkeypatch):
+    fixture = _reviewed_chatml_llama_fixture()
+    backend = fixture.backend
+    row = _reviewed_local_loader_source_record(backend.tokenizer)
+    token_ids = fixture.frontend.encode('{"ar', add_special_tokens=False)
+    prefill_width = len(_reviewed_chatml_native_test_frame(fixture.frontend, row["source_wire"]))
+    before = backend.snapshot_checkpoint()
+    chosen = iter(token_ids)
+    selected = []
+    original_argmax = worker._reviewed_envelope_argmax
+
+    def select(scores, state, pieces, eos, literal_index=None):
+        assert literal_index is not None
+        selected.append(literal_index)
+        return original_argmax(scores, state, pieces, eos, literal_index)
+
+    def authored_logits(module, args, kwargs, output):
+        if int(kwargs["position_ids"][0, -1]) < prefill_width - 1:
+            return
+        output.logits.fill_(-40.)
+        output.logits[0, -1, backend.tokenizer.bos_token_id] = 20.
+        output.logits[0, -1, next(chosen)] = 10.
+
+    hook = backend.model.register_forward_hook(authored_logits, with_kwargs=True)
+    try:
+        monkeypatch.setattr(worker, "_reviewed_envelope_argmax", select)
+        actual, = backend.generate_batch(
+            [row], max_output_tokens=len(token_ids) + 1, execution_guard=lambda: None,
+            conditioning_profile="chatml-complete-legal-ir/v1",
+            generation_profile=worker.REVIEWED_LLAMA_JSON_ENVELOPE_GENERATION_PROFILE)
+    finally:
+        hook.remove()
+    assert actual["outcome"] == "incomplete" and actual["reason"] == "output_limit_without_eos"
+    assert actual["candidate"] is None and actual["generated_text"] is None
+    assert actual["generated_token_ids"] == [backend.tokenizer.bos_token_id, *token_ids]
+    assert len(selected) == len(token_ids) and all(index is selected[0] for index in selected)
+    assert backend.snapshot_checkpoint() == before

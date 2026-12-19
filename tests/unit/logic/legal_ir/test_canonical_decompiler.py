@@ -1932,6 +1932,22 @@ def test_flat_decompiler_keeps_literal_text_without_a_second_operative_modal(cal
                  id="ordered-action-in-predicate"),
     pytest.param("file", "notice_and_file_backup", "file notice and file backup", False,
                  id="repeated-operative-verb"),
+    pytest.param("file", "notice_and_also_file_backup_report", "file notice and also file backup report", False,
+                 id="additive-repeated-operative-verb"),
+    pytest.param("file", "notice_and,_also,_file_backup_report", "file notice and, also, file backup report", False,
+                 id="punctuated-additive-operative-verb"),
+    pytest.param("file", "notice_and_additionally_file_backup_report",
+                 "file notice and additionally file backup report", False, id="additional-operative-verb"),
+    pytest.param("file", "notice_or_else_file_backup_report", "file notice or else file backup report", False,
+                 id="or-else-operative-verb"),
+    pytest.param("file", "notice_or_alternatively_file_backup_report",
+                 "file notice or alternatively file backup report", False, id="alternative-operative-verb"),
+    pytest.param("file", "notice_and_also_records", "file notice and also records", True,
+                 id="additive-object-nouns"),
+    pytest.param("file", "notice_or_alternatively_backup_report", "file notice or alternatively backup report", True,
+                 id="alternative-object-nouns"),
+    pytest.param("file", '"Notice and Also File Backup Report"', 'file "Notice and Also File Backup Report"', True,
+                 id="quoted-additive-title"),
     pytest.param("file", "books_and_records", "file books and records", True, id="coordinated-objects"),
     pytest.param("file", 'notice_titled_"Notice_and_Then_Mail_a_Copy"',
                  'file notice titled "Notice and Then Mail a Copy"', True, id="quoted-object-title"),
@@ -2040,3 +2056,32 @@ def test_attached_necessity_tail_preserves_quoted_condition_titles():
     assert result.status is OperationStatus.SUCCESS
     assert result.text == 'Agency may file notice if event titled "only then".'
     assert result.text_cid is not None and receipt is not None
+
+
+@pytest.mark.parametrize("calendar_profile", [False, True], ids=("frozen", "named-calendar"))
+@pytest.mark.parametrize(("action", "object_atom", "temporal", "has_recipient"), [
+    pytest.param("send", "notice_to_the_clerk", (), True, id="transfer-recipient"),
+    pytest.param("provide", "records_for_the_custodian", (), True, id="beneficiary"),
+    pytest.param("deliver_notice_to", "the_clerk", (), True, id="across-atoms"),
+    pytest.param("send", "notice_to_the_clerk", ("within_48_hours",), True, id="recipient-before-time"),
+    pytest.param("send", '"Quarterly Notice" to the clerk', (), True, id="recipient-outside-title"),
+    pytest.param("send", '"Notice to the Clerk"', (), False, id="quoted-title"),
+    pytest.param("send", "notice", ("within_48_hours",), False, id="transfer-with-time"),
+    pytest.param("provide", "records", (), False, id="transfer-without-recipient"),
+    pytest.param("file", "notice_to_the_clerk", (), False, id="non-transfer-object-phrase"),
+    pytest.param("request", "authorization_to_file", (), False, id="infinitive-in-object"),
+])
+def test_source_withheld_preserves_recipient_boundary(calendar_profile, action, object_atom, temporal, has_recipient):
+    rule = CanonicalRule("O", "agency", action, object_atom, temporal=temporal)
+    request = _calendar_request(CanonicalRoundTripIR((rule,))) if calendar_profile else _request(rule)
+    result, receipt = SourceWithheldCanonicalDecompiler(profile=request.profile).decompile_with_receipt(request)
+
+    if has_recipient:
+        assert result.status is OperationStatus.ABSTAINED
+        assert result.error.code is CanonicalErrorCode.UNSUPPORTED_SEMANTICS
+        assert result.error.details == {"facet": "action", "delimiter": "recipient"}
+        assert result.text is None and result.text_cid is None and receipt is None
+    else:
+        text = " ".join(("Agency must", action, object_atom, *temporal)).replace("_", " ") + "."
+        assert result.status is OperationStatus.SUCCESS
+        assert result.text == text and receipt is not None

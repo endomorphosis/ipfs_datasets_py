@@ -3404,6 +3404,51 @@ _SEMANTIC_JUDGMENT_LANES = {
 _APPLICABILITY_JUDGMENT_LANES = {label: label for label in ("applicable", "inapplicable", "unknown")}
 
 
+def _reviewed_retrieval_candidate_aliases(eligible_by_query, formal_hashes, indexed_endpoints):
+    # The verified producer row digest includes the retrieval row ID.
+    # It binds that physical row but does not distinguish TRAIN roles.
+    role = {
+        cid: _complete_norm_payload_wire({key: value for key, value in endpoint.items()
+                                          if key not in {"id", "producer_row_sha256"}})
+        for cid, endpoint in indexed_endpoints.items()
+    }
+    aliases = {}
+    for qid, eligible in eligible_by_query.items():
+        # Collapse exact complete payloads only within identical frozen TRAIN roles.
+        representatives = {}
+        aliases[qid] = {cid: representatives.setdefault((formal_hashes[cid], role.get(cid)), cid)
+                        for cid in sorted(eligible)}
+    return aliases
+
+
+def _reviewed_retrieval_judgment_template(commitments, query_bindings, aliases,
+                                         formal_hashes, expected_rows, refs, bank, indexed_endpoints):
+    """Prepare the blank ledger and materials for independent assessment."""
+    queries = [
+        {"id": qid, "query_binding": binding, "candidates": [
+            {"id": cid, "formal_view_sha256": formal_hashes[cid],
+             "semantic_relation": None, "semantic_evidence_sha256": None,
+             "legal_applicability": None, "applicability_evidence_sha256": None}
+            for cid in dict.fromkeys(aliases[qid].values())
+        ]}
+        for qid, binding in query_bindings.items()
+    ]
+    candidate_ids = sorted({cid for mapping in aliases.values() for cid in mapping.values()})
+    return {
+        "review_completed": False,
+        "ledger": {"schema": _RETRIEVAL_JUDGMENT_SCHEMA, "purpose": "evaluation",
+                   "input_commitments": dict(commitments), "queries": queries},
+        "reference_materials": [
+            {"id": qid, "source_text": expected_rows[qid][4], "canonical_ir": refs[qid]}
+            for qid in query_bindings
+        ],
+        "candidate_materials": [
+            {"id": cid, "canonical_ir": bank[cid], "train_endpoint": indexed_endpoints[cid]}
+            for cid in candidate_ids
+        ],
+    }
+
+
 def _reviewed_retrieval_judgment_population(
         ledger, commitments, query_bindings, eligible_by_query, formal_hashes, indexed_endpoints):
     """Join each declared evaluation judgment to its eligible, frozen endpoint."""
@@ -3413,13 +3458,7 @@ def _reviewed_retrieval_judgment_population(
             or len(ledger["queries"]) != len(query_bindings)):
         raise ValueError("closed evaluation-only judgment ledger must bind the comparison inputs")
 
-    # The verified producer row digest includes the retrieval row ID.
-    # It binds that physical row but does not distinguish TRAIN roles.
-    role = {
-        cid: _complete_norm_payload_wire({key: value for key, value in endpoint.items()
-                                          if key not in {"id", "producer_row_sha256"}})
-        for cid, endpoint in indexed_endpoints.items()
-    }
+    aliases = _reviewed_retrieval_candidate_aliases(eligible_by_query, formal_hashes, indexed_endpoints)
     populations = {}
     evidence_pin = re.compile(r"[0-9a-f]{64}").fullmatch
     for (qid, binding), query in zip(query_bindings.items(), ledger["queries"], strict=True):
@@ -3428,14 +3467,8 @@ def _reviewed_retrieval_judgment_population(
                 or type(query["candidates"]) is not list):
             raise ValueError("judgment query differs from its frozen protected source role")
 
-        # Collapse exact complete payloads only within identical frozen TRAIN
-        # roles, when an independently pinned index supplies those roles.
-        representatives = {}
-        view_to_representative = {
-            cid: representatives.setdefault((formal_hashes[cid], role.get(cid)), cid)
-            for cid in sorted(eligible_by_query[qid])
-        }
-        expected = set(representatives.values())
+        view_to_representative = aliases[qid]
+        expected = set(view_to_representative.values())
         judgments = {}
         if len(query["candidates"]) != len(expected):
             raise ValueError("each eligible distinct candidate requires an explicit judgment")
@@ -3515,6 +3548,58 @@ def _reviewed_retrieval_cutoffs(populations, methods, cutoffs, field, lanes, pos
             "methods": grouped_by_method,
         },
     }
+
+
+def _reviewed_retrieval_paired_cutoffs(
+        populations, methods, cutoffs, field, lanes, positive, query_groups, baseline):
+    """Bound paired hit differences under the same unresolved judgments."""
+    uncertainty = set(lanes.values()) - {positive, "incompatible", "inapplicable"}
+    group_sizes = Counter(query_groups.values())
+    group_count = len(group_sizes)
+    query_count = len(populations)
+
+    def hit_support(case, cutoff):
+        aliases, judgments = populations[case["id"]]
+        chosen = {aliases[cid] for cid in case["ranked_candidate_ids"][:cutoff]}
+        labels = {cid: lanes[judgments[cid][field]] for cid in chosen}
+        return positive in labels.values(), {cid for cid, lane in labels.items() if lane in uncertainty}
+
+    def upper_difference(candidate, reference):
+        candidate_hit, candidate_unknown = candidate
+        reference_hit, reference_unknown = reference
+        if reference_hit:
+            return 0 if candidate_hit or candidate_unknown else -1
+        # A shared unknown cannot make this arm hit while the reference misses.
+        return int(candidate_hit or bool(candidate_unknown - reference_unknown))
+
+    comparisons = {}
+    for name, method in methods.items():
+        if name == baseline:
+            continue
+        by_cutoff = {}
+        for cutoff in cutoffs:
+            lower_by_group, upper_by_group = Counter(), Counter()
+            for candidate, reference in zip(method["cases"], methods[baseline]["cases"], strict=True):
+                group = query_groups[candidate["id"]]
+                candidate_support = hit_support(candidate, cutoff)
+                reference_support = hit_support(reference, cutoff)
+                lower_by_group[group] -= upper_difference(reference_support, candidate_support)
+                upper_by_group[group] += upper_difference(candidate_support, reference_support)
+            lower = lower_by_group.total() / query_count
+            upper = upper_by_group.total() / query_count
+            grouped_lower = math.fsum(lower_by_group[group] / count for group, count in group_sizes.items()) / group_count
+            grouped_upper = math.fsum(upper_by_group[group] / count for group, count in group_sizes.items()) / group_count
+            by_cutoff[str(cutoff)] = {
+                "query_count": query_count,
+                "hit_rate_difference": lower if lower == upper else None,
+                "hit_rate_difference_bounds": [lower, upper],
+                "source_exposure_group_hit_rate_difference": (
+                    grouped_lower if grouped_lower == grouped_upper else None
+                ),
+                "source_exposure_group_hit_rate_difference_bounds": [grouped_lower, grouped_upper],
+            }
+        comparisons[name] = by_cutoff
+    return {"baseline": baseline, "source_exposure_group_count": group_count, "methods": comparisons}
 
 
 RELATIONAL_PREDICATE_PATTERN_PROFILE = "relational-predicate-pattern/v1"
@@ -3620,7 +3705,8 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
         random_order_checkpoint=None, expected_random_order_checkpoint_sha256=None,
         replay_raw_cosine=False, joint_checkpoint=None, expected_joint_checkpoint_sha256=None,
         judgment_ledger=None, expected_judgment_ledger_sha256=None,
-        predicate_pattern_profile=None, compare_query_rankings=False):
+        predicate_pattern_profile=None, compare_query_rankings=False, prepare_judgment_template=False,
+        paired_method_baseline=None):
     """Posthoc exact payload diagnostics over frozen reviewed-retriever DATA.
 
     Input commitments use this owner's existing complete-payload JSON wire.
@@ -3686,6 +3772,20 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
     The caller selects and authenticates the review evidence. This API checks
     its ledger binding and does not authenticate signatures, make legal
     judgments, or turn the labels into training masks.
+
+    Supply paired_method_baseline with a completed judgment ledger to report
+    matched hit-rate differences against that method at each cutoff. Both arms
+    share one judgment for each eligible distinct candidate on a query, even
+    if they ranked different physical aliases. Bounds vary unresolved
+    judgments jointly on the selected sample. Group-weighted differences
+    give each bound source exposure group equal weight.
+
+    Set prepare_judgment_template=True with independently pinned V4 index and
+    eligibility replay to prepare the exact blank evaluation ledger and its
+    reviewed input materials. Give only evaluation_judgment_template to the
+    reviewer to omit the method rankings. Each decision and evidence digest
+    must be completed before passing the ledger to the scorer. This option
+    cannot be combined with a completed ledger.
     """
     def need(condition, message):
         if not condition: raise ValueError(message)
@@ -3733,6 +3833,14 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
     if replay_joint and joint_checkpoint is not random_order_checkpoint:
         original.append(joint_checkpoint)
     has_judgments = judgment_ledger is not None
+    need(paired_method_baseline is None or (
+        has_judgments and type(paired_method_baseline) is str
+        and paired_method_baseline in rankings and len(rankings) > 1),
+        "paired method comparison requires a completed judgment ledger and a baseline among multiple methods")
+    need(type(prepare_judgment_template) is bool, "prepare_judgment_template must be Boolean")
+    need(not prepare_judgment_template or replay, "judgment template requires eligibility replay")
+    need(not prepare_judgment_template or not has_judgments,
+         "cannot prepare a judgment template and supply a completed ledger together")
     need(has_judgments == (expected_judgment_ledger_sha256 is not None)
          and (not has_judgments or (type(judgment_ledger) is dict and pin(expected_judgment_ledger_sha256))),
          "evaluation judgment ledger and independent digest must be supplied together")
@@ -4041,8 +4149,8 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
     if replay:
         commitments["eligibility_evidence"] = expected_eligibility_evidence_sha256
     reviewed_metrics = None
-    if has_judgments or compare_query_rankings:
-        purpose = "evaluation judgment" if has_judgments else "query ranking control"
+    if has_judgments or prepare_judgment_template or compare_query_rankings:
+        purpose = "evaluation judgment" if has_judgments or prepare_judgment_template else "query ranking control"
         query_bindings = {}
         for qid in order:
             source, inputs = expected_rows[qid][:2] if replay else (query_sources[qid], query_inputs.get(qid, {}))
@@ -4053,24 +4161,33 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
         need(len(sample_ids) == len(query_bindings), f"{purpose} requires unique protected split sample IDs")
     if compare_query_rankings:
         control = _query_ranking_control(methods, cutoffs, grid, query_bindings, eligible_by_query)
-    if has_judgments:
+    if has_judgments or prepare_judgment_template:
         need(all(_complete_norm_payload_shape(value) for value in bank.values()),
              "evaluation judgments require complete candidate payloads including their source and scope")
+    if has_judgments:
         population = _reviewed_retrieval_judgment_population(
             judgments, commitments, query_bindings, eligible_by_query, formal_hashes, indexed_endpoints)
         query_groups = {qid: binding["source_exposure_group"] for qid, binding in query_bindings.items()}
-        reviewed_metrics = dict(
-            semantic_relevance_metrics=_reviewed_retrieval_cutoffs(
-                population, methods, cutoffs, "semantic_relation", _SEMANTIC_JUDGMENT_LANES, "compatible", query_groups),
-            legal_applicability_metrics=_reviewed_retrieval_cutoffs(
-                population, methods, cutoffs, "legal_applicability", _APPLICABILITY_JUDGMENT_LANES, "applicable",
-                query_groups),
-        )
+        reviewed_metrics = {}
+        for metric, field, lanes, positive in (
+            ("semantic_relevance_metrics", "semantic_relation", _SEMANTIC_JUDGMENT_LANES, "compatible"),
+            ("legal_applicability_metrics", "legal_applicability", _APPLICABILITY_JUDGMENT_LANES, "applicable"),
+        ):
+            scores = _reviewed_retrieval_cutoffs(population, methods, cutoffs, field, lanes, positive, query_groups)
+            if paired_method_baseline is not None:
+                scores["paired_method_differences"] = _reviewed_retrieval_paired_cutoffs(
+                    population, methods, cutoffs, field, lanes, positive, query_groups, paired_method_baseline,
+                )
+            reviewed_metrics[metric] = scores
         need(sha(_complete_norm_payload_copy(judgment_ledger)) == expected_judgment_ledger_sha256,
              "evaluation judgment ledger changed during scoring")
         commitments["evaluation_judgments"] = expected_judgment_ledger_sha256
     need(_complete_norm_payload_wire(_complete_norm_payload_copy(original))==_complete_norm_payload_wire(frozen),
          'retrieval comparison input changed during scoring')
+    if prepare_judgment_template:
+        aliases = _reviewed_retrieval_candidate_aliases(eligible_by_query, formal_hashes, indexed_endpoints)
+        template = _reviewed_retrieval_judgment_template(
+            commitments, query_bindings, aliases, formal_hashes, expected_rows, refs, bank, indexed_endpoints)
     if replay_random:
         commitments["random_order_checkpoint"] = expected_random_order_checkpoint_sha256
     result = dict(schema='complete-norm-retrieved-example-payload-diagnostics/v1',
@@ -4094,6 +4211,8 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
             evaluation_judgment_schema=_RETRIEVAL_JUDGMENT_SCHEMA,
             evaluation_review_authentication_verified=False,
         )
+    if prepare_judgment_template:
+        result["evaluation_judgment_template"] = template
     if compare_query_rankings:
         result["query_ranking_control"] = control
     if compare_patterns:

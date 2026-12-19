@@ -692,3 +692,47 @@ def test_source_calendar_profile_still_refuses_ambiguous_complete_core():
     assert result.status is OperationStatus.ABSTAINED
     assert result.canonical_ir is None
     assert result.diagnostics[0].code == "explicit_qualifier.ambiguous_complete_parse"
+
+
+@pytest.mark.parametrize("profile", [
+    subject.PROFILE,
+    subject.EXPLICIT_PARAPHRASE_PROFILE,
+    subject.CALENDAR_DATE_QUALIFIER_PROFILE,
+    subject.CALENDAR_DATE_SOURCE_QUALIFIER_PROFILE,
+])
+@pytest.mark.parametrize(("action", "object_atom", "temporal", "recipient"), [
+    pytest.param("send", "notice_to_the_clerk", (), "clerk", id="transfer-recipient"),
+    pytest.param("provide", "records_for_the_custodian", (), "custodian", id="beneficiary"),
+    pytest.param("deliver_notice_to", "the_clerk", (), "clerk", id="across-atoms"),
+    pytest.param("send", "notice_to_the_clerk", ("within_48_hours",), "clerk", id="recipient-before-time"),
+    pytest.param("send", "notice", ("within_48_hours",), "", id="transfer-with-time"),
+    pytest.param("provide", "records", (), "", id="transfer-without-recipient"),
+    pytest.param("file", "notice_to_the_clerk", (), "", id="non-transfer-object-phrase"),
+    pytest.param("request", "authorization_to_file", (), "", id="infinitive-in-object"),
+])
+def test_independent_complete_match_preserves_recipient_boundary(profile, action, object_atom, temporal, recipient):
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import extract_action_recipient
+    from ipfs_datasets_py.logic.legal_ir.canonical_compiler import TypedDeonticCanonicalCompiler
+
+    predicate = f"{action} {object_atom}".replace("_", " ")
+    suffix = "" if not temporal else " " + temporal[0].replace("_", " ")
+    request = CompilerRequest(
+        f"Agency must {predicate}{suffix}.", "recipient-boundary",
+        CanonicalAtomVocabulary(("agency",), (action,), (object_atom,), temporal),
+    )
+    assert extract_action_recipient(predicate) == recipient
+    typed = TypedDeonticCanonicalCompiler().compile(request)
+    independent = subject.ExplicitQualifierCanonicalCompiler(profile=profile).compile(request)
+    if recipient:
+        assert typed.status is independent.status is OperationStatus.ABSTAINED
+        assert any(issue.code == "typed_deontic.unrepresented_recipient" for issue in typed.unsupported_semantics)
+        assert independent.canonical_ir is None and independent.source_map == ()
+        assert independent.component_trace == () and independent.provenance["complete_source_consumption"] is False
+        assert [issue.code for issue in independent.unsupported_semantics] == [
+            "explicit_qualifier.unrepresented_recipient",
+        ]
+    else:
+        assert typed.status is independent.status is OperationStatus.SUCCESS
+        assert typed.canonical_ir == independent.canonical_ir
+        rule, = independent.canonical_ir.rules
+        assert (rule.action, rule.object, rule.temporal) == (action, object_atom, temporal)

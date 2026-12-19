@@ -1145,3 +1145,71 @@ def test_strict_native_policy_can_explicitly_allow_no_translation() -> None:
     )
     result = validate_legal_ir_proof_carrying_artifact(artifact.to_dict())
     assert result.valid, result.diagnostics
+
+
+@pytest.mark.parametrize("consumer", ["validate", "proof-export"])
+@pytest.mark.parametrize(
+    "evidence",
+    ["guidance", "receipt", "route", "split-guidance-receipt", "split-routes"],
+)
+def test_nonnative_policy_requires_trust_on_the_evidence_that_proved_the_obligation(consumer, evidence):
+    original = _artifact()
+    policy = replace(
+        original.verification_policy,
+        require_native_reconstruction=False,
+        require_native_reconstruction_verified=False,
+        require_reconstruction_status=False,
+    )
+    guidance = _guidance(
+        proved=evidence == "guidance",
+        trusted=evidence in {"guidance", "split-guidance-receipt"},
+    )
+    proved = evidence in {"receipt", "split-guidance-receipt"}
+    receipt = dict(
+        _receipt(),
+        backend_proved=proved,
+        backend_statuses={"z3": "proved" if proved else "unknown"},
+        native_reconstruction=False,
+        native_reconstruction_verified=False,
+        outcome="backend_proof" if proved else "no_backend_proof",
+        reconstruction_status="",
+        trusted=evidence == "receipt",
+        trust_status="trusted" if evidence == "receipt" else "untrusted",
+    )
+    route_proved = evidence in {"route", "split-routes"}
+    routes = (
+        dict(
+            original.route_results[0],
+            proved=route_proved,
+            trust_satisfied=evidence == "route",
+            status="proved" if route_proved else "unknown",
+            stop_reason="trust_satisfied" if evidence == "route" else "routes_exhausted",
+        ),
+    )
+    if evidence == "split-routes":
+        # A partial historical row carries trust but no proof disposition.
+        routes = ({"obligation_id": _obligation().obligation_id, "trust_satisfied": True}, *routes)
+    artifact = build_legal_ir_proof_carrying_artifact(
+        legal_ir_outputs=original.legal_ir_outputs,
+        proof_obligations=original.proof_obligations,
+        hammer_guidance_artifacts=(guidance,),
+        translation_records=original.translation_records,
+        reconstruction_receipts=(receipt,),
+        route_results=routes,
+        source_map=original.source_map,
+        build_manifest=original.build_manifest,
+        verification_policy=policy,
+    )
+    # Historical summaries still describe the observations across all routes.
+    assert artifact.evidence_bindings[0].proved and artifact.evidence_bindings[0].trusted
+    assert validate_legal_ir_proof_carrying_artifact(
+        artifact, policy=replace(policy, require_trusted_proofs=False),
+    ).valid
+    if consumer == "validate":
+        result = validate_legal_ir_proof_carrying_artifact(artifact.to_dict(), policy=policy).to_dict()
+    else:
+        result = export_legal_ir_interchange(artifact.canonical_json(), "proof").payload["evidence"]["validation"]
+    coherent = not evidence.startswith("split-")
+    assert result["valid"] is coherent
+    if not coherent:
+        assert {item["code"] for item in result["diagnostics"]} == {"proof_not_trusted"}

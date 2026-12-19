@@ -1647,7 +1647,7 @@ def _same_measurement_summary(observed: Any, expected: Any) -> bool:
 def external_benchmark_measurement_mismatches(
     rows: Sequence[Mapping[str, Any]], report: Mapping[str, Any],
 ) -> tuple[str, ...]:
-    """Replay supplied measurement summaries from the gate's captured result rows."""
+    """Require and replay cohort summaries for prediction-bound result rows."""
     mismatches = []
     # Historical rows do not distinguish an omitted prediction from an
     # explicitly supplied empty prediction. Keep their existing read path.
@@ -1658,8 +1658,6 @@ def external_benchmark_measurement_mismatches(
             ("measured_validity", _measured_validity),
             ("generation_dispositions", _generation_dispositions),
         ):
-            if name not in report:
-                continue
             if complete_commitments:
                 try:
                     observed = _snapshot_prediction(report[name], persisted=True)

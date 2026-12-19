@@ -3507,3 +3507,66 @@ def test_checked_feedback_readback_before_either_weight_update(samples, field, v
         assert (report.applied_count, direct["applied_count"]) == (0, 0)
         assert direct["skipped_invalid_count"] == 1
         assert (primary.state.to_dict(), auxiliary.state.to_dict()) == before
+
+
+@pytest.mark.parametrize("layout", ["guidance", "feedback", "batch"])
+@pytest.mark.parametrize("case", ["matching", "foreign_parent", "mixed_child"])
+def test_legacy_feedback_cannot_switch_the_enclosing_legal_ir_view(samples, monkeypatch, layout, case):
+    train, holdout = samples
+    versions = _versions()
+    child = _hammer(train.sample_id, "legacy-view-selection", versions)
+    outer_view = "TDFOL.prover" if case == "foreign_parent" else "deontic.ir"
+    if case == "mixed_child":
+        child["target_component"] = "TDFOL.prover"
+    if layout == "batch":
+        offered = {"feedback_records": [{"guidance": child}], "target_view": outer_view}
+    else:
+        offered = {layout: child, "target_view": outer_view}
+    encoder = AdaptiveModalAutoencoder(compute_device="python")
+    before = encoder.state.state_identity()
+    selected = []
+
+    def update_probe(self, item, sample, *, feedback_id, learning_rate):
+        selected.append((item["legal_ir_view"], sample.sample_id, feedback_id))
+        # Observe the admission boundary without executing a weight update.
+        return False
+
+    monkeypatch.setattr(TrustedFeedbackTrainer, "_update_primary", update_probe)
+    result = TrustedFeedbackTrainer(encoder, expected_versions=versions).train(
+        offered,
+        {train.sample_id: train},
+        ablation_evidence=_ablation(train.sample_id, holdout.sample_id),
+        production_weight_writes_enabled=True,
+    )
+    assert selected == (
+        [("deontic.ir", train.sample_id, "legacy-view-selection")] if case == "matching" else []
+    )
+    assert result.block_reasons == (
+        {"no_bounded_learning_target": 1} if case == "matching" else {"feedback_target_view_mismatch": 1}
+    )
+    assert result.applied_count == 0 and not result.write_to_autoencoder_weights
+    assert encoder.state.state_identity() == before
+    assert not encoder.state.applied_leanstral_guidance_ids
+
+
+def test_unrestricted_legacy_feedback_preserves_direct_mixed_view_hints(samples, monkeypatch):
+    train, holdout = samples
+    versions = _versions()
+    child = _hammer(train.sample_id, "legacy-direct-view-hints", versions, target_component="TDFOL.prover")
+    seen = []
+
+    def update_probe(self, item, sample, *, feedback_id, learning_rate):
+        seen.append((item["legal_ir_view"], item["target_component"]))
+        return False
+
+    monkeypatch.setattr(TrustedFeedbackTrainer, "_update_primary", update_probe)
+    result = TrustedFeedbackTrainer(
+        AdaptiveModalAutoencoder(compute_device="python"), expected_versions=versions,
+    ).train(
+        child, {train.sample_id: train},
+        ablation_evidence=_ablation(train.sample_id, holdout.sample_id),
+        production_weight_writes_enabled=True,
+    )
+    assert seen == [("deontic.ir", "TDFOL.prover")]
+    assert result.block_reasons == {"no_bounded_learning_target": 1}
+    assert result.applied_count == 0 and not result.write_to_autoencoder_weights

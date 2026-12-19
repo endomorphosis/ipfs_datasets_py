@@ -8768,8 +8768,9 @@ def _paired_cycles(model,items,*,profile,lexical=False,tiled=False):
         require(profile in ("effect","chain","citation","finite") and (not lexical or profile=="chain"), "unknown paired cycle profile")
         require(type(tiled) is bool and (not tiled or profile in ("citation","finite")),"unexpected tile")
         results = (pairs.predict_negative_subjects(model,values,direction) if lexical else
+                   pairs.predict_citations(model,values,direction) if profile=="citation" and tiled else
                    pairs._paired_inference(model,profile,values,direction,None,batch=True,tiled=tiled)
-                   if profile in ("finite","citation") else
+                   if profile=="finite" else
                    pairs.predict_paired_batch(model,profile,values,direction))
         require(len(results)==len(values) and all(v["profile"]==profile and v["direction"]==direction
                 and v["state_sha256"]==model["training"]["final_state_sha256"]

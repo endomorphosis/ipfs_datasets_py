@@ -241,6 +241,7 @@ def _parse(source, vocabulary, modal_surfaces, *, calendar_dates=False, source_c
 def _parse_with_temporal(source, vocabulary, modal_surfaces, *, calendar_dates=False, source_commas=False):
     from ipfs_datasets_py.logic.deontic.utils.deontic_parser import (
         _mental_state,
+        extract_action_recipient,
         extract_condition_details,
         extract_exception_details,
         extract_override_clause_details,
@@ -290,6 +291,9 @@ def _parse_with_temporal(source, vocabulary, modal_surfaces, *, calendar_dates=F
     if calendar_dates and any(contains_named_calendar_date(atom) for atom in (rule.actor, rule.action, rule.object)):
         raise _ParseError("explicit_qualifier.opaque_calendar_date",
                           "A named calendar boundary requires a separate temporal atom.")
+    if extract_action_recipient(predicate.removesuffix(temporal_text).rstrip()):
+        raise _ParseError("explicit_qualifier.unrepresented_recipient",
+                          "The flat canonical rule cannot preserve the predicate's recipient.")
     if _mental_state(predicate):
         raise _ParseError("explicit_qualifier.unrepresented_mental_state",
                           "The flat canonical rule cannot preserve the predicate's mental-state qualifier.")

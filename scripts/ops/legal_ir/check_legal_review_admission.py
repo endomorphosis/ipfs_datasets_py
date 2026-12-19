@@ -502,6 +502,39 @@ def _collect_official_response_files(preparation, manifest, directory):
     return groups, bindings
 
 
+def _source_response_readiness(report):
+    """Summarize typed answer coverage independently of downstream decisions."""
+    counts = report["manifest"]["counts"]
+    if counts["authenticated_typed_responses"] != counts["responses"]:
+        status = "unauthenticated_returns"
+    elif not counts["responses"]:
+        status = "awaiting_returns"
+    elif (
+        counts["incomplete_typed_responses"]
+        or counts["missing_authenticated_answer_slots"]
+        or counts["unresolved_answer_slots"]
+        or any(
+            "distinct_legal_and_formal_declared_principals_missing" in request["issues"]
+            for request in report["adjudication_requests"]
+        )
+    ):
+        status = "awaiting_complete_authenticated_answers"
+    else:
+        status = "complete_authenticated_answers"
+
+    records = report["records"]
+    dependencies_current = bool(records) and all(
+        "required_dependency_closure_not_current"
+        not in group["raw_source_assessment_record"]["assessment"]["blockers"]
+        for group in records
+    )
+    return {
+        "status": status,
+        "source_dependencies_current_under_selected_observations": dependencies_current,
+        "source_adjudication_pending": bool(counts["pending_adjudication_slots"]),
+    }
+
+
 def _assess_official_source_response_files(argv):
     parser = argparse.ArgumentParser(
         prog=f"{Path(sys.argv[0]).name} {_ASSESS_FILES_COMMAND}",
@@ -520,6 +553,10 @@ def _assess_official_source_response_files(argv):
     parser.add_argument("--output", required=True, type=Path, help="new assessment file")
     parser.add_argument("--output-format", choices=("assessment", "adjudication-source-inputs"),
                         default="assessment", help="write the report or its exact private adjudication replay inputs")
+    parser.add_argument(
+        "--include-response-readiness", action="store_true",
+        help="include typed answer coverage, source dependency observations and pending adjudication in stdout",
+    )
     args = parser.parse_args(argv)
 
     from ipfs_datasets_py.logic.autoformal import (
@@ -583,6 +620,8 @@ def _assess_official_source_response_files(argv):
                "returns_manifest_sha256": args.returns_manifest_sha256}
     if args.output_format == "adjudication-source-inputs":
         summary["output_sha256"] = sha256(payload).hexdigest()
+    if args.include_response_readiness:
+        summary["source_response_readiness"] = _source_response_readiness(report)
     print(json.dumps(summary))
     return int(counts["authenticated_typed_responses"] != counts["responses"])
 

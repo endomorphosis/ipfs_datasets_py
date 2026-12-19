@@ -3121,3 +3121,106 @@ def test_posthoc_weighted_context_float32_cancellation_and_random_order(mode, co
     row["context_sha256"] = retrieval.checkpoint_digest(context)
     with pytest.raises(ValueError, match="weighted selected"):
         metrics._check_retrieved_context(row, mode, vectors, required=True)
+
+
+@pytest.mark.parametrize("abstained", [False, True])
+def test_reviewed_v4_prepares_unscored_judgment_template(reviewed_v4_eligibility_comparison, abstained):
+    refs, bank, index, evidence, actual, unavailable = copy.deepcopy(reviewed_v4_eligibility_comparison)
+    rankings, depth = (unavailable, 5) if abstained else (actual, 2)
+    pins = dict(current_index_handoff=index, expected_current_index_handoff_sha256=retrieval.checkpoint_digest(index),
+                eligibility_evidence=evidence, expected_eligibility_evidence_sha256=retrieval.checkpoint_digest(evidence))
+
+    def score(**options):
+        return _score_v4_fixed_comparison(rankings, refs, bank, ranking_depth=depth, **pins, **options)
+
+    original = score()
+    result = score(prepare_judgment_template=True)
+    template = result.pop("evaluation_judgment_template")
+    assert result == original
+    assert template["review_completed"] is False
+    assert set(template) == {"review_completed", "ledger", "reference_materials", "candidate_materials"}
+    ledger = template["ledger"]
+    assert ledger["input_commitments"] == original["input_commitments"]
+    assert ledger["schema"] == "complete-norm-retrieval-judgments/v1" and ledger["purpose"] == "evaluation"
+    query, = ledger["queries"]
+    query_input, = evidence["query_payload"]["query_rows"]
+    reference, = template["reference_materials"]
+    assert reference == {"id": query["id"], "source_text": query_input["source_text"],
+                         "canonical_ir": refs[0]["canonical_ir"]}
+    assert query["query_binding"]["source_sha256"] == hashlib.sha256(reference["source_text"].encode()).hexdigest()
+    assert query["query_binding"]["split_sample_id"] == query_input["split_sample_id"]
+    assert query["query_binding"]["source_split"] == evidence["expected_query_split"]
+    assert reference["canonical_ir"] is not refs[0]["canonical_ir"]
+    definition = {entry["id"]: entry for entry in index["formal_endpoints"]}
+    excluded = {row["id"] for row in rankings["raw"]["rows"][0]["excluded_examples"]}
+    assert len(excluded) == 2
+    eligible = set(definition) - excluded
+    assert len(eligible) == 4
+    alias_id = "formal:b:1"
+    representatives = sorted(eligible - {alias_id})
+    alias_role = {key: value for key, value in definition[alias_id].items()
+                  if key not in {"id", "producer_row_sha256"}}
+    representative, = [cid for cid in representatives
+                       if all(definition[cid][key] == value for key, value in alias_role.items())]
+    assert representative < alias_id
+    assert [row["id"] for row in query["candidates"]] == representatives
+    assert template["candidate_materials"] == [
+        {"id": cid, "canonical_ir": next(row["canonical_ir"] for row in bank if row["id"] == cid),
+         "train_endpoint": definition[cid]} for cid in representatives]
+    for row in query["candidates"]:
+        assert row == dict(id=row["id"], formal_view_sha256=definition[row["id"]]["formal_view_sha256"],
+                          semantic_relation=None, semantic_evidence_sha256=None,
+                          legal_applicability=None, applicability_evidence_sha256=None)
+    with pytest.raises(ValueError, match="candidate judgment"):
+        score(judgment_ledger=ledger, expected_judgment_ledger_sha256=retrieval.checkpoint_digest(ledger))
+
+    # These fixture judgments model separate reviewer decisions. Unknowns in a
+    # completed response are distinct from the blank, unsubmitted rows.
+    for row in query["candidates"]:
+        row.update(semantic_relation="unknown", semantic_evidence_sha256="a" * 64,
+                   legal_applicability="unknown", applicability_evidence_sha256="b" * 64)
+    ledger_pin = retrieval.checkpoint_digest(ledger)
+    scored = score(judgment_ledger=ledger, expected_judgment_ledger_sha256=ledger_pin)
+    assert scored["evaluation_review_authentication_verified"] is False
+    for field in ("semantic_relevance_metrics", "legal_applicability_metrics"):
+        assert scored[field]["eligible_distinct_label_counts"]["unknown"] == len(representatives)
+        observed = scored[field]["methods"]["raw"]["1"]
+        assert observed["indeterminate_hit_queries"] == int(not abstained)
+        assert observed["confirmed_no_hit_queries"] == int(abstained)
+    with pytest.raises(ValueError, match="cannot prepare"):
+        score(prepare_judgment_template=True, judgment_ledger=ledger, expected_judgment_ledger_sha256=ledger_pin)
+
+
+@pytest.mark.parametrize("mode", [True, 1])
+def test_reviewed_v4_judgment_template_requires_replayed_eligibility(reviewed_v4_eligibility_comparison, mode):
+    refs, bank, index, _, rankings, _ = reviewed_v4_eligibility_comparison
+    with pytest.raises(ValueError, match="Boolean|eligibility replay"):
+        _score_v4_fixed_comparison(
+            rankings, refs, bank, ranking_depth=2, current_index_handoff=index,
+            expected_current_index_handoff_sha256=retrieval.checkpoint_digest(index),
+            prepare_judgment_template=mode)
+
+
+def test_reviewed_v4_judgment_template_roundtrips_with_pinned_random_replay(reviewed_v4_random_comparison):
+    refs, bank, index, evidence, checkpoint, rankings, _ = copy.deepcopy(reviewed_v4_random_comparison)
+    digest = retrieval.checkpoint_digest
+
+    def score(**options):
+        return _score_v4_fixed_comparison(
+            rankings, refs, bank, ranking_depth=2, current_index_handoff=index,
+            expected_current_index_handoff_sha256=digest(index), eligibility_evidence=evidence,
+            expected_eligibility_evidence_sha256=digest(evidence), random_order_checkpoint=checkpoint,
+            expected_random_order_checkpoint_sha256=digest(checkpoint), **options)
+
+    prepared = score(prepare_judgment_template=True)
+    ledger = prepared["evaluation_judgment_template"]["ledger"]
+    query, = ledger["queries"]
+    for row in query["candidates"]:
+        row.update(semantic_relation="corresponding", semantic_evidence_sha256="a" * 64,
+                   legal_applicability="inapplicable", applicability_evidence_sha256="b" * 64)
+    qualified = score(judgment_ledger=ledger, expected_judgment_ledger_sha256=digest(ledger))
+    assert qualified["random_order_replayed"] is prepared["random_order_replayed"] is True
+    assert prepared["input_commitments"]["random_order_checkpoint"] == digest(checkpoint)
+    assert "random_order_checkpoint" not in ledger["input_commitments"]
+    assert qualified["semantic_relevance_metrics"]["methods"]["random"]["1"]["confirmed_hit_queries"] == 1
+    assert qualified["legal_applicability_metrics"]["methods"]["random"]["1"]["confirmed_no_hit_queries"] == 1

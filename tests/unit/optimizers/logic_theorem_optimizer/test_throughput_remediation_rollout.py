@@ -447,3 +447,16 @@ def test_cli_persists_machine_decision_and_operator_report(tmp_path: Path) -> No
     assert decision["schema_version"] == THROUGHPUT_REMEDIATION_SCHEMA_VERSION
     assert len(decision["evidence_sha256"]) == 64
     assert "accepted" in report_path.read_text(encoding="utf-8").lower()
+
+
+@pytest.mark.parametrize("domain", ("matched_benchmark", "services", "artifacts", "quality_families", "ablations"))
+@pytest.mark.parametrize("invalid", [True, "present", [{"status": "passed"}]], ids=["flag", "text", "list"])
+def test_gate_refuses_nonobject_required_evidence(domain, invalid):
+    evidence = _complete_evidence()
+    evidence[domain] = invalid
+
+    result = throughput_remediation_rollout_gate(evidence)
+
+    assert result.accepted is False
+    assert result.failures == [f"evidence_invalid:{domain}"]
+    assert result.metrics["evidence_complete"] is False
