@@ -14881,3 +14881,192 @@ def test_reviewed_llama_checkpoint_relocation_refuses_changed_inputs_without_sea
     assert not (output / "receipt.json").exists()
     assert pair.torch.equal(pair.torch.get_rng_state(), entry_rng)
     assert all(path.read_bytes() == body for path, body in pair.originals.items())
+
+
+def _reviewed_llama_bounded_prefill_rows(fixture, variants):
+    rows, _ = _reviewed_llama_shared_prefix_rows(fixture, 1024, variants)
+    tokenizer = fixture.backend.tokenizer
+    for row in rows:
+        source = json.loads(row["source_wire"])
+        source["source_text"] += " A report must remain filed for this fixture." * 8
+        row["source_wire"] = worker._json_bytes(source).decode()
+        row["source_token_ids"] = [tokenizer.bos_token_id,
+            *tokenizer.encode(row["source_wire"]), tokenizer.eos_token_id]
+    frames = [_reviewed_chatml_native_test_frame(fixture.frontend, row["source_wire"]) for row in rows]
+    assert all(1024 + 256 < len(frame) < fixture.backend.max_sequence_tokens - 2 for frame in frames)
+    assert frames[0][:1024] == frames[1][:1024] and frames[0][1024] != frames[1][1024]
+    return rows, frames
+
+
+def test_reviewed_llama_bounded_prefill_keeps_complete_frames_and_emits_only_after_final_chunk(
+        reviewed_llama_shared_prefix_fixture):
+    import weakref
+
+    fixture = reviewed_llama_shared_prefix_fixture
+    backend = fixture.backend
+    rows, frames = _reviewed_llama_bounded_prefill_rows(fixture, "ABB")
+    assert frames[1] == frames[2]
+    options = {"max_output_tokens": 3, "execution_guard": lambda: None,
+               "conditioning_profile": "chatml-complete-legal-ir/v1"}
+    before = backend.snapshot_checkpoint()
+    expected = backend.generate_batch(rows, generation_profile="builtin-llama-dynamic-kv/v1", **options)
+    assert all(len(row["generated_token_ids"]) == 3 and len(frame) > 256
+        for row, frame in zip(expected, frames, strict=True))
+    assert backend.snapshot_checkpoint() == before
+    calls, cache_refs, nonemitting_rows = [], [], []
+
+    def observe(module, args, kwargs):
+        cache = kwargs["past_key_values"]
+        row = next((index for index, ref in enumerate(cache_refs) if ref() is cache), None)
+        if row is None:
+            row = len(cache_refs)
+            cache_refs.append(weakref.ref(cache))
+        calls.append((row, cache.get_seq_length(), kwargs["input_ids"].tolist()[0],
+            kwargs["position_ids"].tolist()[0], kwargs["attention_mask"].tolist()[0]))
+
+    def set_intermediate_eos(module, args, output):
+        row, position, inputs, _, _ = calls[-1]
+        if position + len(inputs) < len(frames[row]):
+            # The real native forward ran. EOS here must never become an output
+            # token because this chunk has seen only part of the source frame.
+            output.logits.zero_()
+            output.logits[0, -1, backend.tokenizer.eos_token_id] = 1
+            nonemitting_rows.append(row)
+
+    pre = backend.model.register_forward_pre_hook(observe, with_kwargs=True)
+    post = backend.model.register_forward_hook(set_intermediate_eos)
+    try:
+        result = backend.generate_batch(rows, generation_profile="builtin-llama-bounded-prefill-kv/v1", **options)
+    finally:
+        pre.remove()
+        post.remove()
+
+    assert result == expected
+    assert set(nonemitting_rows) == {0, 1}
+    assert len(cache_refs) == 3 and all(ref() is None for ref in cache_refs)
+    forwards = iter(calls)
+    for row, (frame, offset) in enumerate(zip(frames, [0, 1024, len(frames[2]) - 1], strict=True)):
+        for start in range(offset, len(frame), 256):
+            end = min(start + 256, len(frame))
+            assert next(forwards) == (row, start, frame[start:end], list(range(start, end)), [1] * end)
+        tokens = expected[row]["generated_token_ids"]
+        assert next(forwards) == (row, len(frame), [tokens[1]], [len(frame)], [1] * (len(frame) + 1))
+    assert next(forwards, None) is None
+    assert backend.snapshot_checkpoint() == before
+
+
+@pytest.mark.parametrize("expires_after_full_prefill", [False, True], ids=["between-chunks", "after-final-chunk"])
+def test_reviewed_llama_bounded_prefill_deadline_discards_would_be_donor(
+        reviewed_llama_shared_prefix_fixture, monkeypatch, expires_after_full_prefill):
+    from types import SimpleNamespace
+    import weakref
+
+    fixture = reviewed_llama_shared_prefix_fixture
+    backend = fixture.backend
+    rows, frames = _reviewed_llama_bounded_prefill_rows(fixture, "AB")
+    before = backend.snapshot_checkpoint()
+    options = {"max_output_tokens": 3, "execution_guard": lambda: None,
+               "conditioning_profile": "chatml-complete-legal-ir/v1"}
+    expected = backend.generate_batch(rows[1:], generation_profile="builtin-llama-dynamic-kv/v1", **options)
+    threshold = len(frames[0]) if expires_after_full_prefill else 1024
+    first_cache = None
+    forwards = []
+    expired = False
+
+    def observe(module, args, kwargs):
+        nonlocal first_cache
+        cache = kwargs["past_key_values"]
+        if first_cache is None:
+            first_cache = weakref.ref(cache)
+        forwards.append((first_cache() is cache, cache.get_seq_length(), kwargs["input_ids"].shape[-1]))
+
+    def expire(module, args, output):
+        nonlocal expired
+        is_first, prior, width = forwards[-1]
+        if is_first and prior + width >= threshold:
+            expired = True
+
+    pre = backend.model.register_forward_pre_hook(observe, with_kwargs=True)
+    post = backend.model.register_forward_hook(expire)
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(worker, "time", SimpleNamespace(monotonic=lambda: 2.0 if expired else 0.0))
+            actual = backend.generate_batch(rows, generation_profile="builtin-llama-bounded-prefill-kv/v1",
+                max_generation_seconds=1.0, **options)
+    finally:
+        pre.remove()
+        post.remove()
+
+    assert actual[0]["id"] == rows[0]["id"]
+    assert actual[0]["generated_token_ids"] == [backend.tokenizer.bos_token_id]
+    assert actual[0]["outcome"] == "incomplete" and actual[0]["reason"] == "generation_time_limit_without_eos"
+    assert actual[0]["candidate"] is actual[0]["generated_text"] is None
+    assert actual[1:] == expected
+    first = [(start, width) for is_first, start, width in forwards if is_first]
+    assert first == [(start, min(256, len(frames[0]) - start)) for start in range(0, threshold, 256)]
+    assert next((start, width) for is_first, start, width in forwards if not is_first) == (0, 256)
+    assert first_cache() is None
+    assert backend.snapshot_checkpoint() == before
+
+
+@pytest.mark.parametrize("damage", ["denied", "cache-shape", "model-epoch"])
+def test_reviewed_llama_bounded_prefill_refuses_chunk_boundary_faults_and_restores_pair(
+        reviewed_llama_shared_prefix_fixture, damage):
+    fixture = reviewed_llama_shared_prefix_fixture
+    backend = fixture.backend
+    rows, _ = _reviewed_llama_bounded_prefill_rows(fixture, "AB")
+    before = backend.snapshot_checkpoint()
+    denial = PermissionError("the existing owner denied further decoder work")
+    forwarded = []
+
+    def after_chunk(module, args, kwargs, output):
+        forwarded.append(kwargs["input_ids"].shape[-1])
+        if damage == "cache-shape":
+            layer = output.past_key_values.layers[0]
+            layer.keys = layer.keys[..., :-1, :]
+        elif damage == "model-epoch":
+            next(module.parameters()).data.view(-1)[0].add_(1)
+
+    def execution_guard():
+        if damage == "denied" and forwarded:
+            raise denial
+
+    hook = backend.model.register_forward_hook(after_chunk, with_kwargs=True)
+    try:
+        with pytest.raises(PermissionError if damage == "denied" else worker.TrainingJobValidationError) as caught:
+            backend.generate_batch(rows[:1], max_output_tokens=3, execution_guard=execution_guard,
+                generation_profile="builtin-llama-bounded-prefill-kv/v1",
+                conditioning_profile="chatml-complete-legal-ir/v1")
+        if damage == "denied":
+            assert caught.value is denial
+    finally:
+        hook.remove()
+
+    assert forwarded == [256]
+    assert backend.snapshot_checkpoint() == before
+
+
+def test_reviewed_llama_bounded_prefill_checks_all_full_frames_before_any_forward(
+        reviewed_llama_shared_prefix_fixture):
+    fixture = reviewed_llama_shared_prefix_fixture
+    backend = fixture.backend
+    rows, _ = _reviewed_llama_bounded_prefill_rows(fixture, "AB")
+    source = json.loads(rows[1]["source_wire"])
+    source["source_text"] += " Keep the second filing exception in the prompt."
+    rows[1]["source_wire"] = worker._json_bytes(source).decode()
+    rows[1]["source_token_ids"] = [backend.tokenizer.bos_token_id,
+        *backend.tokenizer.encode(rows[1]["source_wire"]), backend.tokenizer.eos_token_id]
+    frames = [_reviewed_chatml_native_test_frame(fixture.frontend, row["source_wire"]) for row in rows]
+    budget = backend.max_sequence_tokens - len(frames[1]) + 2
+    assert budget > 2 and len(frames[0]) + budget - 1 <= backend.max_sequence_tokens
+    before = backend.snapshot_checkpoint()
+    hook = backend.model.register_forward_pre_hook(
+        lambda *args, **kwargs: pytest.fail("the over-capacity second row allowed an earlier chunk to run"))
+    try:
+        with pytest.raises(worker.TrainingJobValidationError, match="full generation budget"):
+            backend.generate_batch(rows, max_output_tokens=budget, execution_guard=lambda: None,
+                generation_profile="builtin-llama-bounded-prefill-kv/v1",
+                conditioning_profile="chatml-complete-legal-ir/v1")
+    finally:
+        hook.remove()
+    assert backend.snapshot_checkpoint() == before

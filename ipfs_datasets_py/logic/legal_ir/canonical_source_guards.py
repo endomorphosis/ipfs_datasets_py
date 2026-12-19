@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+from bisect import bisect_right
 from collections.abc import Iterable, Mapping
 
 SCHEMA = "canonical-source-guard-analysis/v1"
@@ -734,6 +735,55 @@ def unresolved_modal_disjunction_spans(
             if len(scopes) == MAX_DIAGNOSTICS:
                 return None
             scopes.append(span)
+    return tuple(scopes)
+
+
+_FRONTED_TEMPORAL_ANCHOR = re.compile(
+    r"(?:\A|(?<=;))\s*(?:and\s+)?(?P<cue>(?:immediately\s+)?(?:after|before))\s+",
+    re.IGNORECASE,
+)
+
+
+def unresolved_fronted_temporal_modal_spans(source: str) -> tuple[tuple[int, int], ...] | None:
+    """Locate fronted event clauses with separate anchor and operative modals."""
+    if not re.search(r"\b(?:after|before)\b", source, re.I):
+        return ()
+
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import (
+        _duty_top_level_offsets, _EXPLICIT_MODAL_HEAD_RE, _legal_sentence_spans,
+    )
+
+    scopes: list[tuple[int, int]] = []
+    for _, sentence_start, sentence_end in _legal_sentence_spans(source):
+        raw = source[sentence_start:sentence_end]
+        cues = list(_FRONTED_TEMPORAL_ANCHOR.finditer(raw))
+        if not cues:
+            continue
+        top_level = _duty_top_level_offsets(raw)
+        boundaries = [index for index, char in enumerate(raw) if char == ";" and index in top_level]
+        boundaries.append(len(raw))
+        for cue in cues:
+            start = cue.start("cue")
+            if start not in top_level:
+                continue
+            end = boundaries[bisect_right(boundaries, start)]
+            comma = next((index for index in range(cue.end(), end)
+                          if raw[index] == "," and index in top_level), None)
+            if comma is None:
+                continue
+            anchor = _EXPLICIT_MODAL_HEAD_RE.match(raw, cue.end(), comma)
+            tail = comma + 1
+            while tail < end and raw[tail].isspace():
+                tail += 1
+            operative = _EXPLICIT_MODAL_HEAD_RE.match(raw, tail, end)
+            if not all(
+                head is not None and head.start("modal") in top_level and raw[head.end():boundary].strip()
+                for head, boundary in ((anchor, comma), (operative, end))
+            ):
+                continue
+            if len(scopes) == MAX_DIAGNOSTICS:
+                return None
+            scopes.append((sentence_start + start, sentence_start + end))
     return tuple(scopes)
 
 

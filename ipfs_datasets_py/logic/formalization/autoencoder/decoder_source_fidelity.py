@@ -260,7 +260,7 @@ def _checked_report(report):
 
 
 def compare_nonregression(candidate, baseline, incumbent=None):
-    """Require each length/facet to retain its score; external loss ranks survivors.
+    """Retain each exact case and every length/facet score before loss ranking.
 
     This comparison neither authenticates reports nor selects weights. It returns
     whether scores satisfy a declared constraint and whether any score improved.
@@ -278,6 +278,12 @@ def compare_nonregression(candidate, baseline, incumbent=None):
     identity = ("evaluation_sha256", "codec_sha256", "validator_id", "output_limit", "control")
     for label, reference in references:
         _require(all(candidate[key] == reference[key] for key in identity), "comparison evaluation identity differs")
+        _require(len(candidate["rows"]) == len(reference["rows"]), "comparison case coverage differs")
+        for case, prior_case in zip(candidate["rows"], reference["rows"], strict=True):
+            _require(all(case[key] == prior_case[key] for key in ("id", "target_sha256", "clause_count")),
+                     "comparison case identity differs")
+            if prior_case["counts"]["ordered_exact"] and not case["counts"]["ordered_exact"]:
+                reasons.append(f"{label}/case={case['id']}/ordered_exact regressed")
         _require(set(candidate["by_length"]) == set(reference["by_length"]), "comparison clause lengths differ")
         for length, bucket in candidate["by_length"].items():
             previous = reference["by_length"][length]

@@ -1410,6 +1410,7 @@ def _project_source_legal_norms(
         _local_span,
         _quoted_mask,
         subject_exception_spans,
+        unresolved_fronted_temporal_modal_spans,
         unrepresented_deontic_operator_spans,
         unresolved_modal_disjunction_spans,
         wrapped_scope_limit_end,
@@ -1424,6 +1425,14 @@ def _project_source_legal_norms(
             norm=None, norm_index=None, source_span=(0, len(source)),
         ),)
     disjunction_ends = [end for _, end in disjunctions]
+    fronted_temporal_scopes = unresolved_fronted_temporal_modal_spans(source)
+    if fronted_temporal_scopes is None:
+        return (), (_UnsupportedProjection(
+            code="source.fronted_temporal_modal_scope_overflow",
+            message="Fronted temporal modal scopes exceed the source diagnostic bound.",
+            norm=None, norm_index=None, source_span=(0, len(source)),
+        ),)
+    fronted_temporal_ends = [end for _, end in fronted_temporal_scopes]
     modifier_spans = unresolved_duration_spans(source)
     if len(modifier_spans) > MAX_DIAGNOSTICS:
         return (), (_UnsupportedProjection(
@@ -1434,13 +1443,14 @@ def _project_source_legal_norms(
     modifier_ends = [end for _, end, _ in modifier_spans]
     modified_norms: set[int] = set()
     disjunctive_norms: set[int] = set()
+    fronted_temporal_norms: set[int] = set()
     # A wrapped name can start a new parser segment after its exclusion
     # cue. Bind through the original operator, never the surname alone.
     excluded_modals = {span[2] for span in subject_exception_spans(source).values()}
     excluded_norms: set[int] = set()
     quoted_norms: dict[int, tuple[int, int]] = {}
     wrapped_scope_norms: dict[int, tuple[int, int]] = {}
-    owned = list(disjunctions)
+    owned = [*disjunctions, *fronted_temporal_scopes]
     for index, norm in enumerate(norms):
         data = _norm_data(norm)
         record_span = _local_span(data.get("source_span"), len(source))
@@ -1456,6 +1466,11 @@ def _project_source_legal_norms(
             first = bisect_right(disjunction_ends, begin)
             if first < len(disjunctions) and disjunctions[first][0] < finish:
                 disjunctive_norms.add(index)
+        if fronted_temporal_scopes:
+            begin, finish = record_span or (0, len(source))
+            first = bisect_right(fronted_temporal_ends, begin)
+            if first < len(fronted_temporal_scopes) and fronted_temporal_scopes[first][0] < finish:
+                fronted_temporal_norms.add(index)
         local_source = data.get("source_text")
         if record_span is None or not isinstance(local_source, str) or not local_source:
             continue
@@ -1522,6 +1537,14 @@ def _project_source_legal_norms(
     )
     observations.extend(
         _UnsupportedProjection(
+            code="source.unrepresented_fronted_temporal_modal_scope",
+            message="The flat IR cannot preserve a fronted event anchor and its operative duty.",
+            norm=None, norm_index=None, source_span=span,
+        )
+        for span in fronted_temporal_scopes
+    )
+    observations.extend(
+        _UnsupportedProjection(
             code=f"typed_deontic.{reason}",
             message=_duration_diagnostic(reason),
             norm=None, norm_index=None, source_span=(start, end),
@@ -1544,7 +1567,7 @@ def _project_source_legal_norms(
             )
             for span in unrepresented
         )
-    withheld = disjunctive_norms.union(quoted_norms, modified_norms, wrapped_scope_norms)
+    withheld = disjunctive_norms.union(fronted_temporal_norms, quoted_norms, modified_norms, wrapped_scope_norms)
     return (
         tuple(item for item in projected if item.norm_index not in withheld),
         tuple(item for item in existing if item.norm_index not in withheld) + tuple(observations),

@@ -2332,6 +2332,42 @@ def test_partial_compiler_withholds_ambiguous_fronted_modal_coordination():
             if issue.code == "source.unrepresented_deontic_operator"} == {"must", "shall"}
 
 
+@pytest.mark.parametrize("connector,separator", [
+    ("after", " "),
+    ("before", " "),
+    ("immediately after", "\r\n "),
+])
+def test_fronted_temporal_modal_anchors_cannot_become_flat_duties(connector, separator):
+    affected = f"{connector.capitalize()} the clerk shall sign the notice,{separator}the officer shall file the receipt"
+    source = f"Résumé. {affected}. The bureau shall post a copy."
+    vocabulary = _vocabulary(
+        actors=(f"{connector} the clerk", "clerk", "officer", "bureau"),
+        actions=("sign", "file", "post"), objects=("the notice", "the receipt", "a copy"),
+    )
+    compiler = TypedDeonticCanonicalCompiler()
+    strict = compiler.compile(_request(source, vocabulary=vocabulary))
+    assert strict.status is OperationStatus.ABSTAINED
+    assert strict.canonical_ir is None
+    partial = compiler.compile(_request(source, vocabulary=vocabulary, allow_explicit_partial=True))
+    assert partial.status is OperationStatus.SUCCESS
+    assert partial.canonical_ir.rules == (CanonicalRule("O", "bureau", "post", "a copy"),)
+    for result in (strict, partial):
+        issue, = [row for row in result.unsupported_semantics
+                  if row.code == "source.unrepresented_fronted_temporal_modal_scope"]
+        assert source[issue.start:issue.end] == affected
+
+
+@pytest.mark.parametrize("source", [
+    "The clerk shall sign the notice within five days.",
+    "After May 5, the bureau shall post a copy.",
+    "The board shall file the label “Permit A; after the clerk shall sign, the officer shall file”.",
+])
+def test_fronted_temporal_modal_guard_leaves_dates_deadlines_and_quoted_titles(source):
+    from ipfs_datasets_py.logic.legal_ir.canonical_source_guards import unresolved_fronted_temporal_modal_spans
+
+    assert unresolved_fronted_temporal_modal_spans(source) == ()
+
+
 def test_uncovered_modal_keeps_explicit_partial_recompilation_out_of_admission():
     from ipfs_datasets_py.logic.bridge.recompilation import evaluate_semantic_recompilation_gate
     from ipfs_datasets_py.logic.integration.reasoning.legal_ir_canonical_pipeline import (

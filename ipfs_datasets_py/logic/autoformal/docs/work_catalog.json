@@ -42206,6 +42206,17 @@
       "root": "artifact_workspace",
       "scope": "Verified full CPU BF16 135M pair relocation and 2 matched fictional inference arms. Checked occurrence archive receipt custody with 16 current CLI controls.",
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "evidence_ordinal": 743,
+      "id": "smollm-llama-bounded-prefill-v1-20261219",
+      "observed_bytes": 7334,
+      "observed_sha256": "fecc522892fefcb5e739001958bed8113bc97b828e3de4a23b0f498e3c4fe1a9",
+      "path": "/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/bounded-llama-prefill-20261219-v1.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "Existing CPU BF16 Llama profile bounded prefill, 85 local tests, exact zero-step reimport, and 1 verified managed fictional inference arms.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
     }
   ]
 }

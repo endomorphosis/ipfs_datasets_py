@@ -5301,3 +5301,13 @@ The archived 8,192-position BF16 checkpoint reloaded under the receiving backend
 | Compact source examples | 0 | 3 | 0 | 81 | 90.41 |
 
 The full-context run stopped at the 3,072 MiB resident-memory limit during the first 4,179-token prefill, before a row returned. A full matched comparison requires a full-context run that completes within the existing resource profile. Real reviewed training and held-out generalization remain unverified.
+
+### Bounded CPU prefill on the archived zero-step 135M pair
+
+The managed reimport retained all 134,515,008 parameters, the empty optimizer, and CPU RNG. Fictional inference used the new bounded prefill policy with the original per-case deadline, generation ceilings and 3,072 MiB resident memory limit.
+
+| Inference context | Complete | Incomplete | Invalid | Physical forwards | Peak sampled RSS (MiB) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Source only | 0 | 2 | 1 | 239 | 2445.1 |
+
+The rich arm lacks a verified complete observation in this run. The host did not show enough qualifying headroom to dispatch compact source examples, full permitted training context. Independent review of statutory meaning and comparative model quality remain open.

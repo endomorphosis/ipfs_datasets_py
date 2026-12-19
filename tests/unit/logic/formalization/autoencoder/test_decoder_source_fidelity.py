@@ -241,6 +241,38 @@ def test_improvement_one_length_cannot_pay_for_other_length_regression():
     assert any("length=2" in reason for reason in comparison["reasons"])
 
 
+@pytest.mark.parametrize("guarded_by", ["baseline", "incumbent"])
+def test_same_length_gain_cannot_replace_a_previously_exact_case(guarded_by):
+    rows, predictions, codec = inputs(gold=[[rule("Clerk")], [rule("Officer")]])
+    vocabulary = codec["target_vocabulary"]
+    wrong_token = len(vocabulary)
+    vocabulary.append(text({"rules": [rule("Treasurer")]}))
+    prior_predictions = deepcopy(predictions)
+    prior_predictions[1]["token_ids"] = [wrong_token]
+    prior = score(rows, prior_predictions, codec)
+    candidate_predictions = deepcopy(predictions)
+    candidate_predictions[0]["token_ids"] = [wrong_token]
+    candidate = score(rows, candidate_predictions, codec)
+    assert prior["evaluation_sha256"] == candidate["evaluation_sha256"]
+    assert prior["by_length"] == candidate["by_length"]
+
+    if guarded_by == "incumbent":
+        baseline_predictions = deepcopy(predictions)
+        for prediction in baseline_predictions:
+            prediction["token_ids"] = [wrong_token]
+        baseline = score(rows, baseline_predictions, codec)
+        comparison = subject.compare_nonregression(candidate, baseline, incumbent=prior)
+    else:
+        comparison = subject.compare_nonregression(candidate, prior)
+    assert comparison["accepted"] is False
+    assert comparison["strict_progress"] is False
+    assert comparison["reasons"] == [guarded_by + "/case=row-0/ordered_exact regressed"]
+
+    improvement = score(rows, predictions, codec)
+    result = subject.compare_nonregression(improvement, prior)
+    assert result["accepted"] and result["strict_progress"]
+
+
 def test_every_facet_guard_can_reject_without_aggregate_exact_change():
     gold=rule();wrong_actor=rule("Other");wrong_action=rule(action="destroy")
     rows,predictions,codec=inputs(gold=[[gold],[gold]],actual=[[wrong_actor],[wrong_action]])

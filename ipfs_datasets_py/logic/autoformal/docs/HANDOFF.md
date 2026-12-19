@@ -13917,6 +13917,10 @@ Frozen retrieval diagnostics with pinned evaluation judgments now report hit rat
 
 Feedback ablations now require comparable recorded sample counts before treating family metrics as paired, and flag observed compiler family loss from unequal supports separately from an observed regression. The saved fixture previously averaged two loss differences, including one from a smaller candidate panel. It now reports the one comparable repeat and refuses update evidence for the affected comparison. The historical v2 report calculation remains reproducible, and 12 local saved-evidence controls passed.
 
+Flat compilation now withholds a fronted before or after clause when the anchor and operative duty each carry a modal. It records the exact source interval and retains separately bound duties in a partial result. Compound retry previously produced a fictional duty for the actor “after the officer”. Ordinary deadlines, date prefixes and quoted titles remain supported within their existing scopes. All 888 compiler, parser and round-trip software checks passed.
+
+The source-fidelity checkpoint comparison keeps every case that was already ordered-exact in the baseline or incumbent. An exact gain on a different case of the same clause count can no longer hide a loss. Per-length and per-facet guards remain in effect, and saved score reports retain their original schema. Both substitutions passed on the old guard. All 193 local scorer, source-context and benchmark-contract tests passed with the paired check.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer
@@ -14762,3 +14766,21 @@ The full-context run stopped at the 3,072 MiB resident-memory limit during the f
 ### Preserve checked occurrence archive custody in release receipts
 
 A successful physical V4 closure receipt now pairs the exact checked occurrence archive SHA-256 with the regenerated occurrence CID. A selected canonical null archive fails before replay. The same 16 local checks passed on the isolated `e9409852` and `c1a78e3e` bases. The pinned historical replay preserved three conditional occurrences, 30 declarations, and zero training and gold masks. Current replay still refuses stale review evidence.
+
+### Bounded prefill for full decoder prompts
+
+`builtin-llama-bounded-prefill-kv/v1` runs CPU BF16 eager Llama prefill in chunks of at most 256 positions while preserving the full tokens, masks, positions, cache checks and existing per-case deadline. An interrupted prefill returns an incomplete case and cannot be reused as a shared-prefix donor. The saved-artifact reader checks the exact profile. All 85 worker, saved-artifact and inference tests passed in the implementation checkout and on the integrated main base.
+
+The exact archived 135M model and optimizer passed a managed reimport. All 272 model tensor-storage blocks and optimizer RNG bytes matched. The reimport performed zero model forwards and zero optimizer steps. Nine checkpoint files were read back byte for byte from Publicus/legal-ir-autoencoder at `021fc58fe336d6ceff76e21b391bbdbff2f63418`. Each dispatched arm used the same three signed fictional held-out inputs and unchanged limits.
+
+| Inference context | Complete | Incomplete | Invalid | Physical forwards | Peak sampled RSS (MiB) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Source only | 0 | 2 | 1 | 239 | 2445.1 |
+
+The rich arm lacks a verified complete observation in this run. The host did not show enough qualifying headroom to dispatch compact source examples, full permitted training context. Independent review of statutory meaning and comparative model quality remain open.
+
+### Retained checked corpus evidence under a later review
+
+The release coordinator evaluates the current signed review at the selected clock and replays the archived review at its original clock using the same trust and dependency inputs. It rejects clock rollback and attaches the archived conditional evidence only when the original provenance, proof profiles and corpus rows still match. The original archive stays distinct from the current review observation.
+
+Local qualification covered 32 distinct cases, including signed fictional physical replay in both grouping orders, clock rollback, and archive pin and proof-profile checks. The fixture used an authored archive projection. Live Lean compilation and statutory review remain pending for this change.
