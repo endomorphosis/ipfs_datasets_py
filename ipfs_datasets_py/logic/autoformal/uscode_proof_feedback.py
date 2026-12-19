@@ -4961,12 +4961,41 @@ _RESERVATION_RULE = ("Exclude a decline in new or prior two-way exactness or an 
                      "and mean validation log loss across cohorts and directions. Prefer the first arm in a tie.")
 
 
-def _reservation_rank(arms):
-    """Guard both grammars. A shorter prediction does not compensate for a missing role."""
+_RESERVATION_CASE_RULE = _RESERVATION_RULE + " Preserve every prior two-way exact case."
+
+
+def _reservation_retained_cases(rows, predictions, counts):
+    """Bind prior exactness to the original ordered occurrence population."""
+    require(type(predictions) is list and len(predictions)==len(rows)==counts["readings"]
+            and len({row["id"] for row in rows})==len(rows), "different reservation retention roster")
+    exact = set()
+    for row, forecast in zip(rows,predictions,strict=True):
+        require(type(forecast) is dict and forecast.get("id")==row["id"]
+                and forecast.get("row_sha256")==sha(wire(row)), "different reservation retention roster")
+        encode,decode = forecast.get("encode"),forecast.get("decode")
+        require(all(type(side) is dict and side.get("target_access") is False for side in (encode,decode)),
+                "incomplete or assisted retention forecasts")
+        forward = encode.get("value")==row["term"]
+        inverse = decode.get("value")==row["wording"]
+        both = forward and inverse
+        require(forecast.get("encode_exact") is forward and forecast.get("decode_exact") is inverse
+                and forecast.get("both_exact") is both, "different reservation retention exactness")
+        if both:
+            exact.add(row["id"])
+    require(len(exact)==counts["both_exact"], "different reservation retention exactness count")
+    return exact
+
+
+def _reservation_rank(arms, *, retention_rows=None, retention_predictions=None):
+    """Rank candidate summaries and enforce occurrence retention for current fits."""
     import math
 
     require(set(arms)==set(_RESERVATION_ARMS),"missing comparison arm")
-    scores = {}
+    case_retention = retention_rows is not None
+    require(case_retention == (retention_predictions is not None)
+            and (not case_retention or set(retention_predictions)==set(arms)),
+            "missing reservation retention forecasts")
+    scores, retained = {}, {}
     for name in _RESERVATION_ARMS:
         result = []
         for key in ("validation","retention"):
@@ -4988,10 +5017,15 @@ def _reservation_rank(arms):
             result.append((correct,-wrong,sum(losses)))
         x,y = result
         scores[name] = (x[0],y[0],x[1],y[1],-(x[2]+y[2])/4)
+        if case_retention:
+            retained[name] = _reservation_retained_cases(
+                retention_rows,retention_predictions[name],arms[name]["retention"]["counts"])
     eligible = [name for name,value in scores.items()
-                if all(a>=b for a,b in zip(value[:4],scores["frozen"][:4],strict=True))]
+                if all(a>=b for a,b in zip(value[:4],scores["frozen"][:4],strict=True))
+                and (not case_retention or retained[name]>=retained["frozen"])]
     return dict(winner=max(eligible,key=lambda name:(*scores[name][:2],sum(scores[name][2:4]),scores[name][-1])),
-                eligible=eligible,ranking={k:list(v) for k,v in scores.items()},rule=_RESERVATION_RULE)
+                eligible=eligible,ranking={k:list(v) for k,v in scores.items()},
+                rule=_RESERVATION_CASE_RULE if case_retention else _RESERVATION_RULE)
 
 
 def _reservation_write(folder,name,data):
@@ -5011,9 +5045,10 @@ def _reservation_score(folder,name,model,rows,*,ablation=None,legacy=False):
     return {k:v for k,v in result.items() if k!="predictions"} | {"sha256":pin},result["predictions"]
 
 
-def _reservation_design(source,rehearsal,validation,parent,cohort):
+def _reservation_design(source,rehearsal,validation,parent,cohort,*,selection_rule=_RESERVATION_CASE_RULE):
     from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_aligned as aligned
 
+    require(selection_rule in (_RESERVATION_RULE,_RESERVATION_CASE_RULE), "unknown reservation selection rule")
     train, = pairs._definition_batches(source)
     examples = _reservation_schedule(train,rehearsal)
     tuning = [pairs._instrument_pair(r,d) for r in validation[:8] for d in ("encode","decode")]
@@ -5021,7 +5056,7 @@ def _reservation_design(source,rehearsal,validation,parent,cohort):
                   parent_sha256=parent["descriptor"]["sha256"],parameters=_RESERVATION_FACTORS,
                   reward_weight=0.1,update_rate=0.0001,training_pairs_sha256=sha(aligned._raw(examples)),
                   tuning_pairs_sha256=sha(aligned._raw(tuning)),training_pairs=len(examples),
-                  selected_by=_RESERVATION_RULE,validation_used_for_gradients=False,
+                  selected_by=selection_rule,validation_used_for_gradients=False,
                   canary_read=False,holdout_read=False,**_RESERVATION_LIMITS)
     return train,examples,tuning,design
 
@@ -5079,15 +5114,17 @@ def _reservation_fit(out,source,rehearsal,validation,retention,parent,frames,coh
     models = {"frozen":parent,"adapted":adapted}
     models.update({k:feedback.load_update(v,**options) for k,v in donors.items()})
     _check_tree_blend(models,{k:v["sha256"] for k,v in donors.items()},evidence["choices_sha256"])
-    arms,baseline = {},{}
+    arms,baseline,retention_predictions = {},{},{}
     for name,model in models.items():
         arm = _reservation_profile(name,model)
         for group,rows in (("validation",validation),("retention",retention)):
-            arm[group],_ = _reservation_score(out,name+"-"+group,model,rows)
+            arm[group],predictions = _reservation_score(out,name+"-"+group,model,rows)
+            if group=="retention":
+                retention_predictions[name] = predictions
             if name=="frozen":
                 baseline[group],_ = _reservation_score(out,"inherited-"+group,model,rows,legacy=True)
         arms[name] = arm
-    decision = _reservation_rank(arms)
+    decision = _reservation_rank(arms,retention_rows=retention,retention_predictions=retention_predictions)
     selection = dict(design_sha256=fit_pin,evidence_sha256=pin,comparisons=dict(totals),
         arms=arms,inherited_spelling=baseline,canary_read=False,holdout_read=False,**decision,**_RESERVATION_LIMITS)
     selection_pin = _reservation_write(out,"selection",selection)
@@ -5113,7 +5150,7 @@ def _reservation_strategy_data(train,selected,selection_pin,native):
     return (*native,forecasts,code,paths,attempts,expected,design)
 
 
-def _reservation_evaluate(out,models,groups,partitions,selection,lock,policy,native):
+def _reservation_evaluate(out,models,groups,partitions,selection,lock,policy,native,*,retention):
     """Open protected populations only with the full enrollment, frozen choice and cached policy."""
     from copy import deepcopy
     from . import uscode_definitions as d
@@ -5123,8 +5160,17 @@ def _reservation_evaluate(out,models,groups,partitions,selection,lock,policy,nat
             and file_sha(out/"selection.json")==lock["selection_sha256"]==sha(wire(selection))
             and file_sha(out/"policy.json")==lock["policy_sha256"]==sha(wire(policy))
             and policy["selection_sha256"]==lock["selection_sha256"] and policy["preferred"]==lock["recipe"]
-            and selection["winner"]==lock["winner"]==_reservation_rank(selection["arms"])["winner"]
+            and selection["winner"]==lock["winner"] and selection.get("rule")==_RESERVATION_CASE_RULE
             and set(models)==set(_RESERVATION_ARMS),"invalid reservation lock")
+    retention_predictions = {}
+    for name,arm in selection["arms"].items():
+        summary = arm["retention"]
+        saved = _pinned(out/(name+"-retention.json"),summary["sha256"],canonical=True)
+        require(summary=={k:v for k,v in saved.items() if k!="predictions"} | {"sha256":summary["sha256"]},
+                "different protected reservation retention score")
+        retention_predictions[name] = saved["predictions"]
+    ranked = _reservation_rank(selection["arms"],retention_rows=retention,retention_predictions=retention_predictions)
+    require(all(selection.get(k)==v for k,v in ranked.items()), "invalid reservation retention choice")
     for name,model in models.items():
         arm = selection["arms"][name]
         require(model["descriptor"]["sha256"]==file_sha(Path(model["descriptor"]["path"]))==arm["checkpoint_sha256"]
@@ -5203,7 +5249,7 @@ def train_reservations(*,previous,model,model_sha256,checkpoint_sha256,reservati
     lock = _reservation_lock(selection,selected,selection_pin,cohort_pin,policy_pin,policy)
     lock_pin = _reservation_write(out,"lock",lock)
     frozen = time.monotonic()
-    test = _reservation_evaluate(out,models,groups,partitions,selection,lock,policy,native)
+    test = _reservation_evaluate(out,models,groups,partitions,selection,lock,policy,native,retention=retention)
     require(file_sha(out/"lock.json")==lock_pin and file_sha(out/"selection.json")==selection_pin
             and file_sha(out/"cohort.json")==cohort_pin and file_sha(out/"policy.json")==policy_pin
             and file_sha(reservations/"receipt.json")==reservations_sha256
@@ -5274,21 +5320,26 @@ def _reservation_replay_updates(read, models, design, examples, evidence, keys):
 
 def _reservation_replay_selection(read, models, checks, groups, retention, design, evidence):
     """Repeat deterministic ranking before opening either protected score table."""
-    arms,baseline={},{}
+    arms,baseline,retention_predictions={},{},{}
+    require(design["selected_by"] in (_RESERVATION_RULE,_RESERVATION_CASE_RULE), "unknown archived reservation selection rule")
     for name in _RESERVATION_ARMS:
         model=models[name]
         arm=_reservation_profile(name,model)
         for split,rows in (("validation",groups["validation"]),("retention",retention)):
             saved=checks["arms"][name][split]
-            _reservation_replay_score(model,rows,read("fit/"+name+"-"+split+".json"),saved)
+            predictions = _reservation_replay_score(model,rows,read("fit/"+name+"-"+split+".json"),saved)
+            if split=="retention":
+                retention_predictions[name] = predictions
             arm[split]=saved
             if name=="frozen":
                 baseline[split]=checks["inherited_spelling"][split]
                 _reservation_replay_score(model,rows,read("fit/inherited-"+split+".json"),baseline[split],legacy=True)
         arms[name]=arm
+    scope = dict(retention_rows=retention,retention_predictions=retention_predictions) if (
+        design["selected_by"]==_RESERVATION_CASE_RULE) else {}
     current=dict(design_sha256=sha(wire(design)),evidence_sha256=sha(wire(evidence)),
                  comparisons=evidence["counts"],arms=arms,inherited_spelling=baseline,
-                 canary_read=False,holdout_read=False,**_reservation_rank(arms),**_RESERVATION_LIMITS)
+                 canary_read=False,holdout_read=False,**_reservation_rank(arms,**scope),**_RESERVATION_LIMITS)
     require(wire(checks)==wire(current),"different archived reservation ranking")
     return current
 
@@ -5428,7 +5479,9 @@ def replay_reservation_snapshots(proof, *, proof_sha256, coordinates, coordinate
     require(parent["training"]["final_state_sha256"]==sel["state"], "different inherited decoder")
     groups,rehearsal,retention=_reservation_archive_sources(local,library/"reservations",receipt,previous,parent,spec,read)
     cohort_pin=files["fit/cohort.json"]["sha256"]
-    train,examples,_,design=_reservation_design(groups["train"],rehearsal,groups["validation"],parent,cohort_pin)
+    archived_rule = read("fit/design.json")["selected_by"]
+    train,examples,_,design=_reservation_design(groups["train"],rehearsal,groups["validation"],parent,cohort_pin,
+                                                selection_rule=archived_rule)
     evidence=_reservation_evidence(train,frames,models["adapted"],parent,design,sha(wire(design)))
     require(sha(wire(design))==files["fit/design.json"]["sha256"]
             and sha(wire(evidence))==files["fit/certificates.json"]["sha256"],
