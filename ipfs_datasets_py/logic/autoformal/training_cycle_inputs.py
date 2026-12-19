@@ -843,6 +843,7 @@ def _reviewed_joint_components(observations, row_count, records, dependencies, *
     component_receipts, assessments, unit_ids, occurrences = [], {}, set(), set()
     physical_occurrences, norm_intervals = set(), []
     artifact_observations = {}
+    dependency_units = {}
     pin_observations = {kind: {} for kind in dependencies.PIN_KINDS}
     for component, admitted, receipt, assessment in observations:
         key = component["component_id"]
@@ -861,6 +862,7 @@ def _reviewed_joint_components(observations, row_count, records, dependencies, *
                        "reviewed components have overlapping unit or occurrence identities")
         unit_ids.update(assessed_units)
         occurrences.update(assessed_occurrences)
+        ready_rows = {row["unit_id"]: row for row in receipt["rows"] if row["status"] == "ready"}
         # Admission replay verified the raw source, extracted view and span for
         # every unit. Check those physical coordinates across the entire batch,
         # including unselected units that may govern active rows.
@@ -873,8 +875,11 @@ def _reviewed_joint_components(observations, row_count, records, dependencies, *
             physical_occurrences.add(interval)
             if unit["kind"] == "norm":
                 norm_intervals.append(interval)
-        component_receipts.append(dict(component, receipt=receipt,
-            component_split_guard=_reviewed_decoder_component_split_guard(assessment, records)))
+            # Index all signed units so omission of a row cannot turn an
+            # ambiguous artifact into a unique target.
+            dependency_units.setdefault(unit["ir_artifact_id"], []).append(
+                (key, unit, ready_rows.get(unit["unit_id"])))
+        component_receipts.append(dict(component, receipt=receipt))
         assessments[key] = assessment
     norm_intervals.sort()
     require(all(left[:2] != right[:2] or left[3] <= right[2]
@@ -882,6 +887,10 @@ def _reviewed_joint_components(observations, row_count, records, dependencies, *
                    "overlapping interpretations are not two distinct normative uses")
     require(not any(pin_observations[kind] for kind in ("source", "revision", "definition")),
                    "unsupported dependency pin source/frozen-split mapping in reviewed components")
+    for component in component_receipts:
+        key = component["component_id"]
+        component["component_split_guard"] = _reviewed_decoder_component_split_guard(
+            assessments[key], records, component_id=key, dependency_units=dependency_units)
     return {"schema": _reviewed_cycle_contract(admission_version)["aggregate_schema"], "row_count": row_count,
             "components": component_receipts}, assessments
 
@@ -1744,7 +1753,7 @@ def _reviewed_decoder_tokens(tokenizer, text, contract, maximum, label):
     return [contract["bos_token_id"], *body, contract["eos_token_id"]]
 
 
-def _reviewed_decoder_component_split_guard(assessment, records):
+def _reviewed_decoder_component_split_guard(assessment, records, *, component_id=None, dependency_units=None):
     """Keep the entire currently reviewed component in the training partition.
 
     A complete definition target includes its links to the other normative
@@ -1753,16 +1762,16 @@ def _reviewed_decoder_component_split_guard(assessment, records):
     conflicts; this additional exact-source join includes unselected component
     units too. It never relabels a split or drops target fields to fit a batch.
 
-    Current admission records external references as artifact/version pins,
-    without an external target-unit/source/fold map. Nonempty cross_references
-    anywhere in this assessed component are therefore unsupported here. Internal
-    definition_uses remain intact in every complete nine-field target. This
-    local guard does not establish corpus-wide dependency isolation.
+    A joint replay can resolve a signed cross-reference to the exact reviewed
+    IR request and source revision of a unique active training row in another
+    current component. Single-component and unresolved references are refused.
+    This local join preserves all target fields and makes no corpus-wide
+    dependency isolation claim.
     """
     import hashlib
     units = assessment["units"]
     _reviewed_decoder_need(type(units) is list and bool(units), "complete assessed decoder component required")
-    seen, joined = set(), []
+    seen, joined, links = set(), [], []
     for unit in units:
         _reviewed_decoder_need(type(unit) is dict and type(unit.get("unit_id")) is str
                        and unit["unit_id"] not in seen and type(unit.get("source_text")) is str,
@@ -1773,8 +1782,26 @@ def _reviewed_decoder_component_split_guard(assessment, records):
                        "complete nine-field assessed decoder component target required")
         _reviewed_decoder_need(type(target["cross_references"]) is list,
                        "complete assessed decoder component cross-reference inventory required")
-        _reviewed_decoder_need(not target["cross_references"],
-                       "unsupported external cross-reference source/frozen-split mapping in reviewed component")
+        for reference in target["cross_references"]:
+            artifact_id = reference["dependency_artifact_id"]
+            candidates = () if dependency_units is None else dependency_units.get(artifact_id, ())
+            _reviewed_decoder_need(len(candidates) == 1 and candidates[0][0] != component_id,
+                           "unsupported external cross-reference source/frozen-split mapping in reviewed component")
+            resolved_component, resolved, row = candidates[0]
+            _reviewed_decoder_need(reference["dependency_sha256"] == resolved["relational_request_sha256"],
+                           "external cross-reference target IR commitment differs")
+            _reviewed_decoder_need(reference["version"] == resolved["document_revision"],
+                           "external cross-reference target revision differs")
+            record = records.get(row["id"]) if row is not None else None
+            _reviewed_decoder_need(record is not None and record["assignment"] == "train"
+                           and record["source_sha256"] == row["source_text_sha256"],
+                           "external cross-reference target is absent from active frozen training rows")
+            links.append({"from_unit_id": unit["unit_id"], "dependency_artifact_id": artifact_id,
+                          "dependency_sha256": reference["dependency_sha256"], "version": reference["version"],
+                          "resolved_component_id": resolved_component, "resolved_unit_id": resolved["unit_id"],
+                          "resolved_row_id": row["id"],
+                          "resolved_source_version_cid": resolved["source_version"]["record_cid"],
+                          "resolved_occurrence_cid": row["occurrence_cid"]})
         source_sha = hashlib.sha256(unit["source_text"].encode("utf-8")).hexdigest()
         matches = sorted((record for record in records.values()
                           if record["source_sha256"] == source_sha
@@ -1784,12 +1811,15 @@ def _reviewed_decoder_component_split_guard(assessment, records):
                        "reviewed component dependency crosses a non-training frozen assignment")
         joined.append({"unit_id": unit["unit_id"], "source_text_sha256": source_sha,
                        "history_sample_ids": [record["id"] for record in matches], "assignment": "train"})
-    return {"schema": "reviewed-decoder-component-split-guard/v1",
-            "rule": "all_current_reviewed_component_sources_resolve_only_to_train_history",
-            "units": joined, "component_unit_count": len(joined), "passed": True,
-            "external_cross_reference_count": 0, "external_cross_reference_mapping_supported": False,
-            "corpus_wide_dependency_isolation_proved": False,
-            "assignments_recomputed": False, "target_fields_discarded": False}
+    guard = {"schema": "reviewed-decoder-component-split-guard/v1",
+             "rule": "all_current_reviewed_component_sources_resolve_only_to_train_history",
+             "units": joined, "component_unit_count": len(joined), "passed": True,
+             "external_cross_reference_count": len(links), "external_cross_reference_mapping_supported": bool(links),
+             "corpus_wide_dependency_isolation_proved": False,
+             "assignments_recomputed": False, "target_fields_discarded": False}
+    if links:
+        guard["external_cross_reference_links"] = links
+    return guard
 
 
 def _reviewed_decoder_target_identities(canonical_ir):
