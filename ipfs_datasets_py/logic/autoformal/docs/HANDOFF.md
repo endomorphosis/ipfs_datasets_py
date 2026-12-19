@@ -12918,6 +12918,10 @@ Mixed-replay qualification requires one finite nonnegative gradient observation 
 
 The receipt-bound decoder adapters now select the exact current embedding and worker sources. The local replay compared six retained source conditionings bit for bit and exercised all three adapter preparation and validation paths with zero new model forwards. The 87 producer tests passed. A wrong receipt digest and incompatible archived producer and checkpoint generations still refuse under their original commitments.
 
+The held-out evaluation handoff can retain exact checked declarations and compiled-file identities for its reviewed reference rows. Archived evidence stays on the scoring side and replays under the same current review, sealed component and split. The signed fictional local qualification compiled 10 modules and checked 30 conditional declarations, then joined all three references through the source-only callback and reporting path. The caller must supply the independent archive digest, and the parent checks it before launching a selected child.
+
+The two retained cache-replay cases that lacked inputs in the first local run at `ed4eae2d` now pass with their original 13 authenticated inputs. Cache intake retains 16 unresolved records. The crosswalk preserves 150 historical candidates and leaves the selections empty. Both reports replay byte for byte.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer

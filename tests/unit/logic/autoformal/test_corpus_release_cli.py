@@ -4485,6 +4485,39 @@ def test_training_handoff_requires_independent_checked_archive_pin(raw, pin, dia
             expected_retained_checked_corpus_archive_sha256=pin)
 
 
+@pytest.mark.parametrize(("raw", "pin", "diagnostic"), (
+    (b"archive", None, "paired archive bytes and independent SHA256 required"),
+    (None, "0" * 64, "paired archive bytes and independent SHA256 required"),
+    (b"archive", "0" * 64, "SHA256 mismatch"),
+))
+def test_heldout_handoff_requires_independent_checked_archive_pin(raw, pin, diagnostic):
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+
+    with pytest.raises(ValueError, match=diagnostic):
+        release.prepare_reviewed_corpus_evaluation_handoff_v1(
+            b"", expected_request_sha256=None, current_review=None, bound_component_inputs=None,
+            expected_bound_component_inputs_sha256=None, expected_reviewed_corpus_graph=None,
+            evaluation_binding=None, evaluation_rows=None, split_manifest=None, admission_inputs=None,
+            exposure_records=None, retained_checked_corpus_archive_raw=raw,
+            expected_retained_checked_corpus_archive_sha256=pin)
+
+
+@pytest.mark.parametrize(("archive", "pin", "diagnostic"), (
+    (None, None, "selected checked corpus archive SHA256"),
+    (None, "0" * 64, "checked corpus archive differs from the selected byte identity"),
+    (b"archive", "0" * 64, "checked corpus archive differs from the selected byte identity"),
+))
+def test_heldout_parent_checks_archive_identity_before_dispatch(archive, pin, diagnostic):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_inference as inference
+
+    physical = dict.fromkeys(("request_raw", "expected_request_sha256", "current_review",
+                              "expected_reviewed_corpus_graph", "evaluation_binding"))
+    physical.update(retained_checked_corpus_archive_raw=archive,
+                    expected_retained_checked_corpus_archive_sha256=pin)
+    with pytest.raises(ValueError, match=diagnostic):
+        inference._check_parent_physical_corpus_selection({}, physical)
+
+
 @pytest.mark.parametrize("selection", ["current", "split-blocked", "other-clock", "changed-admission"])
 def test_physical_v4_corpus_row_handoff_requires_the_same_current_training_binding(
         source_bound_physical_context_packet, selection, monkeypatch):

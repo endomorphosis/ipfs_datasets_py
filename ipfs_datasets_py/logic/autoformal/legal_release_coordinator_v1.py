@@ -3912,6 +3912,18 @@ def _replay_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
     return report
 
 
+def _decode_retained_checked_corpus_archive(raw, expected_sha256):
+    _need((raw is None) == (expected_sha256 is None),
+          "paired archive bytes and independent SHA256 required")
+    if raw is None:
+        return None
+    from .legal_corpus_definition_use_lake_v2 import decode_parent_replay_value_v1
+
+    decoded = decode_parent_replay_value_v1(raw, expected_payload_sha256=expected_sha256)
+    _need(type(decoded) is dict, "closed checked corpus archive required")
+    return decoded
+
+
 def prepare_reviewed_corpus_training_handoff_v1(request_raw, *, expected_request_sha256,
         current_review, bound_component_inputs, expected_bound_component_inputs_sha256,
         expected_reviewed_corpus_graph, training_binding, training_rows, split_manifest,
@@ -3932,17 +3944,8 @@ def prepare_reviewed_corpus_training_handoff_v1(request_raw, *, expected_request
     from . import corpus_contracts as contracts
 
     _need(type(include_physical_custody_cross_references) is bool, "explicit boolean physical custody selection required")
-    _need((retained_checked_corpus_archive_raw is None)
-          == (expected_retained_checked_corpus_archive_sha256 is None),
-          "paired archive bytes and independent SHA256 required")
-    checked_archive = None
-    if retained_checked_corpus_archive_raw is not None:
-        from .legal_corpus_definition_use_lake_v2 import decode_parent_replay_value_v1
-
-        checked_archive = decode_parent_replay_value_v1(
-            retained_checked_corpus_archive_raw,
-            expected_payload_sha256=expected_retained_checked_corpus_archive_sha256)
-        _need(type(checked_archive) is dict, "closed checked corpus archive required")
+    checked_archive = _decode_retained_checked_corpus_archive(
+        retained_checked_corpus_archive_raw, expected_retained_checked_corpus_archive_sha256)
 
     fields, prepared = _prepare_reviewed_corpus_consumer_handoff(
         request_raw, expected_request_sha256=expected_request_sha256, current_review=current_review,
@@ -3965,15 +3968,19 @@ def prepare_reviewed_corpus_training_handoff_v1(request_raw, *, expected_request
 def prepare_reviewed_corpus_evaluation_handoff_v1(request_raw, *, expected_request_sha256,
         current_review, bound_component_inputs, expected_bound_component_inputs_sha256,
         expected_reviewed_corpus_graph, evaluation_binding, evaluation_rows, split_manifest,
-        admission_inputs, exposure_records, replay_retained_artifacts=False, retained_paired_cache_files=None):
+        admission_inputs, exposure_records, replay_retained_artifacts=False, retained_paired_cache_files=None,
+        retained_checked_corpus_archive_raw=None, expected_retained_checked_corpus_archive_sha256=None):
     """Attach exact physical corpus provenance to a complete heldout component.
 
     This binds the independently replayed review and frozen split to the
     physical rows, including rows reconstructed from an explicit V4 archive.
-    The existing evaluator owns context validation and scoring.
+    An independently pinned checked archive can attach conditional evidence
+    to each reference occurrence. The evaluator owns context and scoring.
     """
     from . import corpus_contracts as contracts
 
+    checked_archive = _decode_retained_checked_corpus_archive(
+        retained_checked_corpus_archive_raw, expected_retained_checked_corpus_archive_sha256)
     fields, prepared = _prepare_reviewed_corpus_consumer_handoff(
         request_raw, expected_request_sha256=expected_request_sha256, current_review=current_review,
         bound_component_inputs=bound_component_inputs,
@@ -3981,7 +3988,9 @@ def prepare_reviewed_corpus_evaluation_handoff_v1(request_raw, *, expected_reque
         expected_reviewed_corpus_graph=expected_reviewed_corpus_graph, operation="heldout_evaluation",
         consumer_binding=evaluation_binding, consumer_rows=evaluation_rows, split_manifest=split_manifest,
         admission_inputs=admission_inputs, exposure_records=exposure_records,
-        replay_retained_artifacts=replay_retained_artifacts, retained_paired_cache_files=retained_paired_cache_files)
+        replay_retained_artifacts=replay_retained_artifacts,
+        retained_paired_cache_files=retained_paired_cache_files, retained_checked_corpus_archive=checked_archive,
+        checked_archive_sha256=expected_retained_checked_corpus_archive_sha256)
     return contracts.seal_record({
         "schema": "legal-reviewed-corpus-evaluation-handoff/v1", **fields,
         "heldout_evaluation": prepared["heldout_evaluation"],
@@ -4105,7 +4114,7 @@ def _prepare_reviewed_corpus_consumer_handoff(request_raw, *, expected_request_s
                   and checked_row["corpus_row"] == row["verified_corpus_row"]
                   and checked_row["complete_ir_sha256"] == ir_sha256
                   and unit["source_text_sha256"] == row["source_text_sha256"],
-                  "checked corpus occurrence differs from the exact reviewed training row")
+                  f"checked corpus occurrence differs from the exact reviewed {label} row")
             row["checked_occurrence"] = checked_row
         fields["retained_checked_corpus_occurrences"] = {
             "archive_sha256": checked_archive_sha256,

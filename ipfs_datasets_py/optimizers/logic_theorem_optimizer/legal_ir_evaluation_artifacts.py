@@ -1519,13 +1519,18 @@ def _check_saved_physical_corpus_handoff(evidence, admission, references):
 
     need(type(evidence) is dict and set(evidence) == {"receipt", "sha256"})
     try:
-        receipt = contracts.validate_record(evidence["receipt"],
-            schema="legal-reviewed-corpus-evaluation-handoff/v1", fields=(
-                "request_sha256", "reviewed_corpus_graph", "bound_component_identity",
-                "bound_component_inputs_sha256", "admission_assessment_sha256", "admission_inputs_sha256",
-                "input_sha256s", "provenance_kind", "rows", "heldout_evaluation",
-                "reviewed_evaluation_gold_mask", "training_mask", "evaluation_executed",
-                "proof_authority", "corpus_admitted"))
+        offered = evidence["receipt"]
+        archive_key = "retained_checked_corpus_occurrences"
+        with_archive = type(offered) is dict and archive_key in offered
+        fields = (
+            "request_sha256", "reviewed_corpus_graph", "bound_component_identity",
+            "bound_component_inputs_sha256", "admission_assessment_sha256", "admission_inputs_sha256",
+            "input_sha256s", "provenance_kind", "rows", "heldout_evaluation",
+            "reviewed_evaluation_gold_mask", "training_mask", "evaluation_executed",
+            "proof_authority", "corpus_admitted",
+        )
+        receipt = contracts.validate_record(offered, schema="legal-reviewed-corpus-evaluation-handoff/v1",
+            fields=fields + ((archive_key,) if with_archive else ()))
         contracts.require_sha256(receipt["request_sha256"], "physical corpus request SHA256")
         contracts.require_sha256(receipt["bound_component_inputs_sha256"], "physical corpus source inputs SHA256")
         graph = receipt["reviewed_corpus_graph"]
@@ -1534,6 +1539,23 @@ def _check_saved_physical_corpus_handoff(evidence, admission, references):
         contracts.require_sha256(graph["graph_sha256"], "physical corpus graph SHA256")
         for field in ("graph_cid", "current_review_observation_cid"):
             contracts.require_cid(graph[field], field, codecs=("dag-json",))
+        if with_archive:
+            retained = receipt[archive_key]
+            contracts.require_keys(retained, {"archive_sha256", "occurrences_cid", "scope",
+                "retained_packet_sha256", "retained_receipt_sha256", "current_review_observation_cid",
+                "native_execution_performed", "proof_authority", "checked_under_explicit_hypotheses",
+                "formal_assumptions", "source_definition_premise_required", "fixture_only"},
+                "physical corpus checked reference summary")
+            for field in ("archive_sha256", "retained_packet_sha256", "retained_receipt_sha256"):
+                contracts.require_sha256(retained[field], field)
+            contracts.require_cid(retained["occurrences_cid"], "checked occurrences CID", codecs=("dag-json",))
+            need(retained["scope"] == "retained-conditional-observation"
+                 and retained["current_review_observation_cid"] == graph["current_review_observation_cid"]
+                 and retained["native_execution_performed"] is retained["proof_authority"] is False
+                 and retained["checked_under_explicit_hypotheses"]
+                     is retained["source_definition_premise_required"] is True
+                 and type(retained["formal_assumptions"]) is list
+                 and retained["fixture_only"] is (receipt["provenance_kind"] == "fictional_fixture"))
     except ValueError as error:
         raise InvalidEvaluationArtifactError(message) from error
     need(sha256(canonical_dag_json_bytes(receipt)).hexdigest() == evidence["sha256"])
@@ -1550,11 +1572,15 @@ def _check_saved_physical_corpus_handoff(evidence, admission, references):
     need(type(receipt["rows"]) is list
          and len(receipt["rows"]) == len(observed) == len(heldout_units) == len(references))
     identity = {"id", "source_text_sha256", "canonical_ir_sha256"}
+    row_fields = identity | {"verified_corpus_row"}
+    if with_archive:
+        row_fields.add("checked_occurrence")
+    declarations = set()
     fields = {"entry_cid", "record_sha256", "legal_id", "source_cid", "release_point", "manifest_sha256",
               "parquet_path", "parquet_sha256", "repository_id", "revision", "unit_id", "source_version_cid",
               "source_occurrence_cid", "document_revision"}
     for row, expected, unit, reference in zip(receipt["rows"], observed, heldout_units, references, strict=True):
-        need(type(row) is dict and set(row) == identity | {"verified_corpus_row"}
+        need(type(row) is dict and set(row) == row_fields
              and all(row[key] == expected.get(key) for key in identity))
         physical = row["verified_corpus_row"]
         need(type(physical) is dict and set(physical) == fields
@@ -1568,6 +1594,30 @@ def _check_saved_physical_corpus_handoff(evidence, admission, references):
                 contracts.require_sha256(physical[key], key)
             for key in ("entry_cid", "source_cid"):
                 need(validate_entry_cid(physical[key], name=key) == physical[key])
+            if with_archive:
+                checked = row["checked_occurrence"]
+                graph_cids = ("graph_unit_record_cid", "graph_ast_record_cid", "interpretation_record_cid")
+                contracts.require_keys(checked, {"corpus_row", "kind", "complete_ir_sha256",
+                    "checked_declarations", *graph_cids}, "physical corpus checked reference occurrence")
+                need(checked["corpus_row"] == physical and checked["kind"] in ("definition", "norm")
+                     and checked["complete_ir_sha256"] == sha256(
+                         canonical_dag_json_bytes(reference["canonical_ir"])).hexdigest()
+                     and type(checked["checked_declarations"]) is list
+                     and len(checked["checked_declarations"]) >= 5)
+                for field in graph_cids:
+                    contracts.require_cid(checked[field], field, codecs=("dag-json",))
+                for obligation in checked["checked_declarations"]:
+                    contracts.require_keys(obligation, {"declaration", "axiom_dependencies", "compiled_artifact"},
+                                           "physical corpus checked reference declaration")
+                    name, artifact = obligation["declaration"], obligation["compiled_artifact"]
+                    need(type(name) is str and "." in name and name not in declarations
+                         and obligation["axiom_dependencies"] == [])
+                    contracts.require_keys(artifact, {"path", "bytes", "sha256"}, "checked reference compiled artifact")
+                    module = name.rpartition(".")[0].replace(".", "/")
+                    need(artifact["path"] == "compiled/" + module + ".olean"
+                         and type(artifact["bytes"]) is int and artifact["bytes"] > 0)
+                    contracts.require_sha256(artifact["sha256"], "compiled reference artifact SHA256")
+                    declarations.add(name)
         except ValueError as error:
             raise InvalidEvaluationArtifactError(message) from error
 
@@ -1724,11 +1774,15 @@ def evaluate_reviewed_source_span_producer_artifact(*, binding, rows, split_mani
     physical_fields = ("request_raw", "expected_request_sha256", "current_review", "expected_reviewed_corpus_graph",
                        "expected_bound_component_inputs_sha256")
     physical_replay_fields = ("replay_retained_artifacts", "retained_paired_cache_files")
+    checked_archive_fields = ("retained_checked_corpus_archive_raw", "expected_retained_checked_corpus_archive_sha256")
 
     def capture_physical_inputs():
         require(type(physical_corpus_inputs) is dict, "closed physical corpus handoff inputs required")
         replay_fields = set(physical_replay_fields).intersection(physical_corpus_inputs)
-        closed(physical_corpus_inputs, {*physical_fields, *replay_fields, "handoff_raw", "expected_handoff_sha256"},
+        archive_selected = any(key in physical_corpus_inputs for key in checked_archive_fields)
+        archive_fields = checked_archive_fields if archive_selected else ()
+        closed(physical_corpus_inputs, {*physical_fields, *replay_fields, *archive_fields,
+                                       "handoff_raw", "expected_handoff_sha256"},
                "physical corpus handoff inputs")
         supplied = dict(physical_corpus_inputs)
         require(all(type(supplied[key]) is bytes for key in ("request_raw", "handoff_raw"))
@@ -1740,6 +1794,11 @@ def evaluate_reviewed_source_span_producer_artifact(*, binding, rows, split_mani
         require(type(graph) is tuple and len(graph) == 2 and all(type(value) is str for value in graph),
                 "physical corpus handoff requires the independently selected graph")
         supplied["current_review"] = snapshot(supplied["current_review"])
+        if archive_selected:
+            archive_raw, archive_pin = (supplied[name] for name in checked_archive_fields)
+            require(type(archive_raw) is bytes and bool(archive_raw) and type(archive_pin) is str
+                    and re.fullmatch(r"[0-9a-f]{64}", archive_pin) is not None,
+                    "physical corpus checked archive requires exact bytes and independent SHA256")
         if replay_fields:
             from ...logic.autoformal import legal_release_coordinator_v1 as release
 
@@ -1914,8 +1973,10 @@ def evaluate_reviewed_source_span_producer_artifact(*, binding, rows, split_mani
             evidence = {"sha256": digest, "receipt": offered}
             _check_saved_physical_corpus_handoff(evidence, admission, row_copy)
             require(canonical_dag_json_bytes(offered) == raw, "canonical physical corpus handoff bytes required")
-            physical_arguments = {name: inputs[name] for name in (*physical_fields, *physical_replay_fields)
-                                  if name in inputs}
+            physical_arguments = {
+                name: inputs[name] for name in (*physical_fields, *physical_replay_fields, *checked_archive_fields)
+                if name in inputs
+            }
             current = release.prepare_reviewed_corpus_evaluation_handoff_v1(
                 **physical_arguments, bound_component_inputs=bound_component_inputs,
                 evaluation_binding=binding, evaluation_rows=rows, split_manifest=split_manifest,

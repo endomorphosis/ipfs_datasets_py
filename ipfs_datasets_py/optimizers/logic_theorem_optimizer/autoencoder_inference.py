@@ -1239,8 +1239,18 @@ def _check_parent_physical_corpus_selection(request, physical_inputs):
 
     fields = {"request_raw", "expected_request_sha256", "current_review", "expected_reviewed_corpus_graph",
               "evaluation_binding"}
-    if type(physical_inputs) is not dict or set(physical_inputs) != fields:
+    archive_fields = {"retained_checked_corpus_archive_raw", "expected_retained_checked_corpus_archive_sha256"}
+    if type(physical_inputs) is not dict or set(physical_inputs) not in (fields, fields | archive_fields):
         raise ValueError("closed current physical corpus replay inputs required")
+    if archive_fields <= physical_inputs.keys():
+        from ...logic.autoformal.legal_corpus_definition_use_lake_v2 import MAX_PARENT_REPLAY_BYTES
+
+        archive = physical_inputs["retained_checked_corpus_archive_raw"]
+        pin = physical_inputs["expected_retained_checked_corpus_archive_sha256"]
+        contracts.require_sha256(pin, "selected checked corpus archive SHA256")
+        if (type(archive) is not bytes or not 0 < len(archive) <= MAX_PARENT_REPLAY_BYTES
+                or hashlib.sha256(archive).hexdigest() != pin):
+            raise ValueError("checked corpus archive differs from the selected byte identity")
     binding = physical_inputs["evaluation_binding"]
     if type(binding) is not ReviewedSourceSpanConsumerBinding:
         raise ValueError("physical corpus selection requires the selected reviewed consumer binding")
