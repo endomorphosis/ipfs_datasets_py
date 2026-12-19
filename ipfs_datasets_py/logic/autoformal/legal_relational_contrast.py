@@ -1284,6 +1284,19 @@ theorem obligationNotForbidden {c : Context E} {i : Nat → Nat → Prop} {e : E
 end USCodeModal
 '''
 
+def _modal_projection(records):
+    """Compile the seven typed readings in their declared order, without choosing one."""
+    import re
+
+    require(set(records) == set(_MODAL_FORMS), "incomplete modal reading inventory")
+    body = []
+    for key, item in records.items():
+        require(re.fullmatch(r"LegalRelationalAstPreservation\.Instance[0-9a-f]{64}", item["instance"]),
+                "invalid formula module")
+        body.append(f'  | .{key} => {item["instance"]}.formula_0 i t')
+    return _MODAL_LEAN.replace("@TEMPLATES@", "\n".join(body))
+
+
 def modal_proof_source(records, comparison, *, module):
     """Generate native Lean consequences and one proposition per finite interpretation."""
     import re
@@ -1293,15 +1306,12 @@ def modal_proof_source(records, comparison, *, module):
             "missing template or unexpected module")
     require(set(_CUE_READINGS) == set(_MODES.values()) | set(_NEG_MODES.values()) | {"open"} and
             set(comparison["contexts"]) == {"shared", "independent"}, "modal context mismatch")
-    body = []
+    modal = _modal_projection(records)
     for key, item in records.items():
-        require(re.fullmatch(r"LegalRelationalAstPreservation\.Instance[0-9a-f]{64}", item["instance"]),
-                "invalid formula module")
         for ctx in comparison["contexts"].values():
             require(all(ctx["reports"][key][k] == item[k] for k in ("report_sha256", "request_sha256"))
                     and ctx["comparison"]["alternatives"] == list(_MODAL_FORMS), "formula changed")
-        body.append(f'  | .{key} => {item["instance"]}.formula_0 i t')
-    lines = [_MODAL_LEAN.replace("@TEMPLATES@", "\n".join(body)), "namespace USCodeModal"]
+    lines = [modal, "namespace USCodeModal"]
     for label, ctx in comparison["contexts"].items():
         for row, m in zip(ctx["comparison"]["observations"], ctx["interpretations"], strict=True):
             lines.append(_model_proof(row, m, label == "shared"))
@@ -5291,10 +5301,7 @@ def _power_comparisons(frames):
     return reports
 
 
-_POWER_LEAN=r'''
-open USCodeBody USCodeModal USCodeAlternatives USCodeConjunctions USCodeLists
-
-variable {E : Type}
+_POWER_CONTEXT_LEAN = r'''variable {E : Type}
 
 -- Positive, denial and an independently supplied opposing rule remain distinct.
 structure Site where
@@ -5312,11 +5319,13 @@ def together (c : Context E) (rs : List Reading) (t : Nat) :=
 theorem viaProjection (c : Context E) (r : Reading) (t : Nat) (anchor : E) :
     projected r c anchor t ↔ designation c r t := projection r c anchor t
 
-theorem observed (f : Frame) (r : Reading) :
+'''
+_POWER_OBSERVED_LEAN = r'''theorem observed (f : Frame) (r : Reading) :
     designation f.context r 0 ↔ unqualified f r = true :=
   (viaProjection f.context r 0 ()).symm.trans (reflectedSingle f r)
 
-theorem conjuncts (c : Context E) (t : Nat) :
+'''
+_POWER_STATUS_LEAN = r'''theorem conjuncts (c : Context E) (t : Nat) :
     together c [.allowed,.required] t ↔ designation c .allowed t ∧ designation c .required t := by
   constructor
   · intro h
@@ -5424,6 +5433,45 @@ theorem useBridge {m : Mention} {i : InterpretationAt E} {t : Nat} {r : Reading}
     (h : m.linked i t) (listed : r ∈ m.candidates) :
     designation (i.frame m) r t := h.2 r listed
 '''
+_POWER_LEAN = (r'''
+open USCodeBody USCodeModal USCodeAlternatives USCodeConjunctions USCodeLists
+
+''' + _POWER_CONTEXT_LEAN + _POWER_OBSERVED_LEAN + _POWER_STATUS_LEAN)
+_INDEXED_POWER_LEAN = ("namespace IndexedPowers\nopen USCodeBody USCodeModal\nset_option autoImplicit false\n"
+                       + _POWER_CONTEXT_LEAN + _POWER_STATUS_LEAN + "\nend IndexedPowers\n")
+
+
+def _indexed_power_theory(toolchain):
+    """Bundle the status fragment with its deontic FOL and TDFOL preservation goals.
+
+    Import-free assembly for one compiler invocation. There is no observed
+    USLM Frame for a GraphRAG occurrence, so only the conditional fragment
+    is available to callers. No finite interpretation is set here.
+    """
+    from . import uscode_uslm as u
+    import re
+
+    files, paths, records = _modal_templates(toolchain)
+    root = "LegalRelationalAstPreservation"
+    modules = [root + ".Prelude", root + ".Semantics"] + [v["instance"] for v in records.values()]
+    sources = [re.sub(r"^import [A-Za-z0-9_.]+\n", "", files[name.replace(".", "/") + ".lean"], flags=re.M)
+               for name in modules]
+    require(set(records) == set(_MODAL_FORMS) and len(paths) == 5 * len(records),
+            "incomplete status template inventory")
+    book, marker, _ = u._BOOK.partition("structure Book where")
+    require(marker and book.startswith("set_option autoImplicit false"), "unexpected USCodeBody prelude")
+    sources.append(book + "end USCodeBody\n")
+    modal = _modal_projection(records)
+    goals = list(paths)
+    for prefix, source in (("USCodeModal.", modal), ("IndexedPowers.", _INDEXED_POWER_LEAN)):
+        names = re.findall(r"^theorem ([A-Za-z0-9]+)[ {]", source, re.M)
+        goals.extend(prefix + key for key in names)
+        sources.append(source)
+        sources.extend("#print axioms " + prefix + name for name in names)
+    combined = "\n".join(sources) + "\n"
+    require(not re.search(r"^import ", combined, re.M) and
+            len(goals) == len(set(goals)) == combined.count("#print axioms "), "status obligations changed")
+    return combined, goals, records
 
 
 def _ground_powers():
