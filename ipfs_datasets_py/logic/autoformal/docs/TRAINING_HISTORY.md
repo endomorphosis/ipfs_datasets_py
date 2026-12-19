@@ -894,6 +894,27 @@ keeps the original evaluation, lock, proof and checkpoint identities.
 
 ## USLM 119-102 conditional round trips
 
+### Continuing an enumeration checkpoint from the public download
+
+The [two-pass CPU example](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/dee8afb1f9263f49cd32b3d715f6eda74d16feb9/releases/uslm-119-102-files-v1/passages/v1/README.md#train-resume-and-reload) uses the first
+32 enumeration training rows in two disjoint windows. Each pass takes
+two updates of the head. The second starts from the reloaded weights
+of the first with a fresh optimizer. Both output files reproduced the
+previously published [first](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/bc113a0a1a7b79cce6702f366b44039db0b2b97c/releases/uslm-119-102-files-v1/unified/v1/replay/qualification/enumeration/pass1.json)
+and [second](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/bc113a0a1a7b79cce6702f366b44039db0b2b97c/releases/uslm-119-102-files-v1/unified/v1/replay/qualification/enumeration/pass2.json)
+updates exactly. The final decoder loaded the second state and
+reconstructed [the example](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/7d2f9b0d7c5f426cacc4345fcdb1bee6ee6480d4/releases/uslm-119-102-files-v1/passages/v1/example/Compare.txt). This demonstration
+preserves the original checkpoint.
+
+On the first four validation rows, teacher-forced forward and reverse
+losses went from 0.02096 and 0.04601 to 0.02049 and 0.04591 nats per
+token. Both times four constructors and three wordings matched their
+respective targets. This verifies resumption. It gives no evidence of
+a gain in exact reconstruction. The [run record](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/7d2f9b0d7c5f426cacc4345fcdb1bee6ee6480d4/releases/uslm-119-102-files-v1/passages/v1/example/receipt.json)
+retains the unresolved split of the demonstration passage and records
+which training files supplied updates. Exclude `lean_passages` from
+fitting and checkpoint selection.
+
 ### Negative subjects and paired training on CPU
 
 Follow [the pinned v7 training instructions](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/df5bd1857ecd698774bb139e1be06b5f82c0bab3/releases/uslm-119-102-files-v1/unified/v3/README.md#fine-tune-and-reload-the-selected-checkpoint)

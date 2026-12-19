@@ -40,6 +40,13 @@ retains multiple matches and does not use old flags as labels.
 
 ## Self-supervised U.S. Code formalization
 
+[Find a passage in the U.S. Code](docs/guides/uscode_source_coordinates.md#find-a-passage-by-occurrence).
+Open a [plain Lean file](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/7d2f9b0d7c5f426cacc4345fcdb1bee6ee6480d4/releases/uslm-119-102-files-v1/passages/v1/example/Compare.lean) or run the [CPU example](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/dee8afb1f9263f49cd32b3d715f6eda74d16feb9/releases/uslm-119-102-files-v1/passages/v1/README.md) to
+generate it from text, recover the wording and continue training. The
+[reference table](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/69077cf701f2d9d44e00099ce7838cacb5da69d2/README.md#browse-the-declaration-table)
+contains 124,768 distinct constructors. It is separate from the model
+training pairs.
+
 [Run a pretrained model on CPU](docs/guides/uscode_source_coordinates.md#run-the-v7-paired-decoders).
 The [10.3 MB walkthrough](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/df5bd1857ecd698774bb139e1be06b5f82c0bab3/releases/uslm-119-102-files-v1/unified/v3/README.md) reads a sentence, emits a typed Lean
 declaration and reconstructs the wording. [All 16 examples](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/resolve/e458166d08e9a436d23a7627fdc32afe5ab88290/releases/uslm-119-102-files-v1/unified/v3/datasets/examples.jsonl)

@@ -1792,6 +1792,14 @@ process fixture and establish no new native or statutory result.
 
 ## USLM 119-102
 
+Use the [occurrence reader](guides/uscode_source_coordinates.md#find-a-passage-by-occurrence)
+for a specific body part. The two additional evidence entries
+`passage_index_v1` and `public_group_build_v7` pin the reference export
+and the combined 662-module Lean run. Both reuse the same declarations.
+Do not credit an index row as a new result. Preserve empty, competing
+and rule-derived cases. A missing model output stays missing even when
+its saved rule passes Lean.
+
 For USLM 119-102, [start with the v7 profiles](guides/uscode_source_coordinates.md#run-the-v7-paired-decoders).
 Use `unified/v3/downloads-02.json`. The previous inventory passed the
 examples but omitted the ground compiler needed by validation. Fetch

@@ -805,6 +805,88 @@ can change the request fingerprints and theorem names. A matching
 byte count alone cannot transfer proof credit. Keep the original
 records and qualify any new outputs separately.
 
+## Find a passage by occurrence
+
+Use the [public walkthrough](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/dee8afb1f9263f49cd32b3d715f6eda74d16feb9/releases/uslm-119-102-files-v1/passages/v1/README.md) for lookup, inference, training and
+a rebuild from published sources. No archive extraction is required.
+Start with [Title 1 text](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/7d2f9b0d7c5f426cacc4345fcdb1bee6ee6480d4/releases/uslm-119-102-files-v1/passages/v1/example/Compare.txt), its [standalone Lean file](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/7d2f9b0d7c5f426cacc4345fcdb1bee6ee6480d4/releases/uslm-119-102-files-v1/passages/v1/example/Compare.lean)
+and the original [proof module](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/cb076edb151c4381ed1508d8233e6154aee57ef1/releases/uslm-119-102-files-v1/lean/grouped/enumeration/USCodeUSLMEnumeration0001.lean#L7). The [script](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/7d2f9b0d7c5f426cacc4345fcdb1bee6ee6480d4/releases/uslm-119-102-files-v1/passages/v1/example/run.sh) works in a
+fresh Python environment outside a checkout. For a quick table lookup
+with `datasets==5.2.0`, use the pinned 18-configuration release.
+
+```python
+from datasets import load_dataset
+
+rows = load_dataset("Publicus/autoformalization-artifacts", "lean_passages",
+                    split="reference", token=False,
+                    revision="69077cf701f2d9d44e00099ce7838cacb5da69d2")
+assert len(rows) == 124768
+example = next(x for x in rows if x["id"] == "usc01.xml:49" and x["route"] == "enumeration")
+print(example["profile"], example["origin"], example["text"], example["lean"])
+```
+
+With the [manifest](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/cb076edb151c4381ed1508d8233e6154aee57ef1/releases/uslm-119-102-files-v1/passages/v1/manifest.json) and both Title 1 files under
+`passages/v1` in a local directory, use the [reader](../../../formalization/autoencoder/checkpoint_hub.py).
+The CLI also runs as a standalone Python script.
+
+```python
+from pathlib import Path
+from ipfs_datasets_py.logic.formalization.autoencoder.checkpoint_hub import read_passage
+
+index = Path("passages/v1")
+query = "usc01.xml:49:0"
+options = read_passage(index, query)
+assert [c["record"] for c in options["choices"]] == [6, 12]
+assert options["selected"] is None
+result = read_passage(index, query, record=6)
+for key, filename in (("document", "Compare.lean"), ("text", "Compare.txt")):
+    with Path(filename).open("xb") as stream:
+        stream.write(result["selected"][key].encode("utf-8"))
+```
+
+Use the source member name, one-based normalized block and zero-based
+Unicode start. The exclusive stop is in the part TSV. Block numbers
+are local to the pinned source. Record numbers are one-based physical
+lines in the member JSONL. Join by `(route, id)` after concatenation.
+The group lead can differ from the requested address. Record 6 uses
+the enumeration model. Record 12 uses a supplied layout and the
+collection checkpoint. Keep both possibilities.
+
+| Part status | Count out of 771,908 |
+|---|---:|
+| Has at least one exported declaration | 459,032 |
+| Earlier partial coverage only | 272,815 |
+| Still open | 40,061 |
+
+There are 543,513 links and 78,376 parts with multiple choices.
+The reference table contains 124,151 retained predictions and 617
+rule declarations, including failed attempts at model reconstruction.
+The `lean` field is one constructor. Use its grammar's prefix and suffix
+from the manifest for standalone Lean. The `lean_examples` configuration
+below already stores the complete file. Keep the reference table apart
+from profile training and validation data. See [column meanings and
+dispatch](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/dee8afb1f9263f49cd32b3d715f6eda74d16feb9/releases/uslm-119-102-files-v1/passages/v1/README.md#file-format-and-interpretation).
+
+In a [chosen sample](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/cb076edb151c4381ed1508d8233e6154aee57ef1/releases/uslm-119-102-files-v1/passages/v1/standalone.json) of nine examples, a known miss and
+the longest term per route, all 19 standalone files elaborated. The
+[pretrained models](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/cb076edb151c4381ed1508d8233e6154aee57ef1/releases/uslm-119-102-files-v1/passages/v1/replay.json) matched 17 in both directions. At
+`usc39.xml:864:0` the model changed a modal cue. At `usc17.xml:649:0`
+the mixed outline returned an incomplete projection in both directions.
+Both stored terms were rule-derived. Branch reconstruction uses a
+supplied layout. These checks do not measure unseen-task accuracy.
+
+The [combined v7 build](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/e2fcbe20eb7a25d38ba4bccd9a0c14fb8fb2d5e9/releases/uslm-119-102-files-v1/evidence/group-project/v7/README.md) checked 662 modules and emitted
+372,481 axiom reports with 154 warnings in 5,149.55 seconds. The source
+audit checked 1,157 files. Three joint readers and 69 separate readers
+covered the saved outputs. A successful build checks the encoded data
+and theorems under their stated assumptions. It cannot establish the
+governing interpretation. [The exporter](../../corpus_index.py) joins
+module lines, original readbacks, split history and coverage v3–v6.
+An anonymous rebuild reproduced the manifest and all 116 member files.
+See [training history](../TRAINING_HISTORY.md#continuing-an-enumeration-checkpoint-from-the-public-download)
+and the [evidence catalog](../../../../../docs/autoformalization/evidence/legal-ir-uslm-119-102.json)
+for source, model, test and download identities.
+
 ## Run the v7 paired decoders
 
 Start with the [model guide](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/df5bd1857ecd698774bb139e1be06b5f82c0bab3/releases/uslm-119-102-files-v1/unified/v3/README.md) for a Title 2 passage or the

@@ -11872,7 +11872,7 @@
     {
       "id": "uslm-119-102-development",
       "path": "docs/autoformalization/evidence/legal-ir-uslm-119-102.json",
-      "scope": "USLM 119-102 inventory, mixed outlines, negative subjects, source and context ledgers, alternative readings, Lean proof receipts and 16 paired CPU profiles with public inference and training checks. Legal interpretation and corpus acceptance remain open.",
+      "scope": "USLM 119-102 inventory, mixed outlines, negative subjects, source and context ledgers, alternative readings, the 662-module build, searchable Lean declarations and 16 paired CPU profiles with public inference and training checks. Legal interpretation and corpus acceptance remain open.",
       "status": "selected_development_observations_only",
       "root": "datasets_repository",
       "required_for_catalog_check": true

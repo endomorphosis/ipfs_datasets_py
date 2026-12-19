@@ -120,6 +120,15 @@ includes both model checkpoints and datasets of Lean artifacts.
 
 ### Stage a finished U.S. Code release
 
+To recover one occurrence, follow the [public walkthrough](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/dee8afb1f9263f49cd32b3d715f6eda74d16feb9/releases/uslm-119-102-files-v1/passages/v1/README.md).
+Use the standalone reader in `passages/v1` and the separately pinned
+model client in `unified/v3`. The index reader needs only the standard
+library and the manifest plus the two files for one member. Check the
+status before choosing a record. [Rebuild the index](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/dee8afb1f9263f49cd32b3d715f6eda74d16feb9/releases/uslm-119-102-files-v1/passages/v1/README.md#rebuild-the-index-from-the-published-proof-cache)
+in a fresh directory. For an independent source build, follow the
+[662-module instructions](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/e2fcbe20eb7a25d38ba4bccd9a0c14fb8fb2d5e9/releases/uslm-119-102-files-v1/evidence/group-project/v7/README.md). A replay of a saved transcript
+does not execute Lean.
+
 For [v7](guides/uscode_source_coordinates.md#run-the-v7-paired-decoders),
 use the corrected [manifest](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/1a4f3876534a2e4636b4c7869fc21163715ea34c/releases/uslm-119-102-files-v1/unified/v3/downloads-02.json). Keep the public model and dataset
 revisions in it. The [small example](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/df5bd1857ecd698774bb139e1be06b5f82c0bab3/releases/uslm-119-102-files-v1/unified/v3/README.md) uses 70 verified files. The
