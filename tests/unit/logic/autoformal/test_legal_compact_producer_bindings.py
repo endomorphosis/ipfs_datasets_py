@@ -516,3 +516,57 @@ def test_preview_refuses_one_sided_supervisor_source(missing):
     (after if missing == "before" else before)[todo] = b"RULE = 0\n"
     with pytest.raises(ValueError, match="missing supervisor-todo"):
         pins.preview(before, after)
+
+
+def test_cache_preview_sources_match_the_coordinate_and_plain_profiles():
+    from ipfs_datasets_py.logic.autoformal import legal_compact_source_context_cache_intake_v1 as cache
+
+    pins, *_ = _syntax_pin_snapshots()
+    # The inventory has its own producer chain starting at the worker and
+    # split policy. It must remain a consumer when that chain changes.
+    names = set(cache._selected_pins(True)) | set(cache._selected_pins(False))
+    names.remove("legal_compact_source_context_inventory_v1")
+    assert sorted(pins.CACHE_INPUTS) == sorted(pins.CONSUMERS[0] + name + ".py" for name in names)
+
+
+def test_cache_preview_joins_evidence_and_coordinate_changes_across_the_crosswalk():
+    from hashlib import sha256
+
+    pins, (syntax, _, _, _), original, _, _ = _syntax_pin_snapshots()
+    folder = pins.CONSUMERS[0]
+    coordinate = folder + "span_cache.py"
+    evidence = folder + "span_evidence.py"
+    receipt = folder + "legal_compact_source_context_cache_intake_v1.py"
+    crosswalk = folder + "legal_compact_source_candidate_crosswalk_v1.py"
+
+    def snapshot(status, reason):
+        def consumer(*values):
+            return ("PINS = " + repr([sha256(v).hexdigest() for v in values]) + "\n").encode()
+
+        joined = consumer(status, reason)
+        return {syntax: original[syntax], coordinate: status, evidence: reason,
+                receipt: joined, crosswalk: consumer(joined)}
+
+    old = snapshot(b"CHECK = 1\n", b"REASON = 2\n")
+    new = snapshot(b"CHECK = 3\n", b"REASON = 4\n")
+    pending = old | {k: new[k] for k in (coordinate, evidence)}
+    report, updates = pins.preview(old, pending)
+    assert set(report["input_changes"]) == {coordinate, evidence}
+    assert report["consumers"][receipt]["sources"] == sorted([coordinate, evidence])
+    assert report["consumers"][receipt]["occurrences"] == 2
+    assert set(updates) == {receipt, crosswalk}
+    assert pending | updates == new
+    assert pins.preview(old, new)[1] == {}
+    # A partial hand edit is neither the reviewed before image nor the full proposal.
+    partial = snapshot(new[coordinate], old[evidence])
+    with pytest.raises(ValueError, match="independent change"):
+        pins.preview(old, pending | {receipt: partial[receipt]})
+
+
+@pytest.mark.parametrize("missing", ["before", "after"])
+@pytest.mark.parametrize("name", ["span_cache", "span_evidence"])
+def test_cache_preview_refuses_one_sided_observation_sources(name, missing):
+    pins, _, before, after, _ = _syntax_pin_snapshots()
+    (after if missing == "before" else before)[pins.CONSUMERS[0] + name + ".py"] = b"CHECK = 7\n"
+    with pytest.raises(ValueError, match="missing " + name.replace("_", "-")):
+        pins.preview(before, after)

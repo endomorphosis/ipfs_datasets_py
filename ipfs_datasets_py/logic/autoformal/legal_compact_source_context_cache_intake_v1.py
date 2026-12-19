@@ -48,7 +48,7 @@ _SOURCE_PINS = {
     "span_cache_feed": "60d515f24bec614413021f9efbf4b708e79e0a1f98d408fb686c89023aa40d8a",
     "paired_span_census": "d6d14e652a79140f81156d0cbfbf3644441dc9780d3e2407e08905403f555bdb",
     "span_cache_exchange": "8e0ef17956770be35a4dcf7201e906ce60c530f1ce5678bb6b80af2e2b385948",
-    "span_evidence": "9120ff4cd0e7bfa77bc4fa75697abd4739770808829791fe67390588a7f71185",
+    "span_evidence": "b15e1f975594c07d29f1ee6afb664160f21657723637c056a768e86a64d9f408",
     "supervisor_queue": "2802b9a24618abdbd2acd58b5f475c8b634539e68d12d3cfd7a0dff0a2c05172",
     "supervisor_todo": "12e44d904d12b4c314cacbd3a66bd4f0925e6d68613eb8530b0fec2db2ceb671",
     "corpus_contracts": "93744561d2c9b0afc64e9e754e2899ce6fb092da5ed1476672c964db9d92a205",
@@ -58,7 +58,7 @@ _SOURCE_PINS = {
     "learned_formula_observation": "75f241160e1e09d8414fbf43d7effc0f615f821a5de91b91f0e8447eb7fe04ad",
 }
 _COORDINATE_SOURCE_PINS = {
-    "span_cache": "a9a91660625084b7db58c99fe86bd5650951acfb77920c76b31512286bd1a5d9",
+    "span_cache": "6655f6f29ace3f3b6ea799dbc8d59b04689ec128b18fcec93409fcc87b0e124e",
     "uscode_ingest": "f890b64ba551e21679056d3cd1792f4cc935bfb163f3e0048d0def46ce2170e8",
 }
 _INVENTORY_KEYS = {"population_raw", "occurrences_raw", "catalog_raw", "access_raw",
