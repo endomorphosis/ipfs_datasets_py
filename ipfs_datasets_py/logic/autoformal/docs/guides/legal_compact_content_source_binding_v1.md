@@ -93,6 +93,47 @@ dependency. Update the affected hashes from the leaves up, then rerun the
 producer checks and compare the decoded output. A matching Lean source
 hash alone cannot validate a historical checkpoint against a newer worker.
 
+### Preview a syntax or split-policy update from two local commits
+
+A syntax change can affect distant consumers. For example, the change to
+preserve ordinary extension arguments in `3dc37228a84` changed the hash of
+`syntax_core/ast.py`. Five files pinned the old bytes directly.
+The compact context inventory also pinned an earlier version of the split
+policy. At `351043b3c5b`, following both changes through the dependency
+graph reached 69 files including six test files. The preview found 176
+literal changes across 175 dependencies.
+Applying and reversing the proposed diff in a private Git index reproduced
+the independently prepared tree and restored the original tree.
+
+Use the [local preview](../../../../../scripts/ops/legal_ir/preview_compact_producer_pins.py)
+from the Datasets checkout. Set `before` to a full local commit ID with
+reviewed, matching producer pins. Set `after` to the full local commit ID
+that includes the proposed changes. For example, this reproduces the
+comparison if the two commits are available locally.
+
+```bash
+before=bbebeeb54b22702dd5e584471cba943c69873566
+after=351043b3c5bdcc897fbe1c13c7fb21a6476495d3
+python3 -BIS scripts/ops/legal_ir/preview_compact_producer_pins.py "$before" "$after"
+```
+
+Exit 1 means there are pending edits. Use `--patch` to inspect the diff.
+Exit 0 means no edit is pending for this comparison. Exit 2 means the
+preview could not safely produce a result. Inspect conflicting edits to a
+consumer separately. The preview reads Git objects offline. It leaves
+working trees, refs and recorded evidence untouched.
+
+The comparison follows exact SHA-256 literals from changed Python files in
+`logic/syntax_core` and from `optimizers/logic_theorem_optimizer/legal_ir_eval_splits.py`
+into `logic/autoformal`, `logic/formalization/autoencoder`
+and `tests/unit/logic/autoformal`. It cannot discover a digest that was
+already stale at the start, a dynamically computed hash, or a consumer
+outside these paths. Review every changed source and test expectation.
+Run the producer tests and the affected decoder, split and syntax tests
+locally before integration. Keep old model and proof receipts bound to their
+original inputs. This comparison cannot establish compatibility of a
+checkpoint with a new implementation.
+
 For LIR-02 and LIR-20, run
 `tests/unit/logic/autoformal/test_legal_compact_producer_bindings.py`
 before reusing receipts. This checks the installed worker, the binding

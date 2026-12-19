@@ -25,7 +25,7 @@ MAX_CHECKPOINT_BYTES = base.MAX_CHECKPOINT_BYTES
 _SELF_PATH = Path(__file__).absolute()
 _SELF_SHA = hashlib.sha256(_SELF_PATH.read_bytes()).hexdigest()
 _DEPENDENCIES = {
-    "legal_compact_content_training_v2.py": "96d152bbfe4b8cbd4bb34d097b258194f5a0de548087dd6aed1684af0e8a3d4f",
+    "legal_compact_content_training_v2.py": "c9565015abba2ccd1dab1bef9db6e947f77d9d8d182ebcde232027d5644f0318",
     "decoder_distillation_experiment.py": "e792ea797ffd847534e0e4831c0b4041b3affdd3359fcc6eaf06625f5173f999",
     "decoder_distillation_experiment_v2.py": "0352c392a518c9ea6ff215c32e5ddd6345d776e2bb32f22fd137b5e34d93c6c6",
 }

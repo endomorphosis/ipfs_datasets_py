@@ -71,13 +71,13 @@ _OUTPUT_FIELDS = {"schema", "profile", "status", "inputs", "population", "refere
     "generation_claims_are_declarations_only", "metric_reference_access", "limitations"}
 
 _SOURCE_SPECS = (
-    ('ipfs_datasets_py.logic.autoformal.legal_relational_batch_evaluation_v1', 'logic/autoformal/legal_relational_batch_evaluation_v1.py', 'dfd745b743920cd3ca1f7756808118c1140cb304be9b3824b4f9370fa9e82e2a'),
+    ('ipfs_datasets_py.logic.autoformal.legal_relational_batch_evaluation_v1', 'logic/autoformal/legal_relational_batch_evaluation_v1.py', '39390a5e1e4c66334e082b572b1f9b8be01b9175c9fc4a654c2d094f804ef13c'),
     ('ipfs_datasets_py.logic.autoformal.legal_relational_norm_v1', 'logic/autoformal/legal_relational_norm_v1.py', '252514e50112de51858fbfe09d0f1d16faace8e6dd7ae15442d4c7ac1c23968a'),
     ('ipfs_datasets_py.logic.autoformal.legal_relational_reconstruction_v1', 'logic/autoformal/legal_relational_reconstruction_v1.py', '80679cc3ad01409c8f67e343901dcf375f06ce3713e3e9880edc2434e6ad5bef'),
     ('ipfs_datasets_py.logic.autoformal.legal_family_routes', 'logic/autoformal/legal_family_routes.py', '6c37adb3f1859a44ce8713eb6fb77e798b3c159cfdebffa73ac32dc8cdf9a8d9'),
     ('ipfs_datasets_py.logic.syntax_core', 'logic/syntax_core/__init__.py', '20dd418d90360cdb42c64ba8b87bedcdb640228b460ef6c6ae60312365130e81'),
     ('ipfs_datasets_py.logic.parsers', 'logic/parsers/__init__.py', 'e75f0c2ffea0f0706a3d1768a794849e6c013b6647dc59ba331f44797c233386'),
-    ('ipfs_datasets_py.logic.syntax_core.ast', 'logic/syntax_core/ast.py', '2ae3ed7f5df8075a68b22d7baf444008fd066361bf2f5f42db88f5a2e0488993'),
+    ('ipfs_datasets_py.logic.syntax_core.ast', 'logic/syntax_core/ast.py', 'ebb07747287f03f88e0dbaef689e4f2610e7f012637e2ef2c266a471b23a0cd9'),
     ('ipfs_datasets_py.logic.syntax_core.algebra', 'logic/syntax_core/algebra.py', 'aad90ebbee71feaabaa0964b8764d0c61bbeb3e7a8ca9e1af7628f16d26fded0'),
     ('ipfs_datasets_py.logic.syntax_core.contracts', 'logic/syntax_core/contracts.py', 'ce6d49e05ca2b09a84a3125ed6ad4c4aae4adf2c5943d3a4fd4eeeb057b444a8'),
     ('ipfs_datasets_py.logic.syntax_core.signatures', 'logic/syntax_core/signatures.py', '49dd4fb0096661a05a15f056eb57248349e2b4e0b02e83239f36db36788c75bf'),
@@ -90,11 +90,11 @@ _SOURCE_SPECS = (
     ('ipfs_datasets_py.logic.parsers.event_calculus', 'logic/parsers/event_calculus.py', '8bd7217febef6daf86f76bae7e03ab0cbf7eb22a1b64f3040fd26a3d2ebfc390'),
     ('ipfs_datasets_py.logic.TDFOL.tdfol_core', 'logic/TDFOL/tdfol_core.py', '67be350d1fb0422a64ab040349b2d51c4008fbeeb8b59a99b8901d681d7d71c7'),
     ('ipfs_datasets_py.logic.intent_ir.formalize.modal_projections', 'logic/intent_ir/formalize/modal_projections.py', '7337b9266ed4f171ec7ee763828f8b637bf57930d8b89fa0d47139650996a14d'),
-    ('ipfs_datasets_py.logic.formalization.autoencoder.legal_compact_content_tokens_v1', 'logic/formalization/autoencoder/legal_compact_content_tokens_v1.py', '3acfa069f18d4147d857196ac64c177866849774cfb0db65584181828b442140'),
-    ('ipfs_datasets_py.logic.autoformal.legal_compact_content_v1', 'logic/autoformal/legal_compact_content_v1.py', '758ad3888d23d6e1e994ba10ab9c553a5c00d288bfed47b061b7afb6ea3e8460'),
-    ('ipfs_datasets_py.logic.formalization.autoencoder.legal_compact_catalog_tokens_v1', 'logic/formalization/autoencoder/legal_compact_catalog_tokens_v1.py', 'fd391ba2b102747f23352179b0ae81fefcf85dc443785f44d640c34a77313a6e'),
+    ('ipfs_datasets_py.logic.formalization.autoencoder.legal_compact_content_tokens_v1', 'logic/formalization/autoencoder/legal_compact_content_tokens_v1.py', '622342f35fc8357f6fe44d1420a7bdd94f7afe226cc454fdfc46ada70a3df6e2'),
+    ('ipfs_datasets_py.logic.autoformal.legal_compact_content_v1', 'logic/autoformal/legal_compact_content_v1.py', 'f3b560a127158517f714f193130bb8f7cbec5baa79fe21f54da896086a14ebca'),
+    ('ipfs_datasets_py.logic.formalization.autoencoder.legal_compact_catalog_tokens_v1', 'logic/formalization/autoencoder/legal_compact_catalog_tokens_v1.py', 'f83780d74ffb15eb5c007d37d8a4e2288782dae887a86436aeee4220e9bdfc4b'),
 )
-_LEGACY_SHA = "dfd745b743920cd3ca1f7756808118c1140cb304be9b3824b4f9370fa9e82e2a"
+_LEGACY_SHA = "39390a5e1e4c66334e082b572b1f9b8be01b9175c9fc4a654c2d094f804ef13c"
 _SELF_PATH = Path(__file__).absolute()
 _ROOT = _SELF_PATH.parents[2]
 _SHA = re.compile(r"[0-9a-f]{64}\Z")

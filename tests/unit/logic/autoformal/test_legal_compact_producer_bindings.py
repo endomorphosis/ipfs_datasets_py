@@ -250,3 +250,116 @@ def test_installed_compact_paths_bind_typed_syntax_and_reject_drift(tmp_path, ro
         target.write_bytes(original[:-1] + bytes([original[-1] ^ 1]))
         with pytest.raises(ValueError, match="fixed owner raw source changed"):
             compact._source(target, expected)
+
+
+def _syntax_pin_snapshots():
+    from hashlib import sha256
+    from scripts.ops.legal_ir import preview_compact_producer_pins as pins
+
+    syntax = pins.SYNTAX + "ast.py"
+    source = pins.CONSUMERS[0] + "source.py"
+    caller = pins.CONSUMERS[1] + "caller.py"
+    test = pins.CONSUMERS[2] + "test_caller.py"
+
+    def chain(value):
+        module = f"VERSION = {value}\n".encode()
+        digest = sha256(module).hexdigest()
+        consumer = f'# café\r\nOWNER = "{digest}"\r\n'.encode()
+        code = f'PINS = ("{digest}", "{sha256(consumer).hexdigest()}")\n'.encode()
+        suite = f'assert current == "{sha256(code).hexdigest()}"\n'.encode()
+        return {syntax: module, source: consumer, caller: code, test: suite}
+
+    before, target = chain(0), chain(1)
+    return pins, (syntax, source, caller, test), before, before | {syntax: target[syntax]}, target
+
+
+def test_syntax_preview_propagates_exact_hashes_and_preserves_other_bytes():
+    pins, (_, source, caller, test), before, after, target = _syntax_pin_snapshots()
+    original = dict(after)
+    report, draft = pins.preview(before, after)
+    assert after == original
+    assert after | draft == target
+    assert set(draft) == {source, caller, test}
+    assert report["consumers"][caller]["occurrences"] == 2
+    assert report["pending"] == 3
+    assert b"# caf\xc3\xa9\r\n" in pins.patch(after, draft)
+
+    partial = after | {source: draft[source]}
+    report, rest = pins.preview(before, partial)
+    assert report["consumers"][source]["status"] == "current"
+    assert set(rest) == {caller, test}
+    assert pins.preview(before, target)[1] == {}
+    assert pins.preview(target, target)[1] == {}
+
+
+@pytest.mark.parametrize("change", ["missing", "new", "other_edit", "comment", "duplicate_owner", "missing_syntax"])
+def test_syntax_preview_refuses_to_guess_which_bytes_may_change(change):
+    pins, (syntax, source, caller, test), before, after, _ = _syntax_pin_snapshots()
+    if change == "missing":
+        del after[test]
+    elif change == "new":
+        after[test + "_extra.py"] = after[test]
+    elif change == "other_edit":
+        after[caller] += b"extra = True\n"
+    elif change == "comment":
+        before[source] = after[source] = b"# " + before[source].splitlines(keepends=True)[1]
+    elif change == "duplicate_owner":
+        before[caller] = after[caller] = before[syntax]
+    else:
+        del after[syntax]
+    with pytest.raises(ValueError):
+        pins.preview(before, after)
+
+
+def test_syntax_preview_cli_reports_only_reviewable_changes(monkeypatch, capsys):
+    import json
+
+    pins, (_, _, _, test), before, after, target = _syntax_pin_snapshots()
+    base, head = "a" * 40, "b" * 40
+    snapshots = {base: before, head: after}
+    monkeypatch.setattr(pins, "_snapshot", lambda repo, commit: snapshots[commit])
+    assert pins.main([base, head]) == 1
+    value = json.loads(capsys.readouterr().out)
+    assert value["before"] == base and value["after"] == head and value["pending"] == 3
+    assert pins.main([base, head, "--patch"]) == 1
+    assert f"+++ b/{test}" in capsys.readouterr().out
+    snapshots[head] = target
+    assert pins.main([base, head, "--patch"]) == 0
+    assert not capsys.readouterr().out
+    snapshots[head] = after | {test: b"pass\n"}
+    assert pins.main([base, head, "--patch"]) == 2
+    streams = capsys.readouterr()
+    assert not streams.out
+    assert "independent change" in streams.err
+
+
+@pytest.mark.parametrize("value", ["HEAD", "abc", "--help", "0" * 40 + "^", "a" * 41])
+def test_syntax_preview_requires_full_immutable_revisions(tmp_path, value):
+    from scripts.ops.legal_ir import preview_compact_producer_pins as pins
+
+    with pytest.raises(ValueError, match="full local commit IDs"):
+        pins._snapshot(tmp_path, value)
+
+
+def test_preview_tracks_the_split_policy_through_the_same_compact_inventory():
+    from hashlib import sha256
+
+    pins, (_, source, _, _), before, after, target = _syntax_pin_snapshots()
+
+    def inventory(owner, policy):
+        return ("INPUTS = " + repr((sha256(owner).hexdigest(), sha256(policy).hexdigest())) + "\n").encode()
+
+    old, new = b"POLICY = 1\n", b"POLICY = 2\n"
+    consumer = pins.CONSUMERS[0] + "inventory.py"
+    before[pins.SPLITS] = old
+    after[pins.SPLITS] = new
+    before[consumer] = after[consumer] = inventory(before[source], old)
+
+    report, draft = pins.preview(before, after)
+    assert report["consumers"][consumer]["sources"] == [source, pins.SPLITS]
+    assert draft[consumer] == inventory(target[source], new)
+    assert draft[consumer] != inventory(target[source], old)
+
+    del after[pins.SPLITS]
+    with pytest.raises(ValueError, match="missing split-policy"):
+        pins.preview(before, after)

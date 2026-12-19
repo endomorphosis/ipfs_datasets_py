@@ -11824,7 +11824,7 @@
       "successor_evidence_id": "parent-shared-native-20261020-01"
     }
   ],
-  "last_updated_at_utc": "2026-12-19T07:18:07+00:00",
+  "last_updated_at_utc": "2026-12-19T09:10:19+00:00",
   "limits": [
     "Selected current owners and selected evidence references; a curated navigation catalog, not an exhaustive audit or a second task board.",
     "Recorded hashes are historical observations. Check validates explicit paths/APIs, not numerical qualification.",
@@ -42092,6 +42092,17 @@
       "required_for_catalog_check": false,
       "root": "artifact_workspace",
       "scope": "Rechecked 176 producer dependencies, 177 raw-file hashes, six drift cases and the mixed implication error. Counted 2896 distinct passes and 127 skips on the exact typed syntax update. No checkpoint, native, or legal qualification.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "evidence_ordinal": 733,
+      "id": "ipfs-uscode-interposed-guard-comparison-20261219-v1",
+      "observed_bytes": 35093,
+      "observed_sha256": "16b8452b7246b3beae77fb886fd559107cdd65645bde3c9f35c8ff038cd8268c",
+      "path": "/home/barberb/lift_coding/workspace/uscode-native-release-ziDJfHBK/ipfs_uscode/ipfs-uscode-interposed-guard-comparison-20261219-v1.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "The frozen decoder copied 38/42 TRAIN occurrences with an interposed condition or exception. After reference screening, 23 statements had two checked proof terms each. Reverse lookup recovered 12 exact positions unaided and 23 with section context. Four read-back bundles preserve models, controls and caches. No legal, semantic or held-out credit.",
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
     }
   ]

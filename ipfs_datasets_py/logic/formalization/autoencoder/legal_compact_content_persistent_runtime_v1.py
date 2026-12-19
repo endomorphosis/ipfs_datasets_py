@@ -22,8 +22,8 @@ MAX_REPORT_BYTES = 64 * 1024**2
 _SELF_PATH = Path(__file__).absolute()
 _SELF_SHA = hashlib.sha256(_SELF_PATH.read_bytes()).hexdigest()
 _DEPS = {
-    "legal_compact_content_persistent_v1.py": "fb0ac94bd457f6192141f335425c648ddd8a8d5e77ea7fbf3de43df65a51a7a4",
-    "legal_compact_content_completion_budget_v1.py": "30a5c335752d66970351b7fae03183b18167a146118825b82da008f8bd4f7ae1",
+    "legal_compact_content_persistent_v1.py": "4bf1de7f23d7b4a40f2b6d854054603959be5bed1144f1d7687b8a2a0a760bfd",
+    "legal_compact_content_completion_budget_v1.py": "3b90ff1767e5979dd5108141dfb0147fc18e235731fce6d0b7e23bfa2c65f6cf",
 }
 _AUTHORITY = dict(training._AUTHORITY)
 _LIMITATIONS = [
