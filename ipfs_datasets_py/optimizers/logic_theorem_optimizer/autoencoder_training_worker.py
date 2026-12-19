@@ -3107,6 +3107,8 @@ _LLAMA_PREFILL_CHUNK_TOKENS = 256
 _SHARED_PREFIX_MIN_TOKENS = 1024
 _SHARED_PREFIX_MAX_CACHE_BYTES = 128 * 1024**2
 REVIEWED_QWEN2_CONTEXT_BUDGET_PROFILE = "qwen2-full-context-8192/v1"
+REVIEWED_LLAMA_FIELD_LAYOUTS_PROFILE = "llama-chatml-field-layouts/v1"
+_REVIEWED_LLAMA_CHATML_PROFILES = frozenset({"chatml-complete-legal-ir/v1", REVIEWED_LLAMA_FIELD_LAYOUTS_PROFILE})
 REVIEWED_QWEN2_FIELD_LAYOUTS_PROFILE = "qwen2-chatml-field-layouts/v1"
 _REVIEWED_QWEN2_CHATML_PROFILES = frozenset({"qwen2-chatml-complete-legal-ir/v1", REVIEWED_QWEN2_FIELD_LAYOUTS_PROFILE})
 REVIEWED_QWEN2_CONTEXT_MAX_TOKENS = 8192
@@ -3693,7 +3695,8 @@ class TorchReviewedDecoderBackend:
 
     def _chatml_frame(self, wire, conditioning_profile, contract):
         from ...logic.autoformal.training_cycle_inputs import MAX_REVIEWED_ARTIFACT_BYTES
-        if type(conditioning_profile) is not str or conditioning_profile not in ({"chatml-complete-legal-ir/v1", REVIEWED_DIGEST_OMITTED_CHATML_PROFILE} | _REVIEWED_QWEN2_CHATML_PROFILES):
+        if type(conditioning_profile) is not str or conditioning_profile not in (
+                _REVIEWED_LLAMA_CHATML_PROFILES | _REVIEWED_QWEN2_CHATML_PROFILES | {REVIEWED_DIGEST_OMITTED_CHATML_PROFILE}):
             raise TrainingJobValidationError("explicit supported ChatML conditioning profile required")
         if (conditioning_profile == REVIEWED_DIGEST_OMITTED_CHATML_PROFILE) != (self.target_codec == REVIEWED_DIGEST_OMITTED_TARGET_CODEC):
             raise TrainingJobValidationError("ChatML codec/profile mismatch")
@@ -3720,7 +3723,8 @@ class TorchReviewedDecoderBackend:
             "Use complete-reviewed-norm-json/v2 and TypedExpression@1. Preserve actors, modalities, ordered "
             "arguments, typed binders, conditions, exceptions, quantities, time, definitions and scope. "
             "Use no facts outside the supplied data. If required meaning or dependencies are missing, emit no body and end.")
-        if conditioning_profile in {REVIEWED_QWEN2_FIELD_LAYOUTS_PROFILE, REVIEWED_DIGEST_OMITTED_CHATML_PROFILE}:
+        if conditioning_profile in {REVIEWED_LLAMA_FIELD_LAYOUTS_PROFILE, REVIEWED_QWEN2_FIELD_LAYOUTS_PROFILE,
+                                    REVIEWED_DIGEST_OMITTED_CHATML_PROFILE}:
             # Public wire layouts only; never caller schema, target values,
             # an answer prefix or permission to synthesize missing facts.
             instruction += ' Public field layouts (type notation, not answer values): argument_roles is an array of objects {"symbol":string,"roles":[string]}, never an array of strings. assumptions is an array. governing_context and source_binding have exactly the fields provided in the user source wire; interpretation_id is the supplied selection identifier. typed_expression is a complete TypedExpression@1 object: interface, schema_version, expression_id, root, signature, family, profile, content_digest, metadata, and optional range; root is a typed LogicNode with kind, symbol, arguments, binders, sort, node_id, schema_version, metadata, and optional range. definition_uses entries have definition_unit_id, defined_predicate, use_unit_id, use_occurrence_cid, target_typed_paths (nonempty string array), applicability, interpretation_id, evidence_refs. cross_references entries have from_unit_id, dependency_artifact_id, dependency_sha256, version, evidence_refs. Each evidence_refs entry has artifact_id and sha256. Copy no example answer. Do not invent dependencies, identities, symbols or missing meaning, and do not emit repeated filler. Missing required facts require an empty body and EOS. Canonical JSON uses lexicographically sorted keys and no insignificant whitespace, comments or Markdown.'
@@ -4322,7 +4326,8 @@ class TorchReviewedDecoderBackend:
                 (_LLAMA_CACHE_GENERATION_PROFILES | {"full-prefix/v1", "builtin-qwen2-dynamic-kv/v1"})):
             raise TrainingJobValidationError("closed explicit generation profile required")
         if (type(conditioning_profile) is not str or conditioning_profile not in
-                ({"raw-source-bos/v1", "chatml-complete-legal-ir/v1", REVIEWED_DIGEST_OMITTED_CHATML_PROFILE} | _REVIEWED_QWEN2_CHATML_PROFILES)):
+                (_REVIEWED_LLAMA_CHATML_PROFILES | _REVIEWED_QWEN2_CHATML_PROFILES |
+                 {"raw-source-bos/v1", REVIEWED_DIGEST_OMITTED_CHATML_PROFILE})):
             raise TrainingJobValidationError("closed explicit conditioning profile required")
         if context_budget_profile is not None and (type(context_budget_profile) is not str or
                 context_budget_profile not in {REVIEWED_QWEN2_CONTEXT_BUDGET_PROFILE,
@@ -4342,10 +4347,11 @@ class TorchReviewedDecoderBackend:
             if not valid_duration or max_generation_seconds <= 0:
                 raise TrainingJobValidationError("finite positive per-row generation time budget required")
         qwen2_chatml = conditioning_profile in (_REVIEWED_QWEN2_CHATML_PROFILES | {REVIEWED_DIGEST_OMITTED_CHATML_PROFILE})
-        chatml = qwen2_chatml or conditioning_profile == "chatml-complete-legal-ir/v1"
+        llama_chatml = conditioning_profile in _REVIEWED_LLAMA_CHATML_PROFILES
+        chatml = qwen2_chatml or llama_chatml
         bounded_prefill = generation_profile == REVIEWED_LLAMA_BOUNDED_PREFILL_GENERATION_PROFILE
         share_prefix = bounded_prefill or generation_profile == REVIEWED_LLAMA_SHARED_PREFIX_GENERATION_PROFILE
-        if share_prefix and conditioning_profile != "chatml-complete-legal-ir/v1":
+        if share_prefix and not llama_chatml:
             raise TrainingJobValidationError("shared prefix generation requires explicit Llama ChatML conditioning")
         cached_llama = generation_profile in _LLAMA_CACHE_GENERATION_PROFILES or generation_profile == "builtin-qwen2-dynamic-kv/v1"
         execution_guard()
@@ -4842,7 +4848,8 @@ def _reviewed_decoder_generation_policy(value):
             value["schema"] != ("reviewed-decoder-generation-policy/v2" if qwen2 else "reviewed-decoder-generation-policy/v1") or
             type(value["generation_profile"]) is not str or value["generation_profile"] not in (
                 {"builtin-qwen2-dynamic-kv/v1"} if qwen2 else _LLAMA_CACHE_GENERATION_PROFILES) or
-            type(value["conditioning_profile"]) is not str or value["conditioning_profile"] not in (_REVIEWED_QWEN2_CHATML_PROFILES if qwen2 else {"chatml-complete-legal-ir/v1"}) or
+            type(value["conditioning_profile"]) is not str or value["conditioning_profile"] not in
+            (_REVIEWED_QWEN2_CHATML_PROFILES if qwen2 else _REVIEWED_LLAMA_CHATML_PROFILES) or
             qwen2 and (type(value["context_budget_profile"]) is not str or value["context_budget_profile"] not in {REVIEWED_QWEN2_CONTEXT_BUDGET_PROFILE, REVIEWED_QWEN2_EXPANDED_CONTEXT_BUDGET_PROFILE})):
         raise TrainingJobValidationError("closed explicit generation policy required")
     seconds = value["max_generation_seconds"]
