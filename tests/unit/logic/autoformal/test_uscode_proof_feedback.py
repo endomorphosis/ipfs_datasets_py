@@ -7,6 +7,39 @@ import pytest
 from ipfs_datasets_py.logic.autoformal import uscode_proof_feedback as pr
 
 
+def test_group_index_requires_the_exact_native_result_and_includes_refusals():
+    from collections import Counter
+    from copy import deepcopy
+    from ipfs_datasets_py.logic.autoformal import uscode_roundtrip as p
+
+    obs = dict(id="usc01.xml:3", outcome="numbered", lead="intro", reconstructed=True,
+               blocks=3, connector_options=["and","or"], profile_indices=[8,2],
+               comparison=dict(common=True, separated=True))
+    missed = dict(obs, id="usc01.xml:6", outcome="unsupported")
+    data = b"usc01.xml:3\ta\n"
+    location = dict(id=obs["id"], indices=[8,2], module="USCodeItem", namespace="Sample", line=2,
+                    readback_sha256=p.sha(data))
+    unit = dict(observations=[obs,missed],source="namespace Sample\ndef emitted := 1\n",
+                locations=[location], expected=data)
+    receipt = dict(module="USCodeItem",source_sha256=p.sha(unit["source"].encode()))
+    counts, reasons = Counter(), Counter()
+    rows = list(pr._group_readback_index(unit,receipt,counts,reasons))
+    assert counts["checked"] == counts["separated"] == counts["cycle_exact"] == 1
+    assert counts["two_connectors"] == counts["common"] == 1 and reasons["unsupported"] == 1
+    assert counts["attempted"] == len(rows) == 2 and p.json.loads(rows[1])["declaration"] is None
+    for key,value in (("line",0),("id",missed["id"]),("namespace","Other"),("indices",[2,8]),
+                      ("module","Different"),("readback_sha256","0"*64)):
+        wrong = deepcopy(unit)
+        wrong["locations"][0][key] = value
+        with pytest.raises(ValueError):
+            list(pr._group_readback_index(wrong,receipt,Counter(),Counter()))
+    for wrong in (dict(unit,expected=data*2), dict(unit,locations=[]), dict(unit,locations=[location]*2)):
+        with pytest.raises(ValueError):
+            list(pr._group_readback_index(wrong,receipt,Counter(),Counter()))
+    tail = dict(observations=[missed])
+    assert list(pr._group_readback_index(tail,None,Counter(),Counter())) == rows[-1:]
+
+
 def row(text="The Office shall file the report."):
     r, _ = pr.pairs.weak_pair(text)
     return dict(r, id="usc01.xml:1:0", range=[0, len(r["text"])], member="usc01.xml", block=1,

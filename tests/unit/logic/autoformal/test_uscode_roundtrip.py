@@ -205,6 +205,115 @@ def test_identical_printed_tree_can_have_a_different_inner_operator():
         printed=True, comparable=True, aligned=False, operators_equal=False)
 
 
+def _frozen_group(profile="tree"):
+    tree = profile == "tree"
+    text = ("The Office shall—\n file; and\n deliver—\n  notices; or\n  reports." if tree else
+            "The Office shall—\nfile; or\nretain copies.")
+    if tree:
+        fields = list(p._tree_parts(text))
+        fields.append(p._tree_controls(fields))
+        term = p.tree_term(fields)
+        parts = list(zip(fields[1], fields[2]))
+        layouts = {"n1":(p._tree_shape(fields), None)}
+        records = {}
+    else:
+        fields = p._list_fields(text)
+        term = p.list_term(fields)
+        parts = [("The Office shall","—"), *fields[8]]
+        layouts = {}
+        records = {tuple(v):dict(index=i) for i,v in enumerate(p._list_labels(fields))}
+    key = "usc01.xml:20"
+    piece = [["B",f"usc01.xml:{20+i}",str(i+2),"1","0","0",str(len(v)),str(len(v.encode())),v,t]
+             for i,(v,t) in enumerate(parts)]
+    lead = [key,"g0","0,1,2","and" if tree else "or","modal","O",""]
+    item = ("usc01.xml",20,"n1" if tree else "f2","intro",lead,piece)
+    obs = dict(id=key,owner=1,blocks=len(piece),text_sha256=p.sha(text.encode()),
+               table_sha256="a"*64,books_sha256="b"*64)
+    original = dict(obs,profile=profile,member="usc01.xml",block=20,text=text,continuation=False,
+                    nodes=list(range(2,len(piece)+2)),
+                    block_sha256=[p.sha((v+t).encode()) for v,t in parts])
+    pred = dict(obs,skipped=None,reconstructed=True,checks=p._source_group_checks(profile,text,term),
+                forward=dict(status="generated",value=term,input_sha256=obs["text_sha256"]),
+                reverse=dict(status="generated",value=text,input_sha256=p.sha(term.encode())))
+    return profile,item,original,pred,records,layouts
+
+
+def test_bound_group_compiles_the_emission_not_a_reference_or_a_changed_operator(tmp_path):
+    args = _frozen_group()
+    g,item,original,pred,records,_ = args
+    outcome,row = p._group_binding(*args)
+    assert outcome == "outline" and row["term"] == pred["forward"]["value"]
+    pre = p._group_prelude(g,records)
+    unit = p._group_module(g,records,pre,[row],1)
+    other = p._group_module(g,records,pre,[row],2)
+    assert not unit["paths"].keys() & other["paths"].keys()
+    assert "import " + pre["module"] + "\n" in unit["source"]
+    assert unit["reader"].startswith("import " + unit["module"] + "\n")
+    assert unit["expected"].startswith(b"usc01.xml:20\tc0(a1,d2(a3,a4))\t8\t3\t")
+    f = tmp_path/(unit["module"]+".lean")
+    f.write_bytes(unit["source"].encode())
+    loc, = unit["locations"]
+    assert p.read_paired_declaration(f,g,line=loc["line"],sha256=p.file_sha(f)) == row["term"]
+    with pytest.raises(ValueError,match="duplicate"):
+        p._group_module(g,records,pre,[row,row],1)
+    wrong = row["term"].replace(".disjunction",".conjunction")
+    pred["forward"]["value"] = wrong
+    pred["reverse"]["input_sha256"] = p.sha(wrong.encode())
+    with pytest.raises(ValueError,match="source comparison"):
+        p._group_binding(*args)
+    pred["checks"] = p._source_group_checks(g,original["text"],wrong)
+    assert pred["reconstructed"] and p._group_binding(*args) == ("fields",None)
+
+
+@pytest.mark.parametrize("fault", ["owner","node","suffix","shift","reverse","cycle","program","missing"])
+def test_group_binding_rejects_wrong_reverse_parent_and_earlier_source_drift(fault):
+    args = _frozen_group("list")
+    _, item, original, pred, records, _ = args
+    outcome,row = p._group_binding(*args)
+    assert outcome == "numbered" and row["slots"]["indices"] == [0,1,2]
+    if fault == "owner":
+        item[-1][1][3] = "2"
+    elif fault == "node":
+        original["nodes"].reverse()
+    elif fault == "suffix":
+        item[-1][1][9] = "; and"
+    elif fault == "shift":
+        pred["id"] = "usc01.xml:21"
+    elif fault == "reverse":
+        pred["reverse"]["input_sha256"] = "0"*64
+    elif fault == "cycle":
+        pred["reverse"]["value"] += "!"
+    elif fault == "program":
+        item[-2][2] = "0,2,1"
+    else:
+        records.popitem()
+    with pytest.raises(ValueError):
+        p._group_binding(*args)
+
+
+def test_group_boundaries_cannot_award_a_missing_constructor_or_repair_a_refusal():
+    profile,item,orig,pred,records,layouts = _frozen_group("list")
+    item = (*item[:3],"group",*item[4:])
+    assert p._group_binding(profile,item,orig,pred,records,layouts) == ("mapping_group",None)
+    skip = dict(pred,forward=None,reverse=None,checks=None,reconstructed=False,skipped="continuation")
+    with pytest.raises(ValueError,match="unexplained"):
+        p._group_binding(profile,item,orig,skip,records,layouts)
+    assert p._group_binding(profile,item,dict(orig,continuation=True),skip,records,layouts) == ("continuation",None)
+    refused = dict(pred,forward=dict(pred["forward"],status="invalid_prediction",value=None),reverse=None,
+                   checks=p._source_group_checks(profile,orig["text"],None),reconstructed=False)
+    assert p._group_binding(profile,item,orig,refused,records,layouts) == ("invalid_prediction",None)
+
+
+def test_published_group_modules_require_exact_profile_and_artifact_hash(tmp_path):
+    folder = tmp_path/"tree"
+    folder.mkdir()
+    (folder/"summary.json").write_text("{}")
+    for name, size, message in (("tree",False,"bounded"),("tree",513,"bounded"),("noun",12,"unknown"),
+                                ("tree",384,"different grouped evidence")):
+        with pytest.raises(ValueError,match=message):
+            list(p.published_group_modules(tmp_path,name,evidence=tmp_path,alternatives=tmp_path,shard_size=size))
+
+
 def test_group_replay_retains_skips_and_refusals_in_order(monkeypatch):
     from ipfs_datasets_py.logic.autoformal import corpus_index as ci
     text = "The Office shall—\nfile; or\nretain copies."

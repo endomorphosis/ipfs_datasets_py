@@ -10352,6 +10352,331 @@ def predict_published_groups(directory, loaded, profile, *, member=None, batch_s
         require(next(order, end) is end, "extra group stratum")
 
 
+# A second pass over the *frozen* grouped deployment. Keeping these pins
+# separate from the training files prevents a regenerated target, shifted
+# layout or different checkpoint from inheriting the observations.
+_GROUP_EVIDENCE = {
+    "list": ("972edb92e6852548a6376d1430e5ce227eb759adee2e2bb1da8653c5954c88fe",
+             "9700683f7e67a9e9a034eeae29eaa0050da3e3d50eca0e44914be914385f0b1b",
+             "b2c83c1cb77d1b42ddc7bc3bad735d8a3dce63b6fe11ffab095ed2ef1ee7e6bf"),
+    "enumeration": ("0f931e8fdd9af569a61fe95530d2a92f956539ef9a5720354cdc81fcde4fbae3",
+                    "bd2725b02c004cc5680778273bc961f048e6f36c47d278083cc3bbee13f28d63",
+                    "e53da6f8d7431ea3f5c823a3936c7a15057c10897b2a68e8d2dcb602778e1c96"),
+    "tree": ("7397d090562c227a98a53440fc527fba7697791f7c7e3a0e9361bfdfe946ac51",
+             "bc64949fa05435ca94078ce044024283accbe200e80f82b4db3c4779daa0cb54", None),
+}
+
+
+def _group_evidence_files(directory, evidence, profile):
+    from . import corpus_index as index
+    require(profile in _GROUP_EVIDENCE, "unknown grouped run")
+    summary, observed, formulas = _GROUP_EVIDENCE[profile]
+    folder = Path(evidence).absolute() / profile
+
+    def check(name, pin, bound):
+        p = folder / name
+        require(p.resolve() == p and p.is_file() and p.stat().st_size <= bound and file_sha(p) == pin,
+                "different grouped evidence " + name)
+        return p
+
+    data = check("summary.json", summary, 16384).read_bytes()
+    report = json.loads(data)
+    require(sha(data) == summary and report["profile"] == profile and not report["training"]
+            and not report["selection"] and not report["lean_checked"]
+            and paired_release_files(directory, profile)[0]["sha256"] == report["checkpoint_sha256"],
+            "different grouped prediction source")
+    lane, table, digest = index._published_group_table(directory, profile)
+    files = dict(predictions=check("predictions.jsonl", report["predictions_sha256"], 80 << 20),
+                 strata=check("strata.tsv", report["strata_sha256"], 2 << 20),
+                 observed=check("observed.tsv", observed, 64 << 20), table=table)
+    records = {}
+    if formulas:
+        raw = check("formulas.jsonl", formulas, 32 << 20).read_bytes()
+        require(sha(raw) == formulas, "changed group projections")
+        for row in map(json.loads, raw.splitlines()):
+            key = tuple(row["program"])
+            require(key not in records, "ambiguous program")
+            records[key] = row
+        require(len({r["index"] for r in records.values()}) == len(records), "duplicate template ID")
+    return lane, files, records, report, digest
+
+
+def _group_binding(profile, item, original, pred, records, layouts):
+    """Bind a prediction to the exact printed pieces and the prior reader.
+
+    A refusal is a result, never a signal to issue the rule-control term.
+    An opaque tree can attest its outline only, including all local joins.
+    """
+    member, block, key, method, lead, parts = item
+    identifier = f"{member}:{block}"
+    require(lead[0] == identifier == pred["id"] == original["id"]
+            and original["profile"] == profile and original["member"] == member and original["block"] == block
+            and all(pred[k] == original[k] for k in ("blocks","owner","text_sha256","table_sha256","books_sha256"))
+            and len(parts) == original["blocks"] and [int(b[2]) for b in parts] == original["nodes"]
+            and all(int(b[3]) == original["owner"] for b in parts)
+            and [sha((b[8]+b[9]).encode()) for b in parts] == original["block_sha256"],
+            "shifted prediction, node, owner or block")
+    text = original["text"]
+    require(sha(text.encode()) == pred["text_sha256"], "different printed passage")
+    f, r = pred["forward"], pred["reverse"]
+    if f is None:
+        reason = "continuation" if original["continuation"] else "byte_limit"
+        require((original["continuation"] or len(text.encode()) > 131072)
+                and pred["skipped"] == reason and r is pred["checks"] is None
+                and pred["reconstructed"] is False, "unexplained missing forecast")
+        return reason, None
+    term = f["value"]
+    require(not original["continuation"] and not pred["skipped"] and f["input_sha256"] == pred["text_sha256"]
+            and (f["status"] == "generated") == (term is not None) == (r is not None)
+            and (r is None or (r["input_sha256"] == sha(term.encode())
+                               and (r["status"] == "generated") == (r["value"] is not None)))
+            and pred["reconstructed"] is (r is not None and r["value"] == text),
+            "unbound forecast or reverse input")
+    checks = _source_group_checks(profile, text, term)
+    require(pred["checks"] == checks, "different source comparison")
+    if not checks["aligned"]:
+        return (f["status"] if term is None else "fields" if checks["comparable"] else "unsupported"), None
+    row = dict(id=identifier, term=term, wording=text)
+    if profile == "tree":
+        fields = parse_tree_term(term)
+        require(_tree_shape(fields) == layouts[key][0]
+                and all(piece[8:] == [stem, tail] for piece, stem, tail in
+                        zip(parts, fields[1], fields[2], strict=True)), "different outline or printed tree boundary")
+        return "outline", row
+    if method != "intro":
+        # The paired numbered constructor has no continuation, description
+        # or unheaded group slot. Printed equality cannot supply that slot.
+        return "mapping_" + method, None
+    fields = parse_list_term(term, enumeration=profile == "enumeration")
+    labels = _list_labels(fields)
+    indices = [int(v) for v in lead[2].split(",")]
+    family = fields[0] if fields[0] in ("definition", "modal") else "qualified"
+    qualifier = fields[0] if family == "qualified" else ""
+    require(lead[3:] == [fields[9] or "", family, fields[4], qualifier]
+            and parts[0][9] == fields[7] and [b[8:] for b in parts[1:]] == fields[8]
+            and all(tuple(p) in records for p in labels)
+            and [records[tuple(p)]["index"] for p in labels] == indices, "different roles or program alternatives")
+    return "numbered", dict(row, readings=labels, slots=dict(indices=indices), sha256=original["block_sha256"])
+
+
+def _bound_groups(directory, profile, lane, files, records, report, digest):
+    from . import corpus_index as index
+    paths = (files["table"], files["observed"])
+    layouts = index._item_layouts({lane: paths})
+    native = index._item_groups(lane, paths, layouts)
+    original = index.published_groups(directory, profile)
+    n = 0
+    with files["predictions"].open("rb") as predictions, files["strata"].open("rb") as strata:
+        for n, (item, source_row, raw, scope) in enumerate(zip(native, original, predictions, strata, strict=True), 1):
+            p = json.loads(raw)
+            require(scope == (p["id"] + "\t" + p["split"] + "\n").encode() and p["table_sha256"] == digest,
+                    "shifted split or table")
+            outcome, row = _group_binding(profile, item, source_row, p, records, layouts)
+            info = dict(id=p["id"], line=n, split=p["split"], blocks=p["blocks"], layout=item[2],
+                        lead=item[3], outcome=outcome, reconstructed=p["reconstructed"],
+                        prediction_sha256=sha(raw), text_sha256=p["text_sha256"])
+            yield info, row
+    require(n == report["counts"]["groups"] and file_sha(files["table"]) == digest
+            and file_sha(files["observed"]) == _GROUP_EVIDENCE[profile][1]
+            and all(file_sha(files[k]) == report[k+"_sha256"] for k in ("predictions","strata")),
+            "changed group input during replay")
+
+
+def _group_prelude(profile, records):
+    """Share the checked constructors and template identities across shards."""
+    name = "USLM" + profile.capitalize()
+    module = "USCode" + name
+    if profile == "tree":
+        source = _TREE_LEAN.replace("USCodeTreeDecoder", name)
+        names = ["correspondence"]
+    else:
+        enum = profile == "enumeration"
+        source = _numbered_header(enum).replace("USCodeNumbered", name)
+        names = ["connects", "testable", "guardOpen"]
+        for rec in sorted(records.values(), key=lambda r:r["index"]):
+            source += _list_choice(rec, enumeration=enum)[1]
+    return dict(module=module, namespace=name, source=source + "end " + name + "\n",
+                paths={name+"."+k:module+".lean" for k in names})
+
+
+def _group_module(profile, records, prelude, rows, number):
+    """A regular Lean module with a unique namespace and a separate executable reader."""
+    tree, enum = profile == "tree", profile == "enumeration"
+    require(type(number) is int and 1 <= number <= 9999 and 1 <= len(rows) <= 512,
+            "invalid group shard")
+    name = prelude["namespace"]
+    module = prelude["module"] + f"{number:04d}"
+    uses = ("USCodeNested" if tree else "USCodeBody USCodeLists USCodeCoordination")
+    opening = ("import USCode\nimport " + prelude["module"] + "\nnamespace " + module +
+               "\nopen " + name + " " + uses + " LegalRelationalAstPreservation\nset_option autoImplicit false\n")
+    code, paths, items, expected, locations = [opening], {}, [], bytearray(), []
+    line = opening.count("\n") + 1
+    old = "USCodeTreeDecoder" if tree else "USCodeNumbered"
+    for row in rows:
+        key, term = row["id"], row["term"]
+        require(source._clause_key(key + ":0"), "bad group ID")
+        if tree:
+            block, targets, ns, observed = _tree_declaration(row, term)
+            items.append("(" + _list_literal(key) + ", " + ns + ".emitted)")
+        else:
+            block, targets, ns = _numbered_declaration(
+                row, term, records, {key:row["slots"]}, enumeration=enum)
+            observed = _numbered_expected(row, records, enumeration=enum)
+            items.append("(" + _list_literal(key) + ", " + ns + ".emitted, " + ns + ".options)")
+        require(_emitted_term(profile, block.split("\n",2)[1]) == term, "changed Lean data declaration")
+        names = [n.replace(old+".", module+".", 1) for n in targets]
+        require(not paths.keys() & set(names), "duplicate group statement")
+        paths.update(dict.fromkeys(names, module + ".lean"))
+        locations.append(dict(id=key, module=module, line=line+1, namespace=ns, term_sha256=sha(term.encode()),
+                              readback_sha256=sha(observed), indices=row.get("slots",{}).get("indices",[])))
+        line += block.count("\n")
+        code.append(block)
+        expected.extend(observed)
+    kind = "String × Packet" if tree else "String × Ordered × List Choice"
+    chunks = []
+    for i in range(0, len(items), 32):
+        label = "block" + str(i)
+        chunks.append(label)
+        code.append("def " + label + " : List (" + kind + ") := [\n  " + ",\n  ".join(items[i:i+32]) + "]\n")
+    code.append("def decoded : List (List (" + kind + ")) := [" + ",".join(chunks) + "]\nend " + module + "\n")
+    reader = _tree_decoder_readback() if tree else _enumeration_reader() if enum else _list_replay_source()
+    reader = reader.replace("import " + old + "\n", "import " + module + "\nopen " + module + "\n", 1)
+    reader = reader.replace(old, name)
+    raw = "".join(code)
+    require(len(raw.encode()) <= 32 << 20 and len(paths) == len(rows) * (1 if tree else 4),
+            "oversized or incomplete proof module")
+    return dict(module=module, source=raw, paths=paths, locations=locations, expected=bytes(expected),
+                reader=reader, message="checked nested expressions\n" if tree else "checked numbered roles\n")
+
+
+_GROUP_ALTERNATIVES = {
+    "list": {"links.json": "5704c6ea4d36d873d90e467f404d4fab36342c08439b0bdb7289297594a7b8d2",
+             "comparisons.json": "1f2f384b6f33e28a5477ff4a4ac15f80157210ba2ac29505c15a9786bd1ba043"},
+    "enumeration": {"links.jsonl": "1036a8705ec0cc094a3fbea11be8d3196619ba4f0ea31e76555b1a535d47efc4",
+                    "comparisons.json": "f67e7c8766f098c1c045f7d2a8392d7b6d874cbc2093664fa6fbd848a2c7d51b"},
+    "tree": {"links.json": "f2855027d1f1471b37150a533abf9113e3ffa59dd96e86158447fa76b2e61077",
+             "comparisons.json": "d7ec64e2d8166c64c979cc926abe642213a8fd85e496da77b24e56a8b37217a8",
+             "effects.json": "e5981583e0b26d5b242674630c5bbb78b104ee28bb67695ab7224800b3745b78",
+             "shapes.json": "c8f46000900cc3223d52707d20487db2c5a17e1230d344be59470c92af63b5e5"},
+}
+
+
+def _group_alternatives(folder, profile):
+    """Open the previously observed finite models, without treating them as a truth oracle."""
+    checked = {}
+    for filename, pin in _GROUP_ALTERNATIVES[profile].items():
+        file = Path(folder).absolute() / profile / filename
+        require(file.resolve() == file and file.is_file() and file.stat().st_size <= 32 << 20,
+                "expected a regular alternatives file")
+        data = file.read_bytes()
+        require(sha(data) == pin, "different group alternatives")
+        if filename.endswith(".jsonl"):
+            links = {}
+            for link in map(json.loads, data.splitlines()):
+                require(link["id"] not in links, "duplicate link")
+                links[link["id"]] = link
+            checked["links"] = links
+        else:
+            checked[filename[:-5]] = json.loads(data)
+    contrasts = checked["comparisons"]
+    require(contrasts["meaning_selected"] is contrasts["unconditional_contradiction_proved"] is False,
+            "changed interpretation policy")
+    comparisons = {}
+    for key, group in contrasts["groups"].items():
+        probes = group["profiles"].values()
+        indices = next(iter(probes))["indices"]
+        require(indices and all(e["indices"] == indices for e in probes), "changed comparison indices")
+        pairs = [p for e in probes for p in e["pairs"]]
+        comparisons[key] = dict(indices=indices, family=group["family"], arity=group["arity"],
+            common=any(e["all_active_true"] for e in probes),
+            separated=any(p["both_active_separation_witnessed"] for p in pairs),
+            activation=any(p["activation_differs"] for p in pairs),
+            opposite_membership=any(e.get("membership",{}).get("counts",{}).get("conflicting_contexts") for e in probes))
+    return checked["links"], comparisons, checked.get("shapes",{}).get("shapes"), checked.get("effects",{}).get("effects")
+
+
+def _group_links(files, profile, alternatives):
+    """Re-establish the original per-request and per-response commitments."""
+    links, contrasts, shapes, effects = _group_alternatives(alternatives, profile)
+    with files["table"].open("rb") as table, files["observed"].open("rb") as observations:
+        stream = (b for b in observations if b[:2] in (b"T\t", b"L\t", b"B\t"))
+        for line in table:
+            if line[:2] not in (b"L\t", b"X\t"):
+                continue
+            fields = line.decode().removesuffix("\n").split("\t")
+            key = fields[1] + ":" + fields[2]
+            tree = profile == "tree"
+            size = len(fields[6 if tree else 5].split(","))
+            count = size + int(tree) + int(fields[0] == "L")
+            raw = b"".join(next(stream, b"") for _ in range(count))
+            link = links.pop(key)
+            require(sha(line) == link["line_sha256"] and sha(raw) == link["readback_sha256"],
+                    "unbound comparison record")
+            result = dict(id=key, record_sha256=link["record_sha256"], group=link["group"],
+                          profile_indices=link["indices"], comparison=None)
+            if link["group"] is not None:
+                comparison = contrasts[link["group"]]
+                require(comparison["indices"] == link["indices"], "different alternative order")
+                result["comparison"] = {k:v for k,v in comparison.items() if k not in ("indices","family","arity")}
+            if tree:
+                require(link["shape"] == fields[3] and ((link["group"] is None) == (link["effect"] is None)),
+                        "different tree link")
+                if link["effect"] is not None:
+                    effect = effects[link["effect"]]
+                    require(all(effect[k] == link[k] for k in ("group","indices","shape")), "different inner effect")
+                result.update(effect=link["effect"], controls=len(shapes[fields[3]]["comparisons"]))
+            elif profile == "enumeration":
+                require(fields[7] == link["mapping"], "different enumeration mapping")
+                result.update(connector_options=link["connector_options"])
+            yield result, shapes[fields[3]] if tree else None
+        require(not links and next(stream, None) is None, "unmatched comparison")
+
+
+def published_group_modules(directory, profile, *, evidence, alternatives, shard_size=384):
+    """Regenerate plain Lean and the prediction-to-declaration index for one frozen profile.
+
+    Inputs are file directories from the public 119-102 release, never user
+    scripts or compiled objects. No tool or training call. Every prediction
+    gets an outcome, including abstentions. Exhaust the iterator before
+    relying on the result. Only a separate native check can certify a build.
+    """
+    from . import legal_relational_contrast as contrast
+    require(type(shard_size) is int and 1 <= shard_size <= 512, "bounded proof shard required")
+    lane, files, records, report, digest = _group_evidence_files(directory, evidence, profile)
+    prelude = _group_prelude(profile, records)
+    prelude["checkpoint_sha256"] = report["checkpoint_sha256"]
+    prelude["weights_sha256"] = report["weights_sha256"]
+    yield prelude
+    processed = _bound_groups(directory, profile, lane, files, records, report, digest)
+    links = _group_links(files, profile, alternatives)
+    rows, observations, seen = [], [], set()
+    number = 1
+    for (info, row), (link, shape) in zip(processed, links, strict=True):
+        require(link["id"] == info["id"], "different group order")
+        if row is not None:
+            if profile == "tree":
+                if info["layout"] not in seen:
+                    actual = contrast.nested_contrasts(_tree_shape(parse_tree_term(row["term"])))
+                    require(wire(actual) == wire({k:v for k,v in shape.items() if k != "layout"}),
+                            "different connective witness")
+                    seen.add(info["layout"])
+            else:
+                require(row["slots"]["indices"] == link["profile_indices"], "different prediction slots")
+                if profile == "enumeration":
+                    join = parse_list_term(row["term"], enumeration=True)[9]
+                    require(link["connector_options"] == ([join] if join else ["and","or"]),
+                            "missing connector alternative")
+            rows.append(row)
+        observations.append({**info, **link})
+        if len(rows) == shard_size:
+            yield dict(_group_module(profile, records, prelude, rows, number), observations=observations)
+            rows, observations, number = [], [], number + 1
+    if rows:
+        yield dict(_group_module(profile, records, prelude, rows, number), observations=observations)
+    elif observations:
+        yield dict(observations=observations)
+
+
 def _release_pair(row, profile):
     """Validate the source side independently of the prediction path."""
     parser, pair = _paired_codec(profile)

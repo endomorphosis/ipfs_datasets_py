@@ -634,6 +634,52 @@ alternate readings until their assumptions distinguish them. No human
 adjudication is needed to run these checks. The results carry no authority
 to resolve disputed meanings or certify a provision.
 
+### Check grouped predictions and compare alternative readings
+
+The [grouped run](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/066c8beaf28a3ec0d6b99fe83169868251c26514/releases/uslm-119-102-files-v1/evidence/groups)
+keeps the original forecasts in both directions. The [alternative readings](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/e16408cf3a6a679d42f1a7a17923ade98112ec6f/releases/uslm-119-102-files-v1/evidence/group-alternatives)
+include shared models, separation witnesses and local connector flips.
+Read the assumptions for each finite model. Two readings can agree on
+one valuation and diverge on another. An absent connector stays open.
+
+With the full download above, the source checkout and the two evidence
+directories, regenerate a module without invoking any compiler or neural model.
+
+```python
+from pathlib import Path
+import os
+from ipfs_datasets_py.logic.autoformal import uscode_roundtrip as rt
+
+base = Path(os.environ["ROOT"])
+records = Path(os.environ["EVIDENCE"])  # contains groups/ and group-alternatives/
+units = rt.published_group_modules(base, "enumeration", evidence=records / "groups",
+                                   alternatives=records / "group-alternatives")
+prelude = next(units)
+example = next(units)
+print(prelude["module"], example["module"], example["locations"][0])
+print(example["source"].split("\n")[example["locations"][0]["line"] - 1])
+for unit in units:
+    pass  # exhaust the stream to check the last source, forecast and stratum
+```
+
+The native owner is `uscode_proof_feedback.check_published_groups`. Run
+it within the existing source and Lean resource leases with the same
+arguments plus the pinned `proof`, `proof_sha256`, `rebuilt`,
+`rebuilt_sha256`, `lake_executable` and a new `out` directory. It reopens
+the locally rebuilt 239 modules, checks every expected axiom report,
+runs a Lean reader on each generated shard and compares the exact bytes.
+A complete receipt is written last. The public plain source can be built
+separately without the private replay directory or any downloaded objects.
+
+The enumeration pass matched 5,031 forward field sets among 54,467 source
+groups. The original reader treated 118 of those leads as groups, outside
+the trained constructor. All 4,913 remaining emissions passed native
+readback, including 3,443 with two connector options. Of those checked,
+4,452 also recovered the wording exactly. This is a replay on exposed
+text with boundaries supplied. The checked theorem relates a template to
+its interpretation given the supplied slots. Neither that theorem nor
+reverse reconstruction determines which reading governs.
+
 ## Restoring the U.S. Code proof and model snapshots
 
 The [release record](../../../../../docs/autoformalization/evidence/legal-ir-uslm-119-102.json)

@@ -6466,3 +6466,131 @@ def train_enumerations(*,partitions,out,**local):
                          prior_validation=retained-locked,evaluation=time.monotonic()-retained),**_RESERVATION_LIMITS)
     _reservation_write(out,"receipt",result)
     return result
+
+
+_GROUP_CHECK = "legal-uslm-group-readback/v1"
+
+
+def _check_group_unit(checked, imports, unit, target):
+    """Build and reopen a fresh local capture before counting even one statement."""
+    from . import uscode_definitions as d, uscode_uslm as u
+
+    name = unit["module"]
+    exe, binaries = checked["executable"], checked["binaries"]
+    target.mkdir(exist_ok=False)
+    built = d._import_local(imports, unit["source"], unit["paths"], executable=exe, binaries=binaries,
+                            module=name, out=target)
+    u._snapshot_write(target / "build.json", wire(built))
+    require(built["passed"] is True and built["source_sha256"] == sha(unit["source"].encode())
+            and built["theorems_sha256"] == sha(wire(unit["paths"])) and name == built["module"]
+            and built["imported_objects"] == len(imports), "group module failed " + name)
+    compiled = d._checked_module(target, built, binaries)
+    require(not imports.keys() & compiled.keys(), "shadowed Lean dependency")
+    receipt = dict(module=name, source_sha256=built["source_sha256"], build_sha256=sha(wire(built)),
+                   axiom_reports=built["axiom_reports"], seconds=built["native_seconds"],
+                   paths_sha256=built["theorems_sha256"], rows=0)
+    if "reader" not in unit:
+        return receipt, compiled
+    expected = unit["expected"]
+    reader = d._compiled_replay(imports, receipt=built, script_source=unit["reader"], expected=expected,
+                                out=target, executable=exe, expected_stdout=unit["message"])
+    u._snapshot_write(target / "dispatch.json", wire(reader))
+    log = d._pinned_json(target / "replay.json", reader["process_sha256"])
+    d._require_clean_native_observation(log, [str(exe), "--run", "Replay.lean"], "unclean group readback")
+    require(reader["passed"] is reader["match"] is True
+            and reader["rows"] == reader["expected"] == len(unit["locations"]) > 0
+            and reader["observed_sha256"] == reader["expected_sha256"] == sha(expected) == file_sha(target/"observed.tsv")
+            and reader["source_sha256"] == sha(unit["reader"].encode()) == file_sha(target/"Replay.lean")
+            and log["stdout"] == unit["message"] and not log["stderr"] and log["elapsed_seconds"] == reader["seconds"],
+            "group readback failed " + name)
+    receipt.update(rows=reader["rows"], readback_sha256=reader["observed_sha256"],
+                   dispatch_sha256=sha(wire(reader)), reader_sha256=reader["source_sha256"],
+                   read_seconds=reader["seconds"])
+    return receipt, compiled
+
+
+def _group_readback_index(unit, receipt, counts, outcomes):
+    """Tie each row back to the actual declaration line, choice order and reader response."""
+    lines = unit.get("source","").split("\n")
+    locs = iter(unit.get("locations", ()))
+    observed = iter(unit.get("expected", b"").split(b"\n"))
+    for obs in unit["observations"]:
+        counts["attempted"] += 1
+        outcomes[obs["outcome"]] += 1
+        location = None
+        if obs["outcome"] in ("numbered", "outline"):
+            loc = next(locs, None)
+            output = next(observed, None)
+            require(receipt and loc and output and loc["id"] == obs["id"] and loc["module"] == receipt["module"]
+                    and loc["readback_sha256"] == sha(output+b"\n") and output.split(b"\t",1)[0] == obs["id"].encode()
+                    and 1 < loc["line"] <= len(lines) and lines[loc["line"]-2] == "namespace " + loc["namespace"]
+                    and (obs["outcome"] == "outline" or obs["profile_indices"] == loc["indices"]),
+                    "different checked declaration or response")
+            location = dict(loc, source_sha256=receipt["source_sha256"])
+            counts["checked"] += 1
+            counts["cycle_exact"] += obs["reconstructed"]
+            counts["block_occurrences"] += obs["blocks"]
+            counts["numbered_readings"] += len(loc["indices"])
+            counts["outline_controls"] += obs.get("controls", 0)
+            counts["opaque_lead"] += obs["lead"] == "opaque"
+            counts["two_connectors"] += len(obs.get("connector_options", ())) == 2
+            if obs["comparison"]:
+                counts["prior_comparison"] += 1
+                counts.update(obs["comparison"])
+        yield wire(dict(obs, declaration=location))
+    require(next(locs,None) is None and list(observed) == [b""], "unused checked declaration")
+
+
+def check_published_groups(directory, profile, *, evidence, alternatives, proof, proof_sha256, rebuilt,
+                           rebuilt_sha256, lake_executable, out, shard_size=384):
+    """Compile the frozen predictions with only the locally rebuilt USLM library.
+
+    Run with the existing source and native resource leases. A partial output
+    has no final receipt. No object, script or proof command from the model or
+    public evidence is executed. Each shard imports only the local library and
+    the newly compiled shared profile, never its siblings.
+    """
+    from collections import Counter
+    from . import uscode_definitions as d, uscode_uslm as u, corpus_index, legal_relational_contrast
+    from ...optimizers.logic_theorem_optimizer import uscode_archive_resume as custody
+
+    out = custody._canonical(out, existing=False)
+    require(not out.exists() and all(custody._canonical(folder,directory=True) not in out.parents
+            for folder in (directory, evidence, alternatives, proof, rebuilt)), "new separate proof output required")
+    sources = {m.__name__:file_sha(Path(m.__file__)) for m in (pairs, d, u, corpus_index, legal_relational_contrast)}
+    sources[__name__] = file_sha(Path(__file__))
+    units = pairs.published_group_modules(directory, profile, evidence=evidence, alternatives=alternatives,
+                                          shard_size=shard_size)
+    shared = next(units)
+    require(proof_sha256 == d._USLM_PROOF_SOURCE, "different source proof library")
+    checked = d.local_rebuilt_corpus(proof, manifest_sha256=proof_sha256, rebuilt=rebuilt,
+                                     rebuilt_sha256=rebuilt_sha256, lake_executable=lake_executable)
+    out.mkdir(parents=True, exist_ok=False)
+    plan = dict(schema=_GROUP_CHECK, profile=profile, proof_sha256=proof_sha256,
+                rebuilt_sha256=rebuilt_sha256, shard_size=shard_size, producers=sources,
+                evidence=list(pairs._GROUP_EVIDENCE[profile]), alternatives=pairs._GROUP_ALTERNATIVES[profile],
+                checkpoint_sha256=shared["checkpoint_sha256"], weights_sha256=shared["weights_sha256"],
+                toolchain=checked["receipt"]["toolchain"],
+                binaries={Path(k).name:v for k,v in checked["binaries"].items()},
+                independent_review_required=False, downloaded_objects_loaded=False, **d._LIMITS)
+    u._snapshot_write(out/"plan.json", wire(plan))
+    header, compiled = _check_group_unit(checked, checked["inputs"], shared, out/shared["module"])
+    imports = {**checked["inputs"], **compiled}
+    reports, counts, outcomes = [header], Counter(), Counter()
+    with (out/"index.jsonl").open("xb") as fp:
+        for unit in units:
+            receipt = None
+            if "module" in unit:
+                receipt, _ = _check_group_unit(checked, imports, unit, out/unit["module"])
+                reports.append(receipt)
+            fp.writelines(_group_readback_index(unit, receipt, counts, outcomes))
+            fp.flush()
+    require(counts["checked"] == sum(x["rows"] for x in reports) > 0
+            and counts["attempted"] == sum(outcomes.values())
+            and sha(wire(plan)) == file_sha(out/"plan.json") and file_sha(rebuilt/"receipt.json") == rebuilt_sha256
+            and all(file_sha(Path(k)) == v for k,v in checked["binaries"].items()), "changed proof capture")
+    result = dict(plan, passed=True, counts=dict(counts), outcomes=dict(outcomes), results=reports,
+                  axiom_reports=sum(x["axiom_reports"] for x in reports), index_sha256=file_sha(out/"index.jsonl"),
+                  seconds=sum(x["seconds"] + x.get("read_seconds",0) for x in reports))
+    u._snapshot_write(out/"receipt.json", wire(result))
+    return result
