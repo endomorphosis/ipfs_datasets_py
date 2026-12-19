@@ -13232,6 +13232,17 @@ The existing retrieval comparison accepts an optional independently pinned evalu
 
 Official source review can opt into package-relative producer pins with exact SHA-256 checks. Independent worktrees reproduced byte-identical preparations and blank packets for the four original Title 10 occurrences and the two §101 supplements. The original requests and questions were retained. Review subjects bind the selected producer profile. All six occurrences await independent review and an applicable trust selection.
 
+The [legacy paired review reissue](guides/corpus_source_review_packets.md#reissue-legacy-paired-packets-after-a-producer-change)
+now rebuilds the parent and alignment corpora from their pinned reports
+while checking the exact retained source population and request bodies.
+In the recovered fictional corpus, all 30 parent records and 155
+alignment records matched in order. The current source owners reissued
+and independently validated six blank packets. The lineage retains the
+two manifest generations. New review decisions must bind the current
+subjects and dependencies. The historical checked Lean archive retains
+its original scope.
+
+
 The calendar compiler now accepts an explicitly interpreted strict calendar-day deadline after a named event and emits a strict comparison against the computed cutoff. The local Lean witness matches the independent open-bound definition and refuses a closed-bound substitution. This qualification covers the authored calendar fixture and its stated trigger.
 
 External benchmark reports now expose measured semantic-pair coverage, measured-pair validity and validity over the full enrolled cohort. The authored mixed fixture records one measured valid pair out of two packets, alongside its legacy acceptance count of two. Missing predictions, incomplete candidates and unavailable IR measurements have separate counts.

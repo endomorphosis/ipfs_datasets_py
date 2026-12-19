@@ -619,6 +619,145 @@ def prepare_source_review_packets(*, expected_preparation_manifest_sha256, sourc
         source_review_limits=source_review_limits, limits=limits, **inputs)
 
 
+def _require_reissue_body_match(retained, current, lineage_fields, label):
+    if (retained.keys() != current.keys()
+            or canonical_dag_json_bytes({key: value for key, value in retained.items() if key not in lineage_fields})
+            != canonical_dag_json_bytes({key: value for key, value in current.items() if key not in lineage_fields})):
+        _fail(label + " changed beyond producer lineage")
+
+
+def _require_retained_review_inventory(retained, bounds):
+    """Rebuild the historical review envelope with its recorded pins as data."""
+    manifest = retained["manifest"]
+    requests, subjects, manifests = (retained[key] for key in ("requests", "subjects", "dependency_manifests"))
+    if len(requests) != len(subjects) or len(requests) != len(manifests):
+        _fail("incomplete retained request, subject or dependency population")
+    if type(manifest["producer_pins"]) is not dict:
+        _fail("complete retained source preparation producer pins required")
+    _, _, dependencies, review_owner = reviews._owners()
+    inventory = []
+    for ordinal, (request, subject, dependency) in enumerate(zip(requests, subjects, manifests, strict=True)):
+        expected_dependency = reviews._dependency_manifest(request, manifest["producer_pins"], dependencies)
+        expected_subject = reviews._build_subject(request, expected_dependency, review_owner)
+        if (canonical_dag_json_bytes(dependency) != canonical_dag_json_bytes(expected_dependency)
+                or canonical_dag_json_bytes(subject) != canonical_dag_json_bytes(expected_subject)):
+            _fail("retained review subject or dependency differs from its request")
+        inventory.append({"ordinal": ordinal, "request_cid": request["record_cid"], "request_sha256": _digest(request),
+            "subject_cid": subject["record_cid"], "subject_sha256": _digest(subject),
+            "dependency_manifest_sha256": dependency["manifest_sha256"]})
+    pages, refs = reviews._pages(inventory, bounds)
+    if (canonical_dag_json_bytes(retained["pages"]) != canonical_dag_json_bytes(pages)
+            or canonical_dag_json_bytes(manifest["page_refs"]) != canonical_dag_json_bytes(refs)):
+        _fail("retained source preparation inventory differs from its requests")
+
+
+def prepare_reissued_legacy_source_review_packets(retained_preparation, *, expected_retained_preparation_sha256,
+        expected_current_preparation_manifest_sha256, alignment_corpus_bytes, expected_alignment_corpus_pins,
+        alignment_replay_inputs, source_report_bytes, expected_source_report_pins, limits=None):
+    """Reissue pinned legacy review material after exact current source replay.
+
+    Select the complete retained preparation and the expected current manifest
+    independently. Return the fresh preparation, its replay inputs and packets,
+    and a separate lineage record. Signed decisions stay with their original
+    subject and dependency manifests.
+    """
+    contracts.require_sha256(expected_retained_preparation_sha256, "independent retained preparation SHA256")
+    contracts.require_sha256(expected_current_preparation_manifest_sha256, "independent current source preparation SHA256")
+    packet_bounds = _limits(limits)
+    contracts.require_keys(retained_preparation, reviews.PREPARATION_KEYS, "complete retained source preparation")
+    old_root = contracts.validate_record(retained_preparation["manifest"],
+        schema=reviews.MANIFEST_SCHEMA, fields=reviews.MANIFEST_FIELDS)
+    source_bounds = reviews._limits(old_root["limits"])
+    retained = reviews._detach_preparation(retained_preparation, source_bounds)
+    old_root = retained["manifest"]
+    if _sha(base._plain(retained, source_bounds["max_collection_bytes"])) != expected_retained_preparation_sha256:
+        _fail("independently pinned complete retained source preparation differs")
+    if _digest(old_root) == expected_current_preparation_manifest_sha256:
+        _fail("source review reissue requires a distinct current preparation manifest")
+
+    transport, _, replay, report_raw, report_pins = reviews._snapshot(
+        alignment_corpus_bytes, expected_alignment_corpus_pins, alignment_replay_inputs,
+        source_report_bytes, expected_source_report_pins, source_bounds)
+    old_base_bytes = replay["base_corpus_bytes"]
+    old_base_binding = {key: reviews._binding(raw) for key, raw in old_base_bytes.items()}
+    old_bindings = {
+        "corpus": {key: reviews._binding(raw) for key, raw in transport.items()},
+        "base_corpus": old_base_binding,
+        "source_reports": {key: reviews._binding(raw, report_pins[key]["canonical_sha256"])
+                           for key, raw in report_raw.items()},
+        "alignment_report": reviews._binding(replay["alignment_report_bytes"],
+                                              replay["expected_alignment_report_pins"]["canonical_sha256"]),
+    }
+    expected_binding = canonical_dag_json_bytes(old_bindings)
+    if (canonical_dag_json_bytes(old_root["input_bindings"]) != expected_binding
+            or any(canonical_dag_json_bytes(request["input_bindings"]) != expected_binding
+                   for request in retained["requests"])):
+        _fail("retained source preparation input bindings differ from the complete archived replay")
+
+    producer_pins = _pins()
+    _require_retained_review_inventory(retained, source_bounds)
+    old_base = contracts.validate_record(base._load(old_base_bytes["manifest"], contracts.MAX_RECORD_BYTES),
+        schema=base.SCHEMA, fields=base.MANIFEST_FIELDS)
+    base_limits = base._limits(old_base["limits"])
+    current_base = base.build_parent_occurrence_corpus(replay["base_report_bytes"],
+        expected_report_pins=replay["expected_base_report_pins"], replay_inputs=replay["base_replay_inputs"],
+        limits=base_limits)
+    _require_reissue_body_match(old_base, current_base["manifest"], {"producer_pins", "record_cid"},
+                                     "parent occurrence manifest")
+    try:
+        reviews._equal_components({"records": reviews._jsonl(old_base_bytes["records"], base_limits["max_records"])},
+                                  {"records": current_base["records"]})
+    except contracts.CorpusContractError as error:
+        raise contracts.CorpusContractError("retained parent occurrence records differ from current regeneration") from error
+    current_base_bytes = dict(old_base_bytes, manifest=canonical_dag_json_bytes(current_base["manifest"]))
+    current_replay = dict(replay, base_corpus_bytes=current_base_bytes,
+        expected_base_corpus_pins={key: _sha(raw) for key, raw in current_base_bytes.items()})
+
+    old_alignment = contracts.validate_record(base._load(transport["manifest"], contracts.MAX_RECORD_BYTES),
+        schema=alignment.SCHEMA, fields=alignment.MANIFEST_FIELDS)
+    if canonical_dag_json_bytes(old_alignment["base_binding"]) != canonical_dag_json_bytes(
+            dict(old_base_binding, manifest_record_cid=old_base["record_cid"])):
+        _fail("retained alignment does not bind the original parent occurrence corpus")
+    alignment_limits = alignment._limits(old_alignment["limits"])
+    current_alignment = alignment.build_parent_alignment_corpus(**current_replay, limits=alignment_limits)
+    _require_reissue_body_match(old_alignment, current_alignment["manifest"],
+        {"base_binding", "producer_pins", "record_cid"}, "alignment manifest")
+    for role, cap in (("pages", "max_pages"), ("records", "max_records")):
+        try:
+            reviews._equal_components({role: reviews._jsonl(transport[role], alignment_limits[cap])},
+                                      {role: current_alignment[role]})
+        except contracts.CorpusContractError as error:
+            raise contracts.CorpusContractError("retained alignment " + role + " differ from current regeneration") from error
+
+    current_transport = dict(transport, manifest=canonical_dag_json_bytes(current_alignment["manifest"]))
+    current_inputs = {"alignment_corpus_bytes": current_transport,
+        "expected_alignment_corpus_pins": {key: _sha(raw) for key, raw in current_transport.items()},
+        "alignment_replay_inputs": current_replay, "source_report_bytes": report_raw,
+        "expected_source_report_pins": report_pins}
+    current = reviews.prepare_source_review_requests(**current_inputs, limits=source_bounds)
+    if _digest(current["manifest"]) != expected_current_preparation_manifest_sha256:
+        _fail("independently pinned current source preparation manifest differs")
+    if len(retained["requests"]) != len(current["requests"]):
+        _fail("current source preparation changed the complete retained request population")
+    _require_reissue_body_match(old_root, current["manifest"],
+        {"input_bindings", "page_refs", "producer_pins", "record_cid"}, "source review preparation manifest")
+    for before, after in zip(retained["requests"], current["requests"], strict=True):
+        _require_reissue_body_match(before, after, {"input_bindings", "record_cid"}, "source review request")
+
+    packet = prepare_source_review_packets(**current_inputs,
+        expected_preparation_manifest_sha256=expected_current_preparation_manifest_sha256,
+        source_review_limits=source_bounds, limits=packet_bounds)
+    lineage = _candidate("legal-corpus-legacy-source-review-reissue/v1",
+        retained_preparation_sha256=expected_retained_preparation_sha256,
+        retained_preparation_ref=_ref(old_root), current_preparation_ref=_ref(current["manifest"]),
+        retained_parent_manifest_ref=_ref(old_base), current_parent_manifest_ref=_ref(current_base["manifest"]),
+        retained_alignment_manifest_ref=_ref(old_alignment), current_alignment_manifest_ref=_ref(current_alignment["manifest"]),
+        current_packet_ref=_ref(packet["manifest"]), preserved_request_count=len(current["requests"]), recorded_reviews=0)
+    if _pins() != producer_pins:
+        _fail("source packet or inherited producers changed during legacy review reissue")
+    return {"lineage": lineage, "source_review_inputs": current_inputs, "preparation": current, "packet": packet}
+
+
 def _detach(bundle, bounds, *, official=False):
     schemas = _OFFICIAL_SCHEMAS if official else SCHEMAS
     fields = _OFFICIAL_FIELDS if official else FIELDS
@@ -666,4 +805,5 @@ def validate_source_review_packets(bundle, **inputs):
     return detached
 
 
-__all__ = ['prepare_source_review_packets', 'validate_source_review_packets']
+__all__ = ['prepare_source_review_packets', 'prepare_reissued_legacy_source_review_packets',
+           'validate_source_review_packets']
