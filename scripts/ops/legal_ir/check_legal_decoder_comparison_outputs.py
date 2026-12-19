@@ -249,15 +249,20 @@ def select_candidates(source_rows, generated_rows, *, toolchain):
 def run(args):
     from ipfs_datasets_py.logic.autoformal.legal_pilot_lake import MAX_ROWS, build_legal_pilot
     from ipfs_datasets_py.logic.formalization.autoencoder import legal_384_package
+    from scripts.ops.legal_ir.compare_legal_decoder_architectures import evaluation_panel_pins
     from scripts.ops.legal_ir.summarize_legal_decoder_comparison import _validate_saved_token_traces
     run_directory = Path(args.run_directory).resolve()
     output = Path(args.output_directory).resolve()
     require(not output.exists(), "fresh output directory required")
     summary_path = run_directory / "summary.json"
     prepared_path = run_directory / "prepared-inputs.json"
-    summary, summary_sha256 = _read_snapshot(summary_path)
+    expected_summary_sha256 = getattr(args, "expected_summary_sha256", None)
+    if expected_summary_sha256 is not None:
+        _digest_pin(expected_summary_sha256, "comparison summary")
+    summary, summary_sha256 = _read_snapshot(
+        summary_path, expected_sha256=expected_summary_sha256, label="comparison summary")
     prepared, prepared_sha256 = _read_snapshot(prepared_path)
-    require(type(summary.get("runs")) is list and bool(summary["runs"]), "completed comparison runs required")
+    panel_pins = evaluation_panel_pins(summary, required=expected_summary_sha256 is not None)
     pins = {summary_path: summary_sha256, prepared_path: prepared_sha256, Path(__file__).resolve(): sha(__file__)}
     checkpoints, codecs, plan, package_path = _comparison_checkpoints(
         run_directory, summary, getattr(args, "latent_package", None), pins, prepared_sha256=prepared_sha256,
@@ -279,7 +284,9 @@ def run(args):
         kind, checkpoint_sha256 = checkpoints[name]
         require(item.get("kind") == kind, "comparison model kind differs from frozen role")
         predictions_path = run_directory / name / "challenge.json"
-        predictions, pins[predictions_path] = _read_snapshot(predictions_path)
+        predictions, pins[predictions_path] = _read_snapshot(
+            predictions_path, expected_sha256=panel_pins[name]["challenge"] if panel_pins else None,
+            label="challenge output")
         rows = _generation_rows(predictions.get("generation"), source_rows, kind=kind,
                                 checkpoint_sha256=checkpoint_sha256, dimension=dimension)
         if name in codecs:
@@ -330,6 +337,9 @@ def run(args):
         "sealed_target_files_opened": False, "model_count": len(results), "models": results,
         "source_semantics_verified": False, "proof_authority": False, "admitted": False,
         "scope": "Compilation of parameterized deontic representations; unsupported qualifier profiles excluded explicitly"}
+    if panel_pins:
+        report["evaluation_panel_selection"] = {"expected_summary_sha256": expected_summary_sha256,
+                                                "verified_panel_count": len(generations)}
     write(output / "summary.json", report)
     return report
 
@@ -341,6 +351,7 @@ def main(argv=None):
     parser.add_argument("--latent-package", help="Local copy matching the latent package SHA-256 in the frozen plan")
     parser.add_argument("--source-checkpoint",
                         help="Local copy matching the source checkpoint SHA-256 in the frozen plan")
+    parser.add_argument("--expected-summary-sha256", help="Independent digest of a completed comparison with output panel pins")
     parser.add_argument("--toolchain", required=True)
     parser.add_argument("--lake-executable", required=True)
     parser.add_argument("--timeout-seconds", type=float, default=60)
