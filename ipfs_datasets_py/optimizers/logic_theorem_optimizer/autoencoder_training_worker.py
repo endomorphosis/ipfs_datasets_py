@@ -675,6 +675,18 @@ REVIEWED_DECODER_RECEIPT_SCHEMA = "reviewed-legal-ir-decoder-worker-receipt/v1"
 REVIEWED_DECODER_SOURCE_NAMES = frozenset({"worker", "inputs", "consumer", "admission", "splits"})
 REVIEWED_SOURCE_BOUND_DECODER_SOURCE_NAMES = REVIEWED_DECODER_SOURCE_NAMES | {"source_bindings", "dependencies"}
 MAX_REVIEWED_DECODER_STATE_BYTES = MAX_CHECKPOINT_BYTES
+REVIEWED_SMOLLM2_135M_OPTIMIZER_PROFILE = "builtin-smollm2-135m-bfloat16-adamw/v1"
+REVIEWED_SMOLLM2_135M_OPTIMIZER_BYTES = 520 * 1024**2
+_REVIEWED_SMOLLM2_135M_PARAMETERS = 134_515_008
+_REVIEWED_SMOLLM2_135M_BACKEND_ID = (
+    "torch-complete-reviewed-decoder/v2:d53568bdb7ad27584346b9ae90d10659bdbe01d6519067ee4f460e3837e48a8c"
+)
+# Exact reviewed v2 recipe, model configuration and tokenizer for this envelope.
+_REVIEWED_SMOLLM2_135M_ASSET_DIGESTS = (
+    "f05ec8af43d36a844f83515dcd84b774be2b6a019143ac38b346c120da956ee0",
+    "06b46eb7b7240e418fe6fb69f4547c85cd842c5bb5b44a22c800456d6abacd56",
+    "9ca9acddb6525a194ec8ac7a87f24fbba7232a9a15ffa1af0c1224fcd888e47c",
+)
 
 
 @dataclass(frozen=True)
@@ -920,6 +932,8 @@ class ReviewedDecoderRuntime:
     current_physical_custody_inputs_provider: Callable[[], Mapping[str, Any]] | None = field(default=None, kw_only=True)
     expected_physical_custody_inputs_sha256: str | None = field(default=None, kw_only=True)
     _loaded_checkpoint_source_anchor: tuple[tuple[str, int], tuple[str, int], str, str] | None = field(
+        default=None, init=False, repr=False, compare=False)
+    _loaded_optimizer_state_scope: tuple[str, str] | None = field(
         default=None, init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
@@ -1287,7 +1301,7 @@ def _execute_reviewed_decoder_job(spec: ReviewedDecoderTrainingJobSpec, runtime:
         _reviewed_digest_cache_epoch_require_job(spec, runtime.backend)
     prepared = None
     continuation_replay = None
-    checkpoint_limit = MAX_REVIEWED_DECODER_STATE_BYTES
+    checkpoint_limit = optimizer_checkpoint_limit = MAX_REVIEWED_DECODER_STATE_BYTES
     digest_omitted = type(spec) in (ReviewedDigestOmittedDecoderTrainingJobSpec, ReviewedDigestCacheEpochTrainingJobSpec)
     source_bound = type(spec) is ReviewedSourceBoundMixedDecoderTrainingJobSpec
     bound_provider = runtime.current_bound_component_inputs_provider
@@ -1318,6 +1332,20 @@ def _execute_reviewed_decoder_job(spec: ReviewedDecoderTrainingJobSpec, runtime:
     identity = _thaw(spec.backend_identity)
     assets = (spec.model_artifact, spec.tokenizer_artifact, spec.license_artifact, *spec.backend_artifacts)
     source_pins = _thaw(spec.expected_source_sha256)
+    optimizer_state_profile = (runtime.backend._optimizer_state_profile
+                               if type(runtime.backend) is TorchReviewedDecoderBackend else None)
+    optimizer_state_scope = ((optimizer_state_profile, job_spec_sha256)
+                             if source_bound and optimizer_state_profile is not None else None)
+    if optimizer_state_scope != runtime._loaded_optimizer_state_scope:
+        raise TrainingJobValidationError("reviewed optimizer state scope differs from approved loader job")
+    if optimizer_state_profile is not None:
+        if not source_bound or continuation_enabled:
+            raise TrainingJobValidationError("expanded SmolLM2 AdamW state requires a non-continuation V5 job")
+        if runtime._loaded_checkpoint_source_anchor != (
+                (spec.base_model_checkpoint.sha256, spec.base_model_checkpoint.bytes),
+                (spec.base_optimizer_checkpoint.sha256, spec.base_optimizer_checkpoint.bytes),
+                spec.expected_admission_inputs_sha256, spec.expected_bound_component_inputs_sha256):
+            raise TrainingJobValidationError("expanded SmolLM2 AdamW state requires the exact V5 loaded pair")
     exposure_raw = _reviewed_decoder_artifact(spec.exposure_artifact)
     contexts_raw = _reviewed_decoder_artifact(spec.source_contexts_artifact)
     exposure, contexts = _parse_json(exposure_raw), _parse_json(contexts_raw)
@@ -1345,7 +1373,7 @@ def _execute_reviewed_decoder_job(spec: ReviewedDecoderTrainingJobSpec, runtime:
         return options
 
     def current():
-        nonlocal prepared, checkpoint_limit
+        nonlocal prepared, checkpoint_limit, optimizer_checkpoint_limit
         runtime.execution_guard()
         guard_calls["execution"] += 1
         if current_pins() != source_pins:
@@ -1356,11 +1384,18 @@ def _execute_reviewed_decoder_job(spec: ReviewedDecoderTrainingJobSpec, runtime:
         guard_calls["asset_policy"] += 1
         if _parse_json(_json_bytes(runtime.backend.identity())) != identity:
             raise TrainingJobValidationError("declared reviewed decoder backend identity differs")
+        if (runtime._loaded_optimizer_state_scope != optimizer_state_scope
+                or (type(runtime.backend) is TorchReviewedDecoderBackend
+                    and runtime.backend._optimizer_state_profile != optimizer_state_profile)):
+            raise TrainingJobValidationError("reviewed optimizer state profile changed")
         # The explicitly profiled numerical backend already authenticates its
         # model type and CPU/BF16 storage before selecting the larger bound.
         # Ordinary and caller-defined backends retain the legacy state bound.
         checkpoint_limit = (TorchReviewedDecoderBackend._checkpoint_byte_limit(runtime.backend)
             if type(runtime.backend) is TorchReviewedDecoderBackend
+            else MAX_REVIEWED_DECODER_STATE_BYTES)
+        optimizer_checkpoint_limit = (TorchReviewedDecoderBackend._checkpoint_byte_limit(
+            runtime.backend, optimizer=True) if type(runtime.backend) is TorchReviewedDecoderBackend
             else MAX_REVIEWED_DECODER_STATE_BYTES)
         for item in assets:
             numeric_asset = item is spec.model_artifact or item in spec.backend_artifacts
@@ -1456,7 +1491,7 @@ def _execute_reviewed_decoder_job(spec: ReviewedDecoderTrainingJobSpec, runtime:
     current()
     if not source_bound_continuation:
         model_raw = _reviewed_decoder_artifact(spec.base_model_checkpoint, limit=checkpoint_limit)
-        optimizer_raw = _reviewed_decoder_artifact(spec.base_optimizer_checkpoint, limit=checkpoint_limit)
+        optimizer_raw = _reviewed_decoder_artifact(spec.base_optimizer_checkpoint, limit=optimizer_checkpoint_limit)
     parent = None
     optimizer_step_offset, stage_continuation, continuation_state = 0, None, None
     source_epoch_migration = None
@@ -1508,7 +1543,7 @@ def _execute_reviewed_decoder_job(spec: ReviewedDecoderTrainingJobSpec, runtime:
     current()
     if source_bound_continuation:
         model_raw = _reviewed_decoder_artifact(spec.base_model_checkpoint, limit=checkpoint_limit)
-        optimizer_raw = _reviewed_decoder_artifact(spec.base_optimizer_checkpoint, limit=checkpoint_limit)
+        optimizer_raw = _reviewed_decoder_artifact(spec.base_optimizer_checkpoint, limit=optimizer_checkpoint_limit)
     checkpoint_info = runtime.backend.inspect_checkpoint(model_raw, optimizer_raw)
     if type(checkpoint_info) is not dict or set(checkpoint_info) != {"optimizer_steps"} or checkpoint_info["optimizer_steps"] != progress["optimizer_steps"] or type(checkpoint_info["optimizer_steps"]) is not int:
         raise TrainingJobValidationError("backend checkpoint optimizer step differs")
@@ -1572,23 +1607,24 @@ def _execute_reviewed_decoder_job(spec: ReviewedDecoderTrainingJobSpec, runtime:
             raise TrainingJobValidationError("no decoder update call completed within declared boundary")
         current()
         snapshot = runtime.backend.snapshot_checkpoint()
-        if type(snapshot) is not dict or set(snapshot) != {"model_state", "optimizer_state"} or any(
-                type(snapshot[key]) is not bytes or not 0 < len(snapshot[key]) <= checkpoint_limit
-                for key in snapshot):
+        state_limits = {"model_state": checkpoint_limit, "optimizer_state": optimizer_checkpoint_limit}
+        if type(snapshot) is not dict or set(snapshot) != set(state_limits) or any(
+                type(snapshot[key]) is not bytes or not 0 < len(snapshot[key]) <= limit
+                for key, limit in state_limits.items()):
             raise TrainingJobValidationError("bounded actual model and optimizer checkpoint bytes required")
         snapshot_info = runtime.backend.inspect_checkpoint(snapshot["model_state"], snapshot["optimizer_state"])
         if snapshot_info != {"optimizer_steps": progress["optimizer_steps"]} or type(snapshot_info.get("optimizer_steps")) is not int:
             raise TrainingJobValidationError("exported backend optimizer step differs")
         current()
         if (_reviewed_decoder_artifact(spec.base_model_checkpoint, limit=checkpoint_limit) != model_raw or
-                _reviewed_decoder_artifact(spec.base_optimizer_checkpoint, limit=checkpoint_limit) != optimizer_raw):
+                _reviewed_decoder_artifact(spec.base_optimizer_checkpoint, limit=optimizer_checkpoint_limit) != optimizer_raw):
             raise TrainingJobValidationError("base model/optimizer checkpoint changed during update")
         if spec.parent_checkpoint_artifact is not None:
             _reviewed_decoder_artifact(spec.parent_checkpoint_artifact)
         model = _write_exclusive(output / "model.checkpoint", snapshot["model_state"])
         optimizer = _write_exclusive(output / "optimizer.checkpoint", snapshot["optimizer_state"])
-        for item in (model, optimizer):
-            _reviewed_decoder_artifact(CheckpointArtifact.from_dict(item), limit=checkpoint_limit)
+        for item, limit in ((model, checkpoint_limit), (optimizer, optimizer_checkpoint_limit)):
+            _reviewed_decoder_artifact(CheckpointArtifact.from_dict(item), limit=limit)
         checkpoint = {"schema": checkpoint_schema, "checkpoint_lineage_id": spec.checkpoint_lineage_id,
             "base_version_id": spec.base_version_id, "backend_identity": identity,
             "assets": [asdict(item) for item in assets], "training_binding": data["receipt"],
@@ -3444,7 +3480,9 @@ class TorchReviewedDecoderBackend:
     """
 
     def __init__(self, model, optimizer, tokenizer, *, architecture,
-                 max_sequence_tokens, pretrained, gradient_clip=1.0, model_profile=None, training_conditioning_profile=None, target_codec="complete-reviewed-norm-json/v2", cache_source_epoch_marker=None):
+                 max_sequence_tokens, pretrained, gradient_clip=1.0, model_profile=None,
+                 training_conditioning_profile=None, target_codec="complete-reviewed-norm-json/v2",
+                 cache_source_epoch_marker=None, _optimizer_state_profile=None):
         if architecture not in {"encoder_decoder", "causal_lm"}:
             raise TrainingJobValidationError("explicit supported pretrained decoder architecture required")
         if type(max_sequence_tokens) is not int or not 3 <= max_sequence_tokens <= 262144:
@@ -3470,6 +3508,12 @@ class TorchReviewedDecoderBackend:
         self.training_conditioning_profile = _reviewed_training_conditioning_profile(
             training_conditioning_profile, architecture, model_profile)
         self.model_profile = model_profile
+        if _optimizer_state_profile is not None and (
+                type(_optimizer_state_profile) is not str
+                or _optimizer_state_profile != REVIEWED_SMOLLM2_135M_OPTIMIZER_PROFILE
+                or model_profile is not None or target_codec != "complete-reviewed-norm-json/v2"):
+            raise TrainingJobValidationError("explicit complete-target SmolLM2 optimizer state profile required")
+        self._optimizer_state_profile = _optimizer_state_profile
         self._assert_target_codec_profile()
         self.model, self.optimizer, self.tokenizer = model, optimizer, tokenizer
         self.architecture, self.max_sequence_tokens = architecture, max_sequence_tokens
@@ -3488,7 +3532,21 @@ class TorchReviewedDecoderBackend:
         import torch
         return torch
 
-    def _checkpoint_byte_limit(self):
+    def _checkpoint_byte_limit(self, *, optimizer=False):
+        if optimizer and self._optimizer_state_profile is not None:
+            torch = self._torch()
+            params = tuple(self.model.parameters())
+            if (self._optimizer_state_profile != REVIEWED_SMOLLM2_135M_OPTIMIZER_PROFILE
+                    or self.model_profile is not None or self.architecture != "causal_lm"
+                    or self.pretrained is not True or self.max_sequence_tokens != 8192
+                    or type(self.model).__module__ != "transformers.models.llama.modeling_llama"
+                    or type(self.model).__qualname__ != "LlamaForCausalLM"
+                    or type(self.optimizer) is not torch.optim.AdamW
+                    or any(p.device.type != "cpu" or p.dtype != torch.bfloat16 or not p.requires_grad
+                           for p in params)
+                    or sum(p.numel() for p in params) != _REVIEWED_SMOLLM2_135M_PARAMETERS):
+                raise TrainingJobValidationError("expanded AdamW state requires the exact pretrained SmolLM2 profile")
+            return REVIEWED_SMOLLM2_135M_OPTIMIZER_BYTES
         if self.model_profile is None:
             return MAX_REVIEWED_DECODER_STATE_BYTES
         if (self.model_profile != "builtin-qwen2-bfloat16/v1" or
@@ -3661,8 +3719,9 @@ class TorchReviewedDecoderBackend:
             raise TrainingJobValidationError("bounded model state-dict metadata required")
         return {"state": dict(state), "state_metadata": metadata_copy}
 
-    def _finite_state(self, value):
+    def _finite_state(self, value, *, optimizer=False):
         torch = self._torch()
+        limit = self._checkpoint_byte_limit(optimizer=optimizer)
         total = 0
         def visit(item, depth=0):
             nonlocal total
@@ -3670,7 +3729,7 @@ class TorchReviewedDecoderBackend:
                 raise TrainingJobValidationError("Torch checkpoint nesting bound exceeded")
             if torch.is_tensor(item):
                 total += item.numel() * item.element_size()
-                if total > self._checkpoint_byte_limit():
+                if total > limit:
                     raise TrainingJobValidationError("nonfinite or oversized Torch checkpoint tensors")
                 # Bound elementwise temporaries for dense checkpoint tensors.
                 # Basic narrow views retain strides (including zero strides),
@@ -3812,8 +3871,9 @@ class TorchReviewedDecoderBackend:
     def _load_pair(self, model_bytes, optimizer_bytes):
         import io
         torch = self._torch()
-        for raw in (model_bytes, optimizer_bytes):
-            if type(raw) is not bytes or not 0 < len(raw) <= self._checkpoint_byte_limit():
+        limits = (self._checkpoint_byte_limit(), self._checkpoint_byte_limit(optimizer=True))
+        for raw, limit in zip((model_bytes, optimizer_bytes), limits, strict=True):
+            if type(raw) is not bytes or not 0 < len(raw) <= limit:
                 raise TrainingJobValidationError("bounded model and optimizer Torch checkpoint bytes required")
         try:
             model = torch.load(io.BytesIO(model_bytes), map_location="cpu", weights_only=True)
@@ -3836,7 +3896,7 @@ class TorchReviewedDecoderBackend:
                 type(optimizer["optimizer_steps"]) is not int or not 0 <= optimizer["optimizer_steps"] <= 10**9):
             raise TrainingJobValidationError("Torch checkpoint configuration or paired state schema differs")
         self._finite_state(model)
-        self._finite_state(optimizer)
+        self._finite_state(optimizer, optimizer=True)
         def rng_state(value):
             return (torch.is_tensor(value) and value.dtype == torch.uint8 and value.ndim == 1
                     and 0 < value.numel() <= 1024 * 1024)
@@ -3950,11 +4010,12 @@ class TorchReviewedDecoderBackend:
                      "device_rng": torch.cuda.get_rng_state(device) if device.type == "cuda" else None}
         result = {}
         for name, value in (("model_state", model), ("optimizer_state", optimizer)):
-            self._finite_state(value)
+            is_optimizer = name == "optimizer_state"
+            self._finite_state(value, optimizer=is_optimizer)
             stream = io.BytesIO()
             torch.save(value, stream)
             raw = stream.getvalue()
-            if not 0 < len(raw) <= self._checkpoint_byte_limit():
+            if not 0 < len(raw) <= self._checkpoint_byte_limit(optimizer=is_optimizer):
                 raise TrainingJobValidationError("Torch checkpoint exceeds declared state byte limit")
             result[name] = raw
             self._assert_pipeline(contract)
@@ -3981,7 +4042,7 @@ class TorchReviewedDecoderBackend:
         parameters = tuple(model_owner.parameters())
         model_state, optimizer_state = self._model_state(), optimizer_owner.state_dict()
         self._finite_state(model_state)
-        self._finite_state(optimizer_state)
+        self._finite_state(optimizer_state, optimizer=True)
         model_state = copy.deepcopy(model_state)
         optimizer_state = copy.deepcopy(optimizer_state)
         if (not parameters or parameters[0].device.type not in {"cpu", "cuda"}
@@ -4273,7 +4334,7 @@ class TorchReviewedDecoderBackend:
         self._optimizer_steps += 1
         current()
         self._finite_state(self._model_state())
-        self._finite_state(self.optimizer.state_dict())
+        self._finite_state(self.optimizer.state_dict(), optimizer=True)
         current()
         result = {"loss": float(loss.detach().cpu()), "gradient_norm": float(norm.detach().cpu()),
                   "optimizer_steps": self._optimizer_steps,
@@ -5909,6 +5970,15 @@ def load_local_reviewed_source_bound_decoder_runtime_v5(*, spec, registry, curre
         _allow_source_bound_stage_transition=allow_stage_transition, **custody_options)
 
 
+def _require_reviewed_smollm2_optimizer_assets(spec, identity, recipe, config, tokenizer):
+    if (type(spec) is not ReviewedSourceBoundMixedDecoderTrainingJobSpec
+            or spec.continuation_profile is not None
+            or identity["backend_id"] != _REVIEWED_SMOLLM2_135M_BACKEND_ID
+            or identity["pretrained"] is not True
+            or tuple(ref.sha256 for ref in (recipe, config, tokenizer)) != _REVIEWED_SMOLLM2_135M_ASSET_DIGESTS):
+        raise TrainingJobValidationError("expanded AdamW state requires the exact V5 SmolLM2 assets")
+
+
 def _load_local_reviewed_decoder_runtime(*, registry, current_admission_provider,
         execution_guard, asset_policy_guard, recipe_artifact, model_config_artifact,
         tokenizer_artifact, license_artifact, model_checkpoint, optimizer_checkpoint,
@@ -5956,10 +6026,14 @@ def _load_local_reviewed_decoder_runtime(*, registry, current_admission_provider
             expected_backend_identity, expected_source_sha256, expected_admission_inputs_sha256)
     elif digest_omitted and _source_epoch_migration is not None:
         cache_epoch_marker = _source_epoch_migration["current_configuration"]["cache_source_epoch_marker"]
-    if type(_runtime_profile) is not str or _runtime_profile not in {"builtin-t5-gpt2-float32/v1", "builtin-llama-bfloat16/v1", "builtin-qwen2-bfloat16/v1"}:
+    if type(_runtime_profile) is not str or _runtime_profile not in {
+            "builtin-t5-gpt2-float32/v1", "builtin-llama-bfloat16/v1", "builtin-qwen2-bfloat16/v1",
+            REVIEWED_SMOLLM2_135M_OPTIMIZER_PROFILE}:
         raise TrainingJobValidationError("explicit supported local decoder runtime profile required")
     qwen2_profile = _runtime_profile == "builtin-qwen2-bfloat16/v1"
-    llama_profile = _runtime_profile in {"builtin-llama-bfloat16/v1", "builtin-qwen2-bfloat16/v1"}
+    smollm2_optimizer_profile = _runtime_profile == REVIEWED_SMOLLM2_135M_OPTIMIZER_PROFILE
+    llama_profile = smollm2_optimizer_profile or _runtime_profile in {
+        "builtin-llama-bfloat16/v1", "builtin-qwen2-bfloat16/v1"}
     state_limit = 2*1024**3 if qwen2_profile else MAX_REVIEWED_DECODER_STATE_BYTES
     parameter_dtype = "bfloat16" if llama_profile else "float32"
     if _admission_version not in {"v2", "v3"}:
@@ -5989,6 +6063,11 @@ def _load_local_reviewed_decoder_runtime(*, registry, current_admission_provider
                   license_artifact, model_checkpoint, optimizer_checkpoint)
     if any(type(item) is not CheckpointArtifact for item in references) or len({item.path for item in references}) != 6:
         raise TrainingJobValidationError("six distinct exact local decoder artifacts required")
+    optimizer_state_limit = state_limit
+    if smollm2_optimizer_profile:
+        _require_reviewed_smollm2_optimizer_assets(
+            _source_bound_job, identity, recipe_artifact, model_config_artifact, tokenizer_artifact)
+        optimizer_state_limit = REVIEWED_SMOLLM2_135M_OPTIMIZER_BYTES
     additional_assets = ()
     job_artifacts = ()
     if source_bound:
@@ -6031,6 +6110,8 @@ def _load_local_reviewed_decoder_runtime(*, registry, current_admission_provider
         policy["source_epoch_migration_profile"] = _source_epoch_migration["profile"]
     if llama_profile:
         policy["runtime_profile"] = _runtime_profile
+    if smollm2_optimizer_profile:
+        policy["optimizer_state_byte_limit"] = optimizer_state_limit
     if admission_profile is not None:
         policy["admission_profile"] = admission_profile
     frozen = _json_bytes([expected_backend_identity, expected_source_sha256])
@@ -6363,6 +6444,7 @@ def _load_local_reviewed_decoder_runtime(*, registry, current_admission_provider
             architecture=recipe["architecture"], max_sequence_tokens=recipe["max_sequence_tokens"],
             pretrained=recipe["pretrained"], gradient_clip=recipe["gradient_clip"],
             **({"model_profile": _runtime_profile} if qwen2_profile else {}),
+            **({"_optimizer_state_profile": _runtime_profile} if smollm2_optimizer_profile else {}),
             **({"training_conditioning_profile": recipe["training_conditioning_profile"]} if training_recipe else {}),
             **({"target_codec": _target_codec} if digest_omitted else {}),
             **({"cache_source_epoch_marker": cache_epoch_marker} if cache_epoch_marker is not None else {}))
@@ -6376,7 +6458,7 @@ def _load_local_reviewed_decoder_runtime(*, registry, current_admission_provider
                 max_source_tokens=_source_bound_job.max_source_tokens,
                 max_target_tokens=_source_bound_job.max_target_tokens, compare_live_weights=False)
             model_raw = _reviewed_decoder_artifact(model_checkpoint, limit=state_limit)
-            optimizer_raw = _reviewed_decoder_artifact(optimizer_checkpoint, limit=state_limit)
+            optimizer_raw = _reviewed_decoder_artifact(optimizer_checkpoint, limit=optimizer_state_limit)
             inspection = backend.inspect_checkpoint(model_raw, optimizer_raw)
             if (type(inspection) is not dict or type(inspection.get("optimizer_steps")) is not int
                     or inspection != {"optimizer_steps": progress["optimizer_steps"]}):
@@ -6396,7 +6478,8 @@ def _load_local_reviewed_decoder_runtime(*, registry, current_admission_provider
             raise TrainingJobValidationError("local decoder checkpoint pair did not restore exactly")
         current()
         for item in references:
-            _reviewed_decoder_artifact(item, limit=state_limit, load=False)
+            limit = optimizer_state_limit if item is optimizer_checkpoint else state_limit
+            _reviewed_decoder_artifact(item, limit=limit, load=False)
         runtime_custody = ({} if _current_physical_custody_inputs_provider is None else {
             "current_physical_custody_inputs_provider": _current_physical_custody_inputs_provider,
             "expected_physical_custody_inputs_sha256": _expected_physical_custody_inputs_sha256})
@@ -6461,6 +6544,8 @@ def _load_local_reviewed_decoder_runtime(*, registry, current_admission_provider
                 receipt["reconstructed_deterministic_plain_tensor_attributes"] = plain_names
             receipt["runtime_profile"] = _runtime_profile
             receipt["deterministic_buffer_dtype"] = "float32"
+        if smollm2_optimizer_profile:
+            receipt["optimizer_state_byte_limit"] = optimizer_state_limit
         if admission_profile is not None:
             receipt["admission_profile"] = admission_profile
         if source_bound and (continuation is None or (parent["training_binding"] is not None
@@ -6471,6 +6556,8 @@ def _load_local_reviewed_decoder_runtime(*, registry, current_admission_provider
                 ((model_checkpoint.sha256, model_checkpoint.bytes),
                  (optimizer_checkpoint.sha256, optimizer_checkpoint.bytes),
                  expected_admission_inputs_sha256, bound_inputs_sha256))
+            if smollm2_optimizer_profile:
+                object.__setattr__(runtime, "_loaded_optimizer_state_scope", (_runtime_profile, job_spec_sha256))
         succeeded = True
         return runtime, receipt
     finally:
