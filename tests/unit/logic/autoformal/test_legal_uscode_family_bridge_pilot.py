@@ -3812,3 +3812,175 @@ def test_printed_fallback_only_retries_unresolved_and_keeps_descendants_separate
                         lambda *args, **kw: dict(printed(*args, **kw), rows=[good[3], good[2]]))
     with pytest.raises(pilot.Refusal, match="frozen_source_only_prediction_required"):
         pilot.decode_indexed_with_printed_fallback(sources, **cfg)
+
+
+def _embedded_triple(actor="The agency", cue="shall", obj="such rules as may be necessary"):
+    s, row = _literal_prediction(actor, cue, "retain", obj)
+    request = pilot.indexed_embedded_request_for_prediction(s, row, "b"*64)
+    triple = []
+    for family in pilot.FAMILIES:
+        emitted = pilot.bridge.prepare_source_family(family=family, **request)
+        triple.append(dict(family=family, lean_body=emitted["lean_body"], symbol_table=emitted["symbol_table"]))
+    return s, row, request, triple
+
+
+@pytest.mark.parametrize("cue", tuple(pilot.CUES))
+@pytest.mark.parametrize("actor,obj,side", [
+    ("The café or the bureau, as the case may be,", "the plans", "actor"),
+    ("The agency", "such rules as may be necessary to implement this section", "object"),
+    ("The division", "letters or bills, as the case may be", "object"),
+])
+def test_embedded_may_keeps_both_occurrences_and_only_one_force(actor, obj, side, cue):
+    s, row, req, terms = _embedded_triple(actor, cue, obj)
+    t = s["source_text"]
+    with pytest.raises(pilot.Refusal, match="ambiguous"):
+        pilot.indexed_request_for_prediction(s, row, "b"*64)
+    with pytest.raises(pilot.Refusal, match="ambiguous"):
+        pilot.ground_wording_options(terms)
+    profile = pilot.embedded_cue_positions(t)
+    assert profile["side"] == side and t[slice(*profile["inner"])] == "may"
+    assert t[slice(*profile["main"])] == cue and profile["modality"] == pilot.CUES[cue]
+    assert profile["source_sha256"] == s["source_sha256"]
+    assert not any(profile[k] for k in ("source_semantics_verified", "admitted", "formalized"))
+    fs = req["occurrence_bindings"][0]["facets"]
+    assert fs[side]["source_text"] == (actor if side == "actor" else obj)
+    assert req["candidate"]["canonical_ir"] == row["canonical_ir"]
+    assert (fs["modality"]["start_char"], fs["modality"]["end_char"]) == tuple(profile["main"])
+    assert fs[side]["start_char"] <= profile["inner"][0] < profile["inner"][1] <= fs[side]["end_char"]
+    assert pilot.embedded_wording_options(terms) == [
+        f"{actor} {word} retain {obj}." for word, force in pilot.CUES.items() if force == pilot.CUES[cue]]
+    with pytest.raises(pilot.Refusal):
+        pilot.embedded_wording_options(terms[:2]+[_embedded_triple(obj="other records as may be necessary")[3][-1]])
+
+
+@pytest.mark.parametrize("text", [
+    "The agency shall keep files and may publish them.",
+    "The agency shall issue such rules as may not be necessary.",
+    "The agency shall issue such rules as may be necessary or may amend them.",
+    "The agency shall issue such rules as may be necessary",
+    "The agency shall issue such rules as May be necessary.",
+    "The agency shall issue such rules as may be necessarily defined.",
+    "The agency shall publish such files as may be necessary and others as may be necessary.",
+    "The agency shall never keep such rules as may be necessary.",
+    "The agency shall not not retain such rules as may be necessary.",
+    "The agency shall  retain such rules as may be necessary.",
+    "The agency may be necessary.",
+    "The agency shall act as the case may be and shall issue statements.",
+    "The agency shall act as the case may be1.",
+    "(a) shall make such rules as may be necessary.",
+    "The agency May retain such rules as may be necessary.",
+    "The agency shall 1 such rules as may be necessary.",
+    "The agency shall issue such rules as may be necessary." + "z"*1200 + ".",
+    "The agency shall retain \ud800 as may be necessary.",
+])
+def test_embedded_may_declines_other_multi_cue_shapes(text):
+    with pytest.raises(pilot.Refusal):
+        pilot.embedded_cue_positions(text)
+
+
+@pytest.mark.parametrize("fault", ["actor", "inner", "temporal", "force", "hash", "trigger_type", "disabled"])
+def test_embedded_may_refuses_edit_and_cue_substitution(fault):
+    src, pred = _literal_prediction("The agency", "may", "retain", "such rules as may be necessary")
+    t = src["source_text"]
+    rule = pred["canonical_ir"]["rules"][0]
+    tg = pred["grounding_diagnostics"]
+    if fault == "inner":
+        j = t.rindex("may")
+        tg["trigger"].update(char_start=j, char_end=j+3)
+        tg["trigger_span"] = [j, j+3]
+    elif fault == "actor":
+        rule["actor"] = "agency"
+        pred["span_diagnostics"]["facets"]["actor"].update(char_start=4, text="agency")
+    elif fault == "hash":
+        src["source_sha256"] = "0"*64
+    elif fault == "force":
+        rule["modality"] = "O"
+    elif fault == "disabled":
+        tg["trigger_residual_enabled"] = False
+    elif fault == "trigger_type":
+        tg["trigger_span"][0] = float(tg["trigger_span"][0])
+    else:
+        rule["temporal"] = ["later"]
+    with pytest.raises(pilot.Refusal):
+        pilot.indexed_embedded_request_for_prediction(src, pred, "a"*64)
+
+
+def test_embedded_may_opaque_argument_does_not_mean_unconditional_authority():
+    s, row = _literal_prediction("No person", "shall", "file",
+                                 "such notices as may be necessary if authorized within two days")
+    pos = pilot.embedded_cue_positions(s["source_text"])
+    assert {"subject_negation", "guard", "clock"} <= set(pos["flags"])
+    assert pos["scope"] == "opaque_argument_hypothesis"
+    assert not pos["admitted"] and not pos["source_semantics_verified"]
+    req = pilot.indexed_embedded_request_for_prediction(s, row, "c"*64)
+    assert req["candidate"]["canonical_ir"]["rules"][0]["conditions"] == []
+
+
+def test_embedded_may_graph_withholds_missing_and_rejects_ground_query(tmp_path, monkeypatch):
+    args = _wording_graph(tmp_path, monkeypatch)
+    s, _, _, terms = _embedded_triple()
+    with pytest.raises(pilot.Refusal):
+        pilot.recover_indexed_wording([terms], **args)
+    answer = pilot.recover_embedded_wording([terms], **args)
+    assert answer["schema"] == "legal-uscode-indexed-embedded-wording/v1"
+    assert answer["rows"][0]["status"] == "no_match" and answer["rows"][0]["selector"] is None
+    assert not any(answer[k] for k in ("legal_authority", "formalized", "training_qualified", "proof_authority"))
+
+
+@pytest.mark.parametrize("allow", [True, False])
+def test_embedded_may_retry_order_preserves_repeated_source_text(monkeypatch, allow):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_grounding as ground
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_printed_readout as printed
+
+    parent, pin = "1"*64, "2"*64
+    sources, good, calls = [], [], []
+    for i, obj in enumerate(("rules", "papers", "copies", "copies")):
+        s, pred = _literal_prediction("The owner", "may", "keep", f"such {obj} as may be necessary")
+        sources.append(dict(s, id=str(i)))
+        good.extend(_digit_rows(pred))
+    frozen = deepcopy((sources, good))
+
+    def answer(texts, step):
+        assert texts == [s["source_text"] for s in sources[step:]]
+        calls.append(step)
+        return dict(checkpoint_sha256=parent, model_state_unchanged=True,
+                    rows=[good[step]]+[_digit_abstain(p) for p in good[step+1:]])
+
+    class Base:
+        def __init__(self, cp):
+            assert ground.checkpoint_digest(cp) == parent
+
+        def decode_formal_logic(self, texts):
+            return answer(texts, 0)
+
+    def intervention(texts, *, method, **kw):
+        assert kw["program_sha256"] == pin and kw["checkpoint_sha256"] == parent
+        step = {"policy": 1, "local_rule": 2}[method]
+        return dict(**answer(texts, step), lookup_calls=2*len(texts), method=method,
+                    program_sha256=pin, interventions=[[] for _ in texts], proof_term=None)
+
+    monkeypatch.setattr(ground, "GroundedSpanDecoder", Base)
+    monkeypatch.setattr(ground, "checkpoint_digest", lambda cp: parent)
+    monkeypatch.setattr(printed, "_embedded_state", lambda *args: None)
+    monkeypatch.setattr(printed, "decode_embedded_program", intervention)
+    kw = dict(checkpoint={}, checkpoint_sha256=parent, program_bytes=b"test", program_sha256=pin)
+    with pytest.raises(pilot.Refusal, match="distinct"):
+        pilot.decode_indexed_with_embedded_fallback([sources[0]]*2, **kw)
+    with pytest.raises(pilot.Refusal, match="bounded"):
+        pilot.decode_indexed_with_embedded_fallback(sources, allow_rule=1, **kw)
+    assert not calls
+    result = pilot.decode_indexed_with_embedded_fallback(sources, allow_rule=allow, **kw)
+    assert calls == ([0, 1, 2] if allow else [0, 1])
+    assert result["unresolved"] == ([3] if allow else [2, 3])
+    assert [q["selected"] for q in result["results"]] == ["parent", "policy", "local_rule" if allow else None, None]
+    assert [q["selected_sha256"] for q in result["results"]] == [parent, pin, result["rule_sha256"], None]
+    assert [len(q["attempts"]) for q in result["results"]] == [1, 2, 3 if allow else 2, 3 if allow else 2]
+    for i, entry in enumerate(result["results"]):
+        assert entry["source_id"] == str(i)
+        if entry["selected"] is not None:
+            assert [q["family"] for q in entry["requests"]] == list(pilot.FAMILIES)
+            assert entry["attempts"][-1]["rows"] == [good[i]]
+            entry["requests"][0]["candidate"]["canonical_ir"]["rules"][0]["object"] = "edited"
+            assert entry["requests"][1]["candidate"]["canonical_ir"] == good[i]["canonical_ir"]
+    assert not any(result[k] for k in ("admitted", "formalized", "training_executed", "proof_authority"))
+    assert frozen == (sources, good)
