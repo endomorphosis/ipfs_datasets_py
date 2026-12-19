@@ -5051,7 +5051,8 @@ def test_reviewed_inference_v12_parent_admission_accepts_exact_copy_and_rechecks
 
 
 @pytest.mark.parametrize("damage", ["query admission", "query bound", "checkpoint admission", "checkpoint bound",
-                                      "bool", "float", "signed zero", "tuple", "nonfinite", "missing role"])
+                                      "bool", "float", "signed zero", "tuple", "nonfinite", "missing role",
+                                      "nested key subclass"])
 def test_reviewed_inference_v12_parent_admission_mutation_uses_original_verifier(tmp_path, monkeypatch, damage):
     from copy import deepcopy
 
@@ -5083,6 +5084,15 @@ def test_reviewed_inference_v12_parent_admission_mutation_uses_original_verifier
         del live["query_bound_component_inputs"]
     elif damage == "tuple":
         live["query_admission"]["typed_values"] = tuple(live["query_admission"]["typed_values"])
+    elif damage == "nested key subclass":
+        class UntrustedKey(str):
+            def __eq__(self, other):
+                pytest.fail("snapshot comparison called an untrusted key's equality")
+
+            __hash__ = str.__hash__
+
+        bound = live["query_bound_component_inputs"]["preparation_inputs"]
+        bound[UntrustedKey("query")] = bound.pop("query")
     else:
         index, replacement = {"bool": (0, 0), "float": (1, 1.0), "signed zero": (2, 0.0),
                               "nonfinite": (2, float("nan"))}[damage]
@@ -5422,8 +5432,11 @@ def test_reviewed_inference_v12_child_role_matches_only_verified_typed_inputs(tm
             pytest.fail("a generic provider must not claim verified replay provenance")
 
     assert not matches(PretendProvider(), role, {**offered, "flag": 1}, expected)
-    offered["payload"][1]["a"] = 9
-    assert provider() == value
+    first_list, first_dict = offered["payload"], offered["payload"][1]
+    first_dict["a"] = 9
+    repeated = provider()
+    assert repeated == value
+    assert repeated["payload"] is not first_list and repeated["payload"][1] is not first_dict
     assert len(acknowledgements) == 2
     assert len(charges) == (1 if retain else 2)
     crossed = inference._SourceBoundReplayRole(role, reference, "0" * 64, acknowledge, reserve)
