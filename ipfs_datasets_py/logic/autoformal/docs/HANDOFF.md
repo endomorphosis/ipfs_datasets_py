@@ -13041,6 +13041,8 @@ Proof-feedback qualification now checks the observed compiler IR loss within eac
 
 Checkpoint-backed V4 retrieval evaluation now recomputes the exact float32 weights and mixed context for lexical, raw GTE and learned rankings. Previously, changed weights could keep the scores and ordering intact while changing decoder context. The 27 exact-source tests include four weight and context substitutions and the retained legacy descriptor-only comparison.
 
+The saved Qwen comparison pairs source-only inference and reviewed TRAIN-context inference on the same decoder checkpoint, source facts, tokenizer, and generation limits. It checks the exact held-out projection of the reviewed split and binds the supplied TRAIN records to a separate context-policy digest. All three fictional queries produced incomplete outputs in both arms of a tiny local Qwen2 run.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer
