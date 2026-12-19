@@ -1098,6 +1098,226 @@ def _reviewed_generation_tokenizer(assets, expected_tokens, *, scope):
     return tokenizer
 
 
+def relocate_reviewed_decoder_checkpoint_pair(request_artifact, *, output_directory, registry,
+        current_admission_provider, execution_guard, asset_policy_guard):
+    """Prepare an ordinary CPU Llama pair for a different checkout of the same Source.
+
+    The selected request pins the original configuration, tokenizer pipeline,
+    six artifacts and five Source roles. Only the authenticated worker origin
+    may change. The caller owns live execution, admission and asset policy.
+    A fresh output directory is usable as relocation evidence once its receipt
+    has been written after a successful ordinary strict reload.
+    """
+    from dataclasses import asdict
+    import io
+    import os
+    import re
+    import stat
+    from . import autoencoder_training_worker as worker, legal_span_consumer_binding as consumer
+    from .autoencoder_daemon_invocation_contracts import safe_path
+
+    schema = "reviewed-local-decoder-checkpoint-relocation-request/v1"
+    roles = ("recipe_artifact", "model_config_artifact", "tokenizer_artifact", "license_artifact",
+             "model_checkpoint", "optimizer_checkpoint")
+    fields = {"schema", "assets", "original_configuration", "original_tokenizer_pipeline",
+              "original_backend_identity", "source_pins", "expected_admission_inputs_sha256", "max_model_bytes"}
+    if (type(request_artifact) is not worker.CheckpointArtifact
+            or not all(callable(callback) for callback in (execution_guard, asset_policy_guard,
+                                                            current_admission_provider))):
+        raise ValueError("selected relocation request and live loader guards required")
+    limit = worker.MAX_REVIEWED_DECODER_STATE_BYTES
+    request, _ = worker._reviewed_epoch_document(asdict(request_artifact), limit=1024**2)
+    if (type(request) is not dict or set(request) != fields or request["schema"] != schema
+            or type(request["assets"]) is not dict or set(request["assets"]) != set(roles)
+            or type(request["source_pins"]) is not dict
+            or type(request["expected_admission_inputs_sha256"]) is not str
+            or re.fullmatch(r"[0-9a-f]{64}", request["expected_admission_inputs_sha256"]) is None
+            or type(request["max_model_bytes"]) is not int or not 1 <= request["max_model_bytes"] <= limit):
+        raise ValueError("closed Llama checkpoint relocation request required")
+    output = safe_path(output_directory, exists=False)
+    if os.path.lexists(output) or not output.parent.is_dir():
+        raise ValueError("relocation requires a fresh output directory in an existing ordinary parent")
+    assets = {key: worker.CheckpointArtifact.from_dict(request["assets"][key]) for key in roles}
+    old_configuration = worker.CheckpointArtifact.from_dict(request["original_configuration"])
+    old_pipeline = worker.CheckpointArtifact.from_dict(request["original_tokenizer_pipeline"])
+    references = (request_artifact, old_configuration, old_pipeline, *assets.values())
+
+    def directory_identity(path):
+        info = safe_path(path).lstat()
+        if not stat.S_ISDIR(info.st_mode):
+            raise ValueError("relocation directory must remain ordinary")
+        return info.st_dev, info.st_ino, info.st_mode
+
+    parent_identity = directory_identity(output.parent)
+    output_identity = None
+
+    def stamp(reference):
+        path = safe_path(reference.path)
+        file = path.lstat()
+        if not stat.S_ISREG(file.st_mode) or file.st_nlink != 1 or file.st_size != reference.bytes:
+            raise ValueError("relocation input must remain an ordinary single-link file of the selected size")
+        return (file.st_dev, file.st_ino, file.st_mode, file.st_size, file.st_mtime_ns,
+                file.st_ctime_ns, directory_identity(path.parent))
+
+    stamps = tuple(map(stamp, references))
+    if len({value[:2] for value in stamps}) != len(references):
+        raise ValueError("relocation inputs must have distinct physical identities")
+    pins = request["source_pins"]
+    admission_profile = worker.REVIEWED_MIXED_ADMISSION_PROFILE
+    expected_admission = request["expected_admission_inputs_sha256"]
+    implementation_path = Path(__file__)
+    implementation_pin = worker._digest(implementation_path.read_bytes())
+    policy = {"schema": "reviewed-local-decoder-checkpoint-relocation-policy/v1",
+              "request": asdict(request_artifact), "output_directory": str(output),
+              "relocation_implementation_sha256": implementation_pin,
+              "execution_path": "inference_preparation", "training_requested": False,
+              "downloads_requested": False, "resource_grant_requested": False}
+
+    def current():
+        execution_guard()
+        asset_policy_guard(worker._parse_json(worker._json_bytes(policy)))
+        if consumer.reviewed_admission_inputs_sha256(current_admission_provider()) != expected_admission:
+            raise ValueError("current relocation admission inputs changed")
+        if (worker._reviewed_decoder_source_pins(admission_profile=admission_profile) != pins
+                or worker._digest(implementation_path.read_bytes()) != implementation_pin
+                or tuple(map(stamp, references)) != stamps):
+            raise ValueError("relocation requires unchanged Source and exact input artifacts")
+        if (directory_identity(output.parent) != parent_identity
+                or (output_identity is not None and directory_identity(output) != output_identity)):
+            raise ValueError("relocation output directory identity changed")
+
+    current()
+    config, config_raw = worker._reviewed_epoch_document(asdict(old_configuration), limit=1024**2)
+    if (type(config) is not dict or config.get("schema") != "torch-complete-reviewed-decoder-configuration/v2"
+            or config.get("architecture") != "causal_lm" or config.get("device") != "cpu"
+            or config.get("model_class") != "transformers.models.llama.modeling_llama.LlamaForCausalLM"
+            or type(config.get("pretrained_declaration")) is not bool
+            or worker._json_bytes(request["original_backend_identity"]) != worker._json_bytes(
+                worker._reviewed_epoch_backend_identity(config, pins["worker"]))):
+        raise ValueError("exact original CPU Llama configuration and backend identity required")
+    old_raw = worker._reviewed_decoder_artifact(old_pipeline, limit=worker.MAX_REVIEWED_TOKENIZER_PIPELINE_BYTES)
+    _, old_tokenizer, old_binding = worker._reviewed_epoch_pipeline(old_raw)
+    if config.get("tokenizer") != old_tokenizer or config.get("tokenizer_binding") != old_binding:
+        raise ValueError("original relocation pipeline differs from the checkpoint configuration")
+    tokenizer = _reviewed_generation_tokenizer(request["assets"],
+        {key: old_tokenizer[key] for key in ("vocab_size", "bos_token_id", "eos_token_id")}, scope="v7")
+    live_worker = Path(worker.__file__).read_bytes()
+    if worker._digest(live_worker) != pins["worker"]:
+        raise ValueError("relocation worker bytes differ from the original checkpoint Source")
+    receiving_pipeline = tokenizer.pipeline_serialization()
+    pipeline = worker._reviewed_epoch_pipeline_proof(old_raw, receiving_pipeline,
+        {"old_worker": live_worker, "current_worker": live_worker}, pins, pins)
+    origin, destination = (item["worker_origin"] for item in pipeline["method_proofs"])
+    if origin["path"] == destination["path"]:
+        raise ValueError("relocation requires a different checkout origin")
+    receiving_config = {**config, "tokenizer": pipeline["current_contract"],
+                        "tokenizer_binding": pipeline["current_binding"]}
+    receiving_identity = worker._reviewed_epoch_backend_identity(receiving_config, pins["worker"])
+    policy["receiving_backend_identity"] = receiving_identity
+    current()
+
+    import torch
+
+    original_signature = worker._digest(config_raw)
+    receiving_config_raw = worker._json_bytes(receiving_config)
+    receiving_signature = worker._digest(receiving_config_raw)
+    caller_rng = torch.get_rng_state().clone()
+    directory_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    parent_descriptor = os.open(output.parent, directory_flags)
+    output_descriptor = None
+
+    def open_output(name):
+        descriptor = os.open(name, os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                             0o600, dir_fd=output_descriptor)
+        return os.fdopen(descriptor, "w+b")
+
+    def write_metadata(name, data):
+        with open_output(name) as stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        return {"path": str(output / name), "bytes": len(data), "sha256": worker._digest(data)}
+
+    try:
+        parent = os.fstat(parent_descriptor)
+        if (parent.st_dev, parent.st_ino, parent.st_mode) != parent_identity:
+            raise ValueError("relocation output parent identity changed")
+        os.mkdir(output.name, mode=0o700, dir_fd=parent_descriptor)
+        output_descriptor = os.open(output.name, directory_flags, dir_fd=parent_descriptor)
+        directory = os.fstat(output_descriptor)
+        output_identity = directory.st_dev, directory.st_ino, directory.st_mode
+        relocated = dict(assets)
+        for role, filename in (("model_checkpoint", "model.checkpoint"),
+                               ("optimizer_checkpoint", "optimizer.checkpoint")):
+            current()
+            raw = worker._reviewed_decoder_artifact(assets[role], limit=limit)
+            try:
+                state = torch.load(io.BytesIO(raw), map_location="cpu", weights_only=True)
+            except Exception as error:
+                raise ValueError("original weights-only relocation checkpoint could not be decoded") from error
+            del raw
+            if type(state) is not dict or state.get("configuration_sha256") != original_signature:
+                raise ValueError("original relocation checkpoint half differs from its configuration")
+            state["configuration_sha256"] = receiving_signature
+            path = output / filename
+            with open_output(filename) as stream:
+                torch.save(state, stream)
+                size = stream.tell()
+                if not 0 < size <= limit:
+                    raise ValueError("relocated checkpoint exceeds the ordinary local loader bound")
+                stream.flush()
+                os.fsync(stream.fileno())
+                stream.seek(0)
+                digest = hashlib.file_digest(stream, "sha256").hexdigest()
+            del state
+            relocated[role] = worker.CheckpointArtifact(path=str(path), bytes=size, sha256=digest)
+        runtime, load = worker.load_local_reviewed_decoder_runtime_v3(
+            admission_profile=admission_profile, registry=registry,
+            current_admission_provider=current_admission_provider, execution_guard=current,
+            asset_policy_guard=asset_policy_guard, **relocated, expected_backend_identity=receiving_identity,
+            expected_source_sha256=pins, expected_admission_inputs_sha256=expected_admission,
+            max_model_bytes=request["max_model_bytes"], runtime_profile="builtin-llama-bfloat16/v1")
+        current()
+        backend = runtime.backend
+        model, optimizer = worker._reviewed_epoch_old_pair(backend,
+            worker._reviewed_decoder_artifact(assets["model_checkpoint"], limit=limit),
+            worker._reviewed_decoder_artifact(assets["optimizer_checkpoint"], limit=limit),
+            config, load["optimizer_steps"])
+        live_optimizer = {"state": backend.optimizer.state_dict(), "optimizer_steps": backend._optimizer_steps,
+                          "cpu_rng": torch.get_rng_state(), "device_rng": None}
+        if not worker._reviewed_epoch_pair_equal(backend, model, optimizer, backend._model_state(), live_optimizer):
+            raise ValueError("ordinary relocation reload differs from the original model, optimizer or RNG")
+        del model, optimizer, live_optimizer
+        current()
+        for role in ("model_checkpoint", "optimizer_checkpoint"):
+            worker._reviewed_decoder_artifact(relocated[role], limit=limit, load=False)
+        configuration_ref = write_metadata("configuration.json", receiving_config_raw)
+        pipeline_ref = write_metadata("tokenizer-pipeline.json", receiving_pipeline)
+        if directory_identity(output) != output_identity:
+            raise ValueError("relocation output directory identity changed")
+        receipt = {"schema": "reviewed-local-decoder-checkpoint-relocation-receipt/v1",
+                   "request": asdict(request_artifact), "assets": {key: asdict(value) for key, value in relocated.items()},
+                   "original_backend_identity": request["original_backend_identity"], "backend_identity": receiving_identity,
+                   "source_pins": pins, "expected_admission_inputs_sha256": expected_admission,
+                   "original_pipeline_sha256": old_tokenizer["pipeline_sha256"],
+                   "receiving_pipeline_sha256": pipeline["current_contract"]["pipeline_sha256"],
+                   "configuration": configuration_ref, "tokenizer_pipeline": pipeline_ref,
+                   "optimizer_steps": load["optimizer_steps"], "ordinary_reload_verified": True,
+                   "model_optimizer_rng_preserved": True, "execution_path": "inference_preparation",
+                   "training_performed": False}
+        write_metadata("receipt.json", worker._json_bytes(receipt))
+        os.fsync(output_descriptor)
+        os.fsync(parent_descriptor)
+        if directory_identity(output) != output_identity:
+            raise ValueError("relocation output directory identity changed")
+        return receipt
+    finally:
+        if output_descriptor is not None:
+            os.close(output_descriptor)
+        os.close(parent_descriptor)
+        torch.set_rng_state(caller_rng)
+
+
 def _replay_saved_source_inputs(call, request, rows, contexts, contexts_sha256, expected_tokens, *, scope):
     """Rebuild source-only inputs from the pinned request and return its tokenizer."""
     from ...logic.autoformal import training_cycle_inputs as inputs

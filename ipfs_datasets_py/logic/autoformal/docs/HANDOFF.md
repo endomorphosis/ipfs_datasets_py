@@ -14680,3 +14680,9 @@ original results for all three saved panels, including all eight deadline
 exits. The current local run passed 65 checks. This is a consistency check on
 saved measurements. The comparison keeps the original per-row outcomes and
 full population denominator.
+
+### Relocate an exact reviewed decoder checkpoint pair
+
+An inference owner can select a digest-pinned `reviewed-local-decoder-checkpoint-relocation-request/v1` with the original complete configuration, tokenizer pipeline, backend identity, six local assets and five Source pins. The owner supplies current admission and live execution and asset-policy guards. `relocate_reviewed_decoder_checkpoint_pair` verifies the same maintained worker at both origins and proves the tokenizer semantics match. The fresh private output contains the receiving pair, full configuration and tokenizer pipeline. The receipt points to assets accepted by the ordinary strict V3 loader under the receiving identity.
+
+All 62 selected local checks passed. The two tiny CPU BF16 Llama pairs retained their exact parameters, optimizer state and CPU RNG after strict reload. One fixture had zero optimizer steps and the other had one genuine fixture step. The local 135M SmolLM2 recovery separately reproduced the original configuration and proved the wrapper-origin move from the archived tokenizer bytes. Its model and optimizer remain the original pair. Full relocation and a fresh generation trace remain pending. The original archive is [pinned on Hugging Face](https://huggingface.co/Publicus/legal-ir-autoencoder/tree/c08619649c908ced2aa52d4e3f5a8fb9620f3c43/recovery/smollm2-135m-instruct-zero-step/81ec6fb0-9ea4ab88).

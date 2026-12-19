@@ -5241,3 +5241,7 @@ semantics, and refused a changed truncation option. A fresh fictional fixture
 replayed at the original checkpoint origin. The next two attempts expired while
 waiting for an existing resource lease. A qualified inference-only relocation
 procedure and a fresh generation trace remain open.
+
+### Exact checkpoint origin relocation for local inference
+
+All 62 selected local checks passed. The two tiny CPU BF16 Llama pairs retained their exact parameters, optimizer state and CPU RNG after strict reload. One fixture had zero optimizer steps and the other had one genuine fixture step. Every original artifact remained byte-exact. A separate archived 135M metadata check authenticated the configuration, tokenizer pipeline, five wrapper methods and current Source. The software run did not perform a forward or fit or load the 135M weights. An older source-epoch continuation probe refused its stale training-input pin and remains separate from this origin-only path.

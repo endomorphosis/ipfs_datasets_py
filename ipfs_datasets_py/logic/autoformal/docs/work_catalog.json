@@ -42184,6 +42184,17 @@
       "root": "artifact_workspace",
       "scope": "65 current local checks and exact replay of three genuine saved fixture panels. Two inconsistent callback durations are refused. Separate zero-forward checkpoint-origin and resource-admission evidence is retained.",
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "evidence_ordinal": 741,
+      "id": "reviewed-checkpoint-origin-relocation-20261219-v1",
+      "observed_bytes": 4705,
+      "observed_sha256": "b6aff7e00bdfce4c2930ad31dfe0491e02d37d0d5899ba2e987d191d8b8153ad",
+      "path": "/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/reviewed-checkpoint-origin-relocation-20261219-v2.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "62 focused local checks, including seven CPU BF16 Llama relocation cases. Separate authentic 135M metadata-only origin proof. Full archived relocation and generation remain pending.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
     }
   ]
 }
