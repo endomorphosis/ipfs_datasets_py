@@ -4895,3 +4895,859 @@ def local_group_witnesses(*, witnesses, witnesses_sha256, **local):
             and file_sha(local["forces"]/"receipt.json")==local["forces_sha256"],
             "witness inputs changed during replay")
     return result,objects,exe
+
+
+_CONDUCT_LOGIC = r'''import USCode
+import USCodeWitnesses
+import USCodeConjunctions
+
+namespace USCodeConduct
+open LegalRelationalAstPreservation USCodeNested USCodeBody USCodeModal USCodeForces
+set_option autoImplicit false
+
+-- Binding the words of a list item does not select a force or establish
+-- that a predicate applies. Each relation below has its own external key.
+structure Slots where
+  subject : String
+  cue : String
+  stem : String
+  item : String
+  introStop : String
+  itemStop : String
+
+def Slots.left (s : Slots) := s.subject ++ " " ++ s.cue ++ s.stem
+def Slots.right (s : Slots) := s.item ++ s.itemStop
+def Slots.words (s : Slots) := s.left ++ " " ++ s.item ++ "."
+def Slots.conduct (s : Slots) := if s.stem.isEmpty then s.item else (s.stem.drop 1).toString ++ " " ++ s.item
+
+def restore (s : Slots) := (s.left ++ s.introStop, s.right)
+
+-- A role-preserving completion needs all four semantic fields AND both
+-- delimiters for the inverse. Store the latter outside model predictions.
+def packet (s : Slots) :=
+  ((s.subject, s.cue, s.stem, s.item), (s.introStop, s.itemStop))
+
+def fromPacket (p : (String × String × String × String) × (String × String)) : Slots :=
+  ⟨p.1.1,p.1.2.1,p.1.2.2.1,p.1.2.2.2,p.2.1,p.2.2⟩
+
+theorem inverse (s : Slots) : fromPacket (packet s) = s := rfl
+
+theorem sameSource (s t : Slots) (h : packet s = packet t) : s = t :=
+  congrArg fromPacket h
+
+def tag (p : RelationalFOL) : Reading → RelationalFOL
+  | .required => .modal "O" p
+  | .allowed => .modal "P" p
+  | .forbidden => .modal "F" p
+  | .requiredOmission => .modal "O" (.negation p)
+  | .noPermission => .negation (.modal "P" p)
+  | .allowedOmission => .modal "P" (.negation p)
+  | .noDuty => .negation (.modal "O" p)
+
+def governed (who gate : String) (body : RelationalFOL) (r : Reading) : RelationalFOL :=
+  .universal "x" (.implication
+      (.conjunction (.predicate who ["x"]) (.predicate gate ["x"])) (tag body r))
+
+def unitRule (who gate act : String) (r : Reading) : RelationalFOL :=
+  governed who gate (.predicate act ["x"]) r
+
+def bearer (name : String) : RoleFormula := .predicate name ["bearer"] ["x"]
+
+def roles (who gate act : String) (r : Reading) : RoleFormula :=
+  let v := bearer act
+  let consequence := match r with
+    | .required => RoleFormula.modal "O" v
+    | .allowed => .modal "P" v
+    | .forbidden => .modal "F" v
+    | .requiredOmission => .modal "O" (.negation v)
+    | .noPermission => .negation (.modal "P" v)
+    | .allowedOmission => .modal "P" (.negation v)
+    | .noDuty => .negation (.modal "O" v)
+  .universal "x" (.implication (.conjunction (bearer who) (bearer gate)) consequence)
+
+variable {E A : Type} (a : Interpretation E A) (who gate act : String)
+         (e : E) (t : Nat) (r : Reading) (i : Nat → Nat → Prop)
+
+theorem erase : eraseRoles (roles who gate act r) = unitRule who gate act r := by
+  cases r <;> rfl
+
+theorem closed (body : RelationalFOL) (h : relClosed ["x"] body = true) :
+    relClosed [] (governed who gate body r) = true := by
+  cases r <;> exact h
+
+theorem closedRule : relClosed [] (unitRule who gate act r) = true :=
+  closed who gate r _ rfl
+
+theorem preserved (atoms : String → List (String × E) → Nat → Prop) :
+    roleDenote a atoms (roles who gate act r) emptyEnvironment t ↔
+    relDenote (roleInterpretation a atoms (fun _ => ["bearer"]))
+      (unitRule who gate act r) emptyEnvironment t := by
+  cases r <;> exact Iff.rfl
+
+def bound (p : E → Nat → Prop) : Context E :=
+  ⟨fun x u => a.atom who [x] u,fun x u => a.atom gate [x] u,p,
+   a.modal "deontic:O" [] none,a.modal "deontic:P" [] none,a.modal "deontic:F" [] none⟩
+
+theorem clause :
+    relDenote a (unitRule who gate act r) emptyEnvironment t ↔
+    ∀ x, a.atom who [x] t ∧ a.atom gate [x] t → USCodeConjunctions.actionClaim a x t act r := by
+  cases r <;> exact Iff.rfl
+
+theorem throughContext (p : RelationalFOL) :
+    relDenote a (governed who gate p r) emptyEnvironment t ↔
+    projected r (bound a who gate (fun x u =>
+      relDenote a p (updateEnvironment emptyEnvironment "x" x) u)) e t := by
+  cases r <;> exact Iff.rfl
+
+theorem throughItem :
+    relDenote a (unitRule who gate act r) emptyEnvironment t ↔
+    projected r (bound a who gate (fun x u => a.atom act [x] u)) e t := by
+  apply (clause a who gate act t r).trans
+  apply Iff.trans _ (projection r _ e t).symm
+  cases r <;> exact Iff.rfl
+
+-- Only this special interpretation identifies the three modal relations.
+def view : Interpretation E A :=
+  { a with modal := fun key _ _ p u =>
+      if key = "deontic:O" then ∀ v, i u v → p v else
+      if key = "deontic:P" then ∃ v, i u v ∧ p v else
+      if key = "deontic:F" then ∀ v, i u v → ¬ p v else False }
+
+variable (names : Nat → String) (p : Tree) (s : Option Nat) (k : Nat)
+
+def relatedRules : Prop :=
+  let shape := links r (necessary p s k) (sufficient p s k)
+  let g := relDenote (view a i) (governed who gate (p.form names s) r) emptyEnvironment t
+  let y := relDenote (view a i) (unitRule who gate (names k) r) emptyEnvironment t
+  (shape.1 = true → g → y) ∧ (shape.2 = true → y → g)
+
+section
+include e
+theorem fromPosition : relatedRules a who gate t r i names p s k := by
+  let c := bound a who gate (fun _ _ => False)
+  have proof := perItem c i e t (view a i) names p s k r
+  cases r <;> exact proof
+
+theorem fromTranslation : relatedRules a who gate t r i names p s k := by
+  let c := bound a who gate (fun _ _ => False)
+  have proof := outOf (positive r) (necessary p s k) (sufficient p s k)
+      (forced c i e t r (whole (view a i) names p s))
+      (forced c i e t r (leaf (view a i) names k))
+      (fun h => directNecessary c i e t (view a i) names p s k r (flipFalse h))
+      (directSufficient c i e t (view a i) names p s k r)
+  cases r <;> exact proof
+
+end
+
+-- A proposed action may have a patient. A definite description need
+-- not be populated or unique. The two readings need a premise to agree.
+def affected (action patient : String) : RelationalFOL :=
+  .existential "y" (.conjunction (.predicate patient ["y"]) (.predicate action ["x","y"]))
+
+variable (patient : String)
+
+theorem closedPair :
+    relClosed [] (governed who gate (affected act patient) r) = true :=
+  closed who gate r _ rfl
+
+theorem paired :
+    relDenote a (governed who gate (affected act patient) r) emptyEnvironment t ↔
+    projected r (bound a who gate (fun x u =>
+      ∃ y, a.atom patient [y] u ∧ a.atom act [x,y] u)) e t := by
+  cases r <;> exact Iff.rfl
+
+section
+include e
+theorem asUnit (rel : String)
+    (ground : ∀ x u, a.atom rel [x] u ↔ ∃ y, a.atom patient [y] u ∧ a.atom act [x,y] u) :
+    relDenote (view a i) (unitRule who gate rel r) emptyEnvironment t ↔
+    relDenote (view a i) (governed who gate (affected act patient) r) emptyEnvironment t := by
+  let u := fun x n => a.atom rel [x] n
+  let v := fun x n => ∃ y, a.atom patient [y] n ∧ a.atom act [x,y] n
+  let c := bound a who gate (fun _ _ => False)
+  have go := move c i e t u v (fun x n => (ground x n).mp) r
+  have back := move c i e t v u (fun x n => (ground x n).mpr) r
+  cases r
+  · exact ⟨go,back⟩
+  · exact ⟨go,back⟩
+  all_goals exact ⟨back,go⟩
+
+end
+
+-- An active conflict needs a common bearer and a way to transport the
+-- conduct. The two predicates and two guards can have distinct names.
+variable (x : E) (other limit result : String)
+def enabled : Prop := a.atom who [x] t ∧ a.atom gate [x] t
+def ruleAt : Prop := relDenote (view a i) (unitRule who gate act r) emptyEnvironment t
+def impliesAt : Prop := ∀ u, i t u → a.atom act [x] u → a.atom result [x] u
+variable (ready : enabled a who gate t x) (next : enabled a other limit t x)
+         (step : impliesAt a act t i x result)
+include ready next step
+
+theorem opposing (live : ∃ u, i t u)
+    (yes : ruleAt a who gate act t .required i)
+    (no : ruleAt a other limit result t .forbidden i) : False := by
+  obtain ⟨u,hu⟩ := live
+  exact no x next u hu (step u hu (yes x ready u hu))
+
+theorem opposedFromPermission (yes : ruleAt a who gate act t .allowed i)
+    (no : ruleAt a other limit result t .noPermission i) : False := by
+  obtain ⟨u,hu,h⟩ := yes x ready
+  exact no x next ⟨u,hu,step u hu h⟩
+
+theorem prohibitedPermission (yes : ruleAt a who gate act t .allowed i)
+    (no : ruleAt a other limit result t .forbidden i) : False := by
+  obtain ⟨u,hu,h⟩ := yes x ready
+  exact no x next u hu (step u hu h)
+
+theorem disagreedDuty (yes : ruleAt a who gate act t .required i)
+    (no : ruleAt a other limit result t .noDuty i) : False :=
+  no x next (fun u hu => step u hu (yes x ready u hu))
+
+theorem opposingViaPermission (live : ∃ u, i t u)
+    (yes : ruleAt a who gate act t .required i)
+    (no : ruleAt a other limit result t .forbidden i) : False := by
+  apply prohibitedPermission a who gate act t i x other limit result ready next step _ no
+  obtain ⟨u,h⟩ := live
+  exact fun y hy => ⟨u,h,yes y hy u h⟩
+omit ready next step
+
+theorem noIdeal (empty : ∀ u, ¬ i t u) :
+    ruleAt a who gate act t .required i ∧ ruleAt a who gate act t .forbidden i :=
+  ⟨fun _ _ u h => (empty u h).elim,fun _ _ u h => (empty u h).elim⟩
+
+theorem separateSites (conditions : ∀ y, enabled a who gate t y → ¬ enabled a other limit t y)
+    (meet : ∀ y, enabled a who gate t y → ∀ u, i t u → a.atom act [y] u)
+    (avoid : ∀ y, enabled a other limit t y → ∀ u, i t u → ¬a.atom act [y] u) :
+    (ruleAt a who gate act t .required i ∧ ruleAt a other limit act t .forbidden i) ∧
+    ¬ (∃ y, enabled a who gate t y ∧ enabled a other limit t y) :=
+  ⟨⟨meet,avoid⟩,fun h => h.elim (fun y q => conditions y q.1 q.2)⟩
+
+theorem reflected (f : USCodeAlternatives.Frame) :
+    projected r f.context () 0 ↔ USCodeConjunctions.unqualified f r = true :=
+  USCodeConjunctions.reflectedSingle f r
+
+def data : String := include_str "plans.tsv"
+end USCodeConduct
+'''
+_CONDUCT_SCHEMA = "legal-uslm-item-conduct/v1"
+_CONDUCT_FILES = frozenset(("plans.tsv", "frames.json", "summary.json", "pairs.tsv.gz",
+                            "items.jsonl.gz", "coverage.tsv.gz", "groups.tsv.gz"))
+_CONDUCT_OPEN = (*_WITNESS_OPEN, "predicate_mapping_established", "patient_selected",
+                 "coreference_assumed", "ideal_nonempty_assumed", "unconditional_item_inferred")
+
+
+def _conduct_proofs():
+    paths = {"USCodeConduct."+k: "USCodeConduct.lean"
+             for k in re.findall(r"^theorem (\w+)", _CONDUCT_LOGIC, re.M)}
+    return _CONDUCT_LOGIC+"".join("#print axioms "+name+"\n" for name in paths), paths
+
+
+def _conduct_frames():
+    """Retain both independent operators and a live common relation. Count active cases only."""
+    from itertools import product
+    from . import legal_relational_contrast as c, uscode_definitions as d
+    from .uscode_uslm import require
+    order = list(c._MODAL_FORMS)
+    profiles = {}
+    table, expected = bytearray(), bytearray()
+    for key, entry in c.modal_contrasts()["contexts"].items():
+        checks = entry["comparison"]
+        require(checks["alternatives"] == order and not entry["errors"], "different modal ordering")
+        active = []
+        for obs, model in zip(checks["observations"], entry["interpretations"], strict=True):
+            case = model["case"]
+            require(obs["case"] == case and obs["active"] == [obs["active"][0]]*len(order)
+                    and len(obs["values"]) == len(order), "different conduct controls")
+            fields = d._model_fields(model, 0)[2:-1]
+            table.extend(d._tsv("C", case, *fields))
+            word = "".join(str(int(x)) for x in obs["values"])
+            expected.extend(d._tsv("C", case, int(obs["active"][0]), word))
+            if obs["active"][0]:
+                active.append((case, word))
+            else:
+                require(set(word) == {"1"}, "inactive conduct")
+        pairs = {}
+        for i,j in product(range(len(order)), repeat=2):
+            states = {}
+            for case, word in active:
+                states.setdefault(word[i]+word[j], case)
+            require(any(s[0]=="1" for s in states) and any(s[1]=="1" for s in states),
+                    "unsatisfiable alternative")
+            pairs[order[i]+":"+order[j]] = states
+        profiles[key] = {"assumptions":checks["assumptions"], "active":len(active),
+                         "probes":len(checks["observations"]), "examples":pairs}
+    require(set(profiles) == {"shared","independent"}, "missing operator comparison")
+    return table, expected, {"order":order, "profiles":profiles}
+
+
+def _conduct_form(who, gate, reading, body):
+    from .legal_relational_contrast import _MODAL_FORMS
+    op, inside, outside = _MODAL_FORMS[reading]
+    content = op+"("+("!" if inside else "")+body+")"
+    return "Ax(("+who+"(x)&"+gate+"(x))>"+("!" if outside else "")+content+")"
+
+
+def _conduct_surface(subject, cue, stem, item, *, key, mode, flags, labels):
+    """Candidate under a shared stem. The final period belongs to the expansion only."""
+    from . import legal_flat_scope_dependencies_v3 as flat, uscode_uslm as u
+    from .uscode_uslm import require
+    lead = subject+" "+cue+stem
+    words = lead+" "+item+"."
+    require(cue in u._MODES and u.cue_mode(subject+" ",cue) == mode and
+            mode!="open" and subject and item and key, "unbound conduct cue")
+    proposal = u.modal_segment(words,key=key,flags=flags,kind="f",container="content",labels=labels)
+    if proposal.get("profile") != "single":
+        return None, proposal.get("gap") or "multiple_or_qualified"
+    roles = proposal["roles"]
+    if (roles["prefix"] or roles["bearer"] != [0,len(subject)] or roles["modes"] != [mode]
+            or proposal["cues"] != [[len(subject)+1,len(subject)+1+len(cue)]]):
+        return None, "different_bearer_or_cue"
+    start = len(subject)+len(cue)+2
+    act = words[start:-1]
+    if flat.QUALIFIER.search(words) or u._INNER_NEGATION.search(act) or flat.MODAL.search(item):
+        return None, "embedded_scope"
+    if (roles["actions"] != [[start,len(words)-1]] or not act or not act.strip() or act!=act.strip()
+            or (stem and (not stem.startswith(" ") or not stem.strip() or stem.rstrip()!=stem))
+            or subject.strip()!=subject or item!=item.strip()
+            or act != (stem[1:]+" " if stem else "")+item):
+        return None, "open_boundary"
+    require(proposal["readings"] == [list(_force_modes("modal",mode,""))], "incomplete polarity")
+    return {"conduct":act, "assumptions":proposal["assumptions"], "annotations":proposal["annotations"],
+            "expanded_sha256":u.sha(words.encode()),"probe_sha256":u.sha(u.wire(proposal))}, "candidate"
+
+
+def _conduct_patient(act):
+    """Propose a second, existential reading only for a restricted finite-verb lexicon.
+
+    Preserve the exact text, even where singular agreement was used to recognise a verb.
+    A complement can contain dependent terms. No object witness is inferred.
+    """
+    from . import legal_temporal_event_proposer_v4 as event
+    verb, _, obj = act.partition(" ")
+    if not obj or obj != obj.strip() or not re.fullmatch("[a-z]+",verb):
+        return None
+    finite = (verb[:-1]+"ies" if verb.endswith("y") else
+              verb+"es" if verb.endswith(("ch","sh","s","x","z")) else verb+"s")
+    if finite not in event.TRANSITIVE or not re.fullmatch("[A-Za-z]+(?: [A-Za-z]+)*",obj):
+        return None
+    tokens = event._grammar_tokens(obj)
+    if tokens != obj.lower().split() or any(w in ("and","or") for w in tokens) or not event._np(tokens):
+        return None
+    return [verb,obj]
+
+
+def _conduct_offer(lane, lead, key, j, *, patient):
+    from .uscode_uslm import require
+    site, _, _, join, family, mode, qualifier = lead
+    require(lane in ("F","E") and key.startswith("f") and family=="modal" and not qualifier
+            and join in (("and","or","") if lane=="E" else ("and","or",))
+            and 1 <= j <= int(key[1:]) <= 64 and int(key[1:])>=2, "different conduct layout")
+    root = lane+":"+site+":"
+    who, gate = root+"Bearer", root+"Applies"
+    name = root+"Item"+str(j)
+    forms = []
+    for reading in _force_modes(family,mode,qualifier):
+        formula = _conduct_form(who,gate,reading,name+"(x)")
+        pair = (_conduct_form(who,gate,reading,"Ey("+name+"Patient(y)&"+name+"Action(x,y))")
+                if patient else "-")
+        edges = []
+        for connective in ([join] if join else ["and","or"]):
+            relation = "10" if connective=="and" else "01"
+            edges.append(connective+"="+_force_case("modal",reading,"",relation)["links"])
+        forms.append([reading,",".join(edges),formula,pair])
+    return forms
+
+
+def _conduct_reader():
+    """Reconstruct exact words and all supported item assignments from the compiled books."""
+    from .uscode_uslm import require
+    base = _witness_reader().split("def oneObject (")[0]
+    require(base.startswith("import USCodeWitnesses\n") and base.count('(["B"] ++ info.take 7)')==1,
+            "missing full block decoder")
+    return (base.replace("import USCodeWitnesses","import USCodeConduct")
+            .replace('(["B"] ++ info.take 7)','(["B"] ++ info)')+r'''open USCodeConduct
+
+def codes : List Reading :=
+  [.required,.allowed,.forbidden,.requiredOmission,.noPermission,.allowedOmission,.noDuty]
+
+def checkFrame (row : List String) : Option String := do
+  let ["C",key,cat,live,value,o,p,f] := row | none
+  let (b,g) ← itemPair (cat ++ live)
+  let v ← itemPair value
+  let frame := Frame.mk b g v v (← tableOf o) (← tableOf p) (← tableOf f)
+  let answers := codes.map (fun r => encodeBit (USCodeConjunctions.unqualified frame r))
+  return String.intercalate "\t" ["C",key,encodeBit (b && g),String.join answers]
+
+def render : RelationalFOL → Option String
+  | .predicate key vars => some (key ++ "(" ++ String.intercalate "," vars ++ ")")
+  | .universal n t => do return "A" ++ n ++ "(" ++ (← render t) ++ ")"
+  | .existential n t => do return "E" ++ n ++ (← render t)
+  | .conjunction l r => do return "(" ++ (← render l) ++ "&" ++ (← render r) ++ ")"
+  | .implication l r => do return (← render l) ++ ">" ++ (← render r)
+  | .modal op t => do return op ++ "(" ++ (← render t) ++ ")"
+  | .negation t => do return "!" ++ (← render t)
+  | _ => none
+
+def options (root : Vertex) (ops : List String) (pos : Nat)
+    (who gate act : String) (pairing : Bool) (r : Reading) : Option (List String) := do
+  let unit := eraseRoles (roles who gate act r)
+  guard (relClosed [] unit)
+  let signs ← ops.mapM fun op => do
+    let s ← interpretRoot root op
+    let x := links r (necessary root.body s pos) (sufficient root.body s pos)
+    return op ++ "=" ++ bothBits x
+  let mut other := "-"
+  if pairing then
+    let term := governed who gate (affected (act ++ "Action") (act ++ "Patient")) r
+    guard (relClosed [] term)
+    other ← render term
+  return [readingName r,String.intercalate "," signs,← render unit,other]
+
+def inspectItem (v : Vertex) (ops : List String) (mode : Mode) (stemKey subj cue stem leadStop : String)
+    (index : Nat) (pairing : Bool) (raw : String) : Option String := do
+  let ["B",site,_,_,_,_,_,_,item,tail] := raw.splitOn "\t" | none
+  let slots := fromPacket ((subj,cue,stem,item),(leadStop,tail))
+  let act := slots.conduct
+  guard (!act.isEmpty && slots.words == subj ++ " " ++ cue ++ " " ++ act ++ ".")
+  let (a,b) := restore slots
+  guard (a == subj ++ " " ++ cue ++ stem ++ leadStop && b == item ++ tail)
+  let forms ← (alternatives mode).mapM (options v ops index (stemKey ++ "Bearer")
+        (stemKey ++ "Applies") (stemKey ++ slotOf index) pairing)
+  let mut patient := ["-","-"]
+  if pairing then
+    let x :: xs := act.splitOn " " | none
+    guard (!x.isEmpty && !xs.isEmpty)
+    patient := [x,String.intercalate " " xs]
+  return String.intercalate "\t" (["I",site,toString index,a,b,act] ++ patient ++ forms.flatten)
+
+def inspectGroup (shapes : ShapeMap) (body : String) (mask : String) : Option (Array String) := do
+  let raw :: first :: items := body.splitOn "\n" | none
+  let ["G",lane,key,"intro",site,_,_,join,"modal",code,"",_,_,subj,_,_,cue,_,_,"",stem] :=
+    (raw.splitOn "\t").take 21 | none
+  let v ← (← shapes[key]?)[0]?
+  let ["B",top,_,_,_,_,_,_,lead,stop] := first.splitOn "\t" | none
+  guard (lead == subj ++ " " ++ cue ++ stem && site == top
+       && v.kids.size == items.length && items.length == mask.length && key.startsWith "f"
+       && (lane == "F" || lane == "E") && (join == "and" || join == "or" || (join == "" && lane == "E")))
+  let (mode,name) ← decodeMode (subj ++ " ") cue
+  guard (code == name && !(alternatives mode).isEmpty)
+  let ops := if join.isEmpty then ["and","or"] else [join]
+  let mut rows := #[String.intercalate "\t" ["G",lane,site,key,join,code,mask]]
+  let mut pos := 0
+  for piece in items, ch in mask.toList do
+    pos := pos + 1
+    if ch == '0' then continue
+    guard (ch == '1' || ch == '2')
+    rows := rows.push (← inspectItem v ops mode (lane ++ ":" ++ site ++ ":")
+        subj cue stem stop pos (ch == '2') piece)
+  return rows
+
+def main : IO Unit := do
+  let (nested,rows) ← registry
+  IO.FS.withFile "observed.tsv" .write fun h => do
+    let mut shapes := nested
+    for raw in USCodeItems.layouts.toSlice.split '\n' do
+      let key := raw.toString
+      if key.startsWith "f" then
+        let some n := (key.drop 1).toString.toNat? | throw (IO.userError "invalid width")
+        let some body := shallow n | throw (IO.userError "invalid group")
+        shapes := shapes.insert key body
+    let mut selected : Std.HashMap String String := {}
+    for raw in USCodeConduct.data.toSlice.split '\n' do
+      if raw.isEmpty then continue
+      let fields := raw.toString.splitOn "\t"
+      if let ["R",lane,site,mask] := fields then
+        let key := lane ++ ":" ++ site
+        if selected.contains key then throw (IO.userError "duplicate scope")
+        selected := selected.insert key mask
+      else
+        let some result := checkFrame fields | throw (IO.userError "different frame")
+        h.putStrLn result
+    let mut groups := rows
+    for book in books do
+      let parts ← book.foldM #[] appendPart
+      for (lane,line) in groups.getD book.member #[] do
+        let _ :: title :: base :: _ := line | throw (IO.userError "missing site")
+        let key := lane ++ ":" ++ title ++ ":" ++ base
+        if let some mask := selected[key]? then
+          let some body := attached shapes parts lane line | throw (IO.userError key)
+          let some found := inspectGroup shapes body mask | throw (IO.userError key)
+          for row in found do h.putStrLn row
+          selected := selected.erase key
+      groups := groups.erase book.member
+      IO.println book.member
+    unless groups.isEmpty && selected.isEmpty do throw (IO.userError "unvisited plans")
+''')
+
+
+def _conduct_units(opt, heads):
+    """Keep one book in memory and retain flags, annotation and split provenance."""
+    from . import uscode_uslm as u
+    from .uscode_uslm import require
+    stream = u.routed_contexts(opt["inventory"],opt["crosswalk"],opt["routes"],
+            **{k:opt[k] for k in ("inventory_sha256","crosswalk_sha256","routes_sha256")})
+    for (ctx,link,route),(m,b,text,parts) in zip(stream,u.body_blocks(opt["bodies"],heads["bodies"]),strict=True):
+        row = ctx.row
+        require((m,b,text) == (ctx.member,row["block"],row["text"]) and ctx.key == f"{m}:{b}"
+                and row["sha256"] == link["sha256"] and
+                (row["node"],row["owner"] or 0,row["char"],row["utf8"]) == parts[0][1:5],
+                "shifted conduct source")
+        labels = sorted({label for part in route["parts"] for label in part.get("labels",())})
+        yield m,b,(parts,not row["status_in_path"] and bool(row["owner"]),link,labels)
+
+
+def _conduct_unit(member, b, piece, unit):
+    from .uscode_uslm import require, sha, wire
+    parts,active,link,labels = unit
+    p = parts[0]
+    body, stop = piece[8:]
+    require(piece[:2] == ["B",f"{member}:{b}"] and tuple(map(int,piece[2:6])) == p[1:5]
+            and p[0] == b and p[5] == 0 and tuple(map(int,piece[6:8])) == (len(body),len(body.encode()))
+            and body and body+stop == "".join("".join(q[8:11]) for q in parts)
+            and sha((body+stop).encode()) == link["sha256"], "misbound conduct position")
+    if not active:
+        return None,"inactive"
+    if len(parts)!=1 or p[7] not in ("f","s"):
+        return None,"subparts"
+    return dict(key=piece[1], node=p[1], owner=p[2], char=p[3], byte=p[4], flags=p[6], kind=p[7],
+                stop=len(body), stop_byte=len(body.encode()), suffix=stop, sha256=link["sha256"],
+                split=link.get("split"), link_sha256=sha(wire(link)), labels=labels), ""
+
+
+def _conduct_item(lane, lead, key, pos, fields, top, lower, item):
+    from .uscode_uslm import require
+    a, error = top
+    b, issue = lower
+    if not a or not b:
+        return None, error or issue
+    require(a["owner"] == b["owner"] and a["key"] == lead[0], "different candidate owner")
+    ident = lane+":"+lead[0]+":Item"+str(pos)
+    row, reason = _conduct_surface(fields[2],fields[5],fields[9],item,key=ident,mode=lead[5],
+                    flags=a["flags"]|b["flags"],labels=sorted(set(a["labels"])|set(b["labels"])))
+    if not row:
+        return None,reason
+    patient = _conduct_patient(row["conduct"])
+    forms = _conduct_offer(lane,lead,key,pos,patient=bool(patient))
+    return dict(id=ident, lead=a, leaf=b, lane=lane, layout=key, position=pos, printed=lead[3],
+                mode=lead[5], subject=fields[2], cue=fields[5], stem=fields[9], item=item,
+                patient_candidate=patient, formulas=forms, **row),reason
+
+
+def _conduct_write(row, complete, ledger, observed):
+    from . import uscode_definitions as d
+    from .uscode_uslm import require,sha,wire
+    a,b = row["lead"],row["leaf"]
+    lead = row["subject"]+" "+row["cue"]+row["stem"]+a["suffix"]
+    tail = row["item"]+b["suffix"]
+    words = row["subject"]+" "+row["cue"]+" "+row["conduct"]+"."
+    require(sha(lead.encode())==a["sha256"] and sha(tail.encode())==b["sha256"]
+            and sha(words.encode())==row["expanded_sha256"]
+            and (not row["patient_candidate"] or " ".join(row["patient_candidate"])==row["conduct"]),
+            "changed completion")
+    ledger.write(wire(dict(row,all_siblings_bound=complete)))
+    observed.extend(d._tsv("I",b["key"],row["position"],lead,tail,row["conduct"],
+            *(row["patient_candidate"] or ["-","-"]),*(x for form in row["formulas"] for x in form)))
+
+
+def _conduct_pairs(index, frames, out, counts):
+    """Same spelling only nominates a comparison. No use of expected or held-out labels."""
+    from itertools import combinations, product
+    from . import uscode_definitions as d
+    from .uscode_uslm import sha,wire
+    with d._gzip_output(out/"pairs.tsv.gz") as pairs:
+        for words, sites in sorted(index.items()):
+            digest = sha(wire(words))
+            def compare(u, v, left, right, kind):
+                joint = []
+                for name in ("independent","shared"):
+                    examples = frames["profiles"][name]["examples"][left+":"+right]
+                    tag = "overlap" if "11" in examples else "opposed"
+                    counts[kind+":"+name+":"+tag] += 1
+                    if "10" in examples or "01" in examples:
+                        counts[kind+":"+name+":separated"] += 1
+                    joint += [tag,",".join(s+"="+case for s,case in sorted(examples.items()))]
+                counts["pairs:"+kind] += 1
+                pairs.write(d._tsv(digest,kind,u,v,left,right,*joint))
+            for u, names in sites:
+                for left,right in combinations(names,2):
+                    compare(u,u,left,right,"options")
+            for (u,a),(v,b) in combinations(sites,2):
+                for left,right in product(a,b):
+                    compare(u,v,left,right,"lexical")
+
+
+def _conduct_coverage(rows, member, parts, marked, out, stats):
+    from . import uscode_definitions as d
+    from .uscode_uslm import require
+    visited = set()
+    for b, (units,_,_,_) in parts.items():
+        for p in units:
+            if p[7] not in ("s","f"):
+                continue
+            witness,old = next(rows,(None,None))
+            require(witness and old and len(witness)==9 and len(old)==10 and
+                    witness[:3]==old[:3]==[member,str(b),str(p[5])] and witness[3]==old[4] and
+                    old[8] in ("0","1") and old[9] in ("0","1") and old[8]<=old[9],
+                    "different part ledger")
+            stats["parts"]+=1
+            direct,prior = map(int,old[8:10])
+            stats["direct"]+=direct
+            stats["prior_union"]+=prior
+            if not prior and old[5]=="leaf":
+                stats["open_items"]+=1
+            labels = marked.get(b,[])
+            ready = list(filter(lambda t:t[1],labels))
+            if labels:
+                require(b not in visited and len(units)==1 and old[5]=="leaf" and
+                        witness[4] in ("one_parent","multiple_parents") and int(witness[6])>=len(labels),
+                        "non-leaf completion")
+                visited.add(b)
+                stats["any_candidate"]+=1
+                stats["all_siblings" if ready else "partial_only"]+=1
+                if not prior:
+                    stats["new_all" if ready else "new_partial_only"]+=1
+                    if ready and any(t[2] for t in ready):
+                        stats["new_patient"]+=1
+            out.write(d._tsv(*old[:3],direct,prior,old[5],witness[4],len(labels),len(ready),
+                    int(not prior and bool(ready)),",".join(t[0] for t in labels)))
+    require(visited==set(marked),"unjoined item-completion rows")
+
+
+def _conduct_sweep(local, out):
+    import gzip
+    from collections import Counter,defaultdict
+    from itertools import groupby
+    from . import uscode_definitions as d, uscode_uslm as u
+    from .uscode_uslm import require,wire,file_sha
+
+    sources = _item_archive(local)
+    layouts = _item_layouts(sources)
+    table, expected, frames = _conduct_frames()
+    records = {lane: groupby(_item_groups(lane,paths,layouts),lambda v:v[0]) for lane,paths in sources.items()}
+    opt,heads = _reservation_sources(local)[:2]
+    all_units = groupby(_conduct_units(opt,heads),lambda q:q[0])
+    counts,books = Counter(),{}
+    index = defaultdict(list)
+    def cells(f):
+        return (line.removesuffix("\n").split("\t") for line in f)
+    with gzip.open(local["witnesses"]/"parts.tsv.gz","rt",encoding="utf-8") as w, \
+            gzip.open(local["reservations"]/"coverage.tsv.gz","rt",encoding="utf-8") as old, \
+            d._gzip_output(out/"coverage.tsv.gz") as coverage, d._gzip_output(out/"groups.tsv.gz") as groups, \
+            d._gzip_output(out/"items.jsonl.gz") as items:
+        previous = zip(cells(w),cells(old),strict=True)
+        for m,entry in zip(u.member_names(),heads["bodies"]["members"],strict=True):
+            stats = books[m] = Counter()
+            expected_blocks = entry["counts"].get("blocks",0)
+            require(entry["member"]==m, "different conduct book")
+            if not expected_blocks:
+                # Empty appendix views have no groupby key. Do not consume the next book.
+                stats["empty_books"]+=1
+                counts.update(stats)
+                continue
+            name, batch = next(all_units,(None,None))
+            require(name==m, "missing conduct source")
+            book = {b:x for _,b,x in batch}
+            require(len(book)==expected_blocks, "incomplete conduct book")
+            marked = defaultdict(list)
+            for lane, stream in records.items():
+                section = next(stream,None)
+                if not section:
+                    continue
+                if section[0]!=m:
+                    records[lane] = _prepend_batch(section,stream)
+                    continue
+                for _,base,key,method,lead,pieces in section[1]:
+                    site,_,_,join,family,mode,_ = lead
+                    stats["groups"]+=1
+                    if family!="modal" or method!="intro" or not key.startswith("f") or len(pieces)!=len(layouts[key][0]):
+                        stats["outside"]+=1
+                        groups.write(d._tsv(m,base,lane,key,method,family,join,"outside","-"))
+                        continue
+                    fields,_ = _witness_header(lane,method,lead,pieces)
+                    top = _conduct_unit(m,base,pieces[0],book[base])
+                    offers, diagnoses = [],[]
+                    for j,piece in enumerate(pieces[1:],1):
+                        lower = _conduct_unit(m,base+j,piece,book[base+j])
+                        row,gap = _conduct_item(lane,lead,key,j,fields,top,lower,piece[8])
+                        diagnoses.append(gap)
+                        stats["enrolled_items"]+=1
+                        if row:
+                            offers.append(row)
+                        else:
+                            stats["gap:"+gap]+=1
+                    complete = len(offers)==len(diagnoses)
+                    status = "complete" if complete else "partial" if offers else "none"
+                    stats["groups:"+status]+=1
+                    groups.write(d._tsv(m,base,lane,key,method,family,join,status,",".join(diagnoses)))
+                    if not offers:
+                        continue
+                    selected = ["0"]*len(diagnoses)
+                    for v in offers:
+                        selected[v["position"]-1] = "2" if v["patient_candidate"] else "1"
+                    mask = "".join(selected)
+                    table.extend(d._tsv("R",lane,site,mask))
+                    expected.extend(d._tsv("G",lane,site,key,join,mode,mask))
+                    for v in offers:
+                        _conduct_write(v,complete,items,expected)
+                        patient = bool(v["patient_candidate"])
+                        marked[base+v["position"]].append((v["id"],complete,patient))
+                        index[v["subject"],v["conduct"]].append((v["id"],tuple(f[0] for f in v["formulas"])))
+                        stats["candidates"]+=1
+                        stats["candidates:"+status]+=1
+                        stats["mode:"+mode]+=1
+                        stats["patient"]+=patient
+                        stats["formulas"]+=len(v["formulas"])
+                        stats["paired"]+=len(v["formulas"]) if patient else 0
+                        stats["unspecified_join"]+=not join
+            _conduct_coverage(previous,m,book,marked,coverage,stats)
+            counts.update(stats)
+            del book
+        require(next(all_units,None) is None and next(previous,None) is None
+                and not any(next(it,None) for it in records.values()), "unvisited conduct input")
+    _conduct_pairs(index,frames,out,counts)
+    counts["control_cases"] = sum(p["probes"] for p in frames["profiles"].values())
+    counts["rows"] = expected.count(b"\n")
+    require(counts["rows"] == counts["candidates"]+counts["control_cases"]+counts["groups:complete"]+
+            counts["groups:partial"] and counts["candidates"] and
+            counts["enrolled_items"]==counts["candidates"]+sum(v for k,v in counts.items() if k.startswith("gap:"))
+            and counts["groups"]==sum(counts[k] for k in ("groups:complete","groups:partial","groups:none","outside"))
+            and counts["new_all"]+counts["new_partial_only"]<=counts["open_items"], "incomplete conduct sweep")
+    (out/"plans.tsv").write_bytes(table)
+    (out/"frames.json").write_bytes(wire(frames))
+    columns = dict(groups="member base lane layout method family join status dispositions",
+            coverage="member block offset prior_direct prior_union scope parent candidates complete new_all ids",
+            pairs="lexical_key kind left right first second independent independent_cases shared shared_cases")
+    summary = dict(schema=_CONDUCT_SCHEMA,books=books,counts=counts,columns={k:v.split() for k,v in columns.items()},
+        hypotheses="A common bearer and stem. Expanded wording is conditional on the list interpretation.",
+        symbols="Occurrence keys. Unresolved words and dependencies stay in the source. No coreference by spelling.",
+        positions="Boundaries are half-open in the exact normalized parent block. Absolute positions include UTF-8.",
+        formulas="Ax and Ey bind x and y. ! negates its operand. Modal operators wrap the whole indicated action.",
+        directions=["group implies item under common ideal", "item implies group under common ideal"],
+        examples="Active comparisons assume one bearer, common applicability and identical conduct.",
+        new_all="New composition with candidates on all siblings. Original direct coverage is unchanged.",
+        **{**dict.fromkeys(_CONDUCT_OPEN,False), **d._LIMITS})
+    (out/"summary.json").write_bytes(wire(summary))
+    return {name:file_sha(out/name) for name in _CONDUCT_FILES},bytes(table),bytes(expected),dict(counts)
+
+
+def _conduct_producers():
+    import inspect
+    from .uscode_uslm import sha,wire
+    functions = (_conduct_proofs,_conduct_frames,_conduct_form,_conduct_surface,_conduct_patient,
+                 _conduct_offer,_conduct_units,_conduct_unit,_conduct_item,_conduct_write,_conduct_pairs,
+                 _conduct_coverage,_conduct_sweep,_conduct_reader,_conduct_check,_conduct_producers,
+                 _conduct_parents,_conduct_pins,build_item_conduct,local_item_conduct)
+    return {**_witness_producers(),**_reservation_producers(),__name__+".conduct":sha(wire([
+            _CONDUCT_SCHEMA,sorted(_CONDUCT_FILES),_CONDUCT_OPEN,_CONDUCT_LOGIC,
+            *[inspect.getsource(f) for f in functions]]))}
+
+
+def _conduct_pins(local, out=None):
+    from .uscode_uslm import require,file_sha
+    from ...optimizers.logic_theorem_optimizer import uscode_archive_resume as custody
+    keys = ("items","nominals","forces","witnesses","reservations","rebuilt","proof","coordinates","projections")
+    if out is not None:
+        dest = custody._canonical(out,existing=False)
+        require(not dest.exists() and all(p!=dest and p not in dest.parents for p in
+                (custody._canonical(local[k],directory=True) for k in keys)), "separate conduct output required")
+    for key in keys:
+        name = "manifest.json" if key in ("proof","coordinates","projections") else "receipt.json"
+        require(file_sha(custody._canonical(local[key]/name))==local[key+"_sha256"], "conduct input changed")
+
+
+def _conduct_parents(local, out=None):
+    from .uscode_uslm import require
+    _conduct_pins(local,out)
+    common = {k:v for k,v in local.items() if k.split("_sha256")[0] not in ("witnesses","forces","reservations")}
+    prior,base,exe = local_reservations(reservations=local["reservations"],
+                                       reservations_sha256=local["reservations_sha256"],**common)
+    proof,objects,lean = local_group_witnesses(**{k:v for k,v in local.items()
+                                                 if k not in ("reservations","reservations_sha256")})
+    keys = ("items_sha256","nominals_sha256","proof_sha256","coordinates_sha256","projections_sha256",
+            "source_archive_sha256","rebuilt_sha256","toolchain")
+    require(exe==lean and proof["binaries"]==prior["binaries"] and
+            all(proof[k]==prior[k] for k in keys) and
+            set(base)-set(objects)=={"compiled/USCodeReservations.olean"} and
+            set(objects)-set(base)=={"compiled/USCodeForces.olean","compiled/USCodeWitnesses.olean"} and
+            all(base[k]==objects[k] for k in base.keys() & objects.keys()), "unrelated item and part chains")
+    pins = {k:proof[k] for k in keys}
+    pins.update(forces_sha256=proof["forces_sha256"],witnesses_sha256=local["witnesses_sha256"],
+                reservations_sha256=local["reservations_sha256"],
+                witness_parts_sha256=proof["files"]["parts.tsv.gz"],
+                coverage_sha256=prior["files"]["coverage.tsv.gz"])
+    return pins,objects,exe,proof["binaries"]
+
+
+def _conduct_check(local, header, generated, code, names, reader):
+    from . import uscode_definitions as d
+    from .uscode_uslm import require,sha,wire,file_sha
+    files,table,expected,counts = generated
+    read = header["dispatch"]
+    require(set(files)==_CONDUCT_FILES and files==header["files"] and sha(table)==files["plans.tsv"]
+            and sha(code.encode())==header["source_sha256"] and sha(wire(names))==header["theorems_sha256"]
+            and wire(counts)==wire(header["counts"]) and counts["rows"]==read["expected"]==read["rows"]
+            and counts["rows"]==expected.count(b"\n") and sha(expected)==read["observed_sha256"]==read["expected_sha256"]
+            and sha(reader.encode())==read["source_sha256"] and header["axiom_reports"]==len(names)>0
+            and read["match"] is read["passed"] is header["import_passed"] is header["passed"] is True
+            and all(header[k] is False for k in (*_CONDUCT_OPEN,*d._LIMITS))
+            and file_sha(local["reservations"]/"coverage.tsv.gz")==header["coverage_sha256"]
+            and file_sha(local["witnesses"]/"parts.tsv.gz")==header["witness_parts_sha256"],
+            "different item conduct, source ledger or assigned meaning")
+
+
+def build_item_conduct(*, out, **local):
+    """Recover paired lead/item hypotheses with exact original boundaries and guarded scope."""
+    from . import uscode_definitions as d, uscode_uslm as u
+    producers = _conduct_producers()
+    parent,objects,exe,binaries = _conduct_parents(local,out)
+    out.mkdir(parents=True,exist_ok=False)
+    code,names = _conduct_proofs()
+    reader = _conduct_reader()
+    generated = _conduct_sweep(local,out)
+    files,table,expected,counts = generated
+    build = d._import_local({**objects,"plans.tsv":table},code,names,executable=exe,binaries=binaries,
+                            module="USCodeConduct",out=out)
+    read = (d._compiled_replay(objects,receipt=build,script_source=reader,expected=expected,out=out,executable=exe)
+            if build["passed"] else {"passed":False})
+    u._stage_checked_files(out,files,keep=False)
+    _conduct_pins(local)
+    u.require(_conduct_producers()==producers,"conduct dependencies changed")
+    receipt = {**build,**parent,**d._LIMITS,**dict.fromkeys(_CONDUCT_OPEN,False),"schema":_CONDUCT_SCHEMA,
+               "objects":len(objects),"producers":producers,"files":files,"counts":counts,"dispatch":read,
+               "import_passed":build["passed"],"passed":build["passed"] and read["passed"] and read["rows"]==counts["rows"]}
+    if receipt["passed"]:
+        _conduct_check(local,receipt,generated,code,names,reader)
+    (out/"receipt.json").write_bytes(u.wire(receipt))
+    return receipt
+
+
+def local_item_conduct(*, conduct, conduct_sha256, **local):
+    """Replay both chains and regenerate all pairings before exposing local objects."""
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+    from . import uscode_definitions as d, uscode_uslm as u
+    from ...optimizers.logic_theorem_optimizer import uscode_archive_resume as custody
+    folder = custody._canonical(conduct,directory=True)
+    for name in (*_CONDUCT_FILES,"USCodeConduct.lean","USCodeConduct.olean","Replay.lean",
+                 "theorems.json","observed.tsv","process.json","replay.json","receipt.json"):
+        custody._canonical(folder/name)
+    result = d._pinned_json(folder/"receipt.json",conduct_sha256)
+    u.require(result["producers"]==_conduct_producers() and set(result["files"])==_CONDUCT_FILES
+              and set(result["compiled"])=={"USCodeConduct.olean"}, "different conduct producers")
+    parent,objects,exe,binaries = _conduct_parents(local)
+    checked = d._checked_capture(folder,conduct_sha256,parent=parent,schema=_CONDUCT_SCHEMA,
+                                module="USCodeConduct",binaries=binaries,inputs=objects)
+    u.require(checked==result and d._rebuild_process(folder/"process.json",result["process_sha256"],
+            [str(exe),"./USCodeConduct.lean","-o","USCodeConduct.olean"])==result["native_seconds"]
+            and d._rebuild_process(folder/"replay.json",result["dispatch"]["process_sha256"],
+            [str(exe),"--run","Replay.lean"],reader=True)==result["dispatch"]["seconds"],
+            "different conduct processes")
+    with TemporaryDirectory(prefix="uslm-check-conduct-") as tmp:
+        generated = _conduct_sweep(local,Path(tmp))
+        _conduct_check(local,result,generated,*_conduct_proofs(),_conduct_reader())
+    _conduct_pins(local)
+    u._stage_checked_files(folder,result["files"],keep=False)
+    u.require(u.file_sha(folder/"receipt.json")==conduct_sha256 and _conduct_producers()==result["producers"],
+              "conduct changed during replay")
+    return result,objects,exe

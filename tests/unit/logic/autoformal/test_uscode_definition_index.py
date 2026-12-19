@@ -525,7 +525,8 @@ def test_force_reader_proves_direct_and_derived_paths_without_new_axioms():
 
 
 @pytest.mark.parametrize("command,builder", [("group-forces","build_group_forces"),
-    ("group-witnesses","build_group_witnesses"),("reservations","build_reservations")])
+    ("group-witnesses","build_group_witnesses"),("reservations","build_reservations"),
+    ("item-conduct","build_item_conduct")])
 def test_group_forces_cli_requires_pinned_item_reader(tmp_path,monkeypatch,command,builder):
     from contextlib import nullcontext
     from scripts.ops.legal_ir import run_uscode_formal_logic as cli
@@ -541,16 +542,18 @@ def test_group_forces_cli_requires_pinned_item_reader(tmp_path,monkeypatch,comma
     monkeypatch.setattr(u,"file_sha",lambda p:"sample")
     args=[command,"--lake",str(tmp_path/"lake"),"--out",str(tmp_path/"out")]
     keys=["proof","coordinates","projections","rebuilt","nominals","items"]
-    if command=="group-witnesses":
+    if command in ("group-witnesses","item-conduct"):
         keys.append("forces")
+    if command=="item-conduct":
+        keys.extend(("witnesses","reservations"))
     for k in keys:
         args.extend(["--"+k,str(tmp_path/k),"--"+k+"-sha256",k])
     with pytest.raises(SystemExit):
         cli.release_main(args[:-2])
     assert not seen
     assert cli.release_main(args)==0 and seen["items"]==tmp_path/"items" and seen["items_sha256"]=="items"
-    if command=="group-witnesses":
-        assert seen["forces"]==tmp_path/"forces" and seen["forces_sha256"]=="forces"
+    for key in keys:
+        assert seen[key]==tmp_path/key and seen[key+"_sha256"]==key
 
 
 def _reservation_fixture(text="Nothing in this section shall be construed to require a report."):
@@ -827,3 +830,150 @@ def test_witness_sweep_keeps_each_subpart_and_rejects_an_extra_link(tmp_path,mon
     bad.mkdir()
     with pytest.raises(ValueError,match="unused force readings"):
         ci._witness_sweep({},tmp_path,parent,bad)
+
+
+def test_conduct_preserves_negative_alternatives_and_missing_connector():
+    row,gap=ci._conduct_surface("No agency","shall"," publish","the notice",
+        key="E:usc01.xml:8:Item1",mode="NShall",flags=3,labels=[])
+    assert gap=="candidate" and row["conduct"]=="publish the notice"
+    assert row["expanded_sha256"]==u.sha(b"No agency shall publish the notice.")
+    assert ci._conduct_patient(row["conduct"])==["publish","the notice"]
+    lead=["usc01.xml:8","g","1,2","","modal","NShall",""]
+    forms=ci._conduct_offer("E",lead,"f2",1,patient=True)
+    assert [s[0] for s in forms]==["forbidden","requiredOmission","noDuty"]
+    assert set(s[1] for s in forms)=={"and=01,or=10"}
+    assert ">F(" in forms[0][2] and ">O(!" in forms[1][2] and ">!O(" in forms[2][2]
+    assert "Ey(E:usc01.xml:8:Item1Patient(y)&E:usc01.xml:8:Item1Action(x,y))" in forms[0][3]
+    with pytest.raises(ValueError):
+        ci._conduct_offer("F",lead,"f2",1,patient=False)
+    with pytest.raises(ValueError):
+        ci._conduct_surface("No agency","shall","","publish",key="x",mode="O",flags=3,labels=[])
+
+
+@pytest.mark.parametrize("suffix,flags,labels",[
+    ("publish if permitted",0,[]),("not publish the notice",0,[]),("shall report",0,[]),
+    ("publish the notice",8,[]),("publish the notice",0,["amendment_history"]),
+    ("publish the notice",256,[]),("publish the notice",16,[]),("publish the notice",128,[]),
+])
+def test_conduct_preserves_scope_failures(suffix,flags,labels):
+    row,gap=ci._conduct_surface("The board","may","",suffix,key="x",mode="P",flags=flags,labels=labels)
+    assert row is None and gap and gap!="candidate"
+
+
+@pytest.mark.parametrize("action",["be a manager","have an office","publish", "publish x and y",
+        "approve  a claim","deny such a filing if approved","publish an", "issue $12", "permit changes"])
+def test_conduct_no_patient_without_verb_and_np_support(action):
+    assert ci._conduct_patient(action) is None
+
+
+def test_conduct_replays_original_forms_and_competing_operators(tmp_path):
+    import gzip
+    from collections import Counter
+    data,expected,frames=ci._conduct_frames()
+    assert len(data.splitlines())==len(expected.splitlines())==182
+    assert frames["profiles"]["independent"]["active"]==128
+    shared=frames["profiles"]["shared"]
+    assert shared["active"]==12
+    assert "11" not in shared["examples"]["required:forbidden"]
+    assert "11" in frames["profiles"]["independent"]["examples"]["required:forbidden"]
+    counts=Counter()
+    ci._conduct_pairs({("person","file"):[("A",("required",)),("B",("forbidden","requiredOmission"))],
+                       ("person","deny"):[("C",("required",))]},frames,tmp_path,counts)
+    assert counts["options:shared:overlap"]==1 and counts["lexical:shared:opposed"]==2
+    assert len(gzip.decompress((tmp_path/"pairs.tsv.gz").read_bytes()).splitlines())==3
+    assert counts["pairs:lexical"]==2
+    code,names=ci._conduct_proofs()
+    assert len(names)==code.count("#print axioms")==22 and "USCodeConduct.fromTranslation" in names
+    assert "USCodeConduct.fromPosition" in names and "USCodeConduct.opposingViaPermission" in names
+    assert "USCodeConjunctions.reflectedSingle" in code and "roleDenote" in code
+    reader=ci._conduct_reader()
+    assert "USCodeConduct.data" in reader and "attached shapes" in reader
+    assert "eraseRoles (roles" in reader and "fromPacket" in reader and "patient" in reader
+    assert "USCodeConduct.lean" in names.values()
+
+
+def _conduct_fixture(tmp_path,monkeypatch,*,conditional=False):
+    import gzip
+    from ipfs_datasets_py.logic.autoformal.uscode_definitions import _tsv
+    req,read=tmp_path/"rows",tmp_path/"prior"
+    book="usc01.xml"
+    bare="The board shall"
+    lead=["L",book+":1","g0","0,1","","modal","O","",0,9,"The board",10,15,"shall",0,0,"","","intro","",""]
+    rows=[(bare,"—"),("publish the notice",";"),("approve the claim"+(" if final" if conditional else ""),"")]
+    req.write_bytes(_tsv("L",book,1,"g0","0,1",",".join(str(len(s)) for s,_ in rows),2,"intro",0,9,10,15,0,0))
+    read.write_bytes(_tsv(*lead)+b"".join(_tsv("B",book+":"+str(j),j,4,8,9,len(t),len(t.encode()),t,end)
+                                             for j,(t,end) in enumerate(rows,1)))
+    monkeypatch.setattr(ci,"_item_archive",lambda _:{"E":(req,read)})
+    monkeypatch.setattr(u,"member_names",lambda:("empty",book))
+    headers={"bodies":{"members":[{"member":"empty","counts":{}},{"member":book,"counts":{"blocks":3}}]}}
+    monkeypatch.setattr(ci,"_reservation_sources",lambda _:({},headers))
+    def units(*_):
+        for j,(t,tail) in enumerate(rows,1):
+            part=(j,j,4,8,9,0,3,"f",t+tail)
+            yield book,j,([part],True,{"sha256":u.sha((t+tail).encode()),"split":"train"},[])
+    monkeypatch.setattr(ci,"_conduct_units",units)
+    groups,coverage=bytearray(),bytearray()
+    for j in (1,2,3):
+        prior=int(j==3)
+        groups.extend(_tsv(book,j,0,prior,"context" if j==1 else "one_parent",int(j>1),int(j>1),"",""))
+        coverage.extend(_tsv(book,j,0,prior,prior,"context" if j==1 else "leaf",0,0,prior,prior))
+    (tmp_path/"parts.tsv.gz").write_bytes(gzip.compress(groups))
+    (tmp_path/"coverage.tsv.gz").write_bytes(gzip.compress(coverage))
+    return {"witnesses":tmp_path,"reservations":tmp_path}
+
+
+@pytest.mark.parametrize("partial",[False,True])
+def test_conduct_keeps_empty_books_unpunctuated_items_and_partial_failures(tmp_path,monkeypatch,partial):
+    import gzip,json
+    local=_conduct_fixture(tmp_path,monkeypatch,conditional=partial)
+    work=tmp_path/"results"
+    work.mkdir()
+    result=ci._conduct_sweep(local,work)
+    files,table,expected,counts=result
+    assert counts["empty_books"]==1 and counts["parts"]==3 and counts["direct"]==1
+    assert counts["new_partial_only" if partial else "new_all"]==1
+    assert counts.get("new_all",0)==int(not partial) and counts["open_items"]==1
+    assert expected.count(b"\n")==counts["rows"] and b"\tand=10,or=01\t" in expected
+    assert set(files)==ci._CONDUCT_FILES and table.endswith(b"20\n" if partial else b"22\n")
+    items=[json.loads(s) for s in gzip.decompress((work/"items.jsonl.gz").read_bytes()).splitlines()]
+    assert items[0]["all_siblings_bound"] is (not partial)
+    assert items[0]["lead"]["suffix"]=="—" and items[0]["patient_candidate"]==["publish","the notice"]
+    if not partial:
+        assert items[1]["leaf"]["suffix"]=="" and items[1]["formulas"][0][-1]!="-"
+    code,names=ci._conduct_proofs()
+    reader=ci._conduct_reader()
+    receipt=dict.fromkeys(ci._CONDUCT_OPEN,False)
+    receipt.update(files=files,counts=counts,axiom_reports=len(names),theorems_sha256=u.sha(u.wire(names)),
+        witness_parts_sha256=u.file_sha(tmp_path/"parts.tsv.gz"),coverage_sha256=u.file_sha(tmp_path/"coverage.tsv.gz"),
+        passed=True,import_passed=True,**{k:False for k in ("admitted","formalized","semantic_gold",
+        "meaning_selected","training_qualified","human_review_required","source_semantics_verified",
+        "applicability_verified","governing_scope_selected")})
+    receipt.update(source_sha256=u.sha(code.encode()),dispatch=dict(rows=counts["rows"],expected=counts["rows"],
+        passed=True,match=True,observed_sha256=u.sha(expected),expected_sha256=u.sha(expected),
+        source_sha256=u.sha(reader.encode())))
+    ci._conduct_check(local,receipt,result,code,names,reader)
+    for key in ("patient_selected","coreference_assumed","predicate_mapping_established","force_distributed",
+                "unconditional_item_inferred","credited_as_direct","independent_review_required"):
+        with pytest.raises(ValueError):
+            ci._conduct_check(local,{**receipt,key:True},result,code,names,reader)
+    (tmp_path/"coverage.tsv.gz").write_bytes(b"stale")
+    with pytest.raises(ValueError):
+        ci._conduct_check(local,receipt,result,code,names,reader)
+    headers=ci._reservation_sources({})[1]
+    headers["bodies"]["members"][0]["counts"]["blocks"]=1
+    dst=tmp_path/"missing"
+    dst.mkdir()
+    with pytest.raises(ValueError,match="missing conduct source"):
+        ci._conduct_sweep(local,dst)
+
+
+def test_conduct_source_coordinates_and_status_survive_roundtrip():
+    text="réviser le contrat"
+    block=["B","usc01.xml:4","2","3","4","5",str(len(text)),str(len(text.encode())),text,""]
+    unit=([(4,2,3,4,5,0,0,"f",text)],True,{"sha256":u.sha(text.encode())},[])
+    info,gap=ci._conduct_unit("usc01.xml",4,block,unit)
+    assert not gap and info["stop_byte"]==len(text)+1 and info["stop"]==len(text)
+    for i in range(1,len(block)):
+        with pytest.raises(ValueError):
+            ci._conduct_unit("usc01.xml",4,[*block[:i],"7",*block[i+1:]],unit)
+    assert ci._conduct_unit("usc01.xml",4,block,(unit[0],False,*unit[2:]))==(None,"inactive")

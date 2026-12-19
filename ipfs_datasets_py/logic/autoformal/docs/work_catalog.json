@@ -450,7 +450,9 @@
         "build_reservations",
         "local_reservations",
         "build_group_witnesses",
-        "local_group_witnesses"
+        "local_group_witnesses",
+        "build_item_conduct",
+        "local_item_conduct"
       ],
       "owning_tests": [
         "tests/unit/logic/autoformal/test_uscode_definition_index.py",

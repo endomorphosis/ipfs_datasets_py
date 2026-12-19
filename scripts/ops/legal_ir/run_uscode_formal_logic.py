@@ -351,6 +351,10 @@ def release_main(argv: list[str]) -> int:
     witnesses=commands.add_parser("group-witnesses",help="compare shared and separate objects under each source rule")
     witnesses.add_argument("--forces",type=Path,required=True)
     witnesses.add_argument("--forces-sha256",required=True)
+    conduct=commands.add_parser("item-conduct",help="bind list conduct to its source and compare modal alternatives")
+    for name in ("forces","witnesses","reservations"):
+        conduct.add_argument("--"+name,type=Path,required=True)
+        conduct.add_argument("--"+name+"-sha256",required=True)
     reservations = commands.add_parser("reservations", help="check alternative readings for skipped source clauses")
     rfit = commands.add_parser("fit-reservations",help="train, freeze and check a bidirectional restriction decoder")
     for key in ("model","reservations"):
@@ -358,9 +362,9 @@ def release_main(argv: list[str]) -> int:
         rfit.add_argument("--"+key+"-sha256",required=True)
     rfit.add_argument("--previous",type=Path,required=True,help="cohort header pinned by the parent model")
     rfit.add_argument("--checkpoint-sha256",required=True)
-    for selector in (forces,witnesses,reservations):
+    for selector in (forces,witnesses,conduct,reservations):
         selector.add_argument("--out",type=Path,required=True)
-    for selector in (trees_in,*tree_supervised,forces,witnesses,reservations,rfit):
+    for selector in (trees_in,*tree_supervised,forces,witnesses,conduct,reservations,rfit):
         selector.add_argument("--items",type=Path,required=True)
         selector.add_argument("--items-sha256",required=True)
     def outline_options():
@@ -387,11 +391,11 @@ def release_main(argv: list[str]) -> int:
         cmd.add_argument("--evidence",type=Path,required=True)
         cmd.add_argument("--evidence-sha256",required=True)
     neval=commands.add_parser("evaluate-nouns",help="check frozen noun predictions and local stability in Lean")
-    for selector in (trees_in,*tree_supervised,items,forces,witnesses,reservations,rfit,nominals,nouns,nupdate,npackage,nresume,nprove,nlearn,neval):
+    for selector in (trees_in,*tree_supervised,items,forces,witnesses,conduct,reservations,rfit,nominals,nouns,nupdate,npackage,nresume,nprove,nlearn,neval):
         selector.add_argument("--rebuilt", type=Path, required=True)
         selector.add_argument("--rebuilt-sha256", required=True)
         selector.add_argument("--lake", type=Path, required=True)
-    for selector in (trees_in,*tree_supervised,items,forces,witnesses,reservations,rfit,nouns,nupdate,npackage,nresume,nprove,nlearn,neval):
+    for selector in (trees_in,*tree_supervised,items,forces,witnesses,conduct,reservations,rfit,nouns,nupdate,npackage,nresume,nprove,nlearn,neval):
         selector.add_argument("--nominals", type=Path, required=True)
         selector.add_argument("--nominals-sha256", required=True)
     for selector in (*tree_supervised,nupdate,npackage,nresume,nprove,nlearn,neval):
@@ -404,7 +408,7 @@ def release_main(argv: list[str]) -> int:
                     rebuilt_sha256=args.rebuilt_sha256, lake_executable=args.lake,
                     nominals=args.nominals, nominals_sha256=args.nominals_sha256)
     nominals.add_argument("--out", type=Path, required=True)
-    for selector in (trees_in,*tree_supervised,items,forces,witnesses,reservations,rfit,join, offline, nominals, nouns, nupdate, npackage, nresume,nprove,nlearn,neval):
+    for selector in (trees_in,*tree_supervised,items,forces,witnesses,conduct,reservations,rfit,join, offline, nominals, nouns, nupdate, npackage, nresume,nprove,nlearn,neval):
         for kind in ("proof", "coordinates", "projections"):
             selector.add_argument("--" + kind, type=Path, required=True)
             selector.add_argument("--" + kind + "-sha256", required=True)
@@ -1235,11 +1239,16 @@ def release_main(argv: list[str]) -> int:
                       "checkpoint":result["lock"]["checkpoint_sha256"],"counts":result["counts"],
                       "sha256":uslm.file_sha(args.out/"receipt.json")},sort_keys=True))
                 return 0 if result["passed"] else 1
-        if args.command in ("group-items","group-forces","group-witnesses","reservations"):
+        if args.command in ("group-items","group-forces","group-witnesses","item-conduct","reservations"):
             from ipfs_datasets_py.logic.autoformal import corpus_index
             with acquire_resource_lease(ResourceLane.HAMMER_LEAN, cpu_slots=2, memory_mb=7200,
                                         child_process_slots=2, timeout=600):
-                if args.command=="group-witnesses":
+                if args.command=="item-conduct":
+                    result=corpus_index.build_item_conduct(out=args.out,forces=args.forces,
+                        forces_sha256=args.forces_sha256,items=args.items,items_sha256=args.items_sha256,
+                        witnesses=args.witnesses,witnesses_sha256=args.witnesses_sha256,
+                        reservations=args.reservations,reservations_sha256=args.reservations_sha256,**noun_options())
+                elif args.command=="group-witnesses":
                     result=corpus_index.build_group_witnesses(out=args.out,forces=args.forces,
                         forces_sha256=args.forces_sha256,items=args.items,items_sha256=args.items_sha256,**noun_options())
                 elif args.command in ("group-forces","reservations"):
