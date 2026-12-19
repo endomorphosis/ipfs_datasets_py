@@ -1321,3 +1321,98 @@ def test_recensus_requires_the_whole_source_even_without_named_losses():
     report = recensus_open_todos({"population": {"tasks": [task]}}, lambda _: result)
     assert not report["proofs"] and report["open_goals"]
     assert report["agreement"]["rows"][0]["reason"] == "incomplete_compilation"
+
+
+@pytest.mark.parametrize("field,value", [
+    ("agrees", "false"), ("agrees", 1), ("agrees", {"ok": False}),
+    ("skipped", "false"), ("skipped", 1),
+])
+def test_saved_census_flags_cannot_close_a_supervisor_gap(field, value):
+    from copy import deepcopy
+
+    bad = {**_gap("inspect"), "agrees": True, "reason": "", field: value}
+    good = {**_gap("control"), "agrees": True, "reason": ""}
+    rows = [bad, good]
+    before = deepcopy(rows)
+    receipt = run_supervisor_loop(
+        lambda: {"rows": rows}, ingest=lambda *a, **kw: {"task_count": 1}, max_rounds=1,
+    )
+    assert receipt["compiled_span_ids"] == ["control"]
+    assert receipt["proof_count"] == 1
+    assert receipt["remaining_count"] == 1
+    assert [task["source_span_id"] for task in discrepancy_tasks({"rows": rows})] == ["inspect"]
+    assert rows == before
+
+
+@pytest.mark.parametrize("kind", ["rows", "agreement", "strict"])
+def test_saved_census_cannot_credit_a_partial_source(kind):
+    from copy import deepcopy
+
+    from ipfs_datasets_py.logic.autoformal import AutoformalSession, compile_span
+    from ipfs_datasets_py.logic.autoformal import supervisor_loop
+
+    text = "The agency shall file notice; but the clerk shall do so until further notice."
+    outcome = compile_span(AutoformalSession(), text, "notice")
+    assert outcome["compiler_status"] == "compiled" and outcome["compilation_complete"] is False
+    assert not outcome["fields"] and outcome["decompiled"]
+    row = {**outcome, "source_span_id": "notice", "id": "notice", "text": text,
+           "status": "compiled", "strict_status": "roundtrip_ok", "agrees": True, "skipped": False}
+    record = {"rows": [row]}
+    if kind == "strict":
+        record = {"ledger": {"spans": [row]}}
+    if kind == "agreement":
+        record = {"agreement": {"rows": [row], "agrees": True, "agreed": 1, "operative": 1,
+                                "admitted": True, "formalized": True, "batch": "retain"}}
+    before = deepcopy(record)
+    agreement = agreement_from_run(record)
+    observed = []
+    supervisor_loop._emit_census_stage(
+        agreement, index=1, log=None, board_path=None,
+        lake_probe=lambda rules: observed.extend(rules),
+    )
+    assert agreement["agreed"] == 0 and agreement["agrees"] is False and agreement["operative"] == 1
+    assert agreement["admitted"] is False and agreement["formalized"] is False
+    assert agreement["rows"][0]["reason"] == "incomplete_compilation"
+    assert not observed and not proofs_from_agreement(agreement)
+    assert [t["source_span_id"] for t in discrepancy_tasks(agreement)] == ["notice"]
+    if kind == "agreement":
+        assert agreement["batch"] == "retain"
+    assert record == before
+
+
+@pytest.mark.parametrize("fields,positive", [
+    ({}, True),
+    ({"compiler_result": {"compilation_complete": True}}, True),
+    ({"compiler_result": {"compilation_complete": False}}, False),
+    ({"compiler_result": {"fields": ["exception"]}}, False),
+    ({"agrees": "false"}, False),
+    ({"agrees": 1}, False),
+    ({"compiler_status": "abstained"}, False),
+    ({"compilation_complete": 1}, False),
+    ({"components": [{"compilation_complete": True}, {"compilation_complete": False}]}, False),
+    ({"unsupported_fields": ["approval"]}, False),
+    ({"skipped": True}, False),
+])
+def test_saved_census_direct_roundtrip_requires_consistent_coverage(fields, positive):
+    row = {"id": "notice", "agrees": True, **fields}
+    receipt = {"rows": [row]}
+    assert bool(proofs_from_agreement(receipt)) is positive
+    applied = agreement_from_run({"agreement": {**receipt, "agrees": not row.get("skipped", False),
+                                                  "agreed": int(not row.get("skipped")),
+                                                  "operative": int(not row.get("skipped"))}})
+    assert applied["agrees"] is positive
+    assert applied["agreed"] == int(positive)
+    assert applied["operative"] == int(not row.get("skipped"))
+    assert bool(discrepancy_tasks(receipt)) is (not positive and not row.get("skipped", False))
+
+
+@pytest.mark.parametrize("kind", ["nested", "rows"])
+def test_saved_census_skips_only_explicit_repeal_and_keeps_legacy_positives(kind):
+    rows = [{"id": "retained", "agrees": True}, {"id": "repeal", "skipped": True, "agrees": False}]
+    saved = {"rows": rows, "agrees": False, "agreed": 91, "operative": 92, "admitted": True,
+             "formalized": True}
+    agreement = agreement_from_run({"agreement": saved} if kind == "nested" else saved)
+    assert agreement["agrees"] is True and agreement["operative"] == agreement["agreed"] == 1
+    assert not agreement["admitted"] and not agreement["formalized"]
+    assert [p["id"] for p in proofs_from_agreement(agreement)] == ["retained"]
+    assert not discrepancy_tasks(agreement)

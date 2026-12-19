@@ -1,5 +1,19 @@
 # Current handoff
 
+## Recheck a saved census before closing a repair
+
+The [census check](ARCHITECTURE.md#decide-whether-a-span-still-needs-repair)
+keeps malformed flags and incomplete compiler observations out of
+progress counts. A fictional two-duty example compiled the first duty
+and reported no named loss. The incomplete flag still keeps the second
+duty open. Legacy Boolean rows without coverage details remain readable.
+
+The local software suite passed 640 cases, including 35 controls for saved
+rows, strict ledgers and reopened caches. One installed Lake case was
+excluded. Existing progress files were left intact. For earlier summaries
+that discarded the underlying rows, replay the original source before
+using a completion count. These checks confer no legal or proof authority.
+
 ## Check a passive status reading before assigning a modality
 
 The [source coordinate guide](guides/uscode_source_coordinates.md#review-passive-status-words-in-their-original-span) shows how to reopen one selected TRAIN occurrence in the existing `ipfs_uscode` index. The reader retains both versions of an aligned location, the original UTF-8 interval, unanswered scope questions and the reason for each refusal. In the sample, the House text helped locate three passages whose scope still prevented a reading.

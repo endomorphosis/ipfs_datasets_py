@@ -1182,3 +1182,55 @@ def test_missing_or_ambiguous_stored_coverage_returns_to_the_queue(tmp_path, pay
         assert cache.pending()[0]["reason"] == "coverage_changed"
     finally:
         cache.close()
+
+
+@pytest.mark.parametrize("claimed", [False, True])
+@pytest.mark.parametrize("coverage,expected", [
+    ({}, True),
+    ({"compilation_complete": True}, True),
+    ({"compilation_complete": False}, False),
+    ({"components": [{"compilation_complete": False}]}, False),
+    ({"compiler_result": {"compilation_complete": False}}, False),
+    ({"compiler_result": {"unsupported_fields": ["recipient"]}}, False),
+])
+def test_saved_census_cache_seal_respects_explicit_coverage(tmp_path, claimed, coverage, expected):
+    row = {**_agreed(), **coverage}
+    path = tmp_path / "saved.duckdb"
+    cache = SpanCache(path)
+    try:
+        if claimed:
+            cache.enqueue([row])
+            assert len(cache.claim_batch("worker", limit=1)) == 1
+            receipt = cache.complete_claimed([row])
+        else:
+            receipt = cache.apply_census({"rows": [row]})
+    finally:
+        cache.close()
+    reopened = SpanCache(path)
+    try:
+        hit = reopened.skip_compile("s1", source_text=row["text"])
+        assert (hit is not None) is expected
+        assert (receipt["sealed"], receipt["gaps"]) == (int(expected), int(not expected))
+        if not expected:
+            assert reopened._db.execute("SELECT status, reason, sealed FROM span_cache").fetchone() == (
+                "gap", "incomplete_compilation", False,
+            )
+            assert not reopened.term_groups()
+        assert row["agrees"] is True
+    finally:
+        reopened.close()
+
+
+def test_saved_census_demoted_row_has_no_current_term_links(tmp_path):
+    cache = SpanCache(tmp_path / "terms.duckdb")
+    try:
+        cache.apply_census({"rows": [_agreed("first"), _agreed("second")]})
+        assert cache._db.execute("SELECT DISTINCT source_span_id FROM span_terms ORDER BY 1").fetchall() == [
+            ("first",), ("second",),
+        ]
+        cache.apply_census({"rows": [{**_agreed("first"), "agrees": False, "reason": "incomplete_compilation"}]})
+        assert cache.skip_compile("first") is None and cache.skip_compile("second") is not None
+        assert cache._db.execute("SELECT DISTINCT source_span_id FROM span_terms").fetchall() == [("second",)]
+        assert cache.term_groups()
+    finally:
+        cache.close()
