@@ -3767,21 +3767,39 @@ def _same_checked_corpus_review(original, replayed):
     )
 
 
+def _replay_retained_checked_corpus_review(context, selection, current_review, archived_review, *,
+        source_options, opening_reuse):
+    """Reassess a different archived time under the current selection."""
+    from .legal_graph_review import _time
+
+    archived_time = archived_review.get("at_time_utc")
+    if archived_time == current_review["at_time_utc"]:
+        return None
+    _need(_time(archived_time) < _time(current_review["at_time_utc"]),
+          "current review predates the retained checked corpus observation")
+    # Both assessments use the same selected trust and dependency observations.
+    historical_selection = {**selection, "at_time_utc": archived_time}
+    return _observe_physical_v4_current_review(context, historical_selection,
+        source_options=source_options, opening_reuse=opening_reuse)
+
+
 def _require_retained_checked_corpus_assumptions(record, admission):
     _need(record["formal_assumptions"] == admission["formal_assumptions"],
           "retained checked corpus formal assumptions differ from the replayed admission")
 
 
-def _retained_checked_corpus_observation(archived, report, review, retained_application_scope):
-    """Attach the original observation only to the same replayed rows and review."""
+def _retained_checked_corpus_observation(archived, report, review, retained_application_scope, *,
+        replayed_historical_review=None):
+    """Attach the original observation to the same replayed rows and signed review."""
     record, historical_review, historical_project, units, (_, receipt) = archived
     _need(all(receipt[field] == report[field]
               for field in ("instance_identity_profile", "definition_application_profile")),
           "retained checked corpus proof profiles differ from the replayed selection")
     component_fields = ("graph_sha256", "admission_sha256", "preservation_sha256",
                         "bound_component_inputs_sha256", "bound_component_identity")
+    archived_review_replay = review if replayed_historical_review is None else replayed_historical_review
     _need(all(historical_project[key] == report[key] for key in component_fields)
-          and _same_checked_corpus_review(historical_review, review)
+          and _same_checked_corpus_review(historical_review, archived_review_replay)
           and units == report["unit_preservation_bindings"]
           and [row["corpus_row"] for row in record["rows"]] == report["verified_corpus_row_bindings"],
           "retained checked corpus archive differs from current review or verified corpus rows")
@@ -3829,9 +3847,11 @@ def validate_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
 
     A retained checked corpus archive can attach the original conditional
     observations to those same rows after verifying the archived byte and
-    record bindings under the current review. Its formal assumptions must
-    match the independently replayed admission. For the grouped multi-use
-    profile, the archived checked application order and realization artifact
+    record bindings under the current review. A later evaluation also
+    replays the archived evaluation time with the same selected review
+    inputs. Formal assumptions must match the independently replayed admission.
+    For the grouped multi-use profile, the archived checked application
+    order and realization artifact
     must also agree with the signed graph. The result records historical
     conditional checks without running the compiler or issuing proof authority.
 
@@ -3985,6 +4005,11 @@ def _replay_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
                       description + " belongs to a different reviewed graph CID or digest")
             review = _observe_physical_v4_current_review(context, selection, source_options=source_options,
                 opening_reuse=opening_reuse)
+            historical_replay = None
+            if archived is not None:
+                historical_replay = _replay_retained_checked_corpus_review(
+                    context, selection, review, archived[1], source_options=source_options,
+                    opening_reuse=opening_reuse)
             if grouped_scope == "retained":
                 retained_application_scope.update(_replay_retained_multi_use_application_scope(
                     context, archived, review))
@@ -3995,7 +4020,7 @@ def _replay_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
                 checked, whole_project = _observe_physical_v4_checked_native(
                     context, request_raw, native_selection, review,
                     whole_project_artifact_sha256s=whole_project_artifact_sha256s)
-            observations.append((review, checked, whole_project))
+            observations.append((review, checked, whole_project, historical_replay))
 
     viewer_observer = None
     viewer_observations = []
@@ -4021,7 +4046,7 @@ def _replay_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
     whole_project = None
     if observer is not None:
         _need(len(observations) == 1, "exactly one closed current review observation required")
-        review, checked, whole_project = observations[0]
+        review, checked, whole_project, historical_replay = observations[0]
         report["current_review_observation"] = review
         if expected_reviewed_corpus_graph is not None:
             report["reviewed_corpus_graph"] = {
@@ -4035,7 +4060,8 @@ def _replay_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
             report["checked_whole_project_observation"] = whole_project
     if archived is not None:
         report["retained_checked_corpus_occurrences"] = _retained_checked_corpus_observation(
-            archived, report, review, retained_application_scope)
+            archived, report, review, retained_application_scope,
+            replayed_historical_review=historical_replay)
     if viewer_observer is not None:
         _need(len(viewer_observations) == 1, "exactly one closed law viewer observation required")
         report["immutable_law_viewer_readback"] = viewer_observations[0]

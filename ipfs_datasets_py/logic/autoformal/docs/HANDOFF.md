@@ -14761,3 +14761,9 @@ The exact archived 135M model and optimizer passed a managed reimport. All 272 m
 | Source only | 0 | 2 | 1 | 239 | 2445.1 |
 
 The rich arm lacks a verified complete observation in this run. The host did not show enough qualifying headroom to dispatch compact source examples, full permitted training context. Independent review of statutory meaning and comparative model quality remain open.
+
+### Retained checked corpus evidence under a later review
+
+The release coordinator evaluates the current signed review at the selected clock and replays the archived review at its original clock using the same trust and dependency inputs. It rejects clock rollback and attaches the archived conditional evidence only when the original provenance, proof profiles and corpus rows still match. The original archive stays distinct from the current review observation.
+
+Local qualification covered 32 distinct cases, including signed fictional physical replay in both grouping orders, clock rollback, and archive pin and proof-profile checks. The fixture used an authored archive projection. Live Lean compilation and statutory review remain pending for this change.

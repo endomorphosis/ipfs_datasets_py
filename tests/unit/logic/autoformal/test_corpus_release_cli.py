@@ -11004,18 +11004,21 @@ def _replay_grouped_historical_fixture(packet, options, projection, **retained_i
             context, selection, source_options=source_options, opening_reuse=openings)
         # The original managed archive is absent. The test supplies an authored
         # historical projection only inside the existing physical observer.
+        historical_replay = release._replay_retained_checked_corpus_review(
+            context, selection, review, projection[1], source_options=source_options,
+            opening_reuse=openings)
         scope = release._replay_retained_multi_use_application_scope(context, projection, review)
-        observations.append((review, scope))
+        observations.append((review, scope, historical_replay))
 
     result = release._validate_uscode_release_physical_closure(
         packet["raw"], expected_request_sha256=options["expected_request_sha256"],
         reviewed_version=4, _native_transport="direct-packet/v1", _observe_checked_context=observe,
         _bound_source_options=source_options, _include_verified_corpus_row_bindings=True,
         _opening_reuse=openings, _grouped_corpus_scope="retained", **retained_inputs)
-    (review, scope), = observations
+    (review, scope, historical_replay), = observations
     result["current_review_observation"] = review
     result["retained_checked_corpus_occurrences"] = release._retained_checked_corpus_observation(
-        projection, result, review, scope)
+        projection, result, review, scope, replayed_historical_review=historical_replay)
     return result
 
 
@@ -11078,6 +11081,44 @@ def test_source_bound_physical_multi_use_replays_retained_checked_corpus(
             row["source_occurrence_cid"] for row in result["physical_crosswalk"]["unit_bindings"]]
         assert len({row["corpus_row"]["source_occurrence_cid"] for row in rows}) == 4
         assert sum(len(row["checked_declarations"]) for row in rows) == 38
+
+
+@pytest.mark.parametrize("delta_seconds", [1, -1], ids=["later-current-review", "time-rollback"])
+def test_retained_grouped_corpus_replays_the_same_signed_review_at_a_later_time(
+        source_bound_physical_multi_use_packet, retained_grouped_corpus_projection, delta_seconds):
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+
+    packet = source_bound_physical_multi_use_packet
+    original_options, original, projection = retained_grouped_corpus_projection
+    record, historical, checked, _, _ = projection
+    current = {**original_options["current_review"],
+               "at_time_utc": _physical_v4_review_time_offset(historical["at_time_utc"], delta_seconds)}
+    options = {**original_options, "current_review": current}
+    expected_historical = release._canonical(record)
+
+    if delta_seconds < 0:
+        with pytest.raises(release.ReleaseCoordinatorError,
+                           match="current review predates the retained checked corpus observation"):
+            _replay_grouped_historical_fixture(packet, options, projection)
+        return
+
+    result = _replay_grouped_historical_fixture(packet, options, projection)
+    assert result["verified_corpus_row_bindings"] == original["verified_corpus_row_bindings"]
+    assert_release_v3_byte_authority_only(result)
+    review = result["current_review_observation"]
+    assert review["at_time_utc"] == current["at_time_utc"]
+    assert review["current_assessment_sha256"] != historical["current_assessment_sha256"]
+    assert review["reviews_sha256"] == historical["reviews_sha256"]
+    assert (review["current_source_binding_trust"]["input_sha256"]
+            == historical["current_source_binding_trust"]["input_sha256"])
+    retained = result["retained_checked_corpus_occurrences"]
+    assert release._canonical(retained["record"]) == expected_historical
+    assert retained["record"]["current_review_observation_cid"] == historical["record_cid"]
+    assert retained["current_review_observation_cid"] == review["record_cid"]
+    assert retained["current_review_observation_cid"] != historical["record_cid"]
+    assert retained["retained_receipt_sha256"] == checked["retained_receipt_sha256"]
+    assert retained["proof_authority"] is retained["native_execution_performed"] is False
+    assert retained["record"]["training_mask"] == retained["record"]["evaluation_gold_mask"] == 0
 
 
 @pytest.mark.parametrize("damage", [
