@@ -1829,6 +1829,119 @@ def test_official_v2_typed_response_assessment_requires_independent_pins(
         assess(owner, official_v2_signed_typed_data, **{pin: "0" * 64})
 
 
+@pytest.mark.parametrize("case", [
+    "bare", "xml-delivery", "stale-packet", "stale-subject", "wrong-dependency",
+    "wrong-ordinal", "mixed-preparation", "changed-return", "duplicate-return", "existing-output",
+])
+def test_record_official_response_from_exact_return_files(
+    owner, official_v2_signed_typed_data, tmp_path, case,
+):
+    from ipfs_datasets_py.logic.autoformal import (
+        corpus_source_review_packets as packets,
+        legal_corpus_definition_use_lake_v2 as wire,
+        legal_norm_content_adjudication_v1 as norm,
+    )
+
+    data = clone_case(official_v2_signed_typed_data)
+    preparation = data["preparation"]
+    arguments = dict(data["data"]["arguments"])
+    selection = {key: arguments.pop(key) for key in tuple(arguments) if key.startswith("expected_")}
+    selection["expected_preparation_manifest_sha256"] = ref(preparation["manifest"])["sha256"]
+    profile = source_owner._producer_pin_profile(preparation["manifest"]["producer_pins"])
+    packet = packets.prepare_source_review_packets(
+        **arguments, **selection, producer_pin_profile=profile,
+    )
+    guide = packet["response_guides"][0]
+    documents = {
+        "source-inputs": wire.encode_parent_replay_value_v1(arguments),
+        "selection": canonical(selection),
+        "preparation": canonical(preparation),
+        "packet": canonical(packet),
+    }
+    if case == "xml-delivery":
+        documents["preparation"] = canonical({
+            "schema": "legal-olrc-uslm-source-review-preparation/v1", "preparation": preparation,
+        })
+        documents["packet"] = canonical({
+            "schema": "legal-olrc-uslm-source-review-packet-current-lineage/v1",
+            "retained_source_preparation_file_sha256": "1" * 64,
+            "retained_source_preparation_manifest_sha256": "2" * 64,
+            "source_preparation_manifest_sha256": selection["expected_preparation_manifest_sha256"],
+            "source_custody_sha256": "3" * 64, "review_inputs_sha256": "4" * 64,
+            "packet": packet,
+        })
+    if case == "mixed-preparation":
+        prep = deepcopy(preparation)
+        prep["dependency_manifests"][0] = deepcopy(prep["dependency_manifests"][1])
+        documents["preparation"] = canonical(prep)
+    returned = {
+        "schema": "legal-official-source-review-return/v1",
+        "packet_sha256": sha(documents["packet"]),
+        "queue_ordinal": 0,
+        "preparation_manifest_sha256": selection["expected_preparation_manifest_sha256"],
+        "request_sha256": guide["request_sha256"],
+        "subject_sha256": guide["subject_ref"]["sha256"],
+        "dependency_manifest_sha256": guide["dependency_manifest_sha256"],
+        "response": data["response_inputs"][0][0],
+    }
+    changed_field = {
+        "stale-packet": "packet_sha256", "stale-subject": "subject_sha256",
+        "wrong-dependency": "dependency_manifest_sha256",
+    }.get(case)
+    if changed_field:
+        returned[changed_field] = "0" * 64
+    if case == "wrong-ordinal":
+        returned["queue_ordinal"] = 1
+    documents["return"] = canonical(returned)
+    if case == "duplicate-return":
+        documents["return"] = b'{"queue_ordinal":0,' + documents["return"][1:]
+    repo = Path(__file__).resolve().parents[4]
+    output = tmp_path / "unsigned-response.json"
+    command = [
+        sys.executable, str(repo / "scripts/ops/legal_ir/check_legal_review_admission.py"),
+        "record-official-source-response", "--output", str(output),
+    ]
+    for role, raw in documents.items():
+        path = tmp_path / role
+        path.write_bytes(raw + (b" " if (role, case) == ("return", "changed-return") else b""))
+        command.extend((f"--{role}", str(path), f"--{role}-sha256", sha(raw)))
+    if case == "existing-output":
+        output.write_bytes(b"already retained")
+    result = subprocess.run(command, cwd=repo, capture_output=True, text=True, timeout=30,
+                            env=dict(os.environ, IPFS_DATASETS_PY_MINIMAL_IMPORTS="1"))
+    refused = {
+        "stale-packet": "returned packet or preparation differs",
+        "stale-subject": "returned request, subject or dependency differs",
+        "wrong-dependency": "returned request, subject or dependency differs",
+        "wrong-ordinal": "returned request, subject or dependency differs",
+        "mixed-preparation": "independent regeneration",
+        "changed-return": "record bytes differ from expected SHA256",
+        "duplicate-return": "duplicate original report JSON key",
+        "existing-output": "overwrite refused",
+    }
+    if case in refused:
+        assert result.returncode == 1, result.stderr
+        assert refused[case] in result.stderr
+        if case == "existing-output":
+            assert output.read_bytes() == b"already retained"
+        else:
+            assert not output.exists()
+        return
+
+    assert result.returncode == 0, result.stderr
+    raw = output.read_bytes()
+    stored = json.loads(raw)
+    assert stored["status"] == "declared_unauthenticated_source_response"
+    signed_ref = data["response_bindings"][0]["responses"][0]
+    assert sha(raw) == signed_ref["raw_sha256"]
+    assert raw == data["groups"][0]["evidence_artifacts"][signed_ref["artifact_id"]]
+    assert norm._is_review_input(documents["return"], set())
+    data["groups"][0]["evidence_artifacts"][signed_ref["artifact_id"]] = raw
+    report = assess(owner, data)
+    assert report["manifest"]["counts"]["authenticated_typed_responses"] == 2
+    assert_no_authority(owner, report)
+
+
 @pytest.mark.parametrize(
     "case",
     ["signed", "pending", "wrong_preparation", "invalid_signature", "different_input_bytes", "injected_pin"],
