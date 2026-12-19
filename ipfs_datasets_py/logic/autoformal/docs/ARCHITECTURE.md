@@ -342,6 +342,23 @@ modal prover cannot claim Lean attribution. When the request and witness
 use different span encodings, the verifier checks both the raw text hash
 and the offset-bearing attestation against the recompiled sample.
 
+### Reconstructing a registry request
+
+For each successful theorem, the audit saves `request_bounds` beside
+`request_digest` in that slice's `kernel_receipts`. Read the bounds with
+`ExecutionBounds.from_dict`. Regenerate the registry from the original
+sample and call `registry.kernel_request(theorem_id, bounds=bounds)`.
+Compare its digest with the saved check and the independently held kernel
+receipt. The remaining time and output allowance enter the request ID,
+so substituting the initial budget can change the digest even when the
+submitted Lean source is identical.
+
+The [installed audit fixture](../../../../tests/integration/logic/backends/test_kernel_backends.py)
+retains the bounds by theorem ID alongside the registry and full receipts.
+Use only successful entries. A partial audit remains incomplete. A digest
+match identifies a request and gives no new execution or proof authority.
+Older captures without these bounds can still describe the compiler inputs.
+
 A modal hash or span map at the top of a request constrains **every**
 supplied example. Repeating a witness cannot remove a constraint. For a
 cluster of different samples, keep their separate hashes with each

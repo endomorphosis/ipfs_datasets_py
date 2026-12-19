@@ -1065,9 +1065,18 @@ def test_lean_native_audit_checks_complete_generated_registry(tmp_path, monkeypa
         assert receipt.accepted and receipt.expected_proposition_checked
         assert receipt.receipt_id == receipts[theorem]["receipt_id"]
         assert receipt.request_digest == receipts[theorem]["request_digest"]
+        dispatch = ExecutionBounds.from_dict(receipts[theorem]["request_bounds"])
+        replay = registry.kernel_request(theorem, bounds=dispatch)
+        assert replay.digest == receipt.request_digest
+        assert replay.payload["source"] == receipt.submitted_source
+        assert dispatch.timeout_ms <= bounds.timeout_ms
+        assert dispatch.max_output_bytes <= bounds.max_output_bytes
+        assert dispatch.max_steps == bounds.max_steps
+        assert dispatch.max_memory_bytes == bounds.max_memory_bytes
         assert receipt.axiom_report is not None and receipt.axiom_report.axioms == ()
     (tmp_path / "registry-kernel-receipts.json").write_text(json.dumps({
         "registry": registry.to_dict(), "receipts": kernel_receipts,
+        "request_bounds": {name: row["request_bounds"] for name, row in receipts.items()},
         "fictional_fixture_only": True,
     }, sort_keys=True, indent=2) + "\n", encoding="utf-8")
 

@@ -1,5 +1,16 @@
 # Current handoff
 
+## Recover the request behind a Lean registry receipt
+
+For LIR-14 and LIR-22, follow the [per-theorem replay procedure](ARCHITECTURE.md#reconstructing-a-registry-request).
+The previous capture lost the time and output limits remaining at dispatch.
+The new installed Lean 4.34.1 audit checked nine fictional theorems with
+empty axiom reports. Reconstructing the nine requests matched the earlier
+receipt digests. Changing any one bound or substituting another theorem
+changed the digest. Keep the original records and their qualification
+limits. A recovered request does not confer statutory review or training
+eligibility.
+
 ## Preserve a modifier before a numbered list
 
 After a split-policy update, [check the compact context producers](guides/legal_compact_content_source_binding_v1.md#check-split-intervals-before-using-the-compact-cache).

@@ -412,6 +412,60 @@ def test_bound_registry_slices_keep_one_complete_graph_and_target_population():
     }
 
 
+@pytest.mark.parametrize("slice_size, fail_last", [(0, False), (1, False), (1, True)])
+def test_saved_registry_checks_reconstruct_only_successful_dispatches(
+    monkeypatch, slice_size, fail_last
+):
+    sample, request, response = _audit()
+    registry = leanstral_theorems.generate_legal_semantics_theorem_registry(sample)
+    target = f"LegalIR.{registry.theorems[-1].theorem_name}" if fail_last else ""
+    backend, _, _ = _bound_registry_backend(altered_target=target, report_mode="missing")
+    limits = replace(_BOUND_LIMITS, timeout_ms=10_000, max_steps=37)
+    run = backend.run
+    dispatched = []
+
+    def observe(query):
+        outcome = run(query)
+        dispatched.append((query, outcome))
+        return outcome
+
+    monkeypatch.setattr(backend, "run", observe)
+    report = _verify(
+        sample, request, response, lean_slice_size=slice_size, lean_timeout_seconds=3.0,
+        kernel_options={"lean_kernel_backend": backend, "lean_kernel_bounds": limits},
+    )
+    assert report.accepted is (not fail_last)
+    saved = json.loads(json.dumps(_lean_check(report).to_dict()))["details"]
+    assert saved["slice_count"] == (len(sample.modal_ir.formulas) if slice_size else 1)
+    checks = {
+        name: row
+        for part in saved["slices"]
+        for name, row in part["details"]["kernel_receipts"].items()
+    }
+    assert len(checks) == saved["verified_theorem_count"] > 1
+    assert set(checks) == {
+        q.obligation_id for q, outcome in dispatched if outcome.receipt.accepted
+    }
+    remaining = limits.max_output_bytes
+    for query, outcome in dispatched:
+        if not outcome.receipt.accepted:
+            continue
+        name = query.obligation_id
+        row = checks[name]
+        assert row["request_digest"] == outcome.receipt.request_digest == query.digest
+        assert registry.kernel_request(name, bounds=limits).digest != query.digest
+        assert row["request_bounds"] == query.bounds.to_dict()
+        bounds = ExecutionBounds.from_dict(row["request_bounds"])
+        assert bounds.timeout_ms <= 3000
+        assert bounds.max_output_bytes == remaining
+        assert registry.kernel_request(name, bounds=bounds) == query
+        for field in ("timeout_ms", "max_output_bytes"):
+            changed = replace(bounds, **{field: getattr(bounds, field) + 1})
+            assert registry.kernel_request(name, bounds=changed).digest != query.digest
+        remaining -= outcome.result.usage.output_bytes
+    assert remaining < limits.max_output_bytes
+
+
 def test_bound_registry_formula_limit_cannot_claim_the_complete_document():
     sample, request, response = _audit()
     backend, _, _ = _bound_registry_backend()
