@@ -1397,6 +1397,7 @@ def _project_source_legal_norms(
         subject_exception_spans,
         unrepresented_deontic_operator_spans,
         unresolved_modal_disjunction_spans,
+        wrapped_scope_limit_end,
     )
 
     quoted = _quoted_mask(source)
@@ -1423,6 +1424,7 @@ def _project_source_legal_norms(
     excluded_modals = {span[2] for span in subject_exception_spans(source).values()}
     excluded_norms: set[int] = set()
     quoted_norms: dict[int, tuple[int, int]] = {}
+    wrapped_scope_norms: dict[int, tuple[int, int]] = {}
     owned = list(disjunctions)
     for index, norm in enumerate(norms):
         data = _norm_data(norm)
@@ -1465,6 +1467,8 @@ def _project_source_legal_norms(
                 continue
             if start in excluded_modals:
                 excluded_norms.add(index)
+            elif (limit_end := wrapped_scope_limit_end(source, finish, quoted=quoted)) is not None:
+                wrapped_scope_norms[index] = (begin, limit_end)
             owned.append((start, end))
         for field in ("conditions", "exceptions", "temporal_constraints", "overrides", "procedure"):
             for item in _many_values(data.get(field)):
@@ -1485,6 +1489,14 @@ def _project_source_legal_norms(
         )
         for index, span in quoted_norms.items()
     ]
+    observations.extend(
+        _UnsupportedProjection(
+            code="typed_deontic.unrepresented_condition_direction",
+            message="A scope limit continues the parsed duty across a source line break.",
+            norm=norms[index], norm_index=index, source_span=span,
+        )
+        for index, span in wrapped_scope_norms.items()
+    )
     observations.extend(
         _UnsupportedProjection(
             code="source.unrepresented_modal_disjunction",
@@ -1517,7 +1529,7 @@ def _project_source_legal_norms(
             )
             for span in unrepresented
         )
-    withheld = disjunctive_norms.union(quoted_norms, modified_norms)
+    withheld = disjunctive_norms.union(quoted_norms, modified_norms, wrapped_scope_norms)
     return (
         tuple(item for item in projected if item.norm_index not in withheld),
         tuple(item for item in existing if item.norm_index not in withheld) + tuple(observations),

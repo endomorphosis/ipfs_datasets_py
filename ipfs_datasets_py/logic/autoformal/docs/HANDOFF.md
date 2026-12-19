@@ -13806,6 +13806,14 @@ External benchmark reports now commit each measured source-anchor count to its s
 
 The official review CLI now accepts the retained typed source-return export through `assess-official-source-adjudications`. It checks the independently selected source root, UTC time, and adjudication inputs before invoking the existing authority assessor. The resulting report carries pending and rejected declarations alongside authenticated ones.
 
+The flat compiler and source-withheld renderer refuse unquoted scope limits that would enter an opaque action or object. The compiler checks a restriction on the next physical line against the preceding unfinished duty. Thirteen local controls reproduced hidden or dropped restrictions headed by “to the extent”, “insofar as”, or “in the absence of”. Quoted titles retain their text, and explicit partial compilation keeps separate supported rules.
+
+A signed official response that supplies a missing `definition` must link to a governing occurrence selected by the norm’s typed definition uses. An unrelated occurrence now refuses even when its signature and record link replay. The existing context remains available as background evidence.
+
+The owned Lean runner requires complete output observations for both the version probe and the proof check. Software controls independently remove each observation and verify refusal. They also cover the injected runner contract.
+
+Frozen USLM V3 replay compares every arm’s feedback report to the exact reopened checkpoint before protected evaluation. The six local substitutions covered duration, update count, schedule, loss, value type, and the parent summary.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer

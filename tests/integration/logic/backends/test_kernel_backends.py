@@ -3939,6 +3939,39 @@ def test_lean_managed_native_requires_returned_lifecycle(tmp_path, monkeypatch, 
 
 @pytest.mark.skipif(not sys.platform.startswith("linux"),
                     reason="owned native lifecycle observations are Linux-specific")
+@pytest.mark.parametrize("missing", ["version", "compile"])
+@pytest.mark.parametrize("injected", [False, True], ids=["owned", "injected"])
+def test_lean_owned_native_requires_complete_output_observation(tmp_path, monkeypatch, missing, injected):
+    from dataclasses import replace
+    from ipfs_datasets_py.logic.backends import process
+    from ipfs_datasets_py.logic.backends.resource_admission import ResourceAdmittedToolRunner
+
+    def observe(stage, request, result):
+        telemetry = process._tool_resource_observation(request.limits, dispatched=True, returncode=0)
+        result = ResourceAdmittedToolRunner._observe_resource_admission(
+            replace(result, resource_observation=telemetry), request, False, 100.0,
+        )
+        return replace(result, native_output_observation=None) if stage == missing else result
+
+    _, stages, outcome = _run_modeled_lean_commands(tmp_path, monkeypatch, observe, injected=injected)
+    if injected:
+        assert stages == ["version", "compile"]
+        assert outcome.result.status is ResultStatus.PROVED
+    elif missing == "version":
+        assert stages == ["version"]
+        assert outcome.result.status is ResultStatus.UNAVAILABLE
+        assert outcome.receipt.native_identity is None
+        assert outcome.result.reason == "bounded native Lean version probe failed"
+    else:
+        assert stages == ["version", "compile"]
+        assert outcome.result.status is ResultStatus.ERROR
+        assert outcome.receipt.axiom_report is None
+        assert outcome.result.reason == "Lean compiler result conflicts with the observed completion or output"
+    assert outcome.receipt.accepted is outcome.receipt.expected_proposition_checked is injected
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"),
+                    reason="owned native lifecycle observations are Linux-specific")
 @pytest.mark.parametrize("command", ["version", "compile"])
 @pytest.mark.parametrize("case", [
     "clean", "ambient", "inherited-file-limit", "sample-at-cap",

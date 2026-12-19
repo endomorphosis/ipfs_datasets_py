@@ -745,6 +745,11 @@ _VALIDATION_RETENTION_COUNTS = (
 )
 
 
+def _matched_feedback_summary(training):
+    return {key: training[key] for key in ("initial", "final", "updates", "seconds", "schedule_sha256")
+            if key in training}
+
+
 def _validation_successes(rows, observations):
     """Reconstruct the protected metric successes for the exact validation roster."""
     from ...optimizers.logic_theorem_optimizer.autoencoder_paired_copy import tokenize
@@ -862,8 +867,7 @@ def train_matched(directory, *, out, epochs=20, seed=1729, **options):
             return feedback.load_update(descriptor, **args)
         state = load()["training"]
         arm = {"weights": state["final_state_sha256"], "descriptor": descriptor,
-               "feedback": {k: state[k] for k in ("initial", "final", "updates", "seconds", "schedule_sha256")
-                            if k in state}}
+               "feedback": _matched_feedback_summary(state)}
         for label, rows, ablation in (("train", train, None), ("validation", valid, None),
                       ("validation_no_copy", valid, "disable_copy"), ("validation_zero_head", valid, "zero_output_head")):
             metrics = pairs._arm_metrics(load(), rows, ablation=ablation)
@@ -926,6 +930,9 @@ def _select_frozen(directory, *, fitted, fitted_sha256, **options):
         model = loaded(name)
         state = model["training"]
         require(state["final_state_sha256"] == arm["weights"], "arm identity changed")
+        if case_retention:
+            require(wire(arm.get("feedback")) == wire(_matched_feedback_summary(state)),
+                    "arm feedback differs from checkpoint")
         if name in ("checked", "matched"):
             require(state["choices_sha256"] == choice_hash
                     and all(state[k] == v for k, v in report["settings"].items())

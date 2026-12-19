@@ -3472,6 +3472,106 @@ def test_fronted_scope_limit_leaves_literal_titles_and_actors_opaque(source, act
     ))
 
 
+@pytest.mark.parametrize("limit", [
+    "to the extent practicable",
+    "insofar as the charter allows",
+    "in the absence of a quorum",
+])
+@pytest.mark.parametrize("separator", [" ", ", "], ids=["internal", "trailing"])
+def test_attached_scope_limit_cannot_become_an_opaque_object(limit, separator):
+    phrase = f"notice{separator}{limit}"
+    vocabulary = _vocabulary(actors=("agency",), actions=("file",), objects=(phrase.replace(" ", "_"),))
+    source = f"The agency must file {phrase}."
+    result = TypedDeonticCanonicalCompiler().compile(_request(source, vocabulary=vocabulary))
+    assert result.status is OperationStatus.ABSTAINED
+    assert result.canonical_ir is None
+    issue, = result.unsupported_semantics
+    assert issue.code == "typed_deontic.unrepresented_condition_direction"
+    assert limit in source[issue.start:issue.end]
+
+
+@pytest.mark.parametrize("limit", [
+    "to the extent practicable",
+    "insofar as the charter allows",
+    "in the absence of a quorum",
+])
+def test_attached_scope_limit_cannot_hide_inside_a_rendered_action_or_object(limit):
+    from ipfs_datasets_py.logic.legal_ir.canonical_decompiler import SourceWithheldCanonicalDecompiler
+
+    decompiler = SourceWithheldCanonicalDecompiler()
+    atom = limit.replace(" ", "_")
+    for rule in (CanonicalRule("O", "agency", "file", "notice_" + atom),
+                 CanonicalRule("O", "agency", "file_notice_" + atom, "")):
+        rendered = decompiler.decompile(DecompilerRequest(CanonicalRoundTripIR((rule,)), "attached-scope-limit"))
+        assert rendered.status is OperationStatus.ABSTAINED
+        assert rendered.text is None
+        assert rendered.error.details == {"facet": "rule", "delimiter": "condition_direction"}
+
+    rule = CanonicalRule("O", "agency", "file", f'notice_titled_"{atom}"')
+    quoted = decompiler.decompile(DecompilerRequest(CanonicalRoundTripIR((rule,)), "quoted-scope-limit"))
+    assert quoted.status is OperationStatus.SUCCESS
+    assert quoted.text == f'Agency must file notice titled "{limit}".'
+
+
+def test_attached_scope_limit_keeps_partial_admission_on_independent_rules():
+    source = ("The clerk must retain record. The agency must file notice, to the extent practicable. "
+              "The clerk may inspect register.")
+    vocabulary = _vocabulary(
+        actors=("agency", "clerk"), actions=("file", "retain", "inspect"),
+        objects=("notice,_to_the_extent_practicable", "record", "register"),
+    )
+    result = TypedDeonticCanonicalCompiler().compile(_request(
+        source, vocabulary=vocabulary, allow_explicit_partial=True,
+    ))
+    assert result.status is OperationStatus.SUCCESS
+    assert result.canonical_ir.rules == (
+        CanonicalRule("O", "clerk", "retain", "record"),
+        CanonicalRule("P", "clerk", "inspect", "register"),
+    )
+    issue, = result.unsupported_semantics
+    assert issue.code == "typed_deontic.unrepresented_condition_direction"
+    assert issue.disposition is UnsupportedDisposition.EXPLICIT_PARTIAL
+    assert source[issue.start:issue.end].strip().startswith("The agency")
+
+
+@pytest.mark.parametrize(("line_break", "head", "body"), [
+    ("\n ", "to the extent", "practicable"),
+    ("\r\n\t", "insofar as", "the charter allows"),
+    (",\n", "in the absence of", "a quorum"),
+])
+def test_wrapped_attached_scope_limit_withholds_the_preceding_duty(line_break, head, body):
+    prefix = f"The agency must file notice{line_break}{head}"
+    source = f"{prefix} {body}. The clerk may retain record."
+    vocabulary = _vocabulary(
+        actors=("agency", "clerk"), actions=("file", "retain"), objects=("notice", "record"),
+    )
+    result = TypedDeonticCanonicalCompiler().compile(_request(
+        source, vocabulary=vocabulary, allow_explicit_partial=True,
+    ))
+    assert result.status is OperationStatus.SUCCESS
+    assert result.canonical_ir.rules == (CanonicalRule("P", "clerk", "retain", "record"),)
+    issue, = result.unsupported_semantics
+    assert issue.code == "typed_deontic.unrepresented_condition_direction"
+    assert issue.disposition is UnsupportedDisposition.EXPLICIT_PARTIAL
+    assert source[issue.start:issue.end] == prefix
+
+
+@pytest.mark.parametrize("boundary", [".\n", "\n\n"], ids=["full-stop", "blank-line"])
+def test_wrapped_scope_limit_after_sentence_boundary_stays_with_the_following_duty(boundary):
+    source = f"The agency must file notice{boundary}To the extent practicable, the clerk may retain record."
+    vocabulary = _vocabulary(
+        actors=("agency", "clerk"), actions=("file", "retain"), objects=("notice", "record"),
+    )
+    result = TypedDeonticCanonicalCompiler().compile(_request(
+        source, vocabulary=vocabulary, allow_explicit_partial=True,
+    ))
+    assert result.status is OperationStatus.SUCCESS
+    assert result.canonical_ir.rules == (CanonicalRule("O", "agency", "file", "notice"),)
+    issue, = result.unsupported_semantics
+    assert issue.code == "typed_deontic.unrepresented_condition_direction"
+    assert "clerk" in source[issue.start:issue.end]
+
+
 @pytest.mark.parametrize("prefix", [
     "Acting jointly",
     "Acting separately",

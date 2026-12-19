@@ -1015,17 +1015,23 @@ def test_new_matched_report_selects_with_case_retention(tmp_path, monkeypatch, p
     assert splits == ["train", "validation"] and trained == [0.0, 0.5]
 
 
-@pytest.mark.parametrize(("version", "selected", "accepted", "preserved"), [
-    (1, "checked", True, False),
-    (1, "parent", False, False),
-    (2, "parent", True, False),
-    (2, "checked", False, False),
-    (3, "parent", True, False),
-    (3, "checked", False, False),
-    (3, "checked", True, True),
+@pytest.mark.parametrize(("version", "selected", "accepted", "preserved", "feedback_change"), [
+    (1, "checked", True, False, None),
+    (1, "parent", False, False, None),
+    (2, "parent", True, False, None),
+    (2, "checked", False, False, None),
+    (3, "parent", True, False, None),
+    (3, "checked", False, False, None),
+    (3, "checked", True, True, None),
+    pytest.param(3, "checked", True, True, ("checked", "seconds", 101.5), id="changed-duration"),
+    pytest.param(3, "checked", True, True, ("checked", "updates", 14), id="changed-update-count"),
+    pytest.param(3, "checked", True, True, ("checked", "schedule_sha256", "wrong"), id="changed-schedule"),
+    pytest.param(3, "checked", True, True, ("checked", "final", {"nll": 0.001}), id="changed-loss"),
+    pytest.param(3, "checked", True, True, ("blend", "updates", False), id="boolean-update-count"),
+    pytest.param(3, "checked", True, True, ("parent", "seconds", 100), id="added-parent-duration"),
 ])
 def test_frozen_report_replays_the_pinned_development_selection_rule(
-    tmp_path, monkeypatch, version, selected, accepted, preserved,
+    tmp_path, monkeypatch, version, selected, accepted, preserved, feedback_change,
 ):
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_paired_copy_feedback as fb
 
@@ -1076,6 +1082,17 @@ def test_frozen_report_replays_the_pinned_development_selection_rule(
     for name, weight in (("matched", 0.0), ("checked", 0.5)):
         states[name].update(arms[name]["feedback"], **settings, choices_sha256=choice_hash, reward_weight=weight)
     states["blend"].update(control="matched", treatment="checked", coefficient=0.5)
+    if version == 3:
+        for name in ("matched", "checked"):
+            recorded = {"initial": {"nll": 0.9}, "final": {"nll": 0.8}, "seconds": 1.5}
+            states[name].update(recorded)
+            arms[name]["feedback"].update(recorded)
+        states["blend"]["updates"] = 0
+        arms["blend"]["feedback"] = {"updates": 0}
+        arms["parent"]["feedback"] = {}
+    if feedback_change is not None:
+        name, key, value = feedback_change
+        arms[name]["feedback"][key] = value
 
     (tmp_path / "design.json").write_bytes(pr.wire(design))
     report = dict(design, arms=arms, selected=selected, design_sha256=pr.file_sha(tmp_path / "design.json"))
@@ -1103,7 +1120,11 @@ def test_frozen_report_replays_the_pinned_development_selection_rule(
     monkeypatch.setattr(pr.pairs, "_arm_metrics", lambda model, rows: metrics[
         model["name"], "train" if rows is train else "validation"])
 
-    if accepted:
+    if feedback_change is not None:
+        with pytest.raises(ValueError, match="arm feedback differs from checkpoint"):
+            pr._select_frozen(None, fitted=tmp_path, fitted_sha256=pin, **options)
+        assert loads[-1] == feedback_change[0]
+    elif accepted:
         reopened, loaded, _, _ = pr._select_frozen(None, fitted=tmp_path, fitted_sha256=pin, **options)
         assert reopened == report and loaded["name"] == selected
         assert loads == ["blend", "checked", "matched", "parent", selected]

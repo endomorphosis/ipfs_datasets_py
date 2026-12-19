@@ -1224,6 +1224,14 @@ exception is also inside the parser span of a condition. If a unique
 reading cannot be recovered, strict compilation abstains. Explicit
 partial output must disclose the unsupported meaning.
 
+An attached scope limit can follow the action, as in ‘file notice to the
+extent practicable’. The compiler and renderer withhold the flat rule
+when this limit, ‘insofar as’, or ‘in the absence of’ would otherwise
+become part of an opaque action or object. The compiler checks the
+same limit on a continuation line against the preceding parsed duty
+span. A full stop or a blank line separates that check from the
+earlier duty. Quoted document titles retain their literal text.
+
 The [source-withheld renderer](../../legal_ir/canonical_decompiler.py)
 checks generated prose for hidden clauses, negated actors, reassigned
 modal heads and additional operative statements. Both rendering profiles
