@@ -4839,3 +4839,227 @@ def test_bound_proof_checks_managed_profile_against_request(tmp_path, entry, cha
     assert binding["result"]["authority"]["configuration_digest"] == stable_digest(context)
     assert binding["receipt_digest"] == receipt.digest
     _assert_bound_proof_coverage(tmp_path, entry, changed == "unchanged", *fixture, refusal="compiler profile")
+
+
+@pytest.mark.parametrize("mode", ["promoted", "export-only"])
+@pytest.mark.parametrize("operation", ["snapshot", "selection", "snapshot-without-read", "durable", "reload"])
+def test_compatibility_export_keeps_current_proof_selection_after_cutover(
+    tmp_path: Path, mode: str, operation: str,
+) -> None:
+    current = LegalProofCache(root=tmp_path / "proofs")
+    legacy = LegalProofCache(root=current.root)
+    prior, artifact, receipt, _, context = _bound_record()
+    legacy.put(prior)
+    archived_index = (current.root / "index.json").read_bytes()
+
+    repository = _ShadowObservation()
+    repository.mode = mode
+    current.bind_authority_repository(repository)
+    pending = current.put(artifact, profile=prior.profile, jurisdiction=prior.jurisdiction)
+    assert pending.content_cid != prior.content_cid
+    assert current.get_by_profile(prior.profile) == pending
+    assert current.get_by_source_digest(prior.source_digest) == pending
+    if operation != "snapshot-without-read":
+        recovered = current.get(prior.content_cid)
+        assert recovered.theorem_receipt_results(expected_context=context) == (receipt,)
+
+    if operation == "reload":
+        # Only an explicit reload selects the historical index after cutover.
+        current.reload()
+        expected = prior
+    else:
+        expected = pending
+        target = None if operation == "durable" else tmp_path / "snapshot.json"
+        result = current.export_index_json_compat(target)
+        snapshot = _load_json(Path(result["path"]))
+        assert snapshot["legacy_file_authoritative"] is False
+        if operation != "selection":
+            assert snapshot["profiles"][prior.profile] == expected.content_cid
+            assert snapshot["source_digests"][prior.source_digest][prior.profile] == expected.content_cid
+
+    if operation != "durable":
+        assert (current.root / "index.json").read_bytes() == archived_index
+    for selected in (current.get_by_profile(prior.profile), current.get_by_source_digest(prior.source_digest)):
+        expected_receipts = (receipt,) if operation == "reload" else ()
+        assert selected.theorem_receipt_results(expected_context=context) == expected_receipts
+        assert selected == expected
+
+
+@pytest.mark.parametrize("action", ["profile", "source", "write", "snapshot", "durable"])
+def test_unavailable_index_policy_cannot_restore_legacy_authority(tmp_path: Path, action: str) -> None:
+    class Policy(_ShadowObservation):
+        unavailable = False
+
+        @property
+        def is_promoted(self):
+            if self.unavailable:
+                raise RuntimeError("authority state unreadable")
+            return True
+
+    cache = LegalProofCache(root=tmp_path / "proofs")
+    legacy = LegalProofCache(root=cache.root)
+    artifact = _legal_artifact()
+    original = legacy.put(artifact, profile="legal-strict", jurisdiction="fictional-original")
+    policy = Policy()
+    cache.bind_authority_repository(policy)
+    current = cache.put(artifact, profile=original.profile, jurisdiction="fictional-current")
+    assert cache.get(original.content_cid) == original
+    prior_index = (cache.root / "index.json").read_bytes()
+    prior_files = set((cache.root / "records").iterdir())
+    separate = tmp_path / "snapshot.json"
+    policy.unavailable = True
+    with pytest.raises(LegalProofCacheError, match="index policy"):
+        if action == "profile":
+            cache.get_by_profile(current.profile)
+        elif action == "source":
+            cache.get_by_source_digest(current.source_digest)
+        elif action == "write":
+            cache.put(artifact, profile=current.profile, jurisdiction="fictional-next")
+        else:
+            cache.export_index_json_compat(separate if action == "snapshot" else None)
+    assert cache.get(current.content_cid) == current
+    assert not separate.exists()
+    assert (cache.root / "index.json").read_bytes() == prior_index
+    assert set((cache.root / "records").iterdir()) == prior_files
+    policy.unavailable = False
+    assert cache.get_by_profile(current.profile) == current
+    assert cache.get_by_source_digest(current.source_digest) == current
+
+
+@pytest.mark.parametrize("stage", ["opening", "commit", "stable"])
+def test_proof_index_write_requires_available_repository_through_commit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stage: str,
+) -> None:
+    from ipfs_datasets_py.logic.common import proof_cache as common
+
+    cache = LegalProofCache(root=tmp_path)
+    artifact = _legal_artifact()
+    original = cache.put(artifact, profile="legal-strict", jurisdiction="fictional-original")
+    index = (tmp_path / "index.json").read_bytes()
+    files = set((tmp_path / "records").iterdir())
+    stored = False
+    persist_record = cache._persist_record
+
+    def observe_storage(record):
+        nonlocal stored
+        persist_record(record)
+        stored = True
+
+    def repository(*, create=False):
+        assert create is False
+        if stage == "opening" or (stored and stage == "commit"):
+            raise OSError("cannot observe the selected repository")
+        return None
+
+    with monkeypatch.context() as patch:
+        patch.setattr(common, "get_shadow_repository", repository)
+        patch.setattr(cache, "_persist_record", observe_storage)
+        if stage == "stable":
+            expected = cache.put(artifact, profile=original.profile, jurisdiction="fictional-next")
+        else:
+            with pytest.raises(LegalProofCacheError, match="index policy"):
+                cache.put(artifact, profile=original.profile, jurisdiction="fictional-next")
+            assert (tmp_path / "index.json").read_bytes() == index
+            assert set((tmp_path / "records").iterdir()) == files
+            expected = original
+    assert stored is (stage != "opening")
+    for reader in (cache, LegalProofCache(root=tmp_path)):
+        assert reader.get_by_profile(original.profile) == expected
+        assert reader.get_by_source_digest(original.source_digest) == expected
+
+
+@pytest.mark.parametrize("cutover", ["sync", "before-retry", "unchanged"])
+def test_proof_index_rechecks_permission_before_atomic_publication(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cutover: str,
+) -> None:
+    import os
+
+    from ipfs_datasets_py.logic.common.proof_cache import ProofAuthorityJSONRewriteError
+
+    cache = LegalProofCache(root=tmp_path)
+    artifact = _legal_artifact()
+    previous = cache.put(artifact, profile="legal-strict", jurisdiction="fictional-original")
+    index = tmp_path / "index.json"
+    index_bytes = index.read_bytes()
+    records = set((tmp_path / "records").iterdir())
+    repository = _ShadowObservation()
+    repository.mode = "dual"
+    cache.bind_authority_repository(repository)
+    sync_file, replace_file = os.fsync, os.replace
+    attempts = []
+
+    def sync(descriptor):
+        sync_file(descriptor)
+        if cutover == "sync" and any(tmp_path.glob(".index.json.*.tmp")):
+            repository.mode = "promoted"
+
+    def replace_index(source, target):
+        if target == index:
+            attempts.append(target)
+            if len(attempts) == 1 and cutover != "sync":
+                if cutover == "before-retry":
+                    repository.mode = "export-only"
+                raise OSError("transient index replacement failure")
+        replace_file(source, target)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "fsync", sync)
+        patch.setattr(os, "replace", replace_index)
+        if cutover == "unchanged":
+            expected = cache.put(artifact, profile=previous.profile, jurisdiction="fictional-next")
+            assert attempts == [index, index]
+        else:
+            with pytest.raises(ProofAuthorityJSONRewriteError):
+                cache.put(artifact, profile=previous.profile, jurisdiction="fictional-next")
+            assert repository.mode != "dual"
+            assert attempts == ([] if cutover == "sync" else [index])
+            assert index.read_bytes() == index_bytes
+            assert set((tmp_path / "records").iterdir()) == records
+            assert not repository.writes
+            expected = previous
+    assert not list(tmp_path.glob(".index.json.*.tmp"))
+    assert cache.get_by_profile(expected.profile) == expected
+    assert LegalProofCache(root=tmp_path).get_by_source_digest(expected.source_digest) == expected
+
+
+@pytest.mark.parametrize("operation", ["profile", "source", "snapshot", "durable", "write"])
+def test_automatic_proof_refresh_stops_at_repository_cutover(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, operation: str,
+) -> None:
+    from ipfs_datasets_py.logic.legal_ir import proof_cache
+
+    cache = LegalProofCache(root=tmp_path / "proofs")
+    artifact = _legal_artifact()
+    original = cache.put(artifact, profile="legal-strict", jurisdiction="fictional-original")
+    legacy = LegalProofCache(root=cache.root)
+    exported = legacy.put(artifact, profile=original.profile, jurisdiction="fictional-export")
+    repository = _ShadowObservation()
+    repository.mode = "dual"
+    cache.bind_authority_repository(repository)
+    assert cache.get(exported.content_cid) == exported
+    index = cache.root / "index.json"
+    saved = index.read_bytes()
+    separate = tmp_path / "snapshot.json"
+    decode = proof_cache._decode_disk_json
+
+    def promote_after_read(raw):
+        decoded = decode(raw)
+        if "record_cids" in decoded:
+            repository.mode = "promoted"
+        return decoded
+
+    monkeypatch.setattr(proof_cache, "_decode_disk_json", promote_after_read)
+    with pytest.raises(LegalProofCacheError, match="index policy"):
+        if operation == "profile":
+            cache.get_by_profile(original.profile)
+        elif operation == "source":
+            cache.get_by_source_digest(original.source_digest)
+        elif operation == "write":
+            cache.put(artifact, profile=original.profile, jurisdiction="fictional-next")
+        else:
+            cache.export_index_json_compat(separate if operation == "snapshot" else None)
+    assert repository.mode == "promoted"
+    assert index.read_bytes() == saved and not separate.exists()
+    assert cache.get_by_profile(original.profile) == original
+    assert cache.get_by_source_digest(original.source_digest) == original
+    assert cache.get(exported.content_cid) == exported

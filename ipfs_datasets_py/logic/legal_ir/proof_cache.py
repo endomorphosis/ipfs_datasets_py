@@ -33,7 +33,7 @@ import re
 import stat
 import tempfile
 import threading
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -179,7 +179,9 @@ def _json_ready(value: Any) -> Any:
     )
 
 
-def _atomic_write_json(path: Path, payload: Mapping[str, Any]) -> None:
+def _atomic_write_json(
+    path: Path, payload: Mapping[str, Any], *, before_replace: Callable[[], None] | None = None,
+) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     encoded = _canonical_bytes(payload)
     fd, tmp_name = tempfile.mkstemp(
@@ -192,6 +194,8 @@ def _atomic_write_json(path: Path, payload: Mapping[str, Any]) -> None:
             handle.write(encoded)
             handle.flush()
             os.fsync(handle.fileno())
+        if before_replace is not None:
+            before_replace()
         os.replace(tmp_name, path)
     except Exception:
         try:
@@ -1238,17 +1242,20 @@ class LegalProofCache:
             return None
         return _file_generation(info)
 
-    def _legacy_index_allowed(self) -> bool:
+    def _legacy_index_policy(self) -> tuple[Any, bool]:
+        """Distinguish an absent repository from an unavailable policy."""
         try:
             from ..common.proof_cache import get_shadow_repository, legacy_json_persistence_allowed
 
             repo = self._shadow_repository
             if repo is None:
                 repo = get_shadow_repository(create=False)
-            return legacy_json_persistence_allowed(repo)
-        except Exception:
-            # Retain legacy persistence when the repository guard is unavailable.
-            return True
+            return repo, legacy_json_persistence_allowed(repo)
+        except Exception as exc:
+            raise LegalProofCacheError("cannot determine the proof index policy") from exc
+
+    def _legacy_index_allowed(self) -> bool:
+        return self._legacy_index_policy()[1]
 
     def _disk_selectors_are_stale(self, legacy_index: bool | None = None) -> bool:
         if self.root is None:
@@ -1350,7 +1357,7 @@ class LegalProofCache:
                         self._records, self._profile_index, self._source_index,
                         self._unresolved_profiles, self._unlisted_cids,
                     )
-                    self._reload_disk_cache()
+                    self._reload_disk_cache(automatic=True)
                 created_record = None
                 try:
                     record_path = self._record_path(record.content_cid) if legacy_index else None
@@ -1465,7 +1472,7 @@ class LegalProofCache:
         profile = _require_profile(profile)
         with self._lock:
             if self._disk_selectors_are_stale():
-                self.reload()
+                self._reload(automatic=True)
             cid = self._profile_index.get(profile)
             if cid is None:
                 self._misses += 1
@@ -1493,7 +1500,7 @@ class LegalProofCache:
             if legacy_lookup and (
                 self._disk_selectors_are_stale(legacy_lookup) or not self._source_index.get(source_digest)
             ):
-                self.reload()
+                self._reload(automatic=True)
             by_profile = self._source_index.get(source_digest)
             if not by_profile:
                 self._misses += 1
@@ -1556,6 +1563,9 @@ class LegalProofCache:
         from accepting the damaged tree.  Returns the number of records loaded.
         """
 
+        return self._reload(automatic=False)
+
+    def _reload(self, *, automatic: bool) -> int:
         with self._lock:
             if self.root is None:
                 for cid, record in list(self._records.items()):
@@ -1564,9 +1574,9 @@ class LegalProofCache:
                 return len(self._records)
 
             with self._disk_cache_lock(exclusive=False):
-                return self._reload_disk_cache()
+                return self._reload_disk_cache(automatic=automatic)
 
-    def _reload_disk_cache(self) -> int:
+    def _reload_disk_cache(self, *, automatic: bool) -> int:
         # The caller holds the instance and directory locks.
         records_dir = self._records_dir()
         assert records_dir is not None
@@ -1734,6 +1744,10 @@ class LegalProofCache:
             if profile not in ambiguous_profiles:
                 profile_index.setdefault(profile, cid)
 
+        # A legacy refresh can span a promotion. Only an explicit reload
+        # may import a compatibility index after that transition.
+        if automatic and not self._legacy_index_allowed():
+            raise LegalProofCacheError("proof index policy changed during refresh")
         # The records may have been restored independently of the index.
         # Legacy recovery also relies on the absence of competing revisions.
         if _record_inventory(records_dir) != generations:
@@ -1776,41 +1790,24 @@ class LegalProofCache:
         path = self._index_path()
         if path is None:
             return
-        # DQK-067: after promotion/export-only, mutable index.json is not
-        # authority.  Runtime path refuses whole-file rewrites; use explicit
-        # export_index_json_compat for compatibility dumps.
-        repo = self._shadow_repository
-        if repo is None:
-            try:
-                from ..common.proof_cache import get_shadow_repository
 
-                repo = get_shadow_repository(create=False)
-            except Exception:
-                repo = None
-        try:
-            from ..common.proof_cache import (
-                assert_direct_json_persistence_forbidden,
-                legacy_json_persistence_allowed,
-            )
-
-            if not legacy_json_persistence_allowed(repo):
+        def require_index_write() -> None:
+            repo, allowed = self._legacy_index_policy()
+            if not allowed:
                 assert_direct_json_persistence_forbidden(
-                    repo,
-                    path=str(path),
-                    backend=self._shadow_backend,
-                    family="legal_ir",
+                    repo, path=str(path), backend=self._shadow_backend, family="legal_ir",
                 )
-        except ImportError:
-            if repo is not None and getattr(repo, "is_promoted", False):
-                if hasattr(repo, "assert_json_rewrite_allowed"):
-                    repo.assert_json_rewrite_allowed(
-                        "legal_ir", path=str(path), backend=self._shadow_backend
-                    )
+                # A second policy observation cannot undo the initial refusal.
+                raise ProofAuthorityJSONRewriteError("proof index permission changed during write")
+
+        # DQK-067. Recheck after syncing the temporary file on each attempt.
+        # The repository can switch to export-only while the writer waits.
+        require_index_write()
         payload = self._index_snapshot(pending=record)
         try:
-            _atomic_write_json(path, payload)
+            _atomic_write_json(path, payload, before_replace=require_index_write)
         except OSError:
-            _atomic_write_json(path, payload)
+            _atomic_write_json(path, payload, before_replace=require_index_write)
 
     def _index_snapshot(self, *, pending: LegalProofRecord | None = None) -> dict[str, Any]:
         cids = self._records.keys() - self._unlisted_cids
@@ -1853,9 +1850,11 @@ class LegalProofCache:
         with self._lock, disk_lock:
             if writes_durable_index:
                 if self._disk_selectors_are_stale(self._legacy_index_allowed()):
-                    self._reload_disk_cache()
-            elif self._disk_selectors_need_reload:
-                self.reload()
+                    self._reload_disk_cache(automatic=True)
+            elif self._disk_selectors_need_reload and self._legacy_index_allowed():
+                # An exact CID read can request a refresh. After cutover a
+                # snapshot must leave the live proof selection unchanged.
+                self._reload(automatic=True)
             payload = self._index_snapshot()
             payload.update(export_only=True, legacy_file_authoritative=False, owner_task_id="DQK-067")
             if writes_durable_index:

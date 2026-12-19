@@ -4135,6 +4135,22 @@ One unprofiled case-41 comparison passed on `b118426f` and `5ad97bc0`. Test-loop
 
 ## Reconcile durable proof-cache selectors on reload
 
+Under DQK-067, reading a historical proof by content ID and then
+exporting a separate snapshot could make that proof replace a pending
+selection. The cache now preserves the current selection after promotion
+or export-only cutover. A change of authority during an automatic refresh
+stops the import. Normal writes check the policy before replacing the
+index, including on retry. Explicit compatibility reloads remain available.
+
+The 26 focused cases passed. Before the fix, 18 failed, including two
+that returned a historical theorem receipt for a pending selection.
+Eight integration cases initially refused the changed fixture file.
+The previous file is an exact prefix with five tests appended. After
+updating the loader pin, the same local selection passed 1,768 cases.
+On the next public base, 62 overlapping checks passed. The repository
+modes and theorem receipts in these regressions are fixtures. Installed
+Lean and managed SQL checks remain separate.
+
 Reload refuses conflicting explicit selections for the same source and profile before replacing any verified indexes. A single explicit selection in a partial legacy index also supplies its matching inferred selector. Other source selections and exact historical CID reads retain their behavior.
 
 The same 22 guarded local ordinary cases went from 18 passes and four expected failures to 22 passes. The four failures covered both explicit conflict orientations and both partial legacy selector layouts. Collection, call and JUnit order matched, with unchanged source fences and closed custody. [Qualification](/tmp/LegalIR-current-proof-index-consistency-VxbP2dUS/actual-proof-cache-index-consistency-ordinary22-local-closed.json)
