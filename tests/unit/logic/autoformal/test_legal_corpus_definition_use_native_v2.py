@@ -9474,13 +9474,11 @@ def test_modal_definition_packets_require_nonphysical_source_bound_source_use():
         native._live_handle_entry(object(), reviewed_version=6, **profiles)
 
 
-def _source_bound_multi_use_realization_inputs(tmp_path, *, reverse_duty_uses):
-    from ipfs_datasets_py.logic.autoformal import corpus_norm_definition_adapter as graph_owner
+def _source_bound_multi_use_source_history_case(tmp_path, *, reverse_duty_uses):
     from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as source_owner
     from ipfs_datasets_py.logic.autoformal import legal_corpus_shared_lake as shared
     from ipfs_datasets_py.logic.autoformal import legal_reviewed_norm_admission_v3 as admission_owner
     from ipfs_datasets_py.logic.syntax_core import ast, signatures
-    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_consumer_binding as consumer
     from tests.unit.logic.autoformal import test_corpus_source_bindings as sources
     from tests.unit.logic.autoformal import test_legal_corpus_incremental as incremental
     from tests.unit.logic.autoformal import test_legal_reviewed_norm_admission_v3 as reviews
@@ -9537,7 +9535,28 @@ def _source_bound_multi_use_realization_inputs(tmp_path, *, reverse_duty_uses):
     source_inputs = sources._lir02_arguments(seed)
     source_inputs["norm_preparation_inputs"] = {
         "declaration": case["declaration"], **reviews.prepare_args(case)}
-    source_inputs = sources._lir02_repin(source_inputs)
+    assert duty["occurrence"]["span_text"] == duty_text
+    return dict(seed, arguments=sources._lir02_repin(source_inputs), case=case)
+
+
+def _source_bound_multi_use_realization_inputs(tmp_path, *, reverse_duty_uses):
+    from ipfs_datasets_py.logic.autoformal import corpus_norm_definition_adapter as graph_owner
+    from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as source_owner
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_shared_lake as shared
+    from ipfs_datasets_py.logic.autoformal import legal_reviewed_norm_admission_v3 as admission_owner
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_consumer_binding as consumer
+
+    seed = _source_bound_multi_use_source_history_case(tmp_path, reverse_duty_uses=reverse_duty_uses)
+    case = seed["case"]
+    dependent, governing, duty, _ = case["declaration"]["units"]
+    duty_id = duty["unit_id"]
+    duty_text = duty["occurrence"]["span_text"]
+    uses = {row["definition_unit_id"]: row for row in case["declaration"]["definition_uses"]
+            if row["use_unit_id"] == duty_id}
+    first_use, second_use = (uses[unit["unit_id"]] for unit in (dependent, governing))
+    selected_paths = first_use["target_typed_paths"] + second_use["target_typed_paths"]
+    governing_symbol = second_use["defined_predicate"]
+    source_inputs = seed["arguments"]
     source_report = source_owner.prepare_bound_norm_component_v2(**source_inputs)
     args, replay = seed["norm_fixture"].reviewed_assessment_arguments_v2(admission_owner, case)
     admission = admission_owner.assess_reviewed_norm_admission_v3(*args, **replay)

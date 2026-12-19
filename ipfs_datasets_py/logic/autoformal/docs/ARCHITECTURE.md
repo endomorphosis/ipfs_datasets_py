@@ -1578,6 +1578,17 @@ from structural containment. Its three evidence CIDs must match the two
 ASTs and admission in order. Physical replay can attest the correspondence
 of local artifacts while proof and legal interpretation remain pending.
 
+For signed V4 source history, the physical preparation observer also
+accepts `nested-multi-use-whole-norm-definition-expansion/v1`. It replays
+every crosswalk dependency against its independently selected request
+and history digests under the open physical evidence descriptors.
+The context carries its own multi-use profile and matches the exact
+graph, declaration, admission and preservation project before generation.
+The new preparation selects both original source definitions and chains
+the signed uses in order. A verified preparation records unexecuted Lean
+source and conditional obligations. Native physical execution, retained
+release replay and admission have separate profile gates.
+
 ## Retained type observations and storage
 
 The physical type reader checks the original theorem file and generated

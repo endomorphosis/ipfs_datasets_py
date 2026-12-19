@@ -33,6 +33,17 @@ Software checks exercise both signed orders and refuse substituted or
 missing use records and unissued handles. The installed Lean cases
 exercise the actual observation after an admitted build.
 
+The physical preparation path now accepts the same explicit multi-use
+selection. It reopens the V4 law, paired-span and entity inputs and
+independently replays the signed source history. One law row can cover
+four separate reviewed occurrences. The two duty uses keep their own
+signed graph records and typed paths, and the definition-to-definition
+edge has its own physical binding. The shared project builder preserves
+all four units and emits the 38 conditional obligations.
+The physical profile is available through preparation and independent
+preparation replay. The physical Native, ordinary release and corpus
+consumers still admit only their existing profile selections.
+
 ## Reproduce a source-boundary retry
 
 The [printed boundary guide](guides/uscode_source_coordinates.md#recovering-printed-word-boundaries) gives the three artifact pins and a local example. Keep the first successful reading. In the 1,559-row TRAIN replay the final readout recovered 637 copies and left 128 unresolved. The layout rule could copy all 128. Keep its outputs separate from learned examples.

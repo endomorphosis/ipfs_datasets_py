@@ -975,7 +975,7 @@ def prepare_physical_span_crosswalk_v4(unit_selection_raw, *, expected_unit_sele
 def _validate_uscode_release_byte_closure(request_raw: bytes, *, expected_request_sha256: str, reviewed_version: int, _captured_native_context=None,
         _native_transport="chunk-index/v1", original_parent_handle=None, _original_parent_context=None,
         _retained_paired_cache_files=None, _dual_view_join_id=None, _bound_source_options=None,
-        _opening_reuse=None) -> dict:
+        _opening_reuse=None, _physical_preparation_only=False) -> dict:
     """Replay exact local package, source/IR/graph/dependency/Lean-text custody.
 
     The request uses the existing bounded plain-value replay codec, including
@@ -1020,6 +1020,9 @@ def _validate_uscode_release_byte_closure(request_raw: bytes, *, expected_reques
     if source_bound:
         _need(reviewed_version == 4 and direct and parent_context is None,
               "signed source history requires source-only physical V4 replay")
+    _need(type(_physical_preparation_only) is bool and (not _physical_preparation_only
+        or (source_bound and _captured_native_context is None and _retained_paired_cache_files is None
+            and _opening_reuse is None)), "physical preparation requires live source-only replay")
     if direct:
         _release_direct_v3_policy()
     if reviewed_version in (3, 4):
@@ -1156,9 +1159,13 @@ def _validate_uscode_release_byte_closure(request_raw: bytes, *, expected_reques
     selected_profiles = {}
     if reviewed_version == 4:
         definition_profile = replay["definition_application_profile"]
+        source_bound_multi_use = (source_bound and _physical_preparation_only
+            and request["native"] is None
+            and definition_profile == shared.REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE)
         _need(replay["instance_identity_profile"] == "reviewed-source-use/v1"
               and (definition_profile == "whole-norm-definition-expansion/v1"
-                   or (source_bound and definition_profile == "modal-whole-norm-definition-expansion/v1")),
+                   or (source_bound and definition_profile == "modal-whole-norm-definition-expansion/v1")
+                   or source_bound_multi_use),
               "explicit joint source-use whole-norm physical profile required")
         selected_profiles = {key: replay[key] for key in ("instance_identity_profile", "definition_application_profile")}
     _need(type(replay["admission_args"]) is list and type(replay["admission_kwargs"]) is dict,
@@ -1876,6 +1883,11 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
     join_transport = {"_dual_view_join_id": dual_view_join_id} if dual_view else {}
     if _bound_source_options is not None:
         join_transport["_bound_source_options"] = _bound_source_options
+        # Only the held preparation observer may select the multi-use byte replay.
+        if _observe_realization_report is not None:
+            _need(_observe_checked_context is None and _observe_law_viewer is None
+                  and not replay_retained_artifacts, "physical preparation requires its own source-only observer")
+            join_transport["_physical_preparation_only"] = True
         if _opening_reuse is not None:
             join_transport["_opening_reuse"] = _opening_reuse
 
@@ -3056,14 +3068,15 @@ def _release_v4_policy():
 
 def _validate_uscode_release_byte_closure_v4(request_raw, *, expected_request_sha256,
         _captured_native_context=None, _native_transport="direct-packet/v1", _retained_paired_cache_files=None,
-        _dual_view_join_id=None, _bound_source_options=None, _opening_reuse=None):
+        _dual_view_join_id=None, _bound_source_options=None, _opening_reuse=None, _physical_preparation_only=False):
     _release_v4_policy()
     _need(_native_transport == "direct-packet/v1", "physical V4 direct transport required")
     return _validate_uscode_release_byte_closure(request_raw,
         expected_request_sha256=expected_request_sha256, reviewed_version=4,
         _captured_native_context=_captured_native_context, _native_transport=_native_transport,
         _retained_paired_cache_files=_retained_paired_cache_files, _dual_view_join_id=_dual_view_join_id,
-        _bound_source_options=_bound_source_options, _opening_reuse=_opening_reuse)
+        _bound_source_options=_bound_source_options, _opening_reuse=_opening_reuse,
+        _physical_preparation_only=_physical_preparation_only)
 
 
 def _physical_v4_current_review_selection(current_review, *, source_bound=False):
@@ -4925,9 +4938,13 @@ def validate_reviewed_physical_realization_context_v2(request_raw: bytes, *,
             _need(physical.get("bound_component_inputs_sha256") == bound_pin,
                   "physical replay does not bind the independently pinned source history")
             schema = "legal-reviewed-source-bound-physical-realization-context/v3"
-            profile = ("source-bound-source-use-modal-whole-norm-physical-crosswalk-evidence-only/v1"
-                if replay["definition_application_profile"] == "modal-whole-norm-definition-expansion/v1"
-                else "source-bound-source-use-whole-norm-physical-crosswalk-evidence-only/v1")
+            definition_profile = replay["definition_application_profile"]
+            if definition_profile == shared.REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE:
+                profile = "source-bound-source-use-multi-use-whole-norm-physical-crosswalk-evidence-only/v1"
+            elif definition_profile == shared.REVIEWED_MODAL_DEFINITION_APPLICATION_PROFILE:
+                profile = "source-bound-source-use-modal-whole-norm-physical-crosswalk-evidence-only/v1"
+            else:
+                profile = "source-bound-source-use-whole-norm-physical-crosswalk-evidence-only/v1"
             source_custody = {"bound_component_identity": physical["bound_component_identity"],
                 "bound_component_inputs_sha256": bound_pin}
         context = contracts.seal_record(dict(
