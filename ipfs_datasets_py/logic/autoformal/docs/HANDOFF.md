@@ -1686,6 +1686,11 @@ The provision model matched 34 of 36 holdout pairs. The proof-feedback
 arm lost a validation match relative to the frozen parent. Keep the
 deterministic grammar and learned results separate.
 
+See [the clean v5 build](guides/uscode_source_coordinates.md#rebuild-the-v5-project-or-audit-the-published-output)
+and `public_group_build_v5` for the complete 576-module project.
+Use a fresh directory to regenerate all axiom reports. A separate
+audit against the anonymous downloads reproduced the saved comparison.
+
 Use the [remaining source parts](guides/uscode_source_coordinates.md#count-checked-provision-occurrences)
 when extending the grammar. The combined occurrence ledger now counts
 704,424 of 771,908 parts. The 67,484 remaining include 2,915 prior group

@@ -784,6 +784,7 @@ row does not require a full library, Git checkout or archive extraction.
 | Fine-tune any supported profile and resume from a JSON overlay | [All 15 profiles](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/1bb54cd8240943dddb47e5a6b913082e721909a4/releases/uslm-119-102-files-v1/unified/v1/replay/README.md) |
 | Reproduce the validation scores and check the 30 example overlays | [Training and reload](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/1bb54cd8240943dddb47e5a6b913082e721909a4/releases/uslm-119-102-files-v1/unified/v1/replay/README.md#continue-training) |
 | Find missing source parts or identify a successful rule after a wrong prediction | [Coverage replay](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/cfe1443f5d25743e095670632abac49b801a7363/releases/uslm-119-102-files-v1/evidence/coverage/v4/README.md) |
+| Rebuild 576 modules or compare a supplied log and three readbacks | [Lean project and audit](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/8dd34a0ee8479486ccbbf677a41916c7574a208c/releases/uslm-119-102-files-v1/evidence/group-project/v5/README.md) |
 
 With the verified v5 download, use `--profile effect --feedback-arm locked`
 to select the provision checkpoint fixed before protected inference.
@@ -814,6 +815,26 @@ source-linked rule can preserve a term when a model fails. Its origin
 remains `rule` even if that term passes Lean and the reverse model.
 For the 32-wide training trajectory, proof choices and held-out results
 see [training history](../TRAINING_HISTORY.md#provision-effects-and-reload-checks).
+
+### Rebuild the v5 project or audit the published output
+
+The [project guide](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/8dd34a0ee8479486ccbbf677a41916c7574a208c/releases/uslm-119-102-files-v1/evidence/group-project/v5/README.md)
+provides separate instructions for a fresh build and for checking
+an existing transcript. Both use the pinned v5 client. The proof
+files are ordinary UTF-8 Lean modules with JSON and TSV indexes.
+The existing-output check needs no Lean installation. It compares
+all 988 input files and the complete set of reported declarations
+with their source paths. It cannot prove how a supplied log was made.
+
+A clean Lean 4.34.1 run built 576 modules. Each of the 351,577
+expected named declarations reported no axiom dependencies. The two
+combined readers matched 105,100 grouped passages, 1,525 recovered
+lists and 8,224 provision effects. Fifty-six additional readers
+matched earlier readbacks. The run took 4,475.78 seconds including
+the readers. The log retains 154 warnings. See `public_group_build_v5`
+in the [evidence catalog](../../../../../docs/autoformalization/evidence/legal-ir-uslm-119-102.json).
+A proof under stated assumptions can still encode the wrong reading.
+The groups overlap and a build adds no new source observations.
 
 ## Use the pretrained USLM models and plain Lean sources
 

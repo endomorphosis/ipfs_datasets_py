@@ -1,5 +1,150 @@
 {
   "profile": "USLM-119-102-ground-v1",
+  "public_group_build_v5": {
+    "additional_readers": 56,
+    "admitted": false,
+    "anonymous_download_replay": true,
+    "audited_sources": 988,
+    "axiom_reports": 351577,
+    "binaries": {
+      "lake": "f80f50cbab5322e35bcb0bf88937e22e9d908b5e4e336e83ddfc30eb1506aacf",
+      "lean": "79fb1d26fa5a39385d59fdc48a711a14b0710ca6480271acce99b4d177cea085"
+    },
+    "clean_build": true,
+    "client_revision": "c6403c88f1894e030998d49ac8ab7abce1ca390a",
+    "client_sha256": "393c6fc377d31ca4b0f5b1c7b5256399746d19efdcc0bd44236f086fdeba41da",
+    "compiled_object_reuse": false,
+    "coverage": "522 modules from v4, 5 recovery modules, 48 provision modules and the USCodeUSLM root",
+    "download_manifest_sha256": "b3d3d7de2c5e4b91232af1f9a2f6f131b13c4100119e2b2b576499da8e3bcda0",
+    "downloaded_objects_loaded": false,
+    "effects_checked": 8224,
+    "effects_sha256": "ab9fb5f58010b5870490a541ac1b51de899649279d8f663d0ed2139f8c376ad8",
+    "elapsed_seconds": 4475.780617362121,
+    "execution_input_count": 717,
+    "formalized": false,
+    "joint_status": 0,
+    "legal_meaning_verified": false,
+    "meaning_selected": false,
+    "modules": 576,
+    "observed_words": {
+      "collection": 43030,
+      "enumeration": 4913,
+      "list": 33791,
+      "reading": 11326,
+      "tree": 12040
+    },
+    "original_receipt_sha256": "a285610fbedde378807b79c32e7a155133cad08c0bd5d1a9d5ad782ecde53cca",
+    "passed": true,
+    "prior_statements_proved_true": false,
+    "process_record_published": false,
+    "process_sha256": "b7bc0ce62987f815903d0af1b0243aef71cc8660bbfe0502cb46489e21c3bfc0",
+    "project_revision": "b4a4130844278cb9882b480406c4d0b0ff6b5d13",
+    "proof_authority": false,
+    "provider_calls": 0,
+    "receipts": {
+      "collection": "5d78201387b2374c3b072f8755d9582f2eabb61f1b6f16642eabe2b72d318708",
+      "effects": "bdad31f8ae09c2c2f61a1cc5279095766a5f1e65bdc3af1e275b33a609a27be2",
+      "enumeration": "424ccf125fa4e3d81dd0ead64834daca886ed42e6534c3e143a567a6d75e7f53",
+      "list": "d8cc874e1a8745fbcd6ba8933573a1ce0e9c9eefe3858007191da102efcb7c62",
+      "reading": "7411cb0035691a118b2da26f4ec5566ffc6bd8ee6de867834a3da63e6de84e33",
+      "recovery": "a854d3e67b401694181ec8b59392d8a306ff528641968f90269d2d134ee32b5e",
+      "tree": "ebb767dfc2d7c836450d93661f0a3b966c9c2487e0195654bb5fab647867af0c"
+    },
+    "recoveries_checked": 1525,
+    "recoveries_sha256": "9ac4096e0d7209853e2bf2b1b502bc094f190e53afa85198274ac7263dfb9e4d",
+    "review_required": false,
+    "schema": "uslm-public-project-replay/v2",
+    "sources_scope": "Build inputs with 56 separate readers. The audit also checks the 271 other reader sources.",
+    "sources_sha256": "484d8aa58eedcae04046e7d36c386014aad3f960beb67c113a09addc1c804969",
+    "stdout_sha256": "325d6ad8b35112cb344b3d0381e2492ad5bdb48853e705efd3c15723a42a2e8a",
+    "toolchain": "leanprover/lean4:v4.34.1",
+    "training_eligible": false,
+    "versions": {
+      "lake": "Lake version 5.0.0-src+5045d00 (Lean version 4.34.1)",
+      "lean": "Lean (version 4.34.1, aarch64-unknown-linux-gnu, commit 5045d0056413266e57c625dcd7c365b10e377c52, Release)"
+    },
+    "warning_counts": {
+      "deprecated_syntax": 2,
+      "unused_names": 152
+    },
+    "warnings": 154,
+    "words_sha256": "f80ebcf4a93fcd458436551e5b4022775d652a4f35f1e4387ef88f87eaaa3159",
+    "readers_count": 56,
+    "prefix": "releases/uslm-119-102-files-v1/evidence/group-project/v5",
+    "dataset": "Publicus/autoformalization-artifacts",
+    "replay_sha256": "2caf8b49f6e4d41a52dbee3fd2efc2bacffea30aa9e31a077123f0edf83ab12f",
+    "audit_sha256": "9370788253fbf1032756cc0b17385d2ab39cae5558295a4db719e9369736a704",
+    "guide_revision": "8dd34a0ee8479486ccbbf677a41916c7574a208c",
+    "guide_sha256": "a1a7e0591c7fbd137caea37be04a56be56d574df8f37f2ffe118b19665ac905f",
+    "retrieval": [
+      {
+        "aggregate_sha256": "0e2c3a19c2c40288b7348f12b71b4f3ef9a685a3d040bd977d8f576d69f8e310",
+        "authenticated": false,
+        "bytes": 155198805,
+        "downloaded": true,
+        "files": 67,
+        "repo": "Publicus/autoformalization-artifacts",
+        "revision": "342ae0b0d62b5fa9682480b280971f465149d01f"
+      },
+      {
+        "aggregate_sha256": "8075edd2f07111af3005f100fe0e28add4499a7a12e836a310c4d80cca32f045",
+        "authenticated": false,
+        "bytes": 8521,
+        "downloaded": true,
+        "files": 2,
+        "repo": "Publicus/autoformalization-artifacts",
+        "revision": "8dd34a0ee8479486ccbbf677a41916c7574a208c"
+      }
+    ],
+    "cards": {
+      "model": {
+        "authenticated_read": false,
+        "file": {
+          "bytes": 29714,
+          "sha256": "5683d54187823da2f33a67386058f5d8790c2c087981515ac6bd0aae9b8feb65"
+        },
+        "parent_observed": "7c63e4037c9a5d14f816b008ae7bc0325a707d17",
+        "preserved_files": 10084,
+        "repo": "Publicus/legal-ir-autoencoder",
+        "restored": true,
+        "revision": "3ad9ab2ef16ef11e73031d2a96aafffecca28a50",
+        "type": "model"
+      },
+      "proof": {
+        "authenticated_read": false,
+        "file": {
+          "bytes": 27660,
+          "sha256": "df1f2507207f7b5ebcbdfb08d5f4785f06f25d58cf5668e1213378cedb3c0542"
+        },
+        "parent_observed": "8dd34a0ee8479486ccbbf677a41916c7574a208c",
+        "preserved_files": 4939,
+        "repo": "Publicus/autoformalization-artifacts",
+        "restored": true,
+        "revision": "2b13efc79fad5a5c6cc7c05a48e397163a8c0caa",
+        "type": "dataset"
+      }
+    },
+    "client_audit": {
+      "axiom_reports": 351577,
+      "checked_sources": 988,
+      "effects_sha256": "ab9fb5f58010b5870490a541ac1b51de899649279d8f663d0ed2139f8c376ad8",
+      "lean_executed_by_audit": false,
+      "meaning_selected": false,
+      "passages": {
+        "collection": 43030,
+        "enumeration": 4913,
+        "list": 33791,
+        "reading": 11326,
+        "tree": 12040
+      },
+      "provisions": 8224,
+      "recoveries": 1525,
+      "recoveries_sha256": "9ac4096e0d7209853e2bf2b1b502bc094f190e53afa85198274ac7263dfb9e4d",
+      "transcript_matches": true,
+      "words_sha256": "f80ebcf4a93fcd458436551e5b4022775d652a4f35f1e4387ef88f87eaaa3159"
+    },
+    "transcript_coverage": "576 modules including the recovery and provision declarations, two combined readers, 56 shard checks."
+  },
   "provision_coverage_v4": {
     "schema": "legal-uslm-provision-coverage/v1",
     "root": "releases/uslm-119-102-files-v1/evidence/coverage/v4",
