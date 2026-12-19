@@ -2580,6 +2580,116 @@ def published_group_coverage(directory, *, prior, out, include_readings=False, i
     return summary
 
 
+
+_EFFECT_PRIOR = "cc48ac130f566bc300e17de15525f9e63a6162c221c98aa7ad4402258db31859"
+
+
+def _effect_sites(name, blocks, cover, links, counts):
+    """Join exact normalized occurrences. A previous group can overlap a direct effect."""
+    from . import uscode_uslm as u, uscode_definitions as d
+    from .uscode_uslm import require, sha
+
+    require(next(cover, b"") == d._tsv(*_GROUP_COLUMNS), "effect coverage columns")
+    for member, number, text, parts in blocks:
+        counts["blocks"] += 1
+        block_pin = sha(text.encode())
+        parent = None
+        if links is not None:
+            key, parent = next(links, (None, {}))
+            require(key == member == name and number == parent.get("block") and parent.get("sha256") == block_pin,
+                    "wrong provision source parent")
+        for part in parts:
+            if part[7] not in ("s","f"):
+                continue
+            segment = "".join(part[8:11])
+            start = part[5]
+            stop = start + len(segment)
+            pin = sha(segment.encode())
+            raw = next(cover, b"")
+            cells = raw.decode().removesuffix("\n").split("\t")
+            pre = (name, number, start, stop, part[1], part[2], part[7], part[6], pin)
+            require(member == name and number == part[0] and text[start:stop] == segment and
+                    len(cells) == len(_GROUP_COLUMNS) and cells[:9] == list(map(str, pre)) and
+                    cells[9:11] in (["0","0"], ["0","1"], ["1","1"]), "changed effect coverage key")
+            direct, seen, enrolled, checked = (int(cells[i]) for i in (9,10,15,17))
+            require(0 <= checked <= enrolled, "inconsistent group history")
+            history = ("direct" if direct else "prior" if seen else "checked" if checked else
+                       "no_declaration" if enrolled else "outside")
+            counts["parts"] += 1
+            counts["prior:"+history] += 1
+            value = u.provision_effect(segment, kind=part[7], flags=part[6])
+            if not value:
+                counts["no_head"] += 1
+                continue
+            row = dict(id=f"{member}:{number}:{start}", member=member, block=number,
+                       node=part[1], owner=part[2], position=list(part[3:5]), offset=start, stop=stop,
+                       kind=part[7], flags=part[6], text_sha256=pin, block_sha256=block_pin,
+                       prior=history, history_sha256=sha(raw))
+            if value["status"] != "hypothesis":
+                counts["open"] += 1
+                counts["gap:"+value["gap"]] += 1
+                yield dict(row, gap=value["gap"]), None, None
+                continue
+            require(part[2] and not part[6] & 8, "inactive effect")
+            counts["candidates"] += 1
+            counts["candidate:"+history] += 1
+            counts["relation:"+value["relation"]] += 1
+            counts["direction:"+value["direction"]] += 1
+            counts["mode:"+value["mode"]] += 1
+            counts["channel:"+value["channel"]] += 1
+            yield dict(row, effect=value), segment, parent
+    require(not next(cover, None), "unused provision coverage")
+
+
+def published_provision_effects(directory, *, coverage, counts, crosswalk=None):
+    """Exhaust for complete counts. Optional physical links are needed for training.
+
+    Run one grammar over the entire pinned census before consulting a model.
+    A whole complement remains a local assumption even when the rule is modal.
+    """
+    from pathlib import Path
+    from itertools import groupby
+    from ...optimizers.logic_theorem_optimizer import uscode_archive_resume as custody
+    from . import uscode_uslm as u, uscode_definitions as d
+    from .uscode_uslm import file_sha, require
+
+    root = custody._canonical(Path(directory).absolute(), directory=True)
+    folder = custody._canonical(Path(coverage).absolute(), directory=True)
+    prior = d._pinned_json(custody._canonical(folder/"summary.json"), _EFFECT_PRIOR)
+    require(not counts and prior["books_sha256"] == u._PUBLIC_BOOKS_SHA256, "wrong provision ledger")
+    links = None
+    if crosswalk is not None:
+        original = custody._canonical(Path(crosswalk).absolute(), directory=True)
+        corpus = d._pinned_json(root/"corpus/books.json", u._PUBLIC_BOOKS_SHA256)
+        for n in ("manifest.json", "parents.jsonl", *(k+".jsonl" for k in u.member_names())):
+            custody._canonical(original/n)
+        cross = u.open_crosswalk(original, inventory_sha256=corpus["inventory_sha256"],
+                                 crosswalk_sha256=corpus["crosswalk_sha256"])
+        links = u._crosswalk_stream(original, cross)
+    # An empty book still owns a header and a pinned TSV (usc50A.xml).
+    stream = groupby(u.published_body_blocks(root), lambda row: row[0])
+    for name in u.member_names():
+        if prior["titles"][name]["blocks"]:
+            key, blocks = next(stream, (None, ()))
+            require(key == name, "missing provision book")
+        else:
+            blocks = ()
+        path = custody._canonical(folder/(name+".tsv"))
+        require(file_sha(path) == prior["files"][path.name], "changed provision coverage file")
+        with path.open("rb") as ledger:
+            yield from _effect_sites(name, blocks, ledger, links, counts)
+        counts["books"] += 1
+    original = prior["counts"]
+    require(next(stream,None) is None and (links is None or next(links,None) is None)
+            and counts["books"] == len(u.member_names())
+            and all(counts[k] == original[k] for k in ("parts", "blocks"))
+            and counts["prior:direct"] == original["direct"]
+            and counts["prior:checked"] == original["open_checked"]
+            and counts["prior:outside"] + counts["prior:no_declaration"] == original["gap"]
+            and counts["parts"] == counts["candidates"] + counts["open"] + counts["no_head"],
+            "incomplete provision ledger")
+
+
 def _item_cases(shape, children, join):
     """An all-AND path is necessary, an all-OR path sufficient. Test both converses.
 

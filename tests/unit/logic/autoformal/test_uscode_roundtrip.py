@@ -8,6 +8,118 @@ from ipfs_datasets_py.logic.autoformal import legal_source_family_lake as lake
 from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_paired_copy as pointer
 
 
+@pytest.mark.parametrize("text,head,verb,channel,direction,mode", [
+    ("Nothing in this section shall prohibit a separate order.",
+     "this section", "prohibit", "direct", "exclusion", "NShall"),
+    ("Nothing contained in this subsection shall be construed to require filing.",
+     "this subsection", "require", "construction", "exclusion", "NShall"),
+    ("No provision of this chapter precludes a waiver.",
+     "this chapter", "precludes", "direct", "exclusion", "open"),
+    ("Paragraph (1) does not apply to a café.",
+     "Paragraph (1)", "apply", "direct", "exclusion", "open"),
+    ("This section applies to notices that “shall affect sales” describes.",
+     "This section", "applies", "direct", "inclusion", "open"),
+    ("This section does not authorize a law that prohibits an appeal.",
+     "This section", "authorize", "direct", "exclusion", "open"),
+    ("This subsection shall not apply to the fee.",
+     "This subsection", "apply", "direct", "exclusion", "ON"),
+    ("This section is intended to protect an appeal.",
+     "This section", "protect", "intent", "inclusion", "open"),
+    ("This rule must apply to a filing.",
+     "This rule", "apply", "direct", "inclusion", "O"),
+])
+def test_effect_preserves_source_scope_and_unassisted_inputs(text,head,verb,channel,direction,mode,monkeypatch):
+    q = p.source.provision_effect(text)
+    assert q and q["status"] == "hypothesis" and not q["meaning_selected"] and not q["applicability_verified"]
+    fields = p._effect_fields(text,q)
+    assert fields[1] == head and fields[3] == verb and fields[-3:] == [channel,direction,mode]
+    term = p.effect_term(fields)
+    row = dict(id="x", wording=text, term=term)
+    assert p.effect_prose(term) == text
+    assert p.read_paired_term("effect",p.standalone_lean("effect",term)) == term
+    assert p._emitted_term("effect","def emitted : Packet := "+term) == term
+    monkeypatch.setattr(p.source, "provision_effect", lambda *_a, **_k: pytest.fail("reference access"))
+    for d, value, expected in [("encode",text,term), ("decode",term,text)]:
+        model = p._effect_pair(row,d)
+        stream,table = p._effect_stream(value,d)
+        assert model["source"] == stream
+        assert p._effect_output(model["target"].split(),d,table) == expected
+        with pytest.raises(ValueError):
+            p._effect_output(model["target"].split(),d,{})
+    assert all(k not in model["target"] for k in ("scope","via","force","Field"))
+    for change in (fields[:6]+["wrong",mode], fields[:-1]+["NMay"]):
+        with pytest.raises(ValueError):
+            p.effect_term(change)
+    with pytest.raises(ValueError):
+        p.parse_effect_term(term+"\n#eval 1")
+
+
+@pytest.mark.parametrize("text", [
+    "A clerk shall prohibit hearings.", "This section may require an appeal.",
+    "This section does not apply.", "Nothing in this section shall not affect the notice.",
+    "This paragraph does not apply only to the notice.", "This paragraph applies except as follows.",
+    "This section prohibits and limits the fee.", "This section applies to the fee and prohibits the tax.",
+    "This subsection shall apply to—", "This section if necessary applies to renewals.",
+    "This subsection shall be construed to authorize only a report.",
+    "This section includes words that apply to vehicles.", "This rule “applies to every” fee.",
+    "This section does not applies to filings.", "This section applies to filings; it applies to fees.",
+    "Nothing in this section shall be construed as requiring a hearing.",
+])
+def test_effect_scope_refusals(text):
+    outcome = p.source.provision_effect(text)
+    assert not outcome or outcome["status"] == "open"
+
+
+
+def _effect_example(text, index):
+    link = p.source.provision_effect(text)
+    pin = p.sha(text.encode())
+    site = dict(member="usc02.xml",block=index,offset=0,stop=len(text),owner=index+1,flags=0,
+                id=f"usc02.xml:{index}:0",effect=link,kind="s",text_sha256=pin,block_sha256=pin)
+    return p._effect_row(site,text,dict(block=index,sha256=pin,split="train"))
+
+
+def test_provision_readback_is_bound_to_source_and_all_readings():
+    rows = [_effect_example(text,i) for i,text in enumerate((
+        "This chapter applies to axiom holders.",
+        "Nothing in this section shall be construed to restrict access.",
+        "Section 2 shall not apply to other filings."))]
+    unit = p._effect_unit(rows,12,strategies=True)
+    assert len(unit["paths"]) == 12 and unit["module"] == "USCodeProvision0012"
+    for row,obs,loc in zip(rows,unit["expected"].splitlines(keepends=True),unit["locations"],strict=True):
+        cells = obs.decode().removesuffix("\n").split("\t")
+        assert cells[-2:] == [row["wording"],",".join(row["views"][1:])]
+        assert cells[0] == loc["id"] == row["id"] and p.sha(obs) == loc["readback_sha256"]
+        assert cells[0] not in unit["reader"] and cells[-2] not in unit["reader"]
+        line = unit["source"].split("\n")[loc["line"]-1]
+        assert p._emitted_term("effect",line) == row["term"]
+    assert len(p._effect_unit(rows,2)["paths"]) == 6
+    for change in (dict(term=rows[1]["term"]),dict(views=[]),dict(context_sha256="0"*64),
+                   dict(wording=rows[1]["wording"]),dict(id=rows[2]["id"])):
+        with pytest.raises(ValueError):
+            p._effect_unit([{**rows[0],**change}],1)
+    with pytest.raises(ValueError):
+        p._effect_unit([*rows,rows[0]],1)
+
+
+def test_effect_options_are_scoped_and_retain_conditions():
+    t = "Nothing in this section shall preclude an appeal if a notice is filed."
+    q = p.source.provision_effect(t)
+    assert q["instructions"] == ["forbidden","requiredOmission","noDuty"]
+    assert "embedded_conditions" in q["assumptions"]
+    assert t[slice(*q["positions"]["target"])] == "an appeal if a notice is filed"
+    for flags in (8,16,128,256):
+        assert p.source.provision_effect(t,flags=flags)["gap"] == "owner_or_boundary"
+    assert p.source.provision_effect(t,kind="f")["gap"] == "incomplete_sentence"
+    proposal = p.effect_term(p._effect_fields(t,q))
+    changed = proposal.replace("section", "paragraph")
+    with pytest.raises(ValueError, match="unbound provision"):
+        p._release_pair(dict(text=t, lean=changed, reconstruction=t, reading=None), "effect")
+    tokenized, table = p._effect_stream(proposal,"decode")
+    with pytest.raises(ValueError):
+        p._effect_output(tokenized.replace("originField ","").split(), "encode", table)
+
+
 def test_collection_replay_rejects_changed_proof_and_recipe(tmp_path):
     from ipfs_datasets_py.logic.autoformal import corpus_index as idx
     line, _ = idx._item_layout("f3", *idx._flat_items(3))

@@ -1151,6 +1151,29 @@ See `named_layouts_v1` and `group_coverage_v2` in the
 The [earlier project transcript](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/26c8ecb806b87590f1ecec7ed0e183203e654877/releases/uslm-119-102-files-v1/evidence/group-project/v3/README.md)
 covers the separate 491-module v3 build.
 
+## Effects of an identified provision
+
+A statement such as “Nothing in this section shall be construed to require filing.” can restrict the contribution of this section. It leaves open whether another section requires filing. Keep the source, channel (here, construction), operation and whole complement together. Compare opposing statuses only under an explicit common source, claim, time and active guards. A different claim or origin permits both readings. The instructions use their own modal predicates and can disagree under the same facts.
+
+This is a local example using the source grammar. A learned prediction has to be recorded separately.
+
+```python
+from ipfs_datasets_py.logic.autoformal import uscode_roundtrip as pairs
+from ipfs_datasets_py.logic.autoformal import uscode_uslm as uslm
+
+text = "Nothing in this section shall be construed to require filing."
+effect = uslm.provision_effect(text)
+assert effect and effect["status"] == "hypothesis"
+term = pairs.effect_term(pairs._effect_fields(text, effect))
+assert pairs.effect_prose(term) == text
+print(effect["instructions"], effect["assumptions"])
+print(pairs.standalone_lean("effect", term))
+```
+
+`corpus_index.published_provision_effects` streams exact offsets from the pinned normalized body and the [previous part census](#audit-group-coverage-by-source-part). Exhaust it before reporting counts. With the physical crosswalk, `prepare_effect_pairs` freezes the sites, split decisions and paired examples. `read_effect_pairs` checks the split, permitted operation and source. Use only training and validation in `train_effect_model`. Supply an earlier report with its SHA-256 to continue a run. The grammar operates on the normalized sentence. Whitespace and XML markup outside that sentence require the source ledger.
+
+The native module checks literal fields, an origin-relative claim and a finite comparison of alternative instructions. A separate Lean reader computes the complete wording and option list for exact comparison. Unresolved targets, embedded conditions and jurisdiction remain assumptions. Zero independent review is required. An exact round trip measures the representation, and a model can still preserve a sentence while assigning the wrong role. Count that as a failure.
+
 ## Audit group coverage by source part
 
 Use the [public 58-book index and replay commands](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/96ae41d76ab550cb2440db0962285930da1cffb9/releases/uslm-119-102-files-v1/evidence/coverage/v1/README.md)

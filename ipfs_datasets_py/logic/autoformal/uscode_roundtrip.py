@@ -10388,6 +10388,590 @@ def _collection_module(rows, forecasts, *, strategies=False, recipe="reuse", mar
                           quantity=False, collection=True)
 
 
+
+# Local paired decoder for source-relative effects. Keep plain spelling
+# errors separate from a plausible but unsupported polarity or scope.
+_EFFECT_SCHEMA = "legal-uslm-provision-effects/v1"
+_EFFECT_FIT = "legal-uslm-effect-copy/v1"
+_EFFECT_FIELDS = ("prefix", "origin", "operator", "verb", "target", "channel", "direction", "mode")
+_EFFECT_MODES = {k: _LEAN_MODES[k] for k in ("O", "ON", "NShall", "NMust")}
+_EFFECT_MODES["open"] = "unresolved"
+_EFFECT_PATTERN = re.compile("effectOf " + ("("+_LIST_STR+") ")*5 + r"\.([a-zA-Z]+) \.([a-zA-Z]+) \.([a-zA-Z]+)")
+_EFFECT_MARKS = ("originField", "cueField", "operationField", "complementField")
+_EFFECT_WORDS = {**{v: "intro"+str(i) for i, v in enumerate(source._EFFECT_STARTS)},
+                 **{v: "spelling"+str(i) for i, v in enumerate(sorted(source._EFFECT_OPERATOR)) if v},
+                 **{v: "verb"+str(i) for i, v in enumerate(sorted(source._EFFECT_VERBS))}}
+
+
+def _effect_fields(text, item):
+    spans = item["positions"]
+    return [*(text[slice(*spans[k])] if k in spans else "" for k in _EFFECT_FIELDS[:5]),
+            item["channel"], item["direction"], item["mode"]]
+
+
+def _effect_prose(fields):
+    lead, who, op, verb, target = fields[:5]
+    return lead + who + " " + op + verb + " " + target + "."
+
+
+def effect_term(fields):
+    """Closed data syntax. A plausible term still needs binding to the submitted source."""
+    from ..formalization.autoencoder.native_family_lean_emitters import string
+
+    require(type(fields) in (list,tuple) and len(fields) == len(_EFFECT_FIELDS) and
+            all(type(v) is str and len(v) <= 16384 and not re.search(r"[\x00-\x1f]", v) for v in fields),
+            "invalid effect fields")
+    lead, who, op, verb, target, channel, direction, mode = fields
+    require(who.strip() and who == who.strip() and target.strip() and target == target.strip()
+            and len(_effect_prose(fields).encode()) <= 40000, "empty or unbounded effect argument")
+    status, force, via, _ = source._effect_options(lead, op, verb)
+    require((channel, direction, mode) == (via, status, force), "different effect polarity or force")
+    return "effectOf " + " ".join(map(string, fields[:5])) + f" .{channel} .{direction} .{_EFFECT_MODES[mode]}"
+
+
+def parse_effect_term(value):
+    require(type(value) is str and len(value.encode()) <= 65536, "bounded effect term required")
+    hit = _EFFECT_PATTERN.fullmatch(value)
+    require(hit, "expected one effectOf constructor")
+    fields = [*map(json.loads, hit.groups()[:5]), hit[6], hit[7], _decoded_tags(_EFFECT_MODES).get(hit[8])]
+    require(effect_term(fields) == value, "noncanonical effect term")
+    return fields
+
+
+def effect_prose(term):
+    return _effect_prose(parse_effect_term(term))
+
+
+def _effect_chunks(text):
+    """Lex visible spellings. All matches compete, including cues inside the complement."""
+    from . import legal_flat_scope_dependencies_v3 as flat
+
+    require(type(text) is str and 0 < len(text.encode()) <= flat.MAX_SOURCE_BYTES
+            and not re.search(r"[\x00-\x1f]", text) and text.endswith("."), "unsupported effect text")
+    spans, errors = flat._protect(text)
+    require(not errors, "uncertain effect literal")
+    mask = flat._mask(text, spans)
+    cuts = {0, len(text)-1}
+    for leader in source._EFFECT_STARTS:
+        if text.startswith(leader):
+            cuts.add(len(leader))
+    for m in source._EFFECT_PIVOT.finditer(mask):
+        if m[0] == text[slice(*m.span())]:
+            cuts.update((m.start(), m.start("operator"), m.start("verb"), m.end("verb"), m.end()))
+    ordered = sorted(cuts)
+    for a, b in zip(ordered, ordered[1:]):
+        if text[a:b] != " ":
+            yield a, b, text[a:b]
+
+
+def _effect_stream(value, direction, *, inputs=None):
+    require(direction in ("encode","decode"), "unknown effect direction")
+    fields = parse_effect_term(value) if direction == "decode" else None
+    text = _effect_prose(fields) if fields else value
+    chunks = list(_effect_chunks(text))
+    if inputs is None:
+        inputs, table = _literal_map([v for _,_,v in chunks if v not in _EFFECT_WORDS],
+                                     reserved=(), run_handle=True)
+    else:
+        table = {v:k for k,v in inputs.items()}
+    markers = defaultdict(list)
+    if fields:
+        a = len(fields[0])
+        b = a + len(fields[1]) + 1
+        c = b + len(fields[2])
+        d = c + len(fields[3]) + 1
+        for position, tag in zip((a,b,c,d), _EFFECT_MARKS, strict=True):
+            markers[position].append(tag)
+    pos, tokens = 0, []
+    for a,b,literal in chunks:
+        if a != pos:
+            require(text[pos:a] == " ", "unexpected effect boundary")
+            tokens.append("sp")
+        tokens.extend(markers.pop(a, ()))
+        tag = _EFFECT_WORDS.get(literal)
+        if tag is None:
+            require(literal in inputs, "unknown effect literal")
+            tokens.extend(("phrase", inputs[literal]))
+        else:
+            tokens.append(tag)
+        pos = b
+    if fields:
+        tokens.extend(("via"+fields[5], "scope"+fields[6], "force"+fields[7]))
+    require(not markers and pos == len(text)-1 and 0 < len(tokens) < 192, "effect token budget")
+    return " ".join(tokens), table
+
+
+def _effect_output(tokens, direction, table):
+    require(direction in ("encode","decode") and 0 < len(tokens) < 192, "invalid effect emission")
+    forward = direction == "encode"
+    raw = list(tokens)
+    if forward:
+        require(len(raw) >= 3 and raw[-3].startswith("via") and raw[-2].startswith("scope")
+                and raw[-1].startswith("force"), "missing effect options")
+        mode, status, channel = raw.pop()[5:], raw.pop()[5:], raw.pop()[3:]
+    lexemes = _decoded_tags(_EFFECT_WORDS)
+    chunks = [""]
+    while raw:
+        t = raw.pop(0)
+        if forward and t in _EFFECT_MARKS:
+            require(len(chunks) <= 4 and t == _EFFECT_MARKS[len(chunks)-1], "misplaced effect role")
+            chunks.append("")
+            continue
+        if t == "phrase":
+            require(raw and raw[0] in table, "unknown effect pointer")
+            literal = table[raw.pop(0)]
+        else:
+            literal = " " if t == "sp" else lexemes.get(t)
+        require(literal and len(chunks[-1]) + len(literal) <= 40000, "unknown or oversized effect spelling")
+        chunks[-1] += literal
+    if forward:
+        require(len(chunks) == 5 and chunks[1].endswith(" ") and chunks[3].endswith(" "),
+                "missing effect boundary")
+        value = effect_term([chunks[0], chunks[1][:-1], chunks[2], chunks[3][:-1], chunks[4],
+                             channel, status, mode])
+    else:
+        value = chunks[0] + "."
+    check, _ = _effect_stream(value, "decode" if forward else "encode", inputs={v:k for k,v in table.items()})
+    require(check.split() == list(tokens), "noncanonical effect sequence")
+    return value
+
+
+def _effect_pair(row,direction):
+    return _literal_pair(row, direction, _effect_stream, _effect_output)
+
+
+
+_EFFECT_LEAN = r'''inductive Channel where
+  | direct | construction | interpretation | intent
+  deriving DecidableEq, Repr
+
+inductive Status where
+  | inclusion | exclusion
+  deriving DecidableEq, Repr
+
+structure Packet where
+  lead : String
+  origin : String
+  operatorText : String
+  verb : String
+  target : String
+  channel : Channel
+  status : Status
+  mode : Mode
+
+abbrev effectOf := Packet.mk
+
+def Packet.words (p : Packet) : String :=
+  p.lead ++ p.origin ++ " " ++ p.operatorText ++ p.verb ++ " " ++ p.target ++ "."
+'''
+
+
+
+def _effect_row(site, wording, parent):
+    link = site["effect"]
+    fields = _effect_fields(wording, link)
+    term = effect_term(fields)
+    require(sha(wording.encode()) == site["text_sha256"] and effect_prose(term) == wording
+            and parent["sha256"] == site["block_sha256"] and parent["block"] == site["block"]
+            and site["stop"] - site["offset"] == len(wording) and site["owner"]
+            and site["id"] == f'{site["member"]}:{site["block"]}:{site["offset"]}'
+            and link["relation"] == source._EFFECT_VERBS[fields[3]], "different provision binding")
+    views = [link["direction"], *link["instructions"]]
+    return dict(id=site["id"], source=site["id"], wording=wording, normalized=wording, term=term,
+                member=site["member"], split=parent.get("split"), parents=[parent], site=site,
+                source_sha256=site["text_sha256"], context_sha256=sha(wire(site)),
+                readings=views, views=views, choice=link["mode"], negative=link["direction"]=="exclusion",
+                relation=link["relation"], channel=link["channel"])
+
+
+def prepare_effect_pairs(directory, *, coverage, crosswalk, partitions, out):
+    """Filter the frozen split. Retain every candidate, gap and reason for exclusion."""
+    from . import corpus_index as index, uscode_definitions as d
+    from . import legal_relational_contrast as contrast, legal_flat_scope_dependencies_v3 as flat
+    from ...optimizers.logic_theorem_optimizer import uscode_archive_resume as custody
+
+    out = custody._canonical(out, existing=False)
+    args = [custody._canonical(p,directory=True) for p in (directory,coverage,crosswalk)]
+    require(not out.exists() and all(p not in out.parents for p in args), "fresh external effect output required")
+    books = d._pinned_json(custody._canonical(directory/"corpus/books.json"), source._PUBLIC_BOOKS_SHA256)
+    original = d._pinned_json(custody._canonical(crosswalk/"manifest.json"), books["crosswalk_sha256"])
+    require(partitions.verification_summary() == original["splits"], "different provision partitions")
+    pool, audit, grouped = [], [], defaultdict(list)
+    survey, counts, cache = Counter(), Counter(), {}
+
+    def pair(item, direction):
+        key = item["id"], direction
+        if key not in cache:
+            cache[key] = _effect_pair(item,direction)
+        return cache[key]
+
+    for site, text, parent in index.published_provision_effects(
+            directory, coverage=coverage, counts=survey, crosswalk=crosswalk):
+        audit.append(wire(site))
+        if text is None:
+            continue
+        row = _effect_row(site,text,parent)
+        _screen_modal_pair(row,counts,pair,"effect token budget")
+        pool.append(row)
+    files = _save_modal_pairs(out,partitions,pool,counts,grouped,pair,exposure=_NOUN_EXPOSURE)
+    require(counts["screened"] == survey["candidates"] and
+            len(audit) == counts["screened"] + survey["open"], "omitted provision effects")
+    source._snapshot_write(out/"sites.jsonl", b"".join(audit))
+    result = dict(schema=_EFFECT_SCHEMA, partitions=original["splits"], files=files, counts=counts,
+                  coverage_sha256=index._EFFECT_PRIOR, crosswalk_sha256=books["crosswalk_sha256"],
+                  books_sha256=source._PUBLIC_BOOKS_SHA256, sites=file_sha(out/"sites.jsonl"),
+                  decisions=file_sha(out/"decisions.jsonl"), survey=survey,
+                  near_duplicate_threshold=_NEAR, exposure_titles=sorted(_NOUN_EXPOSURE),
+                  producers={m.__name__:file_sha(Path(m.__file__)) for m in (source,index,contrast,flat)},
+                  producer=file_sha(Path(__file__)), target="Source-bound effect with opaque target and alternative readings.",
+                  independent_review_required=False, meaning_selected=False, **_LIMITS)
+    source._snapshot_write(out/"manifest.json", wire(result))
+    return result
+
+
+def read_effect_pairs(directory, *, manifest_sha256, partitions, split, operation):
+    from . import corpus_index as index, uscode_definitions as d
+
+    m = d._pinned_json(directory/"manifest.json",manifest_sha256)
+    require(m["schema"] == _EFFECT_SCHEMA and m["coverage_sha256"] == index._EFFECT_PRIOR
+            and m["books_sha256"] == source._PUBLIC_BOOKS_SHA256
+            and m["near_duplicate_threshold"] == _NEAR and m["exposure_titles"] == sorted(_NOUN_EXPOSURE)
+            and file_sha(directory/"sites.jsonl") == m["sites"] and m["decisions"] == file_sha(directory/"decisions.jsonl"),
+            "different provision filters or sources")
+    rows = _read_modal_pairs(directory,manifest_sha256,partitions,split,operation,_EFFECT_SCHEMA)
+    selected = {e["id"]:e["cluster"] for e in map(json.loads,(directory/"decisions.jsonl").read_bytes().splitlines())
+                if e["split"] == split and e["decision"] == "selected"}
+    require({r["id"]:r["cluster"] for r in rows} == selected, "different provision selection")
+    for row in rows:
+        site, text = row["site"], row["wording"]
+        parent, = row["parents"]
+        require(row["split"] == split == parent["split"] == partitions.binding_for(parent["parent"])["split"]
+                and parent["result"] == "unique_literal" and (split=="train" or row["member"] not in _NOUN_EXPOSURE)
+                and site["effect"] == source.provision_effect(text,kind=site["kind"],flags=site["flags"])
+                and row == dict(_effect_row(site,text,parent), cluster=selected[row["id"]]),
+                "unbound provision example")
+    return rows
+
+
+def _effect_examples(rows):
+    return [_effect_pair(row,direction) for row in rows for direction in ("encode","decode")]
+
+
+def _effect_metrics(loaded, rows, *, ablation=None, cycles=True):
+    def generate(value,direction):
+        return _copy_generate(loaded,value,direction,ablation=ablation,stream_for=_effect_stream,
+                              emit=_effect_output,maximum=192)
+    return _copy_metrics(loaded,rows,ablation=ablation,cycles=cycles,examples=_effect_examples(rows),
+                         generate=generate,parse=parse_effect_term,prose=effect_prose,roles=_EFFECT_FIELDS,
+                         keys=lambda r:(r["choice"],r["channel"],r["relation"],r["site"]["prior"]))
+
+
+def train_effect_model(directory, *, manifest_sha256, partitions, out, hidden=8, epochs=1, seed=1729,
+                       parent_report=None, parent_sha256=None):
+    """A separate bidirectional head. Do not modify any earlier decoder when extending the grammar."""
+    train, valid = [read_effect_pairs(directory,manifest_sha256=manifest_sha256,partitions=partitions,
+                    split=k,operation=_OPERATIONS[k]) for k in ("train","validation")]
+    return _fit_copy(train,valid,[_effect_examples(batch) for batch in _definition_batches(train)],
+                     _effect_examples(valid),manifest_sha256=manifest_sha256,out=out,hidden=hidden,epochs=epochs,
+                     seed=seed,parent_report=parent_report,parent_sha256=parent_sha256,schedule="once",
+                     schema=_EFFECT_FIT,evaluate=_effect_metrics,alphabet_check=manifest_sha256)
+
+
+
+# An effect is relative to the origin and a fully specified claim. Even
+# under the negative reading there can be another source for the same act.
+_EFFECT_LIBRARY = """import USCode
+import USCodeAttribution
+
+namespace USCodeEffects
+open USCodeBody USCodeLists USCodeModal USCodeAttribution USCodeMeanings
+open USCodeAlternatives USCodeConjunctions LegalRelationalAstPreservation
+set_option autoImplicit false
+
+""" + _EFFECT_LEAN + r"""
+abbrev Claim := Channel × String × String
+
+def Packet.claim (p : Packet) : Claim := (p.channel, p.verb, p.target)
+
+def Packet.available (p : Packet) : List Reading := alternatives p.mode
+
+def Packet.asserts (p : Packet) (m : Origin String Claim) (live body : Prop) : Prop :=
+  live → body → match p.status with
+    | .inclusion => m.supports p.origin p.claim
+    | .exclusion => Reserved m p.origin p.claim
+
+def statusAt (s : Status) (body live head : Bool) : Bool :=
+  match s with
+  | .inclusion => testStatus formula_inclusion body live head
+  | .exclusion => testStatus formula_exclusion body live head
+
+def Packet.statusAt (p : Packet) (f : Frame) (head : Bool) :=
+  USCodeEffects.statusAt p.status f.category f.applies head
+
+def Packet.checked (p : Packet) : Prop :=
+  (∀ (m : Origin String Claim) (f : Frame) (h : Bool),
+    (m.supports p.origin p.claim ↔ h = true) →
+    (p.asserts m (f.applies = true) (f.category = true) ↔ p.statusAt f h = true)) ∧
+  (∀ (r : Reading), r ∈ p.available → ∀ f : Frame,
+    projected r f.context () 0 ↔ unqualified f r = true)
+
+theorem readsSource (p : Packet) (m : Origin String Claim) (f : Frame) (h : Bool)
+    (binding : m.supports p.origin p.claim ↔ h = true) :
+    p.asserts m (f.applies = true) (f.category = true) ↔ p.statusAt f h = true := by
+  unfold Packet.asserts Packet.statusAt statusAt
+  cases p.status with
+  | inclusion =>
+    show (f.applies = true → f.category = true → m.supports p.origin p.claim) ↔ _
+    exact Iff.trans
+      ⟨fun g a b => binding.mp (g a b), fun g a b => binding.mpr (g a b)⟩
+      (model_inclusion f.category f.applies h)
+  | exclusion =>
+    show (f.applies = true → f.category = true → ¬ m.supports p.origin p.claim) ↔ _
+    exact Iff.trans
+      ⟨fun g a b x => g a b (binding.mpr x), fun g a b x => g a b (binding.mp x)⟩
+      (model_exclusion f.category f.applies h)
+
+theorem correspondence (p : Packet) : p.checked :=
+  ⟨readsSource p, fun r _ f => checkInstruction f r⟩
+
+def Fits (s : Status) (live body h : Bool) : Prop :=
+  live = true → body = true → match s with
+    | .inclusion => h = true
+    | .exclusion => ¬ h = true
+
+theorem reflected (s : Status) (live body h : Bool) :
+    Fits s live body h ↔ statusAt s body live h = true := by
+  cases s with
+  | inclusion => exact model_inclusion body live h
+  | exclusion => exact model_exclusion body live h
+
+theorem exactConflict (a b c d : Bool) :
+    (¬ ∃ h : Bool, Fits .inclusion a b h ∧ Fits .exclusion c d h) ↔
+      a = true ∧ b = true ∧ c = true ∧ d = true := by
+  cases a <;> cases b <;> cases c <;> cases d <;> unfold Fits <;> decide
+
+theorem activeConflict (p q : Packet) (index : p.origin = q.origin) (same : p.claim = q.claim)
+    (pos : p.status = .inclusion) (neg : q.status = .exclusion)
+    (a b c d : Prop) (m : Origin String Claim)
+    (hp : p.asserts m a b) (hq : q.asserts m c d) : ¬ (a ∧ b ∧ c ∧ d) := by
+  unfold Packet.asserts at hp hq
+  rw [pos, index, same] at hp
+  rw [neg] at hq
+  exact fun t => hq t.2.2.1 t.2.2.2 (hp t.1 t.2.1)
+
+theorem apart (p : Packet) (j : String) (diff : p.origin ≠ j) :
+    ∃ m : Origin String Claim, Reserved m p.origin p.claim ∧ m.supports j p.claim :=
+  otherGround p.origin j diff
+
+theorem independent (p : Packet) :
+    (∃ m : Origin String Claim, Reserved m p.origin p.claim ∧ m.actual p.claim) ∧
+    (∃ m : Origin String Claim, Reserved m p.origin p.claim ∧ ¬ m.actual p.claim) :=
+  neitherFollows p.origin p.claim
+
+theorem differentClaims (p q : Packet) (diff : p.claim ≠ q.claim) :
+    ∃ m : Origin String Claim, Reserved m p.origin p.claim ∧ m.supports q.origin q.claim :=
+  ⟨⟨fun _ z => z = q.claim, fun _ => False⟩, diff, rfl⟩
+
+theorem slotLink {E A : Type} (i : Interpretation E A) (o b c h n r t : String) :
+    frameSlots i o b c h n r t ↔
+    i.frameScalar (i.constant o) "body" = i.constant b ∧
+    i.frameScalar (i.constant o) "context" = i.constant c ∧
+    i.frameScalar (i.constant o) "head" = i.constant h ∧
+    i.frameScalar (i.constant o) "origin" = i.constant n ∧
+    i.frameScalar (i.constant o) "reading" = i.constant r ∧
+    i.frameScalar (i.constant o) "target" = i.constant t :=
+  slotInterpretation i o b c h n r t
+
+end USCodeEffects
+"""
+
+_EFFECT_GOAL = ": emitted.checked"
+_EFFECT_BODIES = {
+    "reuse": "correspondence emitted",
+    "components": "⟨readsSource emitted, fun r _ f => checkInstruction f r⟩",
+    "directions": ("by\n  refine ⟨?_, ?_⟩\n"
+                   "  · intro m f h bound\n"
+                   "    exact ⟨(readsSource emitted m f h bound).mp, (readsSource emitted m f h bound).mpr⟩\n"
+                   "  · intro r _ f\n"
+                   "    exact ⟨(reflectedSingle f r).mp, (reflectedSingle f r).mpr⟩"),
+}
+
+
+def _effect_library():
+    name = "USCodeEffects"
+    paths = {name+"."+k: name+".lean" for k in re.findall(r"^theorem (\w+)",_EFFECT_LIBRARY,re.M)}
+    return dict(module=name, source=_EFFECT_LIBRARY+"".join("#print axioms "+k+"\n" for k in paths), paths=paths)
+
+
+
+_EFFECT_RESERVATIONS = "c39df5b33940eabdaa2120e2797b1d5fdee0a3bc92c3d6398d95512a9825a520"
+_EFFECT_SIGNS = ("inclusion", "exclusion")
+_EFFECT_CASES = ("required", "forbidden", "requiredOmission", "noDuty")
+
+
+def _effect_templates(folder):
+    """Only use the archived input bank, never its executables or an old score as a new check."""
+    from . import uscode_definitions as d
+    from ...optimizers.logic_theorem_optimizer import uscode_archive_resume as custody
+
+    folder = custody._canonical(folder,directory=True)
+    meta = d._pinned_json(custody._canonical(folder/"receipt.json"), _EFFECT_RESERVATIONS)
+    require(meta["passed"] and meta["proof_sha256"] == d._USLM_PROOF_SOURCE, "different effect templates")
+    files = meta["files"]
+    formulas, frames = [d._pinned_json(custody._canonical(folder/f),files[f])
+                        for f in ("formulas.json","frames.json")]
+    selectors = {k:formulas["portable_directions"][k] for k in _EFFECT_SIGNS}
+    instructions = {k:formulas["directives"][k] for k in _EFFECT_CASES}
+    return dict(source_receipt=_EFFECT_RESERVATIONS, selectors=selectors, directives=instructions,
+                markers=formulas["attribution_markers"], frames_sha256=files["frames.json"],
+                formulas_sha256=files["formulas.json"]),frames
+
+
+def _effect_frame_unit(frames):
+    """Re-evaluate positive and negative status independently of the modal readings.
+
+    Only world assignments enter Lean. Outputs are compared with the earlier
+    native template observations, including cases whose guard does not fire.
+    """
+    from . import uscode_definitions as d
+    module = "USCodeEffectCases"
+    source = ["import USCode\nimport USCodeEffects\nnamespace "+module+
+              "\nopen USCodeBody USCodeEffects USCodeAlternatives USCodeConjunctions\n"
+              "set_option autoImplicit false\n"]
+    names, observed, controls = [], [], []
+    for group in ("independent","shared"):
+        bank = frames[group]
+        for raw,row in zip(bank["frames"],bank["cases"],strict=True):
+            require(raw["case"] == row["case"], "changed effect observation")
+            _,_,body,live,act,o,p,f,_ = d._model_fields(raw,0)
+            def tup(bits):
+                require(set(bits) <= set("01"),"invalid effect assignment")
+                return "⟨"+", ".join("true" if b=="1" else "false" for b in bits)+"⟩"
+            name = "case"+str(len(names))
+            key = group+"/"+raw["case"]
+            require(re.fullmatch("[a-z]+/[a-z0-9]+",key), "invalid effect case")
+            names.append(name)
+            source.append(f'def {name} : String × Frame := ("{key}", ⟨'+
+                          ("true" if body=="1" else "false")+", "+("true" if live=="1" else "false")+
+                          ", ⟨false,false⟩, "+", ".join(map(tup,[act,o,p,f]))+"⟩)\n")
+            values = [v for k in _EFFECT_SIGNS for v in row["status"][k]] + [row["modals"][k] for k in _EFFECT_CASES]
+            require(all(type(t) is bool for t in values), "incomplete frame predictions")
+            observed.append(d._tsv(key,*map(int,values)))
+            controls.append(dict(id=key))
+    source.append("\ndef frames := ["+",".join(names)+"]\n")
+    source.append(r"""
+theorem statusResponses (f : Frame) (s : Status) (h : Bool) :
+    Fits s f.applies f.category h ↔ statusAt s f.category f.applies h = true :=
+  reflected s f.applies f.category h
+
+theorem modalResponses (f : Frame) (r : Reading) :
+    USCodeModal.projected r f.context () 0 ↔ unqualified f r = true :=
+  USCodeAttribution.checkInstruction f r
+end USCodeEffectCases
+#print axioms USCodeEffectCases.statusResponses
+#print axioms USCodeEffectCases.modalResponses
+""")
+    reader = r"""import USCodeEffectCases
+open USCodeEffects USCodeEffectCases USCodeBody USCodeConjunctions
+def main : IO Unit := do
+  IO.FS.withFile "observed.tsv" .write fun h => do
+    for (key,f) in frames do
+      let flags := [statusAt .inclusion f.category f.applies false,
+                    statusAt .inclusion f.category f.applies true,
+                    statusAt .exclusion f.category f.applies false,
+                    statusAt .exclusion f.category f.applies true] ++
+                   ([Reading.required, .forbidden, .requiredOmission, .noDuty].map (unqualified f))
+      h.putStrLn (String.intercalate "\t" (key :: flags.map (fun b => if b then "1" else "0")))
+  IO.println "effects"
+"""
+    paths = {module+"."+n:module+".lean" for n in ("statusResponses","modalResponses")}
+    require(len(names) == len({o["id"] for o in controls}) == 182, "missing or repeated effect cases")
+    return dict(module=module,source="".join(source),paths=paths,expected=b"".join(observed),
+                locations=controls,reader=reader,message="effects\n")
+
+
+
+def _effect_reader(module):
+    """Only the compiled constants enter this consumer. No output labels or source lookup."""
+    return "import "+module+"\nopen "+module+r"""
+open USCodeBody USCodeEffects
+
+def tag (s : String) : String := ((s.splitOn ".").getLast?).getD ""
+
+def main : IO Unit := do
+  IO.FS.withFile "observed.tsv" .write fun h => do
+    for (key,p) in packets do
+      let options := p.available.map (fun r => tag (reprStr r))
+      h.putStrLn (String.intercalate "\t" [
+        key, p.lead, p.origin, p.operatorText, p.verb, p.target,
+        tag (reprStr p.channel), tag (reprStr p.status), tag (reprStr p.mode),
+        p.words, String.intercalate "," options])
+  IO.println "effects"
+"""
+
+
+def _effect_unit(rows, number, *, strategies=False, recipe="reuse"):
+    """Bind complete declarations and exact input wording to each source occurrence.
+
+    The argument of correspondence varies. It does not settle an open mode,
+    certify an interpretation or make a conditional relation unconditional.
+    """
+    from . import uscode_definitions as d
+
+    require(type(number) is int and 0 < number < 10000 and 1 <= len(rows) <= 512
+            and recipe in _EFFECT_BODIES and type(strategies) is bool, "invalid effect module")
+    module = f"USCodeProvision{number:04d}"
+    lines = ["import USCode","import USCodeEffects","namespace "+module,
+             "open USCodeBody USCodeEffects USCodeAttribution USCodeConjunctions",
+             "set_option autoImplicit false"]
+    seen, paths, locs, values, observed = set(), {}, [], [], []
+    for row in rows:
+        key = row["id"]
+        site, text, term = row["site"],row["wording"],row["term"]
+        link = source.provision_effect(text,kind=site["kind"],flags=site["flags"])
+        require(key == site["id"] == f'{site["member"]}:{site["block"]}:{site["offset"]}'
+                and site["member"] in source.member_names() and key not in seen
+                and re.fullmatch(r"usc[0-9]{2}[aA]?\.xml:[0-9]+:[0-9]+",key)
+                and site["owner"] and site["text_sha256"] == row["source_sha256"] == sha(text.encode())
+                and site["stop"] == site["offset"] + len(text) and sha(wire(site)) == row["context_sha256"]
+                and link and link.get("status") == "hypothesis" and link == site["effect"]
+                and _effect_fields(text,link) == parse_effect_term(term)
+                and row["views"] == [link["direction"],*link["instructions"]], "unbound effect declaration")
+        seen.add(key)
+        ns = "Local"+sha(wire([key,term]))
+        expr = re.sub(_LIST_STR,lambda m:_list_literal(json.loads(m[0])),term)
+        declaration = "def emitted : Packet := "+expr
+        require(_emitted_term("effect",declaration) == term, "changed effect spelling")
+        lines.extend(("namespace "+ns,declaration))
+        fields = parse_effect_term(term)
+        expected = d._tsv(key,*fields[:-1],_EFFECT_MODES[fields[-1]],text,",".join(link["instructions"]))
+        observed.append(expected)
+        locs.append(dict(id=key,module=module,namespace=ns,line=len(lines),source_sha256=row["source_sha256"],
+                         context_sha256=row["context_sha256"],term_sha256=sha(term.encode()),
+                         readback_sha256=sha(expected)))
+        names = ["sourceBound"]
+        # State source custody as a tuple of copied literals. Do not reduce
+        # UTF-8 append in the kernel on multi-kilobyte strings. Compare the
+        # separately evaluated Packet.words byte-for-byte in the consumer.
+        left = "(emitted.lead, emitted.origin, emitted.operatorText, emitted.verb, emitted.target)"
+        right = "("+", ".join(_list_literal(x) for x in fields[:5])+")"
+        lines.append("theorem sourceBound : "+left+" = "+right+" := rfl")
+        for k,body in _EFFECT_BODIES.items():
+            if strategies or k == recipe:
+                names.append(k)
+                lines.extend(("theorem "+k+" "+_EFFECT_GOAL+" :=\n  "+body).split("\n"))
+        lines.append("end "+ns)
+        for name in names:
+            full = module+"."+ns+"."+name
+            paths[full] = module+".lean"
+            lines.append("#print axioms "+full)
+        values.append("("+_list_literal(key)+", "+ns+".emitted)")
+    lines.extend(("def packets : Array (String × Packet) := #["+",\n  ".join(values)+"]","end "+module,""))
+    require(len(paths) == len(rows)*(1+(len(_EFFECT_BODIES) if strategies else 1)), "missing effect claim")
+    return dict(module=module,source="\n".join(lines),paths=paths,reader=_effect_reader(module),
+                expected=b"".join(observed),locations=locs,message="effects\n")
+
+
 # Offline routes for the published USLM 119-102 paired evaluation checkpoints.
 # These hashes name the public catalog bytes. The files can be downloaded
 # independently without trusting a mutable Hub revision or unpickling data.
@@ -10490,7 +11074,7 @@ def load_paired_release(directory, profile, *, overlay=None):
 def _paired_codec(profile):
     """Share the profile-specific reversible spellings with the scoring adapters."""
     from functools import partial
-    require(profile in (*_FILES_PROFILES, "collection"), "unknown USLM profile")
+    require(profile in (*_FILES_PROFILES, "collection", "effect"), "unknown USLM profile")
     pack = "enumeration" if profile == "enumeration" else "context"
     return {
         "ground": (parse_lean_term, None),
@@ -10504,6 +11088,7 @@ def _paired_codec(profile):
         "quantity": (parse_quantity_term, _quantity_pair),
         "chain": (parse_chain_term, _chain_pair),
         "class": (parse_class_term, _class_pair),
+        "effect": (parse_effect_term, _effect_pair),
         "noun": (parse_noun_term, _noun_pair),
         "tree": (parse_tree_term, partial(_tree_pair, adjacent=True)),
         "collection": (parse_collection_term, _collection_pair),
@@ -10546,6 +11131,8 @@ def _standalone_constructors(profile):
         return (between(_NOUN_LEAN, "inductive ReadingSet", "inductive Reading where")
                 + between(_NOUN_LEAN, "inductive Relation", "inductive View")
                 + between(_NOUN_LEAN, "structure Packet", "def Packet.words"))
+    if profile == "effect":
+        return mode + _EFFECT_LEAN
     if profile == "collection":
         return _COLLECTION_LEAN
     require(profile == "tree", "unknown USLM profile")
@@ -10582,7 +11169,7 @@ def read_paired_term(profile, value):
 
 def _emitted_term(profile, line):
     """Undo *only* literal escapes used by our proof writers and check the round trip."""
-    require(profile in (*_FILES_PROFILES, "collection") and profile != "ground", "expected emitted data profile")
+    require(profile in (*_FILES_PROFILES, "collection", "effect") and profile != "ground", "expected emitted data profile")
     kind = {"definition": "Definition", "clause": "Clause",
             "action": "Ordered", "list": "Ordered", "enumeration": "Ordered"}.get(profile, "Packet")
     prefix = "def emitted : " + kind + " := "
@@ -10666,6 +11253,7 @@ def _inference_codec(profile, reading):
         "quantity": (_quantity_stream, _quantity_output, 35),
         "chain": (_chain_stream, _chain_output, 192),
         "class": (_class_stream, _class_output, 192),
+        "effect": (_effect_stream, _effect_output, 192),
         "noun": (_noun_stream, _noun_output, 191),
         "tree": (*_tree_codec(True), 191),
         "collection": (_collection_stream, _collection_output, 191),
@@ -11857,6 +12445,10 @@ def _release_pair(row, profile, *, marked=False):
                 and (expr == "atom") == (hint == "opaque")
                 and target == definition_prose(term) == f"“{head}” {_DEF_CUES[op]} {m[3]}.",
                 "changed definition, reading or reconstruction")
+    elif profile == "effect":
+        effect = source.provision_effect(text)
+        require(effect and effect["status"] == "hypothesis" and text == target == effect_prose(term)
+                and fields == _effect_fields(text, effect), "unbound provision effect")
     elif profile == "collection":
         require(text == target == collection_prose(term) and fields == _collection_parts(text),
                 "unbound group or changed connector")

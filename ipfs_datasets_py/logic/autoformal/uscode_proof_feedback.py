@@ -1601,7 +1601,8 @@ def _strategy_policy(attempts, *, proof_pin, binary_pin, design, source_partitio
         bodies = pairs._CLAUSE_BODIES
     require(any(bodies is v for v in (pairs._CLAUSE_BODIES,pairs._LIST_BODIES,pairs._ATTR_BODIES,
                                        pairs._QUANTITY_BODIES,pairs._CHAIN_BODIES,pairs._CLASS_BODIES,
-                                       pairs._NOUN_BODIES,pairs._TREE_BODIES,pairs._COLLECTION_BODIES)),
+                                       pairs._NOUN_BODIES,pairs._TREE_BODIES,pairs._COLLECTION_BODIES,
+                                       pairs._EFFECT_BODIES)),
             "unknown proof catalog")
     require(len({body.replace("\r\n", "\n").replace("\r", "\n") for body in bodies.values()}) == len(bodies),
             "repeated proof body")

@@ -5,6 +5,56 @@ import pytest
 from ipfs_datasets_py.logic.autoformal import corpus_index as ci, uscode_uslm as u
 
 
+def test_effect_census_verifies_even_empty_books(tmp_path,monkeypatch):
+    from collections import Counter
+    from ipfs_datasets_py.logic.autoformal import uscode_definitions as d
+    folder = tmp_path/"ledger"
+    folder.mkdir()
+    data = d._tsv(*ci._GROUP_COLUMNS)
+    name = "usc50A.xml"
+    p = folder/(name+".tsv")
+    p.write_bytes(data)
+    receipt = dict(books_sha256=u._PUBLIC_BOOKS_SHA256, titles={name: {"blocks":0}},
+                   counts=dict(parts=0,blocks=0,direct=0,open_checked=0,gap=0),
+                   files={p.name:u.sha(data)})
+    (folder/"summary.json").write_bytes(u.wire(receipt))
+    monkeypatch.setattr(ci,"_EFFECT_PRIOR",u.sha(u.wire(receipt)))
+    monkeypatch.setattr(u,"member_names",lambda:(name,))
+    monkeypatch.setattr(u,"published_body_blocks",lambda root:iter(()))
+    counts = Counter()
+    assert not list(ci.published_provision_effects(tmp_path,coverage=folder,counts=counts))
+    assert counts == {"books":1}
+    p.write_bytes(data+b"x")
+    with pytest.raises(ValueError,match="changed provision coverage"):
+        list(ci.published_provision_effects(tmp_path,coverage=folder,counts=Counter()))
+
+
+def test_effect_join_checks_each_part_and_its_independent_history():
+    from collections import Counter
+    from ipfs_datasets_py.logic.autoformal import uscode_definitions as d
+
+    name = "usc01.xml"
+    text = "This section applies to a café."
+    pin = u.sha(text.encode())
+    parts = [(1, 5, 4, 900, 930, 0, 96, "s", text)]
+    head = d._tsv(*ci._GROUP_COLUMNS)
+    row = d._tsv(name, 1, 0, len(text), 5, 4, "s", 96, pin, 0, 0, "outside",
+                 "outside", 0, 0, 0, 0, 0, 0, "")
+    parent = {"sha256":pin, "block":1}
+    def read(line=row, link=parent, suffix=()):
+        return list(ci._effect_sites(name, [(name, 1, text, parts)], iter([head,line,*suffix]),
+                                     iter([(name,link)]), Counter()))
+    (item, value, link), = read()
+    assert value == text and item["effect"]["direction"] == "inclusion" and item["prior"] == "outside"
+    assert link == parent and item["position"] == [900,930] and item["history_sha256"] == u.sha(row)
+    with pytest.raises(ValueError,match="coverage key"):
+        read(row.replace(pin.encode(), b"changed"))
+    with pytest.raises(ValueError,match="source parent"):
+        read(link=dict(parent, block=0))
+    with pytest.raises(ValueError,match="unused"):
+        read(suffix=[row])
+
+
 def item(i, label="fruit", node=1):
     return {"id": f"usc01.xml:{i}:0", "node": i, "member": "usc01.xml", "head": {"text": label},
             "scope": {"observations": [{"kind": "section"}], "node": node, "status": "literal_scope_hypothesis"},

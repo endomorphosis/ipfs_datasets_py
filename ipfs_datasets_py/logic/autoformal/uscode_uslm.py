@@ -2286,6 +2286,138 @@ def construction_segment(text, previous):
             "embedded_operator":act[1].lower() if act else None}
 
 
+
+# Provisions with an explicit effect on a target. The cue is separate
+# from the embedded verb. "Shall be construed to prohibit" is a reading
+# about construction, not an unqualified prohibition of the target.
+_EFFECT_ROOTS = (
+    "apply affect alter amend authorize bar change confer constitute create delay deny deprive diminish "
+    "displace eliminate establish excuse exempt expand extend forbid govern impair impose increase invalidate "
+    "limit mandate modify obligate override permit preclude preempt prevent prohibit protect provide reduce relieve "
+    "remove repeal require restrict supersede waive"
+).split()
+_EFFECT_VERBS = {v: root for root in _EFFECT_ROOTS
+                 for v in (root, root[:-1]+"ies" if root.endswith("y") else root+"s")}
+_EFFECT_STARTS = ("Nothing in ", "Nothing contained in ", "No provision of ", "No part of ")
+_EFFECT_FORCE = {"": None, "does not ": None, "do not ": None,
+                 "shall ": "O", "must ": "O", "shall not ": "ON", "must not ": "ON"}
+_EFFECT_VIA = {"": "direct", "be construed to ": "construction", "be interpreted to ": "interpretation",
+               "is intended to ": "intent", "is construed to ": "construction"}
+_EFFECT_OPERATOR = {a + v: (a, chan) for a in _EFFECT_FORCE for v, chan in _EFFECT_VIA.items()
+                    if not v or (v.startswith("be ") and _EFFECT_FORCE[a]) or (v.startswith("is ") and not a)}
+_EFFECT_SOURCE = re.compile(
+    r"(?:(?:the )?(?:requirements?|limitations?|rules?|provisions?|prohibition|restrictions?|authority|"
+    r"penalties|penalty|exceptions?|exclusions?|amendments?) (?:of|under|in) )?"
+    r"(?:(?:this|such|the|these) )?(?:sections?|subsections?|paragraphs?|subparagraphs?|clauses?|"
+    r"subclauses?|chapters?|subchapters?|parts?|subparts?|sentences?|title|division|act|rules?|"
+    r"articles?|regulations?|provisions?|requirements?|prohibitions?|restrictions?|limitations?|"
+    r"authority|exceptions?|exclusions?|amendments?)\b", re.I | re.ASCII)
+_EFFECT_NESTED = re.compile(
+    r"\b(?:who|that|whose|which|when|where|if|unless|as|until|before|after|except|but|nor|only|without|"
+    r"because|despite|underlying|insofar|provided|whenever|whether|to|for|shall|may|might|must|can|"
+    r"will|could|would|should|cannot|does|do|did|was|were|have|had|has|is|are|being|be|means?|includes?|"
+    r"pursuant|entitled|requires?|prohibits?|appl(?:y|ies)|provides?)\b|[;,:—“”\x22?!]", re.I | re.ASCII)
+_EFFECT_PIVOT = re.compile(r" (?P<operator>" + "|".join(map(re.escape, sorted(_EFFECT_OPERATOR, key=len, reverse=True)))
+                           + r")(?P<verb>" + "|".join(_EFFECT_VERBS) + r") ")
+
+
+def _effect_options(lead, operator, verb):
+    """Status and directions are independent questions. Keep the verb in the scope of each."""
+    from . import legal_relational_contrast as contrast
+
+    require((not lead or lead in _EFFECT_STARTS) and operator in _EFFECT_OPERATOR
+            and verb in _EFFECT_VERBS, "unknown provision effect")
+    cue, via = _EFFECT_OPERATOR[operator]
+    require(not lead or cue in ("", "shall ", "must "), "unresolved negative provision")
+    require(not operator or verb == _EFFECT_VERBS[verb], "inflected verb after auxiliary")
+    mode = _NEG_MODES[cue.strip()] if lead and cue else _EFFECT_FORCE[cue]
+    negative = bool(lead) or cue.endswith("not ")
+    status = "exclusion" if negative else "inclusion"
+    return status, mode or "open", via, list(contrast._CUE_READINGS[mode or "open"])
+
+
+def provision_effect(text, *, kind="s", flags=0):
+    """One explicitly named source and its directed relation, conditional on unresolved scope.
+
+    An applicable provision can describe or constrain a source contribution.
+    No conclusion about actual conduct, legal validity or independent authority
+    follows. The complement and embedded qualifications stay opaque.
+    """
+    from . import legal_flat_scope_dependencies_v3 as flat, legal_statutory_context as context
+
+    require(type(text) is str and text.strip() and not re.search(r"[\x00-\x1f]", text)
+            and kind in ("s", "f") and type(flags) is int and 0 <= flags < 1 << len(_BODY_FLAGS),
+            "invalid provision source")
+    lead = next((s for s in _EFFECT_STARTS if text.startswith(s)), "")
+    start = len(lead)
+    if not (lead or _EFFECT_SOURCE.match(text)):
+        return None
+
+    def gap(name):
+        return dict(status="open", gap=name)
+
+    if flags & (8 | 16 | 128 | 256):
+        return gap("owner_or_boundary")
+    if kind != "s" or not text.endswith(".") or text != text.strip() or text.endswith(".."):
+        return gap("incomplete_sentence")
+    if len(text.encode()) > flat.MAX_SOURCE_BYTES:
+        return gap("size")
+    spans, issues = flat._protect(text)
+    if issues:
+        return gap("uncertain_literal")
+    masked = flat._mask(text, spans)
+    pivot = _EFFECT_PIVOT.search(masked, start)
+    if not pivot or text[slice(*pivot.span())] != pivot[0]:
+        return gap("no_matrix_effect")
+    origin = text[start:pivot.start()]
+    if (not _EFFECT_SOURCE.match(origin) or origin.strip() != origin or
+            _EFFECT_NESTED.search(origin) or _INNER_NEGATION.search(origin) or
+            re.search(r"(?:\b(?:of|on|or|with|and|under|in|by|at|through|from|a|an|the)|[./-])$", origin, re.I)
+            or re.search(r"\.\s+[A-Z]", origin) or origin.count("(") != origin.count(")")):
+        return gap("source_attachment")
+    op, verb = pivot["operator"], pivot["verb"]
+    try:
+        status, mode, channel, readings = _effect_options(lead, op, verb)
+    except ValueError:
+        return gap("unresolved_force")
+    target = text[pivot.end():-1]
+    tail = masked[pivot.end():-1]
+    if (not target or target != target.strip() or not re.search(r"\w", target)
+            or re.match(r"^(?:[,:;—-]|(?:and|or|but|nor|not|nothing|neither|no|only|solely|"
+                        r"except|unless|exclusively|if and only if|either|as follows)\b)", target, re.I)
+            or re.search(r"\bonly (?:if|when|to|in|with)\b|[;—]|\.\s+[A-Z]", tail, re.I)
+            or re.search(r"\b(?:and|or|but|nor|either|as|of|on|to|with|in|at|from|by|the)$", tail, re.I)):
+        return gap("target_scope")
+    if re.search(r"\b(?:and|or|but) (?:shall |may |must |does |do )?(?:not )?(?:"
+                 + "|".join(_EFFECT_VERBS) + r")\b", tail, re.I):
+        return gap("compound_effect")
+    a, b = pivot.span("operator")
+    positions = {"origin": [start, pivot.start()], "verb": list(pivot.span("verb")),
+                 "target": [pivot.end(), len(text)-1]}
+    if start:
+        positions["prefix"] = [0, start]
+    if b > a:
+        positions["operator"] = [a, b]
+    assumptions = ["source_reference", "applicable_source", "relation_denotation",
+                   "complement_attachment", "observation_time"]
+    assumptions.extend(k for i, k in enumerate(_BODY_FLAGS) if flags & (1 << i))
+    if lead:
+        assumptions.append("restricted_source_of_inference")
+    if re.search(r"\b(?:and|or)\b", origin, re.I):
+        assumptions.append("collective_or_separate_sources")
+    if readings:
+        assumptions.append("status_or_direction")
+    if re.search(r"\b(?:if|when|which|unless|until|except|provided|who|that|as|or|and)\b", tail, re.I):
+        assumptions.append("embedded_conditions")
+    if flat.MODAL.search(tail) or _INNER_NEGATION.search(tail):
+        assumptions.append("embedded_force")
+    return dict(status="hypothesis", positions=positions, relation=_EFFECT_VERBS[verb],
+                channel=channel, direction=status, mode=mode, instructions=readings,
+                assumptions=assumptions, meaning_selected=False, applicability_verified=False,
+                annotations=[dict(kind=m["kind"], range=[m["char_start"], m["char_end"]])
+                             for m in context.source_cues(masked)])
+
+
 # Attribute a proposition to the named speaker, institution or instrument.
 # No predicate on its contents is interpreted by the surface recognizer.
 _SPEECH = {"finds and declares":"findingDeclaration","finds":"finding",
