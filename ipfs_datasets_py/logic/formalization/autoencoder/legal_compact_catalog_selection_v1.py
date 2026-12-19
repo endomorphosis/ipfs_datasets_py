@@ -32,16 +32,16 @@ _PRIMITIVE_NAME = "ipfs_datasets_py.logic.formalization.autoencoder.legal_compac
 _CATALOG_NAME = "ipfs_datasets_py.logic.formalization.autoencoder.legal_compact_catalog_tokens_v1"
 _SOURCE_SPECS = (
     ("logic/formalization/autoencoder/legal_compact_content_selection_v1.py",
-     "3661467a77737e0a9fc6d45e047288f51851248431d03707988569444f15284b"),
+     "57a63d47bd08300b3a9c737edfac1cf3a7f69ee876787e49b36c32111c099e16"),
     ("logic/formalization/autoencoder/legal_compact_catalog_tokens_v1.py",
-     "fd391ba2b102747f23352179b0ae81fefcf85dc443785f44d640c34a77313a6e"),
+     "f83780d74ffb15eb5c007d37d8a4e2288782dae887a86436aeee4220e9bdfc4b"),
     ("logic/formalization/autoencoder/legal_compact_content_tokens_v1.py",
-     "3acfa069f18d4147d857196ac64c177866849774cfb0db65584181828b442140"),
+     "622342f35fc8357f6fe44d1420a7bdd94f7afe226cc454fdfc46ada70a3df6e2"),
     ("logic/autoformal/legal_compact_content_v1.py",
-     "758ad3888d23d6e1e994ba10ab9c553a5c00d288bfed47b061b7afb6ea3e8460"),
+     "f3b560a127158517f714f193130bb8f7cbec5baa79fe21f54da896086a14ebca"),
     ("logic/autoformal/legal_relational_norm_v1.py",
      "252514e50112de51858fbfe09d0f1d16faace8e6dd7ae15442d4c7ac1c23968a"),
-    ("logic/syntax_core/ast.py", "2ae3ed7f5df8075a68b22d7baf444008fd066361bf2f5f42db88f5a2e0488993"),
+    ("logic/syntax_core/ast.py", "ebb07747287f03f88e0dbaef689e4f2610e7f012637e2ef2c266a471b23a0cd9"),
     ("logic/syntax_core/signatures.py", "49dd4fb0096661a05a15f056eb57248349e2b4e0b02e83239f36db36788c75bf"),
     ("logic/TDFOL/tdfol_core.py", "67be350d1fb0422a64ab040349b2d51c4008fbeeb8b59a99b8901d681d7d71c7"),
 )

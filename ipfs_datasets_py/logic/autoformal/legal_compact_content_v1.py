@@ -58,7 +58,7 @@ _OWNER_SPECS = (
      "logic/autoformal/legal_relational_norm_v1.py",
      "252514e50112de51858fbfe09d0f1d16faace8e6dd7ae15442d4c7ac1c23968a"),
     ("ipfs_datasets_py.logic.syntax_core.ast", "logic/syntax_core/ast.py",
-     "2ae3ed7f5df8075a68b22d7baf444008fd066361bf2f5f42db88f5a2e0488993"),
+     "ebb07747287f03f88e0dbaef689e4f2610e7f012637e2ef2c266a471b23a0cd9"),
     ("ipfs_datasets_py.logic.syntax_core.signatures", "logic/syntax_core/signatures.py",
      "49dd4fb0096661a05a15f056eb57248349e2b4e0b02e83239f36db36788c75bf"),
     ("ipfs_datasets_py.logic.TDFOL.tdfol_core", "logic/TDFOL/tdfol_core.py",

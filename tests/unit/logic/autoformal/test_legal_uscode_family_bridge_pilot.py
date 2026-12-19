@@ -651,7 +651,7 @@ def test_no_external_text_or_unchecked_family_can_choose_the_spelling(issue):
     ("one_and_partial", "multiple_alignments"), ("other_split", None),
     ("mismatch", None), ("query_order", None), ("discarded_query", None), ("route", None), ("alias_conflict", None),
 ])
-@pytest.mark.parametrize("guarded", [False, True])
+@pytest.mark.parametrize("guarded", [False, True, "interposed"])
 @pytest.mark.parametrize("shared", [False, True])
 def test_ground_wording_retrieval_withholds_ambiguous_or_partial_answers(tmp_path, monkeypatch, scenario, expected,
                                                                     guarded, shared):
@@ -668,6 +668,15 @@ def test_ground_wording_retrieval_withholds_ambiguous_or_partial_answers(tmp_pat
     expected_quotes = (["The agency " + cue + " retain the records" + sep + "if the agency agrees."
                         for cue in ("must", "shall") for sep in (" ", ", ")] if guarded else
                        ["The agency must retain records.", "The agency shall retain records."])
+    if guarded == "interposed":
+        # The one-match case uses the printed interruption. Two matches
+        # must withhold a choice between the two placements.
+        expected_quotes = [
+            text for cue in ("must", "shall") for text in
+            (f"The agency {cue}, if the agency agrees, retain the records.",
+             f"The agency {cue} retain the records if the agency agrees.",
+             f"The agency {cue} retain the records, if the agency agrees.")
+        ]
 
     def search(quotes, **options):
         assert options["revision"] == revision and options["train_partitions"] is parts
@@ -717,6 +726,8 @@ def test_ground_wording_retrieval_withholds_ambiguous_or_partial_answers(tmp_pat
 
     monkeypatch.setattr(ingest, "retrieve_uscode_quotes", search)
     options = dict(release_root=tmp_path, partitions=parts, revision=revision, shared_scan=shared)
+    if guarded == "interposed":
+        options["include_interposed"] = True
     if guarded:
         recover = pilot.recover_guarded_wording
         terms = [_guard_terms("if", "shall"), _guard_terms("if", "must", comma=True)]
@@ -736,6 +747,8 @@ def test_ground_wording_retrieval_withholds_ambiguous_or_partial_answers(tmp_pat
     if shared:
         assert answer["traces"][0]["shared_scan"]["possible_pairs"] == 3*len(expected_quotes)
     assert answer["rows"][0] == answer["rows"][1]
+    if guarded == "interposed":
+        assert answer["schema"] == "legal-uscode-indexed-interposed-guard-wording/v1"
     for row in answer["rows"]:
         assert row["status"] == expected and row["terms_sha256"] == pilot._digest(terms[0])
         if expected == "unique_span":
@@ -1079,6 +1092,167 @@ def test_guarded_index_never_invents_a_payload_or_repairs_the_predicted_span(cha
     with pytest.raises(pilot.Refusal):
         pilot.indexed_guard_request_for_prediction(src, pred, "c"*64)
     assert (src, pred) == before
+
+
+def _interposed_guard_prediction(word="if", cue="shall", payload="the board agrees", actor="The agency"):
+    src, pred = _guard_prediction(word, cue, payload, actor=actor)
+    prefix = f"{actor} {cue}, {word} "
+    tail = ", retain the records."
+    text = prefix + payload + tail
+    src.update(source_text=text, source_sha256=hashlib.sha256(text.encode()).hexdigest())
+    pred["source_sha256"] = src["source_sha256"]
+    field = "conditions" if word == "if" else "exceptions"
+    facets = pred["span_diagnostics"]["facets"]
+    for name, start in [(field, len(prefix)), ("action", len(prefix + payload + ", ")),
+                        ("object", len(prefix + payload + ", retain "))]:
+        facets[name].update(char_start=start, char_end=start + len(facets[name]["text"]))
+    return src, pred
+
+
+@pytest.mark.parametrize("word,field", [("if", "conditions"), ("unless", "exceptions")])
+@pytest.mark.parametrize("cue", ["may", "must", "shall", "may not", "must not", "shall not"])
+def test_interposed_guard_requires_original_offsets_and_round_trips_three_families(word, field, cue):
+    actor = "Le bureau d’été"
+    payload = "l’agence confirme les crédits"
+    src, pred = _interposed_guard_prediction(word, cue, payload, actor)
+    before = deepcopy((src, pred))
+    text = src["source_text"]
+    layout = pilot.interposed_guard_positions(text)
+    names = ("actor", "modality", "marker", "guard", "action", "object")
+    assert [text[slice(*layout[k])] for k in names] == [actor, cue, word, payload, "retain", "the records"]
+    assert layout["field"] == field
+    assert layout["guard"][0] != len(text[:layout["guard"][0]].encode())
+    for fn in (pilot.request_for_prediction, pilot.indexed_request_for_prediction,
+               pilot.indexed_guard_request_for_prediction):
+        with pytest.raises(pilot.Refusal):
+            fn(src, pred, "b"*64)
+    binding = pilot.indexed_interposed_guard_request_for_prediction(src, pred, "b"*64)
+    assert (src, pred) == before
+    assert binding["candidate"]["source_text"] == text
+    assert binding["candidate"]["canonical_ir"] == pred["canonical_ir"]
+    declaration, = binding["interpretation"]["rules"][0][field]
+    assert declaration == {"literal": payload, "expression": pilot.bridge.literal_guard_expression(payload)}
+    occurrence, = binding["occurrence_bindings"]
+    assert occurrence["source_text"] == text
+    for k in ("actor", "modality", "action", "object", "guard"):
+        facet = occurrence["facets"][field][0] if k == "guard" else occurrence["facets"][k]
+        assert [facet["start_char"], facet["end_char"]] == layout[k]
+    terms = []
+    for family in pilot.FAMILIES:
+        view = pilot.bridge.prepare_source_family(**binding, family=family, dcec_literal_guard=family == "dcec")
+        assert not view["formalized"] and not view["source_semantics_verified"]
+        terms.append(_as_term(view))
+        assert pilot.bridge.read_literal_guard_lean_rule(**terms[-1]).to_dict() == pred["canonical_ir"]
+    legacy = pilot.guard_wording_options(terms, include_dcec=True)
+    assert text not in legacy
+    options = pilot.guard_wording_options(terms, include_dcec=True, include_interposed=True)
+    assert options == pilot.guard_wording_options(terms[:2], include_interposed=True)
+    assert text in options and [s for s in options if s in legacy] == legacy
+    force = pilot.CUES[cue]
+    assert len(set(options)) == len(options) == 3*sum(v == force for v in pilot.CUES.values())
+    assert set(options) - set(legacy) == {
+        f"{actor} {v}, {word} {payload}, retain the records." for v, mode in pilot.CUES.items() if mode == force
+    }
+
+
+@pytest.mark.parametrize("text", [
+    "The agency shall, if directed, retain the records.",
+    "The agency shall, if the board agrees retain the records.",
+    "The agency shall, if the board agrees, retain.",
+    "The agency shall retain the records, if the board agrees.",
+    "The agency shall, unless no one objects, not retain the records.",
+    "The agency shall, if the board agrees, never retain the records.",
+    "The agency shall, if the board agrees, only retain the records.",
+    "The agency shall, if the board agrees, retain the records, unless revoked.",
+    "The agency shall, in the public interest, retain the records.",
+    "The agency shall, if the board agrees, retain the records when asked.",
+    "The agency shall, if the board agrees, retain the records within 5 days.",
+    "No agency shall, if the board agrees, retain the records.",
+    "(b) shall, if the board agrees, retain the records.",
+    "The agency may, if this must happen, retain the records.",
+    "The agency may, if the board approves or unless asked, retain the records.",
+    "The agency shall, if the board, after review, agrees, retain the records.",
+    "The agency shall, if the court agrees, retain the records. Another sentence.",
+    "The agency shall, if the board agrees,  retain the records.",
+    "The agency shall, if the board agrees,\nretain the records.",
+    "The agency shall, if the board agrees, retain the records .",
+    "The agency shall, if the board agrees, retain the records..",
+    "The agency shall, if the board agrees, retain the records",
+    "The agency shall, If the board agrees, retain the records.",
+    "The agency shall, if the board agrees, retain the records; close the folder.",
+    None, 0, False, "", pytest.param("x"*16385, id="bounded-source"),
+])
+def test_interposed_guard_withholds_other_layouts_and_unresolved_scope(text):
+    with pytest.raises(pilot.Refusal):
+        pilot.interposed_guard_positions(text)
+
+
+@pytest.mark.parametrize("change", [
+    "payload", "actor", "action", "object", "move", "missing", "marker", "abstain", "source", "residual",
+    "polarity", "ordinary", "temporal", "other_position", "missing_diagnostic", "rewritten",
+])
+def test_interposed_guard_neither_repairs_a_prediction_nor_reuses_a_rewritten_source(change):
+    src, pred = _interposed_guard_prediction("unless", "shall not", "the records")
+    rule = pred["canonical_ir"]["rules"][0]
+    facets = pred["span_diagnostics"]["facets"]
+    if change in ("actor", "action", "object"):
+        facets[change]["char_start"] += 1
+    elif change == "payload":
+        rule["exceptions"] = ["some records"]
+    elif change == "move":
+        facets["exceptions"]["char_end"] -= 1
+    elif change == "missing":
+        rule["exceptions"] = []
+    elif change == "marker":
+        rule["conditions"] = rule.pop("exceptions")
+        rule["exceptions"] = []
+    elif change == "abstain":
+        pred["status"] = "abstained"
+    elif change == "source":
+        pred["source_sha256"] = "a"*64
+    elif change == "residual":
+        pred["grounding_diagnostics"]["trigger_residual_enabled"] = False
+    elif change == "polarity":
+        rule["modality"] = "O"
+    elif change == "ordinary":
+        src, pred = _guard_prediction("unless", "shall not", "the records")
+    elif change == "temporal":
+        rule["temporal"] = ["May 2010"]
+    elif change == "other_position":
+        facets["exceptions"] = deepcopy(facets["object"])
+    elif change == "missing_diagnostic":
+        del facets["conditions"]
+    elif change == "rewritten":
+        _, pred = _guard_prediction("unless", "shall not", "the records")
+        pred["source_sha256"] = src["source_sha256"]
+    before = deepcopy((src, pred))
+    with pytest.raises(pilot.Refusal):
+        pilot.indexed_interposed_guard_request_for_prediction(src, pred, "c"*64)
+    assert (src, pred) == before
+
+
+@pytest.mark.parametrize("bad", [None, 1, 0, "true", [], {}])
+def test_interposed_guard_requires_explicit_boolean_before_lookup(bad, tmp_path, monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
+
+    terms = _guard_terms()
+    monkeypatch.setattr(ingest, "retrieve_uscode_quotes", lambda *a, **kw: pytest.fail("unexpected query"))
+    with pytest.raises(pilot.Refusal, match="interposed"):
+        pilot.guard_wording_options(terms, include_interposed=bad)
+    with pytest.raises(pilot.Refusal, match="interposed"):
+        pilot.recover_guarded_wording([terms], release_root=tmp_path, partitions=object(), revision="b"*40,
+                                      include_interposed=bad)
+
+
+def test_interposed_guard_all_three_inverses_must_agree(tmp_path, monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
+
+    terms = _guarded_three("unless")
+    terms[-1] = _guarded_three("if")[-1]
+    monkeypatch.setattr(ingest, "retrieve_uscode_quotes", lambda *a, **kw: pytest.fail("unexpected query"))
+    with pytest.raises(pilot.Refusal, match="inverses_disagree"):
+        pilot.recover_guarded_wording([terms], release_root=tmp_path, partitions=object(), revision="a"*40,
+                                      include_dcec=True, include_interposed=True)
 
 
 def _guard_terms(word="if", cue="shall", *, comma=False):

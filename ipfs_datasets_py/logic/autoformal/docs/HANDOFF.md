@@ -1,5 +1,13 @@
 # Current handoff
 
+## Check clause placement before assigning proof or reconstruction credit
+
+The [interposed guard comparison](guides/uscode_source_coordinates.md#conditions-and-exceptions-between-the-modal-and-action) covers one bounded `if` or `unless` clause between a modal and an action. The interruption decoder copied 38 of 42 TRAIN positions. Source comparison withheld 15 of those, leaving 23 sets of three typed terms for the local kernel. Reverse lookup recovered 12 exact locations without a section hint and 23 with one. Preserve the refusals, count each occurrence once, and keep the earlier decoder available for trailing clauses. The linked bundles include all states, compiler controls and verification commands.
+
+[Preview the effect of syntax and split-policy changes](guides/legal_compact_content_source_binding_v1.md#preview-a-syntax-or-split-policy-update-from-two-local-commits)
+from reviewed Git objects before merging compact producer pins. The preview
+leaves candidate edits for review and retains the existing drift checks.
+
 ## Verify the response before resuming a Leanstral audit
 
 [LIR-14 and LIR-22](ARCHITECTURE.md#leanstral-audits-and-submitted-proofs)
