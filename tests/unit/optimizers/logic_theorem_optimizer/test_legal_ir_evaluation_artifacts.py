@@ -1969,50 +1969,54 @@ def _compare_reviewed_retention(before, after, **pins):
 @pytest.fixture(scope="module")
 def reviewed_source_contrast_controls():
     """Saved fictional wire controls, with admission through the existing signed fixture."""
+    from ipfs_datasets_py.logic.autoformal.training_cycle_inputs import prepare_reviewed_decoder_generation_inputs
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_evaluation_cache import _canonical_json
+    from tests.unit.optimizers.logic_theorem_optimizer.test_autoencoder_training_worker import (
+        _CompleteReviewedByteTokenizer,
+    )
 
     _, _, _, _, rows, _, options = _producer_public_mixed_case()
     model = {"path": "fictional-model", "sha256": "2" * 64, "bytes": 1}
     optimizer = {"path": "fictional-optimizer", "sha256": "3" * 64, "bytes": 1}
-    options["input_profile"].update(max_context_tokens=1, max_output_tokens=3)
+    tokenizer = _CompleteReviewedByteTokenizer()
+    bos, eos = tokenizer.bos_token_id, tokenizer.eos_token_id
+    exact_outputs = _producer_exact_outputs(rows)
+    max_output_tokens = max(
+        len(tokenizer.encode(_canonical_json(output["candidate"]) + "\n")) + 2
+        for output in exact_outputs
+    )
     selection = {"schema": "caller-known-interpretation-selection/v1",
                  "interpretation_id": rows[0]["canonical_ir"]["interpretation_id"], "selection_mode": "identifier_only"}
     source_profile = "reviewed-source-selection-context/v2"
     source_rows = [{"id": row["id"], "unit_id": row["unit_id"],
                     "governing_context": row["canonical_ir"]["governing_context"],
                     "source_binding": row["canonical_ir"]["source_binding"]} for row in rows]
-    context_sha = _producer_digest({"profile": source_profile, "selection_context": selection, "rows": source_rows})
-    commitments = [
-        {"id": row["id"], "unit_id": row["unit_id"], "source_text_sha256": _producer_text_digest(row["source_text"]),
-         "source_wire_sha256": _producer_digest({"profile": source_profile, "source_text": row["source_text"],
-             "governing_context": saved["governing_context"], "source_binding": saved["source_binding"],
-             "selection_context": selection}), "source_token_ids_sha256": _producer_digest([0, 2, 1])}
-        for row, saved in zip(rows, source_rows, strict=True)
-    ]
+    source_contexts = {"profile": source_profile, "selection_context": selection, "rows": source_rows}
+    context_sha = _producer_digest(source_contexts)
+    max_source_tokens = 4096
+    options["input_profile"].update(max_context_tokens=1, max_output_tokens=max_output_tokens,
+                                    max_source_tokens=max_source_tokens)
     admission_profile = "complete-reviewed-mixed-sort-norm-admission/v3"
     source_code = dict.fromkeys(("worker", "inputs", "consumer", "admission", "splits"), "4" * 64)
 
     def make(right_outcome):
-        outputs = _producer_exact_outputs(rows)
+        outputs = deepcopy(exact_outputs)
         if right_outcome != "complete":
             outputs[1].update(outcome=right_outcome, candidate=None)
-        artifact = _producer_evaluate(options, lambda _: deepcopy(outputs))
+        receipts = []
+
+        def scripted_outputs(arguments):
+            prepared = prepare_reviewed_decoder_generation_inputs(arguments, source_contexts=source_contexts,
+                expected_source_contexts_sha256=context_sha, tokenizer=tokenizer,
+                max_source_tokens=max_source_tokens)
+            receipts.append(prepared["receipt"])
+            return deepcopy(outputs)
+
+        artifact = _producer_evaluate(options, scripted_outputs)
+        receipt, = receipts
         offered = artifact.to_dict()
         payload = offered["compiler_artifact"]["reviewed_source_span_producer_evaluation"]
         config = payload["configuration"]
-        receipt = {
-            "schema": "reviewed-decoder-generation-input-receipt/v1",
-            "profile": "source-only-reviewed-decoder-generation-inputs/v1",
-            "source_profile": source_profile, "record_count": len(rows), "supplied_examples": "empty_only",
-            **dict.fromkeys(("semantic_selection_supported", "source_facts_authenticated",
-                "current_admission_replayed", "backend_execution_authorized", "target_access_performed",
-                "training_stage_access_performed", "proof_authority", "corpus_admitted"), False),
-            "source_arguments_sha256": config["producer_arguments_sha256"], "source_contexts_sha256": context_sha,
-            "selection_context_sha256": _producer_digest(selection), "row_commitments": commitments,
-            "prepared_records_sha256": "5" * 64, "max_source_tokens": config["input_profile"]["max_source_tokens"],
-            "tokenizer_contract": {"schema": "reviewed-decoder-tokenizer-contract/v2",
-                                   "vocab_size": 3, "bos_token_id": 0, "eos_token_id": 1},
-        }
         commitment = {
             "schema": "reviewed-decoder-source-producer-policy/v2",
             "backend_identity": {"backend_id": config["checkpoint_declarations"]["decoder"]["id"],
@@ -2020,21 +2024,22 @@ def reviewed_source_contrast_controls():
                 "target_codec": "complete-reviewed-norm-json/v2", "source_conditioned": True, "pretrained": False},
             "assets": [model], "model_checkpoint": model, "optimizer_checkpoint": optimizer,
             "source_contexts_sha256": context_sha, "admission_inputs_sha256": payload["admission_before"]["admission_inputs_sha256"],
-            "max_source_tokens": receipt["max_source_tokens"], "max_output_tokens": 3,
+            "max_source_tokens": receipt["max_source_tokens"], "max_output_tokens": max_output_tokens,
             "operation": config["operation"], "training_requested": False, "restore_requested": False,
             "source_sha256": source_code, "exposure_sha256": config["input_sha256s"]["exposure"],
             "supplied_context_supported": "empty_permitted_and_retrieved_only", "admission_profile": admission_profile,
         }
-        traces = {
-            "complete": ([0, 2, 1], None),
-            "incomplete": ([0, 2, 2], "output_limit_without_eos"),
-            "invalid": ([0, 2, 1], "invalid_complete_norm_json"),
-        }
         raw = []
         for row, output in zip(rows, outputs, strict=True):
-            tokens, reason = traces[output["outcome"]]
-            text = (_canonical_json(output["candidate"]) if output["outcome"] == "complete"
-                    else "fictional invalid generation" if output["outcome"] == "invalid" else None)
+            if output["outcome"] == "incomplete":
+                text, reason = None, "output_limit_without_eos"
+                tokens = [bos, *(tokenizer.encode("x") * (max_output_tokens - 1))]
+            elif output["outcome"] == "complete":
+                text, reason = _canonical_json(output["candidate"]), None
+                tokens = [bos, *tokenizer.encode(text), eos]
+            else:
+                text, reason = "fictional invalid generation", "invalid_complete_norm_json"
+                tokens = [bos, *tokenizer.encode(text), eos]
             raw.append({**output, "unit_id": row["unit_id"], "generated_token_ids": tokens,
                         "generated_text": text, "reason": reason})
         offered["metadata"]["source_generation_observation"] = {
@@ -2130,8 +2135,12 @@ def test_reviewed_source_contrast_refuses_unjoined_pairs_or_changed_saved_eviden
 
 @pytest.mark.parametrize("wire_kind", ["own-canonical", "other-canonical", "noncanonical"])
 def test_reviewed_source_contrast_checks_the_observed_invalid_wire(
-        reviewed_source_contrast_controls, wire_kind):
+        reviewed_source_contrast_controls, wire_kind, monkeypatch):
+    import builtins
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_evaluation_cache import _canonical_json
+    from tests.unit.optimizers.logic_theorem_optimizer.test_autoencoder_training_worker import (
+        _CompleteReviewedByteTokenizer,
+    )
 
     original = reviewed_source_contrast_controls["invalid"]
     offered = original.to_dict()
@@ -2142,9 +2151,21 @@ def test_reviewed_source_contrast_checks_the_observed_invalid_wire(
     invalid["generated_text"] = _canonical_json(reference)
     if wire_kind == "noncanonical":
         invalid["generated_text"] += "\n"
+    tokenizer = _CompleteReviewedByteTokenizer()
+    invalid["generated_token_ids"] = [tokenizer.bos_token_id,
+        *tokenizer.encode(invalid["generated_text"]), tokenizer.eos_token_id]
     artifact = _reseal_reviewed_retention(original, offered)
     _, pairs, pins = _reviewed_source_contrast_arguments(artifact)
 
+    original_import = builtins.__import__
+
+    def metadata_only(name, *args, **kwargs):
+        if (name.split(".", 1)[0] in ("torch", "transformers", "tokenizers")
+                or name.rsplit(".", 1)[-1] in ("autoencoder_training_worker", "training_cycle_inputs")):
+            pytest.fail("source contrast replay imported a generation owner")
+        return original_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", metadata_only)
     if wire_kind == "noncanonical":
         report = _producer_owner.evaluate_reviewed_source_contrasts(artifact, pairs, **pins)
         assert report["observation_outcome_counts"]["invalid"] == 1

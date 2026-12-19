@@ -1563,6 +1563,8 @@ class LegalProofCache:
 
             index_stamp = self._disk_index_stamp
             record = self._get_record(cid)
+            if not self._legacy_index_allowed():
+                raise LegalProofCacheError("proof index policy changed during selection")
             if (_entry_generation(path) != generation
                     or self._current_disk_index_stamp() != index_stamp):
                 self._disk_selectors_need_reload = True

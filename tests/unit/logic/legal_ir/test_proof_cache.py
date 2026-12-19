@@ -6067,6 +6067,59 @@ def test_put_rechecks_committed_proofs_after_index_directory_sync(
 
 
 @pytest.mark.parametrize("lookup", ("profile", "source", "source-profile"))
+@pytest.mark.parametrize("policy_change", ("promoted", "export-only", "unavailable"))
+def test_warm_disk_selector_rechecks_authority_after_proof_replay(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, lookup: str, policy_change: str,
+) -> None:
+    class Policy(_ShadowObservation):
+        observed_mode = "dual"
+
+        @property
+        def mode(self):
+            if self.observed_mode == "unavailable":
+                raise RuntimeError("authority state unreadable")
+            return self.observed_mode
+
+    selected, _, receipt, _, context = _bound_record()
+    writer = LegalProofCache(root=tmp_path)
+    writer.put(selected)
+    reader = LegalProofCache(root=tmp_path)
+    policy = Policy()
+    reader.bind_authority_repository(policy)
+
+    def select():
+        if lookup == "profile":
+            return reader.get_by_profile(selected.profile)
+        profile = selected.profile if lookup == "source-profile" else None
+        return reader.get_by_source_digest(selected.source_digest, profile=profile)
+
+    assert select().theorem_receipt_results(expected_context=context) == (receipt,)
+    before = reader.stats()
+    index = tmp_path / "index.json"
+    proof = tmp_path / "records" / f"{selected.content_cid}.json"
+    saved_index, saved_proof = index.read_bytes(), proof.read_bytes()
+    verify = LegalProofRecord.verify_integrity
+
+    def change_policy_after_replay(record):
+        verified = verify(record)
+        if record.content_cid == selected.content_cid:
+            policy.observed_mode = policy_change
+        return verified
+
+    with monkeypatch.context() as patch:
+        patch.setattr(LegalProofRecord, "verify_integrity", change_policy_after_replay)
+        with pytest.raises(LegalProofCacheError, match="proof index policy"):
+            select()
+
+    assert policy.observed_mode == policy_change
+    assert reader.stats() == before
+    assert index.read_bytes() == saved_index and proof.read_bytes() == saved_proof
+    assert reader.get(selected.content_cid).theorem_receipt_results(expected_context=context) == (receipt,)
+    policy.observed_mode = "dual"
+    assert select().theorem_receipt_results(expected_context=context) == (receipt,)
+
+
+@pytest.mark.parametrize("lookup", ("profile", "source", "source-profile"))
 @pytest.mark.parametrize("change", ("stable", "missing", "replacement", "identical", "during-replay"))
 def test_warm_disk_selector_rechecks_selected_file_without_index_change(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, lookup: str, change: str,

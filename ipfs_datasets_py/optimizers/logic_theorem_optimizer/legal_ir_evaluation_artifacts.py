@@ -2344,10 +2344,12 @@ def _check_reviewed_generation_terminal(item, *, vocab, bos, eos, max_output_tok
              "invalid output contradicts its terminal or transport evidence")
 
 
+# The saved wire uses the producer's 32 MiB reviewed artifact bound.
+_MAX_SAVED_REVIEWED_ARTIFACT_BYTES: Final = 32 * 1024**2
+
+
 def _check_observed_tokenizer_contract(tokenizer, *, scope):
     """Validate the closed saved pipeline contract and return its token IDs."""
-    from ipfs_datasets_py.logic.autoformal.training_cycle_inputs import MAX_REVIEWED_ARTIFACT_BYTES
-
     if (set(tokenizer) != {"schema", "vocab_size", "bos_token_id", "eos_token_id",
                            "pipeline_kind", "pipeline_sha256", "pipeline_bytes"}
             or tokenizer["schema"] != "reviewed-decoder-tokenizer-contract/v2"
@@ -2355,7 +2357,7 @@ def _check_observed_tokenizer_contract(tokenizer, *, scope):
             or type(tokenizer["pipeline_sha256"]) is not str
             or re.fullmatch(r"[0-9a-f]{64}", tokenizer["pipeline_sha256"]) is None
             or type(tokenizer["pipeline_bytes"]) is not int
-            or not 0 < tokenizer["pipeline_bytes"] <= MAX_REVIEWED_ARTIFACT_BYTES):
+            or not 0 < tokenizer["pipeline_bytes"] <= _MAX_SAVED_REVIEWED_ARTIFACT_BYTES):
         raise InvalidEvaluationArtifactError(scope + " requires the saved tokenizer contract")
     vocab, bos, eos = (tokenizer[field] for field in ("vocab_size", "bos_token_id", "eos_token_id"))
     if (type(vocab) is not int or not 3 <= vocab <= 2**31
@@ -2830,6 +2832,7 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
                                              expected_after_sha256, cache_source_epoch_profile,
                                              llama_cache_profiles, qwen_source_conditioning_profiles=False,
                                              matched_context_inputs=None, compact_panel=None):
+    import json
     from hashlib import sha256
     from ipfs_datasets_py.logic.autoformal.legal_norm_content_adjudication_v1 import REVIEWED_USES
     from .legal_ir_semantic_metrics import (
@@ -2841,7 +2844,7 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
     from .legal_span_consumer_binding import (REVIEWED_HELDOUT_EXPOSURE, REVIEWED_HELDOUT_PURPOSE,
         REVIEWED_SCHEMA, REVIEWED_PROFILE, REVIEWED_V3_SCHEMA, REVIEWED_V3_PROFILE,
         REVIEWED_HELDOUT_CONTEXT_PURPOSE, REVIEWED_HELDOUT_CONTEXT_PROFILE,
-        REVIEWED_V3_HELDOUT_CONTEXT_PURPOSE, REVIEWED_V3_HELDOUT_CONTEXT_PROFILE)
+        REVIEWED_V3_HELDOUT_CONTEXT_PURPOSE, REVIEWED_V3_HELDOUT_CONTEXT_PROFILE, _preflight)
 
     def require(condition, message):
         if not condition:
@@ -3562,19 +3565,24 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
                 require(item["outcome"] == "complete" or item["candidate"] is None,
                         scope + " requires null non-complete candidates")
                 if item["reason"] == "invalid_complete_norm_json":
-                    from ipfs_datasets_py.logic.autoformal.training_cycle_inputs import (
-                        _reviewed_json, assemble_reviewed_decoder_digest_omitted_target,
-                    )
-
                     text = item["generated_text"]
                     try:
                         if digest_omitted_generation:
+                            from ipfs_datasets_py.logic.autoformal.training_cycle_inputs import (
+                                assemble_reviewed_decoder_digest_omitted_target,
+                            )
+
                             assemble_reviewed_decoder_digest_omitted_target(
                                 text, target_codec=identity["target_codec"],
                             )
                             complete_norm = True
                         else:
-                            complete_norm = _complete_norm_payload_shape(_reviewed_json(text.encode("utf-8")))
+                            wire = text.encode("utf-8")
+                            complete_norm = False
+                            if len(wire) <= _MAX_SAVED_REVIEWED_ARTIFACT_BYTES:
+                                candidate = json.loads(text)
+                                # Exact canonical replay also rejects duplicate keys.
+                                complete_norm = _preflight(candidate) == wire and _complete_norm_payload_shape(candidate)
                     except (ValueError, TypeError, RecursionError):
                         complete_norm = False
                     require(not complete_norm, scope + " saved invalid output is a complete canonical norm")

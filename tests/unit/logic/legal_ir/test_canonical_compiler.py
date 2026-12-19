@@ -1702,6 +1702,11 @@ def test_nontext_or_empty_raw_qualifier_cannot_fall_through_to_value(marker, raw
     "The clerk may file notice only if emergency.",
     "The clerk may only file notice if emergency.",
     "Only if emergency, the clerk may file notice.",
+    "The clerk must file notice if, and only if, emergency.",
+    "The clerk must file notice, if, and only if, emergency.",
+    "The clerk must file notice if—and only if—emergency.",
+    "If, and only if, emergency, the clerk must file notice.",
+    "As a condition of retaining a record, the clerk must file notice.",
 ])
 def test_unrepresented_condition_direction_abstains_in_default_and_partial_modes(source):
     vocabulary = _vocabulary(actors=("clerk",), actions=("file",), objects=("notice",),
@@ -1947,6 +1952,9 @@ def test_flat_compiler_refuses_unrepresented_condition_operator(source):
     ("The agency must file notice as long as emergency", "; "),
     ("As long as emergency, the agency must file notice", ". "),
     ("Whether or not emergency, the agency must file notice", ". "),
+    ("The agency must file notice if, and only if, emergency", ". "),
+    ("If, and only if, emergency, the agency must file notice", ". "),
+    ("As a condition of retaining a record, the agency must file notice", ". "),
     ("The agency shall be deemed to file notice", ". "),
     ("The agency shall be deemed to file notice", "; "),
 ])
@@ -2010,6 +2018,23 @@ def test_condition_operator_controls_keep_plain_conditions_and_literal_titles(
         CanonicalRule("P", "agency", "file", object_atom, conditions=conditions),
     )
     assert not result.unsupported_semantics
+
+
+@pytest.mark.parametrize("title", ["if, and only if, emergency", "as a condition of retaining a record"])
+def test_quoted_condition_markers_roundtrip_as_literal_titles(title):
+    from ipfs_datasets_py.logic.legal_ir.canonical_decompiler import SourceWithheldCanonicalDecompiler
+
+    object_atom = f'a notice titled "{title}"'
+    expected = CanonicalRoundTripIR((CanonicalRule("O", "agency", "file", object_atom),))
+    rendered = SourceWithheldCanonicalDecompiler().decompile(DecompilerRequest(expected, "quoted-title"))
+    assert rendered.status is OperationStatus.SUCCESS
+    assert rendered.text == f"Agency must file {object_atom}."
+    result = TypedDeonticCanonicalCompiler().compile(_request(
+        rendered.text, vocabulary=_vocabulary(objects=(object_atom,)),
+    ))
+    assert result.status is OperationStatus.SUCCESS
+    assert result.canonical_ir == expected
+    assert result.unsupported_semantics == ()
 
 
 @pytest.mark.parametrize("object_atom", ["notice", "zero_notice", "a_notice"])

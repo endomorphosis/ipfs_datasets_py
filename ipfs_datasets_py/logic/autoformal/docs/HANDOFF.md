@@ -13700,6 +13700,14 @@ Saved held-out retention recomputes the exact ordered exposure commitment from b
 
 Canonical-body EOS now reports the same decoded text that passed the existing codec check and selected the terminal token. A second tokenizer callback can no longer replace the body or invalidate it after EOS selection. Two scripted regressions reproduce both outcomes, and all 25 selected terminal, wire and time-budget controls pass locally.
 
+The physical V4 HTML release checks a selected schema-bearing viewer row's declared official source URL against the reviewed source. Matching URLs, omitted URLs, and null URLs remain supported. The identity-text profile continues to bind its reviewed raw source checksum.
+
+A warm disk-backed proof lookup checks legacy index policy again after replay. If the authority moved or cannot be read, the lookup refuses without counting a hit. Exact content-ID replay remains available.
+
+The canonical compiler now withholds a duty when an explicit condition-of clause or a comma- or dash-punctuated biconditional would otherwise disappear from its typed IR. The shared guard associates a clipped biconditional with the adjacent predicate. Quoted titles still round-trip literally, and explicit partial mode retains independent rules. Compiler projection v37 preserves the existing flat condition model.
+
+The saved held-out evaluator checks the full tokenizer contract and exact canonical full-wire invalid outputs without importing generation code. The signed fictional source-contrast controls now prepare their tokenizer and row receipts through the maintained source-only input owner and record matching output tokens. The baseline reproduced eleven failures and five passing refusal controls. All 110 selected local tests then passed, including canonical payloads falsely marked invalid, ordered held-out exposures, and matched Qwen and Llama context controls.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer
