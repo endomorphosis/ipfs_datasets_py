@@ -2495,6 +2495,8 @@ def test_official_file_assessment_opt_in_reports_source_response_readiness(
         "status": status,
         "source_dependencies_current_under_selected_observations": dependencies_current,
         "source_adjudication_pending": True,
+        "source_review_trust_mode": trust_mode,
+        "complete_source_adjudication_inputs_ready": case == "complete-selected-trust",
     }
     raw = output.read_bytes()
     if legacy_summary is not None:

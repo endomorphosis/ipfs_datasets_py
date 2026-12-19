@@ -655,6 +655,15 @@ for the interpretation and each dependency in a current reuse context.
 Keep each original digest spelling. A historical entry with mutable
 revision labels remains readable for inspection and earns no coverage.
 
+When restoring a backup, keep each supplied artifact and record CID and
+digest intact. Older records may omit these fields. The reader computes
+missing addresses from the underlying evidence and checks every supplied
+address. An empty string, null or a value of the wrong type in an address
+field stops the read. Migration quarantines a malformed bound record.
+Retrieve the original bytes instead of deleting a damaged field.
+A legacy record can still omit its jurisdiction or use null or empty text.
+Receipt and binding lists must be arrays when supplied in JSON.
+
 After moving proof authority to the database, use an exact content ID
 to inspect a historical record. Exporting a compatibility snapshot keeps
 the current profile and source selections, even after that read. An

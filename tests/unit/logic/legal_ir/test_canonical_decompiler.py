@@ -2138,3 +2138,48 @@ def test_source_withheld_approval_necessity_preserves_scope_boundary(
             expected.extend(("if", conditions[0]))
         assert result.status is OperationStatus.SUCCESS and receipt is not None
         assert result.text == " ".join(expected).replace("_", " ") + "."
+
+
+@pytest.mark.parametrize("calendar_profile", [False, True], ids=("frozen", "named-calendar"))
+@pytest.mark.parametrize(("action", "object_atom", "accepted"), [
+    pytest.param("detail", "up_to_three_officers", False, id="open-ceiling"),
+    pytest.param("detail", "only_three_officers", False, id="exclusive-count"),
+    pytest.param("detail", "between_two_and_four_officers", False, id="range"),
+    pytest.param("file", "a_packet_containing_at_least_two_reports", False, id="nested-count"),
+    pytest.param("detail_up_to", "three_officers", False, id="crosses-action-object"),
+    pytest.param("detail", "at_most_three_officers", True, id="single-upper-bound"),
+    pytest.param("detail", "exactly_three_officers", True, id="single-exact-count"),
+    pytest.param("detail", "no_officers", True, id="zero-count"),
+    pytest.param("file", "a_guide_titled_\"Up_To_Three_Officers\"", True, id="quoted-count"),
+    pytest.param("file", "a_guide_for_officers", True, id="ordinary-noun"),
+])
+def test_counted_predicate_uses_the_same_flat_boundary_in_both_directions(
+        calendar_profile, action, object_atom, accepted):
+    from ipfs_datasets_py.logic.legal_ir.canonical_compiler import TypedDeonticCanonicalCompiler
+
+    rule = CanonicalRule("P", "the_agency", action, object_atom)
+    ir = CanonicalRoundTripIR((rule,))
+    request = _calendar_request(ir) if calendar_profile else _request(rule)
+    text = f"The agency may {action.replace('_', ' ')} {object_atom.replace('_', ' ')}."
+    vocabulary = CanonicalAtomVocabulary(
+        actors=("the_agency",), actions=(action,), objects=(object_atom,),
+    )
+
+    forward = TypedDeonticCanonicalCompiler().compile(
+        CompilerRequest(text, "counted-boundary", atom_vocabulary=vocabulary)
+    )
+    inverse, receipt = SourceWithheldCanonicalDecompiler(profile=request.profile).decompile_with_receipt(request)
+    if accepted:
+        assert forward.status is inverse.status is OperationStatus.SUCCESS
+        assert forward.canonical_ir == ir
+        assert inverse.text == text and receipt is not None
+    else:
+        assert forward.status is OperationStatus.ABSTAINED
+        assert forward.canonical_ir is None
+        assert "typed_deontic.unrepresented_cardinality" in [issue.code for issue in forward.unsupported_semantics]
+        if inverse.status is OperationStatus.SUCCESS:
+            assert inverse.text == text and receipt is not None
+        assert inverse.status is OperationStatus.ABSTAINED
+        assert inverse.error.code is CanonicalErrorCode.UNSUPPORTED_SEMANTICS
+        assert inverse.error.details == {"facet": "rule", "delimiter": "unrepresented_cardinality"}
+        assert inverse.text is inverse.text_cid is None and inverse.component_trace == () and receipt is None

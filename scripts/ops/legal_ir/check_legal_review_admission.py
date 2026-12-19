@@ -522,16 +522,23 @@ def _source_response_readiness(report):
     else:
         status = "complete_authenticated_answers"
 
-    records = report["records"]
-    dependencies_current = bool(records) and all(
-        "required_dependency_closure_not_current"
-        not in group["raw_source_assessment_record"]["assessment"]["blockers"]
-        for group in records
+    assessments = [group["raw_source_assessment_record"]["assessment"] for group in report["records"]]
+    dependencies_current = bool(assessments) and all(
+        "required_dependency_closure_not_current" not in assessment["blockers"]
+        for assessment in assessments
     )
+    # Every group in this assessment uses the same selected source registry.
+    trust_mode = assessments[0]["trust_mode"] if assessments else None
     return {
         "status": status,
         "source_dependencies_current_under_selected_observations": dependencies_current,
         "source_adjudication_pending": bool(counts["pending_adjudication_slots"]),
+        "source_review_trust_mode": trust_mode,
+        "complete_source_adjudication_inputs_ready": (
+            status == "complete_authenticated_answers"
+            and dependencies_current
+            and trust_mode == "external_pinned_trust"
+        ),
     }
 
 
@@ -555,7 +562,7 @@ def _assess_official_source_response_files(argv):
                         default="assessment", help="write the report or its exact private adjudication replay inputs")
     parser.add_argument(
         "--include-response-readiness", action="store_true",
-        help="include typed answer coverage, source dependency observations and pending adjudication in stdout",
+        help="include typed answer coverage, source trust, dependency observations and adjudication input readiness",
     )
     args = parser.parse_args(argv)
 

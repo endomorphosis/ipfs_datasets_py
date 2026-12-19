@@ -330,7 +330,22 @@ def _require_unambiguous_clause_boundaries(sentence: str, parts: list[tuple[str,
         )
     # Use the inverse compiler's check with the action available from this rule.
     # Its explicit sequence markers also catch a second verb outside that vocabulary.
-    from .canonical_compiler import _unrepresented_action_coordination
+    from .canonical_compiler import (
+        _has_cardinality,
+        _is_direct_counted_object,
+        _unrepresented_action_coordination,
+    )
+
+    verb, _, direct_object = predicate.partition(" ")
+    # Keep literal decimal rendering without treating a continuous amount
+    # as a counted set. An independent cardinal cue still needs the grammar.
+    if _has_cardinality(predicate, direct_object, allow_literal_decimal=True) and (
+        verb != action or not _is_direct_counted_object(direct_object)
+    ):
+        raise _UnsupportedQualifierSurface(
+            "rule", "unrepresented_cardinality",
+            message="The flat rule can render a count only on the complete direct object of its verb.",
+        )
 
     if _unrepresented_action_coordination(predicate, (action,)):
         raise _UnsupportedQualifierSurface(

@@ -42430,6 +42430,17 @@
       "required_for_catalog_check": false,
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY",
       "scope": "Constrained token selection, compact context comparison, and fictional legal fidelity/replay."
+    },
+    {
+      "evidence_ordinal": 763,
+      "id": "legalir-source-readiness-counted-and-compact-20261219",
+      "path": "/home/barberb/codex-recovery/2026-12-16/qualified-source-readiness-counted-context-LID0ER9n/legalir-source-readiness-counted-and-compact-20261219.json",
+      "observed_bytes": 12636,
+      "observed_sha256": "9052dd7bbf6d410cfb1b1b83f03d455c378ee5da83df8b91e91e3ee275694882",
+      "root": "artifact_workspace",
+      "required_for_catalog_check": false,
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY",
+      "scope": "Source response readiness, counted-object fidelity, and matched compact decoder observations."
     }
   ]
 }
