@@ -9191,6 +9191,30 @@ def test_source_bound_nested_installed_lean_rechecks_governing_dependency(
         with pytest.raises(dependencies.GraphDependencyError, match="observations must account for every artifact"):
             release.observe_reviewed_source_bound_native_component_v1(
                 handle, packet, *operands, current_review=omitted, **kwargs)
+        if hasattr(sys, "monitoring"):
+            monitor = sys.monitoring
+            observer = release.observe_reviewed_source_bound_native_component_v1
+            tool = next(index for index in range(6) if monitor.get_tool(index) is None)
+            late = deepcopy(current_review)
+            changed_after_assessment = []
+
+            def on_call(code, offset, callee, first_arg):
+                if callee is release._reviewed_native_whole_project_coverage:
+                    late["observed_artifact_sha256s"][identity] = None
+                    changed_after_assessment.append(identity)
+
+            monitor.use_tool_id(tool, "late source dependency observation")
+            try:
+                monitor.register_callback(tool, monitor.events.CALL, on_call)
+                monitor.set_local_events(tool, observer.__code__, monitor.events.CALL)
+                with pytest.raises(release.ReleaseCoordinatorError,
+                                   match="current review selection changed during component observation"):
+                    observer(handle, packet, *operands, current_review=late, **kwargs)
+                assert changed_after_assessment == [identity]
+            finally:
+                monitor.set_local_events(tool, observer.__code__, 0)
+                monitor.register_callback(tool, monitor.events.CALL, None)
+                monitor.free_tool_id(tool)
         # The original observation remains reproducible as a historical control.
         return release.observe_reviewed_source_bound_native_component_v1(
             handle, packet, *operands, current_review=current_review, **kwargs)

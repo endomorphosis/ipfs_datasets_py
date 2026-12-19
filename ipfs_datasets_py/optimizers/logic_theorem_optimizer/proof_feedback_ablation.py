@@ -1000,6 +1000,30 @@ def _repeat_metric_deltas(
     return margins
 
 
+def _compiler_ir_family_regressed(
+    results: Sequence[ProofFeedbackAblationArmResult], candidate_arm: str, tolerance: float,
+) -> bool:
+    """Compare observed compiler loss within each repeat and held-out family."""
+    baselines = {row.repeat_index: row.view_family_metrics for row in results if row.arm == NO_FEEDBACK_ARM}
+    metric = "ir_cross_entropy_loss"
+    for candidate in results:
+        if candidate.arm != candidate_arm:
+            continue
+        baseline = baselines[candidate.repeat_index]
+        for family in LEGAL_IR_VIEW_FAMILIES:
+            before = baseline.get(family, {})
+            after = candidate.view_family_metrics.get(family, {})
+            if not all(
+                metric in (row.get("observed_metrics") or ())
+                and type(row.get(metric)) in (int, float) and math.isfinite(row[metric])
+                for row in (before, after)
+            ):
+                continue
+            if before[metric] - after[metric] < -tolerance:
+                return True
+    return False
+
+
 def _block_reasons(
     *,
     fixed_sample_set: bool,
@@ -1075,6 +1099,8 @@ def _block_reasons(
         if margin < -float(metric_tolerance):
             reasons.append("heldout_metric_regression")
             break
+    if _compiler_ir_family_regressed(results, candidate_arm, float(metric_tolerance)):
+        reasons.append("heldout_metric_regression")
     return tuple(dict.fromkeys(reasons))
 
 
