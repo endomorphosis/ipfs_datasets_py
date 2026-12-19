@@ -118,34 +118,45 @@ def test_citation_scope_keeps_unsupported_and_never_conflates_unbound_with_train
         p._scope_groups(manifest,{},[r["site"]],[decision],citations=True)
 
 
-def test_citation_proof_reward_rejects_assistance_foreign_roles_and_unchecked_tiles(monkeypatch):
+@pytest.mark.parametrize("finite",[False,True])
+def test_citation_proof_reward_rejects_assistance_foreign_roles_and_unchecked_tiles(monkeypatch,finite):
     from copy import deepcopy
     p = pr.pairs
-    r = _citation_example()
+    r = _citation_example("There may not be a hearing.",finite=True) if finite else _citation_example()
+    profile = "finite" if finite else "citation"
+    inspect = p.inspect_finite_prediction if finite else p.inspect_citation_prediction
+    bodies = p._FINITE_BODIES if finite else p._CITATION_BODIES
     model = dict(descriptor=dict(sha256="a"*64),training=dict(final_state_sha256="b"*64))
     def forecast(state,inputs,direction):
         value = r["term"] if direction=="encode" else r["wording"]
-        return [dict(generated=True,status="generated",input_sha256=pr.sha(x.encode()),value=value,profile="citation",
+        return [dict(generated=True,status="generated",input_sha256=pr.sha(x.encode()),value=value,profile=profile,
                      artifact_sha256="a"*64,state_sha256="b"*64,direction=direction,tile_status=["generated"],
                      target_access=False,teacher_forcing=False,fallback_used=False,
-                     cue_check=p.inspect_citation_prediction(r["wording"],r["term"])) for x in inputs]
-    monkeypatch.setattr(p,"predict_citations",forecast)
+                     cue_check=inspect(r["wording"],r["term"])) for x in inputs]
+    if finite:
+        def generate(state,key,inputs,direction,reading,*,batch,tiled):
+            assert key==profile and batch and tiled and reading is None
+            return forecast(state,inputs,direction)
+        monkeypatch.setattr(p,"_paired_inference",generate)
+    else:
+        monkeypatch.setattr(p,"predict_citations",forecast)
     monkeypatch.setattr(p,"_scope_loss",lambda *a:{})
-    design,obs,attempts,unit = pr._citation_policy_data([r],model,"f"*64)
+    design,obs,attempts,unit = pr._site_policy_data([r],model,"f"*64,finite=finite)
     assert design["enrolled"]==design["eligible"]==1 and len(unit["paths"])==5
-    assert {k:len(v.encode()) for k,v in p._CITATION_BODIES.items()}=={
+    assert {k:len(v.encode()) for k,v in bodies.items()}=={
         k:v["proof_utf8_bytes"] for k,v in attempts[0]["bindings"].items()}
+    foreign = (r["term"].replace(".leaveExistenceNegative",".leave") if finite else
+               r["term"].replace(".governing",".exception"))
     for key,value in (("teacher_forcing",True),("input_sha256","f"*64),("target_access",True),
-                      ("tile_status",[]),("cue_check",{}),("value",r["term"].replace(".governing",".exception"))):
+                      ("tile_status",[]),("cue_check",{}),("value",foreign)):
         changed = deepcopy(obs)
         changed["predictions"][0]["observations"]["encode"][key]=value
         with pytest.raises(ValueError):
-            pr._citation_attempts([r],changed)
+            pr._citation_attempts([r],changed,finite=finite)
     with pytest.raises(ValueError):
         pr._citation_proof_sample([dict(r,split="holdout")])
-    foreign = r["term"].replace(".governing",".exception")
     result = p._scope_scores(r,dict(encode=dict(value=foreign),decode=dict(value=r["wording"]),
-                                    through_lean=dict(value=r["wording"])),citations=True)
+                                    through_lean=dict(value=r["wording"])),citations=not finite,finite=finite)
     assert result["checks"]["cycle_without_relation"] and not result["checks"]["both"]
 
 

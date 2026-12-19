@@ -8588,24 +8588,34 @@ def _citation_proof_sample(train):
     return picked
 
 
-def _citation_attempts(rows,observations):
+def _citation_attempts(rows,observations,*,finite=False):
+    pairs._scope_schema(not finite,finite)
     require(observations["tiled"] is True and all(r["split"]=="train" for r in rows),
-            "expected tiled training references")
-    return _packet_attempts(rows,pairs._scope_matches(rows,observations,citations=True),pairs._citation_unit,
-                            pairs._CITATION_GOAL,pairs._CITATION_BODIES)
+            "expected tiled training sites")
+    return _packet_attempts(rows,pairs._scope_matches(rows,observations,citations=not finite,finite=finite),
+                            pairs._finite_unit if finite else pairs._citation_unit,
+                            pairs._CITATION_GOAL,pairs._FINITE_BODIES if finite else pairs._CITATION_BODIES)
 
 
 def _citation_policy_data(train,model,selection_sha256):
+    return _site_policy_data(train,model,selection_sha256,finite=False)
+
+
+def _site_policy_data(train,model,selection_sha256,*,finite):
+    """Fixed TRAIN sample and fixed statement. Vary only the checked proof body."""
+    pairs._scope_schema(not finite,finite)
+    bodies = pairs._FINITE_BODIES if finite else pairs._CITATION_BODIES
+    schema = "legal-uslm-finite-strategies/v1" if finite else "legal-uslm-reference-strategies/v1"
     sample = _citation_proof_sample(train)
-    observations = _scope_forecasts(model,sample,citations=True,tiled=True)
+    observations = _scope_forecasts(model,sample,citations=not finite,tiled=True,finite=finite)
     observations.pop("inference_seconds")
-    attempts,unit = _citation_attempts(sample,observations)
-    design = dict(schema="legal-uslm-reference-strategies/v1",selection_sha256=selection_sha256,
+    attempts,unit = _citation_attempts(sample,observations,finite=finite)
+    design = dict(schema=schema,selection_sha256=selection_sha256,
                   checkpoint_sha256=model["descriptor"]["sha256"],weights=model["training"]["final_state_sha256"],
                   attempts_sha256=sha(wire(attempts)),observations_sha256=sha(wire(observations)),
                   sample="TRAIN-fit ID digest order, four different texts per first role, at most 48",
                   enrolled=len(attempts),eligible=sum(a["both_exact"] for a in attempts),
-                  strategies=list(pairs._CITATION_BODIES),goal_sha256=sha(pairs._CITATION_GOAL.encode()),
+                  strategies=list(bodies),goal_sha256=sha(pairs._CITATION_GOAL.encode()),
                   readback_sha256=sha(unit["expected"]),holdout_read=False,canary_read=False,
                   independent_review_required=False,meaning_selected=False,semantic_updates=0)
     return design,observations,attempts,unit
