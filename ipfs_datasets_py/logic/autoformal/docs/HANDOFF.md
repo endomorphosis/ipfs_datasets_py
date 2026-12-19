@@ -13836,6 +13836,12 @@ Retained checked-corpus replay verifies the archived instance identity and defin
 
 Saved rich-context replay checks the byte length of the exact canonical context wire against the producer's 16 KiB limit before scoring. The same bytes supply the context digest. Local controls cover an oversized plain wire and valid shared transport.
 
+USLM proof feedback now replays the selected compile command and managed memory profile through the existing Lean verifier checks before accepting saved statement observations. The local controls vary the command, module, and memory allowance independently. The existing proof-feedback CI step selects the six software cases, which passed locally.
+
+Proof-feedback replay validates and copies each row before advancing the producer. A changed record under its original content identity is refused before replacement of the previous JSONL export.
+
+Reviewed alignment V2–V4 applies the selected split's near-duplicate grouping to the complete authenticated component, including governing definitions outside both numerical lanes. A held-out alias blocks objective readiness and leaves every mask zero. Valid training aliases remain eligible. The historical exact-only split behavior is preserved.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer

@@ -1108,7 +1108,10 @@ def test_reviewed_v4_train_requires_consistent_declared_split_jurisdiction(
 
 
 @pytest.mark.parametrize("version", ["v2", "v3", "v4"])
-@pytest.mark.parametrize("enrollment", ["protected_dependency", "train_dependency", "unrelated_protected"])
+@pytest.mark.parametrize("enrollment", [
+    "protected_dependency", "train_dependency", "unrelated_protected",
+    "protected_dependency_alias", "train_dependency_alias",
+])
 def test_reviewed_pair_masks_respect_enrolled_governing_definition(request, version, enrollment):
     from dataclasses import replace
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_eval_splits as splits
@@ -1123,15 +1126,29 @@ def test_reviewed_pair_masks_respect_enrolled_governing_definition(request, vers
     assert definition_id not in {endpoint["unit_id"] for side in ("source", "formal")
                                  for endpoint in body[side + "_endpoints"]}
     manifest = splits.LegalIRSplitManifest.from_mapping(inputs["split_manifest"])
+    source_text = ("Zebras migrate across grasslands." if enrollment == "unrelated_protected"
+                   else definition["source_text"])
+    if enrollment.endswith("_alias"):
+        source_text += "!"
+        metadata = {**manifest.metadata, "near_duplicate_jaccard_threshold": 0.82,
+                    "campaign_split_profile": splits.DEDUPLICATED_CAMPAIGN_SPLIT_PROFILE}
+        texts = {splits._content_hash(unit["source_text"]): unit["source_text"]
+                 for admission in inputs["endpoint_admissions"].values() for unit in admission["report"]["units"]}
+        manifest = replace(manifest, metadata=metadata, examples=tuple(
+            replace(sample, token_fingerprint=splits.legal_ir_split_source_fingerprint(
+                texts[sample.content_hash], metadata=metadata)[1]) for sample in manifest.examples))
+        definition_hash, definition_fingerprint = splits.legal_ir_split_source_fingerprint(
+            definition["source_text"], metadata=metadata)
+        alias_hash, alias_fingerprint = splits.legal_ir_split_source_fingerprint(source_text, metadata=metadata)
+        assert definition_hash != alias_hash and definition_fingerprint == alias_fingerprint and alias_fingerprint
     example = splits.LegalIRSplitExample.from_sample({
         "sample_id": "fixture:enrolled-source-outside-endpoint-lanes",
-        "source_text": ("Zebras migrate across grasslands." if enrollment == "unrelated_protected"
-                        else definition["source_text"]),
+        "source_text": source_text,
         "lineage_group_id": "fixture:independently-enrolled-lineage",
         "jurisdiction": definition["canonical_ir"]["governing_context"]["jurisdiction"],
     })
     assert example.content_hash not in {sample.content_hash for sample in manifest.examples}
-    partition = "train" if enrollment == "train_dependency" else "holdout"
+    partition = "train" if enrollment.startswith("train_dependency") else "holdout"
     manifest = replace(manifest, examples=(*manifest.examples, example),
                        assignments={**manifest.assignments, example.sample_id: partition})
     assert manifest.guard_result().passed
@@ -1151,7 +1168,7 @@ def test_reviewed_pair_masks_respect_enrolled_governing_definition(request, vers
     assert report["review_authority"]["review_prerequisites_satisfied_under_selected_trust"] is True
     assert not any(report["current_endpoint_blockers"].values())
     assert report["model_executed"] is report["training_executed"] is False
-    if enrollment == "protected_dependency":
+    if enrollment.startswith("protected_dependency"):
         assert report["reviewed_objective_mask_ready"] is False
         assert "reviewed_component_source_outside_training_split" in report["objective_blockers"]
         assert not any(map(any, report["objective_positive_mask"]))

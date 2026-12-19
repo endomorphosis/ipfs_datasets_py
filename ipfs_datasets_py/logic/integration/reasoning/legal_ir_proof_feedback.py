@@ -1626,7 +1626,10 @@ class ProofFeedbackReplay:
 
     @classmethod
     def create(cls, records: Iterable[LegalIRProofFeedbackRecord]) -> "ProofFeedbackReplay":
-        ordered = tuple(sorted(records, key=lambda record: record.record_id))
+        # Validate and detach each record before advancing the producer.
+        # The replay ID and any later export must use these checked records.
+        checked = (LegalIRProofFeedbackRecord.from_dict(record.to_dict()) for record in records)
+        ordered = tuple(sorted(checked, key=lambda record: record.record_id))
         if len({record.record_id for record in ordered}) != len(ordered):
             raise ProofFeedbackIntegrityError("a replay cannot contain duplicate record IDs")
         payload = {

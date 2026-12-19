@@ -570,6 +570,40 @@ def _fictional_ground_backend(tmp_path, reject=()):
     return backend, executable
 
 
+@pytest.mark.parametrize("profile", ["plain", "managed", "version-only", "missing-command",
+                                     "wrong-memory", "wasm-module"])
+def test_statement_observation_requires_selected_native_compiler_profile(tmp_path, profile):
+    probe = pr.problem(row(), row()["term"], cohort_sha256="a" * 64)
+    backend, _ = _fictional_ground_backend(tmp_path)
+    outcome = pr.check_statement(probe, backend)
+    receipt = outcome.receipt
+    assert receipt.accepted
+    toolchain = receipt.toolchain
+    if profile in ("managed", "wrong-memory"):
+        memory = outcome.request.bounds.max_memory_bytes
+        selected = pr.lean._managed_profile(1, 1, memory + (profile == "wrong-memory"))
+        toolchain = replace(toolchain,
+                            command_template="{lean} -s65536 -j1 --json {source_file}",
+                            metadata={**toolchain.metadata.to_dict(), "native_resource_profile": selected})
+    elif profile == "version-only":
+        toolchain = replace(toolchain, command_template="{lean} --version")
+    elif profile == "missing-command":
+        toolchain = replace(toolchain, command_template="")
+    elif profile == "wasm-module":
+        toolchain = replace(toolchain, module_id="lean4-wasm")
+
+    # Replay a self-consistent receipt with the selected source and proposition.
+    # Only the independently selected compiler operation and memory are varied.
+    saved = replace(receipt, toolchain=toolchain).to_dict()
+    replayed = pr.lean.LeanKernelReceipt.from_dict(saved)
+    observed = dict(submitted=probe.generate(pr.STRATEGIES["product"]), proposition=probe.statement)
+    if profile in ("plain", "managed"):
+        pr._checked(replayed, **observed)
+    else:
+        with pytest.raises(ValueError, match="selected Native compiler profile"):
+            pr._checked(replayed, **observed)
+
+
 @pytest.mark.parametrize("change", [
     "none", "selected-limit", "other-probe", "other-profile", "request-digest",
     "source-binding", "capability", "interface", "result-id", "backend-version",

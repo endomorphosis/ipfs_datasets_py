@@ -162,6 +162,10 @@ def _checked(receipt, *, submitted, proposition):
             and receipt.toolchain.metadata.get("verification_profile") == lean.LEAN_KERNEL_VERIFICATION_PROFILE
             and receipt.axiom_report.axioms == (),
             "expected an axiom-free current profile native check for the exact statement")
+    toolchain = receipt.toolchain
+    require(toolchain.command_template and lean._native_compiler_profile_matches(toolchain)
+            and lean._managed_profile_matches(toolchain.metadata, _bounds().max_memory_bytes),
+            "expected the selected Native compiler profile for proof feedback")
 
 
 def context_for(probe, bootstrap):
