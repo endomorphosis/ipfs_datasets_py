@@ -29443,6 +29443,10 @@ def _feedback_guard_block_reason(
         entries = current.items() if isinstance(current, Mapping) else enumerate(current)
         for key, value in entries:
             name = str(key).lower()
+            # Eligibility can veto learning even when reported after the
+            # feature sample. It never supplies trust by itself.
+            if name == "eligible_for_training" and value is not True:
+                return "feedback_rejected"
             if name in {"rejected", "draft_rejected", "report_only"}:
                 if _trusted_guidance_bool(value) is not False:
                     return "feedback_rejected"

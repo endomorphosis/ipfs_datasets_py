@@ -37,6 +37,14 @@ training paths. Offline replay of a saved fictional Lean result kept
 its record ID, selected it only for HOLDOUT and rejected six altered
 copies through the mapping, JSON and JSONL readers.
 
+Check the full Hammer report and its nested observations if a trusted
+sample does not update. A refusal can occur beyond the feature selection
+limit. The local Hammer and proof-feedback check includes the direct
+guidance and trusted feature tests. Before the fix, 14 fictional cases
+changed weights despite a refusal or malformed flag, and four more
+exposed features as trusted. The regression tests also check that a
+separate eligible item still updates once.
+
 ## Check restored proofs before resuming cache writes
 
 If a cache write reports a changed file, keep both backups. Reopen the
