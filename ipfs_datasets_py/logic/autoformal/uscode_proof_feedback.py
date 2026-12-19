@@ -11,6 +11,9 @@ from dataclasses import dataclass
 import json
 from pathlib import Path
 
+from .corpus_index import (
+    _BRANCH_INPUTS, _BRANCH_FORECASTS, _BRANCH_PROTOCOL, _branch_match, _branch_forecast_index,
+)
 from . import uscode_roundtrip as pairs
 from .uscode_uslm import require, file_sha, sha, wire
 from ..formalization import compiler as comp, views
@@ -6844,63 +6847,6 @@ def train_enumerations(*,partitions,out,**local):
 _GROUP_CHECK = "legal-uslm-group-readback/v1"
 _COLLECTION_ITEMS = "8f38f057e48cedf273ae5adb96264292e83c19dd624ef83d3ed336fd19bd86f0"
 _COLLECTION_NOMINALS = "92481b77f0852e13b5fa37cd90f87297abf5ad11d6780489da80f17fa8106a36"
-
-
-_BRANCH_INPUTS = "5a5374fb9302111225e866409085c615b27b67a6fbee03fe5a0c7269e4351cfd"
-_BRANCH_FORECASTS = "aec3d267ad23f71e06ebdfca0dac5ec47bba86882e0c0370356f68b9d864800b"
-_BRANCH_PROTOCOL = "802c4ac45ca4129fb71f78a11d21bd847292715d7e5fd4c83ba30e8aa200193b"
-
-
-def _branch_forecast_index(directory):
-    """Pinned observations from the frozen collection model, including incomplete and inconsistent views."""
-    from . import uscode_definitions as d
-
-    summary = d._pinned_json(directory/"summary.json",_BRANCH_FORECASTS)
-    lock = d._pinned_json(directory/"protocol.json",_BRANCH_PROTOCOL)
-    require(summary["protocol"] == _BRANCH_PROTOCOL and lock["anchor"] == _BRANCH_INPUTS and
-            lock["profile"] == "collection" and lock["target_access"] is lock["training"] is False,
-            "wrong branch model or batch plan")
-    index = {}
-    for label in lock["order"]:
-        name = label or "unbound"
-        path, report = directory/(name+".jsonl"), summary["splits"][name]
-        require(path == path.resolve() and file_sha(path) == report["sha256"], "changed branch predictions")
-        start = len(index)
-        with path.open("rb") as f:
-            for line in f:
-                item = json.loads(line)
-                require(item["split"] == label and item["lock"] == _BRANCH_PROTOCOL
-                        and item["id"] not in index and line == wire(item), "wrong branch stratum")
-                index[item["id"]] = item
-        require(len(index)-start == report["counts"]["roots"], "incomplete branch prediction stratum")
-    return index,summary,lock
-
-
-def _branch_match(row, forecast):
-    """Verify exact term and exact wording independently. No credit for successful prose alone."""
-    require(row["id"]==forecast["id"] and row["split"]==forecast["split"]
-            and forecast["source_sha256"]==sha(wire(row)), "foreign branch prediction")
-    checks = forecast["checks"]
-    for key,expected in (("forward","reference_sha256"), ("reverse","text_sha256"),
-                         ("prose_cycle","text_sha256"), ("term_cycle","reference_sha256")):
-        present = (key in ("forward","reverse") or
-                   forecast["forward" if key=="prose_cycle" else "reverse"]["status"]=="generated")
-        require((key in forecast)==present, "missing or extra branch observation")
-        item = forecast.get(key,{})
-        exact = present and item["status"]=="generated" and item["output_sha256"]==row[expected]
-        require(checks[key] is exact, "mismatched branch comparison")
-        if present:
-            require(len(item["local"]) == sum(bool(r[0]) for r in row["layout"])
-                    and (not exact or all(v=="generated" for v in item["local"])),
-                    "missing branch view")
-            if not exact:
-                value = item["attempt"]
-                require((None if value is None else sha(value.encode())) == item["output_sha256"]
-                        and (value is not None)==(item["status"]=="generated"), "lost failed prediction")
-    require(checks["both"] is (checks["forward"] and checks["reverse"])
-            and checks["four"] is (checks["both"] and checks["term_cycle"] and checks["prose_cycle"]),
-            "branch outcome mismatch")
-    return checks["forward"]
 
 
 def _branch_population(directory, forecast, batch_size):

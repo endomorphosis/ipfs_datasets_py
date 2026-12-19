@@ -2744,6 +2744,282 @@ def _provision_entries(root):
 _BRANCH_PRIOR = "322df4f0d1710714aa4aa8f12305d6ea2d58a7c6ab9298153af1dcb4a87cec2d"
 
 
+_BRANCH_INPUTS = "5a5374fb9302111225e866409085c615b27b67a6fbee03fe5a0c7269e4351cfd"
+_BRANCH_FORECASTS = "aec3d267ad23f71e06ebdfca0dac5ec47bba86882e0c0370356f68b9d864800b"
+_BRANCH_PROTOCOL = "802c4ac45ca4129fb71f78a11d21bd847292715d7e5fd4c83ba30e8aa200193b"
+
+
+def _branch_forecast_index(directory):
+    """Pinned observations from the frozen collection model, including incomplete and inconsistent views."""
+    import json
+    from . import uscode_definitions as d
+    from .uscode_uslm import require, file_sha, wire
+    require(all((directory/k).resolve()==directory/k for k in ("summary.json","protocol.json")), "aliased forecast")
+
+    summary = d._pinned_json(directory/"summary.json",_BRANCH_FORECASTS)
+    lock = d._pinned_json(directory/"protocol.json",_BRANCH_PROTOCOL)
+    require(summary["protocol"] == _BRANCH_PROTOCOL and lock["anchor"] == _BRANCH_INPUTS and
+            lock["profile"] == "collection" and lock["target_access"] is lock["training"] is False,
+            "wrong branch model or batch plan")
+    index = {}
+    for label in lock["order"]:
+        name = label or "unbound"
+        path, report = directory/(name+".jsonl"), summary["splits"][name]
+        require(path == path.resolve() and file_sha(path) == report["sha256"], "changed branch predictions")
+        start = len(index)
+        with path.open("rb") as f:
+            for line in f:
+                item = json.loads(line)
+                require(item["split"] == label and item["lock"] == _BRANCH_PROTOCOL
+                        and item["id"] not in index and line == wire(item), "wrong branch stratum")
+                index[item["id"]] = item
+        require(len(index)-start == report["counts"]["roots"], "incomplete branch prediction stratum")
+    return index,summary,lock
+
+
+def _branch_match(row, forecast):
+    """Verify exact term and exact wording independently. No credit for successful prose alone."""
+    from .uscode_uslm import require, wire, sha
+    require(row["id"]==forecast["id"] and row["split"]==forecast["split"]
+            and forecast["source_sha256"]==sha(wire(row)), "foreign branch prediction")
+    checks = forecast["checks"]
+    for key,expected in (("forward","reference_sha256"), ("reverse","text_sha256"),
+                         ("prose_cycle","text_sha256"), ("term_cycle","reference_sha256")):
+        present = (key in ("forward","reverse") or
+                   forecast["forward" if key=="prose_cycle" else "reverse"]["status"]=="generated")
+        require((key in forecast)==present, "missing or extra branch observation")
+        item = forecast.get(key,{})
+        exact = present and item["status"]=="generated" and item["output_sha256"]==row[expected]
+        require(checks[key] is exact, "mismatched branch comparison")
+        if present:
+            require(len(item["local"]) == sum(bool(r[0]) for r in row["layout"])
+                    and (not exact or all(v=="generated" for v in item["local"])),
+                    "missing branch view")
+            if not exact:
+                value = item["attempt"]
+                require((None if value is None else sha(value.encode())) == item["output_sha256"]
+                        and (value is not None)==(item["status"]=="generated"), "lost failed prediction")
+    require(checks["both"] is (checks["forward"] and checks["reverse"])
+            and checks["four"] is (checks["both"] and checks["term_cycle"] and checks["prose_cycle"]),
+            "branch outcome mismatch")
+    return checks["forward"]
+
+
+def _released_branch_sources(base, index):
+    """Read each of the published source shards once, including all unsupported roots."""
+    import hashlib
+    import json
+    from ..formalization.autoencoder import checkpoint_hub as hub
+    from .uscode_uslm import require, wire
+
+    pins = index["files"]
+    summary = json.loads(hub._group_bytes(base/"inputs/summary.json",_BRANCH_INPUTS))
+    require(summary["prior"]==_BRANCH_PRIOR and summary["source_sha256"]==index["source_sha256"],
+            "wrong branch coverage base")
+    seen, joined = set(), hashlib.sha256()
+    for no,name in enumerate(index["source_parts"],1):
+        require(name==f"inputs/sources-{no:02d}.jsonl","out of order branch data")
+        data = hub._group_bytes(base/name,pins[name]["sha256"])
+        joined.update(data)
+        for line in data.splitlines(keepends=True):
+            row = json.loads(line)
+            require(line==wire(row) and row["id"] not in seen and row["status"] in ("candidate","open","unsupported"),
+                    "missing or repeated branch record")
+            seen.add(row["id"])
+            yield row
+    require(joined.hexdigest()==index["source_sha256"] and len(seen)==summary["counts"]["roots"],
+            "incomplete mixed outline parts")
+
+
+def _branch_edges(row):
+    """Bind normalized part coordinates to the visible slots, separately in characters and UTF-8."""
+    from .uscode_uslm import require, sha
+    by_block = {}
+    for piece,text in zip(row["pieces"],row["text"].split("\n"),strict=True):
+        b = piece["block"]
+        require(b not in by_block and sha(text.encode())==piece["sha256"] and
+                piece["size"]==[len(text),len(text.encode())], "changed branch line")
+        by_block[b] = (piece,text)
+    seen = set()
+    for target in row["targets"]:
+        b,start,end = target["block"],target["offset"],target["stop"]
+        key = target["id"]
+        require(key==f'{row["member"]}:{b}:{start}' and key not in seen and b in by_block,
+                "outside or repeated branch target")
+        seen.add(key)
+        part,text = by_block[b]
+        char,byte = part["begin"]
+        require(0<=start<end<=len(text) and target["begin"]==[char+start,byte+len(text[:start].encode())]
+                and sha(text[start:end].encode())==target["text_sha256"],"shifted branch occurrence")
+        yield target
+    require(seen and any(x["nearest"]==row["block"] for x in row["targets"]), "orphan branch target")
+
+
+def _branch_sites(directory):
+    """Reconstruct typed source, rivals and native-inventory bytes without executing a theorem prover."""
+    import json
+    from pathlib import Path
+    from ..formalization.autoencoder import checkpoint_hub as hub
+    from . import uscode_roundtrip as rt
+    from .uscode_uslm import require, wire, sha, file_sha
+    root = Path(directory).absolute()
+    base = root/hub._BRANCH_ROOT
+    index = hub._branch_catalog(root)
+    pins = index["files"]
+    for name, pin in pins.items():
+        path = base/name
+        require(path.resolve()==path and path.stat().st_size==pin["bytes"] and file_sha(path)==pin["sha256"],
+                "missing or changed proof file "+name)
+    receipt = json.loads(hub._group_bytes(base/"receipt.json",index["receipt_sha256"]))
+    models,tally,lock = _branch_forecast_index(base/"forecast")
+    require(receipt["passed"] and receipt["prior_sha256"]==_BRANCH_PRIOR and
+            receipt["sources"]==lock["anchor"]==_BRANCH_INPUTS and receipt["forecasts"]==_BRANCH_FORECASTS and
+            receipt["protocol"]==_BRANCH_PROTOCOL and
+            receipt["checkpoint_sha256"]==lock["checkpoint_sha256"]==hub._BRANCH_CHECKPOINT and
+            receipt["state_sha256"]==lock["state"]==hub._BRANCH_STATE and receipt["unique"]==tally["unique"],
+            "wrong mixed proof checkpoint")
+    lookup = json.loads(hub._group_bytes(base/"lookup.json",hub._BRANCH_LOOKUP))
+    address = iter(lookup["entries"])
+    history = iter(hub._group_bytes(base/"index.jsonl",receipt["index_sha256"]).splitlines(keepends=True))
+    parts = iter(_released_branch_sources(base,index))
+    for seq,report in enumerate(receipt["results"]):
+        records = []
+        for _ in range(report["rows"]):
+            row = next((v for v in parts if v["status"]=="candidate"),None)
+            require(row is not None and row["id"] in models,"missing branch prediction")
+            model = models.pop(row["id"])
+            matched = _branch_match(row,model)
+            records.append(((row,row["reference"],matched),model))
+        unit = rt._branch_unit([pair for pair,_ in records],seq) if seq else rt._branch_library()
+        name = unit["module"]
+        require(name==report["module"] and sha(unit["source"].encode())==report["source_sha256"]==
+                pins["lean/"+name+".lean"]["sha256"] and sha(wire(unit["paths"]))==report["paths_sha256"],
+                "different branch declarations")
+        if not seq:
+            require(not records, "unexpected shared rows")
+            continue
+        require(sha(unit["expected"])==report["readback_sha256"]==pins["observed/"+name+".tsv"]["sha256"]
+                and sha(unit["reader"].encode())==report["reader_sha256"]==pins["readers/"+name+".lean"]["sha256"]
+                and lookup["modules"][name]==report["source_sha256"], "different connector comparison")
+        for ((row,term,exact),model),site in zip(records,unit["locations"],strict=True):
+            checks = model["checks"]
+            expected = dict(site,split=row["split"],checks=checks,targets=row["targets"],text_sha256=row["text_sha256"],
+                            layout_sha256=row["layout_sha256"],forecast_sha256=sha(wire(model)),
+                            meaning_selected=False,statutory_force_verified=False)
+            require(next(history,None)==wire(expected) and next(address,None)==[
+                row["id"],name,site["line"],row["reference_sha256"],row["text_sha256"],exact,checks["reverse"]],
+                "wrong branch lookup, origin or evidence")
+            yield row,expected
+    require(not any(r["status"]=="candidate" for r in parts) and not models and
+            next(history,None) is next(address,None) is None, "incomplete proof or input inventory")
+
+
+_BRANCH_DELTA = ("id", "prior", "history_sha256", "nearest", "contexts", "forward", "reverse",
+                 "both", "nearest_forward", "nearest_reverse", "nearest_both", "all_forward", "all_both")
+
+
+def _branch_union(values, counts):
+    """Count a part once. An ancestor's success must not erase a nearer failure."""
+    from .uscode_uslm import require
+    options = [v["checks"] for v in values]
+    near = [v for v in values if v["nearest"]]
+    require(len(near)==1 and len({v["id"] for v in values})==len(values), "missing or repeated nearest lead")
+    primary = near[0]
+    keys = ("forward","reverse","both")
+    any_exact = [any(o[k] for o in options) for k in keys]
+    nearest = [primary["checks"][k] for k in keys]
+    every = [all(o[k] for o in options) for k in ("forward","both")]
+    counts["added"] += 1
+    counts["contexts"] += len(values)
+    counts["multiple"] += len(values)>1
+    counts["mixed_origin"] += any_exact[0]!=every[0]
+    counts["rule_only"] += not any_exact[0]
+    for k,v,w in zip(keys,any_exact,nearest,strict=True):
+        counts["any_"+k] += v
+        counts["nearest_"+k] += w
+    counts["all_forward"] += every[0]
+    counts["all_both"] += every[1]
+    return (primary["id"],len(values),*map(int,any_exact+nearest+every))
+
+
+def published_branch_coverage(directory, *, coverage, out):
+    """Replay checkpoint commitments, printed offsets, Lean sources and counts from plain files.
+
+    Count only occurrences in the exact v4 complement. Preserve every competing
+    context, with one nearest opening per occurrence and no cross-context pairing.
+    No inference, proof execution, semantic adjudication or data promotion.
+    """
+    from collections import Counter,defaultdict
+    from pathlib import Path
+    from . import uscode_uslm as u, uscode_definitions as d
+    from ..formalization.autoencoder import checkpoint_hub as hub
+    from .uscode_uslm import require, file_sha
+
+    root,prior,out = (Path(p).absolute() for p in (directory,coverage,out))
+    require(all(p.resolve()==p for p in (root,prior,out)) and not out.exists() and
+            root not in out.parents and prior not in out.parents, "new external output expected")
+    base = prior/"summary.json"
+    require(base.resolve()==base, "unexpected ledger alias")
+    report = d._pinned_json(base,_BRANCH_PRIOR)
+    require(report["books_sha256"]==u._PUBLIC_BOOKS_SHA256, "wrong branch source books")
+    source = prior/"remaining.tsv"
+    _branch_gaps(source,report)
+    values, targets, titles = defaultdict(list), {}, defaultdict(Counter)
+    for row,site in _branch_sites(root):
+        counts = titles[row["member"]]
+        counts["declarations"] += 1
+        counts[site["origin"]] += 1
+        for target in _branch_edges(row):
+            key = target["id"]
+            require(targets.setdefault(key,target)==target, "different occurrence coordinates")
+            values[key].append(dict(id=row["id"],nearest=target["nearest"]==row["block"],checks=site["checks"]))
+    out.mkdir(parents=True)
+    delta, edges, gaps = out/"parts.tsv",out/"contexts.tsv",out/"remaining.tsv"
+    with source.open("rb") as old,delta.open("xb") as new,edges.open("xb") as links,gaps.open("xb") as missing:
+        missing.write(next(old))
+        new.write(d._tsv(*_BRANCH_DELTA))
+        links.write(d._tsv("id","lead","nearest","forward","reverse","both"))
+        for line in old:
+            key,origin,kind,flags,pin,history = line.decode().removesuffix("\n").split("\t")
+            counts = titles[key.partition(":")[0]]
+            if key not in targets:
+                counts["remaining"] += 1
+                counts["remaining:"+origin] += 1
+                counts["gap:"+kind+":"+flags] += 1
+                missing.write(line)
+                continue
+            row = targets.pop(key)
+            require((row["kind"],row["flags"],row["text_sha256"],row["history_sha256"])==(kind,int(flags),pin,history),
+                    "different part in preceding ledger")
+            contexts = values.pop(key)
+            new.write(d._tsv(key,origin,history,*_branch_union(contexts,counts)))
+            for value in contexts:
+                links.write(d._tsv(key,value["id"],int(value["nearest"]),
+                                   *(int(value["checks"][k]) for k in ("forward","reverse","both"))))
+    require(not values and not targets and file_sha(source)==report["files"]["remaining.tsv"],"changed branch base")
+    summary = Counter()
+    for member,prev in report["titles"].items():
+        counts = titles[member]
+        counts.update(parts=prev["parts"],blocks=prev["blocks"],starting_union=prev["union_with_rules"],
+                      union_with_rules=prev["union_with_rules"]+counts["added"])
+        require(counts["remaining"]+counts["added"]==prev["remaining"] and
+                counts["parts"]==counts["remaining"]+counts["union_with_rules"],"part denominator changed")
+        summary.update(counts)
+    receipt = d._pinned_json(root/hub._BRANCH_ROOT/"receipt.json",hub._branch_catalog(root)["receipt_sha256"])
+    require(set(titles)==set(report["titles"]) and summary["parts"]==report["counts"]["parts"] and
+            summary["added"]==receipt["unique"]["all"] and
+            all(summary["any_"+k]==receipt["unique"][k] for k in ("forward","reverse","both")) and
+            all(summary[k]==receipt["counts"][k] for k in ("declarations","exact_prediction","rule")),
+            "changed mixed outline coverage")
+    result = dict(schema="legal-uslm-branch-coverage/v1",books_sha256=u._PUBLIC_BOOKS_SHA256,
+                  prior_sha256=_BRANCH_PRIOR,proof_index_sha256=hub._BRANCH_INDEX,
+                  checkpoint_sha256=hub._BRANCH_CHECKPOINT,titles=dict(titles),counts=dict(summary),
+                  files={f.name:file_sha(f) for f in (delta,edges,gaps)},admitted=False,formalized=False,
+                  independent_review_required=False,trained=False,lean_executed=False,legal_meaning_verified=False)
+    u._snapshot_write(out/"summary.json",u.wire(result))
+    return result
+
+
 def _branch_gaps(path, report):
     from collections import defaultdict
     from .uscode_uslm import require, file_sha, member_names

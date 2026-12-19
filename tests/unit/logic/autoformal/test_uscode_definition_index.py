@@ -5,6 +5,35 @@ import pytest
 from ipfs_datasets_py.logic.autoformal import corpus_index as ci, uscode_uslm as u
 
 
+def test_branch_union_counts_nearest_and_every_context_separately():
+    from collections import Counter
+    def row(ident, nearest, fw, rv):
+        return dict(id=ident,nearest=nearest,checks=dict(forward=fw,reverse=rv,both=fw and rv))
+    inner,outer = row("inside",True,False,True),row("outside",False,True,False)
+    counts=Counter()
+    result = ci._branch_union([outer,inner],counts)
+    assert result==("inside",2,1,1,0,0,1,0,0,0)
+    assert counts["mixed_origin"]==counts["added"]==1
+    assert counts["any_both"]==counts["nearest_both"]==0
+    for values in ([outer],[inner,inner],[inner,dict(outer,nearest=True)],[inner,dict(outer,id="inside")]):
+        with pytest.raises(ValueError,match="nearest"):
+            ci._branch_union(values,Counter())
+
+
+def test_mixed_occurrence_binds_to_exact_local_characters_and_bytes():
+    piece = dict(block=3,begin=[30,32],sha256=u.sha("é ok".encode()),size=[4,5])
+    target = dict(id="usc01.xml:3:2",block=3,nearest=2,begin=[32,35],offset=2,stop=4,text_sha256=u.sha(b"ok"))
+    row = dict(member="usc01.xml",block=2,pieces=[piece],text="é ok",targets=[target])
+    assert list(ci._branch_edges(row))==[target]
+    for changed in (dict(target,begin=[32,34]),dict(target,stop=3),dict(target,nearest=1),dict(target,id="usc02.xml:3:2")):
+        with pytest.raises(ValueError):
+            list(ci._branch_edges(dict(row,targets=[changed])))
+    with pytest.raises(ValueError):
+        list(ci._branch_edges(dict(row,targets=[target,target])))
+    with pytest.raises(ValueError):
+        list(ci._branch_edges(dict(row,text="e ok")))
+
+
 def test_branch_coverage_requires_matching_physical_gap_and_parent(tmp_path):
     from collections import Counter
     from types import SimpleNamespace

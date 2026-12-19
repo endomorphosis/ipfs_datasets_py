@@ -10277,6 +10277,7 @@ def predict_branches(loaded, requests, direction, *, batch_size=32):
                 inputs = branch_inputs(layout, text)
             else:
                 layout, inputs = parse_branch_term(req)
+            require(all(0 < len(v.encode()) <= 131072 for v in inputs), "oversized local branch input")
             row["layout"] = layout
             row["input_sha256"] = sha(wire(req))
             calls.extend((row,v) for v in inputs)
@@ -10602,6 +10603,82 @@ def _branch_unit(records, number):
                   "end "+module])
     return dict(module=module,source="\n".join(lines)+"\n",paths=paths,locations=index,
                 reader=_branch_reader(module),message="checked branch alternatives\n",expected=b"".join(checks))
+
+
+def standalone_branch(term):
+    """Write portable data only. No imports or claims about the printed law."""
+    parse_branch_term(term)
+    data, marker, _ = _BRANCH_LEAN.partition("def Boundary.choose")
+    require(marker, "missing branch data types")
+    return ("-- USLM outline and local views. No interpretation is certified.\n"
+            "set_option autoImplicit false\nset_option maxRecDepth 4096\nnamespace USLMExampleBranch\n\n"
+            + _COLLECTION_LEAN + "\n" + data + "def candidate := " + term + "\n\nend USLMExampleBranch\n")
+
+
+def read_branch_term(value):
+    """Read a canonical branch or one standalone data file, without executing Lean."""
+    require(type(value) is str and 0 < len(value.encode()) <= 3 << 20, "bounded branch file required")
+    term = value.removesuffix("\n")
+    if "\n" not in term:
+        parse_branch_term(term)
+    else:
+        key = "\ndef candidate := "
+        require(value.count(key) == 1, "expected one branch candidate")
+        term = value.partition(key)[2].partition("\n")[0]
+        require(value == standalone_branch(term), "different branch document")
+    return term
+
+
+def read_published_branch(directory, identifier):
+    """Fetch nothing. Bind one constructor in a downloaded Lean module to wording and origin."""
+    from ..formalization.autoencoder import checkpoint_hub as hub
+    item = hub._branch_location(directory, identifier)
+    loc = item["declaration"]
+    path = Path(directory).absolute()/loc["path"]
+    term = read_paired_declaration(path, "branch", line=loc["line"], sha256=loc["source_sha256"])
+    require(sha(term.encode()) == item["term_sha256"] and
+            sha(branch_prose(term).encode()) == item["text_sha256"], "unbound branch data")
+    return dict(item, term=term)
+
+
+def _branch_cli(args, loaded):
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy as pointer
+    require(args.profile == "collection", "branches reuse the collection checkpoint")
+    decoding = args.action == "branch-decode"
+    if args.saved_branch is not None:
+        require(args.overlay is None and args.layout is None, "use the frozen checkpoint and saved outline")
+        item = read_published_branch(args.model_dir, args.saved_branch)
+        require(item["checkpoint_sha256"] == loaded["descriptor"]["sha256"] and
+                item["state_sha256"] == loaded["training"]["final_state_sha256"],
+                "different saved branch checkpoint")
+        term = item.pop("term")
+        request = term if decoding else (parse_branch_term(term)[0], branch_prose(term))
+    else:
+        item = None
+        data = pointer._read(args.input_file.absolute(), bound=3 << 20).decode()
+        if decoding:
+            require(args.layout is None, "the term already includes its outline")
+            request = read_branch_term(data)
+        else:
+            require(args.layout is not None, "supply the preorder layout file")
+            layout = json.loads(pointer._read(args.layout.absolute(), bound=65536))
+            request = (layout, data.removesuffix("\n"))
+    result, = predict_branches(loaded, [request], "decode" if decoding else "encode")
+    if item is not None:
+        result["source"] = item
+        key = "text_sha256" if decoding else "term_sha256"
+        result["matches_saved"] = result["generated"] and sha(result["value"].encode()) == item[key]
+    if not decoding and result["generated"]:
+        if args.lean_out is not None:
+            body = standalone_branch(result["value"]).encode()
+            with args.lean_out.open("xb") as f:
+                f.write(body)
+            result["lean_file_sha256"] = sha(body)
+        if args.action == "branch-roundtrip":
+            back, = predict_branches(loaded, [result["value"]], "decode")
+            result["reverse"] = back
+            result["exact_wording"] = back.get("value") == request[1]
+    return result
 
 
 def _collection_binding(row):
@@ -11891,18 +11968,18 @@ def read_paired_term(profile, value):
 
 def _emitted_term(profile, line):
     """Undo *only* literal escapes used by our proof writers and check the round trip."""
-    require(profile in (*_FILES_PROFILES, "collection", "effect") and profile != "ground", "expected emitted data profile")
-    kind = {"definition": "Definition", "clause": "Clause",
+    require(profile in (*_FILES_PROFILES, "collection", "effect", "branch") and profile != "ground", "expected emitted data profile")
+    kind = {"branch": "Branch", "definition": "Definition", "clause": "Clause",
             "action": "Ordered", "list": "Ordered", "enumeration": "Ordered"}.get(profile, "Packet")
     prefix = "def emitted : " + kind + " := "
     require(type(line) is str and line.startswith(prefix) and "\n" not in line and
-            len(line.encode()) <= 131072, "expected one emitted data declaration")
+            len(line.encode()) <= ((3 << 20) if profile=="branch" else 131072), "expected one emitted data declaration")
     expression = line[len(prefix):]
     if profile == "definition":
         return read_paired_term(profile, expression)
     # Don't decode untrusted unicode escapes, expressions or arbitrary Lean strings.
     term = re.sub(r'\\\\|\\x(61|73|75)', lambda m: m[0] if not m[1] else chr(int(m[1], 16)), expression)
-    term = read_paired_term(profile, term)
+    term = read_branch_term(term) if profile=="branch" else read_paired_term(profile, term)
     restored = re.sub(_LIST_STR, lambda m: _list_literal(json.loads(m[0])), term)
     require(restored == expression, "different emitted data spelling")
     return term
@@ -13606,6 +13683,14 @@ def _paired_cli(argv=None):
             inputs.add_argument("--list-layout", help="indent a numbered list for the collection decoder")
             item.add_argument("--reading", choices=("opaque","coordinated"))
             item.add_argument("--lean-out", type=Path)
+    for action in ("branch-encode", "branch-decode", "branch-roundtrip"):
+        part = sub.add_parser(action, help="mixed USLM outlines with the collection checkpoint")
+        group = part.add_mutually_exclusive_group(required=True)
+        group.add_argument("--input-file", type=Path)
+        group.add_argument("--saved-branch", help="one downloaded branch, e.g. usc01.xml:39")
+        part.add_argument("--layout", type=Path, help="preorder JSON shape for forward input")
+        if action != "branch-decode":
+            part.add_argument("--lean-out", type=Path)
     check = sub.add_parser("score")
     update = sub.add_parser("replay-feedback",help="reproduce both provision updates and the half delta")
     update.add_argument("--output",type=Path,required=True)
@@ -13661,7 +13746,9 @@ def _paired_cli(argv=None):
                 learning_rate=args.learning_rate, seed=args.seed, scope=args.scope)
         else:
             state = load_paired_release(directory, profile, overlay=extra, feedback_arm=arm)
-            if args.action == "score":
+            if args.action.startswith("branch-"):
+                result = _branch_cli(args,state)
+            elif args.action == "score":
                 data = read_paired_examples(args.validation, profile, split="validation",
                                             limit=args.validation_limit, offset=args.validation_offset)
                 result = score_paired(state, profile, *data)

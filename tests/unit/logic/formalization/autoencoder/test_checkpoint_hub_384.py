@@ -336,6 +336,73 @@ def test_reading_uses_shared_collection_weights_without_changing_old_manifests(t
         plan()
 
 
+def test_mixed_outline_requests_bind_profile_project_and_catalog(tmp_path):
+    data,_ = _paired_inventory(tmp_path)
+    runtime = hub._BRANCH_RUNTIME
+    data["schema"] = hub._BRANCH_DOWNLOAD
+    data["models"] = {"effect":[hub._EFFECT_CHECKPOINT,hub._EFFECT_PARENT],"collection":[hub._BRANCH_CHECKPOINT]}
+    files = data["files"] = {}
+    dummy = dict(sha256="9"*64,bytes=1)
+    for key in ("LICENSE","requirements.txt","ORIGIN.json","ipfs_datasets_py/logic/autoformal/uscode_roundtrip.py",
+                "ipfs_datasets_py/logic/formalization/autoencoder/checkpoint_hub.py"):
+        files[runtime+key] = dummy
+    for key in (*hub._COLLECTION_CATALOG, "pairs/metadata.json"):
+        files[hub._COLLECTION+key] = dummy
+    for key in ("Input.txt","Candidate.lean","Expected.txt"):
+        files["examples/collection/"+key] = dummy
+    files[hub._COLLECTION+"checkpoints/"+hub._BRANCH_CHECKPOINT+".json"] = dict(dummy,sha256=hub._BRANCH_CHECKPOINT)
+    base = hub._BRANCH_ROOT
+    files[base+"lookup.json"] = dict(dummy,sha256=hub._BRANCH_LOOKUP)
+    files[base+"index.json"] = dict(dummy,sha256=hub._BRANCH_INDEX)
+    files[base+"receipt.json"] = files[base+"inputs/sources-01.jsonl"] = dummy
+    path = tmp_path/"downloads.json"
+    def plan(**options):
+        body = hub._raw(data)
+        path.write_bytes(body)
+        return hub._paired_inventory(path,hashlib.sha256(body).hexdigest(),"collection",training=False,
+                                     library=False,**options)
+    lead = "usc01.xml:39"
+    normal = plan()
+    assert not any(k.startswith(base) for k in normal)
+    small = plan(saved_branch=lead)
+    assert set(small)-set(normal)=={base+"lookup.json",base+"receipt.json"}
+    full = plan(branches=True)
+    assert full[base+"inputs/sources-01.jsonl"]["kind"]=="dataset"
+    assert full[runtime+"LICENSE"]["kind"]=="model"
+    for opts in (dict(saved_branch=lead, saved_group=lead),dict(saved_branch="../usc01.xml:1"),
+                 dict(saved_branch=lead, branches=True),dict(branches=True,proofs=True)):
+        with pytest.raises(ValueError):
+            plan(**opts)
+    files[base+"lookup.json"] = dummy
+    with pytest.raises(ValueError):
+        plan(saved_branch=lead)
+    data["models"]["collection"][0] = "7"*64
+    with pytest.raises(ValueError,match="wrong branch checkpoint"):
+        plan()
+
+
+def test_mixed_transcript_checks_per_module_counts_and_boundaries(tmp_path,monkeypatch):
+    rows = [b"A\t1\n",b"B\t2\nC\t3\n"]
+    entries = [{"module": str(i), "readback_sha256": hashlib.sha256(v).hexdigest(), "rows": i+1}
+               for i,v in enumerate(rows)]
+    meta = {"counts":{"declarations":3,"comparisons":6},"results":[{"rows":0},*entries]}
+    root = tmp_path/hub._BRANCH_ROOT
+    root.mkdir(parents=True)
+    body = hub._raw(meta)
+    (root/"receipt.json").write_bytes(body)
+    guide = {"receipt_sha256":hashlib.sha256(body).hexdigest(),
+             "files":{f"observed/{i}.tsv":{"sha256":v["readback_sha256"],"bytes":len(rows[i])}
+                      for i,v in enumerate(entries)}}
+    monkeypatch.setattr(hub,"_branch_catalog",lambda path:guide)
+    data = tmp_path/"branches.tsv"
+    data.write_bytes(b"".join(rows))
+    assert hub._branch_audit(tmp_path,tmp_path)["branches_checked"]==3
+    for invalid in (rows[0],rows[1]+rows[0],b"".join(rows)+b"\n"):
+        data.write_bytes(invalid)
+        with pytest.raises(ValueError):
+            hub._branch_audit(tmp_path,tmp_path)
+
+
 def test_effect_download_keeps_single_declaration_separate_from_replay_and_project(tmp_path):
     data,_ = _paired_inventory(tmp_path)
     runtime = hub._UNIFIED_RUNTIME

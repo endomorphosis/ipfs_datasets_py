@@ -15,6 +15,36 @@ def _branch_case():
     return shape, words
 
 
+def test_portable_branch_document_and_module_literals_are_data_not_commands(tmp_path):
+    layout, text = _branch_case()
+    text = text.replace("weighs",r"unsafe \x73orry weighs").replace("fish","axiom fish")
+    term = p.branch_reference(layout,text)
+    src = p.standalone_branch(term)
+    assert "import " not in src and p.read_branch_term(src) == p.read_branch_term(term+"\n") == term
+    line = "def emitted : Branch := "+term.replace("unsafe",r"\x75nsafe").replace("axiom",r"\x61xiom")
+    path = tmp_path/"Data.lean"
+    path.write_text("-- data\n"+line+"\n")
+    assert p.branch_prose(p.read_paired_declaration(path,"branch",line=2,sha256=p.sha(path.read_bytes()))) == text
+    for value in (src+"\n",src+"#eval IO.println 1",src.replace("set_option","--set_option"),term+"\n#eval 0"):
+        with pytest.raises(ValueError):
+            p.read_branch_term(value)
+    with pytest.raises(ValueError):
+        p._emitted_term("branch",line.replace(r"\x61xiom","axiom"))
+    with pytest.raises(ValueError):
+        p.read_paired_declaration(path,"branch",line=2,sha256="0"*64)
+
+
+def test_local_branch_limit_is_an_individual_refusal(monkeypatch):
+    layout,text = _branch_case()
+    seed = dict(profile="collection",descriptor=dict(sha256="a"*64),training=dict(final_state_sha256="c"*64))
+    def refuse(loaded,profile,requests,direction):
+        assert requests==p.branch_inputs(layout,text)
+        return [dict(target_access=False,teacher_forcing=False,fallback_used=False,generated=False)for v in requests]
+    monkeypatch.setattr(p,"predict_paired_batch",refuse)
+    answers = p.predict_branches(seed,[(layout,"?"*150000+text),(layout,text)],"encode")
+    assert [v["status"] for v in answers]==["unsupported_input","incomplete_projection"]
+
+
 def test_nested_collection_endpoint_does_not_leak_the_outer_operator():
     layout,text = _branch_case()
     views = p.branch_inputs(layout,text)

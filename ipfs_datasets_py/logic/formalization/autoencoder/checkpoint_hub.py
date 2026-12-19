@@ -439,19 +439,95 @@ def _effect_catalog(root):
     return index
 
 
-def _effect_sources(root):
-    index = _effect_catalog(root)
+def _additional_sources(root, *, branches=False):
+    index = _branch_catalog(root) if branches else _effect_catalog(root)
+    assets = _BRANCH_ROOT if branches else _EFFECT_PROOFS
+    pattern = (r"USCode(?:Mixed|Branch[0-9]{4})\.lean" if branches else
+               r"USCode(?:EffectCases|Effects|Provision[0-9]{4})\.lean")
     files = {}
     for k,mark in index["files"].items():
         if not k.startswith(("lean/","readers/")):
             continue
         folder,name = _name(k).split("/",1)
         key = name if folder=="lean" else k
-        _require(re.fullmatch(r"USCode(?:EffectCases|Effects|Provision[0-9]{4})\.lean",name)
-                 and key not in files, "changed provision source path")
-        files[key] = (root/_EFFECT_PROOFS/k,mark["sha256"])
-    _require(index["modules"]==sum(k.startswith("USCode") for k in files),"incomplete provision modules")
+        _require(re.fullmatch(pattern,name) and key not in files, "changed data source path")
+        files[key] = (root/assets/k,mark["sha256"])
+    _require(index["modules"]==sum(k.startswith("USCode") for k in files),"incomplete data modules")
     return files
+
+
+def _effect_sources(root):
+    return _additional_sources(root)
+
+
+_BRANCH_ROOT = "branches/v1/proofs/"
+_BRANCH_RUNTIME = "unified/v2/runtime/"
+_BRANCH_DOWNLOAD = "paired-uslm-download/v6"
+_BRANCH_LOOKUP = "c299443b52dc27842a3c9453b7de92b8bfb43c9d46a4cc74d82d690ee59163fe"
+_BRANCH_INDEX = "ccc87cb13b21e653eeac6f0d0201d19955f0f24f813fb0b542973ad24afd1671"
+_BRANCH_CHECKPOINT = "ae3f9f67ae871f69ad34ef0fcb72ee98fbf57301dfd357097e81ddd2fd4a76f6"
+_BRANCH_STATE = "4bafb317d1ac46c1b090cce764a3415237f6bab02616cb4db44570bfa9475eb0"
+_BRANCH_PROJECT = {
+    "lakefile.toml": "f85d63b51b37a0b4f937b571451f9b7bd2c79d1f68eeb4610a6077987ae2a32d",
+    "USCodeBranched.lean": "abf1f75d25293e7c7eb5bd9ea47429ab3a556c09bc7bc8f1bba317356e8a164f",
+    "ReadBranches.lean": "e66224b6c4afec934003e44e0f3c64e427e886da3a00938a9f722694f8c124ce",
+}
+
+
+def _branch_location(root, identifier):
+    """Read one immutable lookup and its proof receipt. No training data is required."""
+    _group_address("collection",identifier)
+    base = Path(root).absolute()/_BRANCH_ROOT
+    guide = json.loads(_group_bytes(base/"lookup.json", _BRANCH_LOOKUP))
+    receipt = json.loads(_group_bytes(base/"receipt.json", guide["receipt_sha256"]))
+    _require(guide["schema"]=="legal-uslm-mixed-addresses/v1" and guide["release"]=="119-102"
+             and guide["columns"]==["id","module","line","term_sha256","text_sha256","model_exact","reverse_exact"]
+             and receipt["schema"]=="legal-uslm-composed-collection/v1" and receipt["passed"] is True
+             and guide["checkpoint_sha256"]==receipt["checkpoint_sha256"]==_BRANCH_CHECKPOINT
+             and guide["state_sha256"]==receipt["state_sha256"]==_BRANCH_STATE
+             and guide["meaning_selected"] is receipt["meaning_selected"] is False, "unbound branch lookup")
+    matches = [v for v in guide["entries"] if v[0]==identifier]
+    _require(len(matches)==1, "expected one mixed outline at this lead")
+    _,module,line,term,text,match,reverse = matches[0]
+    shards = [v for v in receipt["results"] if v["module"]==module]
+    _require(re.fullmatch(r"USCodeBranch[0-9]{4}",module) and type(line) is int and line>0
+             and all(SHA.fullmatch(v) for v in (text,term)) and type(match) is type(reverse) is bool
+             and len(shards)==1 and shards[0]["source_sha256"]==guide["modules"][module], "invalid branch address")
+    return dict(id=identifier,profile="collection",checkpoint_sha256=_BRANCH_CHECKPOINT,
+                state_sha256=_BRANCH_STATE,receipt_sha256=guide["receipt_sha256"],model_exact=match,
+                reverse_exact=reverse,term_sha256=term,text_sha256=text,meaning_selected=False,
+                declaration_origin="exact_prediction" if match else "rule",
+                declaration=dict(path=_BRANCH_ROOT+"lean/"+module+".lean",line=line,source_sha256=guide["modules"][module]))
+
+
+def _branch_catalog(root):
+    index = json.loads(_group_bytes(root/_BRANCH_ROOT/"index.json",_BRANCH_INDEX))
+    _require(index["schema"]=="legal-uslm-mixed-proof-files/v1" and index["release"]=="119-102"
+             and index["files"]["lookup.json"]["sha256"]==_BRANCH_LOOKUP
+             and index["checkpoint_sha256"]==_BRANCH_CHECKPOINT and index["state_sha256"]==_BRANCH_STATE
+             and index["meaning_selected"] is False, "wrong branch catalog")
+    return index
+
+
+def _branch_audit(root, out):
+    """Compare the whole native reading, including word slots, exact counts and pivot witnesses."""
+    idx = _branch_catalog(root)
+    receipt = json.loads(_group_bytes(root/_BRANCH_ROOT/"receipt.json",idx["receipt_sha256"]))
+    observed = _group_bytes(out/"branches.tsv")
+    offset = rows = 0
+    for part in receipt["results"]:
+        if not part["rows"]:
+            continue
+        pin = idx["files"]["observed/"+part["module"]+".tsv"]
+        end = offset + pin["bytes"]
+        raw = observed[offset:end]
+        _require(hashlib.sha256(raw).hexdigest()==pin["sha256"]==part["readback_sha256"]
+                 and raw.endswith(b"\n") and raw.count(b"\n")==part["rows"], "changed branch evidence")
+        offset = end
+        rows += part["rows"]
+    _require(offset==len(observed) and rows==receipt["counts"]["declarations"]>0,"incomplete branch output")
+    return dict(branches_checked=rows,branches_sha256=hashlib.sha256(observed).hexdigest(),
+                comparisons=receipt["counts"]["comparisons"])
 
 
 def _group_pin(profile):
@@ -461,7 +537,7 @@ def _group_pin(profile):
 
 
 def _group_profiles(schema):
-    if schema == _UNIFIED_DOWNLOAD:
+    if schema in (_UNIFIED_DOWNLOAD, _BRANCH_DOWNLOAD):
         return (*_GROUPED_INDEX, "reading", "recovery")
     if schema == "paired-uslm-download/v4":
         return (*_GROUPED_INDEX, "reading")
@@ -575,6 +651,8 @@ def _group_bytes(path, digest=None):
 
 def _project_layout(root):
     directory = root/"lean/grouped"
+    if (directory/"v6/lakefile.toml").is_file():
+        return directory/"v6", _BRANCH_PROJECT, _group_profiles(_BRANCH_DOWNLOAD)
     if (directory/"v5/lakefile.toml").is_file():
         return directory/"v5", _UNIFIED_PROJECT, _group_profiles(_UNIFIED_DOWNLOAD)
     if (directory/"v4/lakefile.toml").is_file():
@@ -591,6 +669,12 @@ def _project_files(root):
     wanted = {key:(library/key, pin) for key,pin in original.items() if key != "lakefile.toml"}
     folder, project, profiles = _project_layout(root)
     wanted.update({key:(folder/key, pin) for key,pin in project.items()})
+    if project is _BRANCH_PROJECT:
+        for key in ("USCodeUSLM.lean","ReadEffects.lean"):
+            wanted[key] = (directory/"v5"/key,_UNIFIED_PROJECT[key])
+        more = _additional_sources(root,branches=True)
+        _require(not wanted.keys() & more.keys(), "shadowed branch module")
+        wanted.update(more)
     if "recovery" in profiles:
         for key in ("USCodeGrouped.lean","ReadGroups.lean"):
             wanted[key] = (directory/"v4"/key,_GROUP_PROJECT_V4[key])
@@ -633,7 +717,7 @@ def stage_group_project(directory, project):
         with target.open("xb") as stream:
             stream.write(data)
     return dict(files=len(sources), modules=len([k for k in sources if k.endswith(".lean")
-                and not k.startswith("readers/") and k not in ("ReadGroups.lean","ReadEffects.lean")]), built=False)
+                and not k.startswith("readers/") and k not in ("ReadGroups.lean","ReadEffects.lean","ReadBranches.lean")]), built=False)
 
 
 def _group_reports(raw, expected):
@@ -728,11 +812,16 @@ def _group_expected(root):
             _require(not expected.keys() & table.keys(), "duplicate attributed theorem")
             expected.update(table)
     if "recovery" in profiles:
-        index = _effect_catalog(root)
+        extra_roots = [(_EFFECT_PROOFS,_effect_catalog(root))]
+        if _project_layout(root)[1] is _BRANCH_PROJECT:
+            extra_roots.append((_BRANCH_ROOT,_branch_catalog(root)))
+    else:
+        extra_roots = []
+    for base,index in extra_roots:
         pin = index["files"]["declarations.json"]["sha256"]
-        extra = json.loads(_group_bytes(root/_EFFECT_PROOFS/"declarations.json",pin))
+        extra = json.loads(_group_bytes(root/base/"declarations.json",pin))
         _require(len(extra)==index["axiom_reports"] and not expected.keys() & extra.keys()
-                 and all("lean/"+name in index["files"] for name in extra.values()),"different provision theorem set")
+                 and all("lean/"+name in index["files"] for name in extra.values()),"different extended theorem set")
         expected.update(extra)
     return expected, wanted
 
@@ -807,11 +896,14 @@ def _effect_downloads(record,*,training,proofs,occurrence):
 
 
 def _verify_effect_files(root,plan):
-    index = _effect_catalog(root)
-    _require(set(index["files"])|{"index.json"}=={k[len(_EFFECT_PROOFS):] for k in plan if k.startswith(_EFFECT_PROOFS)}
-             and all(plan[_EFFECT_PROOFS+name]["sha256"]==v["sha256"]
-                     and plan[_EFFECT_PROOFS+name]["bytes"]==v["bytes"] for name,v in index["files"].items()),
-             "incomplete provision cache")
+    _verify_extra_files(_effect_catalog(root), _EFFECT_PROOFS, plan)
+
+
+def _verify_extra_files(index, base, plan):
+    _require(set(index["files"])|{"index.json"}=={k[len(base):] for k in plan if k.startswith(base)}
+             and all(plan[base+name]["sha256"]==v["sha256"]
+                     and plan[base+name]["bytes"]==v["bytes"] for name,v in index["files"].items()),
+             "incomplete proof cache")
 
 
 def audit_group_project(directory, project):
@@ -824,6 +916,8 @@ def audit_group_project(directory, project):
     reports = _group_reports(_group_bytes(out/"build.log"), expected)
     words = _group_bytes(out/"grouped-words.tsv")
     extra = _effect_audit(root,out,wanted) if "USCodeUSLM.lean" in sources else {}
+    if "USCodeBranched.lean" in sources:
+        extra.update(_branch_audit(root,out))
     main = {k:v for k,v in wanted.items() if k[0]!="recovery"}
     return dict(axiom_reports=reports, checked_sources=len(sources), passages=_group_words(words, main),
                 words_sha256=hashlib.sha256(words).hexdigest(), transcript_matches=True,
@@ -848,7 +942,12 @@ def _paired_group_files(record, profile, *, grouped, saved_group, book):
     if grouped and profile == "all":
         extras = [("evidence/lake/", _GROUP_AUDIT)]
         if "recovery" in available:
-            extras.extend([("lean/grouped/v5/", _UNIFIED_PROJECT), (_GROUP_ITEMS, _GROUP_AUXILIARY),
+            project = _UNIFIED_PROJECT
+            if record["schema"]==_BRANCH_DOWNLOAD:
+                project = {k:v for k,v in project.items() if k!="lakefile.toml"}
+                extras.append(("lean/grouped/v6/", _BRANCH_PROJECT))
+                names.update(k for k in record["files"] if k.startswith(_BRANCH_ROOT))
+            extras.extend([("lean/grouped/v5/", project), (_GROUP_ITEMS, _GROUP_AUXILIARY),
                            ("lean/grouped/v4/", {k:v for k,v in _GROUP_PROJECT_V4.items() if k!="lakefile.toml"})])
             names.update(k for k in record["files"] if k.startswith(_EFFECT_PROOFS))
         elif "reading" in available:
@@ -922,16 +1021,17 @@ def _verify_group_bundle(root, profile, plan, checkpoint):
 
 
 def _paired_inventory(path, sha256, profile, *, training, library, declarations=False,
-                      grouped=False, saved_group=None, book=None, saved_reading=None, saved_effect=None, proofs=False):
+                      grouped=False, saved_group=None, book=None, saved_reading=None, saved_effect=None, proofs=False,
+                      saved_branch=None, branches=False):
     _require(type(sha256) is str and SHA.fullmatch(sha256), "expected a pinned download list")
     path = Path(path).absolute()
     _require(path.resolve() == path and path.stat().st_size <= 2 << 20, "invalid download list")
     record = json.loads(_read(path, sha256))
     _require(type(record) is dict and set(record) == {"schema", "release", "files", "revisions", "models"}
              and record["schema"] in ("paired-uslm-download/v1", "paired-uslm-download/v2",
-                                      "paired-uslm-download/v3", "paired-uslm-download/v4", _UNIFIED_DOWNLOAD)
+                                      "paired-uslm-download/v3", "paired-uslm-download/v4", _UNIFIED_DOWNLOAD, _BRANCH_DOWNLOAD)
              and record["release"] == _PAIRED_RELEASE
-             and type(record["files"]) is dict and 1 <= len(record["files"]) <= (2048 if record["schema"] == _UNIFIED_DOWNLOAD else
+             and type(record["files"]) is dict and 1 <= len(record["files"]) <= (2048 if record["schema"] in (_UNIFIED_DOWNLOAD,_BRANCH_DOWNLOAD) else
                  1024 if record["schema"] == "paired-uslm-download/v1" else 1536)
              and type(record["revisions"]) is dict and record["revisions"].keys() == _PAIRED_REPOS.keys()
              and all(type(v) is str and COMMIT.fullmatch(v) for v in record["revisions"].values()),
@@ -943,7 +1043,14 @@ def _paired_inventory(path, sha256, profile, *, training, library, declarations=
                      for k, v in choices.items()), "invalid checkpoint lineage")
     _require(profile == "all" or profile in choices, "unknown profile, choose from " + ", ".join(choices))
     selected = sorted(choices) if profile == "all" else [profile]
-    unified = record["schema"] == _UNIFIED_DOWNLOAD
+    mixed = record["schema"] == _BRANCH_DOWNLOAD
+    unified = mixed or record["schema"] == _UNIFIED_DOWNLOAD
+    _require(not mixed or choices.get("collection",[None])[0]==_BRANCH_CHECKPOINT, "wrong branch checkpoint")
+    _require(not (branches or saved_branch is not None) or
+             (mixed and not grouped and not proofs and saved_effect is saved_group is saved_reading is None and
+              ((branches and profile in ("collection","all") and saved_branch is None and book is None) or
+               (not branches and profile=="collection" and saved_branch is not None and
+                book in (None,_group_address("collection",saved_branch)[1])))), "select one v6 branch request")
     readings = unified or record["schema"] == "paired-uslm-download/v4"
     _require(("effect" in choices)==unified and "recovery" not in choices and (not unified or
              choices["effect"]==[_EFFECT_CHECKPOINT,_EFFECT_PARENT]),"changed provision checkpoint lineage")
@@ -959,10 +1066,19 @@ def _paired_inventory(path, sha256, profile, *, training, library, declarations=
     _require(extended or not (grouped or saved_group is not None or book is not None), "grouped files need v2 or later")
     _require(saved_reading is None or (readings and profile == "collection" and saved_group is None and not grouped),
              "a saved reading requires v4 and only the collection model")
-    runtime = (_UNIFIED_RUNTIME if unified else _READING_RUNTIME if readings else _COLLECTION_RUNTIME if current else
+    runtime = (_BRANCH_RUNTIME if mixed else _UNIFIED_RUNTIME if unified else _READING_RUNTIME if readings else _COLLECTION_RUNTIME if current else
                _GROUPED_RUNTIME if extended else "runtime/")
     wanted = {runtime+"LICENSE", runtime+"requirements.txt",
               runtime+"ipfs_datasets_py/logic/autoformal/uscode_roundtrip.py"}
+    if saved_branch is not None:
+        wanted.update((_BRANCH_ROOT+"lookup.json",_BRANCH_ROOT+"receipt.json"))
+    if branches:
+        wanted.add(_BRANCH_ROOT+"index.json")
+        wanted.update(k for k in record["files"] if k.startswith(_BRANCH_ROOT))
+    if mixed and (branches or saved_branch is not None or grouped and profile=="all"):
+        for name,pin in (("lookup.json",_BRANCH_LOOKUP),("index.json",_BRANCH_INDEX)):
+            if _BRANCH_ROOT+name in wanted:
+                _require(record["files"].get(_BRANCH_ROOT+name,{}).get("sha256")==pin,"wrong branch pin")
     if profile not in ("collection","effect"):
         wanted.update(("checkpoints/selection.json", "checkpoints/index.jsonl"))
     if extended:
@@ -1015,14 +1131,16 @@ def _paired_inventory(path, sha256, profile, *, training, library, declarations=
                 _require(PurePosixPath(name).stem == pin["sha256"], "wrong checkpoint bytes")
             plan[name] = dict(pin, kind=kind, revision=record["revisions"][kind])
     # v5 includes the full bidirectional training set, formal source and readback tables.
-    limit = (1152<<20) if unified else (1<<30)
+    # v6 adds the normalized outline records, committed predictions and alternative checks.
+    limit = (1536<<20) if mixed else (1152<<20) if unified else (1<<30)
     _require(sum(p["bytes"] for p in plan.values()) <= limit, "oversized paired release")
     return plan
 
 
 def fetch_paired_files(manifest, *, sha256, profile, out, training=False, library=False,
                        declarations=False, grouped=False, saved_group=None, book=None, verify_only=False, download=None,
-                       saved_reading=None, saved_effect=None, proofs=False):
+                       saved_reading=None, saved_effect=None, proofs=False,
+                       saved_branch=None, branches=False):
     """Fetch one or all CPU profiles from public immutable revisions, or verify offline.
 
     Supply the download-list hash from a trusted release. Use a separate,
@@ -1032,11 +1150,12 @@ def fetch_paired_files(manifest, *, sha256, profile, out, training=False, librar
     import os
     import tempfile
 
-    _require(all(type(v) is bool for v in (training, library, declarations, grouped, verify_only, proofs)),
+    _require(all(type(v) is bool for v in (training, library, declarations, grouped, verify_only, proofs, branches)),
              "invalid download flags")
     plan = _paired_inventory(manifest, sha256, profile, training=training, library=library,
                              declarations=declarations, grouped=grouped, saved_group=saved_group, book=book,
-                             saved_reading=saved_reading,saved_effect=saved_effect,proofs=proofs)
+                             saved_reading=saved_reading,saved_effect=saved_effect,proofs=proofs,
+                             saved_branch=saved_branch,branches=branches)
     root = Path(out).absolute()
     _require(root.resolve() == root and (not root.exists() or root.is_dir()), "canonical output required")
     if not verify_only:
@@ -1089,22 +1208,27 @@ def fetch_paired_files(manifest, *, sha256, profile, out, training=False, librar
             pin = record["files"].get(name)
             _require(pin and pin["sha256"] == declaration["source_sha256"]
                      and sum(v["bytes"] for v in plan.values()) + pin["bytes"] <=
-                         ((1152<<20) if record["schema"]==_UNIFIED_DOWNLOAD else (1<<30)),
+                         ((1152<<20) if record["schema"] in (_UNIFIED_DOWNLOAD,_BRANCH_DOWNLOAD) else (1<<30)),
                      "missing or changed grouped declaration")
             plan[name] = dict(pin, kind="dataset", revision=record["revisions"]["dataset"])
             fetch(name, plan[name])
-    if saved_effect is not None:
-        group = _effect_location(root,saved_effect)
+    if saved_effect is not None or saved_branch is not None:
+        group = _effect_location(root,saved_effect) if saved_branch is None else _branch_location(root,saved_branch)
+        if saved_branch is not None:
+            _require(_group_checkpoint(root,profile)==group["checkpoint_sha256"],"different branch checkpoint")
         declaration = group["declaration"]
         record = json.loads(_read(manifest,sha256))
         name = declaration["path"]
         pin = record["files"].get(name)
         _require(pin and pin["sha256"]==declaration["source_sha256"] and
                  sum(v["bytes"] for v in plan.values())+pin["bytes"]<=1<<30,
-                 "missing or changed provision declaration")
+                 "missing or changed requested declaration")
         plan[name] = dict(pin,kind="dataset",revision=record["revisions"]["dataset"])
         fetch(name,plan[name])
-        details["saved_effect"] = group
+        details["saved_effect" if saved_branch is None else "saved_branch"] = group
+    if _BRANCH_ROOT+"index.json" in plan:
+        _verify_extra_files(_branch_catalog(root), _BRANCH_ROOT, plan)
+        details["branch_proofs"] = True
     if _EFFECT_PROOFS+"index.json" in plan:
         _verify_effect_files(root,plan)
         details["provision_proofs"] = True
@@ -1134,6 +1258,8 @@ def _paired_download_cli():
     p.add_argument("--library", action="store_true", help="also fetch source files for the full Lean build")
     p.add_argument("--declarations", action="store_true", help="include indexed proof inputs for decoding")
     g = p.add_mutually_exclusive_group()
+    g.add_argument("--saved-branch",help="fetch one v6 mixed outline, e.g. usc01.xml:39")
+    g.add_argument("--branches",action="store_true",help="fetch all v6 mixed declarations, inputs and checks")
     g.add_argument("--saved-effect", help="fetch an indexed provision, e.g. usc02.xml:645:0")
     g.add_argument("--proofs",action="store_true",help="include provision sources and recorded predictions")
     g.add_argument("--saved-group", help="fetch the index and one emitted shard, e.g. usc01.xml:56")

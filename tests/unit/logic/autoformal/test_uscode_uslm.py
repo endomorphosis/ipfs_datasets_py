@@ -338,6 +338,12 @@ def test_branch_records_silent_levels_and_resumptions(tmp_path):
     slots,n=u.branch_positions(layout)
     assert n==8 and slots[1]["opening"] is None
     assert [r["projection"] for r in slots if r["children"]]==[[0,2,6,7],[0,1,2],[3,4,5,6]]
+    for field,val in (("parent",False),("depth",True),("start",False),("stop",True)):
+        vertex = group["vertices"][1]
+        old,vertex[field] = vertex[field],val
+        with pytest.raises(ValueError,match="ancestry"):
+            u.branch_layout(group["vertices"])
+        vertex[field] = old
     group["vertices"][1]["stop"]+=1
     with pytest.raises(ValueError,match="shifted"):
         u.branch_layout(group["vertices"])

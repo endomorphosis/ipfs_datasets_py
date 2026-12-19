@@ -1986,7 +1986,9 @@ def branch_layout(vertices):
     layout = []
     pending = [(None,0)]
     for i,v in enumerate(vertices):
-        require(pending and (v["parent"],v["depth"]) == pending.pop()
+        require(type(v) is dict and pending and type(v["depth"]) is int and
+                all(v[k] is None or type(v[k]) is int for k in ("parent","opening","continuation")) and
+                type(v["start"]) is type(v["stop"]) is int and (v["parent"],v["depth"]) == pending.pop()
                 and type(v["children"]) is list, "branch ancestry mismatch")
         n = len(v["children"])
         for j in reversed(v["children"]):
