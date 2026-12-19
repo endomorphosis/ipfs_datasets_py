@@ -11171,3 +11171,61 @@ def test_retained_checked_corpus_requires_same_review_provenance(
         release._retained_checked_corpus_observation(
             (occurrences, different, checked, units, grouped), report, current, {},
         )
+
+
+@pytest.mark.parametrize(("archived_profile", "current_profile"), [
+    pytest.param("whole-norm-definition-expansion/v1", "whole-norm-definition-expansion/v1", id="same-plain"),
+    pytest.param("modal-whole-norm-definition-expansion/v1",
+                 "modal-whole-norm-definition-expansion/v1", id="same-modal"),
+    pytest.param("whole-norm-definition-expansion/v1",
+                 "modal-whole-norm-definition-expansion/v1", id="plain-archive-modal-request"),
+    pytest.param("modal-whole-norm-definition-expansion/v1",
+                 "whole-norm-definition-expansion/v1", id="modal-archive-plain-request"),
+])
+def test_retained_checked_corpus_requires_the_replayed_proof_profiles(archived_profile, current_profile):
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+
+    # Start at the archive-to-current join, after the packet parser. The
+    # authored projections agree on review, artifacts and source rows.
+    component = {
+        "graph_sha256": "1" * 64, "admission_sha256": "2" * 64,
+        "preservation_sha256": "3" * 64, "bound_component_inputs_sha256": "4" * 64,
+        "bound_component_identity": {"source": "fictional"},
+    }
+    request_sha256 = "5" * 64
+    review = seal_record({
+        "schema": "legal-corpus-physical-v4-current-review-observation/v1",
+        "request_sha256": request_sha256,
+        "registry_sha256": "6" * 64, "policy_sha256": "7" * 64,
+        "reviews_sha256": "8" * 64, "at_time_utc": "2026-01-01T00:00:00Z",
+        "caller_observation_sha256": "9" * 64, "current_assessment_sha256": "a" * 64,
+        "dependency_invalidation_sha256": "b" * 64,
+        "evaluation_clock_authenticated": False, "registry_freshness_authenticated": False,
+        **component,
+    })
+    archived_review = seal_record({
+        "schema": "legal-corpus-source-bound-physical-current-review-observation/v1",
+        "physical_request_sha256": request_sha256,
+        **{name: value for name, value in review.items()
+           if name not in {"schema", "record_cid", "cid_scope", "request_sha256"}},
+    })
+    row = {"unit_id": "fictional-unit"}
+    units = [{"unit_id": row["unit_id"]}]
+    archived_checked_project = {**component, "retained_packet_sha256": "c" * 64,
+                                "retained_receipt_sha256": "d" * 64}
+    record = {"rows": [{"corpus_row": row}]}
+    identity_profile = "reviewed-source-use/v1"
+    archived_profiles = {"instance_identity_profile": identity_profile,
+                         "definition_application_profile": archived_profile}
+    archived = (record, archived_review, archived_checked_project, units,
+                (archived_profiles.copy(), archived_profiles))
+    report = {**component, "unit_preservation_bindings": units, "verified_corpus_row_bindings": [row],
+              "instance_identity_profile": identity_profile, "definition_application_profile": current_profile}
+
+    if archived_profile == current_profile:
+        retained = release._retained_checked_corpus_observation(archived, report, review, {})
+        assert retained["record"] == record
+        assert retained["native_execution_performed"] is retained["proof_authority"] is False
+    else:
+        with pytest.raises(release.ReleaseCoordinatorError, match="retained checked corpus proof profiles differ"):
+            release._retained_checked_corpus_observation(archived, report, review, {})

@@ -207,6 +207,27 @@ def test_alpha_equivalent_nested_and_shadowing() -> None:
     assert semantic_identity(left_s) == semantic_identity(right_s)
 
 
+@pytest.mark.parametrize(("flag", "number"), [(False, 0), (True, 1)])
+def test_alpha_equivalence_preserves_extension_payload_types(flag, number) -> None:
+    def build(node_id, payload):
+        return mk_extension(
+            node_id,
+            family="modal",
+            profile="s5",
+            features=("modal.box",),
+            payload_schema="modal.box/v1",
+            payload=payload,
+            children=(_pred("P"),),
+        )
+
+    original = build("n:original", {"kind": "box", "parameters": [{"value": flag}]})
+    reordered = build("n:reordered", {"parameters": [{"value": flag}], "kind": "box"})
+    changed = build("n:changed", {"kind": "box", "parameters": [{"value": number}]})
+
+    assert alpha_equivalent(original, reordered)
+    assert not alpha_equivalent(original, changed)
+
+
 def test_alpha_equivalent_let_and_connectives() -> None:
     left = mk_let(
         "n:l",

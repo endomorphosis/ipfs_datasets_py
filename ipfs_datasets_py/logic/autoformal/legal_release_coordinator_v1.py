@@ -3745,7 +3745,7 @@ def _read_retained_checked_corpus_occurrences(archive):
     rows = _checked_corpus_occurrence_rows(receipt["units"],
         [row["corpus_row"] for row in record["rows"]], checked, bindings)
     _need(rows == record["rows"], "retained checked corpus declaration or unit binding differs")
-    return record, review, checked, receipt["units"], (manifest, receipt) if grouped else None
+    return record, review, checked, receipt["units"], (manifest, receipt)
 
 
 def _same_checked_corpus_review(original, replayed):
@@ -3774,7 +3774,10 @@ def _require_retained_checked_corpus_assumptions(record, admission):
 
 def _retained_checked_corpus_observation(archived, report, review, retained_application_scope):
     """Attach the original observation only to the same replayed rows and review."""
-    record, historical_review, historical_project, units, _ = archived
+    record, historical_review, historical_project, units, (_, receipt) = archived
+    _need(all(receipt[field] == report[field]
+              for field in ("instance_identity_profile", "definition_application_profile")),
+          "retained checked corpus proof profiles differ from the replayed selection")
     component_fields = ("graph_sha256", "admission_sha256", "preservation_sha256",
                         "bound_component_inputs_sha256", "bound_component_identity")
     _need(all(historical_project[key] == report[key] for key in component_fields)
@@ -3932,7 +3935,7 @@ def _replay_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
         _need((archived_record["graph_sha256"], archived_record["graph_cid"]) == expected_reviewed_corpus_graph
               and archived_record["physical_request_sha256"] == expected_request_sha256,
               "retained checked corpus archive belongs to a different graph or physical request")
-        if archived[4] is not None:
+        if archived[4][1]["definition_application_profile"] == _SOURCE_BOUND_MULTI_USE_APPLICATION_PROFILE:
             _need(not include_declared_eligibility and law_viewer_readback is verify_original_law_viewer_readback
                   is expected_retained_modal_graph is None,
                   "retained checked corpus grouped replay requires its source-only current-review route")

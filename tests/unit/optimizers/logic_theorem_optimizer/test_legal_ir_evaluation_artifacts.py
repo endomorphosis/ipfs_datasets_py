@@ -6946,6 +6946,58 @@ def test_reviewed_retention_replays_observed_shared_rich_decoder(observed_shared
     assert receipt == result["before_source_generation"]["input_receipt"]
 
 
+def test_reviewed_retention_replays_plain_context_byte_bound(
+        observed_rich_retention_with_current_tokenizer, monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import training_cycle_inputs as inputs
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_training_worker as worker
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics
+
+    source_profile = "reviewed-source-with-training-context/v1"
+    context_profile = "reviewed-decoder-training-context/v1"
+
+    def save_plain_observation(artifact):
+        offered = artifact.to_dict()
+        payload = offered["compiler_artifact"]["reviewed_source_span_producer_evaluation"]
+        arguments = payload["producer_arguments"]
+        observation = offered["metadata"]["source_generation_observation"]
+        commitment = observation["input_commitment"]
+        receipt = observation["last_call"]["input_receipt"]
+        for field in ("context_transport", "max_expanded_context_bytes", "shared_context_schema"):
+            commitment.pop(field)
+            receipt.pop(field, None)
+        receipt["source_profile"] = source_profile
+        rows = payload["reference_population"]
+        selection = {"schema": "caller-known-interpretation-selection/v1",
+                     "interpretation_id": rows[0]["canonical_ir"]["interpretation_id"],
+                     "selection_mode": "identifier_only"}
+        query_ids = {row[key] for row in rows for key in ("id", "unit_id")}
+        exceeded = []
+        for item, argument, row in zip(receipt["row_commitments"], arguments, rows, strict=True):
+            context = {"profile": context_profile, "mode": "rich_full_ast", **argument["context"]}
+            source = {"profile": source_profile, "source_text": argument["source_text"],
+                      "selection_context": selection, "context": context,
+                      **{key: row["canonical_ir"][key] for key in ("governing_context", "source_binding")}}
+            wire = inputs._reviewed_wire(context)
+            over_limit = len(wire) > receipt["max_context_bytes"]
+            exceeded.append(over_limit)
+            if over_limit:
+                with pytest.raises(worker.TrainingJobValidationError, match="fixed byte sub-bound"):
+                    worker._reviewed_generation_context_wire(source, query_ids)
+            else:
+                assert worker._reviewed_generation_context_wire(source, query_ids).encode("utf-8") == wire
+            item.update(source_wire_sha256=_producer_digest(source), context_sha256=_producer_digest(context))
+        assert any(exceeded) and not all(exceeded)
+        return _recommit_mixed_retention(artifact, offered, prefix="reviewed-decoder-rich-TRAIN-producer/v1:")
+
+    before, after = observed_rich_retention_with_current_tokenizer
+    assert _compare_reviewed_retention(before, after)["denominator"] == 3
+    forged = tuple(map(save_plain_observation, (before, after)))
+    monkeypatch.setattr(legal_ir_semantic_metrics, "evaluate_complete_norm_payloads",
+                        lambda *_: pytest.fail("oversized plain context reached scoring"))
+    with pytest.raises(_producer_owner.InvalidEvaluationArtifactError, match="rich context exceeds the saved byte sub-bound"):
+        _compare_reviewed_retention(*forged)
+
+
 @pytest.mark.parametrize("damage,message", [
     ("source-wire", "rich source wire or context row"),
     ("wrong-context-hash", "rich source wire or context row"),

@@ -2232,6 +2232,8 @@ _CONTEXT_PROJECTION_FIELDS = ("context_projection", "projected_context_records_s
 
 def _check_observed_rich_retention_receipt(receipt, commitment, arguments, rows, budget_profile):
     """Rebuild the committed rich source wires without loading a tokenizer."""
+    from hashlib import sha256
+
     from ipfs_datasets_py.logic.autoformal import training_cycle_inputs as inputs
 
     transport = commitment.get("context_transport")
@@ -2292,13 +2294,16 @@ def _check_observed_rich_retention_receipt(receipt, commitment, arguments, rows,
             receipt["row_commitments"], arguments, source_rows, context_population, strict=True):
         context = (pack(projected["context"]) if pack else
                    {"profile": profile, "mode": mode, **projected["context"]})
+        context_wire = inputs._reviewed_wire(context)
+        if len(context_wire) > receipt["max_context_bytes"]:
+            raise InvalidEvaluationArtifactError("normal retention rich context exceeds the saved byte sub-bound")
         source = {"profile": source_profile, "source_text": argument["source_text"], "selection_context": selection,
                   "context": context, "governing_context": source_row["governing_context"],
                   "source_binding": source_row["source_binding"]}
         if (set(item) != {"id", "unit_id", "source_wire_sha256", "source_token_ids_sha256",
                           "context_sha256", "context_tokens_including_bos_eos"}
                 or item["source_wire_sha256"] != stable_digest(source)
-                or item["context_sha256"] != stable_digest(context)
+                or item["context_sha256"] != sha256(context_wire).hexdigest()
                 or type(item["source_token_ids_sha256"]) is not str
                 or re.fullmatch(r"[0-9a-f]{64}", item["source_token_ids_sha256"]) is None
                 or type(item["context_tokens_including_bos_eos"]) is not int

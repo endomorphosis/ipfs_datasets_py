@@ -14,7 +14,12 @@ import json
 
 import pytest
 
-from ipfs_datasets_py.logic.syntax_core.algebra import alpha_equivalent, semantic_identity
+from ipfs_datasets_py.logic.syntax_core.algebra import (
+    AlgebraError,
+    AlgebraLimits,
+    alpha_equivalent,
+    semantic_identity,
+)
 from ipfs_datasets_py.logic.syntax_core.ast import (
     Binder,
     LogicNode,
@@ -541,6 +546,24 @@ def test_normalization_keeps_same_named_variables_in_distinct_sorts(connective) 
     assert not alpha_equivalent(persons, events)
     assert semantic_identity(persons) == semantic_identity(events) == (
         "eb3a0f1e7566b7c619295aea6f276c1765aac88e13d52e22339c281ceac57bc4"
+    )
+
+
+@pytest.mark.parametrize(("limits", "message"), [
+    (AlgebraLimits(max_nodes=3), "node count 4 exceeds limit 3"),
+    (AlgebraLimits(max_depth=1), "depth 2 exceeds limit 1"),
+])
+def test_normalization_applies_limits_to_the_complete_input(limits, message) -> None:
+    # Each child of the implication fits on its own. The full formula does not.
+    proposal = mk_and("n:proposal", mk_true("n:submitted"), mk_true("n:signed"))
+    decision = mk_implies("n:decision", proposal, mk_true("n:available"))
+
+    with pytest.raises(AlgebraError, match=message):
+        normalize(decision, limits=limits)
+
+    # The at-limit input still normalizes to the same form as without the override.
+    assert normalize(decision, limits=AlgebraLimits(max_nodes=5, max_depth=2)).to_dict() == (
+        normalize(decision).to_dict()
     )
 
 

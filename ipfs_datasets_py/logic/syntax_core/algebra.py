@@ -718,7 +718,11 @@ def _alpha_equivalent(
         if (
             le.payload_schema != rext.payload_schema
             or list(le.features) != list(rext.features)
-            or _thaw_mapping(le.payload) != _thaw_mapping(rext.payload)
+        ):
+            return False
+        # Python mapping equality treats bool and int as interchangeable.
+        if canonical_json_bytes(_thaw_mapping(le.payload)) != canonical_json_bytes(
+            _thaw_mapping(rext.payload)
         ):
             return False
         left_family = (

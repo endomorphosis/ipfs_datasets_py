@@ -13814,6 +13814,14 @@ The owned Lean runner requires complete output observations for both the version
 
 Frozen USLM V3 replay compares every arm’s feedback report to the exact reopened checkpoint before protected evaluation. The six local substitutions covered duration, update count, schedule, loss, value type, and the parent summary.
 
+Syntax normalization checks total node count and depth on the original formula before rewriting. Alpha-equivalence compares extension payloads using canonical JSON, preserving the distinction between Boolean and integer fields.
+
+V2 and V3 statutory admission require separate process evidence for independent meaning and definition-use review. A short release CLI replay receipt can still accompany that evidence as a supplemental attachment. Signed fictional controls cover both admission versions.
+
+Retained checked-corpus replay verifies the archived instance identity and definition-application profiles against the freshly replayed selection before attaching the saved observation. Local tests exercise both directions of a plain/modal mismatch and the matching controls.
+
+Saved rich-context replay checks the byte length of the exact canonical context wire against the producer's 16 KiB limit before scoring. The same bytes supply the context digest. Local controls cover an oversized plain wire and valid shared transport.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer

@@ -2525,6 +2525,41 @@ def test_release_review_replay_cannot_replace_independent_meaning_evidence(
 
 
 @pytest.fixture(scope="module")
+def short_release_cli_receipt(tmp_path_factory):
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_lake_v2 as wire
+    from tests.unit.logic.autoformal import test_corpus_release_cli as release_fixture
+
+    request = release_fixture.closure_component.__wrapped__(tmp_path_factory)
+    directory = tmp_path_factory.mktemp("short-release-cli-receipt")
+    raw = wire.encode_parent_replay_value_v1(request)
+    path = directory / "closure.request"
+    path.write_bytes(raw)
+    result, receipt = release_fixture.run_cli(
+        ["validate-closure", "--request", str(path), "--request-sha256", fixture.sha(raw)],
+        cwd=directory, direct=True,
+    )
+    assert result.returncode == 0 and receipt["status"] == "success"
+    assert receipt["closure"]["local_replay_complete"] is True
+    assert receipt["closure"]["release_ready"] is False
+    assert receipt["source_semantics_verified"] is False
+    return result.stdout.encode("utf-8")
+
+
+@pytest.mark.parametrize("domain", ("v2", "v3"))
+@pytest.mark.parametrize(("placement", "blocker"), [
+    ("sole-review-attachment",
+     "whole_body_and_independent_process_evidence_required_for_each_review_obligation"),
+    ("definition-use", "definition_or_cross_reference_process_evidence_missing_or_changed"),
+    ("supplemental", None),
+])
+def test_short_release_cli_receipt_requires_independent_meaning_evidence(
+        sibling, v2_saved, mixed_case, short_release_cli_receipt, domain, placement, blocker):
+    case = cloned(v2_saved[0]) if domain == "v2" else mixed_case
+    _assess_review_attachment(sibling, case, domain, "short-release-cli-receipt",
+                              short_release_cli_receipt, placement, blocker)
+
+
+@pytest.fixture(scope="module")
 def pending_source_documents(official_v2_pending_typed_data):
     from ipfs_datasets_py.logic.autoformal import corpus_source_review as source
     from ipfs_datasets_py.logic.autoformal import corpus_source_review_packets as packets
