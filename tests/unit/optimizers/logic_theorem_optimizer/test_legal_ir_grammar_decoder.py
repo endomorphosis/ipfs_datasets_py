@@ -234,3 +234,82 @@ def test_autoencoder_penalizes_invalid_decoded_ir_before_objective_reward() -> N
     assert _evaluation_objective_for_training(invalid_eval, legal_ir=1.0) > (
         _evaluation_objective_for_training(valid_eval, legal_ir=1.0)
     )
+
+
+@pytest.mark.parametrize("chunk", [1, 2, 7, 81])
+def test_reviewed_envelope_keeps_the_whole_public_wire(chunk):
+    import json
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_grammar_decoder as grammar
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_semantic_metrics import (
+        _COMPLETE_NORM_PAYLOAD_FIELDS,
+    )
+
+    payload = {
+        "argument_roles": [{"symbol": "arg_α", "roles": ["party"]}],
+        "assumptions": [{"escaped": '\\\"},[]\n😀', "numbers": [-1.25e-18, 0, -2]},
+                        True, False, None],
+        "cross_references": [],
+        "definition_uses": [],
+        "governing_context": {"scope": "fictional"},
+        "interpretation_id": "fixture",
+        "profile": "fixture",
+        "source_binding": {"metadata": {"source_text": "literal nested field"}},
+        "typed_expression": {"root": {"kind": "example"}},
+    }
+    assert set(payload) == _COMPLETE_NORM_PAYLOAD_FIELDS
+    raw = json.dumps(payload, sort_keys=True, ensure_ascii=True, separators=(",", ":")).encode()
+    state = grammar._reviewed_envelope_initial()
+    for offset in range(0, len(raw), chunk):
+        state = grammar._reviewed_envelope_advance(state, raw[offset:offset + chunk])
+        assert state is not None
+    assert state == ()
+    assert grammar._reviewed_envelope_advance(state, b"}") is None
+
+
+@pytest.mark.parametrize("wire", [
+    b'{"source_text":',
+    b'{"governing_context":',
+    b'{"argument_roles":{}',
+    b'{"argument_roles":[], "assumptions":[',
+    b'{"argument_roles":[],"argument_roles":[',
+    b'{"argument_roles":[],"assumptions":[01',
+    b'{"argument_roles":[],"assumptions":[1e,',
+    b'{"argument_roles":[],"assumptions":[false,]',
+    b'{"argument_roles":[],"assumptions":[{"a":"\\z',
+    b'{"argument_roles":[],"assumptions":["\\u08z',
+    b'{"argument_roles":[],"assumptions":[{"a":2,}',
+    b'{"argument_roles":[],"assumptions":[{"a": "space"}',
+    b'{"argument_roles":[],"assumptions":["line\n',
+    b'{"argument_roles":[],"assumptions":[[]}',
+])
+def test_reviewed_envelope_refuses_incompatible_whole_token_pieces(wire):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_grammar_decoder as grammar
+
+    start = grammar._reviewed_envelope_initial()
+    assert grammar._reviewed_envelope_advance(start, wire) is None
+    assert grammar._reviewed_envelope_advance(start, b'{"argument_roles":[') is not None
+
+
+def test_reviewed_envelope_token_boundaries_and_eos_do_not_fill_values():
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_grammar_decoder as grammar
+
+    start = grammar._reviewed_envelope_initial()
+    pieces = (None, None, b'{"arg', b'ument_roles":[{"symbol":"x"', b'ument_roles":[(', b"")
+    token_state = grammar._reviewed_envelope_token_state
+    assert token_state(start, pieces, 1, 1) == ()
+    assert token_state(start, pieces, 1, 0) is None
+    partial = token_state(start, pieces, 1, 2)
+    assert partial is not None and partial != start
+    assert token_state(partial, pieces, 1, 1) is None
+    assert token_state(partial, pieces, 1, 4) is None
+    assert token_state(partial, pieces, 1, 5) is None
+    assert token_state(partial, pieces, 1, 3) is not None
+    assert token_state((), pieces, 1, 1) == ()
+    assert token_state((), pieces, 1, 2) is None
+
+
+def test_reviewed_envelope_refuses_unbounded_nesting_before_a_completion():
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_grammar_decoder as grammar
+
+    state = grammar._reviewed_envelope_initial()
+    assert grammar._reviewed_envelope_advance(state, b'{"argument_roles":' + b"[" * 1024) is None
