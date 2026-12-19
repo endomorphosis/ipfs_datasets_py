@@ -1028,7 +1028,7 @@ def _physical_closure_request(material, *, map_damage=None, reviewed_version=2, 
         native_transport="chunk-index/v1",
         foreign_dependency_version="fictional-external-legal-dependency/v1",
         packaged_graph_variant=None, packaged_corpus_variant=None, whole_norm_profiles=None,
-        crosswalk_artifact_id="fixture:physical-crosswalk-map"):
+        crosswalk_artifact_id="fixture:physical-crosswalk-map", preservation_producer_pin_profile=None):
     from copy import deepcopy
     from dataclasses import fields
     from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_lake_v2 as transport
@@ -1185,6 +1185,8 @@ def _physical_closure_request(material, *, map_damage=None, reviewed_version=2, 
                 expected_graph_sha256=control["graph_sha"],
                 expected_admission_sha256=control["admission_sha"], toolchain=shared_fixture.TOOLCHAIN,
                 instance_identity_profile=whole_norm_profiles["instance_identity_profile"],
+                **({"producer_pin_profile": preservation_producer_pin_profile}
+                   if preservation_producer_pin_profile is not None else {}),
                 **source_options, **control["kwargs"])
 
     corpus_rows = [dict(entry_cid=(unit["source_version"]["raw_artifact"]["cid"]
@@ -3947,7 +3949,7 @@ def source_bound_physical_context_packet(tmp_path_factory):
 
 def _source_bound_physical_context_packet(root, *, modal=False, capture_archive=False, source_history_case=None,
                                           crosswalk_artifact_id="fixture:physical-crosswalk-map",
-                                          definition_application_profile=None):
+                                          definition_application_profile=None, preservation_producer_pin_profile=None):
     from ipfs_datasets_py.logic.autoformal import (
         corpus_source_bindings as bindings, legal_corpus_definition_use_lake_v2 as wire,
         legal_release_coordinator_v1 as release,
@@ -3972,7 +3974,7 @@ def _source_bound_physical_context_packet(root, *, modal=False, capture_archive=
                     definition_application_profile=definition_application_profile)
     request, control = _physical_closure_request(material, reviewed_version=3, return_control=True,
         native_transport="direct-packet/v1", whole_norm_profiles=profiles,
-        crosswalk_artifact_id=crosswalk_artifact_id)
+        crosswalk_artifact_id=crosswalk_artifact_id, preservation_producer_pin_profile=preservation_producer_pin_profile)
     raw = wire.encode_parent_replay_value_v1(request, max_bytes=release.MAX_CLOSURE_REQUEST_BYTES_V3)
     packet = dict(request=request, raw=raw, request_sha256=hashlib.sha256(raw).hexdigest(),
         control=control, source_options={key: control[key] for key in
@@ -5783,7 +5785,8 @@ def test_source_bound_physical_context_replays_both_independent_inputs(source_bo
     assert context["release_ready"] is context["proof_verified"] is context["native_execution_performed"] is False
 
 
-def test_source_bound_physical_context_replays_package_relative_graph(tmp_path_factory):
+@pytest.mark.parametrize("portable_preservation", [False, True], ids=["local-preservation", "portable-preservation"])
+def test_source_bound_physical_context_replays_package_relative_graph(tmp_path_factory, portable_preservation):
     from ipfs_datasets_py.logic.autoformal import (
         corpus_parent_occurrence_adapter as producer_pins,
         legal_release_coordinator_v1 as release,
@@ -5794,7 +5797,8 @@ def test_source_bound_physical_context_replays_package_relative_graph(tmp_path_f
     profile = producer_pins.PACKAGE_RELATIVE_PRODUCER_PINS_V1
     history["arguments"]["producer_pin_profile"] = profile
     packet = _source_bound_physical_context_packet(
-        tmp_path_factory.mktemp("physical-portable-graph"), source_history_case=history)
+        tmp_path_factory.mktemp("physical-portable-graph"), source_history_case=history,
+        preservation_producer_pin_profile=profile if portable_preservation else None)
     graph = packet["control"]["graph"]
     assert producer_pins._producer_pin_profile(graph["producer_pins"]) == profile
     context = release.validate_reviewed_physical_realization_context_v2(
@@ -5802,6 +5806,18 @@ def test_source_bound_physical_context_replays_package_relative_graph(tmp_path_f
     assert context["graph_sha256"] == packet["request"]["pins"]["graph"]
     assert context["bound_component_inputs_sha256"] == packet["source_options"]["expected_bound_component_inputs_sha256"]
     assert context["release_ready"] is context["proof_verified"] is context["native_execution_performed"] is False
+    if portable_preservation:
+        control = packet["control"]
+        prepared = control["preparation"].to_dict()
+        assert producer_pins._producer_pin_profile(prepared["native_producer_pins"]) == profile
+        args, options = source_bound_physical_realization_inputs(packet)
+        local = control["shared"].prepare_reviewed_physical_definition_realization_corpus_v2(*args, **options)
+        manifest = local.to_dict()
+        assert manifest["reviewed_preservation_sha256"] == packet["request"]["pins"]["preservation"]
+        for field in ("producer_pins", "native_producer_pins"):
+            assert manifest[field] and all(Path(path).is_absolute() for path in manifest[field])
+        assert producer_pins._scope_producer_pins(
+            manifest["native_producer_pins"], profile) == prepared["native_producer_pins"]
 
 
 def test_source_bound_physical_context_refuses_law_replacement_after_detached_readback(

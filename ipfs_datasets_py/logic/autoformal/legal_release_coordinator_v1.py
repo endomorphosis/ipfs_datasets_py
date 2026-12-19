@@ -5400,6 +5400,8 @@ def _source_bound_admission_replay_callbacks():
         _source_bound_preservation.validate_reviewed_source_bound_norm_preservation_corpus_v4,
         _source_bound_preservation._reviewed_mixed_preservation_operation,
         _source_bound_preservation._reviewed_mixed_preservation_owners,
+        _source_bound_preservation._reviewed_mixed_preservation_project,
+        _source_bound_preservation._portable_preservation_child,
         _source_bound_graph.validate_reviewed_source_bound_norm_graph_v4,
         _source_bound_graph._validate_reviewed_source_bound_norm_graph_v4,
         _source_bound_graph._reviewed_graph_operation,

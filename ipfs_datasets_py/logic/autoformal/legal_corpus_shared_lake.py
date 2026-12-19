@@ -1331,9 +1331,23 @@ def _offered_source_bound_preservation_children(offered, index, native):
     return children
 
 
+def _portable_preservation_child(child, family, native, profile):
+    """Seal portable producer identities from a freshly validated local child."""
+    from . import corpus_parent_occurrence_adapter as producer_profiles
+
+    payload = {key: value for key, value in child.to_dict().items()
+               if key not in ("cid_scope", "record_cid")}
+    for field in ("producer_pins", "mixed_producer_pins" if family == "tdfol" else "native_producer_pins"):
+        payload[field] = producer_profiles._scope_producer_pins(payload[field], profile, owner_file=__file__)
+    manifest = canonical_dag_json_bytes(contracts.seal_record(payload)).decode("utf-8")
+    return native.NativeAstPreservationPreparation(manifest, child.files)
+
+
 def _reviewed_mixed_preservation_project(graph, admission, replay, owners, pins, commitment,
         expected_graph_sha256, expected_admission_sha256, toolchain, *, instance_identity_profile=None,
-        source_binding=None, offered=None):
+        source_binding=None, offered=None, producer_pin_profile=None):
+    from . import corpus_parent_occurrence_adapter as producer_profiles
+
     selected_profile = _reviewed_source_use_profile(instance_identity_profile, version=3)
     if source_binding is not None:
         selected_profile = (REVIEWED_SOURCE_BOUND_PRESERVATION_PROFILE if instance_identity_profile is None
@@ -1372,7 +1386,7 @@ def _reviewed_mixed_preservation_project(graph, admission, replay, owners, pins,
             expected_request_sha256=item["relational_request_sha256"], toolchain=toolchain)
         if instance_identity_profile is not None:
             child_args.update(_reviewed_source_use_child_args(item))
-        if offered_children is None:
+        if offered_children is None or producer_pin_profile is not None:
             child = prepare(inputs["report"], inputs["request_raw"], **child_args)
             child_sha = native.preparation_sha256(child)
         else:
@@ -1434,6 +1448,11 @@ def _reviewed_mixed_preservation_project(graph, admission, replay, owners, pins,
             if path in native_pins and native_pins[path] != digest:
                 _fail("mixed aggregate child producer observations disagree")
             native_pins[path] = digest
+        if producer_pin_profile is not None:
+            child = _portable_preservation_child(child, family, native, producer_pin_profile)
+            child_sha = native.preparation_sha256(child)
+            if offered_children is not None and offered_children[position] != (child, child_sha):
+                _fail("offered portable child differs from complete current preservation")
         for module in [*common, instance]:
             add(module.replace(".", "/") + ".lean", child_files[module.replace(".", "/") + ".lean"],
                 shared=module in common)
@@ -1494,7 +1513,9 @@ def _reviewed_mixed_preservation_project(graph, admission, replay, owners, pins,
         "common_module_profiles": [common_profiles[key] for key in sorted(common_profiles)],
         "expected_modules": modules, "module_imports": imports, "preservation_obligations": obligations,
         "file_sha256": {name: _sha(body.encode("utf-8")) for name, body in sorted(files.items())},
-        "producer_pins": pins, "native_producer_pins": native_pins,
+        "producer_pins": producer_profiles._scope_producer_pins(pins, producer_pin_profile, owner_file=__file__),
+        "native_producer_pins": producer_profiles._scope_producer_pins(
+            native_pins, producer_pin_profile, owner_file=__file__),
         "support_profile": {"families": sorted({row["child_family"] for row in units}),
             "all_declared_units_required": True, "ordered_units_preserved": True,
             "complete_signature_headers_by_unit_retained": True,
@@ -1515,7 +1536,9 @@ def _reviewed_mixed_preservation_project(graph, admission, replay, owners, pins,
             ("Complete current V3 reviewed admission, source and graph inputs are replayed."
              if source_binding is None
              else "Complete current V3 reviewed admission, signed source binding and V4 graph are replayed."),
-            "Every original child file and manifest and every active instance byte remains unchanged.",
+            ("Every original child file and manifest and every active instance byte remains unchanged."
+             if producer_pin_profile is None else
+             "Every child file and active instance byte is retained. Child producer identities are package-relative."),
             "Each unit retains its exact signature namespace and its own five child-profile obligations.",
             "Shared syntax is not shared legal meaning, a common model or cross-unit definition application.",
             "Capacity refusal preserves the entire input population; partitioning is a separate explicit operation.",
@@ -1535,10 +1558,15 @@ def _reviewed_mixed_preservation_project(graph, admission, replay, owners, pins,
 def _reviewed_mixed_preservation_operation(graph, admission, args, kwargs, *, expected_graph_sha256,
         expected_admission_sha256, toolchain, instance_identity_profile=None, offered=None,
         source_bound=False, bound_component_inputs=None, expected_bound_component_inputs_sha256=None,
-        opening_reuse=None):
+        opening_reuse=None, producer_pin_profile=None):
     import inspect
+    from . import corpus_parent_occurrence_adapter as producer_profiles
+
     _reviewed_source_use_profile(instance_identity_profile, version=3)
     _reviewed_mixed_preservation_policy()
+    if producer_pin_profile is not None and (not source_bound or type(producer_pin_profile) is not str
+            or producer_pin_profile != producer_profiles.PACKAGE_RELATIVE_PRODUCER_PINS_V1):
+        _fail("unsupported source-bound preservation producer pin profile")
     if source_bound:
         _reviewed_source_bound_preservation_policy()
         contracts.require_sha256(expected_bound_component_inputs_sha256, "expected_bound_component_inputs_sha256")
@@ -1553,6 +1581,8 @@ def _reviewed_mixed_preservation_operation(graph, admission, args, kwargs, *, ex
         "toolchain": toolchain}
     if instance_identity_profile is not None:
         original["instance_identity_profile"] = instance_identity_profile
+    if producer_pin_profile is not None:
+        original["producer_pin_profile"] = producer_pin_profile
     if source_bound:
         original.update(bound_component_inputs=bound_component_inputs,
             expected_bound_component_inputs_sha256=expected_bound_component_inputs_sha256)
@@ -1581,6 +1611,10 @@ def _reviewed_mixed_preservation_operation(graph, admission, args, kwargs, *, ex
         _fail("mixed preservation inputs changed during complete reviewed graph replay")
     pins = baseline_pins
     project_options = {}
+    if producer_pin_profile is not None:
+        if producer_profiles._producer_pin_profile(checked_graph["producer_pins"]) != producer_pin_profile:
+            _fail("portable preservation requires a verified portable V4 graph")
+        project_options["producer_pin_profile"] = producer_pin_profile
     if instance_identity_profile is not None:
         project_options["instance_identity_profile"] = instance_identity_profile
     if source_bound:
@@ -1640,13 +1674,14 @@ __all__ += ["REVIEWED_MIXED_PRESERVATION_SCHEMA", "REVIEWED_MIXED_PRESERVATION_P
 
 def prepare_reviewed_source_bound_norm_preservation_corpus_v4(graph, admission, *args, expected_graph_sha256,
         expected_admission_sha256, toolchain, bound_component_inputs, expected_bound_component_inputs_sha256,
-        instance_identity_profile=None, **kwargs):
-    """Replay the signed source-bound graph and preserve all of its mixed units."""
+        instance_identity_profile=None, producer_pin_profile=None, **kwargs):
+    """Replay the V4 graph, optionally sealing portable aggregate and child manifests."""
     return _reviewed_mixed_preservation_operation(graph, admission, args, kwargs,
         expected_graph_sha256=expected_graph_sha256, expected_admission_sha256=expected_admission_sha256,
         toolchain=toolchain, instance_identity_profile=instance_identity_profile, source_bound=True,
         bound_component_inputs=bound_component_inputs,
-        expected_bound_component_inputs_sha256=expected_bound_component_inputs_sha256)
+        expected_bound_component_inputs_sha256=expected_bound_component_inputs_sha256,
+        producer_pin_profile=producer_pin_profile)
 
 
 def validate_reviewed_source_bound_norm_preservation_corpus_v4(preparation, graph, admission, *args,
@@ -1654,14 +1689,24 @@ def validate_reviewed_source_bound_norm_preservation_corpus_v4(preparation, grap
         bound_component_inputs, expected_bound_component_inputs_sha256,
         instance_identity_profile=None, _opening_reuse=None, **kwargs):
     """Regenerate the complete source-bound project from independently pinned inputs."""
+    from . import corpus_parent_occurrence_adapter as producer_profiles
+
     contracts.require_sha256(expected_preservation_sha256, "expected_preservation_sha256")
     if reviewed_preservation_corpus_sha256(preparation) != expected_preservation_sha256:
         _fail("independent complete source-bound preservation preparation pin differs")
-    return _reviewed_mixed_preservation_operation(graph, admission, args, kwargs,
+    manifest = preparation.to_dict()
+    if type(manifest) is not dict:
+        _fail("complete source-bound preservation manifest required")
+    profile = producer_profiles._producer_pin_profile(manifest.get("producer_pins"), label="preservation producer")
+    result = _reviewed_mixed_preservation_operation(graph, admission, args, kwargs,
         expected_graph_sha256=expected_graph_sha256, expected_admission_sha256=expected_admission_sha256,
         toolchain=toolchain, instance_identity_profile=instance_identity_profile, offered=preparation, source_bound=True,
         bound_component_inputs=bound_component_inputs,
-        expected_bound_component_inputs_sha256=expected_bound_component_inputs_sha256, opening_reuse=_opening_reuse)
+        expected_bound_component_inputs_sha256=expected_bound_component_inputs_sha256, opening_reuse=_opening_reuse,
+        producer_pin_profile=profile)
+    if reviewed_preservation_corpus_sha256(result) != expected_preservation_sha256:
+        _fail("complete source-bound preservation changed during replay")
+    return result
 
 
 # The physical release coordinator may load after this owner. Capture the
@@ -1670,6 +1715,8 @@ _SOURCE_BOUND_ADMISSION_REPLAY_CODE = tuple((delegate, delegate.__code__) for de
     validate_reviewed_source_bound_norm_preservation_corpus_v4,
     _reviewed_mixed_preservation_operation,
     _reviewed_mixed_preservation_owners,
+    _reviewed_mixed_preservation_project,
+    _portable_preservation_child,
 ))
 
 
@@ -2134,10 +2181,33 @@ def _reviewed_definition_realization_lean(selection, units, native, module, *, a
     return body, theorems, entries
 
 
+def _portable_preservation_local_native_pins(checked):
+    """Reopen verified transport identities under the loaded package for execution."""
+    from . import corpus_parent_occurrence_adapter as producer_profiles
+
+    manifest = checked.to_dict()
+    if producer_profiles._producer_pin_profile(manifest["producer_pins"]) is None:
+        return None
+    wire = manifest["native_producer_pins"]
+    profile = producer_profiles._producer_pin_profile(wire, label="preservation child producer")
+    if profile != producer_profiles.PACKAGE_RELATIVE_PRODUCER_PINS_V1:
+        _fail("portable preservation requires portable child producer identities")
+    package = Path(__file__).resolve().parents[2]
+    prefix = profile + ":"
+    pins = {}
+    for name, digest in wire.items():
+        path = package / name.removeprefix(prefix)
+        if path.resolve() != path or _sha(path.read_bytes()) != digest:
+            _fail("local preservation child producer differs from verified portable preparation")
+        pins[str(path)] = digest
+    return pins
+
+
 def _reviewed_definition_realization_project(preservation, graph, admission, replay, owners, pins,
         commitment, expected_preservation_sha256, expected_graph_sha256, expected_admission_sha256, toolchain, *,
         instance_identity_profile=None, definition_application_profile=None,
-        physical_context=None, physical_context_owner_sha256=None, physical_bridge_version=1, source_binding=None):
+        physical_context=None, physical_context_owner_sha256=None, physical_bridge_version=1, source_binding=None,
+        local_native_pins=None):
     profile = _reviewed_definition_realization_profile(instance_identity_profile, source_bound=source_binding is not None,
         **_reviewed_definition_application_kwargs(definition_application_profile))
     if physical_context is not None:
@@ -2276,7 +2346,8 @@ def _reviewed_definition_realization_project(preservation, graph, admission, rep
         "toolchain": toolchain, "target": "legal", "expected_modules": modules, "module_imports": imports,
         "units": manifest["units"], "preservation_obligations": obligations,
         "realization_obligations": additions, "file_sha256": {name: _sha(value.encode("utf-8")) for name, value in sorted(files.items())},
-        "producer_pins": pins, "native_producer_pins": manifest["native_producer_pins"],
+        "producer_pins": pins,
+        "native_producer_pins": manifest["native_producer_pins"] if local_native_pins is None else local_native_pins,
         "support_profile": {"single_unary_Object_definition": not nested,
             **({"nested_unary_Object_definitions": True} if nested else {}), "nonrecursive_boolean_body": True,
             retained_units: True, "explicit_common_Object_carrier": True,
@@ -2335,6 +2406,7 @@ def _reviewed_definition_realization_callbacks(owners, *, definition_application
         functions += (prepare_reviewed_source_bound_definition_realization_corpus_v2,
             validate_reviewed_source_bound_definition_realization_corpus_v2,
             validate_reviewed_source_bound_norm_preservation_corpus_v4, _reviewed_source_bound_preservation_policy,
+            _portable_preservation_child, _portable_preservation_local_native_pins,
             _reviewed_bound_preservation_pins, owners[0]._reviewed_source_bound_graph_local_pins,
             owners[0].validate_reviewed_source_bound_norm_graph_v4,
             corpus_source_bindings.validate_bound_norm_component_for_admission_v1)
@@ -2512,11 +2584,12 @@ def _reviewed_definition_realization_operation(preservation, graph, admission, a
     validate_preservation = validate_reviewed_norm_preservation_corpus_v3
     if source_bound:
         validate_preservation = validate_reviewed_source_bound_norm_preservation_corpus_v4
-    validate_preservation(upstream, detached["graph"], detached["admission"],
+    checked_preservation = validate_preservation(upstream, detached["graph"], detached["admission"],
         *detached["args"], expected_preservation_sha256=expected_preservation_sha256,
         expected_graph_sha256=expected_graph_sha256, expected_admission_sha256=expected_admission_sha256,
         toolchain=toolchain, **detached["kwargs"], **identity_options, **source_options)
     fence()
+    local_native_pins = _portable_preservation_local_native_pins(checked_preservation) if source_bound else None
     project_options = {}
     if source_bound:
         admission_record = detached["graph"]["admission_record"]
@@ -2534,7 +2607,7 @@ def _reviewed_definition_realization_operation(preservation, graph, admission, a
     result = _reviewed_definition_realization_project(upstream, detached["graph"], detached["admission"],
         bound.arguments, owners, baseline_pins if source_pins is None else source_pins,
         commitment, expected_preservation_sha256, expected_graph_sha256,
-        expected_admission_sha256, toolchain,
+        expected_admission_sha256, toolchain, local_native_pins=local_native_pins,
         **({"physical_context": physical_context, "physical_context_owner_sha256": physical_owner_pin,
             "physical_bridge_version": physical_bridge_version} if physical_context is not None else {}),
         **identity_options, **_reviewed_definition_application_kwargs(definition_application_profile), **project_options)
@@ -2563,6 +2636,9 @@ def _reviewed_definition_realization_operation(preservation, graph, admission, a
         closed_context = replay_physical_context()
         if canonical_dag_json_bytes(closed_context) != opening_context_raw:
             _fail("complete physical evidence generation changed during realization")
+    if (local_native_pins is not None
+            and _portable_preservation_local_native_pins(checked_preservation) != local_native_pins):
+        _fail("portable preservation producer observations changed during realization")
     fence()
     return closed_result
 
