@@ -48,9 +48,13 @@ four separate reviewed occurrences. The two duty uses keep their own
 signed graph records and typed paths, and the definition-to-definition
 edge has its own physical binding. The shared project builder preserves
 all four units and emits the 38 conditional obligations.
-The physical profile is available through preparation and independent
-preparation replay. The physical Native, ordinary release and corpus
-consumers still admit only their existing profile selections.
+The physical Native V7 validator regenerates this entire project. It
+checks both original definition instances, the combined occurrence
+witnesses and the ordered source premises for each conditional theorem.
+A physical multi-use build requires the existing live SDK parent lease
+and the whole-project mode. Its packet selects V7 and the exact
+multi-use receipt. The standalone physical release and corpus consumers
+continue to use their separately selected profiles.
 
 ## Reproduce a source-boundary retry
 

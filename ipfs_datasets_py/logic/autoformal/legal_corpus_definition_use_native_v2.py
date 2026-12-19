@@ -3336,12 +3336,13 @@ def _live_handle_entry(handle, *, reviewed_version=2, instance_identity_profile=
         _need(reviewed_version in (6, 7) and instance_identity_profile == "reviewed-source-use/v1",
               "modal application requires a nonphysical source-bound live handle or its signed physical counterpart with source-use identity")
     if definition_application_profile == _REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE:
-        _need(reviewed_version == 6 and instance_identity_profile == "reviewed-source-use/v1",
-              "multi-use application requires a nonphysical source-bound live handle with source-use identity")
+        _need(reviewed_version in (6, 7) and instance_identity_profile == "reviewed-source-use/v1",
+              "multi-use application requires a source-bound live handle with source-use identity")
     if reviewed_version in (5, 7):
         _need(instance_identity_profile == "reviewed-source-use/v1"
               and (definition_application_profile == "whole-norm-definition-expansion/v1"
-                   or (reviewed_version == 7 and modal)),
+                   or (reviewed_version == 7 and (modal or definition_application_profile
+                       == _REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE))),
               "physical live handle requires fixed joint source-use whole-norm profiles")
     # This check intentionally precedes every owner import and preparation read.
     _need(type(handle) is _LIVE_HANDLE_CLASS
@@ -4837,6 +4838,69 @@ def _reviewed_multi_use_realization_theorem_bindings(manifest, application):
               "whole-norm expansion requires the exact independent original definition premises")
 
 
+def _reviewed_realization_definition_instances(manifest, *, nested):
+    units = manifest["units"]
+    selection = manifest["selection"]
+    support = manifest["support_profile"]
+    definitions = [unit for unit in units if unit["kind"] == "definition"]
+    if nested:
+        _need(len(definitions) == 2 and len(units) == 4 and "governing_definition" in selection
+              and support.get("nested_unary_Object_definitions") is True
+              and support.get("single_unary_Object_definition") is False,
+              "exact nested source definition domain required")
+        by_id = {unit["unit_id"]: unit for unit in definitions}
+        parent = selection["governing_definition"]
+        _need({selection["definition_unit_id"], parent["definition_unit_id"]} == set(by_id)
+              and all(row["definition_instance_module"] == by_id[row["definition_unit_id"]]["instance_module"]
+                      for row in (parent, selection)),
+              "both original definition instances required")
+        return by_id[selection["definition_unit_id"]]
+    else:
+        _need(len(definitions) == 1 and selection["definition_unit_id"] == definitions[0]["unit_id"]
+              and selection["definition_instance_module"] == definitions[0]["instance_module"],
+              "one exact original definition instance required")
+    return None
+
+
+def _reviewed_realization_theorem_roster(manifest, upstream, application, instance, *, dependent, multi_use):
+    units = manifest["units"]
+    selection = manifest["selection"]
+    occurrences = selection["occurrences"]
+    _need(type(occurrences) is list and 1 <= len(occurrences) <= MAX_REVIEWED_PRESERVATION_THEOREMS
+          and all(type(row["ordinal"]) is int for row in occurrences)
+          and [row["ordinal"] for row in occurrences] == list(range(len(occurrences)))
+          and set(row["unit_id"] for row in occurrences) == set(unit["unit_id"] for unit in units if unit["kind"] == "norm")
+          and all(row["definition_use_record_cid"] in upstream["definition_use_record_cids"] for row in occurrences),
+          "every exact reviewed head occurrence and physical norm use required")
+    suffixes = ["definition_body_source_exact", "definition_realized"]
+    if dependent is not None:
+        suffixes = ["governing_definition_body_source_exact", "governing_definition_realized", *suffixes]
+    for ordinal in range(len(occurrences)):
+        if multi_use:
+            suffixes.append(f"occurrence_{ordinal}_source_and_body")
+        else:
+            suffixes.extend((f"occurrence_{ordinal}_source_exact", f"occurrence_{ordinal}_matches_body"))
+    suffixes.extend("unit_" + str(ordinal) + "_preservation_under_realization" for ordinal in range(len(units)))
+    applications = [unit for unit in units if unit["kind"] == "norm"]
+    if dependent is not None:
+        applications.insert(0, dependent)
+    application_suffixes = [name for unit in applications
+        for name in ("unit_" + str(unit["ordinal"]) + "_expansion_source_exact",
+                     "unit_" + str(unit["ordinal"]) + "_whole_norm_definition_expansion")] if application else []
+    if application:
+        _need(application["definition_application_obligations"] == [instance + "." + name for name in application_suffixes],
+              "exact ordered whole-norm application obligations required")
+        suffixes.extend(application_suffixes)
+    new = [instance + "." + suffix for suffix in suffixes]
+    _need(manifest["realization_obligations"] == new
+          and manifest["preservation_obligations"] == upstream["preservation_obligations"] + new
+          and len(set(manifest["preservation_obligations"])) == len(manifest["preservation_obligations"]) <= 40
+          and [row["theorem"] for row in manifest["theorem_bindings"]] == new,
+          "exact complete source-equality, realization, occurrence and child obligations required")
+    if multi_use:
+        _reviewed_multi_use_realization_theorem_bindings(manifest, application)
+
+
 def _reviewed_definition_realization_native_manifest(manifest, shared, *, instance_identity_profile=None,
         definition_application_profile=None, source_bound=False):
     policy = (_reviewed_source_bound_definition_realization_native_policy if source_bound
@@ -4870,25 +4934,9 @@ def _reviewed_definition_realization_native_manifest(manifest, shared, *, instan
     else:
         _need(not any(key in selection for key in ("instance_identity_profile", "source_use_bindings")),
               "legacy realization selection cannot acquire source-use identity")
-    definitions = [unit for unit in units if unit["kind"] == "definition"]
     multi_use = definition_application_profile == _REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE
     nested = multi_use or definition_application_profile == "nested-whole-norm-definition-expansion/v1"
-    if nested:
-        _need(len(definitions) == 2 and len(units) == 4 and "governing_definition" in selection
-              and manifest["support_profile"].get("nested_unary_Object_definitions") is True
-              and manifest["support_profile"].get("single_unary_Object_definition") is False,
-              "exact nested source definition domain required")
-        by_id = {unit["unit_id"]: unit for unit in definitions}
-        parent = selection["governing_definition"]
-        _need({selection["definition_unit_id"], parent["definition_unit_id"]} == set(by_id)
-              and all(row["definition_instance_module"] == by_id[row["definition_unit_id"]]["instance_module"]
-                      for row in (parent, selection)),
-              "both original definition instances required")
-        dependent = by_id[selection["definition_unit_id"]]
-    else:
-        _need(len(definitions) == 1 and selection["definition_unit_id"] == definitions[0]["unit_id"]
-              and selection["definition_instance_module"] == definitions[0]["instance_module"],
-              "one exact original definition instance required")
+    dependent = _reviewed_realization_definition_instances(manifest, nested=nested)
     extra = [name for name in manifest["expected_modules"] if name not in upstream["expected_modules"]]
     _need(len(extra) == 2 and extra[1] == "LegalReviewedDefinitionRealization"
           and re.fullmatch(r"LegalReviewedDefinitionRealization\.Instance[0-9a-f]{64}", extra[0]),
@@ -4912,40 +4960,8 @@ def _reviewed_definition_realization_native_manifest(manifest, shared, *, instan
     wanted_imports[root] = ["LegalReviewedMixedNormPreservation", instance]
     _need(manifest["module_imports"] == wanted_imports,
           "exact original sub-DAG and realization import closure required")
-    occurrences = selection["occurrences"]
-    _need(type(occurrences) is list and 1 <= len(occurrences) <= MAX_REVIEWED_PRESERVATION_THEOREMS
-          and all(type(row["ordinal"]) is int for row in occurrences)
-          and [row["ordinal"] for row in occurrences] == list(range(len(occurrences)))
-          and set(row["unit_id"] for row in occurrences) == set(unit["unit_id"] for unit in units if unit["kind"] == "norm")
-          and all(row["definition_use_record_cid"] in upstream["definition_use_record_cids"] for row in occurrences),
-          "every exact reviewed head occurrence and physical norm use required")
-    suffixes = ["definition_body_source_exact", "definition_realized"]
-    if nested:
-        suffixes = ["governing_definition_body_source_exact", "governing_definition_realized", *suffixes]
-    for ordinal in range(len(occurrences)):
-        if multi_use:
-            suffixes.append(f"occurrence_{ordinal}_source_and_body")
-        else:
-            suffixes.extend((f"occurrence_{ordinal}_source_exact", f"occurrence_{ordinal}_matches_body"))
-    suffixes.extend("unit_" + str(ordinal) + "_preservation_under_realization" for ordinal in range(len(units)))
-    applications = [unit for unit in units if unit["kind"] == "norm"]
-    if nested:
-        applications.insert(0, dependent)
-    application_suffixes = [name for unit in applications
-        for name in ("unit_" + str(unit["ordinal"]) + "_expansion_source_exact",
-                     "unit_" + str(unit["ordinal"]) + "_whole_norm_definition_expansion")] if application else []
-    if application:
-        _need(application["definition_application_obligations"] == [instance + "." + name for name in application_suffixes],
-              "exact ordered whole-norm application obligations required")
-        suffixes.extend(application_suffixes)
-    new = [instance + "." + suffix for suffix in suffixes]
-    _need(manifest["realization_obligations"] == new
-          and manifest["preservation_obligations"] == upstream["preservation_obligations"] + new
-          and len(set(manifest["preservation_obligations"])) == len(manifest["preservation_obligations"]) <= 40
-          and [row["theorem"] for row in manifest["theorem_bindings"]] == new,
-          "exact complete source-equality, realization, occurrence and child obligations required")
-    if multi_use:
-        _reviewed_multi_use_realization_theorem_bindings(manifest, application)
+    _reviewed_realization_theorem_roster(manifest, upstream, application, instance,
+        dependent=dependent, multi_use=multi_use)
     support = manifest["support_profile"]
     application_support = {"conditional_whole_norm_obligations", "source_definition_premise_required", "original_atom_interpretations_unchanged"}
     _need((all(support.get(key) is True for key in application_support) if application
@@ -5044,6 +5060,7 @@ def _reviewed_definition_realization_native_operation(preparation, preservation,
     callbacks = tuple((name, _live_callable_state(globals()[name])) for name in (
         "_reviewed_definition_realization_native_policy", "_reviewed_mixed_native_policy",
         "_reviewed_definition_realization_native_manifest", "_reviewed_definition_realization_native_operation",
+        "_reviewed_realization_definition_instances", "_reviewed_realization_theorem_roster",
         "_reviewed_multi_use_realization_theorem_bindings",
         "_reviewed_preservation_native_document", "_reviewed_definition_realization_native_pins",
         "_reviewed_definition_realization_receipt_binding", "_reviewed_source_use_kwargs",
@@ -5377,12 +5394,28 @@ def _reviewed_physical_source_options(bound_component_inputs, expected_bound_com
 
 def _reviewed_physical_realization_preparation_domain(source_bound, definition_application_profile):
     if source_bound:
-        profile = ("reviewed-source-bound-joint-source-use-modal-whole-norm-physical-definition-realization/v1"
-            if definition_application_profile == "modal-whole-norm-definition-expansion/v1"
-            else "reviewed-source-bound-joint-source-use-whole-norm-physical-definition-realization/v1")
+        if definition_application_profile == _REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE:
+            profile = "reviewed-source-bound-joint-source-use-multi-use-whole-norm-physical-definition-realization/v1"
+        elif definition_application_profile == "modal-whole-norm-definition-expansion/v1":
+            profile = "reviewed-source-bound-joint-source-use-modal-whole-norm-physical-definition-realization/v1"
+        else:
+            profile = "reviewed-source-bound-joint-source-use-whole-norm-physical-definition-realization/v1"
         return "legal-reviewed-source-bound-physical-definition-realization-preparation/v3", profile
     return ("legal-reviewed-physical-definition-realization-preparation/v2",
             "reviewed-source-use-whole-norm-definition-physical-evidence-realization/v2")
+
+
+def _reviewed_physical_realization_context_domain(source_bound, definition_application_profile):
+    if not source_bound:
+        return ("legal-reviewed-physical-realization-context/v2",
+                "source-use-whole-norm-physical-crosswalk-evidence-only/v1")
+    if definition_application_profile == _REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE:
+        profile = "source-bound-source-use-multi-use-whole-norm-physical-crosswalk-evidence-only/v1"
+    elif definition_application_profile == "modal-whole-norm-definition-expansion/v1":
+        profile = "source-bound-source-use-modal-whole-norm-physical-crosswalk-evidence-only/v1"
+    else:
+        profile = "source-bound-source-use-whole-norm-physical-crosswalk-evidence-only/v1"
+    return "legal-reviewed-source-bound-physical-realization-context/v3", profile
 
 
 def _reviewed_physical_definition_realization_native_policy(shared=None, *, instance_identity_profile=None,
@@ -5399,7 +5432,8 @@ def _reviewed_physical_definition_realization_native_policy(shared=None, *, inst
         "closed realization native, retained and live profiles cannot alias another domain")
     _need(instance_identity_profile == "reviewed-source-use/v1"
           and (definition_application_profile == "whole-norm-definition-expansion/v1"
-               or (source_bound and definition_application_profile == "modal-whole-norm-definition-expansion/v1")),
+               or (source_bound and definition_application_profile in (
+                   "modal-whole-norm-definition-expansion/v1", _REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE))),
           "physical realization requires fixed joint source-use whole-norm profiles")
     if shared is not None:
         _need((shared.REVIEWED_PHYSICAL_REALIZATION_SCHEMA_V2, shared.REVIEWED_PHYSICAL_REALIZATION_PROFILE_V2,
@@ -5472,10 +5506,8 @@ def _reviewed_physical_definition_realization_native_manifest(manifest, shared, 
     else:
         _need(not any(key in selection for key in ("instance_identity_profile", "source_use_bindings")),
               "legacy realization selection cannot acquire source-use identity")
-    definitions = [unit for unit in units if unit["kind"] == "definition"]
-    _need(len(definitions) == 1 and selection["definition_unit_id"] == definitions[0]["unit_id"]
-          and selection["definition_instance_module"] == definitions[0]["instance_module"],
-          "one exact original definition instance required")
+    multi_use = definition_application_profile == _REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE
+    dependent = _reviewed_realization_definition_instances(manifest, nested=multi_use)
     extra = [name for name in manifest["expected_modules"] if name not in upstream["expected_modules"]]
     _need(len(extra) == 2 and extra[1] == "LegalReviewedDefinitionRealization"
           and re.fullmatch(r"LegalReviewedDefinitionRealization\.Instance[0-9a-f]{64}", extra[0]),
@@ -5488,11 +5520,8 @@ def _reviewed_physical_definition_realization_native_manifest(manifest, shared, 
             definition_application_profile=definition_application_profile)
         identity_payload["definition_applications"] = application["definition_applications"]
     context = manifest.get("physical_context")
-    modal = definition_application_profile == "modal-whole-norm-definition-expansion/v1"
-    context_schema, context_profile = (("legal-reviewed-source-bound-physical-realization-context/v3",
-        ("source-bound-source-use-modal-whole-norm-physical-crosswalk-evidence-only/v1" if modal
-         else "source-bound-source-use-whole-norm-physical-crosswalk-evidence-only/v1")) if source_bound else
-        ("legal-reviewed-physical-realization-context/v2", "source-use-whole-norm-physical-crosswalk-evidence-only/v1"))
+    context_schema, context_profile = _reviewed_physical_realization_context_domain(
+        source_bound, definition_application_profile)
     _need(type(context) is dict and context.get("schema") == context_schema and context.get("profile") == context_profile
           and _reviewed_realization_source_binding(context, source_bound=source_bound) == source_binding
           and context.get("instance_identity_profile") == instance_identity_profile
@@ -5514,30 +5543,8 @@ def _reviewed_physical_definition_realization_native_manifest(manifest, shared, 
     wanted_imports[root] = ["LegalReviewedMixedNormPreservation", instance]
     _need(manifest["module_imports"] == wanted_imports,
           "exact original sub-DAG and realization import closure required")
-    occurrences = selection["occurrences"]
-    _need(type(occurrences) is list and 1 <= len(occurrences) <= MAX_REVIEWED_PRESERVATION_THEOREMS
-          and all(type(row["ordinal"]) is int for row in occurrences)
-          and [row["ordinal"] for row in occurrences] == list(range(len(occurrences)))
-          and set(row["unit_id"] for row in occurrences) == set(unit["unit_id"] for unit in units if unit["kind"] == "norm")
-          and all(row["definition_use_record_cid"] in upstream["definition_use_record_cids"] for row in occurrences),
-          "every exact reviewed head occurrence and physical norm use required")
-    suffixes = ["definition_body_source_exact", "definition_realized"]
-    for ordinal in range(len(occurrences)):
-        suffixes.extend(("occurrence_" + str(ordinal) + "_source_exact", "occurrence_" + str(ordinal) + "_matches_body"))
-    suffixes.extend("unit_" + str(ordinal) + "_preservation_under_realization" for ordinal in range(len(units)))
-    application_suffixes = [name for unit in units if unit["kind"] == "norm"
-        for name in ("unit_" + str(unit["ordinal"]) + "_expansion_source_exact",
-                     "unit_" + str(unit["ordinal"]) + "_whole_norm_definition_expansion")] if application else []
-    if application:
-        _need(application["definition_application_obligations"] == [instance + "." + name for name in application_suffixes],
-              "exact ordered whole-norm application obligations required")
-        suffixes.extend(application_suffixes)
-    new = [instance + "." + suffix for suffix in suffixes]
-    _need(manifest["realization_obligations"] == new
-          and manifest["preservation_obligations"] == upstream["preservation_obligations"] + new
-          and len(set(manifest["preservation_obligations"])) == len(manifest["preservation_obligations"]) <= 40
-          and [row["theorem"] for row in manifest["theorem_bindings"]] == new,
-          "exact complete source-equality, realization, occurrence and child obligations required")
+    _reviewed_realization_theorem_roster(manifest, upstream, application, instance,
+        dependent=dependent, multi_use=multi_use)
     support = manifest["support_profile"]
     application_support = {"conditional_whole_norm_obligations", "source_definition_premise_required", "original_atom_interpretations_unchanged"}
     _need((all(support.get(key) is True for key in application_support) if application
@@ -5623,7 +5630,10 @@ def _reviewed_physical_definition_realization_native_operation(preparation, pres
     callbacks = tuple((name, _live_callable_state(globals()[name])) for name in (
         "_reviewed_physical_definition_realization_native_policy", "_reviewed_mixed_native_policy",
         "_reviewed_physical_definition_realization_native_manifest", "_reviewed_physical_definition_realization_native_operation",
-        "_reviewed_physical_realization_preparation_domain", "_reviewed_preservation_native_document", "_reviewed_physical_definition_realization_native_pins",
+        "_reviewed_physical_realization_preparation_domain", "_reviewed_physical_realization_context_domain",
+        "_reviewed_preservation_native_document", "_reviewed_physical_definition_realization_native_pins",
+        "_reviewed_realization_definition_instances", "_reviewed_realization_theorem_roster",
+        "_reviewed_multi_use_realization_theorem_bindings",
         "_reviewed_physical_definition_realization_receipt_binding", "_reviewed_source_use_kwargs",
         "_reviewed_source_use_domain", "_reviewed_source_use_manifest",
         "_reviewed_definition_application_kwargs", "_reviewed_realization_kwargs",
@@ -5707,6 +5717,8 @@ def build_reviewed_physical_definition_realization_native_v2(preparation, preser
         instance_identity_profile, definition_application_profile, bound_component_inputs=None,
         expected_bound_component_inputs_sha256=None, **kwargs):
     """Check the reviewed physical project's full obligation roster using the native runner."""
+    _need(definition_application_profile != _REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE,
+          "physical multi-use realization requires an existing SDK parent lease")
     source_options = _reviewed_physical_source_options(bound_component_inputs, expected_bound_component_inputs_sha256)
     selected = dict(instance_identity_profile=instance_identity_profile,
         definition_application_profile=definition_application_profile, source_bound=bool(source_options))
@@ -5760,6 +5772,14 @@ def reviewed_physical_definition_realization_receipt_bytes_v2(receipt, *, instan
         _need(_reviewed_realization_source_binding(receipt, source_bound=True)
               == _reviewed_realization_source_binding(receipt["physical_context"], source_bound=True),
               "physical native receipt must retain the exact crosswalk source history")
+    if definition_application_profile == _REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE:
+        context = receipt["physical_context"]
+        schema, profile = _reviewed_physical_realization_context_domain(source_bound, definition_application_profile)
+        _need(context.get("schema") == schema and context.get("profile") == profile
+              and context.get("definition_application_profile") == definition_application_profile
+              and context.get("instance_identity_profile") == instance_identity_profile
+              and _sha(_wire(context, MAX_RECORD_BYTES)) == receipt["physical_context_sha256"],
+              "canonical multi-use physical context required")
     _need(receipt["constructed_model_only"] is (definition_application_profile is None),
           "exact conditional versus constructed-model receipt scope required")
     return _wire(receipt, MAX_RECEIPT_BYTES)
@@ -5770,19 +5790,21 @@ def reviewed_physical_definition_realization_packet_sha256_v2(packet_files, *,
         definition_application_profile="whole-norm-definition-expansion/v1", source_bound=False):
     _reviewed_realization_kwargs(instance_identity_profile, definition_application_profile)
     _need(type(source_bound) is bool, "explicit physical packet domain required")
-    modal = definition_application_profile == "modal-whole-norm-definition-expansion/v1"
-    _need(definition_application_profile not in ("nested-whole-norm-definition-expansion/v1",
-              _REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE) and (not modal or source_bound),
+    source_only_application = definition_application_profile in (
+        "modal-whole-norm-definition-expansion/v1", _REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE)
+    _need(definition_application_profile != "nested-whole-norm-definition-expansion/v1"
+          and (not source_only_application or (source_bound
+              and instance_identity_profile == "reviewed-source-use/v1")),
           "selected packet identity requires its explicit source-bound realization domain")
     contents, inventory = _reviewed_physical_retained_packet_v2(packet_files)
-    if modal:
+    if source_only_application:
         raw = contents.get("build-receipt.json")
-        _need(type(raw) is bytes, "original complete modal physical native receipt required")
+        _need(type(raw) is bytes, "original complete physical native receipt required")
         receipt = _parse(raw, MAX_RECEIPT_BYTES)
         _need(reviewed_physical_definition_realization_receipt_bytes_v2(receipt,
             instance_identity_profile=instance_identity_profile,
             definition_application_profile=definition_application_profile, source_bound=True) == raw,
-              "canonical modal physical native receipt required")
+              "canonical physical native receipt required")
     return _sha(_wire(inventory, MAX_RECORD_BYTES))
 
 
@@ -6358,6 +6380,12 @@ def _bind_live_success_independent_guard_v1():
             _need(definition_application_profile != "modal-whole-norm-definition-expansion/v1"
                   or planned_request is expected_planned_request_sha256 is None,
                   "physical modal realization requires a whole-project observation without a planned request")
+            if definition_application_profile == _REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE:
+                _need(planned_request is expected_planned_request_sha256 is None,
+                      "physical multi-use realization requires a whole-project observation without a planned request")
+            if definition_application_profile == _REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE:
+                _need(parent_lease is not None and reviewed_version == 7,
+                      "physical multi-use realization requires an existing SDK parent lease")
             _need(parent_lease is None or reviewed_version == 7,
                   "parent lease is supported only for the source-bound physical realization")
             _need(type(timeout_seconds) in (int, float) and math.isfinite(timeout_seconds)
@@ -6491,6 +6519,9 @@ def _bind_live_success_independent_guard_v1():
             _need(definition_application_profile != "modal-whole-norm-definition-expansion/v1"
                   or planned_request is expected_planned_request_sha256 is None,
                   "physical modal realization requires a whole-project observation without a planned request")
+            if definition_application_profile == _REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE:
+                _need(planned_request is expected_planned_request_sha256 is None,
+                      "physical multi-use realization requires a whole-project observation without a planned request")
             if (globals().get("_live_handle_entry") is not original_handle_entry
                     or original_handle_entry.__code__ is not handle_code
                     or original_handle_entry.__defaults__ is not handle_defaults
