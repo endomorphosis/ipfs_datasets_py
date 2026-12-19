@@ -697,9 +697,10 @@ def _screen_reviewed_heldout_context(value, *, heldout_evaluation, reference_row
                     screen_expression(decoded)
             kind = item.get("kind")
             if (signature_role is None and type(kind) is str and kind in detached_roots
-                    and item.get("schema_version") == LOGIC_NODE_SCHEMA_VERSION):
+                    and (item.get("schema_version") or LOGIC_NODE_SCHEMA_VERSION) == LOGIC_NODE_SCHEMA_VERSION):
                 # The root alone carries its closed binding structure, while
-                # a full expression retains the vocabulary check above.
+                # a full expression retains the vocabulary check above. Use
+                # the same schema default as LogicNode.from_dict.
                 remaining -= len(bound._preflight(item))
                 _require(remaining >= 0, "rich producer context JSON scan bound exceeded")
                 try:

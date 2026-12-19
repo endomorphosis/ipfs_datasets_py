@@ -40,6 +40,12 @@ machine-generated records. They can accompany the current signed review.
 Each review obligation and each governing definition or cross-reference
 use still needs separate process evidence.
 
+The partial norm-content adjudication assessment and its authority summary
+also serve as review inputs. They document authentication and custody while
+the proposed choices stay unapplied. They can accompany independent evidence
+on signed review obligations. Each governing definition or cross-reference
+use still needs its own independent process citations.
+
 The original attachment bytes still determine each signed digest. Other
 opaque evidence keeps its existing validation rules. Its contents and the
 reviewer's actual independence still require substantive review.

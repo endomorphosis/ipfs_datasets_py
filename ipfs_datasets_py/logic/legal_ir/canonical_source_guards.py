@@ -29,13 +29,14 @@ _CONDITION_HEAD = r"(?:if|when(?:ever)?|where|provided\s+that)"
 _UNREPRESENTED_CONDITION = re.compile(
     rf"\b(?:(?P<additive>not)\s+)?only\s+{_CONDITION_HEAD}\b"
     r"|\b(?:even\s+if|(?:as|so)\s+long\s+as|irrespective\s+of)\b"
-    r"|\b(?:on\s+condition\s+that|in\s+the\s+event\s+that)\b"
+    r"|\b(?:(?:on\s+(?:the\s+)?|upon\s+)condition\s+that|in\s+the\s+event\s+that)\b"
     r"|\bas\s+a\s+condition\s+of\b"
     r"|\b(?P<punctuated_biconditional>if\s*[,–—]\s*and\s+only\s+if\s*[,–—])"
     r"|\b(?P<modified_proviso>provided(?:\s+(?:however|further|always)\s+that\b"
     r"|\s*,\s*however\s*,(?:\s+that\b)?))"
     # A fronted exception cannot become an ordinary condition or disappear.
-    r"|\b(?P<fronted_restriction>whether\s+or\s+not|save\s+(?:if|when(?:ever)?|where)|barring(?=\s+\S))\b"
+    r"|\b(?P<fronted_restriction>whether\s+or\s+not|save\s+(?:if|when(?:ever)?|where)"
+    r"|(?:barring|absent|in\s+the\s+absence\s+of|insofar\s+as|to\s+the\s+extent)(?=\s+\S))\b"
     r"|(?:\A|(?<=[.!?;]))[^\S\r\n]*otherwise(?=[^\S\r\n]*,)",
     re.IGNORECASE,
 )

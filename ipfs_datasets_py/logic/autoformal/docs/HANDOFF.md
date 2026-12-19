@@ -13719,6 +13719,14 @@ The canonical compiler now withholds a duty when an explicit condition-of clause
 
 The saved held-out evaluator checks the full tokenizer contract and exact canonical full-wire invalid outputs without importing generation code. The signed fictional source-contrast controls now prepare their tokenizer and row receipts through the maintained source-only input owner and record matching output tokens. The baseline reproduced eleven failures and five passing refusal controls. All 110 selected local tests then passed, including canonical payloads falsely marked invalid, ordered held-out exposures, and matched Qwen and Llama context controls.
 
+Canonical flat projection v38 keeps fronted restrictions visible when the parser omits them from the duty span. Alternate condition-of wording, absence clauses, and limits such as “to the extent practicable” now require explicit scope resolution. Partial projection retains neighboring independent rules, and quoted titles and ordinary actor adjectives remain literal.
+
+Reviewed V2 and V3 admission treat partial norm-content adjudication assessments and their authority summaries as review inputs. These reports document authentication and custody while proposed choices remain unapplied. Both reports can accompany independent evidence on signed review obligations. Governing definition and cross-reference citations continue to require independent process evidence.
+
+The reviewed rich-context screen uses the typed reader's default schema for detached roots. A reidentified held-out formula with an omitted, null or empty schema marker is refused before the producer callback. Unrelated TRAIN annotations continue through the existing reviewed context path. The signed fictional replay reproduced three false acceptances and passed 58 local controls after the fix.
+
+Reviewed V4 replay checks the order of each component's rows against its saved stage. It checks archived stages and both endpoint receipts. A consistently readdressed intermediate receipt with reversed rows reproduced the earlier acceptance. Ordinary V4 and source-bound V5 continuation controls retain their existing stage identities.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer

@@ -2153,7 +2153,6 @@ def test_reviewed_producer_screens_heldout_formula_in_different_signature(monkey
 
     from ipfs_datasets_py.logic.syntax_core.algebra import alpha_equivalent
     from ipfs_datasets_py.logic.syntax_core.ast import TypedExpression
-    from tests.unit.logic.autoformal import test_legal_reviewed_norm_admission_v3 as mixed
     from tests.unit.optimizers.logic_theorem_optimizer import test_legal_ir_evaluation_artifacts as evaluation
 
     _, original, populations, _, _ = evaluation._rich_v3_heldout_case()
@@ -2172,7 +2171,39 @@ def test_reviewed_producer_screens_heldout_formula_in_different_signature(monkey
 
     decoded = TypedExpression.from_dict(payload)
     assert alpha_equivalent(decoded.root, TypedExpression.from_dict(heldout).root) is not unrelated
-    text = json.dumps(decoded.to_dict())
+    _check_reviewed_producer_train_annotation(monkeypatch, json.dumps(decoded.to_dict()), unrelated=unrelated)
+
+
+@pytest.mark.parametrize("schema, unrelated", [
+    ("omitted", False), ("null", False), ("empty", False), ("omitted", True),
+])
+def test_reviewed_producer_screens_detached_formula_with_default_schema(monkeypatch, schema, unrelated):
+    import json
+
+    from ipfs_datasets_py.logic.syntax_core.algebra import alpha_equivalent
+    from ipfs_datasets_py.logic.syntax_core.ast import LogicNode, TypedExpression
+    from tests.unit.optimizers.logic_theorem_optimizer import test_legal_ir_evaluation_artifacts as evaluation
+
+    _, original, populations, _, _ = evaluation._rich_v3_heldout_case()
+    heldout = original["rows"][2]["canonical_ir"]["typed_expression"]
+    example = populations["train"][2]["canonical_ir"]["typed_expression"] if unrelated else heldout
+    payload = evaluation._reidentify_heldout_expression(example)["root"]
+    if schema == "omitted":
+        del payload["schema_version"]
+    else:
+        payload["schema_version"] = None if schema == "null" else ""
+
+    decoded = LogicNode.from_dict(payload)
+    assert payload != example["root"]
+    assert decoded.schema_version == example["root"]["schema_version"]
+    assert alpha_equivalent(decoded, TypedExpression.from_dict(heldout).root) is not unrelated
+    _check_reviewed_producer_train_annotation(monkeypatch, json.dumps(payload), unrelated=unrelated)
+
+
+def _check_reviewed_producer_train_annotation(monkeypatch, text, *, unrelated):
+    from tests.unit.logic.autoformal import test_legal_reviewed_norm_admission_v3 as mixed
+    from tests.unit.optimizers.logic_theorem_optimizer import test_legal_ir_evaluation_artifacts as evaluation
+
     actual_fixture = mixed.fixture.reviewed_norm_fixture_v2
 
     def signed_source_fixture(*args, **kwargs):

@@ -3409,6 +3409,69 @@ def test_fronted_exception_ownership_preserves_save_as_the_action():
     ))
 
 
+@pytest.mark.parametrize("clause", [
+    "On the condition that the clerk consents",
+    "Upon condition that the clerk consents",
+    "Absent a quorum",
+    "In the absence of a quorum",
+    "Insofar as the charter allows",
+    "To the extent practicable",
+])
+@pytest.mark.parametrize("partial", [False, True], ids=["strict", "partial"])
+def test_fronted_scope_limit_cannot_become_an_unconditional_duty(clause, partial):
+    source = f"{clause}, the agency must file notice."
+    vocabulary = _vocabulary(actors=("agency",), actions=("file",), objects=("notice",))
+    result = TypedDeonticCanonicalCompiler().compile(_request(
+        source, vocabulary=vocabulary, allow_explicit_partial=partial,
+    ))
+    assert result.status is OperationStatus.ABSTAINED
+    assert result.canonical_ir is None
+    issue, = result.unsupported_semantics
+    assert issue.code == "typed_deontic.unrepresented_condition_direction"
+    assert clause in source[issue.start:issue.end]
+
+
+@pytest.mark.parametrize("clause", [
+    "On the condition that the clerk consents",
+    "Absent a quorum",
+    "To the extent practicable",
+])
+def test_fronted_scope_limit_preserves_adjacent_independent_rules(clause):
+    source = (f"The clerk must retain record. {clause}, the agency must file notice. "
+              "The clerk may inspect register.")
+    vocabulary = _vocabulary(actors=("clerk", "agency"), actions=("retain", "file", "inspect"),
+                             objects=("record", "notice", "register"))
+    result = TypedDeonticCanonicalCompiler().compile(_request(
+        source, vocabulary=vocabulary, allow_explicit_partial=True,
+    ))
+    assert result.status is OperationStatus.SUCCESS
+    assert result.canonical_ir == CanonicalRoundTripIR((
+        CanonicalRule("O", "clerk", "retain", "record"),
+        CanonicalRule("P", "clerk", "inspect", "register"),
+    ))
+    issue, = result.unsupported_semantics
+    assert issue.code == "typed_deontic.unrepresented_condition_direction"
+    assert issue.disposition is UnsupportedDisposition.EXPLICIT_PARTIAL
+    assert clause in source[issue.start:issue.end]
+
+
+@pytest.mark.parametrize(("source", "actor", "object_atom"), [
+    ('The agency must file notice titled "To the extent practicable".',
+     "agency", 'notice_titled_"to_the_extent_practicable"'),
+    ('The agency must file notice titled "Absent a quorum, delay notice".',
+     "agency", 'notice_titled_"absent_a_quorum,_delay_notice"'),
+    ("The absent clerk must file notice.", "absent_clerk", "notice"),
+])
+def test_fronted_scope_limit_leaves_literal_titles_and_actors_opaque(source, actor, object_atom):
+    vocabulary = _vocabulary(actors=(actor,), actions=("file",), objects=(object_atom,))
+    result = TypedDeonticCanonicalCompiler().compile(_request(source, vocabulary=vocabulary))
+    assert result.status is OperationStatus.SUCCESS
+    assert result.unsupported_semantics == ()
+    assert result.canonical_ir == CanonicalRoundTripIR((
+        CanonicalRule("O", actor, "file", object_atom),
+    ))
+
+
 @pytest.mark.parametrize("prefix", [
     "Acting jointly",
     "Acting separately",

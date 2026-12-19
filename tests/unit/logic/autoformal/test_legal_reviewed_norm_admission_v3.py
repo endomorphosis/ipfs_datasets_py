@@ -2015,6 +2015,39 @@ def test_prior_admission_records_require_separate_review_evidence(
 
 
 @pytest.fixture(scope="module")
+def partial_adjudication_report():
+    from ipfs_datasets_py.logic.autoformal import legal_norm_content_responses_v1 as responses
+    from tests.unit.logic.autoformal import test_legal_norm_interpretation_review_v1 as review
+    from tests.unit.logic.autoformal import test_legal_norm_content_responses_v1 as ordinary
+
+    data = ordinary.signed_content(responses, review, review.materialize(norm, with_context=True))
+    data["registry"]["mode"] = data["policy"]["mode"] = "external_pinned_trust"
+    review.refresh(data)
+    fixture.refresh_source_reports({"content": ordinary, "norm": review}, data)
+    report = fixture.assess(legacy, fixture.signed_case(legacy, data))
+    assert report["common_body_authenticated_under_selected_trust"] is True
+    assert report["adjudication_prerequisites_satisfied_under_selected_trust"] is True
+    fixture.assert_unapplied(report)
+    return report
+
+
+@pytest.mark.parametrize("domain", ("v2", "v3"))
+@pytest.mark.parametrize("document", ("partial-assessment", "partial-authority"))
+@pytest.mark.parametrize(("placement", "blocker"), [
+    ("sole-review-attachment", "whole_body_and_independent_process_evidence_required_for_each_review_obligation"),
+    ("definition-use", "definition_or_cross_reference_process_evidence_missing_or_changed"),
+    ("supplemental", None),
+])
+def test_partial_adjudication_reports_require_independent_process_evidence(
+        sibling, v2_saved, mixed_case, partial_adjudication_report, domain, document, placement, blocker):
+    case = cloned(v2_saved[0]) if domain == "v2" else mixed_case
+    report = (partial_adjudication_report if document == "partial-assessment"
+              else partial_adjudication_report["raw_adjudication_authority_assessment"])
+    raw = json.dumps(report, ensure_ascii=True, indent=1).encode("utf-8-sig")
+    _assess_review_attachment(sibling, case, domain, document, raw, placement, blocker)
+
+
+@pytest.fixture(scope="module")
 def ordinary_review_documents():
     from ipfs_datasets_py.logic.autoformal import legal_norm_content_responses_v1 as responses
     from tests.unit.logic.autoformal import test_legal_norm_interpretation_review_v1 as review
