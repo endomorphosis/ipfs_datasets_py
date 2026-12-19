@@ -1186,11 +1186,16 @@ def test_reviewed_v4_actual_fixture_masks_and_current_denial_precede_torch(monke
 
 
 
-def test_reviewed_fit_refuses_opposite_labels_on_identical_inputs_before_model(monkeypatch):
+@pytest.mark.parametrize("scale", [1.0, 1.0 - 2**-24], ids=["identical", "identical_after_normalization"])
+def test_reviewed_fit_refuses_opposite_labels_on_identical_inputs_before_model(monkeypatch, scale):
     from tests.unit.logic.formalization.autoencoder import test_alignment_relation_declarations as declarations
     from tests.unit.logic.formalization.autoencoder import test_alignment_relation_mask_handoff as owner
 
-    case = declarations.reviewed_pair_fixture_v4(cross_relation="incompatible")
+    def component(**options):
+        vector_scale = scale if options["sample_id_prefix"] == "v4:b:" else 1.0
+        return declarations.reviewed_pair_fixture_v3(**options, vector_scale=vector_scale)
+
+    case = declarations.reviewed_pair_fixture_v4(cross_relation="incompatible", fixture_factory=component)
     args, inputs = owner.reviewed_mask_arguments_v2(case)
     reviewed = owner.subject.compile_reviewed_train_relation_masks_v4(*args, **inputs)
     assert reviewed["reviewed_pair_labels_authenticated"] is True
@@ -1201,16 +1206,41 @@ def test_reviewed_fit_refuses_opposite_labels_on_identical_inputs_before_model(m
     assert first["objective_positive"] and second["objective_permitted_negative"]
     positions = {row["id"]: i for i, row in enumerate(reviewed["formal_endpoints"])}
     left, right = (positions[pair["right_id"]] for pair in (first, second))
-    assert reviewed["formal_vectors"][left] == reviewed["formal_vectors"][right]
+    vectors = [reviewed["formal_vectors"][index] for index in (left, right)]
+    assert (vectors[0] == vectors[1]) == (scale == 1.0)
+    normalized = torch.nn.functional.normalize(torch.tensor(vectors, dtype=torch.float32, device="cpu"), dim=-1)
+    assert torch.equal(normalized[0], normalized[1])
+    if scale != 1.0:
+        # Isolate normalization from the earlier raw duplicate check on either lane.
+        arrays = retrieval._reviewed_arrays(reviewed, _admission_version="v4")
+        retrieval._require_distinguishable_reviewed_inputs(*arrays)
     assert reviewed["formal_endpoints"][left]["context_sha256"] != reviewed["formal_endpoints"][right]["context_sha256"]
 
     def unexpected_model(*args, **kwargs):
         pytest.fail("indistinguishable opposite labels reached model allocation")
 
     monkeypatch.setattr(retrieval, "_model", unexpected_model)
+    monkeypatch.setattr(torch.optim, "Adam", unexpected_model)
     with pytest.raises(ValueError, match="opposite reviewed labels on identical objective inputs"):
         retrieval.train_reviewed_retriever_v4(*args, **inputs, steps=1, joint_dimension=8)
 
+
+
+def test_reviewed_fit_accepts_distinguishable_normalized_inputs_before_model(monkeypatch):
+    from tests.unit.logic.formalization.autoencoder import test_alignment_relation_mask_handoff as owner
+
+    case = owner.fixtures.reviewed_pair_fixture_v4()
+    args, inputs = owner.reviewed_mask_arguments_v2(case)
+
+    class ReachedModelBoundary(Exception):
+        pass
+
+    def observe_model(*args, **kwargs):
+        raise ReachedModelBoundary
+
+    monkeypatch.setattr(retrieval, "_model", observe_model)
+    with pytest.raises(ReachedModelBoundary):
+        retrieval.train_reviewed_retriever_v4(*args, **inputs, steps=1, joint_dimension=8)
 
 
 def test_reviewed_restore_rejects_training_claim_on_indistinguishable_opposite_labels(tmp_path):

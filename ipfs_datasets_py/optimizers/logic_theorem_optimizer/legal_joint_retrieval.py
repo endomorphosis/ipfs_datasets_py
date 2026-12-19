@@ -702,11 +702,18 @@ def _train_reviewed_retriever(preparation, registry, policy, reviews, *,
     import torch
     config = _reviewed_config(torch, _admission_version=_admission_version, seed=seed, joint_dimension=joint_dimension,
         learning_rate=learning_rate, temperature=temperature)
+    source = torch.tensor(source_rows, dtype=torch.float32, device="cpu")
+    formal = torch.tensor(formal_rows, dtype=torch.float32, device="cpu")
+    if steps:
+        # Fit must distinguish labels on the inputs the linear towers actually
+        # see. Compare the same float32 normalization used by their forward.
+        normalize = torch.nn.functional.normalize
+        _require_distinguishable_reviewed_inputs(
+            normalize(source, dim=-1).tolist(), normalize(formal, dim=-1).tolist(),
+            positive_rows, negative_rows)
     with torch.device("cpu"):
         model = _model(torch, config)
     initial = _state(model)
-    source = torch.tensor(source_rows, dtype=torch.float32, device="cpu")
-    formal = torch.tensor(formal_rows, dtype=torch.float32, device="cpu")
     positive = torch.tensor(positive_rows, dtype=torch.bool, device="cpu")
     negative = torch.tensor(negative_rows, dtype=torch.bool, device="cpu")
     optimizer = torch.optim.Adam(model.parameters(), lr=learning_rate)

@@ -12938,6 +12938,8 @@ The held-out evaluation handoff can retain exact checked declarations and compil
 
 The two retained cache-replay cases that lacked inputs in the first local run at `ed4eae2d` now pass with their original 13 authenticated inputs. Cache intake retains 16 unresolved records. The crosswalk preserves 150 historical candidates and leaves the selections empty. Both reports replay byte for byte.
 
+Reviewed contrastive fitting now checks the inputs after the same float32 normalization used by its two towers. Examples that become identical in one tower cannot carry opposing labels for the other tower. The signed fictional control reproduces this previously accepted contradiction. Eleven focused cases pass, including the existing masked fit and a valid comparable input.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer

@@ -339,7 +339,7 @@ print(json.dumps({'pair_count':result['pair_count'],'calls':result['model_calls'
 # fictional engineering controls. No actual encoder execution is asserted.
 def _reviewed_pair_fixture(*, norm_fixture_options=None, lineage_group_id="fixture:reviewed-act-lineage",
         sample_id_prefix="sample:", ledger_id="fixture:reviewed-pairs", admission_version="v2", include_definition=False,
-        reviewed_norm_case=None, shared_split_manifest=None, sample_ids_by_unit=None):
+        reviewed_norm_case=None, shared_split_manifest=None, sample_ids_by_unit=None, vector_scale=1.0):
     import importlib.util
     from cryptography.hazmat.primitives import serialization
     from ipfs_datasets_py.logic.profile_g import Ed25519Signer
@@ -413,7 +413,7 @@ def _reviewed_pair_fixture(*, norm_fixture_options=None, lineage_group_id="fixtu
             request = {"source_text": text, "context": {"role": "none_required", "text": "", "bindings": {},
                 "sha256": hashlib.sha256(b"").hexdigest()}}
             vector = [0.0] * 384
-            vector[unit_indices[unit["unit_id"]]] = 1.0
+            vector[unit_indices[unit["unit_id"]]] = vector_scale
             binding = {"id": identity, "input_sha256": lane._digest(request),
                 "encoder_text_sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(), "status": "available", "reason": None,
                 "vector_sha256": lane._digest(vector), "upstream_vector_sha256": None, "token_receipt_sha256": None}
