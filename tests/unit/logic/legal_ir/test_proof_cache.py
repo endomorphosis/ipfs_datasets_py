@@ -6380,3 +6380,106 @@ def test_warm_disk_selector_rechecks_selected_file_without_index_change(
     assert (index.read_bytes(), proof_cache._file_generation(index.stat())) == (
         index_before[0], proof_cache._file_generation(index_before[1]))
     assert sibling_path.read_bytes() == sibling
+
+
+_RESTORED_PROOF_ADDRESSES = ("artifact_cid", "artifact_digest", "content_cid", "content_digest")
+
+
+@pytest.mark.parametrize("field", _RESTORED_PROOF_ADDRESSES)
+@pytest.mark.parametrize(
+    "bad", (False, None, 0, "", [], {}), ids=("false", "null", "zero", "empty", "list", "object"),
+)
+def test_bound_restore_rejects_invalid_supplied_address(tmp_path, field, bad):
+    record, *_ = _bound_record()
+    cache = LegalProofCache(root=tmp_path)
+    cache.put(record)
+    path = tmp_path / "records" / f"{record.content_cid}.json"
+    index = (tmp_path / "index.json").read_bytes()
+    wire = _load_json(path)
+    assert wire[field]
+    wire[field] = bad
+    damaged = json.dumps(wire).encode("utf-8")
+    path.write_bytes(damaged)
+
+    # Both a direct cache inspection and a warm selector can encounter a
+    # restored file before the compatibility index changes.
+    with pytest.raises(LegalProofIntegrityError, match=field):
+        LegalProofCache.read_exact(tmp_path, record.content_cid)
+    with pytest.raises(LegalProofIntegrityError, match=field):
+        cache.get_by_profile(record.profile)
+    assert path.read_bytes() == damaged
+    assert (tmp_path / "index.json").read_bytes() == index
+
+
+@pytest.mark.parametrize("field", _RESTORED_PROOF_ADDRESSES)
+@pytest.mark.parametrize(
+    "bad", (False, None, 0, "", [], {}), ids=("false", "null", "zero", "empty", "list", "object"),
+)
+def test_bound_migration_quarantines_invalid_supplied_address(field, bad):
+    from ipfs_datasets_py.logic.common.duckdb_proof_migration import (
+        ProofMigrationQuarantineError, RawLegacyRecord, normalize_legacy_record,
+    )
+
+    record, *_ = _bound_record()
+    wire = record.to_dict()
+    wire[field] = bad
+    with pytest.raises(ProofMigrationQuarantineError, match="invalid bound legal proof record"):
+        normalize_legacy_record(RawLegacyRecord(0, 1, wire), family="legal_ir")
+    assert wire[field] is bad
+
+
+@pytest.mark.parametrize("field", _RESTORED_PROOF_ADDRESSES)
+def test_bound_record_constructor_checks_nontext_address(field):
+    record, *_ = _bound_record()
+    with pytest.raises(LegalProofCacheError, match=field):
+        replace(record, **{field: False})
+
+
+def test_bound_restore_can_still_infer_absent_addresses(tmp_path):
+    record, _, receipt, _, context = _bound_record()
+    wire = record.to_dict()
+    for field in _RESTORED_PROOF_ADDRESSES:
+        del wire[field]
+    path = tmp_path / "records" / f"{record.content_cid}.json"
+    path.parent.mkdir()
+    path.write_text(json.dumps(wire), encoding="utf-8")
+    restored = LegalProofCache.read_exact(tmp_path, record.content_cid)
+    assert restored.to_dict() == record.to_dict()
+    assert restored.theorem_receipt_results(expected_context=context) == (receipt,)
+
+
+@pytest.mark.parametrize(
+    ("field", "invalid"),
+    [
+        ("jurisdiction", False), ("jurisdiction", 0),
+        ("jurisdiction", []), ("jurisdiction", {}),
+        ("theorem_receipts", ""), ("theorem_receipts", {}),
+        ("proof_bindings", ""), ("proof_bindings", {}),
+    ],
+)
+def test_legacy_restore_refuses_wrong_types_for_empty_fields(tmp_path, field, invalid):
+    record = LegalProofRecord.build(_legal_artifact(), profile="legal-strict")
+    wire = record.to_dict()
+    wire[field] = invalid
+    path = tmp_path / "records" / f"{record.content_cid}.json"
+    path.parent.mkdir()
+    damaged = json.dumps(wire).encode("utf-8")
+    path.write_bytes(damaged)
+
+    with pytest.raises(LegalProofIntegrityError, match=field):
+        LegalProofCache.read_exact(tmp_path, record.content_cid)
+    assert path.read_bytes() == damaged
+    assert not (tmp_path / "index.json").exists()
+
+
+@pytest.mark.parametrize("fields", [
+    {}, {"jurisdiction": None}, {"jurisdiction": ""},
+    {"theorem_receipts": [], "proof_bindings": []},
+])
+def test_legacy_restore_keeps_optional_empty_fields(fields):
+    record = LegalProofRecord.build(_legal_artifact(), profile="legal-strict")
+    wire = record.to_dict()
+    for key in ("jurisdiction", "theorem_receipts", "proof_bindings"):
+        wire.pop(key, None)
+    wire.update(fields)
+    assert LegalProofRecord.from_dict(wire).to_dict() == record.to_dict()
