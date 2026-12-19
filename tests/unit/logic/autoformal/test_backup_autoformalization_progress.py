@@ -1,4 +1,5 @@
 import fcntl
+import hashlib
 import importlib.util
 import json
 import os
@@ -760,6 +761,108 @@ def test_saved_hub_receipt_matches_job(tmp_path, monkeypatch, change):
     monkeypatch.setattr(app, "huggingface", lambda *a, **kw: pytest.fail("unexpected upload"))
     assert app.main() is (change != "valid")
     assert receipt.read_bytes() == sealed
+
+
+@pytest.mark.parametrize("change", [
+    "valid", "missing_revision", "zero_revision", "same_revision", "missing_commit",
+    "skipped_commit", "unreturned_commit", "created_repo", "uncertain_creation",
+    "requested_visibility", "invalid_visibility", "created_twice", "created_order",
+    "reused_order", "foreign_path", "both", "omitted", "zero_blob", "qualified_proof",
+    "qualified_model", "integer_ack", "foreign_lfs",
+])
+def test_replay_mixed_hub_commit_without_original_files(tmp_path, monkeypatch, change):
+    """Reuse the real uploader's mixed receipt after archiving the local files."""
+    app = worker()
+    hub = app.load_hub_publisher()
+    repo = app.HUB_REPOS["dataset"]
+    before, after = COMMIT, "2" * 40
+    paths, operations, existing = [], [], {}
+    for index, name in enumerate(("manifest.json", "A.lean", "cache.json", "A.olean")):
+        source = tmp_path / name
+        payload = b'{"fixture":true}' if index == 0 else name.encode()
+        source.write_bytes(payload)
+        path = "releases/example/" + name
+        pin = dict(path=str(source), bytes=len(payload), sha256=app.digest(payload))
+        operations.append(dict(path_in_repo=path, file_pin=pin))
+        paths.append(path)
+        if index % 2 == 0:
+            existing[path] = payload
+    plan = dict(schema=hub.PLAN_SCHEMA, repository_id=repo, operations=operations,
+                private_new=True, manifest_pin=operations[0]["file_pin"])
+    job = dict(kind="huggingface", repo_type="dataset", release="example", plan=plan)
+    receipt = _outbox_job(tmp_path, monkeypatch, app, {}, job)
+    commits = []
+
+    def info(repo_id, **kwargs):
+        assert repo_id == repo
+        rows = []
+        for path, data in existing.items():
+            if path == paths[0]:
+                identity = dict(blob_id=hashlib.sha1(
+                    f"blob {len(data)}\0".encode() + data, usedforsecurity=False).hexdigest())
+            else:
+                identity = dict(lfs=dict(sha256=app.digest(data), size=len(data)))
+            rows.append(dict(rfilename=path, size=len(data), **identity))
+        return dict(sha=after if commits else before, private=False, siblings=rows)
+
+    def send(repo_id, *, parent_commit, operations, **kwargs):
+        assert repo_id == repo and parent_commit == before
+        commits.append([op.path_in_repo for op in operations])
+        existing.update({op.path_in_repo: op.path_or_fileobj for op in operations})
+        return SimpleNamespace(oid=after)
+
+    client = SimpleNamespace(repo_info=info, get_paths_info=lambda *a, **kw: [], create_commit=send)
+    monkeypatch.setitem(sys.modules, "huggingface_hub",
+                        SimpleNamespace(HfApi=lambda: client, CommitOperationAdd=SimpleNamespace))
+    assert app.main() is False
+    assert commits == [paths[1::2]]
+    record = json.loads(receipt.read_bytes())
+    saved = record["receipt"]
+    assert saved["reused_paths"] == paths[::2] and saved["created_paths"] == paths[1::2]
+    for op in operations:
+        Path(op["file_pin"]["path"]).unlink()
+    if change == "missing_revision":
+        del saved["initial_revision"]
+    elif change == "zero_revision":
+        saved["revision"] = "0" * 40
+    elif change == "same_revision":
+        saved["revision"] = before
+    elif change == "created_twice":
+        saved["created_paths"].append(paths[1])
+    elif change == "created_order":
+        saved["created_paths"].reverse()
+    elif change == "reused_order":
+        saved["reused_paths"].reverse()
+    elif change == "foreign_path":
+        saved["created_paths"][0] = "releases/other/A.lean"
+    elif change == "both":
+        saved["reused_paths"].append(paths[3])
+    elif change == "omitted":
+        saved["created_paths"].pop()
+    elif change == "zero_blob":
+        saved["files"][0]["remote_identity"]["blob_id"] = "0" * 40
+    elif change == "foreign_lfs":
+        saved["files"][1]["remote_identity"]["sha256"] = "f" * 64
+    elif change != "valid":
+        field, value = {
+            "missing_commit": ("commit_started", False),
+            "skipped_commit": ("idempotent_reuse", True),
+            "unreturned_commit": ("commit_returned", False),
+            "created_repo": ("repository_created", True),
+            "uncertain_creation": ("repository_creation_indeterminate", True),
+            "requested_visibility": ("requested_private_new", False),
+            "invalid_visibility": ("repository_private", 0),
+            "qualified_proof": ("proof_qualified", True),
+            "qualified_model": ("numerical_quality_qualified", True),
+            "integer_ack": ("commit_returned", 1),
+        }[change]
+        saved[field] = value
+    if change != "valid":
+        receipt.write_text(json.dumps(record))
+    sealed = receipt.read_bytes()
+    monkeypatch.setattr(app, "huggingface", lambda *a, **kw: pytest.fail("unexpected upload"))
+    assert app.main() is (change != "valid")
+    assert receipt.read_bytes() == sealed and len(commits) == 1
 
 
 def test_new_receipt_never_overwrites_an_existing_one(tmp_path):
