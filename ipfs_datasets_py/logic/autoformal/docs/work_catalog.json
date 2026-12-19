@@ -42309,6 +42309,17 @@
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY",
       "required_for_catalog_check": false,
       "scope": "Reviewed V3 source revision coherence, benchmark terminal evidence, exact decoder replay, and saved fictional output diagnosis."
+    },
+    {
+      "evidence_ordinal": 752,
+      "id": "matched-opt-in-llama-public-layouts-20261219",
+      "path": "/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/matched-opt-in-llama-public-layouts-20261219.json",
+      "observed_bytes": 3518,
+      "observed_sha256": "22fc44cb977ebc5c10b8e4b09044ff87791aa454ee04eb3aa06ef21ffa039810",
+      "root": "artifact_workspace",
+      "required_for_catalog_check": false,
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY",
+      "scope": "Opt-in public prompt layouts, current local contract controls and one managed fictional same-checkpoint pair."
     }
   ]
 }

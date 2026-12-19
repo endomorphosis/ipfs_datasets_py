@@ -8873,3 +8873,33 @@ def test_reviewed_llama_prefill_refuses_unmatched_saved_inputs(
         pins["expected_bounded_sha256"] = "0" * 64
     with pytest.raises(_producer_owner.InvalidEvaluationArtifactError, match=message):
         _compare_llama_prefill(unchunked, bounded, **pins)
+
+
+@pytest.mark.parametrize("family", ("Llama", "Qwen"))
+def test_reviewed_source_layout_comparator_preserves_public_profile_and_artifact_pins(monkeypatch, family):
+    standard, layouts = object(), object()
+    before_sha256, after_sha256 = "1" * 64, "2" * 64
+    profiles = ("chatml-complete-legal-ir/v1", "llama-chatml-field-layouts/v1") if family == "Llama" else (
+        "qwen2-chatml-complete-legal-ir/v1", "qwen2-chatml-field-layouts/v1"
+    )
+
+    def replay(before, after, **options):
+        assert before is standard and after is layouts
+        assert options == {
+            "expected_before_sha256": before_sha256, "expected_after_sha256": after_sha256,
+            "cache_source_epoch_profile": None, "llama_cache_profiles": None,
+            "source_conditioning_family": family,
+        }
+        return {
+            "before_source_generation": {"fixed_commitment": {"generation_policy": {"conditioning_profile": profiles[0]}}},
+            "after_source_generation": {"fixed_commitment": {"generation_policy": {"conditioning_profile": profiles[1]}}},
+            "denominator": 3, "retention_rate": None,
+        }
+
+    monkeypatch.setattr(_producer_owner, "_compare_reviewed_source_span_artifacts", replay)
+    compare = getattr(_producer_owner, f"compare_reviewed_{family.lower()}_source_conditioning_profiles")
+    report = compare(standard, layouts, expected_standard_sha256=before_sha256,
+                     expected_field_layouts_sha256=after_sha256)
+    assert report["schema"] == f"reviewed-{family.lower()}-source-conditioning-comparison/v1"
+    assert report["compared_conditioning_profiles"] == {"before": profiles[0], "after": profiles[1]}
+    assert report["denominator"] == 3 and "retention_rate" not in report

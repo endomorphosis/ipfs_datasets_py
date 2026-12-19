@@ -15180,3 +15180,106 @@ def test_reviewed_llama_bounded_prefill_checks_all_full_frames_before_any_forwar
     finally:
         hook.remove()
     assert backend.snapshot_checkpoint() == before
+
+
+@pytest.mark.parametrize("case", ("layout", "qwen-family", "caller-layout", "unknown"))
+def test_reviewed_llama_public_layout_policy_is_closed_data(case):
+    policy = {**_reviewed_profiled_generation_policy(),
+              "conditioning_profile": "llama-chatml-field-layouts/v1"}
+    if case == "qwen-family":
+        policy.update(schema="reviewed-decoder-generation-policy/v2",
+                      generation_profile="builtin-qwen2-dynamic-kv/v1",
+                      context_budget_profile="qwen2-full-context-8192/v1")
+    elif case == "caller-layout":
+        policy["public_schema"] = {"answer": "not policy data"}
+    elif case == "unknown":
+        policy["conditioning_profile"] = "llama-chatml-field-layouts/v2"
+    if case == "layout":
+        assert worker._reviewed_decoder_generation_policy(policy) == policy
+    else:
+        with pytest.raises(worker.TrainingJobValidationError, match="generation policy"):
+            worker._reviewed_decoder_generation_policy(policy)
+
+
+def test_reviewed_llama_layout_frame_preserves_legacy_bytes_and_contains_only_public_schema(monkeypatch):
+    class ExactTextTransport:
+        allow_fictional_fixture = False
+
+        def _fast_backend(self):
+            return self, None
+
+        @staticmethod
+        def id_to_token(token):
+            return {1: "<|im_start|>", 2: "<|im_end|>"}[token]
+
+        def encode(self, text):
+            tokens = []
+            for section in re.split(r"(<\|im_start\|>|<\|im_end\|>)", text):
+                if section == "<|im_start|>":
+                    tokens.append(1)
+                elif section == "<|im_end|>":
+                    tokens.append(2)
+                else:
+                    tokens.extend(byte + 3 for byte in section.encode("utf-8"))
+            return tokens
+
+        def decode(self, tokens):
+            body = bytearray()
+            for token in tokens:
+                body.extend(self.id_to_token(token).encode() if token in (1, 2) else bytes([token - 3]))
+            return body.decode("utf-8")
+
+    import re
+    tokenizer = ExactTextTransport()
+    monkeypatch.setattr(worker, "ReviewedPretrainedTokenizer", ExactTextTransport)
+    backend = object.__new__(worker.TorchReviewedDecoderBackend)
+    backend.tokenizer = tokenizer
+    backend.target_codec = "complete-reviewed-norm-json/v2"
+    wire = '{"source_text":"Fictional query α","context":{"train_text":"An unrelated allowed example."}}'
+    contract = {"bos_token_id": 1, "eos_token_id": 2, "vocab_size": 259}
+    legacy = backend._chatml_frame(wire, "chatml-complete-legal-ir/v1", contract)
+    layout = backend._chatml_frame(wire, "llama-chatml-field-layouts/v1", contract)
+    before = tokenizer.decode(legacy)
+    after = tokenizer.decode(layout)
+    tail = "<|im_end|>\n<|im_start|>user\n" + wire + "<|im_end|>\n<|im_start|>assistant\n"
+    assert before.endswith(tail) and after.endswith(tail)
+    old_system = before.removesuffix(tail)
+    new_system = after.removesuffix(tail)
+    assert new_system.startswith(old_system + " Public field layouts")
+    suffix = new_system.removeprefix(old_system)
+    for name in ("argument_roles", "assumptions", "cross_references", "definition_uses",
+                 "governing_context", "interpretation_id", "profile", "source_binding", "typed_expression"):
+        assert name in new_system
+    assert '"symbol":string,"roles":[string]' in suffix
+    assert "Copy no example answer" in suffix and "Canonical JSON" in suffix
+    assert "Fictional query" not in suffix and "unrelated allowed example" not in suffix
+    assert "complete-reviewed-norm-json/v2" in old_system
+    assert layout.count(1) == legacy.count(1) == 3 and layout.count(2) == legacy.count(2) == 2
+    assert backend._chatml_frame(wire, "chatml-complete-legal-ir/v1", contract) == legacy
+
+
+@pytest.mark.parametrize("rich", (False, True), ids=("source-v7", "context-v8"))
+def test_reviewed_llama_field_layouts_reach_existing_request_policy_and_refuse_wrong_family(tmp_path, rich):
+    from tests.unit.optimizers.logic_theorem_optimizer import test_autoencoder_inference as requests
+
+    _, _, request, write = requests._reviewed_profiled_request_data(tmp_path, rich)
+    request["generation_policy"]["conditioning_profile"] = "llama-chatml-field-layouts/v1"
+    _, _, observed = requests.inference._read_reviewed_evaluation_request(write())
+    assert observed == request
+    assert observed["generation_policy"]["conditioning_profile"] == "llama-chatml-field-layouts/v1"
+    request["generation_policy"]["conditioning_profile"] = "qwen2-chatml-field-layouts/v1"
+    with pytest.raises(worker.TrainingJobValidationError, match="generation policy"):
+        requests.inference._read_reviewed_evaluation_request(write())
+
+
+def test_reviewed_llama_field_layout_parent_callback_remains_bound_to_original_request(tmp_path):
+    from tests.unit.optimizers.logic_theorem_optimizer import test_autoencoder_inference as requests
+
+    _, request, offered = requests._reviewed_profiled_parent_policy_data(tmp_path, "producer")
+    options = {**request["generation_policy"], "conditioning_profile": "llama-chatml-field-layouts/v1"}
+    request["generation_policy"] = options
+    offered["generation_policy"] = dict(options)
+    requests.inference._check_reviewed_generation_policy(request, offered)
+    offered["generation_policy"]["conditioning_profile"] = "chatml-complete-legal-ir/v1"
+    with pytest.raises(ValueError, match="generation policy differs from the original request"):
+        requests.inference._check_reviewed_generation_policy(request, offered)
