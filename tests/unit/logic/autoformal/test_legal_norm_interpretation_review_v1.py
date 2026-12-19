@@ -1762,3 +1762,41 @@ def test_documentary_parent_review_retains_full_physical_closure(
     del forged["producer_pins"][next(k for k in physical if k.endswith("/legal_paired_payload_intake_v1.py"))]
     with pytest.raises(ValueError, match="producer commitments"):
         build(forged, expected_preparation_sha256=owner.norm_review_sha256(forged), **arguments)
+
+
+def test_review_snapshot_reuses_short_strings_only_within_each_traversal(owner, monkeypatch):
+    original_wire = correspondence._wire
+    calls = []
+
+    def counted_wire(value, maximum):
+        calls.append(value)
+        return original_wire(value, maximum)
+
+    monkeypatch.setattr(correspondence, "_wire", counted_wire)
+    value = {"é": ["é", "é", None]}
+    expected = sha('d1:1j4:"é"l1:3j4:"é"j4:"é"j4:null'.encode())
+    assert owner._snapshot_commitment(value) == expected
+    assert calls == ["é", None]
+    detached, detached_sha = owner._snapshot(value)
+    assert detached_sha == expected and detached == value
+    assert detached["é"] is not value["é"]
+    assert calls == ["é", None, "é", None]
+    assert owner._parent_review_fingerprint(value) == expected
+    assert calls == ["é", None, "é", None]
+
+
+@pytest.mark.parametrize(("byte_limit", "message"), [
+    (39, "bounded UTF8 strings required"),
+    (40, "complete JSON byte bound exceeded"),
+    (41, "aggregate review input byte bound exceeded"),
+])
+def test_review_snapshot_repeated_utf8_charges_current_scalar_and_frame_budgets(
+        owner, monkeypatch, byte_limit, message):
+    value = ["é", "é"]
+    for commit in (owner._snapshot, owner._snapshot_commitment, owner._parent_review_fingerprint):
+        with monkeypatch.context() as limits:
+            limits.setattr(owner, "MAX_INPUT_BYTES", byte_limit)
+            with pytest.raises(ValueError, match=message):
+                commit(value)
+    monkeypatch.setattr(owner, "MAX_INPUT_BYTES", 57)
+    assert owner._snapshot_commitment(value) == sha('l1:2j4:"é"j4:"é"'.encode())

@@ -64,6 +64,8 @@ def _review_input_snapshot(value, max_nodes, scalar_wire, *, detach, container_b
     budget, nodes = MAX_INPUT_BYTES, max_nodes
     digest = hashlib.sha256()
     update = digest.update
+    # Reuse validated immutable frames only within this traversal.
+    short_frames = {} if scalar_wire is None else None
 
     def token(tag, raw):
         nonlocal budget
@@ -79,7 +81,7 @@ def _review_input_snapshot(value, max_nodes, scalar_wire, *, detach, container_b
             update(raw)
 
     def visit(item, depth):
-        nonlocal nodes, container_budget
+        nonlocal budget, nodes, container_budget
         nodes -= 1
         if nodes < 0 or depth > 96:
             raise ValueError("bounded review input structure required")
@@ -109,6 +111,24 @@ def _review_input_snapshot(value, max_nodes, scalar_wire, *, detach, container_b
         elif kind is bytes:
             _need(len(item) <= min(budget, 32 * 1024**2), "bounded exact review bytes required")
             token(b"b", item)
+        elif kind is str and short_frames is not None and len(item) <= 128:
+            cached = short_frames.get(item)
+            if cached is None:
+                raw = correspondence_owner._wire(item, budget)
+                size = len(raw)
+                frame = b"%s%d:%s" % (b"j", size, raw)
+                if len(short_frames) < 512:
+                    short_frames[item] = size, frame
+            else:
+                size, frame = cached
+                if size > budget:
+                    # Reuse the existing scalar guard's precise error and order.
+                    token(b"j", correspondence_owner._wire(item, budget))
+                    return item
+            budget -= size + 16
+            if budget < 0:
+                raise ValueError("aggregate review input byte bound exceeded")
+            update(frame)
         else:
             if scalar_wire is None:
                 raw = correspondence_owner._wire(item, budget)

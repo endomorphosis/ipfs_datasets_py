@@ -42239,6 +42239,17 @@
       "root": "artifact_workspace",
       "scope": "Controlled fictional managed inference under original limits, saved comparison, and exact full aggregate parent context custody revalidation.",
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "evidence_ordinal": 746,
+      "id": "reviewed-context-typed-snapshot-software-qualification-20261219",
+      "observed_bytes": 5927,
+      "observed_sha256": "96f629f06a7edf78c68a44888edaca073baf6fa6ac7b87aa9ac6f510002fef11",
+      "path": "/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/reviewed-context-typed-snapshot-software-qualification-20261219-v1.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "Managed compact diagnostic on previous source and exact isolated software timing and current-base qualification.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
     }
   ]
 }
