@@ -46,6 +46,12 @@ and target-snapshot contracts. This guard does not authenticate arbitrary
 payloads carrying an allowed ID, qualify legal meanings, establish unseen
 semantic dependencies or automatically wrap decoder trainers.
 
+The saved `protected_splits` field remains part of the manifest's original
+identity. Leakage checks and ambiguous legacy citation lookups apply the
+standard evaluation protections even when that field lists only a subset.
+An allowed TRAIN row that shares content or a declared dependency with a
+protected evaluation row still blocks the operation.
+
 Reuse `SourcePartitions.authorize` for explicit source selections before
 materialization and `CorpusIndex.authorize`/`verify_batch` for indexed records.
 The combined target expressibility, review, exposure, dependency and consumer

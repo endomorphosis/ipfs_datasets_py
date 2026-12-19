@@ -72,10 +72,12 @@ PROOF_FEEDBACK_ABLATION_ARMS: Final = (
 )
 _TYPED_RESEARCH_ARMS: Final = (NO_FEEDBACK_ARM, VERIFIED_TYPED_FEEDBACK_ARM, SHUFFLED_LABEL_CONTROL_ARM)
 _TYPED_RESEARCH_ONLY: Final = "typed_ablation_research_only"
+_COMPILER_LOSS: Final = "compiler_ir_cross_entropy_loss"
+_FAMILY_COMPILER_LOSS: Final = "ir_cross_entropy_loss"
 
 _PRIMARY_METRIC_CANDIDATES: Final = (
     "legal_ir_view_cross_entropy_loss",
-    "compiler_ir_cross_entropy_loss",
+    _COMPILER_LOSS,
     "autoencoder_cross_entropy_loss",
     "ir_cross_entropy_loss",
     "objective_loss",
@@ -164,6 +166,7 @@ class ProofFeedbackAblationArmResult(_SerializableMapping):
     view_family_metrics: Mapping[str, Mapping[str, Any]]
     training_report: Mapping[str, Any] = field(default_factory=dict)
     trainable_head_norms: Mapping[str, Any] = field(default_factory=dict)
+    compiler_loss_origin: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -175,6 +178,7 @@ class ProofFeedbackAblationArmResult(_SerializableMapping):
             "training_report": _json_ready(self.training_report),
             "training_sample_ids": list(self.training_sample_ids),
             "view_family_metrics": _json_ready(self.view_family_metrics),
+            **({"compiler_loss_origin": self.compiler_loss_origin} if self.compiler_loss_origin else {}),
         }
 
 
@@ -458,7 +462,7 @@ def run_proof_feedback_ablation(
                 if typed and arm == candidate_arm:
                     typed_candidate_complete = tuple(training_report["applied_feedback_ids"]) == typed_ids
             require_fixed_population()
-            metrics, family_metrics = _evaluate_holdout(
+            metrics, family_metrics, compiler_loss_origin = _evaluate_holdout(
                 clone,
                 holdout,
                 arm=arm,
@@ -481,6 +485,7 @@ def run_proof_feedback_ablation(
                     )
                     if isinstance(training_report, Mapping)
                     else {},
+                    compiler_loss_origin=compiler_loss_origin,
                 )
             )
 
@@ -515,6 +520,12 @@ def _summarize_trial(
         cfg.primary_metric,
         (result.holdout_metrics for result in all_results),
     )
+    compiler_origins = {result.compiler_loss_origin for result in all_results}
+    compiler_comparable = compiler_origins in ({None}, {"direct"}) or (
+        compiler_origins == {"family_mean"}
+        and _same_compiler_loss_support(all_results, require_sample_counts=True)
+    )
+    primary_comparable = primary_metric != _COMPILER_LOSS or compiler_comparable
     baseline_values = [
         _metric_value(
             by_repeat_arm[(repeat, NO_FEEDBACK_ARM)].holdout_metrics,
@@ -531,7 +542,8 @@ def _summarize_trial(
     ]
     repeat_margins: list[Mapping[str, float]] = []
     repeat_improvements: list[float] = []
-    for repeat in range(int(cfg.repeat_count)):
+    comparable_repeats = range(int(cfg.repeat_count)) if primary_comparable else ()
+    for repeat in comparable_repeats:
         candidate = by_repeat_arm[(repeat, candidate_arm)]
         margins = {}
         for control_arm in controls:
@@ -555,6 +567,8 @@ def _summarize_trial(
         [result for result in all_results if result.arm == NO_FEEDBACK_ARM],
         [result for result in all_results if result.arm == candidate_arm],
     )
+    if not compiler_comparable:
+        metric_deltas.pop(_COMPILER_LOSS, None)
     per_family_deltas = {}
     for arm in arms:
         if arm == NO_FEEDBACK_ARM:
@@ -584,6 +598,8 @@ def _summarize_trial(
         candidate_arm=candidate_arm,
         controls=controls,
     )
+    if not primary_comparable:
+        reasons += ("compiler_ir_primary_support_mismatch",)
     if typed:
         reasons += (_TYPED_RESEARCH_ONLY,)
         if any(
@@ -745,9 +761,22 @@ def _replay_for_update(
             or row["heldout_sample_ids"] != list(heldout_ids)
             or any(type(value) not in (float, int) or not math.isfinite(value)
                    for value in row["holdout_metrics"].values())
+            or ("compiler_loss_origin" in row and (
+                row["compiler_loss_origin"] not in ("direct", "family_mean")
+                or _COMPILER_LOSS not in row["holdout_metrics"]
+            ))
         ):
             return False
         results.append(ProofFeedbackAblationArmResult(**row))
+
+    # Keep historical report bytes reproducible. When a legacy compiler
+    # objective has no origin, its recorded support can still disprove a match.
+    if (
+        payload["primary_metric"] == _COMPILER_LOSS
+        and all(result.compiler_loss_origin is None for result in results)
+        and not _same_compiler_loss_support(results)
+    ):
+        return False
 
     cfg = ProofFeedbackAblationConfig(
         holdout_id=payload["holdout_id"], primary_metric=payload["primary_metric"],
@@ -877,7 +906,7 @@ def _evaluate_holdout(
     repeat_index: int,
     config: ProofFeedbackAblationConfig,
     evaluator: Optional[ProofFeedbackMetricEvaluator],
-) -> tuple[dict[str, float], dict[str, Mapping[str, Any]]]:
+) -> tuple[dict[str, float], dict[str, Mapping[str, Any]], str | None]:
     raw = (
         evaluator(autoencoder, holdout, arm, repeat_index)
         if evaluator is not None
@@ -898,10 +927,11 @@ def _evaluate_holdout(
         for family, values in dict(family_block.get("view_family_metrics", {})).items()
         if isinstance(values, Mapping)
     }
+    compiler_loss_origin = "direct" if _COMPILER_LOSS in metrics else None
     # The complete family block includes zero placeholders for missing data.
     # Only measured entries may contribute to a control or an objective.
     for key, name in (
-        ("ir_cross_entropy_loss", "compiler_ir_cross_entropy_loss"),
+        (_FAMILY_COMPILER_LOSS, _COMPILER_LOSS),
         ("source_copy_penalty", "source_copy_penalty"),
         ("symbolic_validity_success_rate", "symbolic_validity_success_rate"),
         ("reconstruction_success_rate", "reconstruction_success_rate"),
@@ -913,6 +943,8 @@ def _evaluate_holdout(
             ]
             if values:
                 metrics[name] = _mean_finite(values)
+                if name == _COMPILER_LOSS:
+                    compiler_loss_origin = "family_mean"
     if "source_copy_reward_hack_penalty" in metrics:
         metrics["source_copy_penalty"] = max(
             metrics.get("source_copy_penalty", 0.0), metrics["source_copy_reward_hack_penalty"]
@@ -933,7 +965,7 @@ def _evaluate_holdout(
     metrics["symbolic_validity_guard_evidence_present"] = float(
         "symbolic_validity_success_rate" in metrics
     )
-    return metrics, family_metrics
+    return metrics, family_metrics, compiler_loss_origin
 
 
 def _flatten_metrics(payload: Mapping[str, Any]) -> dict[str, float]:
@@ -1011,6 +1043,25 @@ def _repeat_metric_deltas(
         after = _metric_value(candidate.holdout_metrics, metric)
         margins.append(before - after if lower_is_better else after - before)
     return margins
+
+
+def _same_compiler_loss_support(
+    results: Sequence[ProofFeedbackAblationArmResult], *, require_sample_counts: bool = False,
+) -> bool:
+    """Compare measured family membership and the available sample denominators."""
+    supports = []
+    for result in results:
+        support = []
+        for family, metrics in sorted(result.view_family_metrics.items()):
+            if _FAMILY_COMPILER_LOSS not in (metrics.get("observed_metrics") or ()):
+                continue
+            count = metrics.get("sample_count")
+            support.append((family, count if type(count) is int else None))
+        if require_sample_counts and (not support or any(count is None or count <= 0 for _, count in support)):
+            return False
+        supports.append(support)
+    expected, *others = supports
+    return all(support == expected for support in others)
 
 
 def _compiler_ir_family_regressed(

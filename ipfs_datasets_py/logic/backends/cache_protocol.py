@@ -1045,6 +1045,7 @@ class ExactVerificationCache:
         """Lookup, or single-flight compute and store on miss.
 
         Concurrent callers with the same key wait on one producer invocation.
+        An independently written result takes precedence when it settles the lookup.
         """
 
         if not isinstance(key, VerificationCacheKey):
@@ -1062,6 +1063,7 @@ class ExactVerificationCache:
             return existing
 
         leader = False
+        initial_entry: VerificationCacheEntry | None = None
         flight: _Flight
         with self._lock:
             # Re-check under lock after the initial unlocked lookup.
@@ -1077,6 +1079,7 @@ class ExactVerificationCache:
             if existing_flight is None:
                 flight = _Flight()
                 self._flights[key.digest] = flight
+                initial_entry = self._entries.get(key.digest)
                 leader = True
             else:
                 flight = existing_flight
@@ -1151,6 +1154,17 @@ class ExactVerificationCache:
                         reason=CacheLookupReason.MISS,
                         key_digest=key.digest,
                     )
+                current_entry = self._entries.get(key.digest)
+                if current_entry is not None and current_entry is not initial_entry:
+                    # Check the independent write against the caller's policy
+                    # before publishing the earlier flight.
+                    current = self.lookup(
+                        key, require_result_authority=required,
+                        max_evidence_authority=ceiling, now=now,
+                    )
+                    if _lookup_is_final(current):
+                        flight.entry = current.entry
+                        return current
                 stored = self.put(entry, now=now)
                 flight.entry = stored.entry
             if stored.entry is None:

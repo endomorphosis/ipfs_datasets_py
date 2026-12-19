@@ -31,6 +31,7 @@ from ipfs_datasets_py.optimizers.logic_theorem_optimizer.proof_feedback_ablation
     _bound_cohort,
     _cohort_input_digests,
     _cohort_source_identity,
+    _evaluate_holdout,
     _replay_for_update,
     _summarize_trial,
     run_proof_feedback_ablation,
@@ -242,6 +243,105 @@ def test_saved_ablation_applies_observed_compiler_family_guard(second_loss, obse
             legacy, items, {"training": train}, learning_rate=cfg.learning_rate,
             version_fingerprint=versions.fingerprint,
         )
+
+
+@pytest.mark.parametrize("case", [
+    "dropped-family", "changed-count", "missing-count", "mixed-origin", "matched", "direct",
+])
+def test_saved_compiler_primary_requires_comparable_family_support(case):
+    train = {"sample_id": "training", "source_text": "An agency must file a notice."}
+    holdout = {"sample_id": "heldout", "source_text": "A clerk may retain a record."}
+    cfg = ProofFeedbackAblationConfig(
+        holdout_id="compiler-family-support", primary_metric="compiler_ir_cross_entropy_loss",
+        minimum_improvement=0.02,
+    )
+    versions = _versions()
+    items = [_hammer(train["sample_id"], versions), _leanstral(train["sample_id"], versions)]
+    trial = {
+        "training_inputs": _bound_cohort(_cohort_source_identity((train,)), _cohort_input_digests((train,))),
+        "holdout_inputs": _bound_cohort(_cohort_source_identity((holdout,)), _cohort_input_digests((holdout,))),
+        "hammer_count": 1,
+        "verified_count": 2,
+        "feedback_sha256": proof_feedback_content_digest(items),
+        "version_fingerprint": versions.fingerprint,
+        "repeat_count": cfg.repeat_count,
+        "learning_rate": cfg.learning_rate,
+        "minimum_improvement": cfg.minimum_improvement,
+        "metric_tolerance": cfg.metric_tolerance,
+    }
+
+    def observe(_model, _rows, arm, _repeat):
+        candidate = arm == VERIFIED_LEANSTRAL_HAMMER_ARM
+        families = {
+            "deontic": {"ir_cross_entropy_loss": 0.2, "sample_count": 2},
+        }
+        if not candidate or case not in {"dropped-family", "direct"}:
+            families["decompiler"] = {
+                "ir_cross_entropy_loss": 0.4 if candidate else 0.8,
+                "sample_count": 1 if candidate and case == "changed-count" else 2,
+            }
+            if case == "missing-count":
+                del families["decompiler"]["sample_count"]
+        metrics = {
+            "source_copy_penalty": 0.0,
+            "symbolic_validity_success_rate": 1.0,
+            "reconstruction_success_rate": 0.95,
+            "view_family_metrics": families,
+        }
+        if case == "direct" or candidate and case == "mixed-origin":
+            metrics[cfg.primary_metric] = 0.3 if candidate else 0.5
+        return metrics
+
+    results = []
+    for repeat in range(cfg.repeat_count):
+        for arm, count in zip(PROOF_FEEDBACK_ABLATION_ARMS, (0, 1, 2, 2), strict=True):
+            metrics, family_metrics, compiler_loss_origin = _evaluate_holdout(
+                None, (holdout,), arm=arm, repeat_index=repeat, config=cfg, evaluator=observe,
+            )
+            applied = {} if not count else {
+                "candidate_count": count, "accounted_count": count, "applied_count": count,
+                "applied_feedback_ids": [f"fictional-{index}" for index in range(count)],
+                "write_to_autoencoder_weights": True,
+            }
+            results.append(ProofFeedbackAblationArmResult(
+                arm, repeat, ("training",), ("heldout",), metrics, family_metrics, applied,
+                compiler_loss_origin=compiler_loss_origin,
+            ))
+
+    report = _summarize_trial(
+        results, cfg, cfg.holdout_id, ("training",), ("heldout",), "a" * 64, trial,
+        fixed_sample_set=True, holdout_overlap=False,
+    )
+    allowed = case in {"matched", "direct"}
+    assert report.baseline_primary_value == pytest.approx(0.5)
+    assert report.candidate_primary_value == pytest.approx(0.2 if case == "dropped-family" else 0.3)
+    assert report.production_writes_allowed is allowed
+    assert report.heldout_benefit is allowed
+    assert report.heldout_improvement == pytest.approx(0.2 if allowed else 0.0)
+    assert (cfg.primary_metric in report.metric_deltas) is allowed
+    assert ("compiler_ir_primary_support_mismatch" in report.block_reasons) is not allowed
+    assert len(report.repeat_control_margins) == (cfg.repeat_count if allowed else 0)
+    saved = json.loads(json.dumps(report.to_dict()))
+    for row in saved["arm_results"]:
+        direct = case == "direct" or case == "mixed-origin" and row["arm"] == VERIFIED_LEANSTRAL_HAMMER_ARM
+        assert row["compiler_loss_origin"] == ("direct" if direct else "family_mean")
+    assert _replay_for_update(
+        saved, items, {"training": train}, learning_rate=cfg.learning_rate,
+        version_fingerprint=versions.fingerprint,
+    ) is allowed
+
+    if case in {"dropped-family", "changed-count", "matched"}:
+        legacy = _summarize_trial(
+            [replace(row, compiler_loss_origin=None) for row in results],
+            cfg, cfg.holdout_id, ("training",), ("heldout",), "a" * 64, trial,
+            fixed_sample_set=True, holdout_overlap=False,
+        ).to_dict()
+        assert legacy["production_writes_allowed"]
+        assert all("compiler_loss_origin" not in row for row in legacy["arm_results"])
+        assert _replay_for_update(
+            legacy, items, {"training": train}, learning_rate=cfg.learning_rate,
+            version_fingerprint=versions.fingerprint,
+        ) is (case == "matched")
 
 
 def test_ablation_runs_all_matched_arms_and_gates_trainer_writes() -> None:
