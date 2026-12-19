@@ -60,6 +60,25 @@ custody and retained preparation as UTF-8 JSON. Duplicate object members
 in any of those files cause refusal before packet delivery, including when
 an independent digest matches the supplied bytes.
 
+For source-only inputs without pending interpretations, the CLI writes
+`review-preparation.json` before `review-packets.json`. Use the latter as the
+completion marker. Exact replay preserves the original preparation file bytes.
+Reissue saves the current preparation, including its new subjects and
+dependency manifests. The packet keeps its existing schema and fields.
+
+Match the preparation manifest SHA-256 to the independently selected current
+pin and check the packet's request, subject and dependency references before
+calling `corpus_source_review_responses.record_source_review_response`. Use the
+reviewer's explicitly supplied answers and record their actual exposure. The
+recorder returns a declared response for separate authentication.
+
+When the inputs contain pending interpretations, only the source packet is
+delivered. Its exact preparation belongs in the custodian's record because
+request bodies can expose candidate identities and expression hashes. The
+custodian can join separately authored answers to the selected preparation
+using those same pins. Independent assessment still requires the original
+replay inputs, signed responses, evidence, and selected trust inputs.
+
 Official packets retain the full extracted view of each supplied document and
 the original version, raw-input and extracted-view pins. Each unit retains the
 exact character and UTF-8 quotation, original context declaration, original
