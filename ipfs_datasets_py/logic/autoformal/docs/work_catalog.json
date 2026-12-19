@@ -42419,6 +42419,17 @@
       "required_for_catalog_check": false,
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY",
       "scope": "Matched fictional decoder layouts, preserved approval requirements and complete family evidence."
+    },
+    {
+      "evidence_ordinal": 762,
+      "id": "legalir-nested-decoder-and-review-paths-20261219",
+      "path": "/home/barberb/codex-recovery/2026-12-16/decoder-prefill-invariant-bMjQcm3D/legalir-nested-decoder-and-review-paths-20261219.json",
+      "observed_bytes": 8383,
+      "observed_sha256": "3fa970f84f6c64113cc58c6ccc5ba7066720d341732f98fe1b32eda7cd8e8b28",
+      "root": "artifact_workspace",
+      "required_for_catalog_check": false,
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY",
+      "scope": "Constrained token selection, compact context comparison, and fictional legal fidelity/replay."
     }
   ]
 }
