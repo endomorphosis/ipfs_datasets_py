@@ -29,6 +29,37 @@ def test_overlap_separations_unknown_and_no_vacuity():
     assert vacuous["disagreement"]["rate"] is None and not vacuous["coexistence_witnessed"]
 
 
+@pytest.mark.parametrize(("left", "right", "outcome", "differs"), [
+    (True, False, "only_left_active", True),
+    (False, True, "only_right_active", True),
+    (False, False, "both_inactive", False),
+])
+def test_known_qualifier_activation_survives_unmeasured_bodies(left, right, outcome, differs):
+    result = compare(observation("known-qualifier", None, None, left, right))
+    assert result["counts"] == {outcome: 1}
+    assert result["first_witness"] == {outcome: "known-qualifier"}
+    assert result["activation_differs"] is differs
+    assert result["jointly_active"] == 0
+    assert result["disagreement"] == {"numerator": 0, "denominator": 0, "rate": None}
+    assert not result["coexistence_witnessed"] and not result["both_active_separation_witnessed"]
+
+
+@pytest.mark.parametrize(("left_truth", "right_truth", "left_active", "right_active"), [
+    (None, True, True, True),
+    (False, None, True, True),
+    (True, False, None, False),
+    (True, False, False, None),
+])
+def test_partial_joint_truth_or_unknown_activation_does_not_establish_a_contrast(
+        left_truth, right_truth, left_active, right_active):
+    result = compare(observation("partial", left_truth, right_truth, left_active, right_active))
+    assert result["counts"] == {"unknown": 1}
+    assert result["first_witness"] == {"unknown": "partial"}
+    assert result["jointly_active"] == 0 and result["disagreement"]["rate"] is None
+    assert not result["activation_differs"]
+    assert not result["coexistence_witnessed"] and not result["both_active_separation_witnessed"]
+
+
 def test_repeated_rows_nonbool_unknown_context():
     row = observation("case", True, False)
     for bad in ([row, row], [observation("case", 1, False)], [], [row | {"active": [True]}]):

@@ -13209,6 +13209,10 @@ External benchmark reports now expose measured semantic-pair coverage, measured-
 
 The direct reviewed consumer now checks all source members of a signed component against the frozen training split before dispatching a selected subset. A linked held-out, validation, canary or missing member blocks the call. An all-TRAIN component can still supply a subset, and unrelated held-out rows retain their separate evaluation role. The local tests use fictional signed admissions and check the same guard at decoder staging.
 
+Relational contrast scoring now preserves known left-only, right-only and inactive scope classifications when body truth is unmeasured. Only jointly active rows with both observed bodies enter agreement or separation. Unknown activation and incomplete jointly active truth retain their unknown disposition. All 88 owning tests and 13 definition-caller smoke cases passed locally. This measures fictional oracle behavior without adding proof or statutory authority.
+
+Saved Llama source-only and reviewed TRAIN-context observations now use the existing matched-panel comparison checks under their explicit producer policy. Both splits, the independent TRAIN example commitment, the checkpoint pair and the exact reviewed queries remain bound. Sixty-two local tests passed, including Qwen, Llama cache and retention regressions and mixed-family refusal. Replay of the retained SmolLM2 observations covered three fictional queries per arm, with 134 source-only emissions and 21 rich-context emissions and no complete typed IR. The selected TRAIN population was independently reconstructed from the original pinned fixture. No new model execution, training, statutory approval or generalization measurement occurred.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer

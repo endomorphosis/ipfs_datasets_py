@@ -26,8 +26,9 @@ def compare_truths(rows, *, assumptions, alternatives):
     """Tabulate joint outcomes *within* a single declared context.
 
     Only rows with a jointly applicable premise can witness a separation or
-    overlap there. All truth values, including inactive and partial rows,
-    remain available. The assumptions and finite domain are caller-defined.
+    overlap there. Known activation can still distinguish inactive or
+    one-sided rows when body truth is unmeasured. All observations remain
+    available. The assumptions and finite domain are caller-defined.
     """
     require(type(assumptions) is str and 0 < len(assumptions.strip()) <= 2048, "explicit context required")
     require(type(alternatives) in (tuple, list) and 2 <= len(alternatives) <= 8
@@ -49,10 +50,12 @@ def compare_truths(rows, *, assumptions, alternatives):
         for row in rows:
             l, r = row["values"][i], row["values"][j]
             a, b = row["active"][i], row["active"][j]
-            if None in (l, r, a, b):
+            if a is None or b is None:
                 outcome = "unknown"
             elif not (a and b):
                 outcome = "only_left_active" if a else "only_right_active" if b else "both_inactive"
+            elif l is None or r is None:
+                outcome = "unknown"
             else:
                 outcome = ("both_true" if r else "left_only") if l else ("right_only" if r else "both_false")
             counts[outcome] += 1

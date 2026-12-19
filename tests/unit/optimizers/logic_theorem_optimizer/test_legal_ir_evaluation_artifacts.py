@@ -6967,6 +6967,83 @@ def test_reviewed_Qwen2_retention_still_rejects_changed_TRAIN_context(reviewed_Q
         _compare_reviewed_retention(panels.source, panels.rich)
 
 
+@pytest.fixture(scope="module")
+def reviewed_llama_context_replay_panels(reviewed_Qwen2_context_comparison_panels):
+    panels = reviewed_Qwen2_context_comparison_panels
+
+    def llama_wire(artifact):
+        # Reuse the signed split and example bodies to author a Llama replay
+        # fixture. Its token commitments and counts are synthetic test data.
+        offered = artifact.to_dict()
+        observation = offered["metadata"]["source_generation_observation"]
+        observation["schema"] = "reviewed-decoder-source-producer-observation/v3"
+        commitment = observation["input_commitment"]
+        del commitment["runtime_profile"]
+        generation = commitment["generation_policy"]
+        commitment["schema"] = "reviewed-decoder-source-producer-policy/v3"
+        commitment["generation_policy"] = {
+            "schema": "reviewed-decoder-generation-policy/v1",
+            "generation_profile": "builtin-llama-shared-prefix-kv/v1",
+            "conditioning_profile": "chatml-complete-legal-ir/v1",
+            "max_generation_seconds": generation["max_generation_seconds"],
+        }
+        if "context_profile" in commitment:
+            commitment["max_context_tokens"] = 4096
+            config = offered["compiler_artifact"]["reviewed_source_span_producer_evaluation"]["configuration"]
+            config["input_profile"]["max_context_tokens"] = 4096
+            receipt = observation["last_call"]["input_receipt"]
+            del receipt["context_budget_profile"]
+            receipt.update(schema="reviewed-decoder-context-generation-input-receipt/v1",
+                           profile="rich-TRAIN-reviewed-decoder-generation-inputs/v1", max_context_tokens=4096)
+            for index, row in enumerate(receipt["row_commitments"]):
+                row["context_tokens_including_bos_eos"] = 3000 + 100 * index
+        return _recommit_profiled_retention(artifact, offered)
+
+    return llama_wire(panels.source), llama_wire(panels.rich), panels.splits
+
+
+def _compare_llama_context(source, rich, **operands):
+    return _producer_owner.compare_reviewed_llama_context_profiles(
+        source, rich, expected_source_only_sha256=_producer_digest(source.to_dict()),
+        expected_reviewed_context_sha256=_producer_digest(rich.to_dict()), **operands,
+    )
+
+
+def test_reviewed_llama_replays_matched_source_and_TRAIN_context(reviewed_llama_context_replay_panels):
+    source, rich, operands = reviewed_llama_context_replay_panels
+    report = _compare_llama_context(source, rich, **operands)
+    assert report["schema"] == "reviewed-llama-context-comparison/v1"
+    assert report["denominator"] == report["paired_exactness_transitions"]["denominator"] == 3
+    assert report["reviewed_context_records_sha256"] == operands["expected_reviewed_context_records_sha256"]
+    assert report["proof_authority"] is report["loaded_checkpoint_identity_verified"] is False
+    for arm in ("before", "after"):
+        assert report["generation_token_observations"][arm]["trace_row_count"] == 3
+        assert sum(report[arm + "_outcome_counts"].values()) == 3
+    with pytest.raises(_producer_owner.InvalidEvaluationArtifactError, match="matched source preparation"):
+        _compare_qwen_context(source, rich, **operands)
+
+
+@pytest.mark.parametrize(("damage", "diagnostic"), (
+    ("cross_family", "matched source preparation"),
+    ("deadline", "matched source preparation"),
+    ("context_records", "independently selected TRAIN records"),
+))
+def test_reviewed_llama_context_requires_matching_policy_and_selected_examples(
+        reviewed_llama_context_replay_panels, reviewed_Qwen2_context_comparison_panels, damage, diagnostic):
+    source, rich, operands = reviewed_llama_context_replay_panels
+    if damage == "cross_family":
+        source = reviewed_Qwen2_context_comparison_panels.source
+    elif damage == "deadline":
+        offered = rich.to_dict()
+        commitment = offered["metadata"]["source_generation_observation"]["input_commitment"]
+        commitment["generation_policy"]["max_generation_seconds"] += 1
+        rich = _recommit_profiled_retention(rich, offered)
+    else:
+        operands = {**operands, "expected_reviewed_context_records_sha256": "e" * 64}
+    with pytest.raises(_producer_owner.InvalidEvaluationArtifactError, match=diagnostic):
+        _compare_llama_context(source, rich, **operands)
+
+
 @pytest.mark.parametrize(("change", "diagnostic"), (
     ("deadline", "matched source preparation, tokenizer and generation budgets"),
     ("model", "same checkpoint pair"),
