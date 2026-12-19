@@ -11987,15 +11987,45 @@ def _finite_lex(text):
         yield last, "phrase", text[last:]
 
 
-def _finite_stream(value,direction,*,inputs=None):
-    return _site_stream(value,direction,inputs,finite=True)
+def _finite_role_tokens(role, factored):
+    """Split only the status, existence and polarity of a duty or permission.
+
+    The canonical Lean spelling stays intact. All extra labels are on
+    the Lean side. No force, attachment or polarity enters the text side.
+    """
+    require(type(factored) is bool and role in _finite_modes(),"invalid finite role")
+    if factored and role.startswith(("duty","leave")):
+        pieces = re.findall(r"[a-z]+|[A-Z][a-z]+",role)
+        require("".join(pieces)==role,"malformed finite role")
+        return ["role"+piece for piece in pieces]
+    return ["role"+role]
+
+
+def _finite_factors(loaded):
+    """A vocabulary containing any reserved suffix uses the factored grammar.
+
+    The transfer procedure may also retain old, unused compound tokens.
+    """
+    vocab = loaded.get("config",{}).get("vocabulary",())
+    return any(t in vocab for t in ("roleExistence","roleStatus","roleNegative"))
+
+
+def _finite_codec(factored):
+    from functools import partial
+    require(type(factored) is bool,"invalid finite codec")
+    return partial(_finite_stream,factored=factored),partial(_finite_output,factored=factored)
+
+
+def _finite_stream(value,direction,*,inputs=None,factored=False):
+    return _site_stream(value,direction,inputs,finite=True,factored=factored)
 
 
 def _citation_stream(value,direction,*,inputs=None):
     return _site_stream(value,direction,inputs,finite=False)
 
 
-def _site_stream(value,direction,inputs,*,finite):
+def _site_stream(value,direction,inputs,*,finite,factored=False):
+    require(type(factored) is bool and (finite or not factored),"invalid role layout")
     require(direction in ("encode","decode"), "unknown site direction")
     fields = _parse_sites(value,finite=finite) if direction=="decode" else None
     text = _citation_prose(fields) if fields else value
@@ -12009,7 +12039,7 @@ def _site_stream(value,direction,inputs,*,finite):
         at = 0
         for lead, spelling, locator, role, scope in fields[0]:
             at += len(lead)
-            markers[at].append("role"+role)
+            markers[at].extend(_finite_role_tokens(role,factored) if finite else ["role"+role])
             at += len(spelling)
             markers[at].append("place"+scope)
             at += len(locator)
@@ -12022,15 +12052,16 @@ def _site_stream(value,direction,inputs,*,finite):
     return " ".join(tokens),table
 
 
-def _finite_output(tokens,direction,table):
-    return _site_output(tokens,direction,table,finite=True)
+def _finite_output(tokens,direction,table,*,factored=False):
+    return _site_output(tokens,direction,table,finite=True,factored=factored)
 
 
 def _citation_output(tokens,direction,table):
     return _site_output(tokens,direction,table,finite=False)
 
 
-def _site_output(tokens,direction,table,*,finite):
+def _site_output(tokens,direction,table,*,finite,factored=False):
+    require(type(factored) is bool and (finite or not factored),"invalid role layout")
     require(direction in ("encode","decode") and 0 < len(tokens) < 192, "invalid predicate or reference emission")
     forward = direction=="encode"
     raw, entries, lead, total = list(tokens), [], "", 0
@@ -12053,13 +12084,16 @@ def _site_output(tokens,direction,table,*,finite):
             continue
         require(raw[0].startswith("role"),"missing site role")
         role = raw.pop(0)[4:]
+        if factored:
+            while raw and raw[0].startswith("role"):
+                role += raw.pop(0)[4:]
         spelling = take("ink") if raw and raw[0].startswith("ink") else ""
         require(raw and raw[0].startswith("place"),"missing form or locator")
         scope = raw.pop(0)[5:]
         entries.append([lead,spelling,take("name"),role,scope])
         lead = ""
     result = _site_term([entries,lead],finite=finite) if forward else lead
-    check,_ = _site_stream(result, "decode" if forward else "encode", {v:k for k,v in table.items()}, finite=finite)
+    check,_ = _site_stream(result, "decode" if forward else "encode", {v:k for k,v in table.items()}, finite=finite, factored=factored)
     require(check.split()==list(tokens), "noncanonical site sequence")
     return result
 
@@ -12068,8 +12102,8 @@ def _citation_pair(row,direction):
     return _literal_pair(row,direction,_citation_stream,_citation_output)
 
 
-def _finite_pair(row,direction):
-    return _literal_pair(row,direction,_finite_stream,_finite_output)
+def _finite_pair(row,direction,*,factored=False):
+    return _literal_pair(row,direction,*_finite_codec(factored))
 
 
 def _site_constructors(modes,forms,packet,link,*,finite=False):
@@ -13265,8 +13299,11 @@ def _scope_forecasts(model, rows, *, size=32, lexical=False, citations, tiled=Fa
             forecasts.append(item)
     elapsed = time.monotonic()-start
     if citations or finite:
-        make = _finite_pair if finite else _citation_pair
-        examples = ([v for row in rows for pair in _citation_segments(row,finite=finite) for v in pair]
+        from functools import partial
+        factored = finite and _finite_factors(model)
+        make = partial(_finite_pair,factored=factored) if finite else _citation_pair
+        examples = ([v for row in rows for pair in _citation_segments(row,finite=finite,factored=factored)
+                     for v in pair]
                     if tiled else [make(row,d) for row in rows for d in ("encode","decode")])
         loss = _scope_loss(model,examples)
         meta = dict(tiled=tiled)
@@ -14202,10 +14239,12 @@ def _citation_tiles(stream):
     return [" ".join(words[a:b]) for a,b in zip(bounds,bounds[1:])]
 
 
-def _citation_segments(row, *, finite=False):
+def _citation_segments(row, *, finite=False, factored=False):
     """Both directions from one reversible lexical stream, no re-tokenizing cuts."""
     key = row["id"]
-    make = _finite_pair if finite else _citation_pair
+    from functools import partial
+    require(type(factored) is bool and (finite or not factored),"wrong segment grammar")
+    make = partial(_finite_pair,factored=factored) if finite else _citation_pair
     forward = make(row,"encode")
     backward = make(row,"decode")
     require(forward["source"]==backward["target"] and backward["source"]==forward["target"],
@@ -14219,15 +14258,15 @@ def _citation_segments(row, *, finite=False):
                dict(id=f"{key}/{j}/decode",direction="decode",source=dst,target=src))
 
 
-def finite_training_windows(train, development):
-    return _site_windows(train,development,finite=True)
+def finite_training_windows(train, development, *, factored=False):
+    return _site_windows(train,development,finite=True,factored=factored)
 
 
 def citation_training_windows(train, development):
     return _site_windows(train,development,finite=False)
 
 
-def _site_windows(train,development,*,finite,banks=False):
+def _site_windows(train,development,*,finite,banks=False,factored=False):
     """Restrict *new* gradients to unique TRAIN tokens absent in development.
 
     Repeated literal handles are a collision-prone model alphabet. They are
@@ -14245,7 +14284,7 @@ def _site_windows(train,development,*,finite,banks=False):
                     row["parents"][0]["result"]=="unique_literal", "expected distinct training sites")
             used.add(row["id"])
             eligible.add(row["parents"][0]["parent"])
-            (tuning if records is development else candidates).extend(_citation_segments(row,finite=finite))
+            (tuning if records is development else candidates).extend(_citation_segments(row,finite=finite,factored=factored))
         require(not eligible.intersection(parents),"cross-development parent")
         parents.update(eligible)
     def identity(pair):
@@ -14294,25 +14333,25 @@ def _balance_finite_windows(first,remaining):
     return [row for pair in sorted(pairs,key=key)[:4096] for row in pair]
 
 
-def finite_training_batches(train,development):
+def finite_training_batches(train,development,*,factored=False):
     """Extend the first TRAIN batch with unique remaining and rare-token windows.
 
     The first and remaining sets have no common directional inputs with one
     another or internal development. Balanced resamples *both* for continuation.
     Exclusions describe the first pass only.
     """
-    return _site_windows(train,development,finite=True,banks=True)
+    return _site_windows(train,development,finite=True,banks=True,factored=factored)
 
 
 def train_citation_windows(train, development, *, out, parent=None, hidden=8, epochs=4, seed=1729):
     return _train_site_windows(train,development,out,parent,hidden,epochs,seed,finite=False)
 
 
-def train_finite_windows(train, development, *, out, parent=None, hidden=8, epochs=4, seed=1729):
-    return _train_site_windows(train,development,out,parent,hidden,epochs,seed,finite=True)
+def train_finite_windows(train, development, *, out, parent=None, hidden=8, epochs=4, seed=1729, factored=False):
+    return _train_site_windows(train,development,out,parent,hidden,epochs,seed,finite=True,factored=factored)
 
 
-def _train_site_windows(train,development,out,parent,hidden,epochs,seed,*,finite):
+def _train_site_windows(train,development,out,parent,hidden,epochs,seed,*,finite,factored=False):
     """Fit a small bidirectional local model or transfer an immutable whole model.
 
     The lexical table is derived from the whole submitted sequence before
@@ -14323,7 +14362,7 @@ def _train_site_windows(train,development,out,parent,hidden,epochs,seed,*,finite
 
     require(type(hidden) is int and hidden in (8,16,32,64,128) and torch.get_num_threads()==1 and
             type(epochs) is int and 1<=epochs<=100, "bounded CPU training required")
-    inputs,tuning,rejected = _site_windows(train,development,finite=finite)
+    inputs,tuning,rejected = _site_windows(train,development,finite=finite,factored=factored)
     out = Path(out).absolute()
     out.mkdir(parents=True,exist_ok=False)
     schema = "legal-uslm-finite-windows/v1" if finite else "legal-uslm-citation-windows/v1"
@@ -14333,6 +14372,10 @@ def _train_site_windows(train,development,out,parent,hidden,epochs,seed,*,finite
                   train_sha256=aligned._sha(aligned._raw(inputs)),tuning_sha256=aligned._sha(aligned._raw(tuning)),
                   excluded_sha256=sha(wire(rejected)),source=file_sha(Path(__file__)),
                   validation_read=False,canary_read=False,holdout_read=False,**_LIMITS)
+    if finite:
+        config["factored"] = factored
+        require(factored==_finite_factors(dict(config=dict(vocabulary={t for row in inputs
+                for side in ("source","target") for t in row[side].split()}))),"unidentifiable finite layout")
     source._snapshot_write(out/"design.json",wire(config))
     source._snapshot_write(out/"exclusions.json",wire(rejected))
     options = dict(output_dir=out/"stage-0",epochs=epochs,seed=seed,copy_dropout=0.2,max_seconds=1200)
@@ -14340,6 +14383,7 @@ def _train_site_windows(train,development,out,parent,hidden,epochs,seed,*,finite
         descriptor = aligned.shared.train_paired_copy(inputs,tuning,hidden_size=hidden,embedding_dim=hidden,**options)
     else:
         head = aligned._load_parent(parent)
+        require(not finite or factored or not _finite_factors(head),"factored vocabulary cannot revert")
         require(head["config"]["hidden_size"]==hidden, "wrong site model width")
         descriptor = aligned.train_paired_copy_continuation(inputs,tuning,parent_descriptor=parent,
                        learning_rate=0.003,alignment_weight=0.5,coverage_weight=0.15,**options)
@@ -14403,6 +14447,8 @@ def _paired_inference(loaded, profile, values, direction, reading, *, batch, neg
             else reading is None, "a reading applies only to forward definitions and is required there")
     require(type(values) in (tuple, list) and 1 <= len(values) <= 64, "expected one to 64 inputs")
     stream, emit, maximum = _inference_codec(profile, reading)
+    if profile=="finite" and _finite_factors(loaded):
+        stream,emit = _finite_codec(True)
     require(type(negative_cue) is bool and (not negative_cue or profile=="chain"),"different lexical profile")
     if negative_cue:
         from functools import partial

@@ -40,8 +40,8 @@ def test_finite_second_batch_respects_development_aliases(monkeypatch):
     def row(key):
         return dict(id=key,split="train",wording="...",term="...",
                     parents=[dict(parent=key,split="train",result="unique_literal")])
-    def segments(item, *, finite):
-        assert finite
+    def segments(item, *, finite, factored=False):
+        assert finite and not factored
         for idx in (range(4099) if item["id"]=="tr" else [0]):
             key = f'tile-{idx}'
             src = "phrase w"+str(min(idx,4097))
@@ -71,6 +71,44 @@ def test_finite_public_replay_cannot_switch_heads(tmp_path):
         p.finite_training_data(tmp_path)
     with pytest.raises(SystemExit):
         p._paired_cli(["--profile","finite","--model-dir",str(tmp_path),"decode","--saved-citation","id"])
+
+
+@pytest.mark.parametrize("text",[
+    "There may be a chair.", "The clerk shall be deemed an officer.",
+    "There shall not be two boards.", "The officer may not be treated as an employee.",
+])
+def test_composable_finite_roles_keep_the_lean_and_prose_boundary(text,monkeypatch):
+    term = p.finite_rule(text)
+    row = dict(id="local",arity=1,wording=text,term=term)
+    prior = p._finite_pair(row,"encode")
+    monkeypatch.setattr(p.source,"finite_sites",lambda *_:pytest.fail("read the target"))
+    words = p._finite_pair(row,"encode",factored=True)
+    inverse = p._finite_pair(row,"decode",factored=True)
+    assert words["source"]==prior["source"]==inverse["target"]
+    assert words["target"]==inverse["source"]!=prior["target"]
+    assert p._finite_factors(dict(config=dict(vocabulary=words["target"].split())))
+    assert not p._finite_factors(dict(config=dict(vocabulary=prior["target"].split())))
+    tiles = list(p._citation_segments(row,finite=True,factored=True))
+    assert tiles[0][0]["target"]==words["target"] and tiles[0][1]["target"]==inverse["target"]
+    _,table = p._finite_stream(text,"encode",factored=True)
+    assert p._finite_output(words["target"].split(),"encode",table,factored=True)==term
+    with pytest.raises(ValueError):
+        p._finite_output(prior["target"].split(),"encode",table,factored=True)
+    with pytest.raises(ValueError):
+        p._finite_output(words["target"].split(),"encode",table)
+
+
+def test_factored_finite_alphabet_is_injective_and_canonical():
+    all_roles = p._finite_modes()
+    encoded = [p._finite_role_tokens(k,True) for k in all_roles]
+    assert len(set(map(tuple,encoded)))==len(all_roles)
+    assert ["roleleave","roleExistence"] in encoded
+    assert ["roleduty","roleStatus","roleNegative"] in encoded
+    assert all("".join(t[4:] for t in seq)==k for seq,k in zip(encoded,all_roles,strict=True))
+    with pytest.raises(ValueError):
+        p._finite_role_tokens("dutyNegativeStatus",True)
+    with pytest.raises(ValueError):
+        list(p._citation_segments({"id":"bad"},finite=False,factored=True))
 
 
 def test_finite_roundtrip_does_not_certify_a_role():
