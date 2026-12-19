@@ -3570,6 +3570,167 @@ def test_physical_train_v5_does_not_replace_live_replay_with_retained_tables(
             expected_physical_custody_inputs_sha256=digest)
 
 
+def _physical_custody_with_authored_checked_archive(case, archive_raw):
+    archive_sha256 = hashlib.sha256(archive_raw).hexdigest()
+    return {case.data.key: dict(case.custody[case.data.key],
+        retained_checked_corpus_archive_raw=archive_raw,
+        expected_retained_checked_corpus_archive_sha256=archive_sha256)}
+
+
+def _call_physical_training_with_authored_archive(case, operation, *, attachments=None, **kwargs):
+    from ipfs_datasets_py.logic.autoformal import corpus_contracts as contracts
+
+    original = case.release.prepare_reviewed_corpus_training_handoff_v1
+
+    def with_authored_history(*args, **handoff_kwargs):
+        archive_raw = handoff_kwargs.pop("retained_checked_corpus_archive_raw", None)
+        archive_pin = handoff_kwargs.pop("expected_retained_checked_corpus_archive_sha256", None)
+        # Restore the original loaded owner while it verifies current physical
+        # source, signed admission, split, exposure, and the selected rows.
+        with pytest.MonkeyPatch.context() as restore:
+            restore.setattr(case.release, "prepare_reviewed_corpus_training_handoff_v1", original)
+            handoff = original(*args, **handoff_kwargs)
+        if archive_raw is None:
+            assert archive_pin is None
+            return handoff
+        assert archive_pin == hashlib.sha256(archive_raw).hexdigest()
+        # The archive metadata is authored for V5 transport. Raw receipt
+        # authentication and managed Lean execution are outside this fixture.
+        occurrences_cid = contracts.seal_record({
+            "schema": "fixture-authored-checked-corpus-occurrences/v1",
+            "archive_sha256": archive_pin,
+            "rows": [row["verified_corpus_row"] for row in handoff["rows"]],
+        })["record_cid"]
+        checked = {
+            "scope": "retained-conditional-observation",
+            "archive_sha256": archive_pin,
+            "occurrences_cid": occurrences_cid,
+            "retained_packet_sha256": hashlib.sha256(b"fixture packet " + archive_raw).hexdigest(),
+            "retained_receipt_sha256": hashlib.sha256(b"fixture receipt " + archive_raw).hexdigest(),
+            "current_review_observation_cid": handoff["reviewed_corpus_graph"]["current_review_observation_cid"],
+            "checked_under_explicit_hypotheses": True,
+            "formal_assumptions": [],
+            "source_definition_premise_required": True,
+            "fixture_only": True,
+            "native_execution_performed": False,
+            "proof_authority": False,
+        }
+        observed = {key: value for key, value in handoff.items() if key not in {"record_cid", "cid_scope"}}
+        observed["retained_checked_corpus_occurrences"] = checked
+        if attachments is not None:
+            attachments.append(checked)
+        return contracts.seal_record(observed)
+
+    with pytest.MonkeyPatch.context() as substitute:
+        substitute.setattr(case.release, "prepare_reviewed_corpus_training_handoff_v1", with_authored_history)
+        return operation(case.data.registry, **kwargs)
+
+
+@pytest.fixture(scope="module")
+def physical_training_v5_authored_checked_archive_stage(physical_training_handoff_v5_case, tmp_path_factory):
+    case = physical_training_handoff_v5_case
+    custody = _physical_custody_with_authored_checked_archive(case, b"authored checked archive for V5")
+    digest = case.data.fixtures.owner.reviewed_admission_inputs_sha256(custody)
+    attachments = []
+    reference = _call_physical_training_with_authored_archive(
+        case, inputs.stage_reviewed_mixed_source_bound_cycle_inputs_v5, attachments=attachments,
+        **dict(case.options, output_directory=tmp_path_factory.mktemp("physical-train-v5-checked") / "stage"),
+        physical_custody_inputs=custody, expected_physical_custody_inputs_sha256=digest)
+    expected, *rechecks = attachments
+    assert all(check == expected for check in rechecks)
+    return reference, custody, digest, expected
+
+
+def test_physical_train_v5_retains_authored_checked_occurrences_through_decoder(
+        physical_training_handoff_v5_case, physical_training_v5_authored_checked_archive_stage):
+    case = physical_training_handoff_v5_case
+    reference, custody, digest, expected = physical_training_v5_authored_checked_archive_stage
+    stage = _reviewed_doc(case.data.registry, reference)
+    staged_component, = stage["consumer_receipt"]["components"]
+    guard = staged_component["component_split_guard"]
+    observed = guard["physical_custody"]["retained_checked_corpus_occurrences"]
+    selected = custody[case.data.key]
+    assert observed == {
+        "scope": "retained-conditional-observation",
+        "archive_sha256": selected["expected_retained_checked_corpus_archive_sha256"],
+        "occurrences_cid": expected["occurrences_cid"],
+        "retained_packet_sha256": hashlib.sha256(
+            b"fixture packet " + selected["retained_checked_corpus_archive_raw"]).hexdigest(),
+        "retained_receipt_sha256": hashlib.sha256(
+            b"fixture receipt " + selected["retained_checked_corpus_archive_raw"]).hexdigest(),
+        "checked_under_explicit_hypotheses": True,
+        "formal_assumptions": [],
+        "source_definition_premise_required": True,
+        "fixture_only": True,
+        "native_execution_performed": False,
+        "proof_authority": False,
+    }
+    assert _reviewed_doc(case.data.registry, stage["rows_artifact"]) == case.data.rows
+
+    prepared = _call_physical_training_with_authored_archive(
+        case, inputs.prepare_reviewed_mixed_source_bound_decoder_training_inputs_v5,
+        **case.kwargs, stage_artifact=reference, expected_stage_sha256=reference["sha256"],
+        current_physical_custody_inputs=custody, expected_physical_custody_inputs_sha256=digest)
+    receipt = prepared["receipt"]
+    current_component, = receipt["current_consumer_receipt"]["components"]
+    assert current_component["component_split_guard"] == guard
+    assert receipt["component_split_guard"][case.data.key] == guard
+    assert receipt["training_mask"] == 0 and receipt["fixture_only"] is True
+    assert all(receipt[key] is False for key in ("production_training_eligible",
+        "backend_execution_authorized", "weights_updated", "Lean_admitted",
+        "training_executed", "proof_authority", "corpus_admitted"))
+    for source, record in zip(case.data.rows, prepared["records"], strict=True):
+        assert (source["id"], source["unit_id"]) == (record["id"], record["unit_id"])
+        assert json.loads(record["target_json"]) == source["canonical_ir"]
+        assert "retained_checked_corpus_occurrences" not in json.loads(record["source_wire"])
+
+
+@pytest.mark.parametrize("damage", ("missing-bytes", "missing-pin", "different-pin"))
+def test_physical_train_v5_requires_exact_checked_archive_pair_before_staging(
+        tmp_path, physical_training_handoff_v5_case, damage):
+    case = physical_training_handoff_v5_case
+    custody = _physical_custody_with_authored_checked_archive(case, b"authored checked archive for V5")
+    selection = custody[case.data.key]
+    if damage == "missing-bytes":
+        selection.pop("retained_checked_corpus_archive_raw")
+    elif damage == "missing-pin":
+        selection.pop("expected_retained_checked_corpus_archive_sha256")
+    else:
+        selection["expected_retained_checked_corpus_archive_sha256"] = "0" * 64
+    digest = case.data.fixtures.owner.reviewed_admission_inputs_sha256(custody)
+    output = tmp_path / "refused"
+    before = case.data.registry.stage_calls
+    with pytest.raises(ValueError, match=r"(?i)checked.*archive"):
+        inputs.stage_reviewed_mixed_source_bound_cycle_inputs_v5(
+            case.data.registry, **dict(case.options, output_directory=output), physical_custody_inputs=custody,
+            expected_physical_custody_inputs_sha256=digest)
+    assert case.data.registry.stage_calls == before
+    assert not output.exists()
+
+
+@pytest.mark.parametrize("damage", ("dropped", "repinned-substitute"))
+def test_physical_train_v5_refuses_changed_staged_checked_archive_before_tokenization(
+        physical_training_handoff_v5_case, physical_training_v5_authored_checked_archive_stage, damage):
+    class NoTokenizer:
+        __getattribute__ = _forbidden
+
+    case = physical_training_handoff_v5_case
+    reference, _, _, _ = physical_training_v5_authored_checked_archive_stage
+    if damage == "dropped":
+        changed = case.custody
+    else:
+        changed = _physical_custody_with_authored_checked_archive(case, b"different authored checked archive")
+    digest = case.data.fixtures.owner.reviewed_admission_inputs_sha256(changed)
+    before = case.data.registry.stage_calls
+    with pytest.raises(ValueError, match="staged component split guard differs"):
+        _call_physical_training_with_authored_archive(
+            case, inputs.prepare_reviewed_mixed_source_bound_decoder_training_inputs_v5,
+            **dict(case.kwargs, tokenizer=NoTokenizer()), stage_artifact=reference,
+            expected_stage_sha256=reference["sha256"], current_physical_custody_inputs=changed,
+            expected_physical_custody_inputs_sha256=digest)
+    assert case.data.registry.stage_calls == before
+
+
 def test_physical_train_v5_staging_detects_registry_eviction_during_metadata_write(
         tmp_path, physical_training_handoff_v5_case):
     case = physical_training_handoff_v5_case

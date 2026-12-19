@@ -839,6 +839,8 @@ def _reviewed_staged_bound_components(stage, read_artifact, consumer, *, require
 
 
 def _reviewed_physical_custody_snapshot(value, expected_sha, consumer, require, component_ids):
+    import hashlib
+
     if value is None and expected_sha is None:
         return {}
     require(component_ids is not None, "reviewed physical custody requires active source-bound V5")
@@ -846,7 +848,8 @@ def _reviewed_physical_custody_snapshot(value, expected_sha, consumer, require, 
     require(digest == expected_sha and type(snapshot) is dict and snapshot and set(snapshot) <= component_ids,
             "reviewed physical custody needs an independent commitment covering selected component IDs")
     required = {"request_raw", "expected_request_sha256", "current_review", "expected_reviewed_corpus_graph"}
-    optional = {"replay_retained_artifacts", "retained_paired_cache_files"}
+    archive_fields = {"retained_checked_corpus_archive_raw", "expected_retained_checked_corpus_archive_sha256"}
+    optional = {"replay_retained_artifacts", "retained_paired_cache_files"} | archive_fields
     for selection in snapshot.values():
         require(type(selection) is dict and required <= set(selection) <= required | optional,
                 "reviewed physical custody requires a closed physical request and current review selection")
@@ -854,6 +857,14 @@ def _reviewed_physical_custody_snapshot(value, expected_sha, consumer, require, 
         require(type(raw) is bytes and 0 < len(raw) <= MAX_REVIEWED_ARTIFACT_BYTES
                 and type(graph) is list and len(graph) == 2 and all(type(part) is str for part in graph),
                 "reviewed physical custody requires bounded request bytes and a pinned graph pair")
+        if archive_fields & selection.keys():
+            require(archive_fields <= selection.keys(),
+                    "reviewed physical custody requires paired checked corpus archive bytes and SHA256")
+            archive_raw = selection["retained_checked_corpus_archive_raw"]
+            archive_pin = selection["expected_retained_checked_corpus_archive_sha256"]
+            require(type(archive_raw) is bytes and 0 < len(archive_raw) <= MAX_REVIEWED_ARTIFACT_BYTES
+                    and type(archive_pin) is str and hashlib.sha256(archive_raw).hexdigest() == archive_pin,
+                    "reviewed physical custody checked corpus archive bytes, capacity or SHA256 differ")
     return snapshot
 
 
@@ -875,12 +886,31 @@ def _reviewed_physical_custody(selection, *, binding, selected, manifest, admitt
     custody = handoff["physical_custody_cross_references"]
     # Keep stable physical identities. Replay fresh review observations and
     # admission assessments at each call.
-    return {**{key: custody[key] for key in (
+    result = {**{key: custody[key] for key in (
                     "scope", "request_sha256", "admission_sha256", "bound_component_inputs_sha256",
                     "physical_input_replay", "original_physical_custody_reestablished",
                     "crosswalk_artifact", "crosswalk_profile", "rows")},
-            "reviewed_corpus_graph": {key: custody["reviewed_corpus_graph"][key]
-                                      for key in ("graph_sha256", "graph_cid")}}
+              "reviewed_corpus_graph": {key: custody["reviewed_corpus_graph"][key]
+                                        for key in ("graph_sha256", "graph_cid")}}
+    if "retained_checked_corpus_archive_raw" in request:
+        checked = handoff.get("retained_checked_corpus_occurrences")
+        require(type(checked) is dict
+                and checked.get("archive_sha256") == request["expected_retained_checked_corpus_archive_sha256"]
+                and checked.get("scope") == "retained-conditional-observation"
+                and checked.get("native_execution_performed") is checked.get("proof_authority") is False
+                and checked.get("checked_under_explicit_hypotheses")
+                    is checked.get("source_definition_premise_required") is True
+                and checked.get("fixture_only") is (receipt["provenance_kind"] == "fictional_fixture"),
+                "reviewed physical custody requires the exact retained conditional corpus occurrence evidence")
+        # The V4 handoff already checked each selected TRAIN row against the
+        # archive. Keep its stable identity in the component, independently
+        # of the selected row subset and the fresh review observation CID.
+        result["retained_checked_corpus_occurrences"] = {key: checked[key] for key in (
+            "archive_sha256", "occurrences_cid", "scope", "retained_packet_sha256",
+            "retained_receipt_sha256", "native_execution_performed", "proof_authority",
+            "checked_under_explicit_hypotheses", "formal_assumptions",
+            "source_definition_premise_required", "fixture_only")}
+    return result
 
 
 def _reviewed_preserve_retained_physical_custody(parent, aggregate, retained_components, require):
@@ -2061,7 +2091,9 @@ def prepare_reviewed_mixed_source_bound_decoder_training_inputs_v5(registry, *, 
     Changing the bound source input snapshot requires a fresh stage. The
     prepared records keep the existing source and full canonical target wires.
     Components staged with V4 physical custody require independently pinned
-    current custody inputs again. The V5 receipt supplies no execution authority.
+    current custody inputs again, including any selected checked corpus archive.
+    Its conditional evidence stays in the custody receipt. The V5 receipt
+    supplies no execution authority.
     """
     _reviewed_decoder_need(type(admission_profile) is str and admission_profile == REVIEWED_MIXED_ADMISSION_PROFILE,
                            "explicit mixed-sort admission V3 profile required")

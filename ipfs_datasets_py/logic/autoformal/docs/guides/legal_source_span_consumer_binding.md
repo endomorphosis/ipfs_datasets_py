@@ -152,7 +152,18 @@ The handoff retains both the consumer's checkpoint digest and the checked
 manifest's typed IR digest. Each digest uses its owner's original serialization.
 The returned evidence records the explicit assumptions and source-definition
 premise. The existing reviewed consumer determines training eligibility and
-masks. The saved handoff is provenance for a separate training integration.
+masks.
+
+For V5 training staging, put the same archive bytes and digest in the
+component's `physical_custody_inputs` alongside the physical request, graph
+selection and review. Reselect it in `current_physical_custody_inputs` at
+decoder preparation. Both calls require the full custody input commitment.
+The archive is bounded by the existing 32 MiB per-artifact limit. Each replay
+joins the selected TRAIN rows to the archived occurrence record. The stage
+and decoder receipts retain its CID, archive and compiler packet digests,
+and explicit hypotheses. Archive bytes and declaration records stay outside
+the model's source wire and target. Removing or replacing an archive
+selected by the stage requires a new stage.
 
 For a held-out benchmark, pass the same archive tuple to
 `prepare_reviewed_corpus_evaluation_handoff_v1` and to the existing physical
