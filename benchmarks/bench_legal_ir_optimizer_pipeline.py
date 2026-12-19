@@ -1021,14 +1021,14 @@ def _source_promotion_contract(
     raw_selected = [item for name in names for item in groups.get(name, [])]
     for dimension, aliases in identity_aliases.items():
         values = [_first_value(item, aliases) for item in raw_selected]
+        provided = [value for value in values if value is not None and str(value).strip()]
         normalized = {
             canonical_digest(value)
             if isinstance(value, (Mapping, Sequence)) and not isinstance(value, str)
             else str(value)
-            for value in values
-            if value is not None and str(value).strip()
+            for value in provided
         }
-        if len(values) != len(raw_selected) or len(normalized) != 1:
+        if len(provided) != len(values) or len(normalized) != 1:
             missing.append(f"matched_identity:{dimension}")
             matching_dimensions[dimension] = None
         else:

@@ -74,6 +74,10 @@ with a source-span leak. Keep the original source ID when exporting a
 range. The check relies on the recorded identity and offsets. It cannot
 discover an undocumented alias for a different source ID.
 
+When several cross-partition span pairs share the same intersection and
+partitions, the guard reports all affected sample IDs in that violation.
+Those IDs identify the recorded witnesses to review when repairing the split.
+
 ## Direct and nested manifest evidence
 
 A manifest can express membership as `assignments` or `samples_by_split`. If it provides both, they must assign exactly the same samples to the same partitions. Omitted, extra, or contradictory memberships block the operation. A worker changing assignments should serialize both views from the same manifest.

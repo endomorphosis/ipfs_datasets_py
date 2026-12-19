@@ -222,6 +222,33 @@ def test_frozen_comparison_credits_each_model_on_its_own_saved_outputs(saved_com
     assert report["statutory_semantic_accuracy_verified"] is False
 
 
+@pytest.mark.parametrize(("schema", "seeds"), [
+    (producer.SCHEMA, [13, 13]),
+    (producer.LEGACY_SCHEMA, [13, 13]),
+    (None, [13, 13]),
+    (producer.SCHEMA, []),
+    (producer.SCHEMA, [13, 14, 15, 16]),
+    (producer.SCHEMA, [True]),
+    (producer.SCHEMA, [13.0]),
+    (producer.SCHEMA, "13"),
+], ids=["duplicate-current", "duplicate-v1", "duplicate-unversioned",
+        "empty", "too-many", "boolean", "float", "non-list"])
+def test_saved_comparison_requires_a_distinct_integer_seed_roster(saved_comparison, schema, seeds):
+    plan_path = saved_comparison / "plan.json"
+    summary_path = saved_comparison / "summary.json"
+    plan, summary = _read(plan_path), _read(summary_path)
+    if schema is None:
+        del plan["schema"], summary["schema"]
+    else:
+        plan["schema"] = summary["schema"] = schema
+    plan["seeds"] = seeds
+    summary["plan_sha256"] = _write(plan_path, plan)["sha256"]
+    _write(summary_path, summary)
+
+    with pytest.raises(ValueError, match="one to three distinct integer seeds required"):
+        comparison.summarize(saved_comparison)
+
+
 @pytest.mark.parametrize(("control", "difference", "message"), [
     ("normal", "row-status", "saved challenge measurements differ from replay"),
     ("normal", "aggregate-abstained", "saved challenge measurements differ from replay"),

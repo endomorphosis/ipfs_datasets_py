@@ -1077,8 +1077,8 @@ class ExtensionSchemaRegistry:
     ) -> LogicNode:
         """Validate *node* and return a sort-annotated extension node.
 
-        Child elaboration is the caller's responsibility; pass already
-        elaborated children via *elaborated_children* when available.
+        Operand elaboration is the caller's responsibility. Ordinary arguments
+        are retained from *node*. Pass elaborated payload children separately.
         """
 
         if not isinstance(node, LogicNode) or node.extension is None:
@@ -1126,6 +1126,7 @@ class ExtensionSchemaRegistry:
         return LogicNode(
             node_id=node.node_id,
             kind=NodeKind.EXTENSION,
+            arguments=node.arguments,
             extension=extension,
             binders=node.binders,
             sort=result_sort,

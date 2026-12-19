@@ -3740,7 +3740,9 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
             need(query_sources.setdefault(qid, source) == source,
                  'retrieval methods have different reported query sources')
             inputs = {field: row[field] for field in input_digest_fields + input_split_fields if field in row}
-            need(all(pin(inputs[field]) for field in input_digest_fields if field in inputs)
+            need(all(pin(inputs[field])
+                     or (method == "lexical" and field == "query_vector_sha256" and inputs[field] is None)
+                     for field in input_digest_fields if field in inputs)
                  and all(identity(inputs[field]) for field in input_split_fields if field in inputs),
                  'reported query input identities are invalid')
             # A regular abstention omits input/vector and split details. With
@@ -3770,11 +3772,13 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
                  'complete eligible candidate population required')
             if replay:
                 raw_pin, observed_inputs, omissions, reasons, text, query_vector = expected_rows[qid]
-                if method == "lexical" and not reasons:
-                    from .frame_bm25_selector import BM25FrameSelector
+                if method == "lexical":
+                    reasons = [reason for reason in reasons if reason != "query_representation_unavailable"]
+                    if not reasons:
+                        from .frame_bm25_selector import BM25FrameSelector
 
-                    if not BM25FrameSelector(())._tokenize(text):
-                        reasons = ["lexical_query_unscorable"]
+                        if not BM25FrameSelector(())._tokenize(text):
+                            reasons = ["lexical_query_unscorable"]
                 need(source == raw_pin and excluded == omissions,
                      "query source or ordered candidate exclusions differ from eligibility replay")
                 need(row.get("abstention_reasons") == reasons and (status == "abstained") == bool(reasons)

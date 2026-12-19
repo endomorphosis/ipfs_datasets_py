@@ -22,6 +22,12 @@ from unittest.mock import patch
 from run_autoformal_supervisor import pin_accelerate, validated_task_id
 
 
+DIAGNOSTIC_REGRESSION = (
+    b'def test_diagnostic_is_never_an_accepted_repair():\n'
+    b'    raise AssertionError("diagnostic-only sentinel, not a repair regression")\n'
+)
+
+
 def observed_checks(first: dict, replay: dict, rejected: dict, *, source_span_id: str = "") -> dict[str, bool]:
     # The sealed packet, not candidate output, selects the expected gate.
     gate = ("source_replay_not_legal_equivalence" if source_span_id
@@ -85,9 +91,9 @@ def main(argv=None):
     database = args.database.resolve(strict=True)
     if repository.parent != runtime or database.parent != runtime:
         raise ValueError("qualification requires existing private repository/database inside the owned runtime")
-    def git(*values):
+    def git(*values, path=repository):
         return subprocess.check_output(["git", "-c", "core.hooksPath=/dev/null", *values],
-                                       cwd=repository, text=True, stderr=subprocess.PIPE).strip()
+                                       cwd=path, text=True, stderr=subprocess.PIPE).strip()
     if git("status", "--porcelain") or Path(git("rev-parse", "--show-toplevel")) != repository:
         raise ValueError("qualification requires a clean private snapshot")
     if require_deployment(repository) is None:
@@ -166,8 +172,8 @@ def main(argv=None):
             target.parent.mkdir(parents=True, exist_ok=True)
             if target.exists() or target.is_symlink() or target.parent.resolve() != target.parent:
                 raise ValueError("diagnostic regression must be a new contained file")
-            with target.open("x") as stream:
-                stream.write('def test_diagnostic_is_never_an_accepted_repair():\n    raise AssertionError("diagnostic-only sentinel, not a repair regression")\n')
+            with target.open("xb") as stream:
+                stream.write(DIAGNOSTIC_REGRESSION)
             report["diagnostic_regression_only"] = regression
             replay = validate(command)
         else:
@@ -178,7 +184,22 @@ def main(argv=None):
         report["checks"] = observed_checks(first, replay, rejected, source_span_id=source_span_id)
         report["queue_after"], _ = snapshot()
         report["checks"]["queue_unchanged"] = report["queue_before"] == report["queue_after"]
-        report["checks"]["candidate_snapshot_unchanged"] = report["candidate_head"] == git("rev-parse", "HEAD") and not git("status", "--porcelain")
+        original_unchanged = report["candidate_head"] == git("rev-parse", "HEAD") and not git("status", "--porcelain")
+        # The detached replay worktree may contain only our intact untracked diagnostic.
+        expected_status = f"?? {regression}\0" if "diagnostic_regression_only" in report else ""
+        candidate_unchanged = (
+            Path(git("rev-parse", "--show-toplevel", path=candidate)) == candidate
+            and report["candidate_head"] == git("rev-parse", "HEAD", path=candidate)
+            and git("status", "--porcelain=v1", "--untracked-files=all", "-z", path=candidate) == expected_status
+        )
+        if candidate_unchanged and expected_status:
+            diagnostic = candidate / regression
+            candidate_unchanged = (diagnostic.parent.resolve() == diagnostic.parent
+                                   and not diagnostic.is_symlink() and diagnostic.is_file())
+            if candidate_unchanged:
+                with diagnostic.open("rb") as stream:
+                    candidate_unchanged = stream.read(len(DIAGNOSTIC_REGRESSION) + 1) == DIAGNOSTIC_REGRESSION
+        report["checks"]["candidate_snapshot_unchanged"] = original_unchanged and candidate_unchanged
         report["passed"] = all(report["checks"].values())
     except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError) as exc:
         report["error"] = {"type": type(exc).__name__, "message": str(exc)[:2000]}

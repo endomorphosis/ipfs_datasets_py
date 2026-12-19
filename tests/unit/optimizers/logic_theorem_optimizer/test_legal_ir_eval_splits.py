@@ -425,6 +425,41 @@ def test_source_interval_guard_reports_cross_partition_pairs_in_stable_order():
     ]
 
 
+@pytest.mark.parametrize("train_ranges", [("0:10", "0:10"), ("0:15", "0:20")])
+def test_split_guard_reports_every_sample_at_a_shared_overlap(train_ranges):
+    witnesses = (
+        ("train-a", train_ranges[0], TRAIN_SPLIT),
+        ("train-b", train_ranges[1], TRAIN_SPLIT),
+        ("hold-a", "0:10", HOLDOUT_SPLIT),
+        ("hold-b", "0:10", HOLDOUT_SPLIT),
+        ("external-a", "0:10", EXTERNAL_TEST_SPLIT),
+        ("train-touch", "20:30", TRAIN_SPLIT),
+    )
+    examples = tuple(LegalIRSplitExample(sample_id=name, content_hash=name,
+                                        source_span_key="fictional:document:" + interval)
+                     for name, interval, _ in witnesses)
+    manifest = LegalIRSplitManifest(
+        examples=examples, assignments={name: split for name, _, split in witnesses},
+        config_digest="unit",
+    )
+
+    result = validate_legal_ir_eval_splits(manifest)
+
+    assert result.passed is False
+    overlaps = [violation for violation in result.violations
+                if violation.kind == "source_span" and violation.key == "fictional:document:0:10"]
+    train_holdout = next(violation for violation in overlaps if violation.splits == (HOLDOUT_SPLIT, TRAIN_SPLIT))
+    assert train_holdout.sample_ids_by_split == {
+        HOLDOUT_SPLIT: ("hold-a", "hold-b"),
+        TRAIN_SPLIT: ("train-a", "train-b"),
+    }
+    assert train_holdout.protected_splits == (HOLDOUT_SPLIT,)
+    assert validate_legal_ir_eval_splits(
+        LegalIRSplitManifest(examples=tuple(reversed(examples)), assignments=manifest.assignments,
+                             config_digest="unit")
+    ).to_dict() == result.to_dict()
+
+
 def _whole_source_samples():
     common = "fictional:edition:harbor"
     whole = _sample(

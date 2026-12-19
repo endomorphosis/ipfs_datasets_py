@@ -184,6 +184,29 @@ def test_utf8_byte_budget_and_invalid_unicode_are_explicit_not_character_counts(
         decompile_extended(value)
 
 
+@pytest.mark.parametrize("text", [
+    r'Norm: "\ud800" must "file" "notice".',
+    r'Definition: "registry" means "list\udc00".',
+    r'Policy: "agency" supports "access". Conditions: "clear"; "\ud800e".',
+    'Norm: "clerk" may "file" "notice".\n'
+    r'Norm: "clerk" must "keep" "copy". Exceptions: "\udc00".',
+])
+def test_compile_extended_refuses_escaped_unpaired_surrogate(text):
+    assert text.encode("utf-8")
+    assert compile_extended(text) is None
+
+
+def test_compile_extended_preserves_escaped_unicode_scalar_and_literal_escape():
+    text = r'Norm: "clerk" may "file" "notice\ud83d\udcc4". Conditions: "\\ud800".'
+    expected = ExtendedLegalIR((
+        NormV2("P", "clerk", "file", "notice📄", conditions=(r"\ud800",)),
+    ))
+    assert compile_extended(text).to_dict() == expected.to_dict()
+    rendered = decompile_extended(expected)
+    assert "📄" in rendered
+    assert compile_extended(rendered).to_dict() == expected.to_dict()
+
+
 def test_collection_and_statement_bounds_refuse_without_dropping_extra_material():
     line = 'Norm: "a" may "b" "c".'
     expected = ExtendedLegalIR((NormV2("P", "a", "b", "c"),)).to_dict()["statements"][0]
@@ -629,6 +652,25 @@ def test_existing_equality_variable_named_if_does_not_become_a_prose_conditional
     left["signature"]["sorts"].sort(key=lambda item: item["name"])
     right["signature"]["sorts"].sort(key=lambda item: item["name"])
     assert left == right and reconstructed_roles == roles
+
+
+
+def test_relational_prose_refuses_an_unmodeled_modal_operand():
+    from dataclasses import replace
+
+    tree = _ProseTree()
+    declarations = [("Relates", [("actor", "Object"), ("recipient", "Object")])]
+    binders = [("actor", "forall", "Object"), ("recipient", "exists", "Object")]
+    obligation = tree.modal("O", tree.atom("Relates", "actor", "recipient"))
+    separate_operand = prose_ast.mk_not(tree.nid(), tree.atom("Relates", "recipient", "actor"))
+    authored_modal = replace(obligation, arguments=(separate_operand,))
+
+    control, roles = tree.expression(tree.quantify(obligation, binders), declarations)
+    assert decompile_relational(control, argument_roles=roles,
+                                profile=RELATIONAL_PROSE_PROFILE) == _PROSE_OBLIGATION
+    candidate, candidate_roles = tree.expression(tree.quantify(authored_modal, binders), declarations)
+    with pytest.raises(ValueError, match="exact unannotated O/P/F extension"):
+        decompile_relational(candidate, argument_roles=candidate_roles, profile=RELATIONAL_PROSE_PROFILE)
 
 
 def test_relational_prose_refuses_deontic_extension_whose_child_is_a_term():

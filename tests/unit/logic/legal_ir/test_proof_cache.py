@@ -1543,7 +1543,7 @@ def test_current_lean_verification_profile_survives_bound_cache_wire_replay(tmp_
     assert reopened.theorem_receipt_results(expected_context=context) == (receipt,)
 
 
-@pytest.mark.parametrize("version", ["v2", "v3", "v4", "v5", "v6", "v7", "v8", "v9"])
+@pytest.mark.parametrize("version", ["v2", "v3", "v4", "v5", "v6", "v7", "v8", "v9", "v10"])
 def test_retired_lean_verification_receipt_remains_archival_without_cache_authority(tmp_path: Path, version: str) -> None:
     from ipfs_datasets_py.logic.backends.kernel.lean import LeanKernelError, LeanKernelReceipt
     from ipfs_datasets_py.logic.common.duckdb_proof_migration import (
@@ -1643,7 +1643,7 @@ def test_current_cache_reuse_refuses_missing_or_mutated_expected_verification_pr
                                     "lean-kernel-verification/v3", "lean-kernel-verification/v4",
                                     "lean-kernel-verification/v5", "lean-kernel-verification/v6",
                                     "lean-kernel-verification/v7", "lean-kernel-verification/v8",
-                                    "lean-kernel-verification/v9"])
+                                    "lean-kernel-verification/v9", "lean-kernel-verification/v10"])
 def test_current_cache_refuses_an_unsupported_loaded_lean_verifier_profile_before_parser(monkeypatch, profile: Any) -> None:
     """An old cached v3 Python module is not upgraded by its wire version."""
     from ipfs_datasets_py.logic.backends.kernel import lean
@@ -1847,6 +1847,7 @@ def test_artifact_coverage_requires_one_proof_context(variant, projection):
     ("bound-v2-coherent-coverage/v10", True),
     ("bound-v2-coherent-coverage/v11", True),
     ("bound-v2-coherent-coverage/v12", True),
+    ("bound-v2-coherent-coverage/v13", True),
 ])
 def test_old_aggregate_cache_authority_is_unusable_but_retained(legacy_version, had_complete_context):
     from ipfs_datasets_py.logic.common.duckdb_proof_migration import (
@@ -3024,6 +3025,88 @@ def test_index_stamp_failure_after_commit_keeps_the_committed_proof(tmp_path, mo
     assert len(replacements) == 1
     assert cache.get_by_profile(revision.profile).content_cid == revision.content_cid
     assert LegalProofCache(root=tmp_path).get_by_profile(revision.profile).content_cid == revision.content_cid
+
+
+@pytest.mark.parametrize("interrupted", ["record", "index"])
+@pytest.mark.parametrize("replaced", [False, True], ids=["before-replace", "after-replace"])
+def test_interrupted_atomic_proof_write_cleans_only_unpublished_temporary_file(
+    tmp_path, monkeypatch, interrupted, replaced,
+):
+    import os
+
+    cache = LegalProofCache(root=tmp_path)
+    artifact = _legal_artifact()
+    original = cache.put(artifact, profile="legal-strict", jurisdiction="fictional-original")
+    revision = LegalProofRecord.build(artifact, profile=original.profile, jurisdiction="fictional-revision")
+    index = tmp_path / "index.json"
+    revision_path = tmp_path / "records" / f"{revision.content_cid}.json"
+    original_index = index.read_bytes()
+    destination = index if interrupted == "index" else revision_path
+    replace_file = os.replace
+    temporary_paths = []
+
+    def interrupt_selected_write(source, target, **kwargs):
+        if Path(target) == destination:
+            temporary = Path(source)
+            assert temporary.is_file()
+            temporary_paths.append(temporary)
+            if replaced:
+                replace_file(source, target, **kwargs)
+            raise KeyboardInterrupt
+        return replace_file(source, target, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "replace", interrupt_selected_write)
+        with pytest.raises(KeyboardInterrupt):
+            cache.put(revision)
+
+    committed = interrupted == "index" and replaced
+    assert (index.read_bytes() != original_index) is committed
+    selected = revision if committed else original
+    assert cache.get_by_profile(original.profile) == selected
+    reopened = LegalProofCache(root=tmp_path)
+    assert reopened.get_by_profile(original.profile) == selected
+    assert revision_path.exists() is (interrupted == "index" or replaced)
+    if revision_path.exists():
+        assert reopened.get(revision.content_cid) == revision
+    temporary, = temporary_paths
+    assert not temporary.exists()
+    assert reopened.put(revision) == revision
+    assert LegalProofCache(root=tmp_path).get_by_profile(original.profile) == revision
+
+
+def test_refused_temporary_proof_stream_closes_its_raw_file_descriptor(tmp_path, monkeypatch):
+    import os
+
+    cache = LegalProofCache()
+    cache.put(_legal_artifact(), profile="legal-strict")
+    destination = tmp_path / "snapshot.json"
+    opened = []
+    fdopen = os.fdopen
+
+    def refuse_stream(fd, mode, **kwargs):
+        if mode != "wb":
+            return fdopen(fd, mode, **kwargs)
+        opened.append(fd)
+        raise OSError("temporary stream setup refused")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "fdopen", refuse_stream)
+        with pytest.raises(OSError, match="temporary stream setup refused"):
+            cache.export_index_json_compat(destination)
+
+    fd, = opened
+    try:
+        with pytest.raises(OSError):
+            os.fstat(fd)
+    finally:
+        # Keep the test process clean when run against the old implementation.
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+    assert not list(tmp_path.iterdir())
+    assert cache.export_index_json_compat(destination)["record_count"] == 1
 
 
 @pytest.mark.parametrize("with_index", [True, False], ids=["with-index", "without-index"])

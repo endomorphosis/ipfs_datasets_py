@@ -152,6 +152,7 @@ def run_phase(command: list[str], *, cwd: Path, log: Path, runtime: Path,
     if (runtime / "STOP").exists():
         return {"returncode": None, "stop_reason": "operator_stop_before_launch", "launched": False}
     started = time.monotonic()
+    deadline = started + wall_timeout
     env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1", "IPFS_DATASETS_PY_LAZY_INSTALL_ERGOAI": "0",
            "IPFS_DATASETS_LEGAL_IR_METRIC_DISK_CACHE": "0", "OMP_NUM_THREADS": "1", "OPENBLAS_NUM_THREADS": "1"}
     reason = ""
@@ -172,24 +173,30 @@ def run_phase(command: list[str], *, cwd: Path, log: Path, runtime: Path,
             while child.poll() is None:
                 if (runtime / "STOP").exists():
                     reason = "operator_stop"
-                elif time.monotonic() - started >= wall_timeout:
-                    reason = "phase_wall_timeout"
                 try:
                     check_storage(runtime, storage_limit)
                 except FeedbackCycleError:
                     reason = "storage_limit"
+                remaining = deadline - time.monotonic()
+                if not reason and remaining <= 0:
+                    reason = "phase_wall_timeout"
                 if reason:
                     stop_owned_child(child)
                     break
                 try:
-                    child.wait(timeout=poll_seconds)
+                    child.wait(timeout=min(poll_seconds, remaining))
                 except subprocess.TimeoutExpired:
                     pass  # Observation timeout is not a terminal process.
+                else:
+                    break
         except BaseException:
             stop_owned_child(child)
             raise
+        finished = time.monotonic()
+        if not reason and finished >= deadline:
+            reason = "phase_wall_timeout"
     return {"returncode": child.returncode, "stop_reason": reason, "launched": True,
-            "elapsed_seconds": time.monotonic() - started, "log_path": str(log)}
+            "elapsed_seconds": finished - started, "log_path": str(log)}
 
 
 def phase_id() -> str:

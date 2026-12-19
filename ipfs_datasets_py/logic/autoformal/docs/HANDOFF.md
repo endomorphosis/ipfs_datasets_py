@@ -140,6 +140,32 @@ reported by a pristine loader still depends on live V5 preparation.
 Full-length evaluation on a trained checkpoint and independent statutory
 review remain pending.
 
+## Check the full diagnostic before accepting Lean proof evidence
+
+The old reader accepted twelve duplicate or conflicting dependency reports
+in captions and nested fields. It also rejected four valid compiler warnings
+about unused identifiers ending in `?` or `!`. All 30 diagnostic cases now
+pass. The 66 profile, cache and feedback checks include eight cases that
+failed before the transition. The archived v10 proof retains its original
+content ID and earns no current credit. Use the [v11 verifier and archive
+instructions](ARCHITECTURE.md#current-lean-verifier-profile).
+
+The combined software run passed 2,171 tests, including the focused cases.
+Eight initially stopped at an outdated fixture hash. They also failed on
+the unchanged integration base. The loader now pins the file with both
+the earlier cutover checks and the v10 history cases. Three recovered
+Publicus cache directories reopened with four distinct record IDs. None
+of their older bindings supplied current proof evidence.
+
+Eight of nine installed Lean 4.34.1 tests passed. The actual compiler
+emitted both punctuated warnings and reported no axiom dependencies
+for the checked declaration. It refused the wrong type, and the verifier
+rejected the unapproved dependency. The complete registry audit timed out
+waiting for admission to the version probe. No process started for that
+case. Keep that refusal separate from the earlier partial audit. The next
+step is to check the existing registry admission path under contention
+within the original limits. These fixtures establish no statutory result.
+
 ## Verify Lean process evidence before using the output
 
 The generic Lean backend checks supplied resource observations for
@@ -13323,6 +13349,26 @@ The in-memory exact verification cache rechecks a newer same-key commit before a
 
 Proof-feedback trials now distinguish directly reported compiler loss from loss summarized over observed families. Family-average comparisons require the same measured families and sample counts. Saved legacy trials retain their original representation, while current replay refuses compiler-primary approvals when retained evidence shows differing support. Three baseline cases reproduced incomparable scores being accepted. All 81 owning local checks passed.
 
+The controlled-prose compiler now refuses an unpaired surrogate decoded from a JSON string escape before accepting typed IR. Escaped supplementary characters and literal escape text still round-trip. Four baseline cases reproduced compiler output that the UTF-8 renderer could not represent. All 236 local compiler and renderer checks passed.
+
+The local replay qualifier now checks the actual detached candidate's HEAD and Git status along with the original repository. The only expected untracked change is the exact diagnostic file when the qualifier created it. Six baseline cases reproduced inaccurate snapshot reporting. All 21 local checks passed with temporary Git worktrees and simulated validator responses.
+
+The reviewed lexical baseline now ranks verified query text when its embedding is unavailable, using the same eligible TRAIN formal index and exclusions. Vector-based arms record their own abstention and keep the same enrolled query denominator. The saved scorer independently replays that distinction. The baseline reproduced a false lexical abstention, and all 573 selected local retrieval and metric checks passed.
+
+The split guard now retains every sample ID that participates in a shared interval violation. Both exact-span and shared-intersection regressions reproduced dropped witnesses. The owning split suite passed 138 local tests.
+
+The paired benchmark producer now requires each selected run to report the code, compiler, model, hardware and seed identities before declaring reproducibility. Measured timings remain available when an identity is missing. Five authored regressions reproduced the gap and 36 local tests passed.
+
+The feedback-cycle runner limits each wait to the remaining phase budget and classifies a terminal observation after the deadline as stopped, retaining the actual exit code and log. Two local regressions reproduced late-success acceptance and 51 owning tests passed.
+
+Typed elaboration retains ordinary extension operands alongside payload children in both registered and unregistered paths. The controlled prose renderer can then refuse an O/P/F shape it cannot express. Three authored regressions reproduced the lost operands and 376 local syntax and prose tests passed.
+
+Interrupted proof-cache writes now close their temporary stream descriptor and clean the unpublished temporary file. An interrupted selector write preserves the prior selection and keeps any already-published exact CID readable. Three regressions reproduced on the published baseline. The 743 cache tests and four fixture-loader checks passed locally. An installed Lean 4.34.1 round trip on a fictional obligation used three native commands and refused three artifact and six context mismatches with zero extra commands.
+
+Saved decoder comparisons now require one to three distinct integer seeds before reading the evaluation inputs. A single frozen run no longer counts twice in paired summaries. The current, v1 and unversioned reports reproduced the counting error. All 122 owning tests passed on retained fictional results.
+
+The controlled prose compiler now abstains when a leading If clause has an empty condition, including when a later condition or exception is present. Three regressions reproduced silent condition loss and all 123 owning tests passed. This qualification uses authored fictional prose.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer
@@ -13601,3 +13647,35 @@ and substituted historical subjects. Those checks wrote no response records.
 Use the custodian's pinned selections with the current reviewer package when
 genuine replies arrive. Independent signature assessment and statutory
 admission remain separate.
+
+### Prepare a source-context claim for reviewer signature
+
+The existing intake script's
+[`prepare-official-source-review-claim` command](guides/corpus_source_review_packets.md#prepare-the-exact-claim-for-detached-signing)
+replays the selected preparation against the original source inputs and
+validates the exact typed response before preparing a claim. It uses the
+reviewer's explicit signer details, interpretation and closure choice. All
+nine obligations reference the same response artifact. Unresolved slots
+stay in order, and an explicit open declaration remains open.
+
+In fictional tests, the prepared claim signed to the existing fixture
+artifact exactly. Open and unresolved variants also passed the ordinary
+detached-signature and typed-response assessor. The issued Title 10
+packets and preparation pins remain unchanged. Actual decisions, signer
+selection, signatures and independent trust remain pending.
+
+### Assess signed review files in preparation order
+
+The existing review CLI now assesses
+[custody-pinned signed return files](guides/corpus_source_review_packets.md#assess-signed-official-response-files).
+Its file route checks the raw evidence pins and binds each return to the
+selected subject. It keeps every original request in the report. An omitted
+group stays pending with unavailable dependency observations. Registry,
+policy and evaluation time are separately selected by the operator.
+
+Fictional returns on a non-first occurrence matched the existing assessor
+report exactly. The tests kept rejected signatures and pending requests
+visible and refused changed evidence, duplicate bindings, paths outside
+custody and mismatched subjects. The preassembled wire route now honors
+the preparation's issued lower limits. The real Title 10 requests remain
+unsigned.

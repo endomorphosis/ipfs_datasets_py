@@ -1226,7 +1226,24 @@ def validate_legal_ir_eval_splits(
     for violation in _source_overlap_violations(examples, assignments, protected):
         violations.append(violation)
 
-    violations = list({(item.kind, item.key, item.splits): item for item in violations}.values())
+    witnesses: dict[tuple[str, str, tuple[str, ...]], dict[str, set[str]]] = {}
+    for item in violations:
+        key = (item.kind, item.key, item.splits)
+        samples = witnesses.setdefault(key, {})
+        for split, ids in item.sample_ids_by_split.items():
+            samples.setdefault(split, set()).update(ids)
+    # Several span pairs can describe the same intersection. Keep all
+    # implicated samples, including those from an exact-span group.
+    violations = [
+        LegalIRLeakageViolation(
+            kind=kind,
+            key=key,
+            splits=splits,
+            sample_ids_by_split={split: tuple(sorted(samples[split])) for split in splits},
+            protected_splits=tuple(split for split in splits if split in protected),
+        )
+        for (kind, key, splits), samples in sorted(witnesses.items())
+    ]
     blocked = (
         (
             TRAINING_OPERATION,
@@ -1240,7 +1257,7 @@ def validate_legal_ir_eval_splits(
     )
     return LegalIRSplitGuardResult(
         passed=not violations,
-        violations=tuple(sorted(violations, key=lambda item: (item.kind, item.key))),
+        violations=tuple(violations),
         blocked_operations=blocked,
     )
 
