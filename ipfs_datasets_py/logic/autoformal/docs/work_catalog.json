@@ -42250,6 +42250,28 @@
       "root": "artifact_workspace",
       "scope": "Managed compact diagnostic on previous source and exact isolated software timing and current-base qualification.",
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "evidence_ordinal": 747,
+      "id": "official-definition-resolution-completeness-20261219",
+      "observed_bytes": 2280,
+      "observed_sha256": "b5a6efa14ed8fc4e84fe7dc82b7574c4ad1721e7ceaba22ba58977a652813ae0",
+      "path": "/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/official-definition-resolution-completeness-20261219.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "Fictional signed official definition resolution and preserved adjacent admission paths.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "evidence_ordinal": 748,
+      "id": "published-snapshot-matched-compact-managed-20261219",
+      "observed_bytes": 6532,
+      "observed_sha256": "63ee3e9d7e7e58abcdfab527cd33e4cee92072130cea0d8d384b9896125a5a45",
+      "path": "/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/published-snapshot-matched-compact-managed-20261219.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "Two managed zero-step compact diagnostics at matched model frames with original resource limits.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
     }
   ]
 }
