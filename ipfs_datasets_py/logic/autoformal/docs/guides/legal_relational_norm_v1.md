@@ -137,6 +137,12 @@ installation can prepare a fresh graph and Lean project whose output records
 pin the local producers. Preparation generates code and leaves proof and
 compilation pending.
 
+For paired inputs backed by physical files, the final source custody check
+projects the local producers into the profile verified at opening. After the
+current review, it reopens the selected rows, verifies the retained source
+signatures, and checks both the live producer generation and the sealed map.
+A restored opening follows the same readback before it is reused.
+
 ## Bounded candidate interface census
 
 The existing owner also exposes `prepare_candidate_ir_interface_v1`,

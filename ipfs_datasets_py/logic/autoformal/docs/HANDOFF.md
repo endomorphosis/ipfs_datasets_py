@@ -14054,3 +14054,30 @@ fixture. Training and gold masks are zero.
 
 The original lowering file still supplies the default authored reports and
 the exact code identity used by counted and compact consumers.
+
+
+### Reopen paired source custody after current review
+
+A package-relative paired history now passes the same final custody check
+as an absolute-path history. The check projects the opening producer
+map into the sealed profile and verifies the live files after readback.
+The portable regression reached the final check and failed before the
+fix. The paired tests now retain signature, selected-page, reader-result,
+and late producer drift refusals.
+
+The pinned local Lean 4.34.1 case used the paired files and a separately
+signed fictional V3 meaning record. It checked one governing definition
+and two distinct uses, compiled 10 modules, and found empty axiom lists
+for all 30 conditional declarations. The observed component retains the
+local checked compilation and the reviewed graph. Corpus proof authority,
+statutory admission, training and gold use remain pending.
+
+### Acknowledge a proof cache write after checking the indexed files
+
+The legal compatibility index may already be committed when an
+independent restoration changes a listed proof. The acknowledgment check
+now verifies the selected proof and its retained history after directory
+sync. Refusal preserves the committed index and the observed files, and
+forces a selector reload. Six real file-change regressions reproduced the
+gap before the fix. The 124 selected cache tests passed on the composed
+source, including successful reopening after restoring the affected proof.

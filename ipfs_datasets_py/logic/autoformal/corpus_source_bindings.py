@@ -1461,7 +1461,10 @@ def _recheck_final_source_readback(plan):
         contracts.validate_record(plan.manifest, schema=MANIFEST_SCHEMA, fields=MANIFEST_FIELDS)
 
     try:
-        if _pins() != plan.manifest['producer_pins']:
+        opening_pins = _pins()
+        profile = base._producer_pin_profile(plan.manifest['producer_pins'])
+        expected_pins = base._scope_producer_pins(opening_pins, profile, owner_file=__file__)
+        if expected_pins != plan.manifest['producer_pins']:
             _fail('source producers changed before final source custody')
         check_cids()
         owners = {'alignment': parent_alignment.validate_parent_source_alignment,
@@ -1479,7 +1482,7 @@ def _recheck_final_source_readback(plan):
             if auth._verify_signature(claim, key) != 'valid':
                 _fail('original source signature changed during final custody')
         check_cids()
-        if _pins() != plan.manifest['producer_pins']:
+        if _pins() != opening_pins or plan.manifest['producer_pins'] != expected_pins:
             _fail('source producers changed during final source custody')
     except ResourceAdmissionDeadlineError:
         raise

@@ -1472,6 +1472,10 @@ class LegalProofCache:
                     # The index is already committed. Keep its verified file
                     # and force a reload if the pending object changed.
                     record._checked_envelope()
+                    if stamp is not None:
+                        # A proof file can be restored independently of the
+                        # index while the parent directory is being synced.
+                        self._check_index_records(self._verified_record_generations)
                     self._disk_index_stamp = stamp
                     self._disk_selectors_need_reload = stamp is None
                 self._index_record(record)

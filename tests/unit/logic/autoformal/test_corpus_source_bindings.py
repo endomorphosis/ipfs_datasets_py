@@ -1671,7 +1671,7 @@ def _lir02_repin(arguments):
 
 def _lir02_complete_case(tmp_path, owner, *, mixed=False, nested=False, unselected_lead=False,
                          fixture_namespace="lir02-handoff", source_texts=None, section=1,
-                         predicate_prefix=None, last_region="statute"):
+                         predicate_prefix=None, last_region="statute", producer_pin_profile=None):
     from ipfs_datasets_py.logic.autoformal import corpus_source
     from ipfs_datasets_py.logic.autoformal import legal_norm_content_adjudication_v1 as admission
     application_fixture = helper().helper()
@@ -1735,7 +1735,7 @@ def _lir02_complete_case(tmp_path, owner, *, mixed=False, nested=False, unselect
         '<p>Authored engineering fixture only.</p></body></html>').encode("utf-8"))
     data = source_fixture.signed_case(
         source_owner, tmp_path, trust_mode="external_pinned_trust", sign_all=True,
-        parent_texts=texts, parent_section=section,
+        parent_texts=texts, parent_section=section, producer_pin_profile=producer_pin_profile,
         docs=[document, alignment_fixture.document(section + 1, "Unrelated fixture provision.")])
     typed = typed_fixture.signed_typed_case(response_owner, data, trust_mode="external_pinned_trust")
     typed_report = typed_fixture.assess(response_owner, typed)
@@ -1837,8 +1837,11 @@ def _lir02_complete_case(tmp_path, owner, *, mixed=False, nested=False, unselect
     if mixed:
         if not nested:
             mixed_targets(case)
-        case["preparation"] = mixed_fixture.prepare(mixed_admission, case)
-        mixed_fixture.refresh_signed_reviews(case, mixed_admission)
+        if producer_pin_profile is None:
+            case["preparation"] = mixed_fixture.prepare(mixed_admission, case)
+            mixed_fixture.refresh_signed_reviews(case, mixed_admission)
+        else:
+            case = mixed_fixture.portable_mixed_case(mixed_admission, case)
     else:
         norm_fixture.reviewed_refresh_signed_preparation_v2(admission, case)
     unit_bindings = []
@@ -2587,17 +2590,44 @@ def test_bound_mixed_admission_keeps_both_full_source_replays(owner, tmp_path, m
 @pytest.mark.parametrize("fault", (None, "signature", "selected page", "result type"))
 def test_bound_mixed_admission_reopens_final_custody_after_current_review(
         owner, lir02_complete_mixed_handoff_case, monkeypatch, fault):
+    _assert_bound_mixed_admission_final_custody(owner, lir02_complete_mixed_handoff_case, monkeypatch, fault)
+
+
+@pytest.fixture(scope="module")
+def portable_complete_mixed_handoff_case(tmp_path_factory):
+    from ipfs_datasets_py.logic.autoformal import corpus_parent_occurrence_adapter as profiles
+    from ipfs_datasets_py.logic.autoformal import corpus_source_bindings
+
+    return _lir02_complete_case(
+        tmp_path_factory.mktemp("portable-complete-mixed-handoff"), corpus_source_bindings, mixed=True,
+        producer_pin_profile=profiles.PACKAGE_RELATIVE_PRODUCER_PINS_V1,
+    )
+
+
+@pytest.mark.parametrize("fault", (None, "signature", "selected page", "result type", "producer pins"))
+def test_portable_bound_mixed_admission_reopens_final_custody_after_current_review(
+        owner, portable_complete_mixed_handoff_case, monkeypatch, fault):
+    from ipfs_datasets_py.logic.autoformal import corpus_parent_occurrence_adapter as profiles
+
+    arguments = portable_complete_mixed_handoff_case["arguments"]
+    pins = arguments["binding_report"]["manifest"]["producer_pins"]
+    assert profiles._producer_pin_profile(pins) == profiles.PACKAGE_RELATIVE_PRODUCER_PINS_V1
+    _assert_bound_mixed_admission_final_custody(owner, portable_complete_mixed_handoff_case, monkeypatch, fault)
+
+
+def _assert_bound_mixed_admission_final_custody(owner, case, monkeypatch, fault):
     from ipfs_datasets_py.logic.autoformal import legal_graph_review as review
     from ipfs_datasets_py.logic.autoformal import legal_parent_parquet_pages as pages
     from ipfs_datasets_py.logic.autoformal import legal_producer_page_lineage as lineage
 
-    handoff, replay = _lir02_mixed_admission_replay(owner, lir02_complete_mixed_handoff_case)
+    handoff, replay = _lir02_mixed_admission_replay(owner, case)
     validate = owner.validate_source_bindings
     current_review = owner._require_current_binding_reviews
     readback = owner._recheck_final_source_readback
     verify = review._verify_signature
     read_pages = pages.read_selected_parent_rows
     read_lineage = lineage.validate_producer_page_lineage
+    producer_pins = owner._pins
     calls = []
     final_checks = set()
     current_review_done = False
@@ -2638,12 +2668,21 @@ def test_bound_mixed_admission_reopens_final_custody_after_current_review(
             return {**value, "valid": 1}
         return value
 
+    def observe_producers(*args, **kwargs):
+        pins = producer_pins(*args, **kwargs)
+        if {"selected page", "signature"} <= final_checks:
+            final_checks.add("producer pins")
+            pins[str(Path(owner.__file__).resolve())] = "0" * 64
+        return pins
+
     monkeypatch.setattr(owner, "validate_source_bindings", observe_replay)
     monkeypatch.setattr(owner, "_require_current_binding_reviews", observe_current_review)
     monkeypatch.setattr(owner, "_recheck_final_source_readback", observe_readback)
     monkeypatch.setattr(review, "_verify_signature", observe_signature)
     monkeypatch.setattr(pages, "read_selected_parent_rows", observe_pages)
     monkeypatch.setattr(lineage, "validate_producer_page_lineage", observe_lineage)
+    if fault == "producer pins":
+        monkeypatch.setattr(owner, "_pins", observe_producers)
 
     pin = owner.bound_norm_component_inputs_sha256(handoff)
     if fault is None:
@@ -2655,7 +2694,8 @@ def test_bound_mixed_admission_reopens_final_custody_after_current_review(
         with pytest.raises(contracts.CorpusContractError) as caught:
             owner.validate_bound_norm_component_for_admission_v1(handoff, replay, admission_version="v3")
         message = {"signature": "signature changed", "selected page": "selected parent page decoder unavailable",
-                   "result type": "reader outcome or inputs changed"}[fault]
+                   "result type": "reader outcome or inputs changed",
+                   "producer pins": "source producers changed during final source custody"}[fault]
         error = caught.value
         causes = []
         while error is not None:

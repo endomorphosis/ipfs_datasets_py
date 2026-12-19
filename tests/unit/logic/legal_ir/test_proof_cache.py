@@ -5909,3 +5909,84 @@ def test_put_keeps_the_published_proof_through_directory_sync(
         assert index.read_bytes() == original
     else:
         assert LegalProofCache(root=tmp_path).get_by_profile(proof.profile) == proof
+
+
+@pytest.mark.parametrize(("revision", "change"), [
+    ("selected", "stable"),
+    ("selected", "missing"),
+    ("selected", "rewrite"),
+    ("selected", "identical-replacement"),
+    ("historical", "missing"),
+    ("historical", "rewrite"),
+    ("historical", "identical-replacement"),
+])
+def test_put_rechecks_committed_proofs_after_index_directory_sync(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, revision: str, change: str,
+) -> None:
+    from ipfs_datasets_py.logic.legal_ir import proof_cache
+
+    cache = LegalProofCache(root=tmp_path)
+    mirrored = []
+    monkeypatch.setattr(cache, "_shadow_write", mirrored.append)
+    historical, _, prior_receipt, _, prior_context = _bound_record()
+    artifact, receipt, binding, context = _bound_fixture(obligation_id="obligation:post-index-sync")
+    selected = LegalProofRecord.build(
+        artifact, profile=historical.profile, jurisdiction=historical.jurisdiction,
+        theorem_receipts=(receipt,), proof_bindings=(binding,),
+    )
+    assert historical.source_digest == selected.source_digest and historical.content_cid != selected.content_cid
+    cache.put(historical)
+    mirrored.clear()
+
+    record, sibling = (selected, historical) if revision == "selected" else (historical, selected)
+    record_path = tmp_path / "records" / f"{record.content_cid}.json"
+    sibling_path = tmp_path / "records" / f"{sibling.content_cid}.json"
+    index = tmp_path / "index.json"
+    sync_directory = proof_cache._sync_directory
+    committed = []
+
+    def restore_after_commit(directory):
+        sync_directory(directory)
+        if directory != tmp_path or _load_json(index)["profiles"][selected.profile] != selected.content_cid:
+            return
+        assert not committed
+        committed.append((index.read_bytes(), record_path.read_bytes(), sibling_path.read_bytes()))
+        _, original, sibling_bytes = committed[0]
+        if change == "missing":
+            record_path.unlink()
+        elif change == "rewrite":
+            record_path.write_bytes(sibling_bytes)
+        elif change == "identical-replacement":
+            restored = tmp_path / "restored.json"
+            restored.write_bytes(original)
+            restored.replace(record_path)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(proof_cache, "_sync_directory", restore_after_commit)
+        if change == "stable":
+            assert cache.put(selected) == selected
+            assert mirrored == [selected]
+        else:
+            with pytest.raises(LegalProofIntegrityError, match="proof record"):
+                cache.put(selected)
+            assert not mirrored
+            assert cache._disk_selectors_need_reload
+    (published_index, original, sibling_bytes), = committed
+    assert index.read_bytes() == published_index
+    assert sibling_path.read_bytes() == sibling_bytes
+    assert LegalProofCache.read_exact(tmp_path, sibling.content_cid) == sibling
+    if change in {"missing", "rewrite"}:
+        if change == "missing":
+            assert not record_path.exists()
+        else:
+            assert record_path.read_bytes() == sibling_bytes
+        with pytest.raises(LegalProofIntegrityError):
+            cache.get_by_profile(selected.profile)
+        record_path.write_bytes(original)
+    else:
+        assert record_path.read_bytes() == original
+
+    for view in (cache, LegalProofCache(root=tmp_path)):
+        assert view.get_by_profile(selected.profile).theorem_receipt_results(expected_context=context) == (receipt,)
+        assert view.get(historical.content_cid).theorem_receipt_results(expected_context=prior_context) == (prior_receipt,)
+    assert index.read_bytes() == published_index
