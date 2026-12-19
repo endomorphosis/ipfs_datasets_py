@@ -347,17 +347,21 @@ def _check_profiled_evaluation_outputs(cycle, request, evaluation, generation, c
                 or not (0 <= bos < vocab and 0 <= eos < vocab) or bos == eos):
             raise ValueError(f"{scope} saved tokenizer vocabulary and BOS/EOS differ")
         expected_tokens = {"vocab_size": vocab, "bos_token_id": bos, "eos_token_id": eos}
-        if not profiled_qwen and (scope != "v8" or not _reviewed_context_projection(request["training_context"])):
-            decoder = _reviewed_generation_tokenizer(request["assets"], expected_tokens, scope=scope)
-        elif scope == "v9":
+        bounded_llama = (not profiled_qwen and request["generation_policy"]["generation_profile"]
+                         == worker.REVIEWED_LLAMA_BOUNDED_PREFILL_GENERATION_PROFILE)
+        if scope == "v9" or (scope == "v7" and bounded_llama):
             contexts = worker._parse_json(worker._reviewed_decoder_artifact(
                 worker.CheckpointArtifact.from_dict(request["source_contexts_artifact"]), limit=4 * 1024**2))
             contexts_sha256 = worker._digest(inputs._reviewed_wire(contexts))
             decoder = _replay_saved_source_inputs(
                 last, request, rows, contexts, contexts_sha256, expected_tokens, scope=scope)
-        else:
+        elif scope == "v10" or (scope == "v8" and (
+                _reviewed_context_projection(request["training_context"])
+                or bounded_llama and request["training_context"].get("transport") == "shared_json_v4")):
             decoder = _replay_saved_rich_generation_inputs(last, request, payload["producer_arguments"],
                 generation["input_commitment"], expected_tokens, scope=scope)
+        else:
+            decoder = _reviewed_generation_tokenizer(request["assets"], expected_tokens, scope=scope)
         time_limit_supported = profiled_qwen or request["generation_policy"]["max_generation_seconds"] is not None
         for item in raw:
             _check_reviewed_generation_terminal(item, vocab=vocab, bos=bos, eos=eos,
