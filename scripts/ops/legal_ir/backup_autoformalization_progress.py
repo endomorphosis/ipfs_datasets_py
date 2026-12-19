@@ -399,17 +399,42 @@ def huggingface(job, execute):
 
 def _check_hub_receipt(result, job):
     repo, release, plan = _hub_plan(job)
-    captured = load_hub_publisher()._capture_plan(plan)
+    owner = load_hub_publisher()
+    captured = owner._capture_plan(plan)
     saved = result["receipt"]
     rows = saved["files"]
     if (result["repo_id"] != repo or result["release"] != release
             or saved["schema"] != "ir-model-hub-publication-receipt/v1"
-            or saved["repository_id"] != repo or not COMMIT.fullmatch(saved["revision"])
+            or saved["repository_id"] != repo or not owner._valid_git_oid(saved["revision"])
+            or not owner._valid_git_oid(saved["initial_revision"])
+            or saved["requested_private_new"] is not captured["private_new"]
+            or type(saved["repository_private"]) is not bool
             or saved["files_verified"] is not True
             or saved["existing_visibility_preserved"] is not True
             or saved["manifest_pin"] != captured["manifest_pin"]
             or not isinstance(rows, list) or len(rows) != len(captured["operations"])):
         raise Deferred("Hub receipt does not match the release")
+    # This route can only deliver files to existing repositories. It cannot
+    # create a repository, run its code or grant model or proof qualification.
+    if any(saved[field] is not False for field in (
+            "repository_create_started", "repository_create_returned", "repository_created",
+            "repository_creation_indeterminate", "repository_supplied_python_executed",
+            "trust_remote_code", "model_loaded", "numerical_quality_qualified",
+            "teacher_qualified", "proof_qualified", "cross_repository_transaction_atomic")):
+        raise Deferred("Hub receipt claims effects outside the outbox")
+    # Each destination must appear exactly once in request order within its list.
+    paths = [operation["path_in_repo"] for operation in captured["operations"]]
+    created, reused = saved["created_paths"], saved["reused_paths"]
+    if (not isinstance(created, list) or not isinstance(reused, list)
+            or len(created) + len(reused) != len(paths)
+            or created != [path for path in paths if path not in reused]
+            or reused != [path for path in paths if path not in created]):
+        raise Deferred("Hub receipt has inconsistent created or reused paths")
+    committed = bool(created)
+    unchanged = saved["initial_revision"] == saved["revision"]
+    if (saved["commit_started"] is not committed or saved["commit_returned"] is not committed
+            or saved["idempotent_reuse"] is not unchanged or committed == unchanged):
+        raise Deferred("Hub receipt has inconsistent commit evidence")
     for row, operation in zip(rows, captured["operations"]):
         pin = operation["file_pin"]
         identity = row["remote_identity"]
@@ -422,7 +447,7 @@ def _check_hub_receipt(result, job):
         if identity["scheme"] == "lfs-payload-sha256":
             if identity["sha256"] != pin["sha256"]:
                 raise Deferred("Hub receipt has a different LFS payload")
-        elif identity["scheme"] != "git-blob-sha1" or not COMMIT.fullmatch(identity["blob_id"]):
+        elif identity["scheme"] != "git-blob-sha1" or not owner._valid_git_oid(identity["blob_id"]):
             raise Deferred("Hub receipt has no valid remote file identity")
 
 

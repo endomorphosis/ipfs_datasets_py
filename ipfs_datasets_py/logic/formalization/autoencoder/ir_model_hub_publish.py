@@ -87,6 +87,11 @@ def _capture_plan(plan):
         _require(operation["path_in_repo"] not in destinations, "duplicate repository file path")
         destinations.add(operation["path_in_repo"])
         manifest_count += operation["file_pin"] == value["manifest_pin"]
+    # Compare whole components so siblings such as "A.lean" cannot mask
+    # a conflict between a file named "A" and a file beneath "A/".
+    paths = sorted(path.split("/") for path in destinations)
+    for first, second in zip(paths, paths[1:]):
+        _require(first != second[:len(first)], "a repository file cannot be a directory")
     _require(manifest_count == 1, "manifest pin must appear exactly once among operations")
     _require(sum(x["file_pin"]["bytes"] for x in operations) <= MAX_TOTAL_BYTES,
              "release total bytes exceed the bound")
@@ -175,14 +180,18 @@ def _field(value, name, alias=None):
     return getattr(value, name, None)
 
 
+def _valid_git_oid(value):
+    return (type(value) is str and value != "0" * 40
+            and re.fullmatch(r"[0-9a-f]{40}", value) is not None)
+
+
 def _info(api, repository_id, revision=None):
     kwargs = {"files_metadata": True}
     if revision is not None:
         kwargs["revision"] = revision
     value = api.model_info(repository_id, **kwargs)
     sha, private = _field(value, "sha"), _field(value, "private")
-    _require(type(sha) is str and re.fullmatch(r"[0-9a-f]{40}", sha),
-             "remote repository revision is invalid")
+    _require(_valid_git_oid(sha), "remote repository revision is invalid")
     _require(type(private) is bool, "remote repository visibility is unknown")
     rows = _field(value, "siblings")
     _require(type(rows) is list, "remote file metadata is unavailable")
@@ -297,13 +306,18 @@ def publish_ir_model_hub_release(plan, *, api=None, operation_factory=None):
                 operation_factory = CommitOperationAdd
             additions = [operation_factory(path_in_repo=x["path_in_repo"],
                                             path_or_fileobj=payloads[x["path_in_repo"]]) for x in missing]
+            # Preparing large operations can outlive the repository settings
+            # seen on entry. The optimistic parent alone cannot detect this.
+            target = api.model_info(captured["repository_id"], files_metadata=False)
+            _require(_field(target, "private") is private and _field(target, "sha") == revision,
+                     "repository visibility or revision changed before commit")
             receipt["commit_started"] = True
             commit = api.create_commit(captured["repository_id"], repo_type="model",
                 parent_commit=revision, operations=additions,
                 commit_message="Publish pinned IR assets " + captured["manifest_pin"]["sha256"][:12])
             receipt["commit_returned"] = True
             new_revision = _field(commit, "oid")
-            _require(type(new_revision) is str and re.fullmatch(r"[0-9a-f]{40}", new_revision),
+            _require(_valid_git_oid(new_revision) and new_revision != revision,
                      "returned commit identity is invalid")
             receipt["revision"] = revision = new_revision
             receipt["created_paths"] = [x["path_in_repo"] for x in missing]

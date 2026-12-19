@@ -55,6 +55,10 @@ class FakeAPI:
         self.override_rows = None
 
     def model_info(self, repo_id, *, files_metadata, revision=None):
+        if files_metadata is False:
+            assert self.exists and revision is None
+            self.calls.append(("target", repo_id, self.head))
+            return SimpleNamespace(sha=self.head, private=self.private)
         assert files_metadata is True
         self.calls.append(("info", repo_id, revision))
         self.info_count += 1
@@ -166,6 +170,66 @@ def test_conflicting_existing_path_including_card_refuses_before_commit(tmp_path
         invoke(plan, api)
     assert api.commits == [] and api.creates == []
     assert caught.value.receipt["files_verified"] is False
+
+
+@pytest.mark.parametrize("identity", ["initial_zero", "returned_zero", "unchanged", "valid"])
+def test_new_files_require_a_distinct_nonzero_commit(tmp_path, identity):
+    plan = make_plan(tmp_path)
+    api = FakeAPI()
+    before = "0" * 40 if identity == "initial_zero" else api.head
+    api.head, api.revisions = before, {before: {}}
+    send = api.create_commit
+
+    def commit(*args, **kwargs):
+        result = send(*args, **kwargs)
+        # Even a matching listing cannot turn a missing commit into a delivery.
+        if identity in ("unchanged", "returned_zero"):
+            replacement = before if identity == "unchanged" else "0" * 40
+            api.revisions[replacement] = api.revisions[api.head]
+            api.head = result.oid = replacement
+        return result
+
+    api.create_commit = commit
+    if identity == "valid":
+        receipt = invoke(plan, api)
+        assert receipt["files_verified"] and receipt["revision"] == "2" * 40
+    else:
+        with pytest.raises(pub.HubPublicationError) as caught:
+            invoke(plan, api)
+        assert not caught.value.receipt["files_verified"]
+    assert len(api.commits) == int(identity != "initial_zero")
+
+
+@pytest.mark.parametrize("private", [True, False])
+def test_visibility_change_during_preparation_stops_the_commit(tmp_path, private):
+    plan = make_plan(tmp_path)
+    api = FakeAPI(private=private)
+
+    def operation(**kwargs):
+        api.private = not private
+        return addition(**kwargs)
+
+    with pytest.raises(pub.HubPublicationError) as caught:
+        invoke(plan, api, operation)
+    assert not api.commits and not caught.value.receipt["commit_started"]
+
+
+@pytest.mark.parametrize("reverse", [True, False])
+@pytest.mark.parametrize("overlap", [True, False])
+def test_release_with_file_as_directory_stops_before_writing(tmp_path, reverse, overlap):
+    plan = make_plan(tmp_path, card=True)
+    names = ["release/A", "release/A.lean", "release/A/B.olean" if overlap else "release/AB/B.olean"]
+    for op, name in zip(plan["operations"], names, strict=True):
+        op["path_in_repo"] = name
+    if reverse:
+        plan["operations"].reverse()
+    api = FakeAPI()
+    if overlap:
+        with pytest.raises(pub.HubPublicationError):
+            invoke(plan, api)
+        assert not api.calls
+    else:
+        assert invoke(plan, api)["files_verified"]
 
 
 def test_optimistic_parent_conflict_is_not_retried_or_overwritten(tmp_path):

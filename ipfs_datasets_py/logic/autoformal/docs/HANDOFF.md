@@ -1,5 +1,19 @@
 # Current handoff
 
+## Recover an interrupted Hub publication
+
+An outbox receipt could claim that a file was both created and reused,
+or claim proof qualification from an upload. The [receipt checks](OPERATIONS.md#reconcile-created-and-reused-paths)
+now hold contradictory records for reconciliation. The
+[uploader](../../formalization/autoencoder/ir_model_hub_publish.py)
+also checks visibility before sending, refuses overlapping file and
+directory paths and requires a new commit ID when files were added.
+
+An offline replay accepted 239 saved receipts covering 6,166 file
+entries and rejected all 239 copies with the reuse flag reversed.
+It used existing observations to compare file identities. It made
+no uploads and awarded no model, proof or legal approval.
+
 ## Check the full decode before crediting replay
 
 In a fictional example, the 240-character preview ended after a notice
