@@ -3836,6 +3836,14 @@ def test_reviewed_rich_heldout_checks_logical_subsections_before_producer(same_i
     pytest.param("9999(b)(A)", "9999(b);subsection=a", False, id="case-distinct-siblings"),
     pytest.param("9999(b)", "9999(b);subsection=2", True, id="train-parent"),
     pytest.param("9999(b)(2)", "9999;subsection=b", True, id="holdout-parent"),
+    pytest.param("9998-10000", "9999", True, id="train-range-interior"),
+    pytest.param("10000(a)", "9998-10000", True, id="holdout-range-endpoint-child"),
+    pytest.param("9998(a)–10000(b)", "9999(2)", True, id="parenthetical-range-interior"),
+    pytest.param("9998(a)-10000(b)", "10000(b)(1)", True, id="parenthetical-range-endpoint-descendant"),
+    pytest.param("9998-10000", "10000-10002", True, id="range-overlap"),
+    pytest.param("9998-10000", "10001", False, id="range-adjacent-section"),
+    pytest.param("9998-10000", "10001-10003", False, id="disjoint-ranges"),
+    pytest.param("9998-2", "9998", False, id="numeric-hyphenated-section"),
 ])
 def test_reviewed_rich_heldout_groups_usc_occurrences_across_editions(
         version, train_provision, holdout_provision, overlap):

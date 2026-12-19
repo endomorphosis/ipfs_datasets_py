@@ -845,6 +845,41 @@ def test_receipt_translation_id_identifies_one_record(duplicate: str) -> None:
         assert "ambiguous_receipt_translation" in {item.code for item in result.diagnostics}
 
 
+@pytest.mark.parametrize("consumer", ["validate", "proof-export"])
+@pytest.mark.parametrize(
+    "outcome",
+    [
+        "native_reconstruction",
+        "backend_proof",
+        "native_reconstruction_failed",
+        "no_backend_proof",
+        "translation_failure",
+    ],
+)
+def test_strict_native_policy_requires_a_successful_reconstruction_outcome(consumer, outcome):
+    receipt = dict(_receipt(), outcome=outcome)
+    artifact = _artifact_with_receipts(receipt)
+
+    if consumer == "validate":
+        result = validate_legal_ir_proof_carrying_artifact(artifact.to_dict()).to_dict()
+    else:
+        result = export_legal_ir_interchange(artifact.canonical_json(), "proof").payload["evidence"]["validation"]
+
+    # Historical evidence is still readable under structural validation.
+    assert validate_legal_ir_proof_carrying_artifact(
+        artifact.to_dict(), policy=LegalIRProofVerificationPolicy()
+    ).valid
+    accepted = outcome == "native_reconstruction"
+    assert result["valid"] is accepted
+    if not accepted:
+        assert "trusted_native_receipt_missing" in {item["code"] for item in result["diagnostics"]}
+
+        # An independent successful receipt still provides strict evidence.
+        independent = dict(_receipt(), receipt_id="receipt-independent")
+        corroborated = _artifact_with_receipts(receipt, independent)
+        assert validate_legal_ir_proof_carrying_artifact(corroborated.to_dict()).valid
+
+
 def _split_native_receipts():
     trusted_backend = dict(
         _receipt(),

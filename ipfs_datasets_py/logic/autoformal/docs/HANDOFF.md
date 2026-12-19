@@ -15018,3 +15018,9 @@ The reviewed contrastive mask now checks protected source coordinates against ev
 The flat compiler preserves a trailing necessity clause such as “if approved, and only then” as unsupported. It retains the source range even when the terminal fragment is separated by punctuation or a line break. Partial compilation still retains independent neighboring rules. The source-withheld decompiler refuses the equivalent opaque condition and leaves quoted titles intact.
 
 Physical V4 identity-text release replay checks a supplied viewer URL against the captured physical source row. A sibling URL fails even when the text, checksum, and reviewed crosswalk agree. A matching or omitted URL retains the previous behavior. These admission, reconstruction, and cache controls use authored fixtures. The available Title 10 reviewer returns remain pending.
+
+### Successful proof receipts and held-out section ranges
+
+Strict proof-artifact validation now requires a successful native reconstruction outcome on the receipt supplying proof, trust and the exact obligation. Backend-only and failed receipts remain readable as historical evidence. Eight false acceptances reproduced through validation and proof export. All 242 current artifact, translation, source-map and compiler-API cases passed.
+
+The reviewed rich-context split guard now detects overlap between explicitly ordered decimal U.S. Code section intervals across editions. It compares parenthetical endpoints conservatively at section granularity and preserves signed identities. Ten previously accepted overlapping cases now stop before the producer, with 36 fictional V2/V3 cases passing. Alphanumeric and dotted range ordering remain outside this comparison. This check does not select an interpretation or admit the pending Title 10 pilot.

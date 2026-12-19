@@ -42320,6 +42320,17 @@
       "required_for_catalog_check": false,
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY",
       "scope": "Opt-in public prompt layouts, current local contract controls and one managed fictional same-checkpoint pair."
+    },
+    {
+      "evidence_ordinal": 753,
+      "id": "strict-native-outcomes-and-reviewed-source-ranges-20261219",
+      "observed_bytes": 1839,
+      "observed_sha256": "5255a5abb79ea73302d57bb7408ee8b4fbaa5a5a86c2e3871ff6ba694299afde",
+      "path": "/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/strict-native-outcomes-and-reviewed-source-ranges-20261219.json",
+      "root": "artifact_workspace",
+      "required_for_catalog_check": false,
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY",
+      "scope": "Strict success on a native proof receipt and fictional held-out decimal section overlap exclusions."
     }
   ]
 }
