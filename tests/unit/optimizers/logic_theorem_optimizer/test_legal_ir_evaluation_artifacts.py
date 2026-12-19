@@ -4042,7 +4042,9 @@ def reviewed_profiled_retention_artifacts(tmp_path_factory, request):
     from tests.unit.optimizers.logic_theorem_optimizer import test_autoencoder_training_worker as models
     original_policy = models._reviewed_profiled_generation_policy()
     policy = {**original_policy, "generation_profile": getattr(request, "param", original_policy["generation_profile"])}
-    if policy["generation_profile"] == "builtin-llama-shared-prefix-kv/v1":
+    if policy["generation_profile"] in {
+        "builtin-llama-shared-prefix-kv/v1", "builtin-llama-bounded-prefill-kv/v1",
+    }:
         transformers = pytest.importorskip("transformers")
         if transformers.__version__ == "4.52.1":
             pytest.skip("shared prefix generation requires the modern Llama DynamicCache layout")
@@ -4077,6 +4079,12 @@ def reviewed_profiled_retention_artifacts(tmp_path_factory, request):
     original_before = evaluate(generation_policy=original_policy) if uses_alternate_cache else None
     original_error = (evaluate(preflight_error=True, generation_policy=original_policy)
                       if uses_alternate_cache else None)
+    if policy["generation_profile"] == "builtin-llama-bounded-prefill-kv/v1":
+        unchunked = evaluate(generation_policy={
+            **policy, "generation_profile": "builtin-llama-shared-prefix-kv/v1",
+        })
+    else:
+        unchunked = None
     with fixture.native.torch.no_grad():
         next(fixture.backend.model.parameters()).add_(0.25)
     changed = fixture.backend.snapshot_checkpoint()
@@ -4091,6 +4099,8 @@ def reviewed_profiled_retention_artifacts(tmp_path_factory, request):
     if original_before is not None:
         artifacts["original-profile-before"] = original_before
         artifacts["original-profile-error"] = original_error
+    if unchunked is not None:
+        artifacts["unchunked-profile-before"] = unchunked
     saved_paths = {}
     for name, artifact in artifacts.items():
         path = records / (name + ".json")
@@ -8697,3 +8707,81 @@ def test_reviewed_llama_bounded_prefill_replay_requires_its_closed_policy(
         compare = _compare_qwen_context
     with pytest.raises(_producer_owner.InvalidEvaluationArtifactError, match="profiled generation policy differs"):
         compare(source, rich, **operands)
+
+
+def _compare_llama_prefill(unchunked, bounded, **pins):
+    expected = {
+        "expected_unchunked_sha256": _producer_digest(unchunked.to_dict()),
+        "expected_bounded_sha256": _producer_digest(bounded.to_dict()),
+    }
+    return _producer_owner.compare_reviewed_llama_prefill_profiles(
+        unchunked, bounded, **(expected | pins),
+    )
+
+
+@pytest.mark.parametrize("reviewed_profiled_retention_artifacts",
+                         ("builtin-llama-bounded-prefill-kv/v1",), indirect=True,
+                         ids=("bounded-prefill",))
+def test_reviewed_llama_prefill_compares_same_shared_cache_and_observed_tokens(
+        reviewed_profiled_retention_artifacts, monkeypatch):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics
+
+    fixture = reviewed_profiled_retention_artifacts
+    unchunked = _reopen_profiled_retention_artifact(fixture, "unchunked-profile-before")
+    bounded = _reopen_profiled_retention_artifact(fixture, "before")
+    with pytest.raises(ValueError, match="ordinary and shared-prefix profiles in order"):
+        _compare_reviewed_llama_cache_profiles(unchunked, bounded)
+    monkeypatch.setattr(legal_ir_semantic_metrics, "evaluate_complete_norm_payloads",
+                        lambda *_: pytest.fail("prefill token comparison invoked semantic scoring"))
+
+    report = _compare_llama_prefill(unchunked, bounded)
+    assert report["schema"] == "reviewed-llama-bounded-prefill-token-comparison/v1"
+    assert report["matched_tokenized_inputs"] is True
+    assert report["denominator"] == report["paired_trace_count"] == 3
+    assert report["semantic_scoring_performed"] is report["proof_authority"] is False
+    assert report["generation_profiles"] == {
+        "baseline": "builtin-llama-shared-prefix-kv/v1",
+        "bounded_prefill": "builtin-llama-bounded-prefill-kv/v1",
+    }
+    left_rows = _saved_profiled_call(unchunked)["raw_generation_outputs"]
+    right_rows = _saved_profiled_call(bounded)["raw_generation_outputs"]
+    for result, left, right in zip(report["cases"], left_rows, right_rows, strict=True):
+        assert result["id"] == left["id"] == right["id"]
+        overlap = min(len(left["generated_token_ids"]), len(right["generated_token_ids"])) - 1
+        assert overlap > 0
+        assert result["compared_token_count"] == result["matching_prefix_token_count"] == overlap
+        assert result["overlapping_tokens_equal"] is True
+        assert result["bounded_prefill"]["emitted_token_count"] == len(right["generated_token_ids"]) - 1
+
+
+@pytest.mark.parametrize("reviewed_profiled_retention_artifacts",
+                         ("builtin-llama-bounded-prefill-kv/v1",), indirect=True,
+                         ids=("bounded-prefill",))
+@pytest.mark.parametrize(("damage", "message"), (
+    ("reversed", "unchunked shared-prefix and bounded-prefill profiles in order"),
+    ("dynamic", "unchunked shared-prefix and bounded-prefill profiles in order"),
+    ("checkpoint", "same checkpoint pair, source and declarations"),
+    ("deadline", "differ in frozen producer inputs or tokenized source"),
+    ("digest", "independent retention artifact commitment differs"),
+))
+def test_reviewed_llama_prefill_refuses_unmatched_saved_inputs(
+        reviewed_profiled_retention_artifacts, damage, message):
+    fixture = reviewed_profiled_retention_artifacts
+    unchunked = _reopen_profiled_retention_artifact(fixture, "unchunked-profile-before")
+    bounded = _reopen_profiled_retention_artifact(fixture, "before")
+    pins = {}
+    if damage == "reversed":
+        unchunked, bounded = bounded, unchunked
+    elif damage == "dynamic":
+        unchunked = _reopen_profiled_retention_artifact(fixture, "original-profile-before")
+    elif damage == "checkpoint":
+        bounded = _reopen_profiled_retention_artifact(fixture, "after")
+    elif damage == "deadline":
+        offered = bounded.to_dict()
+        policy = offered["metadata"]["source_generation_observation"]["input_commitment"]["generation_policy"]
+        policy["max_generation_seconds"] *= 2
+        bounded = _recommit_profiled_retention(bounded, offered)
+    else:
+        pins["expected_bounded_sha256"] = "0" * 64
+    with pytest.raises(_producer_owner.InvalidEvaluationArtifactError, match=message):
+        _compare_llama_prefill(unchunked, bounded, **pins)

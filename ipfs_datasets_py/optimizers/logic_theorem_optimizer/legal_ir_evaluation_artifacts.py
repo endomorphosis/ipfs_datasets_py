@@ -2450,7 +2450,7 @@ def compare_reviewed_source_span_retention(before, after, *, expected_before_sha
     return _compare_reviewed_source_span_artifacts(
         before, after, expected_before_sha256=expected_before_sha256,
         expected_after_sha256=expected_after_sha256,
-        cache_source_epoch_profile=cache_source_epoch_profile, llama_cache_profiles=False,
+        cache_source_epoch_profile=cache_source_epoch_profile, llama_cache_profiles=None,
     )
 
 
@@ -2553,6 +2553,10 @@ def evaluate_reviewed_source_contrasts(artifact, pairs, *, expected_artifact_sha
 __all__ += ["evaluate_reviewed_source_contrasts"]
 
 
+_LLAMA_CACHE_COMPARISON = ("builtin-llama-dynamic-kv/v1", "builtin-llama-shared-prefix-kv/v1")
+_LLAMA_PREFILL_COMPARISON = ("builtin-llama-shared-prefix-kv/v1", "builtin-llama-bounded-prefill-kv/v1")
+
+
 def compare_reviewed_llama_cache_profiles(baseline, shared_prefix, *,
                                           expected_baseline_sha256, expected_shared_prefix_sha256):
     """Compare observed tokens from two pinned, otherwise identical Llama runs.
@@ -2567,7 +2571,23 @@ def compare_reviewed_llama_cache_profiles(baseline, shared_prefix, *,
     return _compare_reviewed_source_span_artifacts(
         baseline, shared_prefix, expected_before_sha256=expected_baseline_sha256,
         expected_after_sha256=expected_shared_prefix_sha256,
-        cache_source_epoch_profile=None, llama_cache_profiles=True,
+        cache_source_epoch_profile=None, llama_cache_profiles=_LLAMA_CACHE_COMPARISON,
+    )
+
+
+def compare_reviewed_llama_prefill_profiles(
+        unchunked, bounded, *, expected_unchunked_sha256, expected_bounded_sha256):
+    """Compare saved shared-prefix Llama traces with and without bounded prefill.
+
+    Require the same observed inputs, checkpoint pair, model source, conditioning
+    and budgets. Keep the complete review cohort, including rows without emitted
+    tokens. The result measures the observed token overlap without running a model
+    or scoring the meaning of the output.
+    """
+    return _compare_reviewed_source_span_artifacts(
+        unchunked, bounded, expected_before_sha256=expected_unchunked_sha256,
+        expected_after_sha256=expected_bounded_sha256, cache_source_epoch_profile=None,
+        llama_cache_profiles=_LLAMA_PREFILL_COMPARISON,
     )
 
 
@@ -2583,7 +2603,7 @@ def compare_reviewed_qwen_source_conditioning_profiles(
     result = _compare_reviewed_source_span_artifacts(
         standard, field_layouts, expected_before_sha256=expected_standard_sha256,
         expected_after_sha256=expected_field_layouts_sha256, cache_source_epoch_profile=None,
-        llama_cache_profiles=False, qwen_source_conditioning_profiles=True,
+        llama_cache_profiles=None, qwen_source_conditioning_profiles=True,
     )
     result["schema"] = "reviewed-qwen-source-conditioning-comparison/v1"
     result["scope"] = "paired_public_prompt_layouts_on_one_declared_frozen_heldout_component"
@@ -2646,7 +2666,7 @@ def _compare_reviewed_context_profiles(
     result = _compare_reviewed_source_span_artifacts(
         source_only, reviewed_context, expected_before_sha256=expected_source_only_sha256,
         expected_after_sha256=expected_reviewed_context_sha256, cache_source_epoch_profile=None,
-        llama_cache_profiles=False,
+        llama_cache_profiles=None,
         matched_context_inputs=((source_only_split_manifest, reviewed_context_split_manifest),
                                 expected_reviewed_context_records_sha256, producer),
         compact_panel=(compact_context, expected_compact_context_sha256) if compact_context is not None else None,
@@ -3631,13 +3651,15 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
             cache_source_epoch_profile, (prior_generation, next_generation))
     if llama_cache_profiles:
         require(prior_generation is not None, "Llama cache comparison requires normal producer observations")
+        order_error = ("Llama prefill comparison requires unchunked shared-prefix and bounded-prefill profiles in order"
+                       if llama_cache_profiles == _LLAMA_PREFILL_COMPARISON else
+                       "Llama cache comparison requires ordinary and shared-prefix profiles in order")
         projected_commitments = []
         for generation, profile in zip((prior_generation, next_generation),
-                ("builtin-llama-dynamic-kv/v1", "builtin-llama-shared-prefix-kv/v1"), strict=True):
+                                       llama_cache_profiles, strict=True):
             fixed = generation["fixed_commitment"]
             policy = fixed.get("generation_policy")
-            require(type(policy) is dict and policy.get("generation_profile") == profile,
-                    "Llama cache comparison requires ordinary and shared-prefix profiles in order")
+            require(type(policy) is dict and policy.get("generation_profile") == profile, order_error)
             projected_commitments.append({
                 **fixed, "generation_policy": {key: value for key, value in policy.items()
                                                 if key != "generation_profile"},
@@ -3837,21 +3859,28 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
                 except (ValueError, TypeError, KeyError, RecursionError, OverflowError) as error:
                     raise InvalidEvaluationArtifactError("normal retention source-only wire could not be replayed") from error
     if llama_cache_profiles:
+        bounded_prefill = llama_cache_profiles == _LLAMA_PREFILL_COMPARISON
+        candidate_label = "bounded_prefill" if bounded_prefill else "shared_prefix"
         cases, paired = _compare_reviewed_llama_token_traces(
             prior_payload["reference_population"],
             previous["metadata"]["source_generation_observation"]["last_call"],
             current["metadata"]["source_generation_observation"]["last_call"],
+            candidate_label=candidate_label,
         )
-        return {
-            "schema": "reviewed-llama-cache-profile-token-comparison/v1",
+        result = {
+            "schema": ("reviewed-llama-bounded-prefill-token-comparison/v1" if bounded_prefill
+                       else "reviewed-llama-cache-profile-token-comparison/v1"),
             "baseline_artifact_sha256": expected_before_sha256,
-            "shared_prefix_artifact_sha256": expected_after_sha256,
+            candidate_label + "_artifact_sha256": expected_after_sha256,
             "reference_population_sha256": before.key.sample_hash,
             "matched_tokenized_inputs": (prior_generation["input_receipt"] is not None
                                          and next_generation["input_receipt"] is not None),
             "denominator": len(cases), "paired_trace_count": paired, "cases": cases,
             "semantic_scoring_performed": False, "proof_authority": False,
         }
+        if bounded_prefill:
+            result["generation_profiles"] = dict(zip(("baseline", candidate_label), llama_cache_profiles, strict=True))
+        return result
     if rich_retention or context_comparison is not None:
         training_references = {}
         for records in next_config["retrieved_examples"].values():
@@ -4006,7 +4035,7 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
     return result
 
 
-def _compare_reviewed_llama_token_traces(references, baseline, shared_prefix):
+def _compare_reviewed_llama_token_traces(references, baseline, candidate, *, candidate_label):
     def traces(call):
         raw = call["raw_generation_outputs"]
         return [None] * len(references) if raw is None else raw
@@ -4019,10 +4048,10 @@ def _compare_reviewed_llama_token_traces(references, baseline, shared_prefix):
 
     cases = []
     paired = 0
-    for row, left, right in zip(references, traces(baseline), traces(shared_prefix), strict=True):
+    for row, left, right in zip(references, traces(baseline), traces(candidate), strict=True):
         case = {
             "id": row["id"], "unit_id": row["unit_id"],
-            "baseline": disposition(left, baseline), "shared_prefix": disposition(right, shared_prefix),
+            "baseline": disposition(left, baseline), candidate_label: disposition(right, candidate),
             "compared_token_count": 0, "matching_prefix_token_count": None, "first_token_mismatch": None,
             "overlapping_tokens_equal": None, "complete_token_sequences_equal": None,
         }
@@ -4038,7 +4067,7 @@ def _compare_reviewed_llama_token_traces(references, baseline, shared_prefix):
                 case["matching_prefix_token_count"] = overlap if mismatch is None else mismatch
                 if mismatch is not None:
                     case["first_token_mismatch"] = {"zero_based_index": mismatch,
-                        "baseline_token_id": first[mismatch], "shared_prefix_token_id": second[mismatch]}
+                        "baseline_token_id": first[mismatch], candidate_label + "_token_id": second[mismatch]}
             if left["outcome"] == right["outcome"] == "complete":
                 case["complete_token_sequences_equal"] = first == second
         cases.append(case)
@@ -4046,7 +4075,7 @@ def _compare_reviewed_llama_token_traces(references, baseline, shared_prefix):
 
 
 __all__ += ["compare_reviewed_source_span_retention", "compare_reviewed_llama_cache_profiles",
-            "compare_reviewed_llama_context_profiles"]
+            "compare_reviewed_llama_prefill_profiles", "compare_reviewed_llama_context_profiles"]
 
 
 REVIEWED_DIGEST_CACHE_RETENTION_PROFILE = "reviewed-digest-cache-source-retention-profile/v1"
