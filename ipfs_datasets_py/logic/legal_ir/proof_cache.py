@@ -191,15 +191,21 @@ def _atomic_write_json(
         dir=str(path.parent),
     )
     try:
-        with os.fdopen(fd, "wb") as handle:
-            handle.write(encoded)
-            handle.flush()
-            os.fsync(handle.fileno())
+        # Keep descriptor ownership even if the buffered stream cannot open.
+        try:
+            with os.fdopen(fd, "wb", closefd=False) as handle:
+                handle.write(encoded)
+                handle.flush()
+                os.fsync(handle.fileno())
+        finally:
+            os.close(fd)
         if before_replace is not None:
             before_replace()
         os.replace(tmp_name, path)
         return encoded
-    except Exception:
+    except BaseException:
+        # Cancellation can arrive before or just after replacement. Clean
+        # only our temporary name and retain any published destination.
         try:
             os.unlink(tmp_name)
         except OSError:

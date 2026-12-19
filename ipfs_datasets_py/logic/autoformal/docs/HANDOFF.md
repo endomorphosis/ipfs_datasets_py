@@ -13360,6 +13360,12 @@ The feedback-cycle runner limits each wait to the remaining phase budget and cla
 
 Typed elaboration retains ordinary extension operands alongside payload children in both registered and unregistered paths. The controlled prose renderer can then refuse an O/P/F shape it cannot express. Three authored regressions reproduced the lost operands and 376 local syntax and prose tests passed.
 
+Interrupted proof-cache writes now close their temporary stream descriptor and clean the unpublished temporary file. An interrupted selector write preserves the prior selection and keeps any already-published exact CID readable. Three regressions reproduced on the published baseline. The 743 cache tests and four fixture-loader checks passed locally. An installed Lean 4.34.1 round trip on a fictional obligation used three native commands and refused three artifact and six context mismatches with zero extra commands.
+
+Saved decoder comparisons now require one to three distinct integer seeds before reading the evaluation inputs. A single frozen run no longer counts twice in paired summaries. The current, v1 and unversioned reports reproduced the counting error. All 122 owning tests passed on retained fictional results.
+
+The controlled prose compiler now abstains when a leading If clause has an empty condition, including when a later condition or exception is present. Three regressions reproduced silent condition loss and all 123 owning tests passed. This qualification uses authored fictional prose.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer

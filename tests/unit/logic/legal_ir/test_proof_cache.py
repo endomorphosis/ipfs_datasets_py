@@ -3027,6 +3027,88 @@ def test_index_stamp_failure_after_commit_keeps_the_committed_proof(tmp_path, mo
     assert LegalProofCache(root=tmp_path).get_by_profile(revision.profile).content_cid == revision.content_cid
 
 
+@pytest.mark.parametrize("interrupted", ["record", "index"])
+@pytest.mark.parametrize("replaced", [False, True], ids=["before-replace", "after-replace"])
+def test_interrupted_atomic_proof_write_cleans_only_unpublished_temporary_file(
+    tmp_path, monkeypatch, interrupted, replaced,
+):
+    import os
+
+    cache = LegalProofCache(root=tmp_path)
+    artifact = _legal_artifact()
+    original = cache.put(artifact, profile="legal-strict", jurisdiction="fictional-original")
+    revision = LegalProofRecord.build(artifact, profile=original.profile, jurisdiction="fictional-revision")
+    index = tmp_path / "index.json"
+    revision_path = tmp_path / "records" / f"{revision.content_cid}.json"
+    original_index = index.read_bytes()
+    destination = index if interrupted == "index" else revision_path
+    replace_file = os.replace
+    temporary_paths = []
+
+    def interrupt_selected_write(source, target, **kwargs):
+        if Path(target) == destination:
+            temporary = Path(source)
+            assert temporary.is_file()
+            temporary_paths.append(temporary)
+            if replaced:
+                replace_file(source, target, **kwargs)
+            raise KeyboardInterrupt
+        return replace_file(source, target, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "replace", interrupt_selected_write)
+        with pytest.raises(KeyboardInterrupt):
+            cache.put(revision)
+
+    committed = interrupted == "index" and replaced
+    assert (index.read_bytes() != original_index) is committed
+    selected = revision if committed else original
+    assert cache.get_by_profile(original.profile) == selected
+    reopened = LegalProofCache(root=tmp_path)
+    assert reopened.get_by_profile(original.profile) == selected
+    assert revision_path.exists() is (interrupted == "index" or replaced)
+    if revision_path.exists():
+        assert reopened.get(revision.content_cid) == revision
+    temporary, = temporary_paths
+    assert not temporary.exists()
+    assert reopened.put(revision) == revision
+    assert LegalProofCache(root=tmp_path).get_by_profile(original.profile) == revision
+
+
+def test_refused_temporary_proof_stream_closes_its_raw_file_descriptor(tmp_path, monkeypatch):
+    import os
+
+    cache = LegalProofCache()
+    cache.put(_legal_artifact(), profile="legal-strict")
+    destination = tmp_path / "snapshot.json"
+    opened = []
+    fdopen = os.fdopen
+
+    def refuse_stream(fd, mode, **kwargs):
+        if mode != "wb":
+            return fdopen(fd, mode, **kwargs)
+        opened.append(fd)
+        raise OSError("temporary stream setup refused")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "fdopen", refuse_stream)
+        with pytest.raises(OSError, match="temporary stream setup refused"):
+            cache.export_index_json_compat(destination)
+
+    fd, = opened
+    try:
+        with pytest.raises(OSError):
+            os.fstat(fd)
+    finally:
+        # Keep the test process clean when run against the old implementation.
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+    assert not list(tmp_path.iterdir())
+    assert cache.export_index_json_compat(destination)["record_count"] == 1
+
+
 @pytest.mark.parametrize("with_index", [True, False], ids=["with-index", "without-index"])
 def test_reload_rejects_renamed_record_without_losing_verified_indexes(
     tmp_path: Path, with_index: bool

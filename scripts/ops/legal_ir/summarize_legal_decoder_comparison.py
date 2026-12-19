@@ -214,6 +214,10 @@ def frozen_run(directory, *, checkpoint_codecs=None):
     require(not versioned or (schema == summary.get("schema")
             and schema in (LEGACY_PRODUCER_SCHEMA, PRODUCER_SCHEMA)),
             "saved comparison plan and summary schema differ")
+    seeds = plan.get("seeds")
+    require(type(seeds) is list and 1 <= len(seeds) <= 3
+            and all(type(seed) is int for seed in seeds) and len(set(seeds)) == len(seeds),
+            "one to three distinct integer seeds required")
     anchor = _frozen_fit_anchor(plan) if versioned else None
     prepared_fit = None
     if schema == PRODUCER_SCHEMA:
@@ -221,7 +225,7 @@ def frozen_run(directory, *, checkpoint_codecs=None):
     requested_steps = plan.get("new_steps_per_arm")
     require(type(requested_steps) is int and requested_steps > 0, "positive requested step count required")
     frozen, frozen_ref = _read_artifact(frozen_path, expected_sha256=summary["frozen_heads"]["sha256"])
-    expected = {(arm, seed) for arm in ARMS for seed in plan["seeds"]}
+    expected = {(arm, seed) for arm in ARMS for seed in seeds}
     require(len(frozen) == len(expected) and {(r["arm"], r["seed"]) for r in frozen} == expected,
             "frozen branch coverage differs")
     by_name = {f"{row['arm']}-{row['seed']}": row for row in frozen}

@@ -79,6 +79,32 @@ def test_exact_temporal_conjunction_is_reversible_only_in_the_controlled_profile
     assert repeated.canonical_ir.ir_cid == result.canonical_ir.ir_cid
 
 
+
+@pytest.mark.parametrize("tail", ["", " if public interest", " unless emergency"])
+def test_empty_fronted_condition_abstains_without_dropping_scope(vocabulary, tail):
+    source = f"If , the clerk must file notice{tail}."
+    result = compile_text(source, vocabulary)
+    assert result.status is OperationStatus.ABSTAINED
+    assert result.canonical_ir is None and result.source_map == ()
+    issue, = result.unsupported_semantics
+    assert issue.code == "explicit_qualifier.empty_clause"
+    assert result.provenance["fallback_used"] is False
+
+
+def test_nonempty_fronted_condition_survives_controlled_round_trip(vocabulary):
+    result = compile_text("If public interest, the clerk must file notice unless emergency.", vocabulary)
+    assert result.status is OperationStatus.SUCCESS
+    rule, = result.canonical_ir.rules
+    assert rule.conditions == ("public_interest",)
+    assert rule.exceptions == ("emergency",)
+    rendered = SourceWithheldCanonicalDecompiler().decompile(
+        DecompilerRequest(result.canonical_ir, "withheld-conditional"))
+    assert rendered.status is OperationStatus.SUCCESS
+    replay = compile_text(rendered.text, vocabulary)
+    assert replay.status is OperationStatus.SUCCESS
+    assert replay.canonical_ir == result.canonical_ir
+
+
 @pytest.mark.parametrize("tail", [
     "within 48 hours or within 10 days",
     "within 48 hours and",

@@ -199,6 +199,8 @@ def _split_clauses(text, *, source_commas=False):
         if "," not in text:
             raise _ParseError("explicit_qualifier.leading_condition_delimiter", "A leading condition requires its separating comma.")
         leading, text = text[3:].split(",", 1)
+        if not leading.strip():
+            raise _ParseError("explicit_qualifier.empty_clause", "An explicit qualifier clause cannot be empty.")
         text = text.strip()
     # Preserve any date comma for exact consumption by the v4 temporal table.
     text = text.replace(", unless ", " unless ")
