@@ -42,7 +42,8 @@ retains multiple matches and does not use old flags as labels.
 The [model card](https://huggingface.co/Publicus/legal-ir-autoencoder) includes verified CPU inference,
 fine-tuning and resume commands for 13 profiles. The [dataset](https://huggingface.co/datasets/Publicus/autoformalization-artifacts)
 contains the plain Lean source tree, example pairs and reproducible
-validation. The 58 normalized books have exact deterministic readback.
+validation. [Open a saved group or generate a new Lean file](docs/guides/uscode_source_coordinates.md#run-a-saved-group-or-create-a-new-lean-file)
+with the grouped client. The 58 normalized books have exact deterministic readback.
 The learned models cover restricted grammars.
 
 [Replay the restriction decoder](docs/guides/uscode_source_coordinates.md#checking-recovery-of-instrument-restrictions)

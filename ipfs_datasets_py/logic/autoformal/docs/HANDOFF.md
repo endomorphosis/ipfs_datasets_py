@@ -1523,8 +1523,11 @@ process fixture and establish no new native or statutory result.
 ## USLM 119-102
 
 [Start with the plain files](guides/uscode_source_coordinates.md#use-the-pretrained-uslm-models-and-plain-lean-sources)
-for new inference or training. The model and dataset cards link to the
-same 510-file selection. Anonymous retrieval reproduced all file hashes,
+for new inference or training. The original selection has 510 files.
+The [grouped client](guides/uscode_source_coordinates.md#run-a-saved-group-or-create-a-new-lean-file)
+verifies 958 files with all options, or 85 for the training example.
+Use its own runtime, pinned manifest and fresh destination. The same
+checkpoints serve both clients. Anonymous retrieval reproduced the hashes,
 90,707 train and validation rows, 13 validation tables and 12 sets of
 saved-input predictions. The released CPU runtime includes the exact
 source for these paths. Use the complete checkout for historical native

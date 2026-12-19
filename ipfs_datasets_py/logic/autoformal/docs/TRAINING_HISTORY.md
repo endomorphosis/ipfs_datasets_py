@@ -557,6 +557,26 @@ and its source. The rule arm reconstructs its own grammar. Opaque words,
 identity of predicates and legal scope still require assumptions.
 Keep the opened holdout for reporting only.
 
+### Repeating the public paired model checks
+
+The [grouped client](guides/uscode_source_coordinates.md#run-a-saved-group-or-create-a-new-lean-file)
+reproduced the original counts on 5,558 validation examples. Forward
+recovery was exact on 5,310 and reverse recovery on 5,352, with 5,238
+matching both targets. Reconstruction through predicted Lean was exact
+on 5,277. This last number includes cases where the term differed.
+Across 12 saved-term sets the decoder matched the expected wording
+on 13,650 of 14,032 distinct inputs.
+These are per-profile totals. Validation was available for selection.
+
+The CPU continuation example used two disjoint 16-row training windows
+and restored weights with a fresh optimizer. Both resulting overlays
+matched the earlier example byte for byte. On the same four validation
+examples, teacher-forced forward loss went from 0.020958 to 0.020494
+nats per token and reverse loss from 0.046009 to 0.045907. Three matched
+both ways before and after. No model promotion or holdout claim follows
+from this wiring check. Commands and original measurements are in the
+[training guide](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/5c6aa743397a872d5ea2772e7d57df59be2459b1/releases/uslm-119-102-files-v1/groups/v2/README.md).
+
 ### Extension for ambiguous enumerations
 
 The [enumeration inputs and receipts](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/d4795c1b887b046001840275908299c93f900f0d/releases/uslm-119-102-files-v1/evidence/enumeration)

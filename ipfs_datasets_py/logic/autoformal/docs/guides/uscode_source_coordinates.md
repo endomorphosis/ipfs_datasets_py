@@ -695,6 +695,90 @@ alternate readings until their assumptions distinguish them. No human
 adjudication is needed to run these checks. The results carry no authority
 to resolve disputed meanings or certify a provision.
 
+### Run a saved group or create a new Lean file
+
+Use the [grouped model guide](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/5c6aa743397a872d5ea2772e7d57df59be2459b1/releases/uslm-119-102-files-v1/groups/v2/README.md) for the larger selection.
+It includes Python inference, the two continuation steps, file schemas and
+how to score the result. The [source guide](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/5ecdbf1153b98b85976dd937fce3d86164b94554/releases/uslm-119-102-files-v1/lean/grouped/README.md) describes
+the reader, saved terms, project layout and controls. All sources are
+individual files. The [example declaration](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/f51730c8f6bf278d6bf203289b0b2c3078aa8269/releases/uslm-119-102-files-v1/lean/grouped/enumeration/USCodeUSLMEnumeration0001.lean#L7)
+is one input to the reverse model.
+
+Start in a clean directory with the same Python environment and Hub
+client as above. Run the commands outside a source checkout. Use a new
+`ROOT` because the grouped runtime has different hashes. For this
+85-file example, allow 55,264,410 bytes plus cache and dependencies.
+
+```bash
+set -euo pipefail
+export ROOT="$PWD/uslm2"
+REL=releases/uslm-119-102-files-v1
+REV=90ebbd888080e50a80f9fa5fc986ccee6bdbea36
+MANIFEST=452dce75913aaff918ca9e4f8122724262aae0a094e90cc1abe03a19ccbf692a
+CLIENT="$PWD/boot2/$REL/groups/v2/checkpoint_hub.py"
+export PYTHONPATH="$ROOT/groups/v2/runtime"
+export RT=ipfs_datasets_py.logic.autoformal.uscode_roundtrip
+export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
+hf download Publicus/legal-ir-autoencoder --revision "$REV" --local-dir boot2 \
+  "$REL/groups/v2/checkpoint_hub.py" "$REL/groups/v2/downloads.json"
+echo "8dcefb07c76473ea8bc4569241a492baedf4f371a35e3039fffff04e7336f98f  $CLIENT" | sha256sum -c -
+echo "$MANIFEST  $PWD/boot2/$REL/groups/v2/downloads.json" | sha256sum -c -
+python "$CLIENT" --sha256 "$MANIFEST" --out "$ROOT" --profile enumeration \
+  --book usc01.xml --saved-group usc01.xml:49 --training
+python "$CLIENT" --sha256 "$MANIFEST" --out "$ROOT" --profile enumeration \
+  --book usc01.xml --saved-group usc01.xml:49 --training --verify-only
+python -m pip install -r "$ROOT/groups/v2/runtime/requirements.txt"
+python -m "$RT" --model-dir "$ROOT" --profile enumeration decode \
+  --saved-group usc01.xml:49 > from-release.json
+python -m "$RT" --model-dir "$ROOT" --profile enumeration roundtrip \
+  --group usc01.xml:49 --lean-out Fresh.lean > fresh.json
+python -m "$RT" --model-dir "$ROOT" --profile enumeration decode \
+  --input-file Fresh.lean > reconstructed.json
+```
+
+Compare `value` in both decode files with `source.text` in
+`fresh.json`. The saved term, the fresh model output and the
+standalone Lean file reconstructed the same six blocks in this run.
+The connector is unspecified, so both “and” and “or” remain possible.
+A missing declaration in the saved results such as `usc01.xml:61` yields
+`no_saved_declaration` before the reverse model runs. Do not treat
+the refusal as a reconstruction. Use `--group` for a new prediction
+from the printed source. That works independently of an earlier success.
+
+For all 13 profiles and the full grouped project, expand that selection
+in the same shell. Staging checks inputs and makes a fresh local project.
+It does not invoke Lean. Review sources before the optional build.
+
+```bash
+python "$CLIENT" --sha256 "$MANIFEST" --out "$ROOT" --profile all \
+  --grouped --library --training --declarations
+
+python "$CLIENT" --sha256 "$MANIFEST" --out "$ROOT" --stage-project "$PWD/GroupedUSCode"
+```
+
+The complete download has 958 files and 842,001,958 bytes. Staging uses
+904 files from that download and writes 592 files, including 376 Lean
+library modules. The project keeps the 239 original modules together
+with 136 generated modules and a new import root. The reader sources
+sit outside the library. To rebuild with Lean 4.34.1, follow the
+[project instructions](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/5ecdbf1153b98b85976dd937fce3d86164b94554/releases/uslm-119-102-files-v1/lean/grouped/README.md). The source-only
+audit and the compiler run serve different purposes.
+
+| Profile | Source groups | Checked declarations | Also exact on neural return |
+| --- | ---: | ---: | ---: |
+| Nested tree | 12,156 | 12,040 | 12,023 |
+| List | 35,347 | 33,791 | 33,111 |
+| Enumeration | 54,467 | 4,913 | 4,452 |
+
+Each row counts source occurrences under that profile. Rows can share
+source text. These are diagnostics on exposed material. The 51,226
+occurrences without declarations are retained in the grouped indexes.
+The 50,744 emitted occurrences have exact checked source readbacks,
+including 49,586 that also reconstruct through the neural model.
+Reproducing the stored modules from the forecasts checked all 101,970
+occurrences and all 136 sources. See `public_groups_v2` in the release
+record for file commitments, public revision pins and replay counts.
+
 ### Check grouped predictions and compare alternative readings
 
 The [grouped run](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/066c8beaf28a3ec0d6b99fe83169868251c26514/releases/uslm-119-102-files-v1/evidence/groups)
