@@ -252,3 +252,160 @@ def test_hash_storage_is_exclusive_and_rejects_duplicate_keys(parent, tmp_path):
         grounded.load_checkpoint(duplicate, expected_sha256=hashlib.sha256(raw.encode()).hexdigest())
     with pytest.raises(ValueError, match="hash differs"):
         grounded.load_checkpoint(receipt["path"], expected_sha256="0" * 64)
+
+
+def _program_bytes(v):
+    return json.dumps(v, ensure_ascii=False, allow_nan=False, sort_keys=True, separators=(",", ":")).encode()
+
+
+def _program_hash(v):
+    return hashlib.sha256(_program_bytes(v)).hexdigest()
+
+
+@pytest.fixture(scope="module")
+def digit_model(parent):
+    cp = checkpoint(parent)
+    dec = grounded.GroundedSpanDecoder(cp)
+    x = dec.model.byte_embedding.weight.detach()
+    digits = x[49:59]
+    norm = float(digits.double().norm())
+    cfg = dict(limit=.45*norm, radius=.45*norm*.999995, scaled_safety=.999995,
+               device="cpu", dtype="float64 residual and Adam, float32 relative update before embedding lookup, deterministic CPU kernels",
+               checkpoints=[0, 8, 32, 64], steps=64, betas=[.9, .999], weight_decay=0, kl=.5, lr=.055, eps=1e-8)
+    header = dict(schema="frozen-byte-row-residual/v1", parent=dec.checkpoint_sha256,
+                  legal_authority=False, offset=49, shape=list(digits.shape), original=_program_hash(x.tolist()),
+                  implementation=cp["implementation"], software={"test.py": "b"*64}, fit_examples="d"*64,
+                  selection="c"*64, configuration=cfg, dtype="float32", weight="byte_embedding.weight",
+                  train_parameters=digits.numel(), frozen_parameters=sum(p.numel() for p in dec.model.parameters()),
+                  digit_norm=norm, torch_build=str(torch.__version__), arm="ce")
+    n = digits.numel()
+    state = dict(header=header, step=64, delta=[.125] + [0.]*(n-1),
+                 optimizer=dict(step=64., exp_avg=[0.]*n, exp_avg_sq=[0.]*n))
+    trial = x.clone()
+    trial[49, 0] += .125
+    delta = trial.double()-x.double()
+    change = float(delta.norm())
+    record = dict(state=state, state_sha256=_program_hash(state), previous="e"*64,
+                  realized=dict(delivered_l2=change, max_abs=float(delta.abs().max()), norm_ratio=change/norm,
+                                full_table=_program_hash(trial.tolist()), rows=trial[49:59].tolist()))
+    return cp, record
+
+
+def _digit_call(cp, payload, texts=("The agency shall retain 0 records.",), **kwargs):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_digit_residual as residual
+    v = dict(checkpoint_sha256=grounded.checkpoint_digest(cp),
+             program_sha256=hashlib.sha256(payload).hexdigest())
+    v.update(kwargs)
+    return residual.decode_digit_program(list(texts), checkpoint=cp, program_bytes=payload, **v)
+
+
+def test_digit_program_replays_exact_frozen_forward_without_touching_parent(digit_model):
+    cp, env = digit_model
+    original = deepcopy(cp)
+    dec = grounded.GroundedSpanDecoder(cp)
+    before = dec.model.byte_embedding.weight.detach().clone()
+    texts = ["The agency shall retain 0 records.", "The agency shall retain 3 records."]
+    base = dec.decode_formal_logic(texts)["rows"]
+    saved = torch.get_rng_state().clone()
+    v = _digit_call(cp, _program_bytes(env), texts)
+    assert torch.equal(saved, torch.get_rng_state()) and cp == original
+    assert v["rows"][0] != base[0] and v["rows"][1] == base[1]
+    assert v["checkpoint_sha256"] == dec.checkpoint_sha256
+    assert v["program_sha256"] == _program_hash(env)
+    assert v["state_sha256"] == env["state_sha256"] and v["weight_sha256"] == env["realized"]["full_table"]
+    assert v["training_executed"] is v["admitted"] is v["formalized"] is v["proof_authority"] is False
+    assert torch.equal(before, dec.model.byte_embedding.weight) and dec.decode_formal_logic(texts)["rows"] == base
+    assert v == _digit_call(cp, _program_bytes(env), texts)
+
+
+@pytest.mark.parametrize("fault", ["checkpoint", "sha", "duplicate", "state", "delta", "bool", "moment", "alias",
+                                  "shape", "parent", "implementation", "norm", "offset", "limit", "table", "rows",
+                                  "grant", "step", "extra", "nonfinite", "huge", "previous", "original", "radius"])
+def test_digit_program_rejects_bad_envelopes_even_when_repinned(digit_model, fault):
+    cp, record = digit_model
+    r = deepcopy(record)
+    state = r["state"]
+    head = state["header"]
+    opts = {}
+    if fault == "checkpoint":
+        opts["checkpoint_sha256"] = "e"*64
+    elif fault == "sha":
+        opts["program_sha256"] = "a"*64
+    elif fault == "delta":
+        state["delta"].pop()
+    elif fault == "bool":
+        state["delta"][3] = False
+    elif fault == "moment":
+        state["optimizer"]["exp_avg_sq"][0] = -1.
+    elif fault == "alias":
+        state["optimizer"]["step"] = 64
+    elif fault == "shape":
+        head["shape"][0] = 10.
+    elif fault == "parent":
+        head["parent"] = "c"*64
+    elif fault == "implementation":
+        head["implementation"] = {}
+    elif fault == "norm":
+        head["digit_norm"] *= 2.
+    elif fault == "offset":
+        head["offset"] = 50
+    elif fault == "limit":
+        head["configuration"]["limit"] *= 2.
+    elif fault == "table":
+        r["realized"]["full_table"] = "c"*64
+    elif fault == "rows":
+        r["realized"]["rows"][0][1] += .5
+    elif fault == "grant":
+        head["legal_authority"] = 0
+    elif fault == "step":
+        state["step"] = 64.
+    elif fault == "extra":
+        r["target"] = True
+    elif fault == "previous":
+        r["previous"] = None
+    elif fault == "original":
+        head["original"] = "c"*64
+    elif fault == "radius":
+        state["delta"][1] = 1e30
+    r["state_sha256"] = "c"*64 if fault == "state" else _program_hash(state)
+    b = _program_bytes(r)
+    if fault == "duplicate":
+        b = b'{"previous":null,' + b[1:]
+    elif fault == "nonfinite":
+        b = b.replace(b"0.125", b"NaN")
+    elif fault == "huge":
+        b += b" "*1048576
+    with pytest.raises(ValueError):
+        _digit_call(cp, b, **opts)
+
+
+def test_digit_program_detaches_hook_on_exception(monkeypatch, digit_model):
+    cp, record = digit_model
+    seen = []
+
+    def fail(decoder, texts):
+        seen.append(decoder.model.byte_embedding)
+        assert len(seen[0]._forward_hooks) == 1
+        raise RuntimeError("failed during prediction")
+
+    monkeypatch.setattr(grounded.GroundedSpanDecoder, "decode_formal_logic", fail)
+    with pytest.raises(RuntimeError, match="failed during prediction"):
+        _digit_call(cp, _program_bytes(record))
+    assert len(seen) == 1 and not seen[0]._forward_hooks
+
+
+def test_digit_program_full_batch_matches_two_direct_predictions(digit_model):
+    from scripts.ops.legal_ir import check_legal_uscode_family_bridge as pilot
+    cp, env = digit_model
+    text = "The agency shall retain 0 records."
+    src = dict(id="synthetic", source_text=text, source_sha256=hashlib.sha256(text.encode()).hexdigest())
+    payload = _program_bytes(env)
+    fixed = grounded.GroundedSpanDecoder(cp)
+    first = fixed.decode_formal_logic([text])["rows"]
+    second = _digit_call(cp, payload, [text])["rows"]
+    run = pilot.decode_indexed_with_digit_fallback([src], checkpoint=cp, checkpoint_sha256=fixed.checkpoint_sha256,
+                                                  program_bytes=payload, program_sha256=_program_hash(env))
+    choice, = run["results"]
+    assert run["parent_views"] == run["intervention_views"] == 1
+    assert [q["rows"] for q in choice["attempts"]] == [first, second]
+    assert run["training_executed"] is run["formalized"] is run["checkpoint_promoted"] is False
