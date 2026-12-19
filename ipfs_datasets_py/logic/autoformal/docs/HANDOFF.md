@@ -1,5 +1,18 @@
 # Current handoff
 
+## Recheck the source before reusing a repair
+
+A fictional notice requirement compiled. Adding a penalty under the
+same span ID used to replay just the notice and report success. The
+[replay check](ARCHITECTURE.md#reuse-a-previous-repair-only-for-the-same-source)
+now returns `incomplete_compilation` for the changed source. It can still
+use a suggestion on the original text after the compiler checks it again.
+
+Save the full replay row. If another worker changes the gap between
+sampling and saving, the old result cannot overwrite the new repair.
+The controls use temporary DuckDB files and the local compiler.
+Compilation alone grants no permission to admit or train on a source.
+
 ## Check the evidence used to validate a repair
 
 [Repair replay](ARCHITECTURE.md#verify-the-sources-in-a-repair-packet)

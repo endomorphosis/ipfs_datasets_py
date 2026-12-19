@@ -8,7 +8,7 @@ one open supervisor goal per failure class.
 from __future__ import annotations
 
 import hashlib
-from typing import Any, Callable, Mapping, Sequence
+from typing import Any, Callable, Mapping, NamedTuple, Sequence
 
 
 _EXAMPLE_LIMIT = 8
@@ -181,6 +181,45 @@ class FailureClassLedger:
         return goals
 
 
+class _ReplayInput(NamedTuple):
+    text: str
+    reason: str
+    identity: dict[str, str]
+
+
+def _select_span(span: Mapping[str, Any]) -> _ReplayInput:
+    """Identify the original input, even when the compiler receives different text."""
+    span = dict(span)
+    text = span.get("text", span.get("source_text", ""))
+    if type(text) is not str or span.get("source_text", text) != text:
+        raise ValueError("expected a single source text")
+    digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
+    if any(key in span and span[key] != digest for key in ("text_sha256", "source_sha256")):
+        raise ValueError("source digest differs from replay input")
+    source = {"source_sha256": digest}
+    for key in ("source_span_id", "legal_id", "entry_cid", "canonical_citation"):
+        if key in span or key in ("source_span_id", "legal_id"):
+            value = span.get(key, "")
+            if type(value) is not str:
+                raise ValueError(f"expected a string for source field {key}")
+            source[key] = value
+    return _ReplayInput(text, str(span.get("reason") or ""), source)
+
+
+def checked_replay_source(row: Mapping[str, Any], repair: Mapping[str, Any]) -> dict[str, str] | None:
+    """Match the source saved inside the repair to the row selected for reuse."""
+    source = repair.get("replay_source")
+    if not isinstance(source, dict) or row.get("objective") != "compile_replay":
+        return None
+    required = ("source_span_id", "legal_id", "source_sha256")
+    if not all(key in row for key in required) or not row["source_span_id"]:
+        return None
+    expected = {key: row[key] for key in (*required, "entry_cid", "canonical_citation") if key in row}
+    if source != expected or any(type(value) is not str for value in expected.values()):
+        return None
+    return expected
+
+
 def replay_gap(
     span: Mapping[str, Any],
     reconstruct: Callable[[str], str],
@@ -190,10 +229,20 @@ def replay_gap(
 ) -> dict[str, Any]:
     """Run one failed span through a reconstructor and the compiler."""
 
+    return _replay(_select_span(span), reconstruct, compile_one, goals, capture)
+
+
+def _replay(
+    span: _ReplayInput,
+    reconstruct: Callable[[str], str],
+    compile_one: Callable[[str], Mapping[str, Any]],
+    goals: FailureClassLedger | None,
+    capture: Callable[[str], Mapping[str, Any]] | None = None,
+) -> dict[str, Any]:
     from .repair_report import repair_report
     from .span_agreement import compilation_gap_reason
 
-    source = str(span.get("text") or "")
+    source = span.text
     captured = dict(capture(source) or {}) if capture is not None else {}
     output = str(captured.get("decoded_text") or reconstruct(source) or "")
     result = dict(compile_one(output) or {})
@@ -201,7 +250,9 @@ def replay_gap(
     reason = compilation_gap_reason(result)
     compiled = not reason
     repair = repair_report(compiler={**result, "reason": reason}, autoencoder=captured)
+    repair["replay_source"] = dict(span.identity)
     row = {
+        **span.identity,
         "admitted": False,
         "autoencoder": repair["autoencoder"],
         "compiled": compiled,
@@ -209,14 +260,12 @@ def replay_gap(
         "compiler_status": status,
         "decompiled": str(result.get("decompiled") or ""),
         "formalized": False,
-        "legal_id": str(span.get("legal_id") or ""),
         "loss": compile_miss(compiled),
         "objective": "compile_replay",
         "output_text": output,
         "passed_autoencoder": bool(output.strip()),
-        "reason": str(span.get("reason") or ""),
+        "reason": span.reason,
         "repair": repair,
-        "source_span_id": str(span.get("source_span_id") or ""),
         "wrote_compiler": False,
     }
     if goals is not None:
@@ -231,14 +280,30 @@ class CompileReplayMemory:
         self.attempts = 0
         self.compiled = 0
         self.accepted: dict[str, str] = {}
+        self._bindings: dict[str, tuple[dict[str, str], str]] = {}
+
+    def recalled(self, source: dict[str, str]) -> str | None:
+        """Clearing the public view invalidates a suggestion. Editing it cannot create one."""
+        span_id = source["source_span_id"]
+        output = self.accepted.get(span_id)
+        return output if self._bindings.get(span_id) == (source, output) else None
 
     def observe(self, row: Mapping[str, Any]) -> None:
         self.attempts += 1
-        if row.get("compiled") is True:
-            self.compiled += 1
-            span_id = str(row.get("source_span_id") or "")
-            if span_id:
-                self.accepted[span_id] = str(row.get("output_text") or "")
+        compiled = row.get("compiled") is True
+        self.compiled += int(compiled)
+        repair = row.get("repair")
+        source = checked_replay_source(row, repair) if isinstance(repair, Mapping) else None
+        if source is None:
+            return
+        span_id = source["source_span_id"]
+        output = row.get("output_text")
+        if compiled and isinstance(output, str) and output.strip():
+            self._bindings[span_id] = (source, output)
+            self.accepted[span_id] = output
+        else:
+            self._bindings.pop(span_id, None)
+            self.accepted.pop(span_id, None)
 
     def receipt(self) -> dict[str, Any]:
         return {
@@ -259,23 +324,24 @@ def replay_until_compiled(
     memory: CompileReplayMemory,
     goals: FailureClassLedger | None = None,
 ) -> dict[str, Any]:
-    """Try the source, then candidate reconstructions. Keep the first that compiles."""
+    """Recheck a matching suggestion, then try the source and current alternatives."""
 
-    span_id = str(span.get("source_span_id") or "")
-    remembered = memory.accepted.get(span_id)
-    if remembered:
-        row = replay_gap(span, lambda _text: remembered, compile_one, goals)
-        memory.observe(row)
-        return row
-    row = replay_gap(span, lambda text: text, compile_one, goals)
-    if row["compiled"]:
-        memory.observe(row)
-        return row
-    for candidate in candidates:
-        trial = replay_gap(span, lambda _text, candidate=candidate: candidate, compile_one, goals)
-        if trial["compiled"]:
-            memory.observe(trial)
-            return trial
+    selected = _select_span(span)
+    remembered = memory.recalled(selected.identity)
+    source = selected.text
+    # Fix the alternatives before any compiler callback can edit the caller's list.
+    choices = dict.fromkeys((remembered, source, *candidates))
+    for text in choices:
+        if text is None:
+            continue
+        row = _replay(selected, lambda _, value=text: value, compile_one, goals)
+        if text == source:
+            original = row
+        if row["compiled"]:
+            break
+    else:
+        # A failed guess must not replace the diagnostic for the actual source.
+        row = original
     memory.observe(row)
     return row
 
@@ -292,7 +358,8 @@ def replay_gaps(
     """Replay a batch. ``observe`` may update a model; this module does not."""
 
     ledger = goals if goals is not None else FailureClassLedger()
-    rows = [replay_gap(span, reconstruct, compile_one, ledger, capture=capture) for span in spans]
+    selected = [_select_span(span) for span in spans]
+    rows = [_replay(span, reconstruct, compile_one, ledger, capture=capture) for span in selected]
     for row in rows:
         if observe is not None:
             observe(row)
