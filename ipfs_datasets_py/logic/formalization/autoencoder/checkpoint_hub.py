@@ -947,8 +947,12 @@ def _scope_project_files(units):
     for name,base,index in units:
         k = name+".lean"
         files[k] = (base/"lean"/k,index["lean/"+k]["sha256"])
-        if name not in ("USCodeNegative","USCodeReferences"):
-            files["readers/"+k] = (base/"readers"/k,index["readers/"+k]["sha256"])
+        # The base modules define the grammar. Only case and passage modules
+        # emit records, and every one of those must have a committed reader.
+        if name not in (_NEGATIVE_MODULES[0],_CITATION_MODULES[0],_FINITE_MODULES[0]):
+            reader = "readers/"+k
+            _require(reader in index, "missing passage reader")
+            files[reader] = (base/reader,index[reader]["sha256"])
     return files
 
 

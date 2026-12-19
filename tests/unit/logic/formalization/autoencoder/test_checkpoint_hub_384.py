@@ -1027,6 +1027,21 @@ def test_group_words_verify_blocks_indentation_profile_uniqueness_and_coverage()
             hub._group_words(raw,targets)
 
 
+@pytest.mark.parametrize("modules",[hub._NEGATIVE_MODULES,hub._CITATION_MODULES,hub._FINITE_MODULES])
+def test_site_project_uses_readers_only_for_the_case_and_passage_modules(tmp_path,modules):
+    entries = {"lean/"+k+".lean":dict(sha256="a"*64) for k in modules}
+    readers = {"readers/"+k+".lean":dict(sha256="b"*64) for k in modules[1:]}
+    units = [(name,tmp_path,entries) for name in modules]
+    entries.update(readers)
+    paths = hub._scope_project_files(units)
+    assert len(paths)==len(modules)*2-1
+    assert all(paths[r]==(tmp_path/r,"b"*64) for r in readers)
+    assert paths[modules[0]+".lean"]==(tmp_path/"lean"/(modules[0]+".lean"),"a"*64)
+    entries.pop(next(iter(readers)))
+    with pytest.raises(ValueError,match="missing passage reader"):
+        hub._scope_project_files(units)
+
+
 def test_group_project_is_a_verified_copy_with_no_overwrite(tmp_path,monkeypatch):
     root, out = tmp_path/"src", tmp_path/"project"
     root.mkdir()
