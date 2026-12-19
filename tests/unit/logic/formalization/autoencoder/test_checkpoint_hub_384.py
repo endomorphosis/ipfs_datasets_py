@@ -131,6 +131,168 @@ def _paired_inventory(tmp_path):
     return data, cached
 
 
+def _group_fixture(tmp_path, monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import uscode_roundtrip as p
+
+    data, cached = _paired_inventory(tmp_path)
+    payloads = {}
+    weight = data["models"]["ground"][0]
+    data.update(schema="paired-uslm-download/v2", models={"tree":[weight]})
+    runtime = hub._GROUPED_RUNTIME
+    for key in data["files"]:
+        payloads[key.replace("ground/","tree/").replace("runtime/",runtime)] = cached.read_bytes()
+    payloads[runtime+"ORIGIN.json"] = b"{}"
+    payloads[runtime+"ipfs_datasets_py/logic/formalization/autoencoder/checkpoint_hub.py"] = b"# code"
+    for name in ("USCodeBooks/T01.lean","USCodeBooks/T01.tsv","USCodeBody.lean","USCodeBooks.lean",
+                 "USCodeCorpus.lean","USCodeNested.lean","nested.tsv","USCodeBooks/T02.tsv"):
+        payloads["lean/library/"+name] = name.encode()
+    root = "lean/grouped/tree/"
+    term = p.tree_term([[0,1,1,2,2],["Act","hold","deliver","a","b"],["—","; and","—","; or","."],
+                        ["and","","or","",""]])
+    module = "USCodeUSLMTree0001"
+    lean = ("namespace Sample\ndef emitted : Packet := "+term+"\nend Sample\n").encode()
+    def sha(data):
+        return hashlib.sha256(data).hexdigest()
+    shared = "USCodeUSLMTree"
+    entry = dict(module=module, source_sha256=sha(lean), reader_sha256=sha(b"-- reader"), rows=1)
+    prelude = dict(module=shared,source_sha256=sha(b"-- shared"),rows=0)
+    payloads["checkpoints/selection.json"] = p.wire(dict(tree=weight))
+    loc = dict(id="usc01.xml:15",module=module,source_sha256=sha(lean),term_sha256=sha(term.encode()),line=2)
+    row = dict(id=loc["id"], blocks=5, outcome="outline", lead="opaque", reconstructed=True,
+               text_sha256="a"*64, declaration=loc)
+    table = p.wire(row)+p.wire(dict(row,id="usc01.xml:20",outcome="fields",declaration=None))
+    receipt = p.wire(dict(schema="legal-uslm-group-readback/v1", profile="tree", passed=True,formalized=False,
+                          index_sha256=sha(table),meaning_selected=False,checkpoint_sha256=weight,results=[prelude,entry]))
+    guide = p.wire(dict(schema="legal-uslm-group-index/v1", profile="tree", checkpoint_sha256=weight,
+        index_sha256=sha(table),receipt_sha256=sha(receipt),modules={module:sha(lean),shared:prelude["source_sha256"]},order=["usc01.xml"],
+        books={"usc01.xml":dict(bytes=len(table),sha256=sha(table),path="books/usc01.xml.jsonl",rows=2)}))
+    payloads.update({root+"lookup.json":guide,root+"receipt.json":receipt,root+"books/usc01.xml.jsonl":table,
+                     root+module+".lean":lean,root+"USCodeUSLMTree.lean":b"-- shared",
+                     root+"readers/"+module+".lean":b"-- reader"})
+    data["files"] = {name:dict(bytes=len(raw),sha256=sha(raw))for name,raw in payloads.items()}
+    manifest = tmp_path/"files.json"
+    manifest.write_bytes(hub._raw(data))
+    calls = []
+    def get(**kwargs):
+        name = kwargs["filename"].removeprefix(hub._PAIRED_RELEASE+"/")
+        expected = "model" if name.startswith((runtime, "checkpoints/")) else "dataset"
+        assert kwargs["repo_type"] == expected and kwargs["revision"] == data["revisions"][expected]
+        assert kwargs["token"] is False
+        calls.append(name)
+        cached.write_bytes(payloads[name])
+        return cached
+    monkeypatch.setitem(hub._GROUPED_INDEX,"tree",sha(guide))
+    monkeypatch.setattr(p,"paired_release_files",lambda *a:[dict(sha256=weight)])
+    return dict(manifest=manifest,sha256=sha(manifest.read_bytes()),profile="tree",
+                out=tmp_path/"out",download=get), calls, root, term
+
+
+def test_book_and_single_shard_download_then_offline_reconstruction(tmp_path,monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import uscode_roundtrip as p
+    args,calls,root,term = _group_fixture(tmp_path,monkeypatch)
+    dest = args["out"]
+    group = "usc01.xml:15"
+    result = hub.fetch_paired_files(**args,book="usc01.xml",saved_group=group)
+    assert result["verified"] and result["files"] == len(calls)
+    assert "lean/library/USCodeBooks/T01.tsv" in calls and "lean/library/USCodeBooks/T02.tsv" not in calls
+    assert "lean/library/nested.tsv" in calls and "lean/library/USCodeNested.lean" in calls
+    assert root+"USCodeUSLMTree0001.lean" in calls and root+"USCodeUSLMTree.lean" not in calls
+    assert p.read_published_group(dest,"tree",group) == dict(result["saved_group"],term=term)
+    assert hub.fetch_paired_files(**args,book="usc01.xml",saved_group=group,verify_only=True) == result
+    assert len(calls)==result["files"]
+    assert hub.fetch_paired_files(**args,grouped=True)["grouped"] and root+"USCodeUSLMTree.lean" in calls
+    with pytest.raises(ValueError,match="no unique"):
+        p.read_published_group(dest,"tree","usc01.xml:17")
+    shard = dest / root / "USCodeUSLMTree0001.lean"
+    shard.write_bytes(shard.read_bytes()+b" ")
+    with pytest.raises(ValueError,match="different Lean"):
+        p.read_published_group(dest,"tree",group)
+
+
+def test_group_refusal_has_no_declaration_and_cannot_use_adjacent_book(tmp_path,monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import uscode_roundtrip as p
+    args,calls,root,term = _group_fixture(tmp_path,monkeypatch)
+    for settings in (dict(saved_group="usc01.xml:15",grouped=True),dict(saved_group="usc01.xml:15",book="usc02.xml"),
+                     dict(saved_group="../tree.xml:6"),dict(book="usc01.xml/.."),dict(grouped=1)):
+        with pytest.raises(ValueError):
+            hub.fetch_paired_files(**args,**settings)
+    assert not calls
+    group = "usc01.xml:20"
+    hub.fetch_paired_files(**args,saved_group=group)
+    assert not any(n.startswith(root) and n.endswith(".lean") for n in calls)
+    record = p.read_published_group(args["out"],"tree",group)
+    assert record["term"] is record["declaration"] is None and record["outcome"]=="fields"
+    monkeypatch.setattr(p,"paired_release_files",lambda *a:[dict(sha256="c"*64)])
+    with pytest.raises(ValueError,match="different model"):
+        p.read_published_group(args["out"],"tree",group)
+    table = args["out"]/root/"books/usc01.xml.jsonl"
+    table.write_bytes(table.read_bytes().replace(b'"fields"',b'"failed"'))
+    with pytest.raises(ValueError,match="SHA256"):
+        hub.fetch_paired_files(**args,saved_group=group,verify_only=True)
+
+
+def test_group_reports_require_all_source_bindings_and_success():
+    line = b"info: Part.lean:194:0: 'Part.Scope.translation' does not depend on any axioms\n"
+    end = b"Build completed successfully (3 jobs).\n"
+    expected = {"Part.Scope.translation":"Part.lean"}
+    assert hub._group_reports(line+end, expected) == 1
+    for raw in (line, end, line+line+end, line.replace(b"Part.lean",b"Other.lean")+end,
+                line.replace(b"translation",b"other")+end, line+b"warning: sorry\n"+end,
+                line+b"error: checking failed\n"+end, line+b"'x' depends on axioms: [propext]\n"+end,
+                line+b"info: Part.lean:195:0: 'other' does not depend on any axioms\n"+end):
+        with pytest.raises(ValueError):
+            hub._group_reports(raw, expected)
+
+
+def test_group_words_verify_blocks_indentation_profile_uniqueness_and_coverage():
+    data = b"tree\tusc01.xml:3\tRule\t a\t b\n"
+    other = b"list\tusc01.xml:3\tTitle\ta\tb\n"
+    targets = {("tree","usc01.xml:3"):hashlib.sha256(b"Rule\n a\n b").hexdigest(),
+               ("list","usc01.xml:3"):hashlib.sha256(b"Title\na\nb").hexdigest()}
+    assert hub._group_words(data+other,targets) == {"tree":1,"list":1}
+    for raw in (data, data+other[:-1], data+data+other, data.replace(b" a",b"a")+other,
+                data.replace(b"tree",b"list")+other, data+other.replace(b"\tb",b""),
+                data+other.replace(b"Title",b"Altered")):
+        with pytest.raises(ValueError):
+            hub._group_words(raw,targets)
+
+
+def test_group_project_is_a_verified_copy_with_no_overwrite(tmp_path,monkeypatch):
+    root, out = tmp_path/"src", tmp_path/"project"
+    root.mkdir()
+    file = root/"M.lean"
+    file.write_bytes(b"-- plain source\n")
+    pins = {"Modules/M.lean":(file,hashlib.sha256(file.read_bytes()).hexdigest())}
+    monkeypatch.setattr(hub,"_project_files",lambda _:pins)
+    assert hub.stage_group_project(root,out) == dict(files=1,modules=1,built=False)
+    assert (out/"Modules/M.lean").read_bytes() == file.read_bytes()
+    for bad in (out, root/"bad"):
+        with pytest.raises(ValueError):
+            hub.stage_group_project(root,bad)
+    file.write_bytes(b"-- different\n")
+    with pytest.raises(ValueError,match="SHA256"):
+        hub.stage_group_project(root,tmp_path/"again")
+    assert not (tmp_path/"again/Modules/M.lean").exists()
+
+
+@pytest.mark.parametrize("change", ["source","reader","checkpoint"])
+def test_grouped_profile_rejects_missing_module_reader_or_changed_weight(tmp_path,monkeypatch,change):
+    args,_,name,_ = _group_fixture(tmp_path,monkeypatch)
+    index = args["manifest"]
+    data = json.loads(index.read_bytes())
+    if change == "checkpoint":
+        hub.fetch_paired_files(**args,grouped=True)
+        with pytest.raises(ValueError,match="changed grouped profile"):
+            hub._verify_group_bundle(args["out"],"tree",data["files"],"d"*64)
+        return
+    else:
+        del data["files"][name+("readers/" if change=="reader" else "")+"USCodeUSLMTree0001.lean"]
+    index.write_bytes(hub._raw(data))
+    args["sha256"] = hashlib.sha256(index.read_bytes()).hexdigest()
+    with pytest.raises(ValueError,match="missing grouped"):
+        hub.fetch_paired_files(**args,grouped=True)
+
+
 def test_download_paired_files_is_pinned_partial_and_resumable(tmp_path):
     data, cached = _paired_inventory(tmp_path)
     index = tmp_path / "downloads.json"

@@ -477,7 +477,9 @@
       "required": true,
       "status": "focused_tests_qualified",
       "apis": [
-        "fetch_paired_files"
+        "fetch_paired_files",
+        "stage_group_project",
+        "audit_group_project"
       ],
       "owning_tests": [
         "tests/unit/logic/formalization/autoencoder/test_checkpoint_hub_384.py"
@@ -719,6 +721,7 @@
         "standalone_lean",
         "read_paired_term",
         "read_paired_declaration",
+        "read_published_group",
         "read_paired_examples",
         "score_paired",
         "train_paired_release"

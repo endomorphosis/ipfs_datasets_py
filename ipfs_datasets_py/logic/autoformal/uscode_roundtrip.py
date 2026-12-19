@@ -10156,6 +10156,26 @@ def read_paired_declaration(path, profile, *, line, sha256):
     return _emitted_term(profile, selected.removesuffix(b"\n").decode())
 
 
+def read_published_group(directory, profile, identifier):
+    """Resolve a frozen grouped emission by ID, with no compiler or neural call.
+
+    One return record per requested source group. A null term records an
+    observed refusal or unsupported structure. Never substitute the source
+    grammar, a historical reference, or another nearby group.
+    """
+    from ..formalization.autoencoder import checkpoint_hub as hub
+    origin = hub._group_location(directory, profile, identifier)
+    require(origin["checkpoint_sha256"] == paired_release_files(directory, profile)[0]["sha256"],
+            "different model for this grouped run")
+    loc = origin["declaration"]
+    if loc is None:
+        return dict(origin, term=None)
+    path = Path(directory).absolute()/loc["path"]
+    term = read_paired_declaration(path, profile, line=loc["line"], sha256=loc["source_sha256"])
+    require(sha(term.encode()) == loc["term_sha256"], "declaration does not match indexed group")
+    return dict(origin, term=term)
+
+
 def _ground_input(value, direction):
     require(direction == "decode" or _ground_surface(value)[0] is not None, "unsupported ground input")
     return value, None
@@ -10827,6 +10847,7 @@ def _paired_cli(argv=None):
         inputs.add_argument("--input")
         inputs.add_argument("--input-file", type=Path)
         if direction == "decode":
+            inputs.add_argument("--saved-group", help="read a published grouped declaration by lead ID")
             item.add_argument("--line", type=int, help="one-based def emitted line in a saved Lean file")
             item.add_argument("--source-sha256", help="required file digest with --line")
         else:
@@ -10875,7 +10896,16 @@ def _paired_cli(argv=None):
                 result = score_paired(state, profile, *data)
             else:
                 text, origin = args.input, None
-                if getattr(args, "group", None) is not None:
+                if getattr(args, "saved_group", None) is not None:
+                    require(args.line is None and args.source_sha256 is None,
+                            "use a saved group or an explicit line and digest")
+                    origin = read_published_group(directory, profile, args.saved_group)
+                    text = origin.pop("term")
+                    if text is None:
+                        sys.stdout.buffer.write(wire(dict(generated=False, status="no_saved_declaration",
+                                                          source=origin, model_invoked=False)))
+                        return 1
+                elif getattr(args, "group", None) is not None:
                     from . import corpus_index
                     member, _, block = args.group.partition(":")
                     origin = corpus_index.published_group(directory, profile, member, int(block))

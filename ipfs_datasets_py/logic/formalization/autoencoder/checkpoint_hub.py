@@ -350,14 +350,295 @@ _PAIRED_REPOS = {"model": "Publicus/legal-ir-autoencoder",
 _PAIRED_RELEASE = "releases/uslm-119-102-files-v1"
 
 
-def _paired_inventory(path, sha256, profile, *, training, library, declarations=False):
+_GROUPED_RUNTIME = "groups/v2/runtime/"
+_GROUPED_TABLES = {"tree": ("USCodeNested", "nested"), "list": ("USCodeCoordination", "lists"),
+                   "enumeration": ("USCodeEnumerations", "enumerations")}
+_GROUPED_INDEX = {
+    "enumeration": "70ad9084c70f0fc22b549d5fb85d3db3bc701079f8bc427b0d92646ad57d2292",
+    "tree": "21e3180fd914d32d5ed117db14f724ce6dbb82721d03f5e2910b4862fcaf762d",
+    "list": "55fe19f84352a791f6da7cb2757c8cfdabf9d942df640453fbcd1cc66e6a5870",
+}
+
+
+def _group_address(profile, identifier):
+    _require(profile in _GROUPED_INDEX and type(identifier) is str and
+             re.fullmatch(r"usc[0-9]{2}[Aa]?\.xml:[1-9][0-9]{0,8}", identifier),
+             "expected one list, tree or enumeration source lead, e.g. usc01.xml:56")
+    return "lean/grouped/" + profile + "/", identifier.partition(":")[0]
+
+
+def _group_location(root, profile, identifier):
+    """Read only the verified book index. Never dispatch Lean or evaluate a Hub script."""
+    base, member = _group_address(profile, identifier)
+    folder = Path(root).absolute()/base
+
+    def read(name, pin, limit):
+        path = folder/name
+        _require(path.resolve() == path and path.is_file() and path.stat().st_size <= limit,
+                 "expected an installed group index")
+        return _read(path, pin)
+
+    guide = json.loads(read("lookup.json", _GROUPED_INDEX[profile], 1 << 20))
+    receipt = json.loads(read("receipt.json", guide["receipt_sha256"], 1 << 20))
+    _require(guide["schema"] == "legal-uslm-group-index/v1" and receipt["schema"] == "legal-uslm-group-readback/v1"
+             and guide["profile"] == receipt["profile"] == profile and receipt["passed"] is True
+             and guide["index_sha256"] == receipt["index_sha256"]
+             and guide["checkpoint_sha256"] == receipt["checkpoint_sha256"]
+             and receipt["formalized"] is receipt["meaning_selected"] is False, "changed grouped run")
+    _require(member in guide["books"], "no group of this kind in that book")
+    entry = guide["books"][member]
+    _require(entry["path"] == "books/" + member + ".jsonl", "different book assignment")
+    data = read(entry["path"], entry["sha256"], 32 << 20)
+    _require(len(data) == entry["bytes"] and data.count(b"\n") == entry["rows"], "different book count")
+    rows = [row for row in map(json.loads, data.splitlines()) if row["id"] == identifier]
+    _require(len(rows) == 1, "no unique saved group for this lead")
+    row, = rows
+    loc = row["declaration"]
+    _require((loc is not None) == (row["outcome"] in ("numbered", "outline")), "invalid declaration status")
+    result = dict(id=identifier, profile=profile, outcome=row["outcome"], lead=row["lead"], blocks=row["blocks"],
+                  connector_options=row.get("connector_options"), text_sha256=row["text_sha256"],
+                  checkpoint_sha256=guide["checkpoint_sha256"], receipt_sha256=guide["receipt_sha256"],
+                  recorded_reconstruction=row["reconstructed"], declaration=None)
+    if loc is not None:
+        module = loc["module"]
+        _require(loc["id"] == identifier and re.fullmatch("USCodeUSLM" + profile.capitalize() + "[0-9]{4}", module)
+                 and guide["modules"].get(module) == loc["source_sha256"] and SHA.fullmatch(loc["term_sha256"])
+                 and type(loc["line"]) is int and loc["line"] > 0
+                 and [(r["source_sha256"],r["rows"] > 0) for r in receipt["results"] if r["module"] == module]
+                     == [(loc["source_sha256"],True)], "different declaration source")
+        result["declaration"] = dict(path=base+module+".lean", line=loc["line"],
+                                     source_sha256=loc["source_sha256"], term_sha256=loc["term_sha256"])
+    return result
+
+
+_GROUP_PROJECT = {
+    "USCodeGrouped.lean": "39d3e7fd5acd97d4d6eb84e1562a41d6143f0d4f28d323ea13c7a39128eedcc6",
+    "ReadGroups.lean": "fecf836beb1d7a228b0b8ec0dfb8121ad25eeef71e28a1f4bfd2d8620289c6d8",
+    "lakefile.toml": "6b37daaffb21f71414edfa70a46c4b8d954eae1fb51deae05fe08f66cdf67840",
+}
+_GROUP_AUDIT = {
+    "sources.json": "05655792ffc924a6fdf87d9ebd74719619c4a0c6dd01b2e143ff71940dda0acb",
+    "axioms.tsv": "36242f5343947bd5c70830d1964c8a06e2bdc28b5a7f2a5ecf4628e6476f4ab8",
+}
+
+
+def _group_bytes(path, digest=None):
+    _require(path.resolve() == path, "unexpected alias in project")
+    return _read(path, digest)
+
+
+def _project_files(root):
+    """Map the separate, immutable downloads into one collision-free Lake project."""
+    library, directory = root/"lean/library", root/"lean/grouped"
+    original = json.loads(_group_bytes(root/"evidence/lake/sources.json", _GROUP_AUDIT["sources.json"]))
+    wanted = {key:(library/key, pin) for key,pin in original.items() if key != "lakefile.toml"}
+    wanted.update({key:(directory/key, pin) for key,pin in _GROUP_PROJECT.items()})
+    for profile, digest in _GROUPED_INDEX.items():
+        base = directory/profile
+        guide = json.loads(_group_bytes(base/"lookup.json", digest))
+        receipt = json.loads(_group_bytes(base/"receipt.json", guide["receipt_sha256"]))
+        _require(receipt["profile"] == profile and receipt["passed"] is True, "different grouped capture")
+        for part in receipt["results"]:
+            name = part["module"] + ".lean"
+            _require(name not in wanted and re.fullmatch(r"USCodeUSLM[A-Za-z0-9]+\.lean", name),
+                     "duplicate or invalid group source")
+            wanted[name] = (base/name, part["source_sha256"])
+            if part["rows"]:
+                wanted["readers/"+name] = (base/"readers"/name, part["reader_sha256"])
+    return wanted
+
+
+def stage_group_project(directory, project):
+    """Copy pinned sources to a fresh Lake project. Never fetch or run Lean here."""
+    root, out = Path(directory).absolute(), Path(project).absolute()
+    _require(root.resolve() == root and out.resolve() == out and not out.exists()
+             and root not in out.parents, "separate new project required")
+    sources = _project_files(root)
+    out.mkdir(parents=True, mode=0o700)
+    for key, (path, digest) in sources.items():
+        data = _group_bytes(path, digest)
+        target = out/_name(key)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with target.open("xb") as stream:
+            stream.write(data)
+    return dict(files=len(sources), modules=len([k for k in sources if k.endswith(".lean")
+                and not k.startswith("readers/") and k != "ReadGroups.lean"]), built=False)
+
+
+def _group_reports(raw, expected):
+    """Accept only complete named reports in the clean build log, counted once."""
+    pattern = re.compile(r"^info: ([A-Za-z0-9_/]+\.lean):[0-9]+:[0-9]+: '([A-Za-z0-9_.]+)' does not depend on any axioms$")
+    seen = {}
+    for line in raw.decode().split("\n"):
+        match = pattern.fullmatch(line)
+        if match:
+            filename, name = match.groups()
+            _require(name not in seen, "duplicate theorem report")
+            seen[name] = filename
+        else:
+            _require(not re.search(r"\b(?:axioms?|sorry|sorryAx|admit)\b|^error:", line, re.I),
+                     "unexpected or incomplete Lean diagnostic")
+    _require(seen and seen == expected, "missing, extra or shifted Lean report")
+    _require(any(re.fullmatch(r"Build completed successfully \([0-9]+ jobs\)\.", line)
+                 for line in raw.decode().splitlines()), "missing successful build summary")
+    return len(seen)
+
+
+def _group_expected(root):
+    """Use the older library audit and each shard's exact committed theorem table."""
+    import csv
+    import io
+    raw = _group_bytes(root/"evidence/lake/axioms.tsv", _GROUP_AUDIT["axioms.tsv"])
+    expected = {}
+    for row in csv.DictReader(io.StringIO(raw.decode()), delimiter="\t"):
+        name = row["declaration"]
+        _require(name not in expected, "duplicate library theorem")
+        expected[name] = row["source"]
+    wanted = {}
+    for profile, digest in _GROUPED_INDEX.items():
+        base = root/"lean/grouped"/profile
+        guide = json.loads(_group_bytes(base/"lookup.json", digest))
+        report = json.loads(_group_bytes(base/"receipt.json", guide["receipt_sha256"]))
+        heads = {"tree": ("correspondence",), "list": ("connects","testable","guardOpen"),
+                 "enumeration": ("connects","testable","guardOpen")}
+        modules = {}
+        for part in report["results"]:
+            module = part["module"]
+            names = {} if part["rows"] else {"USLM"+profile.capitalize()+"."+key: module+".lean"
+                                              for key in heads[profile]}
+            modules[module] = names
+        for key in guide["order"]:
+            book = guide["books"][key]
+            records = _group_bytes(base/book["path"], book["sha256"])
+            for row in map(json.loads, records.splitlines()):
+                loc = row["declaration"]
+                if loc is None:
+                    continue
+                module = loc["module"]
+                identifiers = ("translation",) if profile == "tree" else ("roles","items","available","semantics")
+                for suffix in identifiers:
+                    name = ".".join((module, loc["namespace"], suffix))
+                    _require(name not in modules[module], "duplicate attributed theorem")
+                    modules[module][name] = module+".lean"
+                address = (profile, row["id"])
+                _require(address not in wanted, "duplicate source lead")
+                wanted[address] = row["text_sha256"]
+        for part in report["results"]:
+            table = modules[part["module"]]
+            _require(hashlib.sha256(_raw(table)+b"\n").hexdigest() == part["paths_sha256"]
+                     and len(table) == part["axiom_reports"] and not expected.keys() & table.keys(),
+                     "different theorem table")
+            expected.update(table)
+    return expected, wanted
+
+
+def _group_words(raw, wanted):
+    from collections import Counter
+    pending = dict(wanted)
+    counts = Counter()
+    _require(raw.endswith(b"\n"), "incomplete Lean output")
+    for line in raw[:-1].split(b"\n"):
+        fields = line.split(b"\t")
+        _require(len(fields) >= 5, "missing blocks in group")
+        profile, key = fields[0].decode(), fields[1].decode()
+        _require(hashlib.sha256(b"\n".join(fields[2:])).hexdigest() == pending.pop((profile,key),None),
+                 "different or duplicate Lean passage")
+        counts[profile] += 1
+    _require(not pending, "missing Lean passage")
+    return dict(counts)
+
+
+def audit_group_project(directory, project):
+    """Compare saved clean-build output to the release. No subprocess or proof admission."""
+    root, out = Path(directory).absolute(), Path(project).absolute()
+    sources = _project_files(root)
+    for name, (_, digest) in sources.items():
+        _group_bytes(out/name, digest)
+    expected, wanted = _group_expected(root)
+    reports = _group_reports(_group_bytes(out/"build.log"), expected)
+    words = _group_bytes(out/"grouped-words.tsv")
+    return dict(axiom_reports=reports, checked_sources=len(sources), passages=_group_words(words, wanted),
+                words_sha256=hashlib.sha256(words).hexdigest(), transcript_matches=True,
+                lean_executed_by_audit=False, meaning_selected=False)
+
+
+def _paired_group_files(record, profile, *, grouped, saved_group, book):
+    """Select the book and index first. A single target's shard is resolved after verification."""
+    names = set()
+    if grouped:
+        _require(saved_group is None and (profile == "all" or profile in _GROUPED_TABLES), "choose a grouped profile")
+        for p in _GROUPED_TABLES if profile == "all" else (profile,):
+            base = "lean/grouped/" + p + "/"
+            names.update(base + key for key in ("lookup.json","receipt.json","USCodeUSLM"+p.capitalize()+".lean"))
+            names.update(k for k in record["files"] if k.startswith(base))
+    if saved_group is not None:
+        base, member = _group_address(profile, saved_group)
+        _require(book is None or member == book, "different book and saved group")
+        names.update(base + key for key in ("lookup.json", "receipt.json", "books/"+member+".jsonl"))
+    if grouped and profile == "all":
+        for prefix, pins in (("lean/grouped/", _GROUP_PROJECT), ("evidence/lake/", _GROUP_AUDIT)):
+            for name, digest in pins.items():
+                _require(record["files"].get(prefix + name, {}).get("sha256") == digest,
+                         "missing or changed grouped project file")
+                names.add(prefix + name)
+    if book is not None:
+        _require(type(book) is str and re.fullmatch(r"usc[0-9]{2}[Aa]?\.xml", book), "expected one USLM member")
+        names.add("corpus/books.json")
+        names.update("lean/library/" + k for k in ("USCodeBooks.lean", "USCodeCorpus.lean",
+                                                  "USCodeBody.lean", "lean-toolchain"))
+        names.update("lean/library/USCodeBooks/T" + book[3:-4] + suffix for suffix in (".lean",".tsv"))
+        for p, (module, table) in _GROUPED_TABLES.items():
+            if profile in ("all", p):
+                names.update(("lean/index.jsonl", "lean/library/"+module+".lean", "lean/library/"+table+".tsv"))
+    return names
+
+
+def _verify_group_bundle(root, profile, plan, checkpoint):
+    """Check the entire public book and module inventory, including negative outcomes."""
+    base = "lean/grouped/" + profile + "/"
+    pin = _GROUPED_INDEX[profile]
+    guide = json.loads(_read(root/base/"lookup.json", pin))
+    receipt = json.loads(_read(root/base/"receipt.json", guide["receipt_sha256"]))
+    _require(guide["schema"] == "legal-uslm-group-index/v1" and receipt["schema"] == "legal-uslm-group-readback/v1"
+             and guide["profile"] == receipt["profile"] == profile and receipt["passed"] is True
+             and receipt["formalized"] is receipt["meaning_selected"] is False
+             and guide["checkpoint_sha256"] == receipt["checkpoint_sha256"]
+             and guide["checkpoint_sha256"] == checkpoint == json.loads(_read(root/"checkpoints/selection.json"))[profile]
+             and set(guide["books"]) == set(guide["order"]) and len(guide["books"]) == len(guide["order"]),
+             "changed grouped profile")
+    expected = {base+"lookup.json",base+"receipt.json"}
+    accumulator = hashlib.sha256()
+    for key in guide["order"]:
+        book = guide["books"][key]
+        name = base+book["path"]
+        _require(book["path"] == "books/" + key + ".jsonl" and name in plan
+                 and plan[name]["sha256"] == book["sha256"], "missing grouped book")
+        accumulator.update(_read(root/name, book["sha256"]))
+        expected.add(name)
+    _require(accumulator.hexdigest() == guide["index_sha256"] == receipt["index_sha256"], "shifted grouped index")
+    _require(guide["modules"] == {r["module"]:r["source_sha256"] for r in receipt["results"]},
+             "changed grouped module count")
+    for part in receipt["results"]:
+        name = part["module"] + ".lean"
+        _require(plan.get(base+name,{}).get("sha256") == part["source_sha256"], "missing grouped source")
+        expected.add(base+name)
+        if part["rows"]:
+            name = base + "readers/" + name
+            _require(plan.get(name,{}).get("sha256") == part["reader_sha256"], "missing grouped reader")
+            expected.add(name)
+    _require(expected == {n for n in plan if n.startswith(base)}, "unlisted group files")
+
+
+def _paired_inventory(path, sha256, profile, *, training, library, declarations=False,
+                      grouped=False, saved_group=None, book=None):
     _require(type(sha256) is str and SHA.fullmatch(sha256), "expected a pinned download list")
     path = Path(path).absolute()
     _require(path.resolve() == path and path.stat().st_size <= 2 << 20, "invalid download list")
     record = json.loads(_read(path, sha256))
     _require(type(record) is dict and set(record) == {"schema", "release", "files", "revisions", "models"}
-             and record["schema"] == "paired-uslm-download/v1" and record["release"] == _PAIRED_RELEASE
-             and type(record["files"]) is dict and 1 <= len(record["files"]) <= 1024
+             and record["schema"] in ("paired-uslm-download/v1", "paired-uslm-download/v2")
+             and record["release"] == _PAIRED_RELEASE
+             and type(record["files"]) is dict and 1 <= len(record["files"]) <= (1024 if record["schema"] == "paired-uslm-download/v1" else 1536)
              and type(record["revisions"]) is dict and record["revisions"].keys() == _PAIRED_REPOS.keys()
              and all(type(v) is str and COMMIT.fullmatch(v) for v in record["revisions"].values()),
              "expected an immutable pair of Hub revisions")
@@ -368,8 +649,15 @@ def _paired_inventory(path, sha256, profile, *, training, library, declarations=
                      for k, v in choices.items()), "invalid checkpoint lineage")
     _require(profile == "all" or profile in choices, "unknown profile, choose from " + ", ".join(choices))
     selected = sorted(choices) if profile == "all" else [profile]
-    wanted = {"checkpoints/selection.json", "checkpoints/index.jsonl", "runtime/LICENSE",
-              "runtime/requirements.txt", "runtime/ipfs_datasets_py/logic/autoformal/uscode_roundtrip.py"}
+    extended = record["schema"] == "paired-uslm-download/v2"
+    _require(extended or not (grouped or saved_group is not None or book is not None), "grouped files need a v2 manifest")
+    runtime = _GROUPED_RUNTIME if extended else "runtime/"
+    wanted = {"checkpoints/selection.json", "checkpoints/index.jsonl", runtime+"LICENSE",
+              runtime+"requirements.txt", runtime+"ipfs_datasets_py/logic/autoformal/uscode_roundtrip.py"}
+    if extended:
+        wanted.update((runtime + "ORIGIN.json",
+                       runtime + "ipfs_datasets_py/logic/formalization/autoencoder/checkpoint_hub.py"))
+        wanted.update(_paired_group_files(record, profile, grouped=grouped, saved_group=saved_group, book=book))
     for p in selected:
         wanted.update("checkpoints/" + h + ".json" for h in choices[p])
         wanted.update("examples/" + p + "/" + n for n in ("Input.txt", "Candidate.lean", "Expected.txt"))
@@ -393,8 +681,8 @@ def _paired_inventory(path, sha256, profile, *, training, library, declarations=
                  and type(pin) is dict and set(pin) == {"bytes", "sha256"}
                  and type(pin["bytes"]) is int and 0 <= pin["bytes"] <= MAX_FILE_BYTES
                  and type(pin["sha256"]) is str and SHA.fullmatch(pin["sha256"]), "bad download pin")
-        if name in wanted or name.startswith("runtime/") or library and name.startswith("lean/library/"):
-            kind = "model" if name.startswith(("runtime/", "checkpoints/")) else "dataset"
+        if name in wanted or name.startswith(runtime) or library and name.startswith("lean/library/"):
+            kind = "model" if name.startswith((runtime, "checkpoints/")) else "dataset"
             if name.startswith("checkpoints/") and PurePosixPath(name).stem in {
                     h for p in selected for h in choices[p]}:
                 _require(PurePosixPath(name).stem == pin["sha256"], "wrong checkpoint bytes")
@@ -404,7 +692,7 @@ def _paired_inventory(path, sha256, profile, *, training, library, declarations=
 
 
 def fetch_paired_files(manifest, *, sha256, profile, out, training=False, library=False,
-                       declarations=False, verify_only=False, download=None):
+                       declarations=False, grouped=False, saved_group=None, book=None, verify_only=False, download=None):
     """Fetch one or all CPU profiles from public immutable revisions, or verify offline.
 
     Supply the download-list hash from a trusted release. Use a separate,
@@ -414,9 +702,10 @@ def fetch_paired_files(manifest, *, sha256, profile, out, training=False, librar
     import os
     import tempfile
 
-    _require(all(type(v) is bool for v in (training, library, declarations, verify_only)), "invalid download flags")
+    _require(all(type(v) is bool for v in (training, library, declarations, grouped, verify_only)),
+             "invalid download flags")
     plan = _paired_inventory(manifest, sha256, profile, training=training, library=library,
-                             declarations=declarations)
+                             declarations=declarations, grouped=grouped, saved_group=saved_group, book=book)
     root = Path(out).absolute()
     _require(root.resolve() == root and (not root.exists() or root.is_dir()), "canonical output required")
     if not verify_only:
@@ -427,12 +716,13 @@ def fetch_paired_files(manifest, *, sha256, profile, out, training=False, librar
                  "missing or changed file " + str(path))
         _read(path, pin["sha256"])
 
-    for name, pin in sorted(plan.items()):
+    def fetch(name, pin):
+        nonlocal download
         dest = root / name
         _require(dest.resolve() == dest, "symlink in download path")
         if verify_only or dest.exists():
             verify(dest, pin)
-            continue
+            return
         if download is None:
             from huggingface_hub import hf_hub_download
             download = hf_hub_download
@@ -452,9 +742,35 @@ def fetch_paired_files(manifest, *, sha256, profile, out, training=False, librar
             finally:
                 tmp.unlink(missing_ok=True)
         verify(dest, pin)
+    for name, pin in sorted(plan.items()):
+        fetch(name, pin)
+    details = {}
+    if saved_group is not None:
+        record = json.loads(_read(manifest, sha256))
+        group = _group_location(root, profile, saved_group)
+        _require(group["checkpoint_sha256"] == record["models"][profile][0] ==
+                 json.loads(_read(root/"checkpoints/selection.json"))[profile], "different grouped checkpoint")
+        details["saved_group"] = group
+        declaration = group["declaration"]
+        if declaration is not None:
+            name = declaration["path"]
+            pin = record["files"].get(name)
+            _require(pin and pin["sha256"] == declaration["source_sha256"]
+                     and sum(v["bytes"] for v in plan.values()) + pin["bytes"] <= 1 << 30,
+                     "missing or changed grouped declaration")
+            plan[name] = dict(pin, kind="dataset", revision=record["revisions"]["dataset"])
+            fetch(name, plan[name])
+    if book is not None:
+        details["book"] = book
+    if grouped:
+        choices = json.loads(_read(manifest, sha256))["models"]
+        for p in _GROUPED_TABLES if profile == "all" else (profile,):
+            _require(p in choices, "missing model for grouped profile")
+            _verify_group_bundle(root, p, plan, choices[p][0])
+        details["grouped"] = True
     return {"profile": profile, "files": len(plan), "bytes": sum(v["bytes"] for v in plan.values()),
             "verified": True, "training": training, "library": library, "declarations": declarations,
-            "manifest_sha256": sha256}
+            "manifest_sha256": sha256, **details}
 
 
 def _paired_download_cli():
@@ -467,10 +783,29 @@ def _paired_download_cli():
     p.add_argument("--training", action="store_true", help="include train and validation pairs")
     p.add_argument("--library", action="store_true", help="also fetch source files for the full Lean build")
     p.add_argument("--declarations", action="store_true", help="include indexed proof inputs for decoding")
+    g = p.add_mutually_exclusive_group()
+    g.add_argument("--saved-group", help="fetch the index and one emitted shard, e.g. usc01.xml:56")
+    g.add_argument("--grouped", action="store_true", help="fetch grouped sources, reader scripts and indexes")
+    p.add_argument("--book", help="include one normalized book and the profile's grouping data, e.g. usc01.xml")
     p.add_argument("--verify-only", action="store_true", help="check a local download without network calls")
+    g.add_argument("--stage-project", type=Path, help="assemble all sources in a separate new directory")
+    g.add_argument("--audit-project", type=Path, help="compare saved Lake log and passage output offline")
+    options = vars(p.parse_args())
+    stage, audit = options.pop("stage_project"), options.pop("audit_project")
+    if stage and options["verify_only"]:
+        p.error("staging writes files, omit --verify-only")
+    if stage or audit:
+        if options["book"]:
+            p.error("project operations include all books")
+        options.update(library=True, grouped=True, profile="all", verify_only=bool(audit))
     try:
-        print(json.dumps(fetch_paired_files(**vars(p.parse_args())), sort_keys=True))
-    except (OSError, ValueError, TypeError) as exc:
+        receipt = fetch_paired_files(**options)
+        if stage:
+            receipt["stage"] = stage_group_project(options["out"], stage)
+        if audit:
+            receipt["audit"] = audit_group_project(options["out"], audit)
+        print(json.dumps(receipt, sort_keys=True))
+    except (OSError, ValueError, TypeError, KeyError) as exc:
         p.error(str(exc))
 
 
