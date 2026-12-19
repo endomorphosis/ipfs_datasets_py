@@ -21,6 +21,7 @@ ENTRYPOINT = "scripts/ops/legal_ir/validate_autoformal_repair.py"
 SEALED_FILES = (
     ENTRYPOINT,
     "ipfs_datasets_py/logic/autoformal/supervisor_queue.py",
+    "ipfs_datasets_py/logic/autoformal/span_agreement.py",
     "ipfs_datasets_py/logic/autoformal/autoencoder_router.py",
     "ipfs_datasets_py/logic/autoformal/supervisor_todo.py",
     "ipfs_datasets_py/logic/autoformal/ontology_capture.py",
