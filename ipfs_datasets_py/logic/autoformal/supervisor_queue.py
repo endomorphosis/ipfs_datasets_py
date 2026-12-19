@@ -12,6 +12,7 @@ from pathlib import Path
 import shlex
 from typing import Any, Callable, Mapping, Sequence
 
+from .span_agreement import checked_census_row
 from .supervisor_todo import discrepancy_tasks
 
 
@@ -89,6 +90,43 @@ def _export_metadata(value: Mapping[str, Any] | None) -> dict[str, Any]:
         raise RepairQueueError("invalid or oversized export metadata") from exc
 
 
+def _source_digest(row: Mapping[str, Any]) -> str:
+    digest = hashlib.sha256(row["text"].encode("utf-8")).hexdigest()
+    if "text_sha256" in row and row["text_sha256"] != digest:
+        raise RepairQueueError("source text differs from its recorded digest")
+    return digest
+
+
+def _check_roster(rows: Sequence[Mapping[str, Any]]) -> None:
+    # A legacy census may echo only IDs. They must select a single source.
+    if len({row["source_span_id"] for row in rows}) != len(rows):
+        raise RepairQueueError("duplicate repair source span ID")
+
+
+def _repair_observation(row: Mapping[str, Any]) -> dict[str, Any]:
+    """Only an operative success can be a preservation control."""
+    observed = checked_census_row(row)
+    if observed.get("agrees") is True and observed.get("status") in ("gap", "inactive", "non_operative"):
+        observed.update(agrees=False, reason="contradictory_census_status")
+    return observed
+
+
+def _observed_source(source: Mapping[str, Any], row: Mapping[str, Any]) -> dict[str, Any]:
+    """Bind the required ID and every source field the observer returned."""
+    observed = _repair_observation(row)
+    if (observed.get("id") != source["source_span_id"]
+            or any(key in observed and observed[key] != source[key] for key in (
+                "source_span_id", "text", "text_sha256", "entry_cid", "legal_id", "canonical_citation",
+            ))):
+        raise RepairQueueError("fresh census does not bind every parent source row")
+    return observed
+
+
+def _operative_rows(rows: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    checked = (_repair_observation(row) for row in rows)
+    return [row for row in checked if not row.get("skipped")]
+
+
 def _row(row: Mapping[str, Any]) -> dict[str, Any]:
     result = {key: row.get(key, "") for key in (
         "id", "source_span_id", "text", "reason", "decompiled", "entry_cid",
@@ -99,11 +137,11 @@ def _row(row: Mapping[str, Any]) -> dict[str, Any]:
     if not result["text"].strip() or not (result["source_span_id"] or result["id"]):
         raise RepairQueueError("repair requires exact source text and a span identity")
     result["source_span_id"] = result["source_span_id"] or result["id"]
-    result["text_sha256"] = hashlib.sha256(result["text"].encode("utf-8")).hexdigest()
+    result["text_sha256"] = _source_digest(row)
     result["dropped"] = list(row.get("dropped") or [])
     if any(not isinstance(item, str) for item in result["dropped"]):
         raise RepairQueueError("dropped surfaces must be strings")
-    result["capture"] = dict(row.get("capture") or {})
+    result["capture"] = json.loads(canonical_bytes(dict(row.get("capture") or {})))
     if "learned_guidance" in row:
         hint = row["learned_guidance"]
         if (not isinstance(hint, Mapping) or hint.get("counts_as_validation") is not False
@@ -125,7 +163,7 @@ def native_agreement_batches(agreement: Mapping[str, Any], *, limit: int = MAX_R
 
     if limit < 1:
         raise RepairQueueError("native batch limit must keep at least one row")
-    operative = [dict(row) for row in agreement.get("rows") or [] if not row.get("skipped")]
+    operative = _operative_rows(agreement.get("rows") or [])
     failed = [row for row in operative if not row.get("agrees")]
     preserved = [row for row in operative if row.get("agrees")]
     if not failed:
@@ -156,8 +194,9 @@ def repair_packets(agreement: Mapping[str, Any], *, release_id: str,
     rows = list(agreement.get("rows") or [])
     if len(rows) > MAX_ROWS or any(not isinstance(row, Mapping) for row in rows):
         raise RepairQueueError("agreement requires a bounded row batch")
-    rows = sorted((_row(row) for row in rows if not row.get("skipped")),
+    rows = sorted((_row(row) for row in _operative_rows(rows)),
                   key=lambda row: (row["source_span_id"], row["text_sha256"]))
+    _check_roster(rows)
     preserved = sorted((row for row in rows if row["agrees"]), key=lambda row: row["source_span_id"])
     if any("learned_guidance" in row and model_identity != "sha256:" + row["learned_guidance"]["candidate_sha256"]
            for row in rows):
@@ -443,16 +482,36 @@ def replay_packet(packet: Mapping[str, Any], *, census: Callable[..., Mapping[st
     if census is None:
         from .autoencoder_router import agreement_census
         census = agreement_census
-    rows = [packet["row"], *packet["preserve_rows"]]
+    # Keep the sealed evidence separate from all data visible to the callback.
+    original = canonical_bytes(packet)
+    saved = json.loads(original)
+    rows = [saved["row"], *saved["preserve_rows"]]
+    _check_roster(rows)
+    for row in rows:
+        _source_digest(row)
     samples = [{**row, "id": row["source_span_id"], "status": "operative"} for row in rows]
     captures = [{**row["capture"], "sample_id": row["source_span_id"]} for row in rows]
-    actual = census(samples, {"ok": True, "captures": captures})
+    inputs = canonical_bytes([samples, {"ok": True, "captures": captures}])
+    samples, inference = json.loads(inputs)
+    actual = census(samples, inference)
     checked = list(actual.get("rows") or [])
-    expected_ids = [row["source_span_id"] for row in rows]
-    passed = (len(checked) == len(rows)
-              and [row.get("id") for row in checked] == expected_ids
-              and all(row.get("agrees") is True and not row.get("skipped") for row in checked))
-    return {"passed": passed, "checked_count": len(checked),
-            "failures": [{"id": row.get("id"), "reason": row.get("reason")}
-                         for row in checked if not row.get("agrees") or row.get("skipped")],
+    failures = []
+    for source, response in zip(rows, checked):
+        try:
+            observed = _observed_source(source, response)
+        except RepairQueueError:
+            reason = "census_source_mismatch"
+        else:
+            if observed.get("agrees") is True and not observed.get("skipped"):
+                continue
+            reason = observed.get("reason") or "census_disagreement"
+        failures.append({"id": source["source_span_id"], "reason": reason})
+
+    counts_match = all(type(actual.get(key)) is int and actual[key] == len(rows)
+                       for key in ("operative", "agreed") if key in actual)
+    if not failures and (len(checked) != len(rows) or not counts_match or actual.get("agrees", True) is not True):
+        failures.append({"id": "", "reason": "census_population_mismatch"})
+    if canonical_bytes([samples, inference]) != inputs or canonical_bytes(packet) != original:
+        failures.append({"id": "", "reason": "census_inputs_changed"})
+    return {"passed": not failures, "checked_count": len(checked), "failures": failures,
             "admitted": False, "formalized": False, "gate": "source_replay_not_legal_equivalence"}

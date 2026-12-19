@@ -513,6 +513,33 @@ charges a miss, and the supervisor issues no completion receipt. Inspect
 the saved compiler status and reason together. A completed rendering
 still needs independent checks for source fidelity and proof validity.
 
+### Verify the sources in a repair packet
+
+Use [repair_packets](../supervisor_queue.py) to select the failed span
+and the previously successful spans the repair must preserve. Keep each
+source ID unique. If a text digest is present, it must match the exact
+UTF-8 text. A malformed decision or an explicitly incomplete rendering
+cannot become a preservation example. Unknown failure types still require
+an approved edit scope.
+
+[Replay](../supervisor_queue.py) compares the returned IDs in order.
+Older callbacks can return the ID and a Boolean decision alone. When a
+callback also returns source text, a digest, a source ID, an entry CID,
+a legal ID or a citation, each value must match the packet. The reported
+counts must agree with the rows. Changing the samples, nested captures
+or packet during the callback invalidates the result.
+
+A [versioned repair](../extended_repair.py) needs an explicit failed
+decision on the selected span. Inspect `other_unresolved_sources` for
+earlier successes that the new census could not confirm. They remain
+open on the parent. Replay checks for compiler regressions and grants
+no legal approval or proof credit.
+
+The [validator profile](../validator_profile.py) now seals
+`span_agreement.py` with the queue and renderer. Prepare a fresh profile
+for a new deployment. Keep the previous profile and receipt with the code
+they describe.
+
 ## Check for a parked goal before resuming a repair
 
 [The supervisor](../supervisor_loop.py) reads task and goal states together.

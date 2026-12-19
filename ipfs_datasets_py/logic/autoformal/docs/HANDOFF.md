@@ -1,5 +1,20 @@
 # Current handoff
 
+## Check the evidence used to validate a repair
+
+[Repair replay](ARCHITECTURE.md#verify-the-sources-in-a-repair-packet)
+now catches a changed source even when the observer returns the same
+span ID. In one fictional case the observer reported permission to
+disclose records for a span that prohibited disclosure. It previously
+passed. That case now fails, and a fresh replay of the unmodified
+packet still passes.
+
+Local checks covered saved packets, reopened DuckDB tasks and a
+temporary validator deployment. The projection fixture now supplies
+and checks the lease, session, fencing token and epoch used by the
+pinned Accelerate revision. No live queue, deployment or reviewer
+decision changed.
+
 ## Recheck a saved census before closing a repair
 
 The [census check](ARCHITECTURE.md#decide-whether-a-span-still-needs-repair)
