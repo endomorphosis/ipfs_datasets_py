@@ -140,6 +140,32 @@ reported by a pristine loader still depends on live V5 preparation.
 Full-length evaluation on a trained checkpoint and independent statutory
 review remain pending.
 
+## Check the full diagnostic before accepting Lean proof evidence
+
+The old reader accepted twelve duplicate or conflicting dependency reports
+in captions and nested fields. It also rejected four valid compiler warnings
+about unused identifiers ending in `?` or `!`. All 30 diagnostic cases now
+pass. The 66 profile, cache and feedback checks include eight cases that
+failed before the transition. The archived v10 proof retains its original
+content ID and earns no current credit. Use the [v11 verifier and archive
+instructions](ARCHITECTURE.md#current-lean-verifier-profile).
+
+The combined software run passed 2,171 tests, including the focused cases.
+Eight initially stopped at an outdated fixture hash. They also failed on
+the unchanged integration base. The loader now pins the file with both
+the earlier cutover checks and the v10 history cases. Three recovered
+Publicus cache directories reopened with four distinct record IDs. None
+of their older bindings supplied current proof evidence.
+
+Eight of nine installed Lean 4.34.1 tests passed. The actual compiler
+emitted both punctuated warnings and reported no axiom dependencies
+for the checked declaration. It refused the wrong type, and the verifier
+rejected the unapproved dependency. The complete registry audit timed out
+waiting for admission to the version probe. No process started for that
+case. Keep that refusal separate from the earlier partial audit. The next
+step is to check the existing registry admission path under contention
+within the original limits. These fixtures establish no statutory result.
+
 ## Verify Lean process evidence before using the output
 
 The generic Lean backend checks supplied resource observations for

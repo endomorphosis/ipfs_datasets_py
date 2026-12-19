@@ -863,7 +863,10 @@ def test_lean_native_v2_expected_type_and_dependency_policy(tmp_path, monkeypatc
     cases=[("positive","theorem wanted (p q : Prop) : p ∧ q → q ∧ p := by\n  intro h\n  exact And.intro h.right h.left\n","∀ (p q : Prop), p ∧ q → q ∧ p"),
         ("wrong_type","theorem wanted : True := by trivial\n","False"),
         ("unapproved_dependency","import Init.Classical\ntheorem wanted (p : Prop) : p ∨ ¬ p := Classical.em p\n","∀ (p : Prop), p ∨ ¬ p"),
-        ("unused_axioms_warning", "theorem wanted (axioms : True) : True := by exact True.intro\n", "True → True")]
+        ("unused_axioms_warning", "theorem wanted (axioms : True) : True := by exact True.intro\n", "True → True"),
+        ("punctuated_warning", "theorem wanted (axioms? axioms! : True) : True := by exact True.intro\n",
+         "True → True → True")]
+    warning_binders = {"unused_axioms_warning": ("axioms",), "punctuated_warning": ("axioms?", "axioms!")}
     rows=[]
     for name,source,proposition in cases:
         observation_start = len(compile_observations)
@@ -871,23 +874,24 @@ def test_lean_native_v2_expected_type_and_dependency_policy(tmp_path, monkeypatc
             expected_declaration="wanted",expected_proposition=proposition,
             bounds=ExecutionBounds(timeout_ms=30000,max_steps=100,max_memory_bytes=512*1024**2,max_output_bytes=65536)))
         rows.append({"case":name,"outcome":outcome.to_dict()})
-        if name in {"positive", "unused_axioms_warning"}:
+        if name == "positive" or name in warning_binders:
             assert outcome.result.status is ResultStatus.PROVED and outcome.receipt.accepted
         else:
             assert outcome.result.status is not ResultStatus.PROVED and not outcome.receipt.accepted
         if name == "unapproved_dependency":
             assert outcome.receipt.axiom_report is not None and outcome.receipt.axiom_report.axioms
-        if name == "unused_axioms_warning":
+        if name in warning_binders:
             observed, = compile_observations[observation_start:]
             assert observed.native_lifecycle is not None and observed.native_lifecycle.cleanup_confirmed
             assert outcome.receipt.expected_proposition_checked
             assert outcome.receipt.axiom_report is not None and outcome.receipt.axiom_report.axioms == ()
             diagnostics = parse_lean_json_messages(observed.stdout) + parse_lean_json_messages(observed.stderr)
-            assert any(
-                message.get("severity") == "warning" and isinstance(message.get("data"), str)
-                and message["data"].startswith("Variable name `axioms` is not explicitly referenced.")
-                for message in diagnostics
-            )
+            for binder in warning_binders[name]:
+                assert any(
+                    message.get("severity") == "warning" and isinstance(message.get("data"), str)
+                    and message["data"].startswith(f"Variable name `{binder}` is not explicitly referenced.")
+                    for message in diagnostics
+                )
             rows[-1]["compiler_observation"] = observed.to_dict()
     assert completed_commands == {"--version", "Main.lean"}
     # Both bodies prove True. Only one of them was submitted for this receipt.
@@ -1726,7 +1730,7 @@ def test_lean_v3_version_output_charge_preserves_complete_source_input_capacity(
 # Before the managed execution profile controls: 73448fd4cae69a109b1fb2f52be65a171d44db989b630228010d0667bd23b6ad
 # Before the closing reuse-context checks: 2d539650fd31cddfec43faea912fb19b34c9422f5c3ce23aa332c38acda16db0
 # Before the v9 archival and v12 coverage controls: 7dfbe6b488399e99e74e7551ab1433aee37e6ae4226f0328e9b7adb409ea39d7
-_NATIVE_PROOF_CACHE_FIXTURE_SHA256 = "ae45b9966c838c96acce9a4e91300212ac1d045022c7a1bd68c7a6ba245d795c"
+_NATIVE_PROOF_CACHE_FIXTURE_SHA256 = "758b3f489fbea244eb39e5399a9341934a0fe43bb983822ae467b26f74da0af9"
 
 
 def _load_native_proof_cache_fixture_owner():
@@ -2597,7 +2601,7 @@ def test_lean_fresh_backend_receipt_explicitly_binds_current_verification_profil
                                     "lean-kernel-verification/v3", "lean-kernel-verification/v4",
                                     "lean-kernel-verification/v5", "lean-kernel-verification/v6",
                                     "lean-kernel-verification/v7", "lean-kernel-verification/v8",
-                                    "lean-kernel-verification/v9"])
+                                    "lean-kernel-verification/v9", "lean-kernel-verification/v10"])
 def test_lean_old_or_wrong_verification_profile_cannot_be_reissued_as_current(profile):
     outcome, _, _ = _bound_lean_outcome()
     value = copy.deepcopy(outcome.receipt.to_dict())
@@ -5104,3 +5108,71 @@ def test_lean_outcome_replays_compiler_profile_against_request(changed):
     else:
         with pytest.raises(LeanKernelError, match="compiler profile"):
             replace(outcome, **fields)
+
+
+@pytest.mark.parametrize("location", ["same-message", "stdout", "stderr"])
+@pytest.mark.parametrize("detail", ["caption", "nested"])
+@pytest.mark.parametrize("report", ["unrelated", "duplicate", "conflict"])
+def test_lean_dependency_report_cannot_hide_in_other_diagnostic_fields(location, detail, report):
+    from ipfs_datasets_py.logic.backends.kernel.lean import parse_lean_axiom_report
+
+    stdout, expected = _bound_clean_lean_dependency_fixture()
+    selected = json.loads(stdout)
+    content = {
+        "unrelated": "Generated proof diagnostic",
+        "duplicate": selected["data"],
+        "conflict": "'different' depends on axioms: [Classical.choice]",
+    }[report]
+    extra = {"caption": content} if detail == "caption" else {"related": [{"data": content}]}
+    if location == "same-message":
+        record = {**selected, **extra}
+        stdout = ""
+    else:
+        record = {
+            "severity": "warning", "fileName": "Main.lean", "pos": {"line": 1, "column": 16},
+            "data": _unused_axioms_warning_text(show_hint=True).replace("axioms", "hyp"),
+            **extra,
+        }
+    diagnostic = json.dumps(record).replace("axioms", r"\u0061xioms") + "\n"
+    assert json.loads(diagnostic) == record
+    stderr = diagnostic if location == "stderr" else ""
+    if not stderr:
+        stdout += diagnostic
+    accepted = report == "unrelated"
+    outcome, calls, _ = _bound_lean_outcome(stdout=stdout, stderr=stderr)
+    assert len(calls) == 1
+    assert outcome.receipt.accepted is accepted
+    assert outcome.receipt.expected_proposition_checked is accepted
+    assert (outcome.result.status is ResultStatus.PROVED) is accepted
+    if not stderr:
+        parsed = parse_lean_axiom_report(stdout, **expected)
+        assert (parsed is not None) is accepted
+
+
+@pytest.mark.parametrize("binder", ["axioms?", "axioms!"])
+@pytest.mark.parametrize("stream", ["stdout", "stderr"])
+@pytest.mark.parametrize("case", ["ordinary", "wrong-hint", "competing"])
+def test_lean_punctuated_unused_binder_still_requires_a_unique_dependency_report(binder, stream, case):
+    source = f"theorem wanted ({binder} : True) : True := by exact True.intro\n"
+    warning = _unused_axioms_warning_text(show_hint=True).replace("axioms", binder)
+    if case == "wrong-hint":
+        warning = warning.replace("_" + binder, "_axioms")
+    elif case == "competing":
+        warning += "\n'other' depends on axioms: [Classical.choice]"
+    diagnostic = _axiom_message(warning, severity="warning", fileName="Main.lean",
+                                 pos={"line": 1, "column": 16})
+    stdout = _axiom_message("'wanted' does not depend on any axioms")
+    outcome, calls, _ = _bound_lean_outcome(
+        source=source, proposition="True → True",
+        stdout=stdout + (diagnostic if stream == "stdout" else ""),
+        stderr=diagnostic if stream == "stderr" else "",
+    )
+    assert len(calls) == 1 and outcome.receipt.submitted_source == source
+    accepted = case == "ordinary"
+    assert outcome.receipt.accepted is accepted
+    assert outcome.receipt.expected_proposition_checked is accepted
+    assert (outcome.result.status is ResultStatus.PROVED) is accepted
+    if accepted:
+        assert outcome.receipt.axiom_report.axioms == ()
+    else:
+        assert outcome.receipt.diagnostics

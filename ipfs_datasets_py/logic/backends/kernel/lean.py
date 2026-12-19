@@ -86,12 +86,13 @@ LEAN_KERNEL_RECEIPT_VERSION: Final = "lean-kernel-receipt/v3"
 # Version this token whenever trust-relevant source, obligation, dependency,
 # native-identity or diagnostic acceptance rules change. It names the verifier
 # rules, not an execution grant; never infer it when decoding old receipts.
-LEAN_KERNEL_VERIFICATION_PROFILE: Final = "lean-kernel-verification/v10"
+LEAN_KERNEL_VERIFICATION_PROFILE: Final = "lean-kernel-verification/v11"
 LEAN_KERNEL_ARCHIVED_VERIFICATION_PROFILE: Final = "lean-kernel-verification/v2"
 LEAN_KERNEL_ARCHIVED_VERIFICATION_PROFILES: Final = (
     LEAN_KERNEL_ARCHIVED_VERIFICATION_PROFILE, "lean-kernel-verification/v3",
     "lean-kernel-verification/v4", "lean-kernel-verification/v5", "lean-kernel-verification/v6",
     "lean-kernel-verification/v7", "lean-kernel-verification/v8", "lean-kernel-verification/v9",
+    "lean-kernel-verification/v10",
 )
 LEAN_SOURCE_BINDING_VERSION: Final = "lean-source-binding/v1"
 LEAN_AXIOM_REPORT_VERSION: Final = "lean-axiom-report/v2"
@@ -1384,12 +1385,32 @@ _PLAIN_LEAN_ERROR = re.compile(
 # `axioms`. Recognize the whole diagnostic, including its optional rendering
 # details, so an appended dependency report cannot masquerade as the hint.
 _UNUSED_VARIABLE_WARNING = re.compile(
-    r"Variable name `(?P<name>[A-Za-z_][A-Za-z0-9_']*)` is not explicitly referenced\."
+    r"Variable name `(?P<name>[A-Za-z_][A-Za-z0-9_'!?]*)` is not explicitly referenced\."
     r"(?:\n\nHint: The binding can be removed \(if unused\) or named `_` \(if used implicitly\)\. "
     r"Alternatively, prefix the name with `_` to silence this warning:\n"
     r"[ \t]*\[apply\] _(?P=name)\n\nNote: This linter can be disabled with "
     r"`set_option linter\.unusedVariables false`)?"
 )
+
+
+# A caption or nested diagnostic cannot supply dependency evidence. Only
+# the primary data field of a single bound information record can do so.
+_METADATA_REPORT = re.compile(r"\b(?:does not depend on any axioms\b|depends on axioms:)")
+
+
+def _metadata_has_report(message: dict[str, Any]) -> bool:
+    """Check decoded fields, including nested messages and JSON escapes."""
+    pending = [value for key, value in message.items() if key != "data"]
+    while pending:
+        value = pending.pop()
+        if isinstance(value, str):
+            if _METADATA_REPORT.search(value):
+                return True
+        elif isinstance(value, list):
+            pending.extend(value)
+        elif isinstance(value, dict):
+            pending.extend(value.values())
+    return False
 
 
 def _is_lean_unused_variable_warning(message: object) -> bool:
@@ -1444,6 +1465,8 @@ def _lean_error_diagnostics(stdout: str, stderr: str) -> tuple[str, ...]:
                 continue
             if type(message) is not dict:
                 errors.append("non-object Lean JSON diagnostic on " + stream)
+            elif stream == "stderr" and _metadata_has_report(message):
+                errors.append("stderr cannot establish or replace Lean dependency evidence")
             elif "severity" in message or "data" in message:
                 severity = message.get("severity")
                 data = message.get("data")
@@ -1511,10 +1534,12 @@ def parse_lean_axiom_report(
             if expected_source_path is not None or _NON_NATIVE_BREAK.search(line):
                 return None
             message = {"severity": "information", "data": line.strip(" \t")}
-        if type(message) is not dict:
+        if type(message) is not dict or _metadata_has_report(message):
             return None
         data = message.get("data", "")
-        if not isinstance(data, str) or not _AXIOM_MARKER.search(data):
+        if not isinstance(data, str):
+            return None
+        if not _AXIOM_MARKER.search(data):
             continue
         if _is_lean_unused_variable_warning(message):
             continue
