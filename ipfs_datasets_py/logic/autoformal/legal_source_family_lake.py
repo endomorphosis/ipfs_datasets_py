@@ -2293,3 +2293,183 @@ def validate_ground_printed_day_comparison(report, requests, *, convention, tool
     if not matches:
         raise ValueError("dated response comparison differs from exact regeneration")
     return True
+
+
+_ENUMERATED_GROUND = """namespace LegalSourceFamily.Indexed.Enumeration
+set_option autoImplicit false
+
+abbrev Sentence := Nat → Prop
+
+def join (conj : Bool) (p q : Sentence) : Sentence :=
+  if conj then fun n => p n ∧ q n else fun n => p n ∨ q n
+
+def combine (conj : Bool) (items : List Sentence) : Sentence :=
+  match items with
+  | [] => fun _ => False
+  | h :: tail => tail.foldl (join conj) h
+
+def lookup : List Frame → String → Option String
+  | [], _ => none
+  | r :: tail, k =>
+      if k = r.fnActor then some r.actor
+      else if k = r.fnObj then some r.obj
+      else lookup tail k
+
+def share {E A : Type} (pool : List Frame) (i : Interpretation E A) : Interpretation E A :=
+  { i with function := fun k args => match args with
+    | [] => ((lookup pool k).map i.constant).getD (i.function k [])
+    | _ :: _ => i.function k args }
+
+def aligned (head : Frame) (pool : List Frame) (r : Frame) : Bool :=
+  decide (r.force = head.force ∧ r.fnActor = head.fnActor ∧
+    lookup pool r.fnActor = some r.actor ∧ lookup pool r.fnObj = some r.obj)
+
+def content {E A : Type} (r : Frame) (i : Interpretation E A) : Sentence :=
+  fun n => i.atom r.pred [i.function r.fnActor [], i.function r.fnObj []] n
+
+theorem atomEquality {E A : Type} (i : Interpretation E A) {head r : Frame} {pool : List Frame}
+    (ok : aligned head pool r = true) : fol r i = content r (share pool i) :=
+  let h : r.force = head.force ∧ r.fnActor = head.fnActor ∧
+      lookup pool r.fnActor = some r.actor ∧ lookup pool r.fnObj = some r.obj :=
+    of_decide_eq_true ok
+  let f := fun (k : String) (x : Option String) => (x.map i.constant).getD (i.function k [])
+  let body := fun (a b : E) (n : Nat) => i.atom r.pred [a, b] n
+  congrArg₂ body (congrArg (f r.fnActor) h.2.2.1).symm (congrArg (f r.fnObj) h.2.2.2).symm
+
+theorem mapEqual {xs : List Frame} {good : Frame → Bool} {f g : Frame → Sentence}
+    (ok : xs.all good = true) (each : ∀ r, good r = true → f r = g r) : xs.map f = xs.map g := by
+  induction xs with
+  | nil => rfl
+  | cons r tail ih =>
+    have accepted : good r = true ∧ tail.all good = true :=
+      Bool.and_eq_true_iff.mp (show (good r && tail.all good) = true from ok)
+    exact congrArg₂ List.cons (each r accepted.1) (ih accepted.2)
+
+def Increasing (m : Sentence → Sentence) : Prop :=
+  ∀ p q : Sentence, (∀ n, p n → q n) → ∀ n, m p n → m q n
+
+def CanSeparate (conj : Bool) : Prop :=
+  ∃ (m : Sentence → Sentence) (p q : Sentence), Increasing m ∧
+    ((join conj (m p) (m q) 0 ∧ ¬ m (join conj p q) 0) ∨
+     (m (join conj p q) 0 ∧ ¬ join conj (m p) (m q) 0))
+
+theorem separateAnd : CanSeparate true :=
+  ⟨fun p _ => p 0 ∨ p 1, fun n => n = 0, fun n => n = 1,
+   fun _ _ h _ x => x.elim (fun a => Or.inl (h 0 a)) (fun b => Or.inr (h 1 b)),
+   Or.inl ⟨⟨Or.inl rfl, Or.inr rfl⟩, fun h => h.elim
+     (fun a => (show (0 : Nat) ≠ 1 by decide) a.2)
+     (fun b => (show (1 : Nat) ≠ 0 by decide) b.1)⟩⟩
+
+theorem separateOr : CanSeparate false :=
+  ⟨fun p _ => p 0 ∧ p 1, fun n => n = 0, fun n => n = 1,
+   fun _ _ h _ x => ⟨h 0 x.1, h 1 x.2⟩,
+   Or.inr ⟨⟨Or.inl rfl, Or.inr rfl⟩, fun h => h.elim
+     (fun a => (show (1 : Nat) ≠ 0 by decide) a.2)
+     (fun b => (show (0 : Nat) ≠ 1 by decide) b.1)⟩⟩
+
+def Compare (conj : Bool) (head : Frame) (pool : List Frame) : Prop :=
+  pool.all (aligned head pool) = true ∧ CanSeparate conj ∧
+  ∀ {E A : Type} (i : Interpretation E A),
+    let folList := pool.map (fun r => fol r i)
+    let timeList := pool.map (fun r => temporal r i)
+    let cognitiveList := pool.map (fun r => content r (share pool i))
+    let applyForce := i.modal head.force [] none
+    let items := combine conj (pool.map (fun r => deontic r i))
+    combine conj folList = combine conj timeList ∧
+    applyForce (combine conj folList) = applyForce (combine conj timeList) ∧
+    applyForce (combine conj folList) = applyForce (combine conj cognitiveList) ∧
+    items = combine conj (pool.map (fun r => temporalNorm r i)) ∧
+    items = combine conj (pool.map (fun r => dcec r (share pool i)))
+
+theorem compareList {conj : Bool} {head : Frame} {pool : List Frame}
+    (ok : pool.all (aligned head pool) = true) (witness : CanSeparate conj) :
+    Compare conj head pool :=
+  ⟨ok, witness, fun {_ _} i =>
+    let terms : pool.map (fun r => fol r i) = pool.map (fun r => content r (share pool i)) :=
+      mapEqual ok (fun _ hr => atomEquality i hr)
+    let items : pool.map (fun r => deontic r i) = pool.map (fun r => dcec r (share pool i)) :=
+      mapEqual ok (fun r hr => congrArg (i.modal r.force [] none) (atomEquality i hr))
+    ⟨rfl, rfl, congrArg (i.modal head.force [] none) (congrArg (combine conj) terms),
+      rfl, congrArg (combine conj) items⟩⟩\n"""
+_ENUMERATED_NAMESPACE = "LegalSourceFamily.Indexed.Enumeration."
+
+
+def _enumerated_groups(requests, groups):
+    if (len(requests) % 3 or type(groups) not in (list, tuple) or not 0 < len(groups) <= len(requests)//6):
+        raise ValueError("expected complete lists of ground triples")
+    result, cursor = [], 0
+    for group in groups:
+        if (type(group) is not dict or set(group) != {"connective", "keys"}
+                or type(group["connective"]) is not str or group["connective"] not in ("and", "or")
+                or type(group["keys"]) is not list or not 2 <= len(group["keys"]) <= 8):
+            raise ValueError("ordered list keys and a declared connective required")
+        for key in group["keys"]:
+            if (type(key) is not str or cursor + 3 > len(requests)
+                    or key != _sha(_json(requests[cursor:cursor+3]))):
+                raise ValueError("enumerated ground request order differs")
+            cursor += 3
+        result.append({"connective": group["connective"], "keys": list(group["keys"])})
+    if cursor != len(requests):
+        raise ValueError("enumerated groups left extra items")
+    return result
+
+
+def prepare_enumerated_ground_comparison(requests, *, groups, toolchain):
+    """Compare two scopes separately for a caller-declared sequence of lists.
+
+    All branches of a list must have the same force and actor symbol. Use
+    one DCEC interpretation across its items. Compare the families under
+    a modal over the combined contents, then under a combination of modal
+    readings. A monotone two-instant counterexample rules out using a
+    general distribution law. It makes no claim that either reading
+    applies to a statute or that every list distinguishes those readings.
+    """
+    requests = _inputs(requests)
+    declared = _enumerated_groups(requests, groups)
+    shared_report = prepare_shared_ground_comparison(requests, toolchain=toolchain)
+    frames = shared_report["comparisons"]
+    goals = [frame["goal"] for frame in frames]
+    extra = [_ENUMERATED_NAMESPACE + ident for ident in (
+        "atomEquality", "mapEqual", "separateAnd", "separateOr", "compareList")]
+    parts = [shared_report["lean_source"].rstrip(), _ENUMERATED_GROUND.rstrip()]
+    lists, offset = [], 0
+    for group in declared:
+        keys = group["keys"]
+        selected = frames[offset:offset+len(keys)]
+        rows = [frame["frame"] for frame in selected]
+        if ([r["request"] for r in rows] != keys or
+                len({(r["force"], r["fnActor"], r["actor"]) for r in rows}) != 1):
+            raise ValueError("one shared list actor and force required")
+        inverse = [_paired_inverse(frame, requests[3*i]) for i, frame in enumerate(selected, offset)]
+        name = "list_" + _sha(_json(group))
+        all_rows = ", ".join("row_" + key for key in keys)
+        flag, proof = (("true", "separateAnd") if group["connective"] == "and" else ("false", "separateOr"))
+        parts.append(f"theorem {name} : Compare {flag} row_{keys[0]} [{all_rows}] :=\n"
+                     f"  compareList (by decide) {proof}")
+        extra.append(_ENUMERATED_NAMESPACE + name)
+        lists.append({**group, "goal": extra[-1], "inverse": inverse})
+        offset += len(rows)
+    parts.append("end LegalSourceFamily.Indexed.Enumeration")
+    parts.extend("#print axioms " + name for name in extra)
+    goals.extend(extra)
+    code = "\n\n".join(parts) + "\n"
+    if (len(code.encode()) > MAX_PROJECT_BYTES or shared._REFUSED.search(code)
+            or len(goals) != len(set(goals)) or offset != len(frames)
+            or [s[14:] for s in code.splitlines() if s.startswith("#print axioms ")] != goals
+            or _pins() != _IMPORTED_PINS):
+        raise ValueError("inconsistent enumerated ground comparison")
+    return {**shared_report, "schema": "legal-source-enumerated-ground-comparison/v1",
+            "shared_lean_sha256": shared_report["lean_sha256"], "lean_source": code,
+            "lean_sha256": _sha(code), "groups_sha256": _sha(_json(declared)), "lists": lists, "goals": goals,
+            "operator_distribution_assumed": False, "modal_scope_selected": False,
+            "actor_attachment_verified": False, "source_connective_verified": False, "legal_authority": False,
+            "scope": ("Explicit and/or groups under both scopes separately. The temporal and first-order "
+                      "content views carry no force. No statutory attachment, modal law or legal truth follows.")}
+
+
+def validate_enumerated_ground_comparison(report, requests, *, groups, toolchain):
+    """Rebuild the typed terms, ordered groups, inverses, declarations and goals."""
+    expected = prepare_enumerated_ground_comparison(requests, groups=groups, toolchain=toolchain)
+    if type(report) is not dict or _json(report) != _json(expected):
+        raise ValueError("enumerated ground comparison changed")
+    return True
