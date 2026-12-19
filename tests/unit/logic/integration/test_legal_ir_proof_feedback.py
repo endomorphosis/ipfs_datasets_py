@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 import os
+import stat
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -406,6 +408,127 @@ def test_store_persists_idempotently_and_replays_in_content_order(tmp_path) -> N
     written = write_proof_feedback_jsonl(other_export, [second, first])
     assert written.replay_id == replay.replay_id
     assert load_proof_feedback_jsonl(other_export) == replay.records
+
+
+@pytest.mark.skipif(os.name == "nt", reason="requires POSIX directory fsync")
+@pytest.mark.parametrize("write", ["record", "store_export", "direct_export"])
+def test_proof_feedback_persists_new_directory_entries(tmp_path, monkeypatch, write):
+    record = _trusted_record()
+    history = tmp_path / "history"
+    store = ProofFeedbackStore(history / "feedback")
+    destination = history / "replays" / "feedback.jsonl"
+    if write == "record":
+        container = store.records_path
+        destination = container / f"{record.record_id}.json"
+        expected_parents = (tmp_path, history, store.root)
+    else:
+        container = destination.parent
+        expected_parents = (tmp_path, history)
+        if write == "store_export":
+            store = ProofFeedbackStore(tmp_path / "existing")
+            store.put(record)
+
+    fsync = os.fsync
+    synced = []
+
+    def observe(fd):
+        target = os.fstat(fd)
+        if stat.S_ISDIR(target.st_mode):
+            matched = next((
+                path for path in (*expected_parents, container)
+                if path.stat().st_ino == target.st_ino and path.stat().st_dev == target.st_dev
+            ), None)
+            if matched is not None:
+                synced.append((matched, destination.is_file()))
+        else:
+            synced.append((None, destination.is_file()))
+        fsync(fd)
+
+    monkeypatch.setattr(os, "fsync", observe)
+    if write == "record":
+        assert store.put(record)
+        assert store.get(record.record_id) == record
+    elif write == "direct_export":
+        assert write_proof_feedback_jsonl(destination, [record]).records == (record,)
+    else:
+        assert store.export_jsonl(destination).records == (record,)
+
+    assert synced == [(None, False), (container, True)] + [
+        (path, True) for path in reversed(expected_parents)
+    ]
+    assert list(container.iterdir()) == [destination]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="requires POSIX directory fsync")
+@pytest.mark.parametrize("failed_directory", ["record_container", "store_root"])
+def test_store_retry_commits_existing_record_after_directory_sync_failure(tmp_path, monkeypatch, failed_directory):
+    record = _trusted_record()
+    store = ProofFeedbackStore(tmp_path / "history")
+    # Another writer might have provisioned these directories without syncing them.
+    store.records_path.mkdir(parents=True)
+    path = store.records_path / f"{record.record_id}.json"
+    watched = (store.records_path, store.root)
+    identities = {
+        (info.st_dev, info.st_ino): directory
+        for directory in watched for info in (directory.stat(),)
+    }
+    fail_at = store.records_path if failed_directory == "record_container" else store.root
+    fsync = os.fsync
+
+    def directory_at(fd):
+        info = os.fstat(fd)
+        return identities.get((info.st_dev, info.st_ino))
+
+    def fail_directory(fd):
+        if directory_at(fd) == fail_at:
+            assert path.is_file()
+            raise OSError("injected directory sync failure")
+        fsync(fd)
+
+    with monkeypatch.context() as patch, pytest.raises(OSError, match="injected directory sync failure"):
+        patch.setattr(os, "fsync", fail_directory)
+        store.put(record)
+
+    # The already linked bytes remain verifiable and no pending file is left.
+    assert list(store.records_path.iterdir()) == [path]
+    assert store.get(record.record_id) == record
+    calls = []
+
+    def observe(fd):
+        directory = directory_at(fd)
+        if directory is not None:
+            calls.append(directory)
+        fsync(fd)
+
+    monkeypatch.setattr(os, "fsync", observe)
+    assert ProofFeedbackStore(store.root).put(record) is False
+    assert calls == list(watched)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="requires POSIX directory fsync")
+def test_store_does_not_open_directory_above_output_filesystem(tmp_path, monkeypatch):
+    store = ProofFeedbackStore(tmp_path / "mounted" / "history")
+    store.records_path.mkdir(parents=True)
+    record = _trusted_record()
+    observed_boundary = tmp_path.resolve()
+    path_stat = Path.stat
+    os_open = os.open
+
+    def with_boundary(path, *args, **kwargs):
+        info = path_stat(path, *args, **kwargs)
+        if path == observed_boundary:
+            return SimpleNamespace(st_dev=info.st_dev + 1)
+        return info
+
+    def deny_outside_filesystem(path, *args, **kwargs):
+        if Path(path) == observed_boundary:
+            raise PermissionError("directory outside the feedback filesystem")
+        return os_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", with_boundary)
+    monkeypatch.setattr(os, "open", deny_outside_filesystem)
+    assert store.put(record) is True
+    assert store.get(record.record_id) == record
 
 
 def test_feedback_export_preserves_previous_replay_when_record_content_changed(tmp_path) -> None:

@@ -1653,6 +1653,27 @@ class ProofFeedbackReplay:
         return payload
 
 
+def _sync_feedback_directories(path: Path) -> None:
+    if os.name == "nt":
+        return  # Windows does not expose directory fsync through os.open.
+    # Existence alone cannot tell us which ancestors a concurrent writer or a
+    # failed attempt created. Sync through the root of the output filesystem.
+    directory = path.resolve(strict=True)
+    device = None
+    for ancestor in (directory, *directory.parents):
+        if device is not None and ancestor.stat().st_dev != device:
+            break
+        descriptor = os.open(ancestor, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+        try:
+            current_device = os.fstat(descriptor).st_dev
+            if device is not None and current_device != device:
+                break
+            os.fsync(descriptor)
+            device = current_device
+        finally:
+            os.close(descriptor)
+
+
 class ProofFeedbackStore:
     """Filesystem content-addressed store with atomic idempotent writes."""
 
@@ -1679,6 +1700,8 @@ class ProofFeedbackStore:
             existing = path.read_bytes()
             if existing != encoded:
                 raise ProofFeedbackIntegrityError(f"content-address collision at {path}")
+            # An earlier writer may have published the name before its sync failed.
+            _sync_feedback_directories(self.records_path)
             return False
         descriptor, temporary_name = tempfile.mkstemp(
             prefix=".proof-feedback-", suffix=".tmp", dir=self.records_path
@@ -1695,13 +1718,16 @@ class ProofFeedbackStore:
             except FileExistsError:
                 if path.read_bytes() != encoded:
                     raise ProofFeedbackIntegrityError(f"content-address collision at {path}")
-                return False
-            return True
+                created = False
+            else:
+                created = True
         finally:
             try:
                 os.unlink(temporary_name)
             except FileNotFoundError:
                 pass
+        _sync_feedback_directories(self.records_path)
+        return created
 
     def put_many(self, records: Iterable[LegalIRProofFeedbackRecord]) -> int:
         return sum(1 for record in records if self.put(record))
@@ -1749,26 +1775,7 @@ class ProofFeedbackStore:
         trusted_only: bool = False,
     ) -> ProofFeedbackReplay:
         replay = self.replay(partition=partition, versions=versions, trusted_only=trusted_only)
-        destination = Path(path)
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        descriptor, temporary_name = tempfile.mkstemp(
-            prefix=f".{destination.name}.", suffix=".tmp", dir=destination.parent
-        )
-        try:
-            with os.fdopen(descriptor, "w", encoding="utf-8", newline="\n") as handle:
-                for record in replay.records:
-                    handle.write(canonical_proof_feedback_json(record.to_dict()))
-                    handle.write("\n")
-                handle.flush()
-                os.fsync(handle.fileno())
-            os.replace(temporary_name, destination)
-            temporary_name = ""
-        finally:
-            if temporary_name:
-                try:
-                    os.unlink(temporary_name)
-                except FileNotFoundError:
-                    pass
+        _write_feedback_replay(Path(path), replay)
         return replay
 
     def import_jsonl(self, path: str | os.PathLike[str]) -> ProofFeedbackReplay:
@@ -1809,7 +1816,11 @@ def write_proof_feedback_jsonl(
     path: str | os.PathLike[str], records: Iterable[LegalIRProofFeedbackRecord]
 ) -> ProofFeedbackReplay:
     replay = ProofFeedbackReplay.create(records)
-    destination = Path(path)
+    _write_feedback_replay(Path(path), replay)
+    return replay
+
+
+def _write_feedback_replay(destination: Path, replay: ProofFeedbackReplay) -> None:
     destination.parent.mkdir(parents=True, exist_ok=True)
     descriptor, temporary_name = tempfile.mkstemp(
         prefix=f".{destination.name}.", suffix=".tmp", dir=destination.parent
@@ -1823,13 +1834,13 @@ def write_proof_feedback_jsonl(
             os.fsync(handle.fileno())
         os.replace(temporary_name, destination)
         temporary_name = ""
+        _sync_feedback_directories(destination.parent)
     finally:
         if temporary_name:
             try:
                 os.unlink(temporary_name)
             except FileNotFoundError:
                 pass
-    return replay
 
 
 __all__ = [

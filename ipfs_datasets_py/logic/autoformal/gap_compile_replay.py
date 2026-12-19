@@ -8,6 +8,7 @@ one open supervisor goal per failure class.
 from __future__ import annotations
 
 import hashlib
+from copy import deepcopy
 from typing import Any, Callable, Mapping, NamedTuple, Sequence
 
 
@@ -95,7 +96,7 @@ class FailureClassLedger:
                 "goal_id": f"AFTD-GCR{digest[:12]}",
                 "legal_ids": [],
                 "members": set(),
-                "repair": dict(row.get("repair") or {}),
+                "repair": deepcopy(dict(row.get("repair") or {})),
                 "source_span_id": f"compile-replay-{digest[:32]}",
                 "task_id": f"AFTD-CR-{digest[:20]}",
             }
@@ -151,7 +152,7 @@ class FailureClassLedger:
                 "legal_ids": legal_ids[:_EXAMPLE_LIMIT],
                 "member_count": int(item.get("member_count") or len(spans)),
                 "members": set(spans),
-                "repair": dict(item.get("repair") or {}),
+                "repair": deepcopy(dict(item.get("repair") or {})),
                 "source_span_id": str(item.get("source_span_id") or f"compile-replay-{digest[:32]}"),
                 "task_id": str(item.get("task_id") or f"AFTD-CR-{digest[:20]}"),
             }
@@ -172,7 +173,7 @@ class FailureClassLedger:
                     "legal_ids": list(entry["legal_ids"]),
                     "member_count": int(entry.get("member_count") or len(entry["members"])),
                     "citations": list((entry.get("repair") or {}).get("citations") or []),
-                    "repair": dict(entry.get("repair") or {}),
+                    "repair": deepcopy(dict(entry.get("repair") or {})),
                     "source_span_id": entry["source_span_id"],
                     "task_id": entry["task_id"],
                     "wrote_compiler": False,
@@ -240,16 +241,26 @@ def _replay(
     capture: Callable[[str], Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
     from .repair_report import repair_report
-    from .span_agreement import compilation_gap_reason
+    from .span_agreement import compilation_gap_reason, measured_decode
 
     source = span.text
-    captured = dict(capture(source) or {}) if capture is not None else {}
-    output = str(captured.get("decoded_text") or reconstruct(source) or "")
-    result = dict(compile_one(output) or {})
+    captured = deepcopy(dict(capture(source) or {})) if capture is not None else {}
+    # A saved preview can end before a condition or a second clause.
+    # Only a capture with no decode fields delegates to the reconstructor.
+    if any(key in captured for key in ("decoded_text", "decoded_text_measured", "decoded_truncated")):
+        output = measured_decode(captured)
+    else:
+        output = reconstruct(source)
+    if isinstance(output, str) and output.strip():
+        result = dict(compile_one(output) or {})
+    else:
+        output = ""
+        result = {"compiler_status": "not_run_missing_decode", "reason": "missing_decoded_text"}
     status = str(result.get("compiler_status") or result.get("status") or "")
     reason = compilation_gap_reason(result)
     compiled = not reason
-    repair = repair_report(compiler={**result, "reason": reason}, autoencoder=captured)
+    # A compiler may reuse a nested rule buffer on its next call.
+    repair = deepcopy(repair_report(compiler={**result, "reason": reason}, autoencoder=captured))
     repair["replay_source"] = dict(span.identity)
     row = {
         **span.identity,
@@ -360,9 +371,9 @@ def replay_gaps(
     ledger = goals if goals is not None else FailureClassLedger()
     selected = [_select_span(span) for span in spans]
     rows = [_replay(span, reconstruct, compile_one, ledger, capture=capture) for span in selected]
-    for row in rows:
-        if observe is not None:
-            observe(row)
+    if observe is not None:
+        for row in rows:
+            observe(deepcopy(row))
     compiled = sum(1 for row in rows if row["compiled"])
     return {
         "admitted": False,
