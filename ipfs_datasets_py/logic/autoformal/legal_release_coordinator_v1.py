@@ -4251,6 +4251,99 @@ def _source_bound_modal_request_fields(request, compiled, opened):
     }
 
 
+_SOURCE_BOUND_MULTI_USE_APPLICATION_PROFILE = "nested-multi-use-whole-norm-definition-expansion/v1"
+
+
+def _source_bound_native_component_profiles(instance_identity_profile, definition_application_profile, *, physical):
+    supported = (("whole-norm-definition-expansion/v1", "modal-whole-norm-definition-expansion/v1")
+        if physical else ("whole-norm-definition-expansion/v1", "nested-whole-norm-definition-expansion/v1",
+                          _SOURCE_BOUND_MULTI_USE_APPLICATION_PROFILE))
+    _need(type(instance_identity_profile) is str and instance_identity_profile == "reviewed-source-use/v1"
+          and type(definition_application_profile) is str and definition_application_profile in supported,
+          "source-bound component requires the joint source-use whole-norm profile")
+    return {"instance_identity_profile": instance_identity_profile,
+            "definition_application_profile": definition_application_profile}
+
+
+def _reviewed_multi_use_component_application_scope(manifest, graph, opened, receipt):
+    """Project signed application lineage from the independently joined Native inputs."""
+    keys = ("definition_application_profile", "definition_applications", "definition_application_obligations",
+            "selection", "theorem_bindings")
+    _need(manifest.get("definition_application_profile") == _SOURCE_BOUND_MULTI_USE_APPLICATION_PROFILE
+          and all(key in manifest and manifest[key] == opened.get(key) == receipt.get(key) for key in keys),
+          "multi-use observation differs from the exact executed application binding")
+    selection = manifest["selection"]
+    uses = graph["definition_use_records"]
+    use_cids = [row["record_cid"] for row in uses]
+    _need(uses == selection["definition_use_records"]
+          and use_cids == manifest["upstream_manifest"]["definition_use_record_cids"]
+          == opened.get("definition_use_record_cids") == receipt.get("definition_use_record_cids")
+          and len(set(use_cids)) == len(use_cids),
+          "multi-use observation requires the exact ordered signed graph use records")
+    use_by_cid = {row["record_cid"]: row for row in uses}
+    governing = selection["governing_edge"]
+    _need(any(row["record_cid"] == governing["record_cid"] and row["relation"] == "USES_DEFINITION"
+              for row in graph["graph"]["edges"]), "multi-use observation requires the original governing edge")
+
+    occurrence_declarations = {}
+    theorem_by_name = {}
+    for entry in manifest["theorem_bindings"]:
+        name, binding = entry["theorem"], entry["binding"]
+        theorem_by_name[name] = binding
+        if binding["kind"] == "exact_reviewed_head_occurrence_with_source":
+            occurrence_declarations.setdefault(binding["definition_use_record_cid"], []).append(
+                (binding["source_typed_path"], name))
+
+    applications = manifest["definition_applications"]
+    declarations = manifest["definition_application_obligations"]
+    _need(len(declarations) == 2 * len(applications) and declarations and len(set(declarations)) == len(declarations),
+          "multi-use observation requires two checked declarations for each application group")
+    groups = []
+    seen_uses = []
+    seen_edges = []
+    for group, exact, conditional in zip(applications, declarations[::2], declarations[1::2], strict=True):
+        unit_id = group["unit_id"]
+        _need(theorem_by_name.get(exact, {}).get("kind") == "whole_norm_expansion_source_exact"
+              and theorem_by_name.get(conditional, {}).get("kind") == "whole_norm_definition_expansion"
+              and theorem_by_name[exact]["unit_id"] == theorem_by_name[conditional]["unit_id"] == unit_id,
+              "multi-use checked declarations belong to another source unit")
+        steps = []
+        for step in group["applications"]:
+            if "definition_use_record_cid" in step:
+                key = "definition_use_record_cid"
+                cid = step[key]
+                evidence = use_by_cid.get(cid)
+                seen_uses.append(cid)
+                witnesses = occurrence_declarations.get(cid, [])
+                _need([path for path, _ in witnesses] == step["target_typed_paths"],
+                      "multi-use observation differs from the checked occurrence paths")
+            else:
+                key = "definition_edge_cid"
+                cid = step[key]
+                evidence = governing["use"] if cid == governing["record_cid"] else None
+                seen_edges.append(cid)
+                witnesses = []
+            _need(evidence is not None and evidence["use_unit_id"] == unit_id
+                  and evidence["definition_unit_id"] == step["definition_unit_id"]
+                  and evidence["target_typed_paths"] == step["target_typed_paths"],
+                  "multi-use application differs from its exact signed use or governing edge")
+            steps.append({key: cid, "source_occurrence_cid": evidence["use_occurrence_cid"],
+                **{field: step[field] for field in (
+                    "definition_unit_id", "target_typed_paths", "definition_typed_expression_sha256",
+                    "original_typed_expression_sha256", "expanded_typed_expression_sha256")},
+                "occurrence_declarations": [name for _, name in witnesses]})
+        _need([step["definition_use_record_cid"] for step in steps if "definition_use_record_cid" in step]
+              == [row["record_cid"] for row in uses if row["use_unit_id"] == unit_id],
+              "multi-use application order differs from the signed norm use order")
+        groups.append({"unit_id": unit_id, "declarations": [exact, conditional], "uses": steps})
+    _need(len(seen_uses) == len(use_cids) and set(seen_uses) == set(use_cids)
+          and seen_edges == [governing["record_cid"]],
+          "multi-use observation must retain every signed use and the governing edge")
+    return {"definition_application_profile": _SOURCE_BOUND_MULTI_USE_APPLICATION_PROFILE,
+            "definition_applications_sha256": hashlib.sha256(_canonical(applications)).hexdigest(),
+            "definition_use_record_cids": use_cids, "checked_definition_applications": groups}
+
+
 def observe_reviewed_source_bound_native_component_v1(
         handle, packet_files, realization, preservation, graph, admission, *args,
         current_review, expected_compiled_artifact_sha256s, expected_receipt_sha256,
@@ -4313,10 +4406,9 @@ def observe_reviewed_source_bound_native_component_v1(
         expected_physical_request_sha256=expected_physical_request_sha256) if physical else {})
     native._live_entry_guard(reviewed_version)
     entry = native._live_handle_entry(handle, reviewed_version=reviewed_version, **profiles)
-    _need(instance_identity_profile == "reviewed-source-use/v1"
-          and (physical_modal or definition_application_profile in (
-              "whole-norm-definition-expansion/v1", "nested-whole-norm-definition-expansion/v1")),
-          "source-bound component requires the joint source-use whole-norm profile")
+    profiles = _source_bound_native_component_profiles(instance_identity_profile, definition_application_profile,
+        physical=physical)
+    multi_use = definition_application_profile == _SOURCE_BOUND_MULTI_USE_APPLICATION_PROFILE
     binary_pins = contracts.clone_json(expected_binary_sha256)
     packet_reader = native._reviewed_physical_retained_packet_v2 if physical else native._reviewed_retained_packet
     contents, inventory = packet_reader(packet_files)
@@ -4339,6 +4431,8 @@ def observe_reviewed_source_bound_native_component_v1(
         if modal_plan is not None:
             return (*base, _replay_source_bound_modal_request, _source_bound_modal_request_fields,
                     native._physical_whole_norm_request_wire, native._live_check_module_bindings)
+        if multi_use:
+            return (*base, _reviewed_multi_use_component_application_scope)
         return base
 
     # Bind the fixture label to the very admission checked by current review.
@@ -4402,6 +4496,22 @@ def observe_reviewed_source_bound_native_component_v1(
     coverage = delegates[2](project, opened, receipt, artifact_pins, admission["formal_assumptions"])
     _need(coverage["toolchain"] == toolchain and receipt["binary_sha256"] == binary_pins,
           "whole-project compiler differs from the independent pins")
+    application_scope = {}
+    if multi_use:
+        application_scope = delegates[6](manifest, graph, opened, receipt)
+        checked_names = []
+        for group in application_scope["checked_definition_applications"]:
+            checked_names.extend(group["declarations"])
+            for use in group["uses"]:
+                checked_names.extend(use["occurrence_declarations"])
+        modules = {name.rpartition(".")[0] for name in checked_names}
+        _need(len(modules) == 1 and set(checked_names) <= {row["declaration"] for row in coverage["obligations"]},
+              "multi-use applications require one exact checked realization module")
+        path = "compiled/" + next(iter(modules)).replace(".", "/") + ".olean"
+        artifact = next((row for row in coverage["compiled_artifacts"] if row["path"] == path), None)
+        _need(artifact is not None, "multi-use applications require their exact compiled realization artifact")
+        application_scope.update(definition_application_compiled_artifact=artifact,
+                                 fixture_only=reviewed_admission["fixture_only"])
     commitments = {key.removeprefix("expected_"): value for key, value in input_pins.items()}
     if physical:
         _need(opened["physical_context"]["physical_request_sha256"] == expected_physical_request_sha256
@@ -4427,7 +4537,7 @@ def observe_reviewed_source_bound_native_component_v1(
     compiled = contracts.seal_record({
         "schema": ("legal-corpus-source-bound-physical-checked-whole-project-observation/v1" if physical
                    else "legal-corpus-source-bound-checked-whole-project-observation/v1"),
-        **commitments, **coverage, **modal_scope,
+        **commitments, **coverage, **modal_scope, **application_scope,
         "bound_component_identity": opened["bound_component_identity"],
         "ordered_unit_ids": [row["unit_id"] for row in opened["units"]],
         "definition_application_obligations": opened["definition_application_obligations"],
@@ -5143,7 +5253,8 @@ _JOIN_LOADED_OWNER_GUARD_V1 = _joined_owner_contracts_v1._capture_loaded_owner_g
         "CLOSURE_REQUEST_SCHEMA_V3", "CLOSURE_SCHEMA_V3", "CLOSURE_PROFILE_V3",
         "CLOSURE_REQUEST_SCHEMA_V4", "CLOSURE_SCHEMA_V4", "CLOSURE_PROFILE_V4",
         "_BYTE_REQUEST_SCHEMA_V4", "_BYTE_SCHEMA_V4", "_BYTE_PROFILE_V4",
-        "REVIEWED_PHYSICAL_CROSSWALK_SCHEMA", "REVIEWED_DUAL_VIEW_CROSSWALK_SCHEMA",
+        "_SOURCE_BOUND_MULTI_USE_APPLICATION_PROFILE", "REVIEWED_PHYSICAL_CROSSWALK_SCHEMA",
+        "REVIEWED_DUAL_VIEW_CROSSWALK_SCHEMA",
         "REVIEWED_DUAL_VIEW_CROSSWALK_PROFILE", "REVIEWED_PHYSICAL_CROSSWALK_PROFILE", "CLOSURE_PROFILE_V3_DIRECT", "_BYTE_PROFILE_V3_DIRECT", "_BYTE_REQUEST_SCHEMA_V3", "_BYTE_SCHEMA_V3", "_BYTE_PROFILE_V3", "NATIVE_PACKET_INDEX_SCHEMA_V3", "NATIVE_PACKET_INDEX_PROFILE_V3", "NATIVE_PACKET_CODEC_V3", 'CLOSURE_PARENT_PROFILE_V3', '_BYTE_PARENT_PROFILE_V3'),
     alias_names=("hashlib", "json", "Path", "_sys", "_types", "__builtins__", "__loader__", "__spec__",
         "_joined_owner_contracts_v1", "_joined_law_owner_v1", "_joined_coordinate_owner_v1",

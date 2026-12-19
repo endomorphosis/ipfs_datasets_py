@@ -1505,7 +1505,15 @@ one complete execution contract. The contract retains the signed use
 order, all application steps, the governing edge, and the original source
 history. Any change to that binding invalidates the project. Warm reuse
 preserves the recorded theorem observations under the exact same binding.
-Physical and release selectors retain their existing profiles.
+
+The local source-bound component observer accepts the same explicit
+profile after reopening the issued Native V2 handle and rechecking
+current review. It retains the signed use records, source occurrences,
+typed paths, and expression commitments in each application group. Its
+declarations link to the independently pinned realization artifact.
+The governing edge remains distinct from the direct norm uses. The
+observation is conditional evidence. Physical corpus export and release
+admission retain their existing profiles.
 
 ## Check the source used by admission and evaluation
 

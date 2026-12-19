@@ -15,7 +15,7 @@ validation rebuilt the project and refused altered application custody.
 The four-unit project emits 38 obligations under the limit of 40.
 The test for installed Lean selects the existing admitted compiler route.
 Its tool and resource admission are separate from software validation.
-Physical and release selection remain on the existing profiles.
+Physical corpus export and release admission keep their existing selections.
 
 The source-bound V2 incremental builder accepts the same multi-use
 profile. Its single execution contract binds both signed uses, the full
@@ -23,6 +23,15 @@ application order and the governing-definition edge to every module
 recipe. An exact warm build can reuse the recorded observations. A
 changed complete binding requires recompilation. Cached observations
 grant no fresh compiler, legal, or release authority.
+
+The local V2 component observer now accepts the multi-use profile.
+After the original same-thread Native handle and current review are
+checked, the observer can link each signed use and typed path to its
+checked declaration and the compiled realization artifact. The
+governing edge and the full application digest remain in the evidence.
+Software checks exercise both signed orders and refuse substituted or
+missing use records and unissued handles. The installed Lean cases
+exercise the actual observation after an admitted build.
 
 ## Reproduce a source-boundary retry
 

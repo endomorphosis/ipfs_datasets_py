@@ -9712,9 +9712,10 @@ def test_reviewed_source_bound_nested_realization_keeps_two_signed_uses_in_one_d
 def test_source_bound_multi_use_installed_lean_checks_all38(
         bound_norm_installed_lake, tmp_path, record_physical_build, reverse_duty_uses):
     from ipfs_datasets_py.logic.autoformal import legal_corpus_shared_lake as shared
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
 
     executable, binary_pins = bound_norm_installed_lake
-    operands, options, _ = _source_bound_multi_use_realization_inputs(
+    operands, options, direct_uses = _source_bound_multi_use_realization_inputs(
         tmp_path, reverse_duty_uses=reverse_duty_uses)
     preservation, _, admission = operands[:3]
     assert admission["fixture_only"] is True
@@ -9769,6 +9770,34 @@ def test_source_bound_multi_use_installed_lean_checks_all38(
     for record in (receipt, live):
         assert record["training_mask"] == record["evaluation_gold_mask"] == 0
         assert not any(record["authority"].values())
+    current_review = _source_bound_release_review_options(options)
+    report = release.observe_reviewed_source_bound_native_component_v1(
+        handle, packet, preparation, *operands, **options, current_review=current_review,
+        expected_compiled_artifact_sha256s={path: sha(bodies[path]) for path in artifacts.values()},
+        expected_receipt_sha256=receipt_sha, expected_packet_sha256=packet_sha, expected_binary_sha256=binary_pins)
+    checked = report["checked_whole_project_observation"]
+    review = report["current_review_observation"]
+    _assert_source_bound_multi_use_release_scope(checked, manifest, direct_uses)
+    assert report["native_opening"] == live
+    assert checked["current_review_observation_cid"] == review["record_cid"]
+    assert checked["live_result_cid"] == live["record_cid"]
+    assert checked["retained_receipt_sha256"] == receipt_sha and checked["retained_packet_sha256"] == packet_sha
+    assert checked["bound_component_identity"] == review["bound_component_identity"] == live["bound_component_identity"]
+    assert review["at_time_utc"] == current_review["at_time_utc"]
+    assert review["caller_observation_sha256"] == sha(canonical(current_review))
+    assert checked["compiled_modules"] == modules
+    assert checked["obligations"] == [{"declaration": name, "axiom_dependencies": []} for name in obligations]
+    application_module = manifest["definition_application_obligations"][0].rpartition(".")[0]
+    application_path = "compiled/" + application_module.replace(".", "/") + ".olean"
+    assert checked["definition_application_compiled_artifact"] == {
+        "path": application_path, "bytes": len(bodies[application_path]), "sha256": sha(bodies[application_path]),
+    }
+    assert checked["fixture_only"] is True
+    assert checked["checked_under_explicit_hypotheses"] is True
+    assert checked["proof_receipt_issued"] is checked["proof_authority"] is False
+    assert report["fixture_only"] is True
+    assert report["release_ready"] is report["admitted"] is report["Lean_admitted"] is False
+    assert report["training_mask"] == report["evaluation_gold_mask"] == 0
     record_physical_build(receipt_sha)
 
 
@@ -9787,3 +9816,131 @@ def test_multi_use_definition_packets_require_nonphysical_source_bound_source_us
                   native.reviewed_physical_definition_realization_packet_sha256_v2):
         with pytest.raises(ValueError, match="source-bound"):
             other(packet, **profiles)
+
+
+@pytest.mark.parametrize(("physical", "identity", "application", "allowed"), [
+    (False, "reviewed-source-use/v1", "whole-norm-definition-expansion/v1", True),
+    (False, "reviewed-source-use/v1", "nested-whole-norm-definition-expansion/v1", True),
+    (False, "reviewed-source-use/v1", "nested-multi-use-whole-norm-definition-expansion/v1", True),
+    (True, "reviewed-source-use/v1", "whole-norm-definition-expansion/v1", True),
+    (True, "reviewed-source-use/v1", "modal-whole-norm-definition-expansion/v1", True),
+    (False, "reviewed-source-use/v1", "modal-whole-norm-definition-expansion/v1", False),
+    (True, "reviewed-source-use/v1", "nested-multi-use-whole-norm-definition-expansion/v1", False),
+    (True, "reviewed-source-use/v1", "nested-whole-norm-definition-expansion/v1", False),
+    (False, None, "nested-multi-use-whole-norm-definition-expansion/v1", False),
+    (False, "reviewed-source-use/v1", "unknown-definition-application/v1", False),
+])
+def test_source_bound_component_observation_requires_exact_profile(physical, identity, application, allowed):
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+
+    select = release._source_bound_native_component_profiles
+    if allowed:
+        assert select(identity, application, physical=physical) == {
+            "instance_identity_profile": identity, "definition_application_profile": application,
+        }
+    else:
+        with pytest.raises(release.ReleaseCoordinatorError):
+            select(identity, application, physical=physical)
+
+
+def _assert_source_bound_multi_use_release_scope(scope, manifest, direct_uses):
+    assert scope["definition_application_profile"] == manifest["definition_application_profile"]
+    assert scope["definition_applications_sha256"] == sha(canonical(manifest["definition_applications"]))
+    assert scope["definition_use_record_cids"] == manifest["upstream_manifest"]["definition_use_record_cids"]
+    groups = scope["checked_definition_applications"]
+    assert [group["unit_id"] for group in groups] == [group["unit_id"] for group in manifest["definition_applications"]]
+    assert [name for group in groups for name in group["declarations"]] == manifest["definition_application_obligations"]
+    witnesses = manifest["theorem_bindings"]
+    for group, expected in zip(groups, manifest["definition_applications"], strict=True):
+        assert set(group) == {"unit_id", "declarations", "uses"}
+        for use, application in zip(group["uses"], expected["applications"], strict=True):
+            common = ("definition_unit_id", "target_typed_paths", "definition_typed_expression_sha256",
+                      "original_typed_expression_sha256", "expanded_typed_expression_sha256")
+            for key in common:
+                assert use[key] == application[key]
+            if "definition_use_record_cid" in application:
+                identity = use["definition_use_record_cid"]
+                assert identity == application["definition_use_record_cid"]
+                occurrence_by_path = {
+                    row["binding"]["typed_path"]: row["theorem"] for row in witnesses
+                    if row["binding"]["kind"] == "exact_reviewed_head_occurrence_with_source"
+                    and row["binding"]["definition_use_record_cid"] == identity
+                }
+                assert use["occurrence_declarations"] == [occurrence_by_path[path] for path in use["target_typed_paths"]]
+            else:
+                assert use["definition_edge_cid"] == application["definition_edge_cid"]
+                assert "definition_use_record_cid" not in use
+                assert use["source_occurrence_cid"] == manifest["selection"]["governing_edge"]["use"]["use_occurrence_cid"]
+    duty, = [group for group in groups if group["unit_id"] == direct_uses[0]["use_unit_id"]]
+    assert len(duty["uses"]) == 2
+    assert [(use["definition_use_record_cid"], use["target_typed_paths"], use["source_occurrence_cid"])
+            for use in duty["uses"]] == [
+        (row["record_cid"], row["target_typed_paths"], row["use_occurrence_cid"]) for row in direct_uses]
+
+
+@pytest.mark.parametrize("reverse_duty_uses", [False, True], ids=["review-order", "reversed-review-order"])
+def test_source_bound_multi_use_component_observation_joins_both_signed_uses_without_minting_authority(
+        tmp_path, reverse_duty_uses):
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_shared_lake as shared
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+
+    operands, options, direct_uses = _source_bound_multi_use_realization_inputs(
+        tmp_path, reverse_duty_uses=reverse_duty_uses)
+    preservation, graph, admission = operands[:3]
+    profile = {
+        "instance_identity_profile": options["instance_identity_profile"],
+        "definition_application_profile": shared.REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE,
+    }
+    options = options | profile | {"expected_preservation_sha256": shared.reviewed_preservation_corpus_sha256(preservation)}
+    preparation = shared.prepare_reviewed_source_bound_definition_realization_corpus_v2(*operands, **options)
+    manifest = preparation.to_dict()
+    options["expected_realization_sha256"] = shared.reviewed_preservation_corpus_sha256(preparation)
+    # These are the Native owner's ordinary binding fields. No execution or
+    # live-handle claims are supplied to the pure release projection.
+    binding = native._reviewed_source_bound_definition_realization_receipt_binding(manifest, admission, **profile)
+    independent = deepcopy(binding)
+    project = release._reviewed_multi_use_component_application_scope
+    scope = project(manifest, graph, binding, independent)
+    assert set(scope) == {
+        "definition_application_profile", "definition_applications_sha256",
+        "definition_use_record_cids", "checked_definition_applications",
+    }
+    _assert_source_bound_multi_use_release_scope(scope, manifest, direct_uses)
+    if reverse_duty_uses:
+        return
+
+    substituted = deepcopy(binding)
+    first, second = substituted["definition_applications"][1]["applications"]
+    second["definition_use_record_cid"] = first["definition_use_record_cid"]
+    for opened, retained in ((substituted, independent), (substituted, substituted)):
+        with pytest.raises(release.ReleaseCoordinatorError):
+            project(manifest, graph, opened, retained)
+
+    dropped = deepcopy(graph)
+    dropped["definition_use_records"] = [row for row in dropped["definition_use_records"]
+                                         if row["record_cid"] != direct_uses[1]["record_cid"]]
+    with pytest.raises(release.ReleaseCoordinatorError):
+        project(manifest, dropped, binding, independent)
+    reordered = deepcopy(binding)
+    reordered["definition_applications"][1]["applications"].reverse()
+    with pytest.raises(release.ReleaseCoordinatorError):
+        project(manifest, graph, binding, reordered)
+
+    unavailable = object()
+    pin = sha(b"unused independent input for an unissued-handle refusal")
+    path = "compiled/" + manifest["expected_modules"][0].replace(".", "/") + ".olean"
+    review_options = options | {
+        "current_review": _source_bound_release_review_options(options),
+        "expected_compiled_artifact_sha256s": {path: pin},
+        "expected_receipt_sha256": pin,
+        "expected_packet_sha256": pin,
+        "expected_binary_sha256": {"/fixture/lean": pin, "/fixture/lake": pin},
+    }
+    with pytest.raises(ValueError, match="live success handle was not issued by this process and native thread"):
+        release.observe_reviewed_source_bound_native_component_v1(
+            unavailable, unavailable, preparation, *operands, **review_options)
+    physical = b"unopened fictional physical request"
+    with pytest.raises(ValueError, match="multi-use application requires a nonphysical source-bound live handle"):
+        release.observe_reviewed_source_bound_native_component_v1(
+            unavailable, unavailable, preparation, *operands, **review_options,
+            physical_request_raw=physical, expected_physical_request_sha256=sha(physical))
