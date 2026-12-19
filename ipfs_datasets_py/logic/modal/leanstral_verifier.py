@@ -13,6 +13,7 @@ import inspect
 import json
 import re
 import time
+from copy import deepcopy
 from dataclasses import asdict, dataclass, field, is_dataclass, replace
 from enum import Enum
 from functools import cached_property
@@ -77,6 +78,7 @@ from .leanstral import (
     _leanstral_logic_predicate_heads,
     _logic_family_candidate_rejection_reason,
     _obligation_contract_id,
+    _proposal_binding_rejection_reasons,
     _typed_logic_rejection_reason,
     sanitize_leanstral_failure_branch_candidates,
     validate_leanstral_failure_branch_candidate,
@@ -287,7 +289,7 @@ class LeanstralAuditVerificationResult:
 
 @dataclass(frozen=True)
 class LeanstralHammerVerifierConfig:
-    """Controls deterministic and hammer checks for drafted logic candidates."""
+    """Controls draft acceptance. Trust always needs proof of every selected goal."""
 
     hammer_config: LegalIRHammerConfig = field(default_factory=LegalIRHammerConfig)
     require_hammer_proof: bool = True
@@ -398,14 +400,20 @@ class LeanstralHammerCandidateVerifier:
                 trusted=False,
                 reasons=("invalid_leanstral_proposal",),
             )
-        if proposal.task_id != task.task_id:
+        binding_errors = _proposal_binding_rejection_reasons(task, proposal)
+        if binding_errors:
             return LeanstralHammerVerificationReport(
                 task_id=task.task_id,
                 proposal_task_id=proposal.task_id,
                 accepted=False,
                 trusted=False,
-                reasons=("task_id_mismatch",),
+                reasons=tuple(binding_errors),
             )
+
+        # A reconstruction callback can edit the caller's nested dictionaries,
+        # including drafts and obligations we have yet to visit.
+        task = deepcopy(task)
+        drafts = deepcopy(proposal.drafted_logic_candidates)
         results = [
             self._verify_candidate(
                 task,
@@ -413,7 +421,7 @@ class LeanstralHammerCandidateVerifier:
                 index=index,
                 sample_or_document=sample_or_document,
             )
-            for index, candidate in enumerate(proposal.drafted_logic_candidates, start=1)
+            for index, candidate in enumerate(drafts, start=1)
         ]
         if not results:
             return LeanstralHammerVerificationReport(
@@ -526,20 +534,21 @@ class LeanstralHammerCandidateVerifier:
                 if reason
             )
         )
-        proof_accepted = (
-            hammer_report.trusted_count == hammer_report.obligation_count
-            if self.config.require_hammer_proof
-            else True
-        )
+        # The runner reports the population after applying max_obligations.
+        # A successful prefix can supply individual guidance, never whole-draft trust.
+        complete = hammer_report.obligation_count == len(selected_obligations)
+        trusted = complete and hammer_report.trusted_count == len(selected_obligations)
+        if not complete:
+            hammer_reasons += ("incomplete_hammer_obligation_coverage",)
         trusted_guidance = tuple(
             artifact.to_dict() for artifact in hammer_report.artifacts if artifact.trusted
         )
         return LeanstralHammerCandidateResult(
             candidate_index=index,
             candidate=dict(candidate),
-            accepted=proof_accepted,
-            trusted=proof_accepted,
-            reasons=() if proof_accepted else hammer_reasons or ("hammer_proof_failed",),
+            accepted=trusted or self.config.require_hammer_proof is False,
+            trusted=trusted,
+            reasons=() if trusted else hammer_reasons or ("hammer_proof_failed",),
             deterministic_checks=tuple(checks),
             hammer_report=hammer_report,
             verified_guidance=trusted_guidance,
@@ -1621,11 +1630,15 @@ def _candidate_obligations(
     )
     if not wanted:
         return ()
-    return tuple(
-        obligation
-        for obligation in obligations
-        if str(obligation.get("obligation_id") or "") in wanted
+    selected = tuple(
+        obligation for obligation in obligations
+        if isinstance(obligation.get("obligation_id"), str)
+        and obligation["obligation_id"] in wanted
     )
+    # A duplicate must not be able to stand in for a missing ID.
+    if len(selected) != len(wanted) or {row["obligation_id"] for row in selected} != wanted:
+        return ()
+    return selected
 
 
 def _string_sequence(value: Any) -> list[str]:

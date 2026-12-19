@@ -1849,6 +1849,8 @@ def _lir02_complete_case(tmp_path, owner, *, mixed=False, nested=False, unselect
         selected = choices[ordinal]
         old_context = records[selected["context_ref"]["record_cid"]]
         assert old_context["availability"] == "required_unavailable"
+        governing_definitions = {use["definition_unit_id"] for use in case["declaration"]["definition_uses"]
+                                 if use["use_unit_id"] == unit["unit_id"]}
         context = corpus_source.build_context_declaration(
             unit["occurrence"], expected_occurrence_cid=unit["occurrence"]["record_cid"],
             availability="declared_context", reason="Explicit fictional component context; declaration only.",
@@ -1856,7 +1858,9 @@ def _lir02_complete_case(tmp_path, owner, *, mixed=False, nested=False, unselect
                 {"record_cid": other["occurrence"]["record_cid"],
                  "record_kind": "source_occurrence", "purpose": requirement}
                 for requirement in old_context["missing_requirements"]
-                for other in case["declaration"]["units"]])
+                for other in case["declaration"]["units"]
+                if (requirement != "definition" or unit["kind"] != "norm"
+                    or other["unit_id"] in governing_definitions)])
         group = binding_report["records"][ordinals[ordinal]]
         unit_bindings.append({
             "unit_id": unit["unit_id"], "request_cid": group["request_cid"],
@@ -2960,6 +2964,47 @@ def test_bound_mixed_norm_component_replays_complete_current_v4_graph(
             expected_bound_component_inputs_sha256=bound_sha,
             **different_options,
         )
+
+
+@pytest.mark.parametrize("offered_reference", ["other-norm", "extra-norm", "definition-version"])
+def test_aligned_norm_context_requires_selected_definition_occurrence(
+        owner, lir02_complete_mixed_handoff_case, offered_reference):
+    from ipfs_datasets_py.logic.autoformal import corpus_source
+    from ipfs_datasets_py.logic.autoformal import legal_reviewed_norm_admission_v3 as admission
+    from tests.unit.logic.autoformal import test_legal_reviewed_norm_admission_v3 as mixed_fixture
+
+    case = lir02_complete_mixed_handoff_case
+    reviewed_case = case["case"]
+    mixed_fixture.assert_signatures_valid(reviewed_case)
+    reviewed = mixed_fixture.assess(admission, reviewed_case)
+    assert reviewed["fixture_only"] is reviewed["semantic_use_eligible"] is True
+    arguments = _lir02_arguments(case)
+
+    definition, first_use, other_use = arguments["norm_preparation_inputs"]["declaration"]["units"]
+    link = arguments["unit_bindings"][1]
+    assert link["unit_id"] == first_use["unit_id"]
+    uses = reviewed_case["declaration"]["definition_uses"]
+    assert {(use["definition_unit_id"], use["use_unit_id"]) for use in uses} == {
+        (definition["unit_id"], first_use["unit_id"]),
+        (definition["unit_id"], other_use["unit_id"]),
+    }
+    context = link["context_declaration"]
+    references = [ref for ref in context["context_references"] if ref["purpose"] != "definition"]
+    if offered_reference == "extra-norm":
+        references.append({"record_cid": definition["occurrence"]["record_cid"],
+                           "record_kind": "source_occurrence", "purpose": "definition"})
+    if offered_reference == "definition-version":
+        record, kind = definition["source_version"], "source_version"
+    else:
+        record, kind = other_use["occurrence"], "source_occurrence"
+    references.append({"record_cid": record["record_cid"], "record_kind": kind, "purpose": "definition"})
+    link["context_declaration"] = corpus_source.build_context_declaration(
+        first_use["occurrence"], expected_occurrence_cid=first_use["occurrence"]["record_cid"],
+        availability=context["availability"], reason=context["reason"], context_references=references)
+    arguments["expected_unit_bindings_sha256"] = _lir02_commit(arguments["unit_bindings"])
+
+    with pytest.raises(ValueError, match="aligned definition context differs from selected typed definition occurrences"):
+        _lir02_prepare_mixed(owner, arguments)
 
 
 @pytest.mark.parametrize("operation", ["build", "validate"])

@@ -756,7 +756,8 @@ def _reviewed_component_groups(components, bindings, admissions, rows, exposure,
     return assigned, groups
 
 
-def _reviewed_component_parent_memberships(receipts, rows, consumer, *, admission_version="v2"):
+def _reviewed_component_parent_memberships(receipts, rows, consumer, *, admission_version="v2",
+                                           expected_split_sha256=None):
     import hashlib
 
     admission_contract = _reviewed_cycle_contract(admission_version)
@@ -766,6 +767,7 @@ def _reviewed_component_parent_memberships(receipts, rows, consumer, *, admissio
                    "complete historical component receipt population required")
     memberships, identities = {}, set()
     by_id = {row["id"]: row for row in rows}
+    positions = {row_id: index for index, row_id in enumerate(by_id)}
     for component in receipts["components"]:
         _reviewed_closed(component, {"component_id", "row_ids", "admission_inputs_sha256", "receipt",
                          "component_split_guard"}, "historical component receipt")
@@ -779,6 +781,10 @@ def _reviewed_component_parent_memberships(receipts, rows, consumer, *, admissio
                        "historical per-component binding differs")
         _reviewed_need(all(type(key) is str and key in by_id and key not in memberships for key in members)
                        and len(set(members)) == len(members), "duplicate or foreign historical component rows")
+        if expected_split_sha256 is not None:
+            _reviewed_need(members == sorted(members, key=positions.__getitem__)
+                           and receipt["input_sha256s"].get("split_manifest") == expected_split_sha256,
+                           "historical component row order or split commitment differs")
         _reviewed_need(receipt["input_sha256s"]["rows"] == hashlib.sha256(
             _reviewed_wire([by_id[key] for key in members])).hexdigest(), "historical component row bytes differ")
         memberships.update(dict.fromkeys(members, identity))
@@ -1235,9 +1241,11 @@ def _stage_reviewed_cycle_inputs(registry, *, transition_kind, parent_artifact, 
                                and previous_history["parent_history_artifact"] == prior["history_artifact"]))
                            and parent_manifest == _reviewed_json(read_historical_artifact(prior["split_manifest_artifact"])),
                            "withdrawal predecessor content or lineage differs")
-            if prior_bound:
+            if parent_is_v3:
                 _reviewed_component_parent_memberships(prior["consumer_receipt"], prior_rows, consumer,
-                                                       admission_version=_admission_version)
+                    admission_version=_admission_version,
+                    expected_split_sha256=prior["split_manifest_artifact"]["sha256"])
+            if prior_bound:
                 _, _, parent_source_trust = _reviewed_staged_bound_components(
                     prior, read_historical_artifact, consumer)
             _reviewed_need(not any(parent["transition"][key] for key in ("retained", "added", "corrected")),
@@ -1258,7 +1266,8 @@ def _stage_reviewed_cycle_inputs(registry, *, transition_kind, parent_artifact, 
             prior_receipt = parent["consumer_receipt"]
             if parent_is_v3:
                 parent_components = _reviewed_component_parent_memberships(
-                    prior_receipt, parent_rows, consumer, admission_version=_admission_version)
+                    prior_receipt, parent_rows, consumer, admission_version=_admission_version,
+                    expected_split_sha256=parent["split_manifest_artifact"]["sha256"])
                 if parent_bound:
                     _, _, parent_source_trust = _reviewed_staged_bound_components(
                         parent, read_historical_artifact, consumer)
@@ -2299,9 +2308,11 @@ def _prepare_reviewed_decoder_training_inputs(registry, *, stage_artifact, expec
                                    and read_current_artifact(parent["split_manifest_artifact"])
                                        == read_current_artifact(prior["split_manifest_artifact"]),
                                    "historical withdrawal must retain its positive predecessor and frozen split")
-            if prior_source_bound:
+            if prior_source_bound or prior["schema"] in {REVIEWED_COMPONENT_CYCLE_SCHEMA, REVIEWED_MIXED_CYCLE_SCHEMA}:
                 _reviewed_component_parent_memberships(prior["consumer_receipt"], prior_rows, consumer,
-                                                       admission_version=_admission_version)
+                    admission_version=_admission_version,
+                    expected_split_sha256=prior["split_manifest_artifact"]["sha256"])
+            if prior_source_bound:
                 _, _, previous_source_trust = _reviewed_staged_bound_components(
                     prior, read_current_artifact, consumer, require=_reviewed_decoder_need)
             _reviewed_decoder_need(not any(parent["transition"][key] for key in ("retained", "added", "corrected")),
@@ -2319,7 +2330,8 @@ def _prepare_reviewed_decoder_training_inputs(registry, *, stage_artifact, expec
             withdrawn_at = _reviewed_withdrawal_time(parent["withdrawal_provenance"]["declared_at_utc"])
         if parent_source_bound and parent_rows:
             parent_bound_memberships = _reviewed_component_parent_memberships(
-                parent["consumer_receipt"], parent_rows, consumer, admission_version=_admission_version)
+                parent["consumer_receipt"], parent_rows, consumer, admission_version=_admission_version,
+                expected_split_sha256=parent["split_manifest_artifact"]["sha256"])
             _, _, previous_source_trust = _reviewed_staged_bound_components(
                 parent, read_current_artifact, consumer, require=_reviewed_decoder_need)
     guarded_history, records, guard = _reviewed_history(
@@ -2338,7 +2350,9 @@ def _prepare_reviewed_decoder_training_inputs(registry, *, stage_artifact, expec
             if parent_source_bound:
                 parent_memberships = parent_bound_memberships
             elif parent["schema"] in {REVIEWED_COMPONENT_CYCLE_SCHEMA, REVIEWED_MIXED_CYCLE_SCHEMA}:
-                parent_memberships = _reviewed_component_parent_memberships(parent["consumer_receipt"], parent_rows, consumer, admission_version=_admission_version)
+                parent_memberships = _reviewed_component_parent_memberships(
+                    parent["consumer_receipt"], parent_rows, consumer, admission_version=_admission_version,
+                    expected_split_sha256=parent["split_manifest_artifact"]["sha256"])
             else:
                 transport = _reviewed_json(read_current_artifact(parent["admission_transport_artifact"]))
                 _reviewed_decoder_need(transport["admission_inputs_sha256"] == parent["consumer_receipt"]["admission_inputs_sha256"],

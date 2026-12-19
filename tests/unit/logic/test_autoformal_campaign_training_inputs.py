@@ -4336,6 +4336,31 @@ def test_reviewed_mixed_cycle_v4_successor_retains_only_its_own_profile_lineage(
     assert data.registry.stage_calls == before
 
 
+@pytest.mark.parametrize("mismatch", ["row-order", "split-commitment"])
+def test_reviewed_mixed_cycle_v4_successor_checks_archived_parent_membership(tmp_path, mismatch):
+    data = _reviewed_mixed_cycle_fixture(tmp_path)
+    registry = data.registry
+    stage = _reviewed_doc(registry, data.kwargs["stage_artifact"])
+    component, = stage["consumer_receipt"]["components"]
+    receipt = component["receipt"]
+    if mismatch == "row-order":
+        rows = _reviewed_doc(registry, stage["rows_artifact"])
+        assert len(rows) > 1 and component["row_ids"] == [row["id"] for row in rows]
+        component["row_ids"].reverse()
+        receipt["rows"].reverse()
+        receipt["input_sha256s"]["rows"] = data.fixtures.digest(list(reversed(rows)))
+    else:
+        receipt["input_sha256s"]["split_manifest"] = "0" * 64
+    parent = _reviewed_decoder_put_json(registry, tmp_path / "repinned-parent.json", stage)
+    data.rows = data.options["successor_rows"]
+    options = _reviewed_successor_options(data, dict(data.options), registry, parent, tmp_path / "successor")
+    before = registry.stage_calls
+    with pytest.raises(ValueError, match="historical component row order or split commitment differs"):
+        inputs.stage_reviewed_mixed_cycle_inputs_v4(registry, **options)
+    assert registry.stage_calls == before
+    assert not options["output_directory"].exists()
+
+
 def _reviewed_mixed_cycle_rebind(data):
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_consumer_binding as consumer
     options, fixtures = data.options, data.fixtures

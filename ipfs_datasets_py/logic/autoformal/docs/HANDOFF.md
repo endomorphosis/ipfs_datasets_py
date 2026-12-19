@@ -1,5 +1,11 @@
 # Current handoff
 
+## Find a quoted definition by its training rank
+
+Use the [indexed definition guide](guides/uscode_source_coordinates.md#recover-a-quoted-definition-from-the-training-index) to reopen a passage, keep its competing readings and find the Lean files. The lookup joins 6,271 readings to 5,560 distinct intervals and points to 60 model checkpoints. The longer experiment selected the control without proof rewards. Neither experiment met the development thresholds. Preserve these checkpoints as experiments.
+
+Before reusing compact source receipts after a worker or span change, [preview both dependency chains](guides/legal_compact_content_source_binding_v1.md#follow-simultaneous-worker-and-span-changes). Match the producer, its callers and the original receipt separately.
+
 ## Preserve existing Hub destinations in large releases
 
 Follow the [shared outbox checks](OPERATIONS.md#verify-a-destination-missing-from-a-hub-summary).
@@ -10,6 +16,16 @@ The repaired worker checked the omitted paths at that revision, reused
 the exact file and refused the changed one. The remote comparison used
 an anonymous read-only client. Existing receipts and release names stay
 unchanged.
+
+## Check each goal selected by a draft
+
+For LIR-14 and LIR-22, use the [draft trust check](ARCHITECTURE.md#trust-for-a-drafted-hammer-candidate)
+when interpreting a Hammer report. The old verifier could mark a whole
+draft trusted after proving only the first of two goals or after a failed
+reconstruction with proof optional. Keep the individual receipts and
+recheck the full selection before crediting the draft. The local
+regressions use test backends and cover inconsistent task identities,
+missing and ambiguous goals, and caller edits during reconstruction.
 
 ## Recover the request behind a Lean registry receipt
 
@@ -13764,6 +13780,14 @@ Reviewed contrastive mask preparation checks already-enrolled sources of each co
 
 Current frozen decoder comparisons require unique source IDs across the complete prepared population before sealed references are opened. A matching corpus, checkpoint history and independently pinned output panels cannot qualify a training identity reused for challenge, held-out or transfer. Three previously accepted overlaps reproduced. Completed historical comparison formats keep their existing reporting scope.
 
+Successor staging and decoder preparation check archived component rows in their parent order and bind each receipt to the parent’s frozen split, including historical withdrawal predecessors. Two signed fictional controls reproduced acceptance of independently repinned parent discrepancies and now reject them before staging.
+
+Saved held-out comparisons replay each supplemental TRAIN row’s definition links to a retrieved example in the same reviewed component. The scorer refuses missing retrieval roots and disconnected evidence while preserving the full denominator for valid panels.
+
+V4 retained-corpus replay compares the archived formal assumptions with the independently replayed admission in grouped and non-grouped archives. Local signed fictional fixtures cover both matching and different assumptions.
+
+Aligned source-to-norm preparation now verifies that a normative unit's definition context names exactly the governing definition occurrences selected by its reviewed typed uses. Three pre-change false acceptances allowed another norm, an extraneous norm beside the correct occurrence, or a whole source-version reference. Twenty-five local signed-fictional cases passed, including complete V4 graph replay, official source handling, and both signed orders of the physical crosswalk and grouped preparation fixtures. Independent Title 10 legal review remains pending.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer
@@ -14535,3 +14559,28 @@ The matched comparison qualified 28 focused tests and preserved the
 existing generation policy and runtime bounds. The renewed-review test
 checks the canonical blocked receipt and its zero masks when the consumer
 detects a changed review population.
+
+### Prepare exact blank returns for the current Title 10 packets
+
+The existing review CLI now [prepares a return template](guides/corpus_source_review_packets.md#prepare-a-blank-official-return)
+after replaying the independently selected packet and preparation. Each
+template pinpoints one request, subject and dependency manifest and keeps
+its reviewer declarations and answers blank. The current four-request
+cohort and two-request supplement produced six templates with 54 blank
+answers and 42 deferred questions. The real blank templates and the earlier
+packets were refused at their respective intake steps. The two current
+cohorts await independent reviewer returns and selected trust.
+
+The current CLI qualification covered 54 return, claim and assessment
+cases. Fictional completed templates produced the exact existing unsigned
+response bytes for both bare and XML-enveloped deliveries.
+
+### Check the disposition of saved Hammer routes
+
+The proof-carrying artifact validator checks a saved route's proof flag
+against its supplied router status and checks its trust flag against the
+declared threshold where the route carries enough evidence. Legacy routes
+can still omit fields, and separately verified proof receipts retain their
+existing authority checks. Eight inconsistent route controls failed before
+the fix. All 126 owning tests passed, including the existing proof receipt
+and assumed-result cases.

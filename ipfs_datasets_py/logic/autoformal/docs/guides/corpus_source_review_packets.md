@@ -94,6 +94,22 @@ custodian can join separately authored answers to the selected preparation
 using those same pins. Independent assessment still requires the original
 replay inputs, signed responses, evidence, and selected trust inputs.
 
+### Prepare a blank official return
+
+Use `check_legal_review_admission.py prepare-official-source-review-return`
+with the independently pinned `--packet`, `--preparation`, `--source-inputs`,
+and `--selection` files and their corresponding `--<file>-sha256` flags.
+Select the packet guide with `--queue-ordinal` and write it to a new
+`--output` path. The command replays the current preparation and packet
+using the same validators as the return recorder.
+
+Give the reviewer the exact packet and its blank return. They complete the
+`response` field with their own declarations, evidence and ordered answers.
+The template already identifies the issued packet, selected preparation,
+request, subject and dependency manifest. Keep those fields and the original
+question identities intact. The recorder requires the completed typed
+response before it issues unsigned response bytes for reviewer verification.
+
 ### Record a returned official response before signing
 
 Use `scripts/ops/legal_ir/check_legal_review_admission.py record-official-source-response`.

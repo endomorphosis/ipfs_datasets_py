@@ -1871,6 +1871,7 @@ def test_official_v2_typed_response_assessment_requires_independent_pins(
 @pytest.mark.parametrize("case", [
     "bare", "xml-delivery", "stale-packet", "stale-subject", "wrong-dependency",
     "wrong-ordinal", "mixed-preparation", "changed-return", "duplicate-return", "existing-output",
+    "template-bare", "template-xml-delivery", "template-ordinal", "template-changed-packet", "template-existing-output",
 ])
 def test_record_official_response_from_exact_return_files(
     owner, official_v2_signed_typed_data, tmp_path, case,
@@ -1897,7 +1898,7 @@ def test_record_official_response_from_exact_return_files(
         "preparation": canonical(preparation),
         "packet": canonical(packet),
     }
-    if case == "xml-delivery":
+    if case in {"xml-delivery", "template-xml-delivery"}:
         documents["preparation"] = canonical({
             "schema": "legal-olrc-uslm-source-review-preparation/v1", "preparation": preparation,
         })
@@ -1936,18 +1937,65 @@ def test_record_official_response_from_exact_return_files(
         documents["return"] = b'{"queue_ordinal":0,' + documents["return"][1:]
     repo = Path(__file__).resolve().parents[4]
     output = tmp_path / "unsigned-response.json"
-    command = [
-        sys.executable, str(repo / "scripts/ops/legal_ir/check_legal_review_admission.py"),
-        "record-official-source-response", "--output", str(output),
-    ]
+    cli = [sys.executable, str(repo / "scripts/ops/legal_ir/check_legal_review_admission.py")]
+    common = []
     for role, raw in documents.items():
+        if role == "return":
+            continue
         path = tmp_path / role
-        path.write_bytes(raw + (b" " if (role, case) == ("return", "changed-return") else b""))
-        command.extend((f"--{role}", str(path), f"--{role}-sha256", sha(raw)))
+        path.write_bytes(raw + (b" " if (role, case) == ("packet", "template-changed-packet") else b""))
+        common.extend((f"--{role}", str(path), f"--{role}-sha256", sha(raw)))
+    env = dict(os.environ, IPFS_DATASETS_PY_MINIMAL_IMPORTS="1")
+    return_path = tmp_path / "return"
+    command = cli + ["record-official-source-response", "--output", str(output), *common,
+                     "--return", str(return_path)]
+    if case.startswith("template-"):
+        template = tmp_path / "return-template.json"
+        if case == "template-existing-output":
+            template.write_bytes(b"already retained")
+        ordinal = len(packet["response_guides"]) if case == "template-ordinal" else 0
+        prepared = subprocess.run(cli + ["prepare-official-source-review-return", *common,
+            "--queue-ordinal", str(ordinal), "--output", str(template)], cwd=repo,
+            capture_output=True, text=True, timeout=30, env=env)
+        template_refusals = {
+            "template-ordinal": "queue ordinal is outside the selected packet",
+            "template-changed-packet": "packet record bytes differ from expected SHA256",
+            "template-existing-output": "overwrite refused",
+        }
+        if case in template_refusals:
+            assert prepared.returncode == 1 and template_refusals[case] in prepared.stderr, prepared.stderr
+            if case == "template-existing-output":
+                assert template.read_bytes() == b"already retained"
+            else:
+                assert not template.exists()
+            return
+        assert prepared.returncode == 0, prepared.stderr
+        blank_bytes = template.read_bytes()
+        blank = json.loads(blank_bytes)
+        assert json.loads(prepared.stdout)["status"] == "blank_not_a_review"
+        assert {key: value for key, value in blank.items() if key != "response"} == {
+            key: value for key, value in returned.items() if key != "response"
+        }
+        assert blank["response"] == {
+            "review_id": None, "principal_id": None, "role": None, "issued_at_utc": None,
+            "process_declaration": dict.fromkeys(("identity_evidence_refs", "independence_evidence_refs",
+                                                  "process_evidence_refs"), []),
+            "exposure_declaration": guide["exposure_declaration"], "answers": guide["answers"],
+        }
+        return_path.write_bytes(blank_bytes)
+        unfilled = subprocess.run(command + ["--return-sha256", sha(blank_bytes)], cwd=repo,
+                                  capture_output=True, text=True, timeout=30, env=env)
+        assert unfilled.returncode == 1 and "response review_id" in unfilled.stderr
+        assert not output.exists()
+        blank["response"] = data["response_inputs"][0][0]
+        documents["return"] = canonical(blank)
+    raw = documents["return"]
+    return_path.write_bytes(raw + (b" " if case == "changed-return" else b""))
+    command.extend(("--return-sha256", sha(raw)))
     if case == "existing-output":
         output.write_bytes(b"already retained")
     result = subprocess.run(command, cwd=repo, capture_output=True, text=True, timeout=30,
-                            env=dict(os.environ, IPFS_DATASETS_PY_MINIMAL_IMPORTS="1"))
+                            env=env)
     refused = {
         "stale-packet": "returned packet or preparation differs",
         "stale-subject": "returned request, subject or dependency differs",

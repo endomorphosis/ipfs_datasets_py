@@ -7721,6 +7721,33 @@ def test_reviewed_rich_retention_refuses_saved_train_text_from_heldout_query(
         _compare_reviewed_retention(*panels)
 
 
+@pytest.mark.parametrize("damage", ("no-retrieved-root", "unreachable-component"))
+def test_reviewed_rich_retention_requires_rooted_definition_context(
+        reviewed_aggregate_rich_retention_artifacts, damage, monkeypatch):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics
+
+    fixture = reviewed_aggregate_rich_retention_artifacts
+    panels = []
+    for artifact in (fixture["before"], fixture["after"]):
+        offered = artifact.to_dict()
+        payload = offered["compiler_artifact"]["reviewed_source_span_producer_evaluation"]
+        argument = payload["producer_arguments"][0]
+        records = payload["configuration"]["retrieved_examples"][argument["id"]]
+        roots = [record["content"] for record in records
+                 if record["content"]["selection_role"] == "retrieved_example"]
+        assert {root["admission_id"] for root in roots} == {"fixture:train:A", "fixture:train:B"}
+        for root in roots:
+            if damage == "no-retrieved-root" or root["admission_id"] == "fixture:train:B":
+                root["selection_role"] = "governing_definition_of_training_example"
+        argument["context"]["retrieved"] = deepcopy(records)
+        panels.append(_reseal_reviewed_retention(artifact, offered))
+
+    monkeypatch.setattr(legal_ir_semantic_metrics, "evaluate_complete_norm_payloads",
+        lambda *args, **kwargs: pytest.fail("unrooted saved TRAIN context reached retention scoring"))
+    with pytest.raises(ValueError, match="reachable from a retrieved TRAIN example"):
+        _compare_reviewed_retention(*panels)
+
+
 @pytest.mark.parametrize("damage", ("missing-receipt", "missing-endpoint-profile", "receipt-type",
     "extra-receipt-field", "bad-digest", "boolean-digest", "nonstring-example-id",
     "unsupported-endpoint-profile", "unsupported-profile", "unknown-configuration",

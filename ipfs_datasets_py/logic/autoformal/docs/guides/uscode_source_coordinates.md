@@ -1,5 +1,42 @@
 # Exact supplied-text coordinates for U.S. Code spans
 
+## Recover a quoted definition from the training index
+
+Consider a fictional sentence.
+
+> For this part, the term “packet” includes a letter or a form.
+
+Recovering the quoted words alone would lose the scope. Replacing inclusion with equivalence would add a constraint that the sentence does not supply. Keep the prefix, the cue and the predicate separate.
+
+### Find a record and its proof
+
+1. Start with the [passage map](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/8e46ae0e37ecaecc47cfcb6873b2f0f4a4771a51/experiments/20261219-ipfs-uscode-training-cache-map-v5) for the pinned [ipfs_uscode index](https://huggingface.co/datasets/justicedao/ipfs_uscode/tree/91ca1838853ac82d7a12dd4ab47d9686f47667f9). A zero-based training rank identifies an occurrence. Repeated wording can occupy different ranks.
+2. Copy all five files from the [proof and checkpoint lookup](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/33a55bf11640714884c85dcf7a614f2dd3e24c89/experiments/20261219-ipfs-uscode-quoted-definitions-lookup-v1) into a fresh directory. Inspect the verification script and check the index digest independently. From that directory, try the following offline command.
+
+   ```bash
+   python3 -BIS verify.py.txt 4f5752850e41b5e00cb4bb3efe6f29cfccf5abcff23e175a65c1d2899df65646 --rank 60088
+   ```
+
+3. This rank gives two addresses. Use `position_line` in the [position archive](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/ff59eb140c4ba1c98a1b6f64bc5a6535226066eb/experiments/20261219-ipfs-uscode-quoted-definitions-positions-v1) and `record_line` in the indicated proof segment. Both line numbers start at one. Match the selector, reading, Lean source digest, theorem roster and receipt. A successful lookup verifies the saved records. A fresh kernel check requires running Lean on the extracted module.
+4. For a source replay, call `prepare_indexed_definition_review(selectors, relative_path=shard, revision=revision, release_root=root, partitions=partitions, toolchain=toolchain)` in the [family bridge](../../../../../scripts/ops/legal_ir/check_legal_uscode_family_bridge.py). Pass one to 24 distinct selectors from a single verified TRAIN shard, the full revision, the local release directory, the original partitions and the pinned Lean toolchain. Recheck character and UTF-8 offsets against the physical row. The report carries the uncompiled Lean source, its digest and the named obligations.
+
+The parser accepts a restricted quoted suffix. It can refuse a surface that needs more context. For each accepted reading, the bridge checks the operator, the position of each argument, its logical projection and the recovered UTF-8 bytes. One reading keeps the predicate intact. Where the grammar permits, another decomposes the coordinated phrase. The generated counterexamples show when alternatives differ. The literal prefix stays available to round-trip the source. Governing scope and the intended legal reading remain open.
+
+### Interpret the evidence
+
+The [position archive](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/ff59eb140c4ba1c98a1b6f64bc5a6535226066eb/experiments/20261219-ipfs-uscode-quoted-definitions-positions-v1) records 13,528 candidate intervals. Comparison with the reference edition left 5,738 for review. Lexical checks left another 2,230 for review. The other 5,560 intervals supplied 6,271 conditional readings, including 711 alternatives. The six proof archives contain 70,989 distinct reading-specific goals. The 80,263 empty axiom reports include shared helpers and repeated proofs. Rechecking the new bridge on six of those intervals produced nine readings and 107 named empty dependency reports with Lean 4.34.1. Those intervals already count toward the 5,560.
+
+The [paired proofs](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/d676ca9b561ba60403f7d7aeddb5c7a74ee23452/experiments/20261219-ipfs-uscode-quoted-definitions-fit-proofs-v1) include 752 checked short witnesses and their longer counterparts. Replacing the longer witnesses saved 4,512 UTF-8 bytes. All 752 deliberately invalid alternatives failed. Score length only after a witness passes the named checks. A short proof of the wrong statement earns no credit.
+
+The [longer training experiment](https://huggingface.co/Publicus/legal-ir-autoencoder/tree/5dc3722e06ab6de12f8ddbc44de2e5e4ccbe9c1f/experiments/20261219-ipfs-uscode-quoted-definitions-exposure-v1) compares supervised updates, proof feedback and reversible parameter interpolation. Across the two experiments, 60 states were evaluated on the same 273 development readings. Neither selection met its required accuracy. In the longer experiment the control with no proof reward won the development comparison.
+
+| Internal TRAIN sample | Readings | Both directions exact with constrained decoding | Both directions exact with free decoding |
+| --- | ---: | --- | --- |
+| Original reserved sample | 275 | 179, 182, 183 | 0, 0, 0 |
+| Second reserved sample | 181 | 174, 179, 178 | 67, 74, 100 |
+
+Results use seeds 1729, 2718 and 3141 in that order. The two samples are disjoint and have different operator mixes. The second has 175 equivalences, six inclusions and no exclusions. The reversible grammar recovers every suffix by construction. The model receives no credit for copying the prefix from metadata. These experiments measure reconstruction under a specified reading. The training split cannot establish performance on unseen law.
+
 ## Keeping an introductory phrase with an ordered list
 
 Consider this fictional sentence.

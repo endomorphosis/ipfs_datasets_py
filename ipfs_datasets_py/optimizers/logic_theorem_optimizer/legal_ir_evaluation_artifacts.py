@@ -2958,14 +2958,28 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
                         or stable_digest(complete_examples[record["id"]]) == stable_digest(fixed),
                         "one TRAIN identity has different saved source or typed IR")
                 complete_examples[record["id"]] = fixed
-            for example in units.values():
+            definitions = {identity: [] for identity in units}
+            for identity, example in units.items():
                 for use in example["canonical_ir"]["definition_uses"]:
                     require(type(use) is dict and text(use.get("use_unit_id"))
                             and text(use.get("definition_unit_id")),
                             "complete TRAIN definition-use identity required")
                     if use["use_unit_id"] == example["unit_id"]:
-                        require((example.get("admission_id"), use["definition_unit_id"]) in units,
+                        definition = (identity[0], use["definition_unit_id"])
+                        require(definition in units,
                                 "complete governing TRAIN definition missing from saved context")
+                        definitions[identity].append(definition)
+            # Replay the live consumer's expansion from the saved retrieved rows.
+            pending = [identity for identity, example in units.items()
+                       if example["selection_role"] == "retrieved_example"]
+            reachable = set(pending)
+            while pending:
+                for definition in definitions[pending.pop()]:
+                    if definition not in reachable:
+                        reachable.add(definition)
+                        pending.append(definition)
+            require(len(reachable) == len(units),
+                    "every saved TRAIN context row must be reachable from a retrieved TRAIN example")
         require(receipt["retrieved_example_ids"] == sorted(observed_ids),
                 "retention TRAIN example identities differ from their saved commitment")
         heldout_source_hashes = {split_source_content_hash(row["source_text"]) for row in references}
