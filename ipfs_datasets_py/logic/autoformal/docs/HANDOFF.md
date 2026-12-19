@@ -12979,6 +12979,19 @@ that commitment alongside its current signed source inputs, including after
 backend record validation. The job file format has no provider or
 physical-custody option.
 
+V12 evaluation can reopen a V5 checkpoint whose TRAIN stage selected physical
+custody. In `source_bound_replay`, pair
+`checkpoint_physical_custody_transport_artifact` with an independently selected
+`checkpoint_physical_custody_inputs_sha256`. Use the existing byte-preserving
+bound-component transport for the custody map. The original parent's live
+replay supplies this map as `checkpoint_physical_custody_inputs`, alongside
+the four existing query and checkpoint roles. V12 rechecks the staged
+component roster, the owner's commitment, the transport bytes, and the
+restored checkpoint's training receipt. The held-out query's optional
+physical corpus handoff keeps its own selection. A fresh evaluation request
+pins the updated inference sources and can retain the original V5 training
+job, weights, optimizer state, and their producer pins.
+
 The mixed-sort reconstruction diagnostics replay both retained §7214
 alternatives through the existing sorted relational validator. Each
 self-comparison matches all 111 typed paths. Both cross-comparisons keep

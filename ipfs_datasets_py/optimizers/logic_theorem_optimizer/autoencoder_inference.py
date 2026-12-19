@@ -524,10 +524,12 @@ def _reviewed_evaluation_lifecycle_source_sha256(*, rich_context=False, source_b
 
 
 def _reviewed_evaluation_lifecycle_options(request):
+    replay = request.get("source_bound_replay")
     return {
         "rich_context": "training_context" in request,
         "source_bound": request["schema"] == REVIEWED_SOURCE_BOUND_EVALUATION_REQUEST_SCHEMA,
-        "physical_corpus": "physical_corpus_handoff_sha256" in request,
+        "physical_corpus": ("physical_corpus_handoff_sha256" in request
+            or (type(replay) is dict and _CHECKPOINT_CUSTODY_PIN in replay)),
     }
 
 
@@ -567,6 +569,9 @@ _SOURCE_BOUND_DIGEST_KEYS = {
     "checkpoint_admission": "checkpoint_admission_inputs_sha256",
     "checkpoint_bound_component_inputs": "checkpoint_bound_component_inputs_sha256",
 }
+_CHECKPOINT_CUSTODY_ROLE = "checkpoint_physical_custody_inputs"
+_CHECKPOINT_CUSTODY_PIN = "checkpoint_physical_custody_inputs_sha256"
+_CHECKPOINT_CUSTODY_TRANSPORT = "checkpoint_physical_custody_transport_artifact"
 _NO_CURRENT_SOURCE_BOUND_INPUTS = object()
 
 
@@ -614,12 +619,17 @@ def _require_reviewed_checkpoint_heldout_isolation(*, history, query_rows, query
 
 
 def _source_bound_evaluation_commitment(request, current=_NO_CURRENT_SOURCE_BOUND_INPUTS):
-    """Compose the existing typed digests, with the four roles kept distinct."""
+    """Compose the independently selected typed digests for the parent."""
     from . import legal_span_consumer_binding as consumer
 
     replay = request["source_bound_replay"]
     expected = {role: (request if role == "query_admission" else replay)[key]
                 for role, key in _SOURCE_BOUND_DIGEST_KEYS.items()}
+    custody_selected = _CHECKPOINT_CUSTODY_PIN in replay
+    if custody_selected != (_CHECKPOINT_CUSTODY_TRANSPORT in replay):
+        raise ValueError("source-bound checkpoint custody requires a transport and independent SHA256")
+    if custody_selected:
+        expected[_CHECKPOINT_CUSTODY_ROLE] = replay[_CHECKPOINT_CUSTODY_PIN]
     if current is not _NO_CURRENT_SOURCE_BOUND_INPUTS:
         if (type(current) is not dict or set(current) != set(expected)
                 or any(type(value) is not dict or not value for value in current.values())):
@@ -632,10 +642,25 @@ def _source_bound_evaluation_commitment(request, current=_NO_CURRENT_SOURCE_BOUN
                 or any(type(value) is not dict for component in (checkpoint_admission, checkpoint_source)
                        for value in component.values())):
             raise ValueError("source-bound query and checkpoint input roles differ")
+        if custody_selected:
+            custody = current[_CHECKPOINT_CUSTODY_ROLE]
+            if not set(custody) <= checkpoint_admission.keys() or any(type(value) is not dict for value in custody.values()):
+                raise ValueError("source-bound physical custody must name selected checkpoint TRAIN components")
         for role, raw in current.items():
             if consumer.reviewed_admission_inputs_sha256(raw) != expected[role]:
                 raise ValueError("current source-bound evaluation input differs: " + role)
-    return {"schema": "reviewed-source-bound-evaluation-input-commitment/v1", **expected}
+    schema = ("reviewed-source-bound-evaluation-input-commitment/v2" if custody_selected
+              else "reviewed-source-bound-evaluation-input-commitment/v1")
+    return {"schema": schema, **expected}
+
+
+def _checkpoint_custody_replay_receipt(transport, pin, loader):
+    return {
+        "schema": "reviewed-source-bound-checkpoint-physical-custody-replay/v1",
+        "transport_artifact": transport,
+        "checkpoint_physical_custody_inputs_sha256": pin,
+        "training_input_receipt_sha256": loader["training_input_receipt_sha256"],
+    }
 
 
 def _same_source_bound_role_value(current, retained):
@@ -709,7 +734,8 @@ class _SourceBoundReplayRole:
     def __post_init__(self):
         from .autoencoder_training_worker import CheckpointArtifact
 
-        if (type(self._role) is not str or self._role not in _SOURCE_BOUND_DIGEST_KEYS
+        if (type(self._role) is not str
+                or (self._role not in _SOURCE_BOUND_DIGEST_KEYS and self._role != _CHECKPOINT_CUSTODY_ROLE)
                 or type(self._reference) is not CheckpointArtifact
                 or type(self._expected) is not str or len(self._expected) != 64
                 or any(c not in "0123456789abcdef" for c in self._expected)
@@ -733,7 +759,7 @@ class _SourceBoundReplayRole:
         transport = worker._parse_json(worker._reviewed_decoder_artifact(reference, limit=limit))
         registry = _ReviewedReadOnlyArtifacts()
         registry.bind_transport(transport)
-        if self._role.endswith("_bound_component_inputs"):
+        if self._role.endswith("_bound_component_inputs") or self._role == _CHECKPOINT_CUSTODY_ROLE:
             restored = inputs._reviewed_restore_bound_component_inputs(transport,
                 lambda leaf: inputs._reviewed_read(registry, leaf))
             digest_field = "bound_component_inputs_sha256"
@@ -849,7 +875,7 @@ def _retain_current_source_bound_roles(current, commitment):
     remaining = inputs.MAX_REVIEWED_ARTIFACT_BYTES
     retained = {}
     try:
-        for role in _SOURCE_BOUND_DIGEST_KEYS:
+        for role in (key for key in commitment if key != "schema"):
             value = current[role]
             _source_bound_snapshot_size(value, remaining)
             detached, digest = consumer._reviewed_snapshot(value)
@@ -924,7 +950,7 @@ def _read_source_bound_checkpoint_job(request):
     return spec
 
 
-def _check_source_bound_checkpoint_history(request, spec, rows, query_manifest):
+def _check_source_bound_checkpoint_history(request, spec, rows, query_manifest, *, checkpoint_custody=None):
     from . import autoencoder_training_worker as worker
     from ...logic.autoformal import training_cycle_inputs as inputs
 
@@ -936,6 +962,16 @@ def _check_source_bound_checkpoint_history(request, spec, rows, query_manifest):
     if (type(stage) is not dict or stage.get("schema") != inputs.REVIEWED_SOURCE_BOUND_MIXED_CYCLE_SCHEMA
             or stage.get("transition_kind") not in {"bootstrap", "successor"}):
         raise ValueError("current source-bound checkpoint TRAIN stage required")
+    aggregate = stage.get("consumer_receipt", {})
+    components = aggregate.get("components", []) if type(aggregate) is dict else None
+    if type(components) is not list or any(type(component) is not dict
+            or type(component.get("component_id")) is not str
+            or type(component.get("component_split_guard")) is not dict for component in components):
+        raise ValueError("closed source-bound checkpoint TRAIN component receipts required")
+    custody_components = {component["component_id"] for component in components
+                          if "physical_custody" in component["component_split_guard"]}
+    if custody_components != (set(checkpoint_custody) if checkpoint_custody is not None else set()):
+        raise ValueError("selected source-bound physical custody must cover the checkpoint TRAIN stage roster")
     history_reference = stage.get("history_artifact")
     if history_reference not in request["source_bound_replay"]["checkpoint_stage_artifacts"]:
         raise ValueError("checkpoint split history must belong to the selected TRAIN stage")
@@ -1299,6 +1335,18 @@ def _check_source_bound_evaluation_outputs(cycle, request, outputs, *, physical_
                 "resource_granted", "license_bytes_are_permission", "pretrained_quality_verified",
                 "legal_meaning_verified", "proof_authority", "convergence_proved", "corpus_admitted"))):
         raise ValueError("saved V5 loader output differs from the exact stage and checkpoint lineage")
+    custody_pin = expected.get(_CHECKPOINT_CUSTODY_ROLE)
+    checkpoint_custody = None
+    if custody_pin is not None:
+        transport = request["source_bound_replay"][_CHECKPOINT_CUSTODY_TRANSPORT]
+        expected_replay = _checkpoint_custody_replay_receipt(transport, custody_pin, loader)
+        if cycle.get("checkpoint_physical_custody_replay") != expected_replay:
+            raise ValueError("saved checkpoint physical custody replay differs from the original request")
+        checkpoint_custody = inputs._reviewed_restore_bound_component_inputs(worker._parse_json(read(transport)), read)
+        if consumer.reviewed_admission_inputs_sha256(checkpoint_custody) != custody_pin:
+            raise ValueError("saved checkpoint physical custody transport differs from the original parent pin")
+    elif "checkpoint_physical_custody_replay" in cycle:
+        raise ValueError("unselected checkpoint physical custody replay in saved evaluation")
     parent_limit = (worker.MAX_REVIEWED_DECODER_STATE_BYTES if spec.continuation_profile is None
                     else inputs.MAX_REVIEWED_STAGE_BYTES)
     parent = worker._parse_json(worker._reviewed_decoder_artifact(spec.parent_checkpoint_artifact, limit=parent_limit))
@@ -1369,7 +1417,7 @@ def _check_source_bound_evaluation_outputs(cycle, request, outputs, *, physical_
 
     rows = worker._parse_json(read(request["rows_artifact"]))
     manifest = worker._parse_json(read(request["split_manifest_artifact"]))
-    _check_source_bound_checkpoint_history(request, spec, rows, manifest)
+    _check_source_bound_checkpoint_history(request, spec, rows, manifest, checkpoint_custody=checkpoint_custody)
     _check_source_bound_generation_rows(generation, request, rows, commitment["source_contexts_sha256"])
     _reviewed_evaluation_measurement_cases(
         rows, evaluation, generation, request["checkpoint_declarations"], source_only=True)
@@ -1836,14 +1884,18 @@ def _read_reviewed_evaluation_request(request_artifact):
         raise ValueError("v11 backend implementation differs from current worker Source")
     if source_bound:
         replay = value["source_bound_replay"]
+        if type(replay) is not dict:
+            raise ValueError("closed independent source-bound query and checkpoint replay required")
         transport_keys = {"query_bound_component_transport_artifact", "checkpoint_admission_transport_artifact",
                           "checkpoint_bound_component_transport_artifact"}
         digest_keys = set(_SOURCE_BOUND_DIGEST_KEYS.values()) - {"admission_inputs_sha256"}
-        if (type(replay) is not dict
-                or set(replay) != transport_keys | digest_keys | {"checkpoint_job_artifact", "checkpoint_stage_artifacts"}
+        if _CHECKPOINT_CUSTODY_PIN in replay or _CHECKPOINT_CUSTODY_TRANSPORT in replay:
+            transport_keys.add(_CHECKPOINT_CUSTODY_TRANSPORT)
+            digest_keys.add(_CHECKPOINT_CUSTODY_PIN)
+        if (set(replay) != transport_keys | digest_keys | {"checkpoint_job_artifact", "checkpoint_stage_artifacts"}
                 or any(type(replay[key]) is not str or re.fullmatch(r"[0-9a-f]{64}", replay[key]) is None
                        for key in digest_keys)
-                or len(set(_source_bound_evaluation_commitment(value).values())) != 5
+                or len(set(_source_bound_evaluation_commitment(value).values())) != len(digest_keys) + 2
                 or type(replay["checkpoint_stage_artifacts"]) is not list
                 or len(replay["checkpoint_stage_artifacts"]) > 4096):
             raise ValueError("closed independent source-bound query and checkpoint replay required")
@@ -1909,6 +1961,7 @@ def _execute_reviewed_evaluation_request(request_artifact, *, parent_client):
 
     source_bound = request["schema"] == REVIEWED_SOURCE_BOUND_EVALUATION_REQUEST_SCHEMA
     bound_replay = request.get("source_bound_replay")
+    checkpoint_custody_provider = None
     if source_bound:
         root_sha256 = consumer.reviewed_admission_inputs_sha256(_source_bound_evaluation_commitment(request))
 
@@ -1944,6 +1997,9 @@ def _execute_reviewed_evaluation_request(request_artifact, *, parent_client):
         current_checkpoint_source = role_provider("checkpoint_bound_component_inputs",
             bound_replay["checkpoint_bound_component_transport_artifact"],
             bound_replay["checkpoint_bound_component_inputs_sha256"])
+        if _CHECKPOINT_CUSTODY_PIN in bound_replay:
+            checkpoint_custody_provider = role_provider(_CHECKPOINT_CUSTODY_ROLE,
+                bound_replay[_CHECKPOINT_CUSTODY_TRANSPORT], bound_replay[_CHECKPOINT_CUSTODY_PIN])
     else:
         def current_admission():
             return replay_admission(request, parent_client.current_admission_digest, registry)
@@ -2092,12 +2148,19 @@ def _execute_reviewed_evaluation_request(request_artifact, *, parent_client):
         from . import legal_structured_retrieval as structured
 
         checkpoint_admission = current_checkpoint_admission()
-        _source_bound_evaluation_commitment(request, {
+        live_roles = {
             "query_admission": admission, "query_bound_component_inputs": binding_options["bound_component_inputs"],
             "checkpoint_admission": checkpoint_admission,
             "checkpoint_bound_component_inputs": current_checkpoint_source(),
-        })
-        _check_source_bound_checkpoint_history(request, checkpoint_spec, rows, manifest)
+        }
+        custody_options = {}
+        if checkpoint_custody_provider is not None:
+            live_roles[_CHECKPOINT_CUSTODY_ROLE] = checkpoint_custody_provider()
+            custody_options = dict(current_physical_custody_inputs_provider=checkpoint_custody_provider,
+                expected_physical_custody_inputs_sha256=bound_replay[_CHECKPOINT_CUSTODY_PIN])
+        _source_bound_evaluation_commitment(request, live_roles)
+        _check_source_bound_checkpoint_history(request, checkpoint_spec, rows, manifest,
+            checkpoint_custody=live_roles.get(_CHECKPOINT_CUSTODY_ROLE))
         structured._require_disjoint_reviewed_checkpoint_sources_v12(binding.receipt(), admission,
             checkpoint_admission, expected_checkpoint_admission_inputs_sha256=checkpoint_spec.expected_admission_inputs_sha256)
         execution_guard()
@@ -2107,7 +2170,7 @@ def _execute_reviewed_evaluation_request(request_artifact, *, parent_client):
             current_bound_component_inputs_provider=current_checkpoint_source, execution_guard=execution_guard,
             asset_policy_guard=parent_client.asset_policy_guard, recipe_artifact=assets["recipe_artifact"],
             model_config_artifact=assets["model_config_artifact"], max_model_bytes=request["max_model_bytes"],
-            runtime_profile=request["runtime_profile"], **continuation_options)
+            runtime_profile=request["runtime_profile"], **continuation_options, **custody_options)
         source_options = dict(current_query_admission_provider=current_admission,
             current_query_bound_component_inputs_provider=current_query_source,
             expected_query_bound_component_inputs_sha256=bound_replay["query_bound_component_inputs_sha256"],
@@ -2137,6 +2200,8 @@ def _execute_reviewed_evaluation_request(request_artifact, *, parent_client):
     artifact = producer.evaluate(compiler_commit=request["compiler_commit"],
                                  checkpoint_declarations=request["checkpoint_declarations"])
     execution_guard()
+    if checkpoint_custody_provider is not None:
+        checkpoint_custody_provider()
     directory = Path(request["output_directory"])
     directory.mkdir(mode=0o700)
     output_artifacts = {}
@@ -2162,7 +2227,12 @@ def _execute_reviewed_evaluation_request(request_artifact, *, parent_client):
             cycle["current_training_policy_admission_sha256"] = _reviewed_context_policy_admission_sha256(context)
     if source_bound:
         cycle["source_bound_evaluation_inputs"] = _source_bound_evaluation_commitment(request)
+    if checkpoint_custody_provider is not None:
+        cycle["checkpoint_physical_custody_replay"] = _checkpoint_custody_replay_receipt(
+            bound_replay[_CHECKPOINT_CUSTODY_TRANSPORT], bound_replay[_CHECKPOINT_CUSTODY_PIN], load_receipt)
     execution_guard()
+    if checkpoint_custody_provider is not None:
+        checkpoint_custody_provider()
     worker._write_exclusive(directory / "cycle.json", worker._json_bytes(cycle))
     return cycle
 
@@ -2513,6 +2583,9 @@ def run_reviewed_source_inference_cycle(config, cli, *, owner, source_guard, ass
                 server._guard_parent()
                 physical_usage = owner.check_usage(attempt_directory=attempt)
                 worker._reviewed_decoder_artifact(reference, limit=4 * 1024**2, load=False)
+                if _CHECKPOINT_CUSTODY_PIN in request["source_bound_replay"]:
+                    final_admission_provider()
+                    server._guard_parent()
             # Every caller callback is finished before checking the final child bytes.
             evaluation_key = _check_reviewed_evaluation_outputs(cycle, request,
                 physical_corpus_handoff=physical_handoff)

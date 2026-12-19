@@ -4916,6 +4916,12 @@ def _source_bound_v12_request_data(tmp_path, live=None, *, backend=None):
                      "split_example": example.to_dict(), "assignment": splits.TRAIN_SPLIT}]}))
     stage_document = {"schema": inputs.REVIEWED_SOURCE_BOUND_MIXED_CYCLE_SCHEMA, "transition_kind": "bootstrap",
                       "split_manifest_artifact": stage_manifest, "history_artifact": history, "rows_artifact": stage_child}
+    physical_custody = live.get("checkpoint_physical_custody_inputs")
+    if physical_custody is not None:
+        stage_document["consumer_receipt"] = {"components": [
+            {"component_id": key, "component_split_guard": {
+                "physical_custody": {"scope": "physical-source-cache-crosswalk-evidence-only/v1"}}}
+            for key in physical_custody]}
     stage = put("stage.json", inputs._reviewed_wire(stage_document))
     parent = put("checkpoint-lineage.json", worker._json_bytes({
         "schema": worker.REVIEWED_SOURCE_BOUND_MIXED_DECODER_CHECKPOINT_SCHEMA,
@@ -4957,6 +4963,12 @@ def _source_bound_v12_request_data(tmp_path, live=None, *, backend=None):
             "checkpoint_job_artifact": put("checkpoint-job.json", worker._json_bytes(spec.to_dict())),
             "checkpoint_stage_artifacts": [stage_child, stage_manifest, history],
         })
+    if physical_custody is not None:
+        request["source_bound_replay"].update(
+            checkpoint_physical_custody_inputs_sha256=role_digests["checkpoint_physical_custody_inputs"],
+            checkpoint_physical_custody_transport_artifact=transport("checkpoint_physical_custody_inputs", source=True))
+        request["lifecycle_source_sha256"] = inference._reviewed_evaluation_lifecycle_source_sha256(
+            source_bound=True, physical_corpus=True)
     return SimpleNamespace(worker=worker, consumer=consumer, request=request, write_request=write_request,
                            spec=spec, put=put, live=live, stage_child=stage_child, stage_document=stage_document,
                            training=training)
@@ -5084,6 +5096,60 @@ def _observe_source_bound_full_commitments(monkeypatch):
 
     monkeypatch.setattr(inference, "_source_bound_evaluation_commitment", observe)
     return original, full
+
+
+@pytest.mark.parametrize("damage", [None, "missing-transport", "missing-pin", "aliased-transport",
+                                    "aliased-pin", "missing-live-role", "wrong-component", "changed-bytes"])
+def test_reviewed_inference_v12_pins_optional_checkpoint_physical_custody(tmp_path, damage):
+    from copy import deepcopy
+
+    fixture = _source_bound_v12_request_data(tmp_path)
+    request, live = fixture.request, deepcopy(fixture.live)
+    replay = request["source_bound_replay"]
+    legacy = inference._source_bound_evaluation_commitment(request, live)
+    role = "checkpoint_physical_custody_inputs"
+    digest_key = "checkpoint_physical_custody_inputs_sha256"
+    transport_key = "checkpoint_physical_custody_transport_artifact"
+    custody = {"train": {"request_raw": b"physical crosswalk fixture bytes"}}
+    replay[digest_key] = fixture.consumer.reviewed_admission_inputs_sha256(custody)
+    replay[transport_key] = _v12_fixture_transport(custody,
+        lambda name, raw: fixture.put("checkpoint-physical" + name, raw), source=True)
+    live[role] = custody
+    if damage == "missing-transport":
+        replay.pop(transport_key)
+    elif damage == "missing-pin":
+        replay.pop(digest_key)
+    elif damage == "aliased-transport":
+        replay[transport_key] = replay["checkpoint_admission_transport_artifact"]
+    elif damage == "aliased-pin":
+        replay[digest_key] = replay["checkpoint_admission_inputs_sha256"]
+    request["lifecycle_source_sha256"] = inference._reviewed_evaluation_lifecycle_source_sha256(
+        **inference._reviewed_evaluation_lifecycle_options(request))
+    if damage in {"missing-transport", "missing-pin", "aliased-transport", "aliased-pin"}:
+        with pytest.raises(ValueError, match="source-bound"):
+            inference._read_reviewed_evaluation_request(fixture.write_request())
+        return
+    if damage == "missing-live-role":
+        live.pop(role)
+    elif damage == "wrong-component":
+        live[role] = {"query": custody["train"]}
+        replay[digest_key] = fixture.consumer.reviewed_admission_inputs_sha256(live[role])
+    elif damage == "changed-bytes":
+        custody["train"]["request_raw"] = b"other"
+
+    assert inference._read_reviewed_evaluation_request(fixture.write_request())[2] == request
+    if damage is not None:
+        with pytest.raises(ValueError, match="source-bound"):
+            inference._source_bound_evaluation_commitment(request, live)
+        return
+    expected = dict(legacy, schema="reviewed-source-bound-evaluation-input-commitment/v2",
+                    checkpoint_physical_custody_inputs=replay[digest_key])
+    callback, after_wait = inference._source_bound_admission_callbacks(request, lambda: deepcopy(live))
+    assert callback() == callback() == expected
+    assert inference._source_bound_evaluation_commitment(request, live) == expected
+    live[role]["train"]["request_raw"] = b"revoked-after-child"
+    with pytest.raises(ValueError, match="source-bound"):
+        after_wait()
 
 
 def test_reviewed_inference_v12_parent_admission_accepts_exact_copy_and_rechecks_after_wait(tmp_path, monkeypatch):
@@ -5660,7 +5726,8 @@ def test_v12_retained_group_refuses_source_mutation_inside_closing_ack(
     assert group.events == [("ack",), *expected_reads, ("ack",)]
 
 
-def test_reviewed_inference_v12_fixed_child_uses_distinct_replay_and_saved_joins(tmp_path, monkeypatch):
+@pytest.mark.parametrize("checkpoint_custody", [False, True], ids=["four-roles", "physical-train-custody"])
+def test_reviewed_inference_v12_fixed_child_uses_distinct_replay_and_saved_joins(tmp_path, monkeypatch, checkpoint_custody):
     from copy import deepcopy
     from dataclasses import replace
     from ipfs_datasets_py.logic.autoformal import corpus_source_bindings, training_cycle_inputs as inputs
@@ -5692,9 +5759,12 @@ def test_reviewed_inference_v12_fixed_child_uses_distinct_replay_and_saved_joins
         "checkpoint_bound_component_inputs": {training_id: {
             "report": {}, "expected_report_sha256": "b" * 64, "preparation_inputs": {"raw": b"aggregate source"}}},
     }
+    custody_role = "checkpoint_physical_custody_inputs"
+    if checkpoint_custody:
+        live[custody_role] = {training_id: {"request_raw": b"fictional verified TRAIN crosswalk"}}
     calls = []
     query_parent = tmp_path / "laws.parquet"
-    corrupt_query_after_generation = False
+    corrupt_after_generation = None
 
     class AnalyticBackend(_CompleteReviewedSGDBackend):
         def identity(self):
@@ -5703,8 +5773,8 @@ def test_reviewed_inference_v12_fixed_child_uses_distinct_replay_and_saved_joins
         def generate_batch(self, records, *, max_output_tokens, execution_guard):
             execution_guard()
             calls.append(("generate", [row["id"] for row in records]))
-            if corrupt_query_after_generation:
-                with query_parent.open("r+b") as handle:
+            if corrupt_after_generation is not None:
+                with corrupt_after_generation.open("r+b") as handle:
                     handle.seek(-1, 2)
                     final_byte = handle.read(1)
                     handle.seek(-1, 2)
@@ -5769,8 +5839,20 @@ def test_reviewed_inference_v12_fixed_child_uses_distinct_replay_and_saved_joins
 
     def analytic_v5_loader(*, spec, registry, current_admission_provider, current_bound_component_inputs_provider,
                            execution_guard, asset_policy_guard, recipe_artifact, model_config_artifact,
-                           max_model_bytes, runtime_profile):
+                           max_model_bytes, runtime_profile, **custody_options):
         assert spec == fixture.spec
+        if checkpoint_custody:
+            assert set(custody_options) == {"current_physical_custody_inputs_provider",
+                                           "expected_physical_custody_inputs_sha256"}
+            provider = custody_options["current_physical_custody_inputs_provider"]
+            snapshot = provider()
+            assert snapshot == live[custody_role]
+            assert consumer.reviewed_admission_inputs_sha256(snapshot) == custody_options[
+                "expected_physical_custody_inputs_sha256"]
+            snapshot[training_id]["request_raw"] = b"tamper with detached provider return"
+            assert provider() == live[custody_role]
+        else:
+            assert custody_options == {}
         assert current_admission_provider() == live["checkpoint_admission"]
         observed = current_bound_component_inputs_provider()
         assert observed == live["checkpoint_bound_component_inputs"]
@@ -5814,7 +5896,8 @@ def test_reviewed_inference_v12_fixed_child_uses_distinct_replay_and_saved_joins
         calls.append(("loader", spec.canonical_sha256))
         runtime = worker.ReviewedDecoderRuntime(registry, backend, backend.tokenizer,
             current_admission_provider, execution_guard, asset_policy_guard,
-            current_bound_component_inputs_provider=current_bound_component_inputs_provider)
+            current_bound_component_inputs_provider=current_bound_component_inputs_provider,
+            **custody_options)
         model, optimizer = spec.base_model_checkpoint, spec.base_optimizer_checkpoint
         object.__setattr__(runtime, "_loaded_checkpoint_source_anchor", (
             (model.sha256, model.bytes), (optimizer.sha256, optimizer.bytes),
@@ -5894,13 +5977,34 @@ def test_reviewed_inference_v12_fixed_child_uses_distinct_replay_and_saved_joins
         cycle = inference._execute_reviewed_evaluation_request(fixture.write_request(), parent_client=client)
     inference._check_reviewed_evaluation_outputs(cycle, request)
     assert source_checks == [full, intermediate, review, readback] + [readback, intermediate, review, readback] * 9
-    assert set(verified_roles) == set(live) and len(set(verified_roles.values())) == 1
+    assert set(verified_roles) == set(live) - {custody_role} and len(set(verified_roles.values())) == 1
     assert not producer_role_hashes, f"rehashed {len(producer_role_hashes)} verified child roles"
     assert client.acknowledged and len(set(client.acknowledged)) == 1
     assert [call for call in calls if call[0] == "loader"] == [("loader", fixture.spec.canonical_sha256)]
     assert [call for call in calls if call[0] == "generate"] == [("generate", [row["id"] for row in rows])]
     assert cycle["training_executed"] is cycle["corpus_admitted"] is False
     assert not Path(fixture.spec.output_directory).exists()
+    if checkpoint_custody:
+        receipt = cycle["checkpoint_physical_custody_replay"]
+        assert receipt["transport_artifact"] == replay["checkpoint_physical_custody_transport_artifact"]
+        assert receipt["checkpoint_physical_custody_inputs_sha256"] == replay[
+            "checkpoint_physical_custody_inputs_sha256"]
+        for change in ("omitted-role", "wrong-stage-training-binding"):
+            altered = deepcopy(cycle)
+            if change == "omitted-role":
+                altered["source_bound_evaluation_inputs"].pop(custody_role)
+            else:
+                altered["checkpoint_physical_custody_replay"]["training_input_receipt_sha256"] = "f" * 64
+            with pytest.raises(ValueError, match="saved (source-bound evaluation input|checkpoint physical custody)"):
+                inference._check_reviewed_evaluation_outputs(altered, request)
+        stage_query = worker._parse_json(Path(request["split_manifest_artifact"]["path"]).read_bytes())
+        unselected = deepcopy(request)
+        unselected["source_bound_replay"].pop("checkpoint_physical_custody_inputs_sha256")
+        unselected["source_bound_replay"].pop("checkpoint_physical_custody_transport_artifact")
+        with pytest.raises(ValueError, match="physical custody must cover the checkpoint TRAIN stage roster"):
+            inference._check_source_bound_checkpoint_history(unselected, fixture.spec, rows, stage_query)
+    else:
+        assert "checkpoint_physical_custody_replay" not in cycle
 
     def change_saved_output(role, change, offered_cycle):
         path = Path(offered_cycle["output_artifacts"][role]["path"])
@@ -6022,26 +6126,33 @@ def test_reviewed_inference_v12_fixed_child_uses_distinct_replay_and_saved_joins
     with pytest.raises(ValueError, match="v12 saved source input replay differs"):
         inference._check_reviewed_evaluation_outputs(tampered, request)
 
-    # Change the original query file after a warm query reaches the synchronous
-    # producer. Transport pins and the fixture's live parent selection still agree.
-    late_attempt = tmp_path / "changed-query-attempt"
+    # Change a retained file after a warm query reaches the synchronous
+    # producer. The parent selection itself still supplies the original bytes.
+    late_attempt = tmp_path / "changed-input-attempt"
     late_attempt.mkdir()
     request.update(attempt_directory=str(late_attempt), output_directory=str(late_attempt / "outputs"))
     checkpoint_decodes.clear()
     calls.clear()
     source_checks.clear()
-    baseline = query_parent.read_bytes()
-    original_stat = query_parent.stat()
-    corrupt_query_after_generation = True
+    expected_error = "final source custody refused the opened history"
+    late_input = query_parent
+    if checkpoint_custody:
+        transport = worker._parse_json(Path(replay["checkpoint_physical_custody_transport_artifact"]["path"]).read_bytes())
+        leaf, = (item["artifact"] for item in transport["byte_leaves"] if item["kind"] == "artifact_bytes")
+        late_input = Path(leaf["path"])
+        expected_error = "reviewed decoder artifact changed"
+    baseline = late_input.read_bytes()
+    original_stat = late_input.stat()
+    corrupt_after_generation = late_input
     try:
-        with pytest.raises(ValueError, match="final source custody refused the opened history"):
+        with pytest.raises(ValueError, match=expected_error):
             inference._execute_reviewed_evaluation_request(fixture.write_request(), parent_client=client)
-        current_stat = query_parent.stat()
+        current_stat = late_input.stat()
         assert (current_stat.st_dev, current_stat.st_ino, current_stat.st_size) == (
             original_stat.st_dev, original_stat.st_ino, original_stat.st_size)
-        assert query_parent.read_bytes() != baseline
+        assert late_input.read_bytes() != baseline
     finally:
-        query_parent.write_bytes(baseline)
+        late_input.write_bytes(baseline)
     assert [call for call in calls if call[0] == "generate"] == [("generate", [row["id"] for row in rows])]
     assert source_checks.count(full) == 1
     assert not (late_attempt / "outputs").exists()
