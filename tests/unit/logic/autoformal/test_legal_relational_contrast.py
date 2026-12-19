@@ -7,6 +7,21 @@ import pytest
 from ipfs_datasets_py.logic.autoformal import legal_relational_contrast as c
 
 
+def test_reference_worlds_include_activation_and_distinct_bearers():
+    report = c.reference_contrasts()
+    summary = report["comparison"]
+    assert len(summary["pairs"])==21 and len(summary["observations"])==72
+    seen = {r["case"]:r for r in summary["observations"]}
+    assert seen["n1000"]["values"]==[True]*7 and not any(seen["n1000"]["active"])
+    # Both bearers active. The one satisfying R differs from the one satisfying B.
+    assert seen["n2312"]["values"]==[False,False,False,True,True,False,False]
+    assert not report["roles"]["pointer"]
+    shared = report["conflicts"]["shared"]["pairs"][0]
+    separate = report["conflicts"]["independent"]["pairs"][0]
+    assert shared["jointly_active"]==2 and not shared["coexistence_witnessed"]
+    assert separate["jointly_active"]==4 and separate["coexistence_witnessed"]
+
+
 def observation(name, a, b, l=True, r=True):
     return {"case": name, "values": [a, b], "active": [l, r]}
 

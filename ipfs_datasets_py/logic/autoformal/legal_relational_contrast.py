@@ -6385,6 +6385,118 @@ def modal_chain_proofs(parents,*,toolchain,template_sources):
 _CATEGORY_KEYS=("inclusion","exclusion","inside","outside")
 
 
+
+# Scope diagnostics, not readings selected by frequency. All three predicates
+# are occurrence-, subject-, time- and interpretation-relative. No "shall"
+# or "may" is inferred from an isolated citation.
+_REFERENCE_ALTERNATIVES = {
+    "pointer": (),
+    "condition": ("requiresLink","ifLinked","withLink"),
+    "necessary": ("requiresLink","withLink"),
+    "exception": ("unlessLinked","precludes"),
+    "priority": ("stillHolds","ifLinked","unlessLinked"),
+    "domain": ("ifLinked","requiresLink","withLink"),
+    "application": ("ifLinked","withLink"),
+    "topic": ("ifLinked","withLink"),
+    "governing": ("ifLinked","requiresLink","withLink"),
+    "restriction": ("withLink","requiresLink","ifLinked"),
+    "referenceMeaning": ("bothWays","ifLinked","requiresLink"),
+    "requirement": ("requiresLink","withLink"),
+    "saving": ("precludes","unlessLinked"),
+    "breach": ("precludes","ifLinked","withLink"),
+}
+_REFERENCE_READINGS = ("ifLinked","requiresLink","withLink","unlessLinked","precludes","bothWays","stillHolds")
+_REFERENCE_ATOMS = ("CitationActive","ReferenceHolds","ScopedClaim")
+_REFERENCE_SLOTS = ("anchor","block","context","form","kind","marker","target")
+
+
+def _reference_request(key):
+    """One occurrence, one proposed mapping. Quantify over the same bearer."""
+    from ..syntax_core import ast, signatures
+    require(key in _REFERENCE_READINGS,"unknown reference reading")
+    sort = signatures.LogicSort("Object")
+    def word(name):
+        return ast.mk_predicate("cite:"+name,name,[ast.mk_variable("var:"+name,"x",sort)])
+    a,r,b = map(word,_REFERENCE_ATOMS)
+    right = {
+        "ifLinked": lambda: ast.mk_implies("cite:if",r,b),
+        "requiresLink": lambda: ast.mk_implies("cite:required",b,r),
+        "withLink": lambda: ast.mk_and("cite:both",r,b),
+        "unlessLinked": lambda: ast.mk_implies("cite:unless",ast.mk_not("cite:outside",r),b),
+        "precludes": lambda: ast.mk_implies("cite:bars",r,ast.mk_not("cite:denied",b)),
+        "bothWays": lambda: ast.mk_iff("cite:equivalent",r,b),
+        "stillHolds": lambda: b,
+    }[key]()
+    names = _REFERENCE_ATOMS if key!="stillHolds" else (_REFERENCE_ATOMS[0],_REFERENCE_ATOMS[2])
+    return _bearer_request(names,sort,ast.mk_implies("cite:active",a,right))
+
+
+def _reference_expected(a,r,b):
+    return [not a or v for v in (not r or b, not b or r, r and b, r or b, not (r and b), r==b, b)]
+
+
+def reference_contrasts():
+    """Truth, activation and compatibility are three different measurements.
+
+    The two-subject cases can detect a guard and its body accidentally
+    instantiated at distinct subjects. A separate pair probe varies whether
+    two *uses* share the property or only its spelling.
+    """
+    from itertools import product
+    requests = {k:(raw,sha(raw)) for k in _REFERENCE_READINGS for raw in [_reference_request(k)]}
+    models, checks = [], []
+    for n in (1,2):
+        for bits in product(range(1<<n),repeat=3):
+            case = f"n{n}"+"".join(map(str,bits))
+            atoms = {k:[[0,i] for i in range(n) if b>>i&1] for k,b in zip(_REFERENCE_ATOMS,bits,strict=True)}
+            models.append(dict(case=case,worlds=1,at=0,domains={"Object":n},atoms=atoms,modal={}))
+            values = [_reference_expected(*(bool(b>>i&1) for b in bits)) for i in range(n)]
+            checks.append(dict(case=case,values=list(map(all,zip(*values,strict=True))),
+                               active=[bool(bits[0])]*len(requests)))
+    report = compare_alternatives(requests,models,subject_sha256=sha(wire([p for _,p in requests.values()])),
+        assumptions="All extensions of A, R and B on one and two subjects, at one time. Common interpretation.")
+    require(not report["errors"] and report["comparison"]["observations"]==checks, "reference truth mismatch")
+    # Construe one mention as support and the other as a rebuttal. Check
+    # consistency with and without the extra identity and activation assumptions.
+    probes = {}
+    for shared in (True,False):
+        cases = []
+        for l,r,x,y,b,c in product((False,True),repeat=6):
+            if shared and b!=c:
+                continue
+            cases.append(dict(case="".join(str(int(v)) for v in (l,r,x,y,b,c)),active=[l and x,r and y],
+                              values=[not (l and x) or b,not (r and y and c)]))
+        result = compare_truths(cases,alternatives=["support","rebuttal"],
+            assumptions="Independent activation and reference facts. "+("Same claim." if shared else "Separate claims."))
+        comparison, = result["pairs"]
+        require(comparison["jointly_active"]==(2 if shared else 4)
+                and comparison["coexistence_witnessed"] is (not shared), "inconsistent reference controls")
+        probes["shared" if shared else "independent"] = result
+    report.update(conflicts=probes,roles={k:list(v) for k,v in _REFERENCE_ALTERNATIVES.items()},
+                  subject="All assignments are hypothetical; the marker does not establish its target or effect.")
+    return report
+
+
+def reference_templates():
+    """Produce checked native projections against the retained v1 Lean core."""
+    from . import legal_family_routes as routes
+    prelude = {"LegalRelationalAstPreservation/Prelude.lean":
+               "71c81c61fd79de2edda1fec57c4d06255c0cacd4bbe7cf6deef158bd0c2f478f",
+               "LegalRelationalAstPreservation/Semantics.lean":
+               "b4f195abb28f385361f374eacf8b9812f038361b672794af45ba5459dc6705bc"}
+    sections, paths, records = [], [], {}
+    for i,k in enumerate(_REFERENCE_READINGS):
+        code,names,row = _list_formula(i,_reference_request(k),("citation",k),"leanprover/lean4:v4.34.1",prelude)
+        typed = row["tdfol"]
+        plain = routes.prepare_native_fragment(family="fol",formula=typed["formula"],expected_ast=typed["native_ast"])
+        require(plain["lean_body"]==typed["lean_body"] and len(names)==7, "changed citation FOL projection")
+        sections.append(code)
+        paths.extend(names)
+        records[k] = dict(row,fol=plain)
+    require(len(paths)==len(set(paths)), "ambiguous reference namespace")
+    return "\n".join(sections),paths,records
+
+
 def _categorical_request(key):
     from ..syntax_core import ast, signatures
 

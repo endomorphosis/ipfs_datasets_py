@@ -3911,7 +3911,10 @@ _EFFECT_APPLICATIONS = "6bb0817a70d445e0131d625e22784e2ae5c86048260c64c60f77156b
 def _effect_role(site,lo,hi):
     """Coordinates belong to a block. Identify whole roles and proper subspans separately."""
     left,right = lo-site["offset"],hi-site["offset"]
-    positions = site["effect"]["positions"]
+    if "effect" in site:
+        positions = site["effect"]["positions"]
+    else:
+        positions = {k+str(i):v[k] for i,v in enumerate(site["analysis"]["sites"]) for k in ("marker","locator")}
     matches = [(name,"whole" if (a,b)==(left,right) else "inside")
                for name,(a,b) in positions.items() if a<=left<right<=b]
     from .uscode_uslm import require
@@ -3991,9 +3994,168 @@ def _effect_edges(site, text, block, queries, heads, labels, terms, groups, prof
     return dict(definitions=links,references=refs,mentions=len(mentions),semantic_resolution=False)
 
 
+def _compound_addresses(site,ctx,edges,counts):
+    """A single XML address often covers 'section 12(a) of title 5'.
+
+    Do not transfer the destination to the qualifier, ignore a subsection
+    suffix or select an endpoint from a missing or multiply resolved ID.
+    """
+    import re
+    from .uscode_uslm import sha,require
+
+    anchors = site["analysis"]["sites"]
+    start, text = site["offset"],ctx.row["text"]
+    result = {}
+    for i,ref in enumerate(edges["references"]):
+        lo,hi = ref["range"]
+        subset = [(k,start+v["locator"][0],start+v["locator"][1]) for k,v in enumerate(anchors)
+                  if lo<=start+v["locator"][0] and start+v["locator"][1]<=hi]
+        if len(subset)!=2:
+            continue
+        (j,a,b),(k,c,d) = subset
+        if (a,d)!=(lo,hi) or text[b:c].lower()!=" of " or k!=j+1:
+            continue
+        left = re.fullmatch(r"section ([0-9]+[A-Za-z]*(?:[‐‑–-][0-9A-Za-z]+)*)((?:\([0-9A-Za-z]+\))*)",
+                            text[a:b],re.ASCII|re.I)
+        right = re.fullmatch(r"title ([0-9]+[a-zA-Z]*)",text[c:d],re.ASCII|re.I)
+        if not left or (not right and text[c:d].lower()!="this title"):
+            continue
+        title = "/us/usc/t"+right[1] if right else next(
+            (n["identifier"] for n in reversed(ctx.path) if n["type"]=="title"),None)
+        predicted = None
+        if title:
+            predicted = title+"/s"+left[1]+"".join("/"+n for n in re.findall(r"\((\w+)\)",left[2]))
+        match = predicted==ref["target"]
+        counts["compound:concordant" if match else "compound:different"] += 1
+        require(i not in result and ref["span_sha256"]==sha(text[a:d].encode()), "wrong compound address")
+        result[i] = dict(occurrence=i,anchor=j,qualifier=k,printed_path=predicted,agrees=match)
+    return result
+
+
+def _citation_scope_links(site, ctx, edges, totals):
+    """Preserve XML addresses, containment and lexical proposals separately.
+
+    Each resulting F-Logic slot describes the occurrence and a *set* of
+    candidates. It is never an assertion that a target or a meaning applies.
+    """
+    from . import legal_relational_contrast as contrast, uscode_definitions as d
+    from .uscode_uslm import require, wire, sha
+
+    key = site["id"]
+    start = site["offset"]
+    body = ctx.row
+    require(ctx.member==site["member"] and body["block"]==site["block"] and body["node"]==site["node"]
+            and body["sha256"]==site["block_sha256"] and body["owner"]==site["owner"]
+            and [body["char"]+start,body["utf8"]+len(body["text"][:start].encode())]==site["position"]
+            and body["text"][start:site["stop"]]==site["text"]
+            and not body["status_in_path"], "foreign citation scope")
+    text = body["text"]
+    result = []
+    addresses = _compound_addresses(site,ctx,edges,totals)
+    edges["compounds"] = list(addresses.values())
+    for j,spec in enumerate(site["analysis"]["sites"]):
+        a,b = (start+i for i in spec["locator"])
+        cue = start+spec["marker"][0]
+        refs = []
+        for i,ref in enumerate(edges["references"]):
+            x,y = ref["range"]
+            if x<b and y>a:
+                mode = ("exact" if (x,y)==(a,b) else "contained" if a<=x<y<=b else
+                        "containing" if x<=a<b<=y else "overlap")
+                refs.append(dict(occurrence=i,match=mode))
+                totals["xml:"+mode] += 1
+        local = []
+        if spec["scope"]=="present":
+            kind = text[a:b].split()[1].lower()
+            local = [dict(node=n["node"],kind=n["type"],identifier=n["identifier"],status=n["status"])
+                     for n in ctx.path if n["type"]==kind]
+        xml = [edges["references"][r["occurrence"]] for r in refs if r["match"]=="exact"]
+        totals["xml_whole_locator"] += bool(xml)
+        xml.extend(edges["references"][v["occurrence"]] for v in addresses.values()
+                   if v["anchor"]==j and v["agrees"])
+        candidates = dict(local=local,xml=[dict(target=r["target"],destinations=r["destinations"]) for r in xml])
+        if local and xml:
+            common = {p["node"] for p in local} & {v[1] for r in xml for v in r["destinations"] if v[0]==ctx.member}
+            totals["address:concordant" if common else "address:different"] += 1
+        totals.update({"source_address":int(bool(xml)), "enclosing":int(bool(local)),
+                       "reference_sites":1,"site_with_origin":int(bool(xml or local)),
+                       "site_with_node":int(bool(local or any(r["destinations"] for r in xml)))})
+        subject = "ref"+sha(wire([key,j,site["text_sha256"]]))
+        span = d._span(text,a,b)
+        slots = dict(form="f"+spec["role"], kind="k"+spec["scope"],anchor="a"+sha(wire(span)),
+                     block="b"+site["block_sha256"],context="c"+sha(wire([ctx.member,body["node"],start,j])),
+                     marker="m"+sha(text[cue:a].encode()),target="t"+sha(wire(candidates)))
+        require(sorted(slots)==list(contrast._REFERENCE_SLOTS), "citation slot mismatch")
+        frame,_ = contrast._slot_frame(subject,slots)
+        result.append(dict(site=j,role=spec["role"],scope=spec["scope"],locator=span,marker=[cue,a],
+                           alternatives=list(contrast._REFERENCE_ALTERNATIVES[spec["role"]]),references=refs,
+                           candidates=candidates,frame=frame,assignment=slots,subject=subject,
+                           meaning_selected=False,applicability_assessed=False))
+    return result
+
+
+def _citation_graph(root, directory, coverage, prior, app, profiles, terms,
+                    heads, labels, groups, parents, survey, selected, stream, counts, out):
+    from . import uscode_uslm as u, uscode_roundtrip as rt
+    from .uscode_uslm import require,file_sha,sha,wire
+    from ...optimizers.logic_theorem_optimizer import uscode_archive_resume as custody
+
+    inv = u.open_inventory(custody._canonical(root,directory=True),manifest_sha256=app["inventory_sha256"])
+    require(inv["archive_sha256"]==app["source_archive"], "different citation source archive")
+    roster = (ctx for group in inv["members"] for ctx in u.contexts(root,group))
+    gaps = _branch_gaps(custody._canonical(coverage/"remaining.tsv"),prior)
+    with (directory/"sites.jsonl").open("rb") as sites,(out/"rows.jsonl").open("xb") as rows, \
+            (out/"occurrences.flr").open("xb") as frames:
+        for member,number,text,parts in stream:
+            survey["blocks"] += 1
+            ctx, (bound,parent) = next(roster),next(parents)
+            require(bound==member==ctx.member and number==ctx.row["block"]==parent["block"]
+                    and text==ctx.row["text"] and sha(text.encode())==parent["sha256"],
+                    "displaced citation context")
+            if member not in gaps or number not in gaps[member]:
+                continue
+            positions = {p[5]:p for p in parts if p[7] in ("s","f")}
+            for gap in gaps[member].pop(number):
+                part = positions.pop(gap[1],None)
+                require(part is not None,"missing citation part")
+                site = _scope_part(gap,part,text,parent,survey,citations=True)
+                if not site:
+                    continue
+                require(wire(site)==next(sites,None),"different citation occurrence")
+                if site["status"]=="open":
+                    continue
+                old,block,uses = selected[member,number,part[5]]
+                require(old==text, "different reference block")
+                edges = _effect_edges(site,text,block,uses,heads,labels,terms,groups,profiles,counts)
+                # The old application probe deliberately abstained on some
+                # lexical uses. Retain exact candidates even in that case.
+                edges["mention_candidates"] = []
+                for h in block["mentions"] if block else ():
+                    a,b = h["range"]
+                    if not site["offset"]<=a<b<=site["stop"]:
+                        continue
+                    refs = [dict(lookup=l,definition_id=k,frame=v["frame"],
+                                 source_sha256=v["hypothesis_sha256"],readings=v["readings"])
+                            for l,k,v in _exact_definition_links(text[a:b],h,block,heads,labels)]
+                    counts["whole_mentions"] += 1
+                    counts["exact_mentions"] += bool(refs)
+                    counts["definition_candidates"] += len(refs)
+                    edges["mention_candidates"].append(dict(h,candidates=refs))
+                links = _citation_scope_links(site,ctx,edges,counts)
+                term = rt.citation_rule(site["text"])
+                for r in links:
+                    frames.write((r["frame"]+"\n").encode())
+                rows.write(wire(dict(id=site["id"],site_sha256=sha(wire(site)),text_sha256=site["text_sha256"],
+                                     term_sha256=sha(term.encode()),edges=edges,links=links)))
+                counts["sites"] += 1
+        require(next(sites,None) is next(roster,None) is None and not any(gaps.values())
+                and counts["reference_sites"]==survey["links"],"incomplete reference index")
+    return file_sha(out/"occurrences.flr")
+
+
 def provision_links(*, directory, manifest_sha256, books, bodies, applications, meanings, navigation,
-                    local_scopes, crosswalk, coverage, counts, out):
-    """Join the fixed effects census to the checked application and graph ledgers.
+                    local_scopes, crosswalk, coverage, counts, out, citation_inventory=None):
+    """Join the fixed effects or reference census to the checked application and graph ledgers.
 
     This descriptive pass requires neither a model nor a second term index.
     It reads the full historical release, so it cannot provide training labels.
@@ -4016,7 +4178,9 @@ def provision_links(*, directory, manifest_sha256, books, bodies, applications, 
         return d._pinned_json(custody._canonical(path),pin)
     m = read(directory/"manifest.json",manifest_sha256)
     public = read(books/"corpus/books.json",u._PUBLIC_BOOKS_SHA256)
-    prior = read(coverage/"summary.json",_EFFECT_PRIOR)
+    citations = citation_inventory is not None
+    prior_pin = _PASSAGE_PRIOR if citations else _EFFECT_PRIOR
+    prior = read(coverage/"summary.json",prior_pin)
     app = read(applications/"receipt.json",_EFFECT_APPLICATIONS)
     nav = read(navigation/"manifest.json",app["navigation_sha256"])
     body = read(bodies/"receipt.json",app["bodies_sha256"])
@@ -4027,8 +4191,8 @@ def provision_links(*, directory, manifest_sha256, books, bodies, applications, 
             and app["graphs_sha256"]==nav["graphs_sha256"] and app["definitions_sha256"]==nav["definitions_sha256"]
             and app["source_sha256"]==file_sha(custody._canonical(books/"lean/library/USCodeApplications.lean"))
             and public["members"]==body["members"] and public["lake"]["sources"]==body["lake"]["sources"]
-            and m["schema"]==pairs._EFFECT_SCHEMA and m["sites"]==file_sha(custody._canonical(directory/"sites.jsonl"))
-            and m["coverage_sha256"]==_EFFECT_PRIOR and m["books_sha256"]==prior["books_sha256"]==u._PUBLIC_BOOKS_SHA256
+            and m["schema"]==(pairs._CITATION_SCHEMA if citations else pairs._EFFECT_SCHEMA) and m["sites"]==file_sha(custody._canonical(directory/"sites.jsonl"))
+            and m["coverage_sha256"]==prior_pin and m["books_sha256"]==prior["books_sha256"]==u._PUBLIC_BOOKS_SHA256
             and m["crosswalk_sha256"]==public["crosswalk_sha256"]==app["crosswalk_sha256"],
             "different provision or definition release")
     for folder,names in ((navigation,("blocks.jsonl","definitions.jsonl","labels.jsonl")),
@@ -4081,37 +4245,48 @@ def provision_links(*, directory, manifest_sha256, books, bodies, applications, 
                 selected.pop((member,number,part[5]),None)
 
     out.mkdir()
-    locations = groupby(join(),lambda row:row[0])
-    with (directory/"sites.jsonl").open("rb") as sites,(out/"rows.jsonl").open("xb") as handle:
-        for name in u.member_names():
-            if prior["titles"][name]["blocks"]:
-                key,stream = next(locations,(None,()))
-                require(key==name,"missing indexed book")
-            else:
-                stream = ()
-            path = custody._canonical(coverage/(name+".tsv"))
-            require(file_sha(path)==prior["files"][path.name],"changed provision history")
-            with path.open("rb") as ledger:
-                for site,wording,parent in _effect_sites(name,stream,ledger,parents,survey):
-                    require(wire(site)==next(sites,None),"different provision source occurrence")
-                    if wording is None:
-                        continue
-                    row = pairs._effect_row(site,wording,parent)
-                    text,block,uses = selected[(site["member"],site["block"],site["offset"])]
-                    edges = _effect_edges(site,text,block,uses,heads,labels,terms,groups,profiles,counts)
-                    handle.write(wire(dict(row,edges=edges)))
-                    counts["sites"] += 1
-            survey["books"] += 1
-        require(next(sites,None) is None,"unread provision occurrence")
-    require(next(locations,None) is None and not selected and next(parents,None) is None
+    if citations:
+        frames = _citation_graph(citation_inventory,directory,coverage,prior,app,profiles,terms,heads,labels,
+                                 groups,parents,survey,selected,join(),counts,out)
+        target = "hypothesis"
+        schema = "legal-uslm-citation-links/v1"
+    else:
+        target = "candidates"
+        schema = "legal-uslm-provision-links/v1"
+        locations = groupby(join(),lambda row:row[0])
+        with (directory/"sites.jsonl").open("rb") as sites,(out/"rows.jsonl").open("xb") as handle:
+            for name in u.member_names():
+                if prior["titles"][name]["blocks"]:
+                    key,stream = next(locations,(None,()))
+                    require(key==name,"missing indexed book")
+                else:
+                    stream = ()
+                path = custody._canonical(coverage/(name+".tsv"))
+                require(file_sha(path)==prior["files"][path.name],"changed provision history")
+                with path.open("rb") as ledger:
+                    for site,wording,parent in _effect_sites(name,stream,ledger,parents,survey):
+                        require(wire(site)==next(sites,None),"different provision source occurrence")
+                        if wording is None:
+                            continue
+                        row = pairs._effect_row(site,wording,parent)
+                        text,block,uses = selected[(site["member"],site["block"],site["offset"])]
+                        edges = _effect_edges(site,text,block,uses,heads,labels,terms,groups,profiles,counts)
+                        handle.write(wire(dict(row,edges=edges)))
+                        counts["sites"] += 1
+                survey["books"] += 1
+            require(next(sites,None) is None,"unread provision occurrence")
+        require(next(locations,None) is None,"trailing provision title")
+    require(not selected and next(parents,None) is None
             and next(roster,None) is None and next(queries,None) is None and survey==m["survey"]
-            and counts["sites"]==survey["candidates"] and query_counts["mentions"]==summary["counts"]["mentions"]
+            and counts["sites"]==survey[target] and query_counts["mentions"]==summary["counts"]["mentions"]
             and query_counts["queries"]==summary["counts"]["queries"], "incomplete provision graph")
     inputs = dict(applications=_EFFECT_APPLICATIONS,meanings=app["meanings_sha256"],navigation=app["navigation_sha256"],
                   graphs=app["graphs_sha256"],bodies=app["bodies_sha256"],books=u._PUBLIC_BOOKS_SHA256,
-                  cohort=manifest_sha256,coverage=_EFFECT_PRIOR,sites=m["sites"])
+                  cohort=manifest_sha256,coverage=prior_pin,sites=m["sites"])
+    if citations:
+        inputs.update(inventory=app["inventory_sha256"],frames_sha256=frames)
     u._snapshot_write(out/"profiles.json",wire(profiles))
-    result = dict(schema="legal-uslm-provision-links/v1",inputs=inputs,prior=prior["counts"],survey=survey,
+    result = dict(schema=schema,inputs=inputs,prior=prior["counts"],survey=survey,
                   counts=counts,query_census=query_counts,meaning_selected=False,applicability_verified=False,
                   training_qualified=False,model_inference=False,independent_review_required=False,
                   rows_sha256=file_sha(out/"rows.jsonl"),profiles_sha256=file_sha(out/"profiles.json"),

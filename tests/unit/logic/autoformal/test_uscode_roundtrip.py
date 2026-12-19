@@ -49,6 +49,33 @@ def test_citation_orientation_checks_reject_equally_fluent_candidates():
             p.parse_citation_term(invalid)
 
 
+def test_reference_windows_reassemble_both_streams_and_refuse_foreign_pointers(monkeypatch):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_paired_search as search
+    text = "Under section 44 the officer listed in this chapter acts pursuant to paragraph (3)."
+    sample = dict(id="x",arity=3,wording=text,term=p.citation_rule(text))
+    windows = list(p._citation_segments(sample))
+    for i,direction in enumerate(("encode","decode")):
+        pair = p._citation_pair(sample,direction)
+        for key in ("source","target"):
+            assert " ".join(pair2[i][key] for pair2 in windows)==pair[key]
+    def generate(model,sources,direction,**opts):
+        assert sources==[t[0]["source"] for t in windows]
+        for i,pair in enumerate(windows):
+            ts = pair[0]["target"].split()
+            if i==1 and model=="foreign":
+                ts[-1] = "w123456"
+            yield dict(tokens=ts,scalar_recheck=False,scalar_changed=False,batch_size=3,
+                       status="none" if i==0 and model=="missing" else "generated",
+                       target_access=model=="assisted",teacher_forcing=False)
+    monkeypatch.setattr(search,"infer_paired_copy_batch",generate)
+    for mode,status in (("normal","generated"),("foreign","tile_invalid"),("missing","tile_incomplete")):
+        reply, = p._tiled_generation(mode,[p._citation_pair(sample,"encode")["source"]],
+                                     "encode",192)
+        assert reply["status"]==status and bool(reply["tokens"])==(mode=="normal")
+    with pytest.raises(ValueError,match="assisted"):
+        p._tiled_generation("assisted",[p._citation_pair(sample,"encode")["source"]],"encode",192)
+
+
 def test_negative_predictions_must_preserve_scope_and_force():
     text = "None of the documents in the office may be copied."
     term = p.negative_subject_term(text)

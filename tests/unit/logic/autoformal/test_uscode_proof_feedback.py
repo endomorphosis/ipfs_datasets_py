@@ -8,6 +8,98 @@ from ipfs_datasets_py.logic.autoformal import uscode_proof_feedback as pr
 
 
 
+def _citation_example(text="Under section 4 a claim is required.",number=11):
+    p = pr.pairs
+    member,pin = "usc01.xml",pr.sha(text.encode())
+    source = dict(block=number,sha256=pin,parent="sec"+str(number),split="train",result="unique_literal",
+                  char_span=[0,len(text)],utf8_span=[0,len(text.encode())])
+    site = dict(text=text,text_sha256=pin,kind="s",flags=0,owner=True,member=member,offset=0,stop=len(text),
+                id=f"{member}:{number}:0",block_sha256=pin,block=number,status="hypothesis",
+                analysis=p.source.citation_sites(text),split="train",parent=source)
+    return dict(p._scope_pair_record(site,citations=True),cluster=str(number))
+
+
+def test_citation_units_bind_the_link_proof_case_and_typed_alternatives():
+    from copy import deepcopy
+    from ipfs_datasets_py.logic.autoformal import legal_relational_contrast as c
+    p = pr.pairs
+    row = _citation_example()
+    unit = p._citation_unit([row],5)
+    assert len(unit["paths"])==3 and unit["locations"][0]["views"]==3
+    assert "theorem translated" in unit["source"] and row["wording"].encode() in unit["expected"]
+    for rows in ([row,row],[dict(row,term=row["term"].replace(".governing",".exception"))],
+                 [dict(row,source_sha256="f"*64)],[dict(row,site=dict(row["site"],stop=2))]):
+        with pytest.raises(ValueError):
+            p._citation_unit(rows,5)
+    library = p._citation_library()
+    assert set(library["records"])==set(c._REFERENCE_READINGS)
+    for rec in library["records"].values():
+        assert rec["fol"]["lean_body"]==rec["tdfol"]["lean_body"]
+    frames = c.reference_contrasts()
+    cases = p._citation_cases(frames)
+    assert len(cases["locations"])==8 and len(cases["expected"].splitlines())==8
+    changed = deepcopy(frames)
+    changed["comparison"]["observations"][0]["values"][0]=False
+    with pytest.raises(ValueError):
+        p._citation_cases(changed)
+
+
+def test_citation_windows_drop_aliases_across_parent_disjoint_development():
+    p = pr.pairs
+    row = _citation_example()
+    test = _citation_example("Except as provided in this section, requests are open.",12)
+    alias = _citation_example(test["wording"],13)
+    same = _citation_example(number=14)
+    items,tune,excluded = p.citation_training_windows([row,same,alias],[test])
+    assert len(items)==len(tune)==2 and {k["reason"] for k in excluded}=={"development_alias","duplicate"}
+    for group in ([row],[dict(test,split="canary")],[dict(test,parents=row["parents"])]):
+        with pytest.raises(ValueError):
+            p.citation_training_windows([row],group)
+
+
+def test_citation_scope_keeps_unsupported_and_never_conflates_unbound_with_train():
+    p = pr.pairs
+    r = _citation_example()
+    manifest = dict(survey=dict(open=1,hypothesis=1),counts={"excluded:repeated":1})
+    miss = dict(id="unknown",status="open")
+    decision = dict(id=r["id"],split="train",decision="repeated",cluster=r["cluster"])
+    groups,ordered = p._scope_groups(manifest,{},[miss,r["site"]],[decision],citations=True)
+    assert groups=={"excluded-train":[r]} and ordered==[(r,"excluded-train","repeated")]
+    with pytest.raises(ValueError):
+        p._scope_groups(manifest,{},[r["site"]],[decision],citations=True)
+
+
+def test_citation_proof_reward_rejects_assistance_foreign_roles_and_unchecked_tiles(monkeypatch):
+    from copy import deepcopy
+    p = pr.pairs
+    r = _citation_example()
+    model = dict(descriptor=dict(sha256="a"*64),training=dict(final_state_sha256="b"*64))
+    def forecast(state,inputs,direction):
+        value = r["term"] if direction=="encode" else r["wording"]
+        return [dict(generated=True,status="generated",input_sha256=pr.sha(x.encode()),value=value,profile="citation",
+                     artifact_sha256="a"*64,state_sha256="b"*64,direction=direction,tile_status=["generated"],
+                     target_access=False,teacher_forcing=False,fallback_used=False,
+                     cue_check=p.inspect_citation_prediction(r["wording"],r["term"])) for x in inputs]
+    monkeypatch.setattr(p,"predict_citations",forecast)
+    monkeypatch.setattr(pr,"_scope_loss",lambda *a:{})
+    design,obs,attempts,unit = pr._citation_policy_data([r],model,"f"*64)
+    assert design["enrolled"]==design["eligible"]==1 and len(unit["paths"])==5
+    assert {k:len(v.encode()) for k,v in p._CITATION_BODIES.items()}=={
+        k:v["proof_utf8_bytes"] for k,v in attempts[0]["bindings"].items()}
+    for key,value in (("teacher_forcing",True),("input_sha256","f"*64),("target_access",True),
+                      ("tile_status",[]),("cue_check",{}),("value",r["term"].replace(".governing",".exception"))):
+        changed = deepcopy(obs)
+        changed["predictions"][0]["observations"]["encode"][key]=value
+        with pytest.raises(ValueError):
+            pr._citation_attempts([r],changed)
+    with pytest.raises(ValueError):
+        pr._citation_proof_sample([dict(r,split="holdout")])
+    foreign = r["term"].replace(".governing",".exception")
+    result = p._scope_scores(r,dict(encode=dict(value=foreign),decode=dict(value=r["wording"]),
+                                    through_lean=dict(value=r["wording"])),citations=True)
+    assert result["checks"]["cycle_without_relation"] and not result["checks"]["both"]
+
+
 def _negative_example(text="None of the documents in the office may be copied.",number=11,parent=None):
     p = pr.pairs
     member = "usc01.xml"

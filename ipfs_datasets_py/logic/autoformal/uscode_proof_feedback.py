@@ -1616,7 +1616,7 @@ def _strategy_policy(attempts, *, proof_pin, binary_pin, design, source_partitio
     require(any(bodies is v for v in (pairs._CLAUSE_BODIES,pairs._LIST_BODIES,pairs._ATTR_BODIES,
                                        pairs._QUANTITY_BODIES,pairs._CHAIN_BODIES,pairs._CLASS_BODIES,
                                        pairs._NOUN_BODIES,pairs._TREE_BODIES,pairs._COLLECTION_BODIES,
-                                       pairs._EFFECT_BODIES,pairs._NEGATIVE_BODIES)),
+                                       pairs._EFFECT_BODIES,pairs._NEGATIVE_BODIES,pairs._CITATION_BODIES)),
             "unknown proof catalog")
     require(len({body.replace("\r\n", "\n").replace("\r", "\n") for body in bodies.values()}) == len(bodies),
             "repeated proof body")
@@ -7937,6 +7937,172 @@ def _effect_saved(groups,selection,folder,tests,test_sha256,design):
 _negative_witnesses = pairs._negative_witnesses
 
 
+def _citation_units(rows,*,chunk=112,first=1,recipe="reuse"):
+    from . import legal_relational_contrast as contrast
+
+    yield pairs._citation_library()
+    yield pairs._citation_cases(contrast.reference_contrasts())
+    for j in range(0,len(rows),chunk):
+        yield pairs._citation_unit(rows[j:j+chunk],first+j//chunk,recipe=recipe)
+
+
+def _citation_populations(directory,pin,partitions):
+    enrolled = pairs.read_citation_pairs(directory,manifest_sha256=pin,partitions=partitions,
+                                         split="train",operation="training")
+    train,dev = pairs.citation_development_split(enrolled)
+    examples,_,excluded = pairs.citation_training_windows(train,dev)
+    return train,dev,examples,excluded
+
+
+def _citation_responses(train,examples,marks,cases):
+    """Use active separation witnesses for changing the printed role.
+
+    This is not a preference between readings *within* a role. Reject only
+    substitutions that fail a literal check and change the vector of
+    available readings in at least one active assignment. Different
+    enumerations of the same set may not serve as a negative example.
+    """
+    from . import legal_relational_contrast as contrast
+
+    observed = cases["comparison"]
+    names = observed["alternatives"]
+    require(names==list(contrast._REFERENCE_READINGS) and not cases["errors"] and
+            len(marks)==len(train), "different reference cases")
+    worlds = {r["case"]:r["values"] for r in observed["observations"]
+              if r["case"].startswith("n1") and all(r["active"])}
+    require(len(worlds)==4, "missing active checks")
+    def table(role):
+        labels = contrast._REFERENCE_ALTERNATIVES[role]
+        return {key:sorted({v[names.index(n)] for n in labels}) for key,v in worlds.items()}
+    roles = sorted({token[4:] for r in examples if r["direction"]=="encode"
+                    for token in r["target"].split() if token.startswith("role")})
+    tables = {r:table(r) for r in roles}
+    require(set(roles)<=set(pairs._CITATION_MODES), "unsupported reference contrast")
+    # Exclude empty pointer-only alternatives. No course of action is
+    # inferred from a citation which merely qualifies another locator.
+    supported = [r for r in roles if contrast._REFERENCE_ALTERNATIVES[r]]
+    bindings = {r["id"]:r for r in marks}
+    population = {r["id"]:r for r in train}
+    checks,choices = [],[]
+    for entry in examples:
+        if entry["direction"]!="encode":
+            continue
+        key,slot,direction = entry["id"].rsplit("/",2)
+        row,mark = population[key],bindings[key]
+        require(direction=="encode" and row["split"]=="train" and
+                mark["source_sha256"]==sha(row["wording"].encode()) and
+                mark["term_sha256"]==sha(row["term"].encode()) and
+                int(slot)<mark["links"],"unverified reference control")
+        role = row["modes"][int(slot)]
+        if role not in supported:
+            continue
+        bad, evidence = [], []
+        for rival in sorted(supported,key=lambda r:sha(wire([entry["id"],r]))):
+            witness = next((k for k,t in tables[role].items() if t!=tables[rival][k]),None)
+            if not witness:
+                continue
+            fields = pairs.parse_citation_term(row["term"])
+            s = fields[0][int(slot)]
+            require(s[3]==role, "wrong reference field")
+            s[3] = rival
+            other = pairs.citation_term(fields)
+            inspection = pairs.inspect_citation_prediction(row["wording"],other)
+            require(inspection["status"]=="different_relation_or_locator" and inspection["recovered"]
+                    and not inspection["supported"], "unseparated reference choice")
+            candidate = entry["target"].split()
+            index = candidate.index("role"+role)
+            candidate[index] = "role"+rival
+            bad.append(" ".join(candidate))
+            evidence.append(dict(role=rival,term_sha256=sha(other.encode()),case=witness,
+                                 kept=tables[role][witness],changed=tables[rival][witness]))
+            if len(bad)==2:
+                break
+        require(len(bad)==2,"no active alternative witnesses")
+        choices.append(dict(id=entry["id"],target=entry["target"],rejected=bad,reward=1.0))
+        checks.append(dict(id=entry["id"],role=role,slot=int(slot),module=mark["module"],
+                           namespace=mark["namespace"],readback_sha256=mark["readback_sha256"],rivals=evidence))
+    require(len(choices)>=128,"insufficient distinct training controls")
+    return choices,checks
+
+
+def check_citation_training(directory, *, manifest_sha256, partitions, local, out):
+    """Compile every TRAIN-fit occurrence and the common interpretation bank.
+
+    Always reopen each local receipt before it may contribute to a gradient.
+    No evaluation predictions or older scores are available here.
+    """
+    import time
+    from . import legal_relational_contrast as contrast
+
+    started = time.monotonic()
+    train,dev,inputs,excluded = _citation_populations(directory,manifest_sha256,partitions)
+    checked = _effect_local(local)
+    out = _effect_destination(out,directory,local["proof"],local["rebuilt"])
+    imports, results, locations = dict(checked["inputs"]), [], []
+    for unit in _citation_units(train):
+        name = unit["module"]
+        result,compiled = _check_group_unit(checked,imports,unit,out/name)
+        _reopen_effect_unit(out,result,unit,checked["binaries"])
+        if name=="USCodeReferences":
+            imports.update(compiled)
+            records = unit["records"]
+        elif name!="USCodeReferenceCases":
+            locations.extend(unit["locations"])
+        results.append(result)
+    require([r["id"] for r in train]==[loc["id"] for loc in locations] and
+            sum(r["axiom_reports"] for r in results)==62+3*len(train)
+            and all(file_sha(Path(k))==v for k,v in checked["binaries"].items()),
+            "incomplete reference certificate inventory")
+    cases = contrast.reference_contrasts()
+    choices,witnesses = _citation_responses(train,inputs,locations,cases)
+    files = {key+".json":_reservation_write(out,key,value)
+             for key,value in (("templates",records),("cases",cases),("index",locations),
+                               ("choices",choices),("witnesses",witnesses))}
+    report = dict(schema="legal-uslm-reference-checks/v1",manifest_sha256=manifest_sha256,
+                  train_sha256=sha(b"".join(map(wire,train))),development_sha256=sha(b"".join(map(wire,dev))),
+                  inputs_sha256=sha(wire(inputs)),excluded_sha256=sha(wire(excluded)),
+                  files=files,rows=len(train),controls=len(choices),reports=results,
+                  binaries_sha256=sha(wire(checked["binaries"])),proof_sha256=local["proof_sha256"],
+                  rebuilt_sha256=local["rebuilt_sha256"],training_only=True,independent_review_required=False,
+                  passed=True,meaning_selected=False,seconds=time.monotonic()-started)
+    _reservation_write(out,"receipt",report)
+    return report
+
+
+def reopen_citation_training(directory, *, manifest_sha256, partitions, local, cache_dir, cache_sha256):
+    from . import legal_relational_contrast as contrast
+    from ...optimizers.logic_theorem_optimizer import uscode_archive_resume as custody
+
+    train,dev,inputs,excluded = _citation_populations(directory,manifest_sha256,partitions)
+    checked = _effect_local(local)
+    folder = custody._canonical(cache_dir,directory=True)
+    report = _pinned(custody._canonical(folder/"receipt.json"),cache_sha256,canonical=True)
+    def read(name):
+        return _pinned(custody._canonical(folder/name),report["files"][name],canonical=True)
+    require(report["schema"]=="legal-uslm-reference-checks/v1" and report["manifest_sha256"]==manifest_sha256
+            and report["passed"] is report["training_only"] is True and not report["meaning_selected"]
+            and report["rows"]==len(train) and report["inputs_sha256"]==sha(wire(inputs))
+            and report["excluded_sha256"]==sha(wire(excluded))
+            and report["train_sha256"]==sha(b"".join(map(wire,train)))
+            and report["development_sha256"]==sha(b"".join(map(wire,dev)))
+            and report["binaries_sha256"]==sha(wire(checked["binaries"]))
+            and report["proof_sha256"]==local["proof_sha256"] and report["rebuilt_sha256"]==local["rebuilt_sha256"],
+            "foreign reference evidence")
+    locations = []
+    for unit,record in zip(_citation_units(train),report["reports"],strict=True):
+        _reopen_effect_unit(folder,record,unit,checked["binaries"])
+        if unit["module"]=="USCodeReferences":
+            require(wire(unit["records"])==wire(read("templates.json")), "changed reference templates")
+        elif unit["module"]!="USCodeReferenceCases":
+            locations.extend(unit["locations"])
+    frames = contrast.reference_contrasts()
+    require(wire(frames)==wire(read("cases.json")) and locations==read("index.json"), "changed reference answers")
+    choices,proofs = _citation_responses(train,inputs,locations,frames)
+    require(report["controls"]==len(choices) and choices==read("choices.json") and proofs==read("witnesses.json"),
+            "changed reference learning signal")
+    return train,dev,inputs,choices,checked
+
+
 def _negative_cache_units(train,frames):
     yield pairs._negative_library()
     yield pairs._negative_frame_unit(frames)
@@ -8426,14 +8592,59 @@ def reopen_negative_lock(directory, *, policy_dir, lock_sha256, **options):
     return lock,model
 
 
+def _citation_proof_sample(train):
+    """Select before inference. Limit each initial role and keep distinct source texts."""
+    from collections import Counter
+    counts,seen,picked = Counter(),set(),[]
+    for row in sorted(train,key=lambda r:sha(r["id"].encode())):
+        require(row["split"]=="train" and row["source"]==row["id"] and
+                row["source_sha256"]==sha(row["wording"].encode()),"missing reference training source")
+        role = row["modes"][0]
+        if row["source_sha256"] in seen or counts[role]>=4 or len(picked)>=48:
+            continue
+        counts[role] += 1
+        picked.append(row)
+        seen.add(row["source_sha256"])
+    require(picked,"empty reference proof sample")
+    return picked
+
+
+def _citation_attempts(rows,observations):
+    require(observations["tiled"] is True and all(r["split"]=="train" for r in rows),
+            "expected tiled training references")
+    return _packet_attempts(rows,pairs._scope_matches(rows,observations,citations=True),pairs._citation_unit,
+                            pairs._CITATION_GOAL,pairs._CITATION_BODIES)
+
+
+def _citation_policy_data(train,model,selection_sha256):
+    sample = _citation_proof_sample(train)
+    observations = _scope_forecasts(model,sample,citations=True,tiled=True)
+    observations.pop("inference_seconds")
+    attempts,unit = _citation_attempts(sample,observations)
+    design = dict(schema="legal-uslm-reference-strategies/v1",selection_sha256=selection_sha256,
+                  checkpoint_sha256=model["descriptor"]["sha256"],weights=model["training"]["final_state_sha256"],
+                  attempts_sha256=sha(wire(attempts)),observations_sha256=sha(wire(observations)),
+                  sample="TRAIN-fit ID digest order, four different texts per first role, at most 48",
+                  enrolled=len(attempts),eligible=sum(a["both_exact"] for a in attempts),
+                  strategies=list(pairs._CITATION_BODIES),goal_sha256=sha(pairs._CITATION_GOAL.encode()),
+                  readback_sha256=sha(unit["expected"]),holdout_read=False,canary_read=False,
+                  independent_review_required=False,meaning_selected=False,semantic_updates=0)
+    return design,observations,attempts,unit
+
+
 def _negative_evaluation_groups(directory, pin, partitions):
+    return _scope_evaluation_groups(directory,pin,partitions,citations=False)
+
+
+def _scope_evaluation_groups(directory,pin,partitions,*,citations):
     """Bind all proposals. Excluded examples are for corpus readback, never fit or validation."""
     manifest = _pinned(directory/"manifest.json",pin,canonical=True)
-    groups = {split:pairs.read_negative_pairs(directory,manifest_sha256=pin,partitions=partitions,
+    read = pairs.read_citation_pairs if citations else pairs.read_negative_pairs
+    groups = {split:read(directory,manifest_sha256=pin,partitions=partitions,
                                                split=split,operation=op)
               for split,op in pairs._OPERATIONS.items()}
     with (directory/"decisions.jsonl").open("rb") as d, (directory/"sites.jsonl").open("rb") as sites:
-        return pairs._negative_groups(manifest,groups,map(json.loads,sites),list(map(json.loads,d)))
+        return pairs._scope_groups(manifest,groups,map(json.loads,sites),list(map(json.loads,d)),citations=citations)
 
 
 _negative_emit = pairs._negative_emit
@@ -8559,53 +8770,69 @@ def check_negative_evaluation(directory, *, evaluation, receipt_sha256, out, **o
 
 
 def _negative_forecasts(model, rows, *, size=32, lexical=False):
+    return _scope_forecasts(model,rows,size=size,lexical=lexical,citations=False)
+
+
+def _scope_forecasts(model, rows, *, size=32, lexical=False, citations, tiled=False):
     """Free generation followed by source checks. The second direction never sees the first target."""
     from collections import Counter
     import time
 
     require(type(size) is int and 1<=size<=64 and rows and len({r["id"] for r in rows})==len(rows)
-            and len({r["split"] for r in rows})==1, "invalid negative batch")
+            and len({r["split"] for r in rows})==1, "invalid scope batch")
     start = time.monotonic()
     counts, groups, forecasts = Counter(), {}, []
     for pos in range(0,len(rows),size):
         batch = rows[pos:pos+size]
-        records = _paired_cycles(model,batch,profile="chain",lexical=lexical)
+        records = _paired_cycles(model,batch,profile="citation" if citations else "chain",lexical=lexical,tiled=tiled)
         for row,obs in zip(batch,records,strict=True):
-            enc,dec = obs["encode"],obs["decode"]
-            forward = enc.get("value")==row["term"]
-            reverse = dec.get("value")==row["wording"]
-            status = pairs.inspect_negative_prediction(row["wording"],enc.get("value"))
-            require(status["supported"] == forward,"inconsistent negative binding")
-            spelling = enc["generated"] and pairs.chain_prose(enc["value"])==row["wording"]
-            th_l = obs.get("through_lean",{}).get("value")==row["wording"]
-            th_t = obs.get("through_prose",{}).get("value")==row["term"]
-            checks = dict(forward=forward,reverse=reverse,both=forward and reverse,spelling=spelling,
-                          through_lean=th_l,through_prose=th_t,cycle_without_force=th_l and not forward)
-            item = dict(id=row["id"],row_sha256=sha(wire(row)),checks=checks,observations=obs,
-                        status=status["status"], mode=row["modes"][0], determiner=row["site"]["analysis"]["determiner"])
-            for table in (counts,groups.setdefault(item["mode"]+"/"+item["determiner"],Counter())):
-                table.update({k:int(v) for k,v in checks.items()})
-                table.update(("rows","encode:"+enc["status"],"decode:"+dec["status"],"force:"+item["status"]))
+            item = pairs._scope_scores(row,obs,citations=citations)
+            group = ("links"+str(row["arity"]) if citations else item["mode"]+"/"+item["determiner"])
+            for table in (counts,groups.setdefault(group,Counter())):
+                table.update({k:int(v) for k,v in item["checks"].items()})
+                table.update(("rows","encode:"+obs["encode"]["status"],"decode:"+obs["decode"]["status"],
+                              ("binding:" if citations else "force:")+item["status"]))
             forecasts.append(item)
     elapsed = time.monotonic()-start
-    examples = pairs._negative_examples(rows,lexical=lexical)
+    if citations:
+        examples = ([v for row in rows for pair in pairs._citation_segments(row) for v in pair] if tiled
+                    else pairs._citation_examples(rows))
+        loss = _scope_loss(model,examples)
+        meta = dict(tiled=tiled)
+    else:
+        loss,meta = pairs._copy_loss(model,pairs._negative_examples(rows,lexical=lexical),None),{}
     return dict(checkpoint=model["descriptor"]["sha256"],weights=model["training"]["final_state_sha256"],
                 counts=dict(counts),by_mode={k:dict(v) for k,v in groups.items()},lexical=lexical,batch_size=size,
-                predictions=forecasts,teacher_forced=pairs._copy_loss(model,examples,None),
+                predictions=forecasts,teacher_forced=loss,**meta,
                 inference_seconds=elapsed,target_access=False,through_cycle_on_identical_input_reused=True)
+
+
+def _scope_loss(model,examples):
+    """Token-weighted NLL with bounded batches. Preserve unavailable directions."""
+    chunks = [pairs._copy_loss(model,examples[k:k+8192],None) for k in range(0,len(examples),8192)]
+    report = {}
+    for key in ("encode","decode"):
+        metric = "unavailable_target_types_summed_by_example"
+        n = sum(c[key]["tokens"] for c in chunks)
+        missing = sum(c[key][metric] for c in chunks)
+        nll = None if missing else sum(c[key]["tokens"]*c[key]["nats_per_token"] for c in chunks)/n
+        report[key] = dict(tokens=n,nats_per_token=nll,unavailable_target_types_summed_by_example=missing)
+    return report
 
 
 def _effect_infer_group(model,items):
     return _paired_cycles(model,items,profile="effect")
 
 
-def _paired_cycles(model,items,*,profile,lexical=False):
+def _paired_cycles(model,items,*,profile,lexical=False,tiled=False):
     """Free decode in each direction. Reuse an observation only on identical input."""
     def generate(values,direction):
         if not values:
             return []
         require(profile in ("effect","chain","citation") and (not lexical or profile=="chain"), "unknown paired cycle profile")
+        require(type(tiled) is bool and (not tiled or profile=="citation"),"unexpected tile")
         results = (pairs.predict_negative_subjects(model,values,direction) if lexical else
+                   pairs.predict_citations(model,values,direction) if tiled else
                    pairs.predict_paired_batch(model,profile,values,direction))
         require(len(results)==len(values) and all(v["profile"]==profile and v["direction"]==direction
                 and v["state_sha256"]==model["training"]["final_state_sha256"]

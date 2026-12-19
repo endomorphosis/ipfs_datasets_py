@@ -12040,6 +12040,257 @@ def train_citation_model(directory, *, manifest_sha256, partitions, out, hidden=
                      schema=_CITATION_FIT,evaluate=_citation_metrics,alphabet_check=manifest_sha256)
 
 
+_CITATION_GOAL = ": emitted.checked"
+_CITATION_BODIES = {
+    "reuse": "responses emitted",
+    "components": ("fun j l atSite r hr f t => ⟨fun h => (reflected r f t).mp h.2.2, "
+                   "fun h => ⟨atSite, hr, (reflected r f t).mpr h⟩⟩"),
+    "directions": ("by\n  intro j l atSite r hr f t\n  constructor\n"
+                   "  · intro h\n    exact (reflected r f t).mp h.2.2\n"
+                   "  · intro h\n    exact ⟨atSite, hr, (reflected r f t).mpr h⟩"),
+}
+
+
+_CITATION_CONTRACT = r"""
+def Condition (v : View) (r b : Prop) : Prop :=
+  match v with
+  | .ifLinked => r → b
+  | .requiresLink => b → r
+  | .withLink => r ∧ b
+  | .unlessLinked => ¬ r → b
+  | .precludes => r → ¬ b
+  | .bothWays => r ↔ b
+  | .stillHolds => b
+
+variable {E A : Type}
+
+def Sentence (v : View) (i : Interpretation E A) (t : Nat) : Prop :=
+  ∀ x, i.atom "CitationActive" [x] t →
+    Condition v (i.atom "ReferenceHolds" [x] t) (i.atom "ScopedClaim" [x] t)
+
+-- All seven cases, not only the active example in a truth table.
+theorem translation (v : View) (i : Interpretation E A) (t : Nat) :
+    projected v i t ↔ Sentence v i t := by
+  cases v <;> exact Iff.rfl
+
+theorem reflected (v : View) (f : Facts) (t : Nat) :
+    projected v f.interpretation t ↔ evaluate f (tree v) t = true := by
+@CASES@
+
+-- The occurrence index is essential. Two references may have identical
+-- wording yet resolve differently. Nothing here creates the interpretation.
+inductive AtSite : List Link → Nat → Link → Prop where
+  | here {l : Link} {ls : List Link} : AtSite (l :: ls) 0 l
+  | next {l k : Link} {ls : List Link} {j : Nat} :
+    AtSite ls j l → AtSite (k :: ls) (j+1) l
+
+def Packet.offers (p : Packet) (j : Nat) (l : Link) (v : View)
+    (i : Interpretation E A) (t : Nat) : Prop :=
+  AtSite p.links j l ∧ v ∈ l.role.views ∧ projected v i t
+
+theorem lifted (p : Packet) (j : Nat) (l : Link) (v : View)
+    (i : Interpretation E A) (t : Nat) :
+    p.offers j l v i t ↔ AtSite p.links j l ∧ v ∈ l.role.views ∧ Sentence v i t :=
+  ⟨fun h => ⟨h.1,h.2.1,(translation v i t).mp h.2.2⟩,
+   fun h => ⟨h.1,h.2.1,(translation v i t).mpr h.2.2⟩⟩
+
+def Packet.checked (p : Packet) : Prop :=
+  ∀ j l, AtSite p.links j l → ∀ v, v ∈ l.role.views → ∀ f : Facts, ∀ t,
+    p.offers j l v f.interpretation t ↔ evaluate f (tree v) t = true
+
+theorem responses (p : Packet) : p.checked :=
+  fun _ _ hj v hv f t => ⟨fun h => (reflected v f t).mp h.2.2,
+                           fun h => ⟨hj,hv,(reflected v f t).mpr h⟩⟩
+
+theorem pointerNoRule (l : Link) (m : l.role = .pointer)
+    (p : Packet) (j : Nat) (v : View) (i : Interpretation E A) (t : Nat) :
+    ¬ p.offers j l v i t := by
+  intro h
+  have empty : v ∈ Role.views .pointer := m ▸ h.2.1
+  cases empty
+
+theorem activeConflict {r b : Prop} (hr : r)
+    (p : Condition .ifLinked r b) (q : Condition .precludes r b) : False :=
+  q hr (p hr)
+
+theorem conflictViaIdentity {r s b c : Prop} (hr : r) (hs : s)
+    (p : Condition .ifLinked r b) (q : Condition .precludes s c) :
+    ¬ (b → c) := fun transfer => q hs (transfer (p hr))
+
+theorem differentContexts :
+    ∃ b c : Prop, Condition .ifLinked True b ∧ Condition .precludes True c ∧ b ∧ ¬ c :=
+  ⟨True, False, fun _ => trivial, fun _ h => h, trivial, fun h => h⟩
+
+theorem necessityNotSufficiency :
+    ∃ r b : Prop, Condition .requiresLink r b ∧ ¬ Condition .ifLinked r b :=
+  ⟨True, False, fun _ => trivial, fun h => h trivial⟩
+
+theorem exceptionNotNegation :
+    ∃ r b : Prop, Condition .unlessLinked r b ∧ ¬ Condition .precludes r b :=
+  ⟨True, True, fun _ => trivial, fun h => h trivial trivial⟩
+
+theorem inactive (v : View) (i : Interpretation E A) (t : Nat)
+    (h : ∀ x, ¬ i.atom "CitationActive" [x] t) : projected v i t :=
+  (translation v i t).mpr (fun x hx => False.elim (h x hx))
+"""
+
+
+def _citation_library():
+    from . import legal_relational_contrast as contrast
+
+    module = "USCodeReferences"
+    code,checks,records = contrast.reference_templates()
+    items = contrast._REFERENCE_ALTERNATIVES
+    require(sorted(items)==list(_CITATION_MODES) and not items["pointer"]
+            and all(len(v)>=2 and len(v)==len(set(v)) for k,v in items.items() if k!="pointer")
+            and set(records)=={r for vs in items.values() for r in vs}, "incomplete reference roles")
+    def lines(template):
+        return "\n".join(template.replace("@K@",k).replace("@M@",row["instance"]) for k,row in records.items())
+    options = "\n".join("  | ."+k+" => ["+", ".join("."+v for v in vs)+"]" for k,vs in items.items())
+    controls = "\n".join((
+        "inductive View where", "  | "+" | ".join(records), "  deriving DecidableEq, Repr",
+        "\ndef Role.views : Role → List View",options,
+        "\ndef projected {E A : Type} : View → Interpretation E A → Nat → Prop",
+        lines("  | .@K@ => @M@.formula_0"),
+        "\ndef tree : View → RelationalFOL", lines("  | .@K@ => @M@.typedNativeAst")))
+    cases = "  cases v with\n"+lines("  | @K@ => exact @M@.checkedValue f t")
+    logic = "\n".join((f"namespace {module}", "set_option autoImplicit false",
+                       "open LegalRelationalAstPreservation USCodeLists",_CITATION_LEAN,controls,
+                       _CITATION_CONTRACT.replace("@CASES@",cases),
+                       contrast._frame_correspondence(contrast._REFERENCE_SLOTS),
+                       f"end {module}",""))
+    names = [module+"."+v for v in re.findall(r"^theorem (\w+)",logic,re.M)]
+    text = ("import USCode\nimport USCodeLists\n"+code+"\n"+logic+"".join("#print axioms "+n+"\n" for n in names))
+    return dict(module=module,source=text,paths={k:module+".lean" for k in [*checks,*names]},records=records)
+
+
+def _citation_cases(report):
+    """Re-evaluate all eight singleton valuations. Only inputs go into Lean."""
+    from . import uscode_definitions as d
+    from . import legal_relational_contrast as contrast
+    module = "USCodeReferenceCases"
+    names = list(contrast._REFERENCE_READINGS)
+    require(names==report["comparison"]["alternatives"],"different reference readings")
+    lines = ["import USCode","import USCodeReferences","namespace "+module,"open USCodeReferences USCodeLists",
+             "set_option autoImplicit false","def sample (a r b : Bool) : Facts where",
+             "  rule := ⟨false,false,⟨false,false⟩,⟨false,false⟩,⟨false,false,false,false⟩,",
+             "           ⟨false,false,false,false⟩,⟨false,false,false,false⟩⟩",
+             "  head := false", "  group := false",
+             '  items := fun k => if k == "CitationActive" then (a,a) else',
+             '    if k == "ReferenceHolds" then (r,r) else if k == "ScopedClaim" then (b,b) else (false,false)',
+             "def views : List View := ["+", ".join("."+v for v in names)+"]"]
+    locations, actual, sample = [], [], []
+    for model,row in zip(report["interpretations"],report["comparison"]["observations"],strict=True):
+        if model["domains"]["Object"]!=1:
+            continue
+        key = model["case"]
+        bits = tuple(bool(model["atoms"][k]) for k in contrast._REFERENCE_ATOMS)
+        require(row["case"]==key=="n1"+"".join(map(str,map(int,bits))) and
+                row["values"]==contrast._reference_expected(*bits), "inconsistent reference case")
+        actual.append(d._tsv(key,*map(int,row["values"])))
+        locations.append(dict(id=key))
+        sample.append('("'+key+'", sample '+" ".join(str(b).lower() for b in bits)+")")
+    require(len(set(actual))==len(actual)==8,"incomplete reference universe")
+    lines.extend(("def probes : List (String × Facts) := ["+", ".join(sample)+"]",
+                  "theorem witnessed (v : View) (a r b : Bool) :",
+                  "    Sentence v (sample a r b).interpretation 0 ↔ evaluate (sample a r b) (tree v) 0 = true :=",
+                  "  (translation v _ _).symm.trans (reflected v _ _)",
+                  "end "+module, "#print axioms "+module+".witnessed",""))
+    reader = r"""import USCodeReferenceCases
+open USCodeReferences USCodeReferenceCases USCodeLists
+def main : IO Unit := do
+  IO.FS.withFile "observed.tsv" .write fun h => do
+    for (key,f) in probes do
+      let flags := views.map (fun v => if evaluate f (tree v) 0 then "1" else "0")
+      h.putStrLn (String.intercalate "\t" (key :: flags))
+  IO.println "checked reference interpretations"
+"""
+    return dict(module=module,source="\n".join(lines), paths={module+".witnessed":module+".lean"},
+                locations=locations,reader=reader,expected=b"".join(actual),message="checked reference interpretations\n")
+
+
+def _citation_reader(module):
+    return "import "+module+"\nopen "+module+r"""
+open USCodeReferences
+set_option autoImplicit false
+
+def tag (s : String) : String := ((s.splitOn ".").getLast?).getD ""
+
+def main : IO Unit := do
+  IO.FS.withFile "observed.tsv" .write fun h => do
+    for (key,p) in packets do
+      let mut cells := [key]
+      for l in p.links do
+        let views := l.role.views.map (fun v => tag (reprStr v))
+        cells := cells ++ [l.before, l.spelling, l.label, tag (reprStr l.role),
+                             tag (reprStr l.loc), String.intercalate "," views]
+      h.putStrLn (String.intercalate "\t" (cells ++ [p.ending, p.words]))
+  IO.println "checked scoped references"
+"""
+
+
+def _citation_unit(rows,number,*,strategies=False,recipe="reuse"):
+    """The reading families and applicability hypotheses remain indexed by use.
+
+    The only unconditional statement about the source here is preservation
+    of a typed data packet. Checking projections doesn't validate a mapping.
+    """
+    from . import uscode_definitions as d, legal_relational_contrast as contrast
+
+    require(type(number) is int and 0 < number < 10000 and 1 <= len(rows) <= 256
+            and recipe in _CITATION_BODIES and type(strategies) is bool, "invalid citation module")
+    module = f"USCodeReferences{number:04d}"
+    lines = ["import USCode","import USCodeReferences","namespace "+module,
+             "open USCodeReferences LegalRelationalAstPreservation",
+             "set_option autoImplicit false"]
+    seen, paths, packets, locs, observed = set(), {}, [], [], []
+    for row in rows:
+        key, text, term, site = row["id"],row["wording"],row["term"],row["site"]
+        analysis = source.citation_sites(text,kind=site["kind"],flags=site["flags"])
+        require(key == site["id"] == f'{site["member"]}:{site["block"]}:{site["offset"]}'
+                and site["member"] in source.member_names() and key not in seen
+                and re.fullmatch(r"usc[0-9]{2}[aA]?\.xml:[0-9]+:[0-9]+",key)
+                and site["owner"] and site["text_sha256"]==row["source_sha256"]==sha(text.encode())
+                and site["stop"] == site["offset"]+len(text) and text==site["text"]
+                and analysis==site["analysis"] and inspect_citation_prediction(text,term)["supported"],
+                "unbound citation declaration")
+        seen.add(key)
+        ns = "Local"+sha(wire([key,term]))
+        declaration = "def emitted : Packet := "+re.sub(_LIST_STR,lambda m:_list_literal(json.loads(m[0])),term)
+        require(_emitted_term("citation",declaration)==term,"changed reference spelling")
+        lines.extend(["namespace "+ns,declaration])
+        cells, options = [key], []
+        entries,tail = parse_citation_term(term)
+        for e in entries:
+            views = contrast._REFERENCE_ALTERNATIVES[e[3]]
+            cells.extend((*e,",".join(views)))
+            options.append("["+", ".join("."+x for x in views)+"]")
+        expected = d._tsv(*cells,tail,text)
+        observed.append(expected)
+        locs.append(dict(id=key,module=module,namespace=ns,line=len(lines),source_sha256=site["text_sha256"],
+                         term_sha256=sha(term.encode()),readback_sha256=sha(expected),links=len(entries),
+                         views=sum(len(contrast._REFERENCE_ALTERNATIVES[e[3]]) for e in entries)))
+        lines.extend(["theorem options : emitted.links.map (fun l => l.role.views) = ["+", ".join(options)+"] := rfl",
+                      "theorem translated {E A : Type} (i : Interpretation E A) (t j : Nat) (l : Link) (v : View) :",
+                      "    emitted.offers j l v i t ↔ AtSite emitted.links j l ∧ v ∈ l.role.views ∧ Sentence v i t :=",
+                      "  lifted emitted j l v i t"])
+        names = ["options","translated"]
+        for k,body in _CITATION_BODIES.items():
+            if strategies or k==recipe:
+                names.append(k)
+                lines.extend(("theorem "+k+" "+_CITATION_GOAL+" :=\n  "+body).split("\n"))
+        lines.append("end "+ns)
+        for k in names:
+            theorem = module+"."+ns+"."+k
+            paths[theorem] = module+".lean"
+            lines.append("#print axioms "+theorem)
+        packets.append("("+_list_literal(key)+", "+ns+".emitted)")
+    lines.extend(["def packets : Array (String × Packet) := #["+",\n  ".join(packets)+"]","end "+module,""])
+    require(len(paths)==len(rows)*(2+(len(_CITATION_BODIES) if strategies else 1)), "missing reference checks")
+    return dict(module=module,source="\n".join(lines),paths=paths,reader=_citation_reader(module),
+                expected=b"".join(observed),locations=locs,message="checked scoped references\n")
+
+
 def _negative_pair_record(site):
     return _scope_pair_record(site, citations=False)
 
@@ -12608,45 +12859,78 @@ def _fit_negative_grid(parent, inputs, tune, controls, design, out):
     return base, auth, updates
 
 
+def _scope_check(text,term,*,citations):
+    if not citations:
+        return inspect_negative_prediction(text,term)
+    if not term:
+        return dict(status="no_prediction",supported=False,recovered=False)
+    return inspect_citation_prediction(text,term)
+
+
+def _scope_scores(row,obs,*,citations):
+    """Score the two independent predictions and the two actual cycles.
+
+    Recovered wording cannot certify an attachment, relation, force or
+    locator. Preserve both observations even if the lengths coincide.
+    """
+    term = obs["encode"].get("value")
+    prose = obs["decode"].get("value")
+    text = row["wording"]
+    status = _scope_check(text,term,citations=citations)
+    a,b = term==row["term"],prose==text
+    require(status["supported"] is a, "inconsistent scope binding")
+    l = obs.get("through_lean",{}).get("value")==text
+    r = obs.get("through_prose",{}).get("value")==row["term"]
+    spelling = bool(term and (citation_prose if citations else chain_prose)(term)==text)
+    checks = dict(forward=a,reverse=b,both=a and b,spelling=spelling,through_lean=l,through_prose=r)
+    checks["cycle_without_relation" if citations else "cycle_without_force"] = l and not a
+    extra = (dict(roles=row["modes"],arity=row["arity"]) if citations else
+             dict(mode=row["modes"][0],determiner=row["site"]["analysis"]["determiner"]))
+    return dict(id=row["id"],row_sha256=sha(wire(row)),checks=checks,observations=obs,status=status["status"],**extra)
+
+
 def _negative_matches(rows, result):
+    return _scope_matches(rows,result,citations=False)
+
+
+def _scope_matches(rows,result,*,citations):
     """Replay the direction and cycle checks against emitted bytes before using any prediction."""
     predictions = result["predictions"]
+    profile = "citation" if citations else "chain"
     require(result["target_access"] is False and len(predictions)==len(rows)==result["counts"]["rows"]>0
-            and len({r["id"] for r in rows})==len(rows),"incomplete negative observations")
+            and len({r["id"] for r in rows})==len(rows),"incomplete scope observations")
     forecasts = []
     for r,v in zip(rows,predictions,strict=True):
         obs = v["observations"]
-        require(v["id"]==r["id"] and v["row_sha256"]==sha(wire(r)) and
-                v["mode"]==r["modes"][0] and v["determiner"]==r["site"]["analysis"]["determiner"] and
-                inspect_negative_prediction(r["wording"],r["term"])["supported"],"changed negative record")
+        require(_scope_check(r["wording"],r["term"],citations=citations)["supported"],"changed scope record")
         def read(key,direction,source):
             if not source:
                 require(key not in obs,"unavailable cycle input")
                 return None
             item = obs[key]
-            require(item["direction"]==direction and item["profile"]=="chain"
+            require(item["direction"]==direction and item["profile"]==profile
                     and item["state_sha256"]==result["weights"] and item["artifact_sha256"]==result["checkpoint"]
                     and item["generated"] is (item["status"]=="generated") is bool(item.get("value"))
                     and item["input_sha256"]==sha(source.encode()) and
                     item["target_access"] is item["teacher_forcing"] is item["fallback_used"] is False,
-                    "unbound negative prediction")
+                    "unbound scope prediction")
+            if citations and item["generated"]:
+                a,b = (source,item["value"]) if direction=="encode" else (item["value"],source)
+                require(item.get("cue_check")==inspect_citation_prediction(a,b) and
+                        (not result["tiled"] or item.get("tile_status")==["generated"]*len(parse_citation_term(b)[0])),
+                        "different reference check")
             return item.get("value")
         forward = read("encode","encode",r["wording"])
         reverse = read("decode","decode",r["term"])
-        left = read("through_lean","decode",forward)
-        right = read("through_prose","encode",reverse)
-        a,b = forward==r["term"],reverse==r["wording"]
-        spelling = bool(forward and chain_prose(forward)==r["wording"])
-        description = inspect_negative_prediction(r["wording"],forward)
-        checks = dict(forward=a,reverse=b,both=a and b,spelling=spelling,
-                      through_lean=left==r["wording"],through_prose=right==r["term"],
-                      cycle_without_force=left==r["wording"] and not a)
-        require(description["supported"] is a and v["status"]==description["status"]
-                and wire(v["checks"])==wire(checks),"changed negative scores")
-        forecasts.append(dict(obs,id=r["id"],row_sha256=v["row_sha256"],both_exact=a and b,
-                              source_bound=a,text_preserved=spelling))
-    require(all(result["counts"][key]==sum(v["checks"][key] for v in predictions) for key in checks),
-            "changed negative totals")
+        read("through_lean","decode",forward)
+        read("through_prose","encode",reverse)
+        checks = _scope_scores(r,obs,citations=citations)
+        require(wire(v)==wire(checks),"changed scope scores")
+        flags = checks["checks"]
+        forecasts.append(dict(obs,id=r["id"],row_sha256=v["row_sha256"],both_exact=flags["both"],
+                              source_bound=flags["forward"],text_preserved=flags["spelling"]))
+    require(all(result["counts"][key]==sum(v["checks"][key] for v in predictions) for key in flags),
+            "changed scope totals")
     return forecasts
 
 
@@ -12677,31 +12961,35 @@ _NEGATIVE_REFERENCE = "718e683507ac8b082450b67ece85f0aade1b662e18fc3330ed43750f3
 
 
 def _negative_groups(manifest, groups, sites, decisions):
+    return _scope_groups(manifest,groups,sites,decisions,citations=False)
+
+
+def _scope_groups(manifest,groups,sites,decisions,*,citations):
     """Check enrollment, omissions and exclusions in the producer and offline archive."""
     sources = {v["id"]:v for rows in groups.values() for v in rows}
-    require(len(sources)==sum(map(len,groups.values())),"repeated negative example")
+    require(len(sources)==sum(map(len,groups.values())),"repeated scope example")
     by_key = {v["id"]:v for v in decisions}
-    require(len(by_key)==len(decisions),"duplicate negative decision")
+    require(len(by_key)==len(decisions),"duplicate scope decision")
     counts,ordered = Counter(),[]
     seen = set()
     for site in sites:
-        require(site["id"] not in seen, "duplicate negative site")
+        require(site["id"] not in seen, "duplicate scope site")
         seen.add(site["id"])
         if site["status"]!="hypothesis":
-            require(site["status"]=="open" and site["id"] not in by_key,"unknown negative status")
+            require(site["status"]=="open" and site["id"] not in by_key,"unknown scope status")
             counts["open"] += 1
             continue
         key = site["id"]
         decision = by_key.pop(key,None)
-        require(decision and site["split"]==decision["split"],"negative origin changed")
+        require(decision and site["split"]==decision["split"],"scope origin changed")
         if decision["decision"]=="selected":
             require(key in sources and site["split"] in groups and sources[key]["split"]==site["split"],
-                    "missing selected negative site")
+                    "missing selected scope site")
             row = sources.pop(key)
-            require(row["site"]==site and row==dict(_negative_pair_record(site),cluster=decision["cluster"]),"negative source changed")
+            require(row["site"]==site and row==dict(_scope_pair_record(site,citations=citations),cluster=decision["cluster"]),"scope source changed")
             group = site["split"]
         else:
-            row = dict(_negative_pair_record(site),cluster=decision["cluster"])
+            row = dict(_scope_pair_record(site,citations=citations),cluster=decision["cluster"])
             group = "excluded-"+(row["split"] or "unbound")
             groups.setdefault(group,[]).append(row)
             counts["excluded:"+decision["decision"]] += 1
@@ -12709,7 +12997,7 @@ def _negative_groups(manifest, groups, sites, decisions):
     require(len(ordered)==manifest["survey"]["hypothesis"] and counts.pop("open",0)==manifest["survey"]["open"]
             and not sources and not by_key and
             dict(counts)=={k:n for k,n in manifest["counts"].items() if k.startswith("excluded:")},
-            "incomplete negative population")
+            "incomplete scope population")
     return groups,ordered
 
 
@@ -13285,10 +13573,157 @@ def _inference_codec(profile, reading):
     }[profile]
 
 
-def _paired_inference(loaded, profile, values, direction, reading, *, batch, negative_cue=False):
+def _citation_tiles(stream):
+    """Partition at the ends of *visible* locators, retaining trailing text.
+
+    Keep the original copy dictionary for every tile. A spelling in a
+    different tile is not a valid predicted pointer. No parsing of a target
+    text, silver tags or post-generation correction occurs here.
+    """
+    words = stream.split()
+    endpoints = [i+2 for i,t in enumerate(words) if t.startswith("name")]
+    require(1 <= len(endpoints) <= source._CITE_MAX and endpoints[-1] <= len(words), "missing citation end")
+    bounds = [0,*endpoints[:-1],len(words)]
+    return [" ".join(words[a:b]) for a,b in zip(bounds,bounds[1:])]
+
+
+def _citation_segments(row):
+    """Both directions from one reversible lexical stream, no re-tokenizing cuts."""
+    key = row["id"]
+    forward = _citation_pair(row,"encode")
+    backward = _citation_pair(row,"decode")
+    require(forward["source"]==backward["target"] and backward["source"]==forward["target"],
+            "citation streams disagree")
+    parts = [_citation_tiles(forward[k]) for k in ("source","target")]
+    require(all(len(p)==row["arity"] for p in parts), "different locator count")
+    for j,(src,dst) in enumerate(zip(*parts,strict=True)):
+        require([v for v in dst.split() if not v.startswith(("role","place"))]==src.split(),
+                "nonlocal citation map")
+        yield (dict(id=f"{key}/{j}/encode",direction="encode",source=src,target=dst),
+               dict(id=f"{key}/{j}/decode",direction="decode",source=dst,target=src))
+
+
+def citation_training_windows(train, development):
+    """Restrict *new* gradients to unique TRAIN tokens absent in development.
+
+    Repeated literal handles are a collision-prone model alphabet. They are
+    not evidence of common legal origin. Keep all source rows and reasons,
+    including occurrences lost to the shared optimizer's 8192-pair bound.
+    """
+    used, parents, tuning, candidates = set(), set(), [], []
+    for records in (development,train):
+        eligible = set()
+        for row in records:
+            require(row["id"] not in used and row["split"]=="train" and
+                    inspect_citation_prediction(row["wording"],row["term"])["supported"] and
+                    len(row["parents"])==1 and row["parents"][0]["split"]=="train" and
+                    row["parents"][0]["result"]=="unique_literal", "expected distinct training references")
+            used.add(row["id"])
+            eligible.add(row["parents"][0]["parent"])
+            (tuning if records is development else candidates).extend(_citation_segments(row))
+        require(not eligible.intersection(parents),"cross-development parent")
+        parents.update(eligible)
+    def identity(pair):
+        return tuple((v["direction"],v["source"]) for v in pair)
+    def order(pair):
+        return sha(pair[0]["id"].encode())
+    reserved = {k for pair in tuning for k in identity(pair)}
+    excluded, retained, identities = [], [], set()
+    for pair in sorted(candidates,key=order):
+        keys = set(identity(pair))
+        reason = ("development_alias" if reserved & keys else "duplicate" if identities & keys else
+                  "batch_limit" if len(retained)>=8192 else None)
+        if reason:
+            excluded.append(dict(id=pair[0]["id"],reason=reason))
+        else:
+            retained.extend(pair)
+            identities.update(keys)
+    require(0<len(retained)<=8192 and tuning and not identities & reserved, "no eligible reference spans")
+    return retained,[v for pair in sorted(tuning,key=order)[:8] for v in pair],excluded
+
+
+def train_citation_windows(train, development, *, out, parent=None, hidden=8, epochs=4, seed=1729):
+    """Fit a small bidirectional local model or transfer an immutable whole model.
+
+    The lexical table is derived from the whole submitted sequence before
+    cutting. The complete assembled output still has to pass the same checks.
+    """
+    import torch
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_aligned as aligned
+
+    require(type(hidden) is int and hidden in (8,16,32,64,128) and torch.get_num_threads()==1 and
+            type(epochs) is int and 1<=epochs<=100, "bounded CPU training required")
+    inputs,tuning,rejected = citation_training_windows(train,development)
+    out = Path(out).absolute()
+    out.mkdir(parents=True,exist_ok=False)
+    config = dict(schema="legal-uslm-citation-windows/v1",hidden=hidden,epochs=epochs,seed=seed,
+                  parent_sha256=None if parent is None else parent["sha256"],
+                  train=len(inputs),development=len(tuning),excluded=Counter(x["reason"] for x in rejected),
+                  train_sha256=aligned._sha(aligned._raw(inputs)),tuning_sha256=aligned._sha(aligned._raw(tuning)),
+                  excluded_sha256=sha(wire(rejected)),source=file_sha(Path(__file__)),
+                  validation_read=False,canary_read=False,holdout_read=False,**_LIMITS)
+    source._snapshot_write(out/"design.json",wire(config))
+    source._snapshot_write(out/"exclusions.json",wire(rejected))
+    options = dict(output_dir=out/"stage-0",epochs=epochs,seed=seed,copy_dropout=0.2,max_seconds=1200)
+    if parent is None:
+        descriptor = aligned.shared.train_paired_copy(inputs,tuning,hidden_size=hidden,embedding_dim=hidden,**options)
+    else:
+        head = aligned._load_parent(parent)
+        require(head["config"]["hidden_size"]==hidden, "wrong reference width")
+        descriptor = aligned.train_paired_copy_continuation(inputs,tuning,parent_descriptor=parent,
+                       learning_rate=0.003,alignment_weight=0.5,coverage_weight=0.15,**options)
+    loaded = aligned._load_parent(descriptor)
+    details = loaded["training"]
+    require(details["epochs_completed"]==epochs and details["training_pairs_sha256"]==config["train_sha256"]
+            and details["tuning_pairs_sha256"]==config["tuning_sha256"] and
+            details.get("parent",{}).get("artifact_sha256")==config["parent_sha256"],"different window run")
+    report = dict(config,checkpoint=descriptor,weights=details["final_state_sha256"],
+                  steps=details["optimizer_steps"],seconds=details["training_seconds"],
+                  parameters=sum(w.numel() for w in loaded["model"].parameters()))
+    source._snapshot_write(out/"report.json",wire(report))
+    return report
+
+
+def _tiled_generation(loaded, requests, direction, maximum):
+    """Bounded free decoding. Return every tile status, with no repair or retries."""
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_search as search
+    tiles = [_citation_tiles(r) for r in requests]
+    pool = [x for group in tiles for x in group]
+    replies = iter([p for i in range(0,len(pool),64)
+                    for p in search.infer_paired_copy_batch(loaded,pool[i:i+64],direction,max_new_tokens=maximum)])
+    results = []
+    for group in tiles:
+        batch = [next(replies) for _ in group]
+        require(all(v["target_access"] is v["teacher_forcing"] is False for v in batch), "assisted tile")
+        complete = all(v["status"]=="generated" for v in batch)
+        # Check each predicted window in place. Repeated handles are
+        # allowed, but a generator cannot import a foreign literal.
+        success = complete and all(
+            sum(t.startswith("name") for t in v["tokens"])==1 and
+            all(t in tile.split() for t in v["tokens"] if re.fullmatch(r"w[0-9]+",t))
+            for tile,v in zip(group,batch,strict=True))
+        sizes = [v["batch_size"] for v in batch]
+        results.append(dict(status="generated" if success else ("tile_invalid" if complete else "tile_incomplete"),
+                    tokens=[t for v in batch for t in v["tokens"]] if success else [],
+                    target_access=False, teacher_forcing=False,
+                    batch_size=max(sizes), tile_batch_sizes=sizes,
+                    tile_status=[v["status"] for v in batch],
+                    scalar_recheck=any(v["scalar_recheck"] for v in batch),
+                    scalar_changed=any(v["scalar_changed"] for v in batch)))
+    require(next(replies,None) is None,"extra citation tile")
+    return results
+
+
+def predict_citations(loaded,values,direction,*,tiled=True):
+    """Use fixed singleton reference windows or the unmodified full sequence."""
+    return _paired_inference(loaded,"citation",values,direction,None,batch=True,tiled=tiled)
+
+
+def _paired_inference(loaded, profile, values, direction, reading, *, batch, negative_cue=False, tiled=False):
     from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy as pointer
 
     _paired_codec(profile)
+    require(type(tiled) is bool and (not tiled or (profile=="citation" and batch)), "invalid citation window")
     require(loaded["profile"] == profile, "wrong decoder profile")
     require(direction in ("encode", "decode"), "choose encode or decode")
     require(reading in ("coordinated", "opaque") if profile == "definition" and direction == "encode"
@@ -13322,7 +13757,9 @@ def _paired_inference(loaded, profile, values, direction, reading, *, batch, neg
         pending.append((result, table))
     if not requests:
         return results
-    if batch:
+    if tiled:
+        forecasts = _tiled_generation(loaded,requests,direction,maximum)
+    elif batch:
         from ...optimizers.logic_theorem_optimizer import autoencoder_paired_search as search
         forecasts = search.infer_paired_copy_batch(loaded, requests, direction, max_new_tokens=maximum)
     else:
@@ -13331,6 +13768,8 @@ def _paired_inference(loaded, profile, values, direction, reading, *, batch, neg
         require(pred["target_access"] is pred["teacher_forcing"] is False, "assisted prediction")
         if batch:
             row.update({k: pred[k] for k in ("batch_size", "scalar_recheck", "scalar_changed")})
+        if tiled:
+            row.update({k: pred[k] for k in ("tile_batch_sizes", "tile_status")})
         row.update(status=pred["status"])
         if pred["status"] != "generated":
             continue

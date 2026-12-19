@@ -5,6 +5,39 @@ import pytest
 from ipfs_datasets_py.logic.autoformal import corpus_index as ci, uscode_uslm as u
 
 
+@pytest.mark.parametrize("target",["/us/usc/t18/s209/a","/us/usc/t18/s209","/us/usc/t17/s209/a"])
+def test_reference_xml_targets_require_every_qualifier_and_preserve_offsets(target):
+    from collections import Counter
+    from types import SimpleNamespace
+
+    prefix,text = "É. ", "Under section 209(a) of title 18 the act is void."
+    full = prefix+text
+    pin = u.sha(full.encode())
+    body = dict(text=full,block=4,node=11,owner=True,char=100,utf8=118,sha256=pin,status_in_path=False)
+    site = dict(id="usc01.xml:4:3",member="usc01.xml",offset=3,stop=len(full),node=11,block=4,owner=True,
+                text=text,position=[103,122],block_sha256=pin,text_sha256=u.sha(text.encode()),
+                analysis=u.citation_sites(text))
+    ctx = SimpleNamespace(row=body,member=site["member"],path=[])
+    start,stop = full.index("section"),full.index(" the act")
+    xml = dict(range=[start,stop],target=target,destinations=[["usc18.xml",7]],
+               span_sha256=u.sha(full[start:stop].encode()))
+    edges = dict(references=[xml])
+    counts = Counter()
+    left,right = ci._citation_scope_links(site,ctx,edges,counts)
+    assert left["locator"]["char_start"]==start and left["locator"]["utf8_start"]==start+1
+    assert left["subject"]!=right["subject"] and left["references"][0]["match"]=="containing"
+    assert not right["candidates"]["xml"] and not right["alternatives"]
+    agrees = target=="/us/usc/t18/s209/a"
+    assert bool(left["candidates"]["xml"])==edges["compounds"][0]["agrees"]==agrees
+    assert counts["site_with_node"]==int(agrees) and not left["meaning_selected"]
+    for change in (dict(position=[103,121]),dict(node=12),dict(owner=False),dict(member="usc18.xml")):
+        with pytest.raises(ValueError,match="foreign"):
+            ci._citation_scope_links(dict(site,**change),ctx,edges,Counter())
+    xml["span_sha256"] = pin
+    with pytest.raises(ValueError,match="compound"):
+        ci._citation_scope_links(site,ctx,edges,Counter())
+
+
 def _example_part():
     from ipfs_datasets_py.logic.autoformal.uscode_definitions import _tsv
     text = "A requirement."
