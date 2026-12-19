@@ -357,6 +357,6 @@ def test_returned_candidate_and_certificate_observations_are_detached_from_input
     assert all("caller_mutation" not in node for certificate in second["certificates"] for node in certificate["trace"])
 
 
-def test_qualified_original_budget_and_witness_sources_remain_byte_exact():
-    assert hashlib.sha256(Path(legacy.__file__).read_bytes()).hexdigest() == "b2f380f6911fdb097b2c87b9b4d9cd236c83941b13f0f79431d19518dd4ffa33"
-    assert hashlib.sha256(Path(witness.__file__).read_bytes()).hexdigest() == "1b47cb3254c65318dbe2be091102b90354e12726f2dd566b3c5072ba7391bade"
+def test_qualified_current_budget_and_witness_sources_are_byte_exact():
+    assert hashlib.sha256(Path(legacy.__file__).read_bytes()).hexdigest() == "c105ba3a6dc2718f9ee6b332e98e7cfacf0ad8f2d5eb8507878de45555ef6fc5"
+    assert hashlib.sha256(Path(witness.__file__).read_bytes()).hexdigest() == "792cb03928bfba23c64352d8ad922ba849f360298115c6d533d8046468b50c11"

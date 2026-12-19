@@ -308,3 +308,101 @@ def test_feedback_decision_requires_complete_bounded_inspection(size, depth, exp
     # The mapping charges three fields. The list is at depth one plus wrappers.
     item = {"guidance_id": "limits", "trusted": True, "diagnostics": payload}
     assert build_trusted_hammer_leanstral_feature_bus(item).trusted is expected
+
+
+@pytest.mark.parametrize("case", [
+    "exact", "legacy", "sibling", "explicit-global", "swapped-sample", "stale-modal",
+    "outer-sample", "outer-modal", "child-alias", "child-holdout", "report-only",
+    "candidate-rejected", "hammer-rejected", "outer-copy", "outer-holdout", "ambiguous",
+])
+def test_direct_feedback_matches_observed_sample_and_ancestry(case):
+    sample = build_us_code_sample(
+        title="5", section="552",
+        text="The agency shall give notice unless an exception applies.",
+    )
+    other = build_us_code_sample(
+        title="5", section="553", text="The officer may inspect the register.",
+    )
+    samples = {sample.sample_id: sample}
+    item = dict(_trusted_guidance(), sample_id=sample.sample_id)
+    if case not in {"legacy", "explicit-global"}:
+        item["modal_ir_hash"] = sample.modal_ir.canonical_hash()
+    report = {"artifacts": [item]}
+    candidate = {"hammer_report": report}
+    given = {"candidate_results": [candidate]}
+    if case == "exact":
+        given.update(partition="train", sample_id=sample.sample_id,
+                     modal_ir_hash=sample.modal_ir.canonical_hash())
+    elif case == "sibling":
+        given["candidate_results"].insert(0, {
+            "accepted": False,
+            "verified_guidance": [dict(item, guidance_id="rejected-sibling")],
+        })
+    elif case == "explicit-global":
+        samples = {}
+    elif case == "swapped-sample":
+        samples[sample.sample_id] = other
+    elif case == "stale-modal":
+        item["modal_ir_hash"] = other.modal_ir.canonical_hash()
+    elif case == "outer-sample":
+        given["sample_id"] = other.sample_id
+    elif case == "outer-modal":
+        candidate["modal_ir_hash"] = other.modal_ir.canonical_hash()
+    elif case == "child-alias":
+        item["legal_sample_id"] = other.sample_id
+    elif case == "child-holdout":
+        item["partition"] = "holdout"
+    elif case == "report-only":
+        given["report_only"] = True
+    elif case == "candidate-rejected":
+        candidate["trusted"] = False
+    elif case == "hammer-rejected":
+        report["source_copy_rejected"] = True
+    elif case == "outer-copy":
+        given["observations"] = [{"source_copy_passed": False}]
+    elif case == "outer-holdout":
+        given["feedback_partition"] = "holdout"
+    elif case == "ambiguous":
+        candidate["proof_feedback_record"] = None
+
+    model = AdaptiveModalAutoencoder(compute_device="python")
+    before = json.dumps(model.state.to_dict(), sort_keys=True)
+    supplied = json.dumps(given, sort_keys=True)
+    result = model.apply_leanstral_guidance(
+        given, samples_by_id=samples, learning_rate=0.5, allow_global_updates=True,
+    )
+    assert json.dumps(given, sort_keys=True) == supplied
+    if case in {"exact", "legacy", "sibling", "explicit-global"}:
+        assert result["applied_count"] == 1
+        assert model.state.applied_leanstral_guidance_ids == [item["guidance_id"]]
+        assert result["sample_aware_update_count"] == int(case != "explicit-global")
+    else:
+        assert result["applied_count"] == 0
+        assert json.dumps(model.state.to_dict(), sort_keys=True) == before
+
+
+@pytest.mark.parametrize("case", [
+    "plain", "foreign-selector", "holdout", "global-with-formula", "disagreeing-hashes", "trusted-false",
+])
+def test_explicit_global_feedback_cannot_override_a_different_selection(case):
+    item = dict(_trusted_guidance(), sample_id="missing")
+    if case == "foreign-selector":
+        item["training_sample_id"] = "different"
+    elif case == "holdout":
+        item["feedback_partition"] = "holdout"
+    elif case == "global-with-formula":
+        item["modal_ir_hash"] = "0" * 64
+    elif case == "disagreeing-hashes":
+        item["modal_ir_hash"] = "0" * 64
+        item["target_modal_ir_hash"] = "1" * 64
+    elif case == "trusted-false":
+        item["trusted"] = False
+    model = AdaptiveModalAutoencoder(compute_device="python")
+    before = json.dumps(model.state.to_dict(), sort_keys=True)
+    report = model.apply_leanstral_guidance(
+        item, samples_by_id={}, allow_global_updates=True, require_trusted=False,
+    )
+    expected = case in {"plain", "global-with-formula"}
+    assert report["applied_count"] == int(expected)
+    if not expected:
+        assert json.dumps(model.state.to_dict(), sort_keys=True) == before

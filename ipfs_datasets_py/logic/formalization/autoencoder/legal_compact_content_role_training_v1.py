@@ -30,9 +30,9 @@ _SELF_SHA = hashlib.sha256(_SELF_PATH.read_bytes()).hexdigest()
 _SHA = re.compile(r'[0-9a-f]{64}\Z')
 _SPECS = (
     ('custody','logic/formalization/autoencoder/legal_compact_content_scope_prepared_training_v2.py',
-     '144391f41b9d0425185362653716bee25671d441a3a22d5a4676f8c96cb5ac94'),
+     'e12abd23e3abe7e07e7c14aa3fa43e34ad3f8b52bc744403d1a055411c2583cc'),
     ('scope_training','logic/formalization/autoencoder/legal_compact_content_scope_training_v1.py',
-     'be71dd2f511a8adcab4406868c610b456745cf12e5994207f385f1fc44700714'),
+     '24eb571c10e31d5a69fe50d9302fc9501bb1865afad0e62cafe1f7a7edd8bac4'),
     ('role_policy','logic/formalization/autoencoder/legal_compact_content_role_policy_v1.py',
      'abc011efbbc6460be7a68832698631d8b34708dbb60253fcbd1d5394a45d1c41'),
 )

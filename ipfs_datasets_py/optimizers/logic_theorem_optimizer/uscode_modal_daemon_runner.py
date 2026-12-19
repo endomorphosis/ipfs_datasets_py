@@ -91,6 +91,8 @@ from ipfs_datasets_py.optimizers.logic_theorem_optimizer.modal_autoencoder impor
     MODAL_AUTOENCODER_GENERALIZABLE_CAPACITY_SCHEMA_VERSION,
     MODAL_AUTOENCODER_STATE_SCHEMA_VERSION,
     ModalAutoencoderTrainingState,
+    _constrain_guidance_children,
+    _guidance_refused,
     evaluate_modal_prover_compilation,
     hammer_guidance_metric_block,
     legal_ir_view_family_metric_block,
@@ -5513,6 +5515,10 @@ def load_leanstral_direct_guidance_artifacts(
 ) -> Dict[str, Any]:
     """Load trusted-guidance candidates from JSON/JSONL autoencoder artifacts."""
 
+    from ipfs_datasets_py.logic.integration.reasoning.legal_ir_proof_feedback import (
+        ProofFeedbackIntegrityError,
+    )
+
     files = _expand_leanstral_guidance_files(paths, max_files=max_files)
     result: Dict[str, Any] = {
         "artifact_count": len(files),
@@ -5523,11 +5529,11 @@ def load_leanstral_direct_guidance_artifacts(
         "invalid_artifacts": [],
         "paths": [str(path) for path in files],
     }
-    seen: set[str] = set()
+    seen: Dict[str, Dict[str, Any]] = {}
     for path in files:
         try:
             payloads = _read_leanstral_guidance_payloads(path, max_payloads=max_items)
-        except (OSError, json.JSONDecodeError) as exc:
+        except (OSError, json.JSONDecodeError, ProofFeedbackIntegrityError) as exc:
             result["invalid_artifact_count"] = int(result["invalid_artifact_count"]) + 1
             result["invalid_artifacts"].append(
                 {
@@ -5565,8 +5571,11 @@ def load_leanstral_direct_guidance_artifacts(
                     ).hexdigest()
                 )
                 if dedupe_key in seen:
+                    # Repeating an observation must not conceal a later refusal.
+                    if _guidance_refused(guidance):
+                        seen[dedupe_key].update(report_only=True, trusted=False, accepted=False)
                     continue
-                seen.add(dedupe_key)
+                seen[dedupe_key] = guidance
                 result["guidance_items"].append(guidance)
                 if guidance_id:
                     result["guidance_ids"].append(guidance_id)
@@ -5917,6 +5926,10 @@ def _read_leanstral_guidance_payloads(
     *,
     max_payloads: int,
 ) -> List[Dict[str, Any]]:
+    from ipfs_datasets_py.logic.integration.reasoning.legal_ir_proof_feedback import (
+        _unique_feedback_json_object,
+    )
+
     if path.suffix.lower() == ".jsonl":
         payloads: List[Dict[str, Any]] = []
         with path.open("r", encoding="utf-8") as handle:
@@ -5926,12 +5939,12 @@ def _read_leanstral_guidance_payloads(
                 raw = line.strip()
                 if not raw:
                     continue
-                payload = json.loads(raw)
+                payload = json.loads(raw, object_pairs_hook=_unique_feedback_json_object)
                 if isinstance(payload, Mapping):
                     payloads.append(dict(payload))
         return payloads
     text = path.read_text(encoding="utf-8")
-    payload = json.loads(text)
+    payload = json.loads(text, object_pairs_hook=_unique_feedback_json_object)
     if isinstance(payload, Sequence) and not isinstance(payload, (str, bytes)):
         payloads = []
         for item in payload:
@@ -6024,20 +6037,24 @@ def _leanstral_guidance_items_from_payload(
         for candidate_result in candidate_results:
             if not isinstance(candidate_result, Mapping):
                 continue
-            items.extend(
-                _leanstral_guidance_items_from_payload(
-                    candidate_result.get("verified_guidance"),
-                    _replay_context=replay_context,
-                )
+            children = _leanstral_guidance_items_from_payload(
+                candidate_result.get("verified_guidance"),
+                _replay_context=replay_context,
             )
             hammer_report = candidate_result.get("hammer_report")
             if isinstance(hammer_report, Mapping):
-                items.extend(
+                children.extend(_constrain_guidance_children(
+                    hammer_report,
                     _leanstral_guidance_items_from_payload(
                         hammer_report.get("artifacts"),
                         _replay_context=replay_context,
-                    )
-                )
+                    ),
+                    child_fields=("artifacts",),
+                ))
+            items.extend(_constrain_guidance_children(
+                candidate_result, children,
+                child_fields=("verified_guidance", "hammer_report"),
+            ))
     for key in ("compiler_guidance", "leanstral_shadow"):
         nested = payload.get(key)
         if isinstance(nested, Mapping):
@@ -6047,7 +6064,7 @@ def _leanstral_guidance_items_from_payload(
                     _replay_context=replay_context,
                 )
             )
-    return items
+    return _constrain_guidance_children(payload, items)
 
 
 def daemon_hammer_guidance_artifact_path(

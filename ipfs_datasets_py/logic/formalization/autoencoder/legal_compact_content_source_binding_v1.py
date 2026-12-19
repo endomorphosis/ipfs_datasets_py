@@ -35,7 +35,7 @@ _SELF_SHA = hashlib.sha256(_SELF_PATH.read_bytes()).hexdigest()
 _SOURCE_SPECS = (
     ("generation", "ipfs_datasets_py.logic.formalization.autoencoder.legal_compact_content_generation_v1",
      "logic/formalization/autoencoder/legal_compact_content_generation_v1.py",
-     "a18e9054278b4a72e4031c482b729a038bed6101d2d44a89e6fc7894652009c5"),
+     "82a84dd0e7c4705934f7c6a93812bf7e4e00a181fc67afff4dcc8ef059aa5114"),
     ("conditioning", "ipfs_datasets_py.logic.formalization.autoencoder.legal_native_conditioning",
      "logic/formalization/autoencoder/legal_native_conditioning.py",
      "48709fa4a521046ad753c87afe2732d17968e33d51ab2f43e4c4fefe2182059f"),

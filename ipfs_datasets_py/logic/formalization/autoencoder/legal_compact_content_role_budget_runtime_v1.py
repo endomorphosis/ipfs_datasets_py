@@ -22,8 +22,8 @@ AUTHORITY = dict.fromkeys(("accepted", "admitted", "source_encoder_authenticated
     "heldout_accuracy", "statutory_accuracy", "graph_admission", "Lean_admission", "native_admission"), False)
 _SELF_PATH = Path(__file__).absolute()
 _SELF_SHA = hashlib.sha256(_SELF_PATH.read_bytes()).hexdigest()
-_LEGACY_SHA = "533744e27988f7a00c9b036ada88c7cd0de45208e47d52e461bc22223eb94d21"
-_BUDGET_SHA = "b2f380f6911fdb097b2c87b9b4d9cd236c83941b13f0f79431d19518dd4ffa33"
+_LEGACY_SHA = "9a6e1fe7ac8aa872f253345147bf2bfccbca0cc82c29c0a8e194ebf9e49e6302"
+_BUDGET_SHA = "c105ba3a6dc2718f9ee6b332e98e7cfacf0ad8f2d5eb8507878de45555ef6fc5"
 _PACKAGE = "ipfs_datasets_py.logic.formalization.autoencoder."
 
 

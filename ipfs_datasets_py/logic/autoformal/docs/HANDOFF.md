@@ -1,5 +1,38 @@
 # Current handoff
 
+## Measure the full V12 reference output budget before comparing decoders
+
+The existing codec audit accepts `--reviewed-v12-request`, `--request-sha256`,
+`--parent-receipt`, `--parent-sha256`, and `--output`. Run it with the
+evaluation code from the lifecycle checkout pinned by the request. The audit
+rechecks the saved parent and child receipts and original output artifacts,
+including the physical corpus join when selected. It then losslessly encodes the
+complete canonical references with the pinned tokenizer and counts BOS and EOS.
+Only the sample IDs, token counts, budget checks and evidence identities enter
+the report. The decoder receives its original source-only inputs.
+
+The completed physical fixture used a three-token budget and returned three
+incomplete outputs. Its reference counts were 1,421, 1,647, and 2,018 tokens,
+so the selected budget covered zero of three canonical references. These
+counts establish the token capacity needed for a matched comparison. Runtime
+feasibility and decoder accuracy still need separate measurements. The audit
+reopens saved data and uses the tokenizer without restoring a model.
+
+## Retain sample identity when importing saved guidance
+
+The direct autoencoder and the daemon reader used to extract a trusted
+child from a rejected parent. The update could also target a different
+sample stored under the requested lookup key. Both paths preserve
+restrictions through flattening. The daemon keeps refused observations
+for diagnostics. A duplicate JSON member invalidates that file without
+suppressing other files.
+
+Local tests use temporary files, a local queue and isolated Python heads.
+They check a valid update alongside refusal, holdout, conflicting sample,
+modal formula and repeated occurrence cases. The comparison includes
+the original unmodified daemon entry point with the new tests before
+the implementation change. No live daemon or solver was launched.
+
 ## Validate each retained V4 preservation child once per core pass
 
 Replay uses the exact manifest and seven companions from the independently pinned aggregate as the child offer. Each canonical child validator regenerates its own current project, and the rebuilt aggregate must equal the complete offer. Both V4 core passes, graph closing checks, descriptor reads and current signed review still run. Fresh project preparation keeps its existing path. A changed mixed-child input with recomputed child and aggregate pins was refused during child regeneration.
@@ -12820,6 +12853,18 @@ Saved normal-source retention now counts recorded emitted tokens by generation o
 The V2 decoder comparison replays complete saved challenge and intervention scores and reconciles the case observations and run summaries. Five fictional controls reproduced accounting gaps, and all 114 selected local tests passed. The older archive formats retain their descriptive replay.
 
 Reviewed V3 and V4 ranked contexts preserve the original endpoint order through alias grouping. Each complete unit example appears once, in first-ranked order. Sixteen local tests covered the two interleaved-alias regressions and the existing context and evaluator controls.
+
+The exact-Bool mixed relational update now reaches its current compact decoder, catalog, and batch evaluation consumers. The current modules retain exact source checks and keep existing receipt generations separate. Local qualification covered counted forms, decoder transport, compact generation, ranked catalog operations, and saved decision observations. The broad suite exposed two shared-interpreter instrumentation failures. The training tests were also run in their own interpreter. The saved decisions ran against their original fixture inputs.
+
+The counted-quantity v4 owner now uses the exact current mixed relational lowerer. All 127 local threshold tests passed. Eight old-versus-current comparisons preserved complete typed structure, ordered roles, and rendered Lean text.
+
+The finite counted codec uses the qualified current typed factory. All 78 codec cases passed. The retained three forms preserved their token lengths, 525 prefix states and 14,700 inspected token edges. The new producer generation continues to distinguish archived codec identities.
+
+The counted numerical view binds the current finite codec and exact seeded head. All 46 tiny CPU controls passed. The historical and current generations produced identical logits and losses across the three fixture forms while retaining distinct view and observation identities.
+
+The source-context inventory, cache intake and candidate crosswalk use current exact source owners. The 49 inventory tests exercised source, partition and inference-view checks. Cache and crosswalk still detect older fixed-source mismatches, which are preserved in the qualification record.
+
+The head test restores the prior PyTorch device mode after exercising the meta-device refusal. The grouped local regression preserves the original call-count and loss assertions in the subsequent training controls.
 
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
