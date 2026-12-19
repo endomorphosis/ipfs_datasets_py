@@ -943,6 +943,40 @@ uses 767 verified files. It matched the three coverage files and
 117 passage files byte for byte without invoking a model or Lean.
 The older table below is the baseline for this increment.
 
+### From a finite-clause hypothesis to a checked reading
+
+Use the [finite model walkthrough](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/cac32a041b2dc191f17c118d3866db574c1a51ab/releases/uslm-119-102-files-v1/finite/v1/README.md) to
+[inspect a standalone Lean file](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/4a0345a5a023f8e71b3e9b511adf68fb4ba2132d/releases/uslm-119-102-files-v1/finite/v1/example/Candidate.lean),
+[repeat the training](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/4a0345a5a023f8e71b3e9b511adf68fb4ba2132d/releases/uslm-119-102-files-v1/finite/v1/example/run.sh) or load the
+[training pairs](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/b33ff2ee03a01ba42142f7337a93c8d0a745adb4/releases/uslm-119-102-files-v1/finite/v1/pairs/README.md). All eight published tensor states
+and internal development counts reproduced in a fresh client. The
+[role-composition experiment](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/68d0dd526e275045e7098c9d09dd1b8402f9aecc/releases/uslm-119-102-files-v1/finite/v1/checkpoints/factored/README.md) also reproduced
+its six states. Splitting modal status, existence and polarity into
+separate tokens made forward loss available. The best such model matched
+1,047 pairs on development. The previous 1,050-pair lexical model remains
+the starting point for proof feedback. Both sets use the same Lean terms.
+
+`legal_relational_contrast.finite_contrasts()` compares four quantified
+readings with seven modal ones. The 134 independent and 48 shared cases
+have different modal assumptions. In each single-bearer comparison,
+category and applicability jointly define the subject, and current conduct
+defines the property. No such identification carries across source sites.
+The separate 20 categorical probes retain examples with two bearers.
+A shared ideal requires at least one point for the duty/prohibition
+conflict. Both universal predicates can hold vacuously without a subject.
+
+`uscode_proof_feedback.check_finite_training` takes the frozen TRAIN
+partition, the source release containing `lean/library`, the existing
+checked local corpus and a new output directory. It checks the shared
+logic, active cases and the whole fit population. Reopen with
+`reopen_finite_training` and the recorded receipt SHA-256 before using
+the candidates. A counterexample must alter the set of possible truth
+values in a jointly active frame and disagree with the literal cue check.
+There is no preference among alternatives within the printed role.
+`USCodeFinite` proves implications relative to the supplied predicate
+assignment. It cannot choose an actor, resolve external authority or infer
+which interpretation is legally correct.
+
 ### Reproduce the finite-clause development models
 
 These eight small CPU checkpoints test the next step on the 31,061

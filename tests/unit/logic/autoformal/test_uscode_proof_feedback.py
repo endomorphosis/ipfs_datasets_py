@@ -8,15 +8,64 @@ from ipfs_datasets_py.logic.autoformal import uscode_proof_feedback as pr
 
 
 
-def _citation_example(text="Under section 4 a claim is required.",number=11):
+def _citation_example(text="Under section 4 a claim is required.",number=11,*,finite=False):
     p = pr.pairs
     member,pin = "usc01.xml",pr.sha(text.encode())
     source = dict(block=number,sha256=pin,parent="sec"+str(number),split="train",result="unique_literal",
                   char_span=[0,len(text)],utf8_span=[0,len(text.encode())])
     site = dict(text=text,text_sha256=pin,kind="s",flags=0,owner=True,member=member,offset=0,stop=len(text),
                 id=f"{member}:{number}:0",block_sha256=pin,block=number,status="hypothesis",
-                analysis=p.source.citation_sites(text),split="train",parent=source)
-    return dict(p._scope_pair_record(site,citations=True),cluster=str(number))
+                analysis=(p.source.finite_sites if finite else p.source.citation_sites)(text),split="train",parent=source)
+    return dict(p._scope_pair_record(site,citations=not finite,finite=finite),cluster=str(number))
+
+
+def test_finite_shard_binds_all_roles_witnesses_and_source():
+    from copy import deepcopy
+    from ipfs_datasets_py.logic.autoformal import legal_relational_contrast as c
+    p = pr.pairs
+    row = _citation_example("There may not be a hearing.",finite=True)
+    unit = p._finite_unit([row],1,strategies=True)
+    assert unit["locations"][0]["views"]==4 and len(unit["paths"])==5
+    assert unit["module"]=="USCodeFinite0001" and row["wording"].encode() in unit["expected"]
+    line = unit["source"].splitlines()[unit["locations"][0]["line"]-1]
+    assert p._emitted_term("finite",line)==row["term"]
+    assert b"forbidden,noPermission,allowedOmission,exclusion" in unit["expected"]
+    assert "l.subject, l.predicate" in unit["reader"] and "l.form" in unit["reader"]
+    for records in ([row,row],[dict(row,term=row["term"].replace(".leaveExistenceNegative",".leave"))],
+                    [dict(row,source_sha256="0"*64)], [dict(row,site=dict(row["site"],stop=2))]):
+        with pytest.raises(ValueError):
+            p._finite_unit(records,1)
+    cases = c.finite_contrasts()
+    frames = p._negative_frame_unit(cases,finite=True)
+    assert len(frames["locations"])==len(frames["expected"].splitlines())==182
+    assert all(len(line.split(b"\t"))==24 for line in frames["expected"].splitlines())
+    for key in ("values","active"):
+        wrong = deepcopy(cases)
+        xs = wrong["contexts"]["independent"]["observations"][0][key]
+        xs[-1] = not xs[-1]
+        with pytest.raises(ValueError):
+            p._negative_frame_unit(wrong,finite=True)
+
+
+@pytest.mark.parametrize("factored",[False,True])
+def test_finite_controls_changed_role_must_alter_an_active_answer(factored):
+    from ipfs_datasets_py.logic.autoformal import legal_relational_contrast as c
+    p = pr.pairs
+    phrases = ("There may be an officer.", "No officer may vote.", "Every clerk is present.",
+               "The clerk shall not be considered a member.", "An officer is eligible.")
+    rows = [_citation_example(phrases[j%5],j+1,finite=True) for j in range(128)]
+    marks = p._finite_unit(rows,1)["locations"]
+    samples = [v for row in rows for pair in p._citation_segments(row,finite=True,factored=factored) for v in pair]
+    cases = c.finite_contrasts()
+    choices,proofs = p._finite_responses(rows,samples,marks,cases,factored=factored)
+    assert len(choices)==len(proofs)==128
+    assert all(len(set([v["target"],*v["rejected"]]))==3 for v in choices)
+    assert all(v["kept"]!=v["changed"] and v["case"].startswith(("independent/","shared/"))
+               for proof in proofs for v in proof["rivals"])
+    with pytest.raises(ValueError):
+        p._finite_responses(rows,samples,marks,cases,factored=not factored)
+    with pytest.raises(ValueError):
+        p._finite_responses(rows,samples,marks[::-1][:-1]+[marks[-1]],cases,factored=factored)
 
 
 def test_citation_units_bind_the_link_proof_case_and_typed_alternatives():

@@ -12188,6 +12188,12 @@ _CITATION_BODIES = {
 }
 
 
+_AT_SITE = r"""inductive AtSite : List Link → Nat → Link → Prop where
+  | here {l : Link} {ls : List Link} : AtSite (l :: ls) 0 l
+  | next {l k : Link} {ls : List Link} {j : Nat} :
+    AtSite ls j l → AtSite (k :: ls) (j+1) l"""
+
+
 _CITATION_CONTRACT = r"""
 def Condition (v : View) (r b : Prop) : Prop :=
   match v with
@@ -12216,10 +12222,7 @@ theorem reflected (v : View) (f : Facts) (t : Nat) :
 
 -- The occurrence index is essential. Two references may have identical
 -- wording yet resolve differently. Nothing here creates the interpretation.
-inductive AtSite : List Link → Nat → Link → Prop where
-  | here {l : Link} {ls : List Link} : AtSite (l :: ls) 0 l
-  | next {l k : Link} {ls : List Link} {j : Nat} :
-    AtSite ls j l → AtSite (k :: ls) (j+1) l
+""" + _AT_SITE + r"""
 
 def Packet.offers (p : Packet) (j : Nat) (l : Link) (v : View)
     (i : Interpretation E A) (t : Nat) : Prop :=
@@ -12270,6 +12273,217 @@ theorem inactive (v : View) (i : Interpretation E A) (t : Nat)
     (h : ∀ x, ¬ i.atom "CitationActive" [x] t) : projected v i t :=
   (translation v i t).mpr (fun x hx => False.elim (h x hx))
 """
+
+
+def _finite_templates(directory):
+    """Regenerate four class and seven modal lowerings against the frozen imports."""
+    from ...optimizers.logic_theorem_optimizer import uscode_archive_resume as custody
+    from . import legal_family_routes as routes, legal_relational_contrast as contrast
+
+    records = _negative_modal_templates(directory)
+    base = custody._canonical(directory/"lean/library",directory=True)
+    original = {}
+    for name,pin in (
+            ("USCodeLists","dc0a07d2b93e1f3cd9abedfd5643c9e961b9c542e040aad1b41fbf1bf6682167"),
+            ("USCodePredication","9bdd449c9b4720416f46c5bde901a36764e5624f54e02b2c97713bc64948d735"),
+            ("USCodeConjunctions","5a910b528269098947d135b53af7e29573ac18f7068a280a096da554f8f43cf8"),
+            ("USCodeAlternatives","f209e871ef6bfd0f12f1ba5d481d0e04abba40645d4493afe9c4ce63faa4e5ef")):
+        raw = custody._canonical(base/(name+".lean")).read_bytes()
+        require(sha(raw)==pin,"changed finite import")
+        original[name] = raw.decode()
+    files,paths,classes = contrast._modal_templates("leanprover/lean4:v4.34.1",module_name="USCodeLists",
+        requests={k:contrast._categorical_request(k) for k in contrast._CATEGORY_KEYS})
+    for part in ("Prelude","Semantics"):
+        name = "LegalRelationalAstPreservation/"+part+".lean"
+        require(files[name].encode()==custody._canonical(base/name).read_bytes(),"changed relational imports")
+    found = re.findall(r"(LegalRelationalAstPreservation\.Instance[0-9a-f]{64})\.formula_0 i t ↔",
+                       original["USCodePredication"])
+    require(len(set(found))==len(found)==4 and len(paths)==20,"wrong class instances")
+    for (key,item),archive in zip(classes.items(),found,strict=True):
+        generated = item["instance"]
+        source = files[generated.replace(".","/")+".lean"]
+        prelude,_,body = source.partition("\n")
+        name = "USCodeLists" if key in contrast._CATEGORY_KEYS[:2] else "USCodePredication"
+        fragment = body.strip().replace(generated,archive)
+        require(prelude=="import LegalRelationalAstPreservation.Semantics" and generated in body and
+                original[name].count(fragment)==1,"changed class instance")
+        prior = item["tdfol"]
+        plain = routes.prepare_native_fragment(family="fol",formula=prior["formula"],expected_ast=prior["native_ast"])
+        require(plain["lean_body"]==prior["lean_body"],"different FOL and TDFOL interpretations")
+        item.update(fol=plain,archived_instance=archive,archived_fragment_sha256=sha(fragment.encode()),
+                    archived_module=name,archived_source_sha256=sha(original[name].encode()),
+                    generated_source_sha256=sha(source.encode()),namespace_only=True)
+    records.update(classes)
+    return records
+
+
+_FINITE_BODIES = {name:body.replace(" f t"," f") for name,body in _CITATION_BODIES.items()}
+
+
+_FINITE_CONTRACT = r"""
+variable {E : Type}
+
+def subjects (c : Context E) (t : Nat) (x : E) := c.category x t ∧ c.applies x t
+
+def classes (c : Context E) (e : E) : Interpretation E Unit :=
+  { USCodeModal.interpret c e with
+    atom := fun name xs t =>
+      let x := xs.headD e
+      if name = "GroupMarker" then subjects c t x else
+      if name = "HeadMarker" then c.conduct x t else False }
+
+def project (v : View) (c : Context E) (e : E) (t : Nat) : Prop :=
+  match v with
+@PROJECT@
+
+def Sentence (v : View) (c : Context E) (t : Nat) : Prop :=
+  match v with
+@CONTENT@
+  | .inclusion => Classifies (subjects c t) (fun x => c.conduct x t)
+  | .exclusion => Excludes (subjects c t) (fun x => c.conduct x t)
+  | .inside => SomeIn (subjects c t) (fun x => c.conduct x t)
+  | .outside => SomeOut (subjects c t) (fun x => c.conduct x t)
+
+theorem translation (v : View) (c : Context E) (e : E) (t : Nat) :
+    project v c e t ↔ Sentence v c t := by
+  cases v with
+@TRANSLATE@
+  | inclusion => exact allMeaning (classes c e) t
+  | exclusion => exact noneMeaning (classes c e) t
+  | inside => exact someMeaning (classes c e) t
+  | outside => exact outsideMeaning (classes c e) t
+
+def answer (f : Frame) (v : View) : Bool :=
+  match v with
+@ANSWERS@
+  | .inclusion => !(f.category && f.applies) || bit f.conduct 0
+  | .exclusion => !(f.category && f.applies) || !(bit f.conduct 0)
+  | .inside => (f.category && f.applies) && bit f.conduct 0
+  | .outside => (f.category && f.applies) && !(bit f.conduct 0)
+
+theorem everyOne (p : Unit → Prop) : (∀ x, p x) ↔ p () :=
+  ⟨fun h => h (), fun h x => by cases x; exact h⟩
+
+theorem someOne (p : Unit → Prop) : (∃ x, p x) ↔ p () :=
+  ⟨fun ⟨x,h⟩ => by cases x; exact h, fun h => ⟨(),h⟩⟩
+
+theorem reflected (v : View) (f : Frame) :
+    project v f.context () 0 ↔ answer f v = true := by
+  have live : subjects f.context 0 () ↔ (f.category && f.applies) = true :=
+    both (x := f.category) (y := f.applies) Iff.rfl Iff.rfl
+  have body : f.context.conduct () 0 ↔ bit f.conduct 0 = true := Iff.rfl
+  cases v with
+@REFLECT@
+  | inclusion =>
+    apply (translation .inclusion _ _ _).trans
+    exact (everyOne (fun x => subjects f.context 0 x → f.context.conduct x 0)).trans (implies live body)
+  | exclusion =>
+    apply (translation .exclusion _ _ _).trans
+    exact (everyOne (fun x => subjects f.context 0 x → ¬ f.context.conduct x 0)).trans
+      (implies live (negative body))
+  | inside =>
+    apply (translation .inside _ _ _).trans
+    exact (someOne (fun x => subjects f.context 0 x ∧ f.context.conduct x 0)).trans (both live body)
+  | outside =>
+    apply (translation .outside _ _ _).trans
+    exact (someOne (fun x => subjects f.context 0 x ∧ ¬ f.context.conduct x 0)).trans
+      (both live (negative body))
+
+-- Keep a separate interpretation for every use. In particular, the
+-- default entity for a nonempty domain supplies no subject witness.
+@OCCURRENCE@
+
+def Packet.offers (p : Packet) (j : Nat) (l : Link) (v : View)
+    (c : Context E) (e : E) (t : Nat) : Prop :=
+  AtSite p.links j l ∧ v ∈ l.role.views ∧ project v c e t
+
+theorem lifted (p : Packet) (j : Nat) (l : Link) (v : View)
+    (c : Context E) (e : E) (t : Nat) :
+    p.offers j l v c e t ↔ AtSite p.links j l ∧ v ∈ l.role.views ∧ Sentence v c t :=
+  ⟨fun h => ⟨h.1,h.2.1,(translation v c e t).mp h.2.2⟩,
+   fun h => ⟨h.1,h.2.1,(translation v c e t).mpr h.2.2⟩⟩
+
+def Packet.checked (p : Packet) : Prop :=
+  ∀ j l, AtSite p.links j l → ∀ v, v ∈ l.role.views → ∀ f : Frame,
+    p.offers j l v f.context () 0 ↔ answer f v = true
+
+theorem responses (p : Packet) : p.checked :=
+  fun _ _ hj v hv f => ⟨fun h => (reflected v f).mp h.2.2,
+                         fun h => ⟨hj,hv,(reflected v f).mpr h⟩⟩
+
+theorem classConflict {c : Context E} {e : E} {t : Nat} (live : ∃ x, subjects c t x)
+    (yes : project .inclusion c e t) (no : project .exclusion c e t) : False :=
+  liveConflict ((translation .inclusion c e t).mp yes) ((translation .exclusion c e t).mp no) live
+
+theorem permissionConflict {c : Context E} {e : E} {t : Nat} (x : E)
+    (live : subjects c t x) (yes : project .allowed c e t) (no : project .noPermission c e t) : False :=
+  USCodeModal.directConflict x live.1 live.2 yes no
+
+theorem dutyConflict {c : Context E} {e : E} {t : Nat} (x : E)
+    (live : subjects c t x) (yes : project .required c e t) (no : project .noDuty c e t) : False :=
+  USCodeModal.dutyConflict x live.1 live.2 yes no
+
+theorem sharedConflict {c : Context E} {i : Nat → Nat → Prop} {e : E} {t : Nat} (x : E)
+    (nonempty : ∃ u, i t u) (live : subjects c t x)
+    (yes : project .required (shared c i) e t) (no : project .forbidden (shared c i) e t) : False :=
+  obligationNotForbidden nonempty x live.1 live.2 yes no
+
+theorem witnessConflict {c : Context E} {e : E} {t : Nat}
+    (unique : ∀ x y, subjects c t x → subjects c t y → x = y)
+    (yes : project .inside c e t) (no : project .outside c e t) : False :=
+  uniqueWitness ((translation .inside c e t).mp yes) ((translation .outside c e t).mp no) unique
+
+-- One and the same subject may satisfy two different properties.
+theorem compatibleClasses :
+    Classifies (fun _ : Unit => True) (fun _ => True) ∧
+    Classifies (fun _ : Unit => True) (fun _ => True) ∧ ∃ _ : Unit, True :=
+  bothProperties
+
+theorem twoBearers :
+    SomeIn (fun _ : Bool => True) (fun b => b = true) ∧
+    SomeOut (fun _ : Bool => True) (fun b => b = true) :=
+  separateWitnesses
+
+theorem emptyGuard {c : Context E} (e : E) (t : Nat) (h : ¬ ∃ x, subjects c t x) :
+    project .inclusion c e t ∧ project .exclusion c e t :=
+  let sides := noSubjects h (fun x => c.conduct x t)
+  ⟨(translation .inclusion c e t).mpr sides.1, (translation .exclusion c e t).mpr sides.2⟩
+"""
+
+
+def _finite_library(directory):
+    from . import legal_relational_contrast as contrast
+
+    module = "USCodeFinite"
+    records = _finite_templates(directory)
+    items = contrast._FINITE_CHOICES
+    require(list(records)==[*contrast._MODAL_FORMS,*contrast._CATEGORY_KEYS] and
+            sorted(items)==list(_finite_modes()) and all(v and len(v)==len(set(v)) for v in items.values()) and
+            set(records)=={r for vs in items.values() for r in vs}, "incomplete finite roles")
+    def lines(template):
+        return "\n".join(template.replace("@K@",k) for k in contrast._MODAL_FORMS)
+    options = "\n".join("  | ."+k+" => ["+", ".join("."+v for v in vs)+"]" for k,vs in items.items())
+    controls = "\n".join((
+        "inductive View where","  | "+" | ".join(records),"  deriving DecidableEq, Repr",
+        "\ndef Role.views : Role → List View",options,
+        "\ndef views : List View := ["+", ".join("."+v for v in records)+"]"))
+    projected = lines("  | .@K@ => USCodeModal.projected .@K@ c e t")+"\n"+"\n".join(
+        "  | ."+k+" => "+records[k]["archived_instance"]+".formula_0 (classes c e) t" for k in contrast._CATEGORY_KEYS)
+    body = (_FINITE_CONTRACT.replace("@PROJECT@",projected)
+            .replace("@CONTENT@",lines("  | .@K@ => ∀ x, subjects c t x → content c x t .@K@"))
+            .replace("@TRANSLATE@",lines("  | @K@ => exact USCodeModal.projection .@K@ c e t"))
+            .replace("@ANSWERS@",lines("  | .@K@ => unqualified f .@K@"))
+            .replace("@REFLECT@",lines("  | @K@ => exact reflectedSingle f .@K@"))
+            .replace("@OCCURRENCE@",_AT_SITE))
+    require("@" not in body,"missing finite bridge")
+    logic = "\n".join((f"namespace {module}", "set_option autoImplicit false",
+             "open LegalRelationalAstPreservation USCodeModal USCodeAlternatives USCodeConjunctions USCodePredication",
+             _finite_lean(),controls,body,contrast._frame_correspondence(contrast._FINITE_SLOTS),
+             f"end {module}",""))
+    names = [module+"."+v for v in re.findall(r"^theorem (\w+)",logic,re.M)]
+    text = ("import USCode\nimport USCodePredication\nimport USCodeConjunctions\n"+logic+
+            "".join("#print axioms "+n+"\n" for n in names))
+    return dict(module=module,source=text,paths={k:module+".lean" for k in names},records=records)
 
 
 def _citation_library():
@@ -12346,8 +12560,8 @@ def main : IO Unit := do
                 locations=locations,reader=reader,expected=b"".join(actual),message="checked reference interpretations\n")
 
 
-def _citation_reader(module):
-    return "import "+module+"\nopen "+module+r"""
+def _citation_reader(module, *, finite=False):
+    reader = "import "+module+"\nopen "+module+r"""
 open USCodeReferences
 set_option autoImplicit false
 
@@ -12366,7 +12580,22 @@ def main : IO Unit := do
 """
 
 
+    if finite:
+        return (reader.replace("open USCodeReferences","open USCodeFinite")
+                .replace("l.spelling, l.label","l.subject, l.predicate").replace("l.loc)","l.form)")
+                .replace("checked scoped references","checked finite predicates"))
+    return reader
+
+
 def _citation_unit(rows,number,*,strategies=False,recipe="reuse"):
+    return _site_unit(rows,number,strategies=strategies,recipe=recipe,finite=False)
+
+
+def _finite_unit(rows,number,*,strategies=False,recipe="reuse"):
+    return _site_unit(rows,number,strategies=strategies,recipe=recipe,finite=True)
+
+
+def _site_unit(rows,number,*,strategies,recipe,finite):
     """The reading families and applicability hypotheses remain indexed by use.
 
     The only unconditional statement about the source here is preservation
@@ -12374,45 +12603,59 @@ def _citation_unit(rows,number,*,strategies=False,recipe="reuse"):
     """
     from . import uscode_definitions as d, legal_relational_contrast as contrast
 
+    if finite:
+        profile,base = "finite","USCodeFinite"
+        bodies,choices = _FINITE_BODIES,contrast._FINITE_CHOICES
+        inspect,parse,sites = inspect_finite_prediction,parse_finite_term,source.finite_sites
+        message = "checked finite predicates\n"
+        target = ["theorem translated {E : Type} (i : USCodeModal.Context E) (e : E) (t j : Nat) (l : Link) (v : View) :",
+                  "    emitted.offers j l v i e t ↔ AtSite emitted.links j l ∧ v ∈ l.role.views ∧ Sentence v i t :=",
+                  "  lifted emitted j l v i e t"]
+    else:
+        profile,base = "citation","USCodeReferences"
+        bodies,choices = _CITATION_BODIES,contrast._REFERENCE_ALTERNATIVES
+        inspect,parse,sites = inspect_citation_prediction,parse_citation_term,source.citation_sites
+        message = "checked scoped references\n"
+        target = ["theorem translated {E A : Type} (i : Interpretation E A) (t j : Nat) (l : Link) (v : View) :",
+                  "    emitted.offers j l v i t ↔ AtSite emitted.links j l ∧ v ∈ l.role.views ∧ Sentence v i t :=",
+                  "  lifted emitted j l v i t"]
     require(type(number) is int and 0 < number < 10000 and 1 <= len(rows) <= 256
-            and recipe in _CITATION_BODIES and type(strategies) is bool, "invalid citation module")
-    module = f"USCodeReferences{number:04d}"
-    lines = ["import USCode","import USCodeReferences","namespace "+module,
-             "open USCodeReferences LegalRelationalAstPreservation",
+            and recipe in bodies and type(strategies) is bool, "invalid site module")
+    module = f"{base}{number:04d}"
+    lines = ["import USCode","import "+base,"namespace "+module,
+             "open "+base+" LegalRelationalAstPreservation",
              "set_option autoImplicit false"]
     seen, paths, packets, locs, observed = set(), {}, [], [], []
     for row in rows:
         key, text, term, site = row["id"],row["wording"],row["term"],row["site"]
-        analysis = source.citation_sites(text,kind=site["kind"],flags=site["flags"])
+        analysis = sites(text,kind=site["kind"],flags=site["flags"])
         require(key == site["id"] == f'{site["member"]}:{site["block"]}:{site["offset"]}'
                 and site["member"] in source.member_names() and key not in seen
                 and re.fullmatch(r"usc[0-9]{2}[aA]?\.xml:[0-9]+:[0-9]+",key)
                 and site["owner"] and site["text_sha256"]==row["source_sha256"]==sha(text.encode())
                 and site["stop"] == site["offset"]+len(text) and text==site["text"]
-                and analysis==site["analysis"] and inspect_citation_prediction(text,term)["supported"],
-                "unbound citation declaration")
+                and analysis==site["analysis"] and inspect(text,term)["supported"],
+                "unbound "+profile+" declaration")
         seen.add(key)
         ns = "Local"+sha(wire([key,term]))
         declaration = "def emitted : Packet := "+re.sub(_LIST_STR,lambda m:_list_literal(json.loads(m[0])),term)
-        require(_emitted_term("citation",declaration)==term,"changed reference spelling")
+        require(_emitted_term(profile,declaration)==term,"changed reference spelling")
         lines.extend(["namespace "+ns,declaration])
         cells, options = [key], []
-        entries,tail = parse_citation_term(term)
+        entries,tail = parse(term)
         for e in entries:
-            views = contrast._REFERENCE_ALTERNATIVES[e[3]]
+            views = choices[e[3]]
             cells.extend((*e,",".join(views)))
             options.append("["+", ".join("."+x for x in views)+"]")
         expected = d._tsv(*cells,tail,text)
         observed.append(expected)
         locs.append(dict(id=key,module=module,namespace=ns,line=len(lines),source_sha256=site["text_sha256"],
                          term_sha256=sha(term.encode()),readback_sha256=sha(expected),links=len(entries),
-                         views=sum(len(contrast._REFERENCE_ALTERNATIVES[e[3]]) for e in entries)))
+                         views=sum(len(choices[e[3]]) for e in entries)))
         lines.extend(["theorem options : emitted.links.map (fun l => l.role.views) = ["+", ".join(options)+"] := rfl",
-                      "theorem translated {E A : Type} (i : Interpretation E A) (t j : Nat) (l : Link) (v : View) :",
-                      "    emitted.offers j l v i t ↔ AtSite emitted.links j l ∧ v ∈ l.role.views ∧ Sentence v i t :=",
-                      "  lifted emitted j l v i t"])
+                      *target])
         names = ["options","translated"]
-        for k,body in _CITATION_BODIES.items():
+        for k,body in bodies.items():
             if strategies or k==recipe:
                 names.append(k)
                 lines.extend(("theorem "+k+" "+_CITATION_GOAL+" :=\n  "+body).split("\n"))
@@ -12423,9 +12666,9 @@ def _citation_unit(rows,number,*,strategies=False,recipe="reuse"):
             lines.append("#print axioms "+theorem)
         packets.append("("+_list_literal(key)+", "+ns+".emitted)")
     lines.extend(["def packets : Array (String × Packet) := #["+",\n  ".join(packets)+"]","end "+module,""])
-    require(len(paths)==len(rows)*(2+(len(_CITATION_BODIES) if strategies else 1)), "missing reference checks")
-    return dict(module=module,source="\n".join(lines),paths=paths,reader=_citation_reader(module),
-                expected=b"".join(observed),locations=locs,message="checked scoped references\n")
+    require(len(paths)==len(rows)*(2+(len(bodies) if strategies else 1)), "missing reference checks")
+    return dict(module=module,source="\n".join(lines),paths=paths,reader=_citation_reader(module,finite=finite),
+                expected=b"".join(observed),locations=locs,message=message)
 
 
 def _negative_pair_record(site):
@@ -12849,16 +13092,24 @@ def _negative_modal_templates(directory):
     return records
 
 
-def _negative_frame_unit(frames):
+def _negative_frame_unit(frames, *, finite=False):
     """Send worlds to Lean and independently compare all activation and answer bits."""
     from . import uscode_definitions as d, legal_relational_contrast as contrast
 
-    name = "USCodeNegativeCases"
-    src = ["import USCode\nimport USCodeNegative\nnamespace "+name+"\n"
+    modal = frames["modal"] if finite else frames
+    kind = "USCodeFinite" if finite else "USCodeNegative"
+    name = kind+"Cases"
+    if finite:
+        require(frames["views"]==[*contrast._MODAL_FORMS,*contrast._CATEGORY_KEYS] and
+                set(frames["contexts"])=={"independent","shared"} and
+                all(len(frames["contexts"][label]["observations"])==n
+                    for label,n in (("independent",134),("shared",48))),"incomplete finite observations")
+    extra = "open USCodeFinite\n" if finite else ""
+    src = ["import USCode\nimport "+kind+"\nnamespace "+name+"\n"+extra+
            "open USCodeBody USCodeModal USCodeAlternatives USCodeConjunctions\nset_option autoImplicit false\n"]
     observations, terms, locations = [], [], []
     for label,shared in (("independent",False),("shared",True)):
-        context = frames["contexts"][label]
+        context = modal["contexts"][label]
         require(not context["errors"],"incomplete frame comparison")
         for i,(raw,frame,answer) in enumerate(zip(contrast._modal_models(shared),context["interpretations"],
                 context["comparison"]["observations"],strict=True)):
@@ -12874,11 +13125,49 @@ def _negative_frame_unit(frames):
             require(answer["active"]==[active]*7 and len(answer["values"])==7 and
                     all(type(v) is bool for v in answer["values"]) and (active or all(answer["values"])),
                     "vacuous negative comparison")
-            observations.append(d._tsv(key,int(active),*map(int,answer["values"])))
+            if finite:
+                row = frames["contexts"][label]["observations"][i]
+                truth = [0,0] in raw["atoms"]["ConductMarker"]
+                extension = [not active or truth,not active or not truth,active and truth,active and not truth]
+                require(row["case"]==raw["case"] and row["live"] is active and
+                        row["subject_case"]==f"n1a{int(active)}b{int(truth)}" and
+                        row["active"]==[active]*9+[True]*2 and row["values"]==answer["values"]+extension
+                        and all(type(v) is bool for v in row["values"]+row["active"]),
+                        "different finite observations")
+                bits = row["active"]+row["values"]
+            else:
+                bits = answer["values"]
+            observations.append(d._tsv(key,int(active),*map(int,bits)))
             terms.append(marker)
             locations.append(dict(id=key))
     src.append("def frames := ["+",".join(terms)+"]\n")
-    src.append("""theorem answers (f : Frame) (r : Reading) :
+    if finite:
+        src.append("""theorem answers (f : Frame) (r : View) :
+    project r f.context () 0 ↔ answer f r = true := reflected r f
+
+theorem activation (f : Frame) :
+    subjects f.context 0 () ↔ (f.category && f.applies) = true :=
+  both (x := f.category) (y := f.applies) Iff.rfl Iff.rfl
+end USCodeFiniteCases
+#print axioms USCodeFiniteCases.answers
+#print axioms USCodeFiniteCases.activation
+""")
+        reader = r"""import USCodeFiniteCases
+open USCodeFiniteCases USCodeFinite
+def main : IO Unit := do
+  IO.FS.withFile "observed.tsv" .write fun h => do
+    for (key, f) in frames do
+      let live := f.category && f.applies
+      let active := views.map (fun v => match v with
+        | .inside | .outside => true
+        | _ => live)
+      let bits := live :: (active ++ views.map (answer f))
+      h.putStrLn (String.intercalate "\t" (key :: bits.map (fun b => if b then "1" else "0")))
+  IO.println "checked finite predicate frames"
+"""
+        message = "checked finite predicate frames\n"
+    else:
+        src.append("""theorem answers (f : Frame) (r : Reading) :
     projected r f.context () 0 ↔ unqualified f r = true := reflectedSingle f r
 
 theorem activation (f : Frame) :
@@ -12892,7 +13181,7 @@ end USCodeNegativeCases
 #print axioms USCodeNegativeCases.answers
 #print axioms USCodeNegativeCases.activation
 """)
-    reader = r"""import USCodeNegativeCases
+        reader = r"""import USCodeNegativeCases
 open USCodeNegativeCases USCodeBody USCodeConjunctions
 def main : IO Unit := do
   IO.FS.withFile "observed.tsv" .write fun h => do
@@ -12903,10 +13192,11 @@ def main : IO Unit := do
       h.putStrLn (String.intercalate "\t" (key :: bits.map (fun b => if b then "1" else "0")))
   IO.println "checked negative modal frames"
 """
+        message = "checked negative modal frames\n"
     require(len(locations)==len({x["id"] for x in locations})==182,"expected all modal templates")
     paths = {name+"."+k:name+".lean" for k in ("answers","activation")}
     return dict(module=name,source="".join(src),paths=paths,expected=b"".join(observations),
-                locations=locations,reader=reader,message="checked negative modal frames\n")
+                locations=locations,reader=reader,message=message)
 
 
 def _negative_witnesses(frames):
@@ -13476,6 +13766,14 @@ def _citation_window(path,split):
 
 
 def _citation_responses(train,examples,marks,cases):
+    return _site_responses(train,examples,marks,cases,finite=False,factored=False)
+
+
+def _finite_responses(train,examples,marks,cases,*,factored=False):
+    return _site_responses(train,examples,marks,cases,finite=True,factored=factored)
+
+
+def _site_responses(train,examples,marks,cases,*,finite,factored):
     """Use active separation witnesses for changing the printed role.
 
     This is not a preference between readings *within* a role. Reject only
@@ -13485,25 +13783,48 @@ def _citation_responses(train,examples,marks,cases):
     """
     from . import legal_relational_contrast as contrast
 
-    observed = cases["comparison"]
-    names = observed["alternatives"]
-    require(names==list(contrast._REFERENCE_READINGS) and not cases["errors"] and
-            len(marks)==len(train), "different reference cases")
-    worlds = {r["case"]:r["values"] for r in observed["observations"]
-              if r["case"].startswith("n1") and all(r["active"])}
-    require(len(worlds)==4, "missing active checks")
+    if finite:
+        alternatives = contrast._FINITE_CHOICES
+        names = cases["views"]
+        parse,render,inspect = parse_finite_term,finite_term,inspect_finite_prediction
+        difference = "different_force_or_form"
+        require(names==[*contrast._MODAL_FORMS,*contrast._CATEGORY_KEYS] and len(marks)==len(train) and
+                cases["choices"]=={k:list(v) for k,v in alternatives.items()} and not cases["meaning_selected"],
+                "wrong finite hypotheses")
+        _negative_frame_unit(cases,finite=True)
+        worlds = {label+"/"+r["case"]:r["values"] for label in ("independent","shared")
+                  for r in cases["contexts"][label]["observations"] if r["live"] and all(r["active"])}
+        require(len(worlds)==140,"missing live finite cases")
+    else:
+        alternatives = contrast._REFERENCE_ALTERNATIVES
+        parse,render,inspect = parse_citation_term,citation_term,inspect_citation_prediction
+        difference = "different_relation_or_locator"
+        observed = cases["comparison"]
+        names = observed["alternatives"]
+        require(names==list(contrast._REFERENCE_READINGS) and not cases["errors"] and
+                len(marks)==len(train), "different reference cases")
+        worlds = {r["case"]:r["values"] for r in observed["observations"]
+                  if r["case"].startswith("n1") and all(r["active"])}
+        require(len(worlds)==4, "missing active checks")
+    def tokens(role):
+        return _finite_role_tokens(role,factored) if finite else ["role"+role]
+    def role_of(entry):
+        encoded = [t for t in entry["target"].split() if t.startswith("role")]
+        role = "".join(t[4:] for t in encoded)
+        require(role in alternatives and encoded==tokens(role),"changed role layout")
+        return role
     def table(role):
-        labels = contrast._REFERENCE_ALTERNATIVES[role]
+        labels = alternatives[role]
         return {key:sorted({v[names.index(n)] for n in labels}) for key,v in worlds.items()}
-    roles = sorted({token[4:] for r in examples if r["direction"]=="encode"
-                    for token in r["target"].split() if token.startswith("role")})
+    roles = sorted({role_of(r) for r in examples if r["direction"]=="encode"})
     tables = {r:table(r) for r in roles}
-    require(set(roles)<=set(_CITATION_MODES), "unsupported reference contrast")
     # Exclude empty pointer-only alternatives. No course of action is
     # inferred from a citation which merely qualifies another locator.
-    supported = [r for r in roles if contrast._REFERENCE_ALTERNATIVES[r]]
+    supported = [r for r in roles if alternatives[r]]
     bindings = {r["id"]:r for r in marks}
     population = {r["id"]:r for r in train}
+    require(len(population)==len(bindings)==len(train) and population.keys()==bindings.keys(),
+            "missing or repeated source controls")
     checks,choices = [],[]
     for entry in examples:
         if entry["direction"]!="encode":
@@ -13513,8 +13834,10 @@ def _citation_responses(train,examples,marks,cases):
         require(direction=="encode" and row["split"]=="train" and
                 mark["source_sha256"]==sha(row["wording"].encode()) and
                 mark["term_sha256"]==sha(row["term"].encode()) and
-                int(slot)<mark["links"],"unverified reference control")
+                slot.isascii() and slot.isdecimal() and int(slot)<mark["links"] and slot==str(int(slot)),
+                "unverified reference control")
         role = row["modes"][int(slot)]
+        require(role_of(entry)==role,"changed control slot")
         if role not in supported:
             continue
         bad, evidence = [], []
@@ -13522,17 +13845,18 @@ def _citation_responses(train,examples,marks,cases):
             witness = next((k for k,t in tables[role].items() if t!=tables[rival][k]),None)
             if not witness:
                 continue
-            fields = parse_citation_term(row["term"])
+            fields = parse(row["term"])
             s = fields[0][int(slot)]
             require(s[3]==role, "wrong reference field")
             s[3] = rival
-            other = citation_term(fields)
-            inspection = inspect_citation_prediction(row["wording"],other)
-            require(inspection["status"]=="different_relation_or_locator" and inspection["recovered"]
+            other = render(fields)
+            inspection = inspect(row["wording"],other)
+            require(inspection["status"]==difference and inspection["recovered"]
                     and not inspection["supported"], "unseparated reference choice")
             candidate = entry["target"].split()
-            index = candidate.index("role"+role)
-            candidate[index] = "role"+rival
+            index = candidate.index(tokens(role)[0])
+            require(candidate[index:index+len(tokens(role))]==tokens(role),"split role tokens")
+            candidate[index:index+len(tokens(role))] = tokens(rival)
             bad.append(" ".join(candidate))
             evidence.append(dict(role=rival,term_sha256=sha(other.encode()),case=witness,
                                  kept=tables[role][witness],changed=tables[rival][witness]))

@@ -7,6 +7,27 @@ import pytest
 from ipfs_datasets_py.logic.autoformal import legal_relational_contrast as c
 
 
+def test_finite_contrasts_keep_modal_assumptions_and_subject_multiplicity_separate():
+    result = c.finite_contrasts()
+    assert len(result["views"])==11 and len(result["choices"])==32
+    assert not any(result[k] for k in ("independent_review_required","source_semantics_verified","meaning_selected"))
+    one,two = (result["contexts"][k] for k in ("independent","shared"))
+    for context,n,live in ((one,134,128),(two,48,12)):
+        assert len(context["observations"])==n and len(context["pairs"])==55
+        assert all(row["jointly_active"]==live for row in context["pairs"])
+        for row in context["observations"]:
+            if not row["live"]:
+                assert row["active"]==[False]*9+[True,True]
+                assert row["values"]==[True]*9+[False,False]
+    def together(ctx):
+        return next(p["counts"].get("both_true",0) for p in ctx["pairs"]
+                    if p["alternatives"]==["required","forbidden"])
+    assert together(one)>0 and together(two)==0
+    all_sizes = result["categorical"]["comparison"]["observations"]
+    assert len(all_sizes)==20 and any(r["values"][-2:]==[True,True] for r in all_sizes)
+    assert not any(r["values"][-2:]==[True,True] for r in two["observations"])
+
+
 def test_reference_worlds_include_activation_and_distinct_bearers():
     report = c.reference_contrasts()
     summary = report["comparison"]

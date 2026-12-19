@@ -6585,6 +6585,54 @@ def _categorical_comparison():
     return report
 
 
+def finite_contrasts():
+    """Compare hypotheses in one context at a time, preserving distinct subjects.
+
+    In the joined single-bearer probes the category is the live modal
+    subject and the property is conduct *at the evaluation point*. This
+    is an explicit possible identification, never a default fact about
+    different occurrences. Keep the independent two-bearer probes too.
+    """
+    modal, classes = modal_contrasts(), _categorical_comparison()
+    views = [*_MODAL_FORMS,*_CATEGORY_KEYS]
+    require(len(set(views))==11 and {x for vs in _FINITE_CHOICES.values() for x in vs}==set(views)
+            and all(0<len(vs)==len(set(vs)) for vs in _FINITE_CHOICES.values()),
+            "incomplete finite readings")
+    assignments = {r["case"]:r for r in classes["comparison"]["observations"]}
+    require(classes["comparison"]["alternatives"]==list(_CATEGORY_KEYS) and len(assignments)==20,
+            "wrong categorical hypotheses")
+    joins = {}
+    for label,context in modal["contexts"].items():
+        observations = []
+        comparison = context["comparison"]
+        require(comparison["alternatives"]==list(_MODAL_FORMS),"wrong modal hypotheses")
+        for frame,bits in zip(context["interpretations"],comparison["observations"],strict=True):
+            live = all([0,0] in frame["atoms"][k+"Marker"] for k in ("Category","Applies"))
+            conduct = [0,0] in frame["atoms"]["ConductMarker"]
+            group = assignments[f"n1a{int(live)}b{int(conduct)}"]
+            require(bits["case"]==frame["case"] and bits["active"]==[live]*7 and
+                    group["active"]==[live,live,True,True] and group["values"]==[
+                    not live or conduct, not live or not conduct, live and conduct, live and not conduct],
+                    "inconsistent single-bearer alignment")
+            observations.append(dict(case=bits["case"],live=live,subject_case=group["case"],
+                        values=bits["values"]+group["values"],active=bits["active"]+group["active"]))
+        # Compare all 55 pairs within this interpretation family. For the
+        # two existential queries also require a live subject for comparison.
+        summaries = []
+        assumption = (comparison["assumptions"]+" Same bearer, time zero. Group = category AND applies. "
+                      "Property = current conduct. Only live assignments count toward disagreement.")
+        for a,b in combinations(range(len(views)),2):
+            rows = [dict(case=r["case"],values=[r["values"][a],r["values"][b]],active=[r["live"]]*2)
+                    for r in observations]
+            summaries.append(compare_truths(rows,assumptions=assumption,
+                                            alternatives=[views[a],views[b]])["pairs"][0])
+        joins[label] = dict(assumptions=assumption,observations=observations,pairs=summaries)
+    return dict(schema="legal-uslm-finite-comparisons/v1",views=views,choices={k:list(v) for k,v in
+                _FINITE_CHOICES.items()},modal=modal,categorical=classes,contexts=joins,
+                source_semantics_verified=False,meaning_selected=False,formalized=False,
+                independent_review_required=False)
+
+
 def _predication_checks(cache):
     """Use two occurrence predicates even when the subject strings coincide.
 

@@ -7957,40 +7957,78 @@ def _citation_populations(directory,pin,partitions):
 _citation_responses = pairs._citation_responses
 
 
+def _finite_units(rows,release,cases,*,chunk=112,first=1,recipe="reuse"):
+    require(type(chunk) is int and 1<=chunk<=256,"invalid finite shard")
+    yield pairs._finite_library(release)
+    yield pairs._negative_frame_unit(cases,finite=True)
+    for j in range(0,len(rows),chunk):
+        yield pairs._finite_unit(rows[j:j+chunk],first+j//chunk,recipe=recipe)
+
+
+def _site_protocol(directory,pin,partitions,release,finite):
+    from . import legal_relational_contrast as contrast
+    if finite:
+        require(release is not None,"pinned finite template imports required")
+        train,dev = pairs.finite_development_split(pairs.read_finite_pairs(directory,
+                    manifest_sha256=pin,partitions=partitions,split="train",operation="training"))
+        batches,_,excluded = pairs.finite_training_batches(train,dev)
+        inputs = batches["balanced"]
+        cases = contrast.finite_contrasts()
+        config = ("legal-uslm-finite-checks/v1","USCodeFinite","USCodeFiniteCases",17)
+        units = _finite_units(train,release,cases)
+        responses = pairs._finite_responses
+    else:
+        train,dev,inputs,excluded = _citation_populations(directory,pin,partitions)
+        cases = contrast.reference_contrasts()
+        config = ("legal-uslm-reference-checks/v1","USCodeReferences","USCodeReferenceCases",62)
+        units = _citation_units(train)
+        responses = _citation_responses
+    return train,dev,inputs,excluded,cases,units,responses,config
+
+
+def check_finite_training(directory, *, manifest_sha256, partitions, release, local, out):
+    """Check the full fit population. Reward contrasts on the last lexical training batch."""
+    return _check_site_training(directory,manifest_sha256,partitions,release,local,out,finite=True)
+
+
 def check_citation_training(directory, *, manifest_sha256, partitions, local, out):
+    return _check_site_training(directory,manifest_sha256,partitions,None,local,out,finite=False)
+
+
+def _check_site_training(directory,manifest_sha256,partitions,release,local,out,*,finite):
     """Compile every TRAIN-fit occurrence and the common interpretation bank.
 
     Always reopen each local receipt before it may contribute to a gradient.
     No evaluation predictions or older scores are available here.
     """
     import time
-    from . import legal_relational_contrast as contrast
 
     started = time.monotonic()
-    train,dev,inputs,excluded = _citation_populations(directory,manifest_sha256,partitions)
+    train,dev,inputs,excluded,cases,units,responses,config = _site_protocol(
+        directory,manifest_sha256,partitions,release,finite)
+    schema,library,probes,shared = config
     checked = _effect_local(local)
-    out = _effect_destination(out,directory,local["proof"],local["rebuilt"])
+    out = _effect_destination(out,directory,local["proof"],local["rebuilt"],*([release] if finite else []))
     imports, results, locations = dict(checked["inputs"]), [], []
-    for unit in _citation_units(train):
+    for unit in units:
         name = unit["module"]
         result,compiled = _check_group_unit(checked,imports,unit,out/name)
         _reopen_effect_unit(out,result,unit,checked["binaries"])
-        if name=="USCodeReferences":
+        if name==library:
             imports.update(compiled)
             records = unit["records"]
-        elif name!="USCodeReferenceCases":
+        elif name!=probes:
             locations.extend(unit["locations"])
         results.append(result)
     require([r["id"] for r in train]==[loc["id"] for loc in locations] and
-            sum(r["axiom_reports"] for r in results)==62+3*len(train)
+            sum(r["axiom_reports"] for r in results)==shared+3*len(train)
             and all(file_sha(Path(k))==v for k,v in checked["binaries"].items()),
             "incomplete reference certificate inventory")
-    cases = contrast.reference_contrasts()
-    choices,witnesses = _citation_responses(train,inputs,locations,cases)
+    choices,witnesses = responses(train,inputs,locations,cases)
     files = {key+".json":_reservation_write(out,key,value)
              for key,value in (("templates",records),("cases",cases),("index",locations),
                                ("choices",choices),("witnesses",witnesses))}
-    report = dict(schema="legal-uslm-reference-checks/v1",manifest_sha256=manifest_sha256,
+    report = dict(schema=schema,manifest_sha256=manifest_sha256,
                   train_sha256=sha(b"".join(map(wire,train))),development_sha256=sha(b"".join(map(wire,dev))),
                   inputs_sha256=sha(wire(inputs)),excluded_sha256=sha(wire(excluded)),
                   files=files,rows=len(train),controls=len(choices),reports=results,
@@ -8002,16 +8040,26 @@ def check_citation_training(directory, *, manifest_sha256, partitions, local, ou
 
 
 def reopen_citation_training(directory, *, manifest_sha256, partitions, local, cache_dir, cache_sha256):
-    from . import legal_relational_contrast as contrast
+    return _reopen_site_training(directory,manifest_sha256,partitions,None,local,cache_dir,cache_sha256,finite=False)
+
+
+def reopen_finite_training(directory, *, manifest_sha256, partitions, release, local, cache_dir, cache_sha256):
+    return _reopen_site_training(directory,manifest_sha256,partitions,release,local,cache_dir,cache_sha256,finite=True)
+
+
+def _reopen_site_training(directory,manifest_sha256,partitions,release,local,cache_dir,cache_sha256,*,finite):
     from ...optimizers.logic_theorem_optimizer import uscode_archive_resume as custody
 
-    train,dev,inputs,excluded = _citation_populations(directory,manifest_sha256,partitions)
+    train,dev,inputs,excluded,cases,units,responses,config = _site_protocol(
+        directory,manifest_sha256,partitions,release,finite)
+    schema,library,probes,shared = config
     checked = _effect_local(local)
     folder = custody._canonical(cache_dir,directory=True)
     report = _pinned(custody._canonical(folder/"receipt.json"),cache_sha256,canonical=True)
     def read(name):
         return _pinned(custody._canonical(folder/name),report["files"][name],canonical=True)
-    require(report["schema"]=="legal-uslm-reference-checks/v1" and report["manifest_sha256"]==manifest_sha256
+    require(report["schema"]==schema and sum(r["axiom_reports"] for r in report["reports"])==shared+3*len(train)
+            and report["independent_review_required"] is False and report["manifest_sha256"]==manifest_sha256
             and report["passed"] is report["training_only"] is True and not report["meaning_selected"]
             and report["rows"]==len(train) and report["inputs_sha256"]==sha(wire(inputs))
             and report["excluded_sha256"]==sha(wire(excluded))
@@ -8021,15 +8069,14 @@ def reopen_citation_training(directory, *, manifest_sha256, partitions, local, c
             and report["proof_sha256"]==local["proof_sha256"] and report["rebuilt_sha256"]==local["rebuilt_sha256"],
             "foreign reference evidence")
     locations = []
-    for unit,record in zip(_citation_units(train),report["reports"],strict=True):
+    for unit,record in zip(units,report["reports"],strict=True):
         _reopen_effect_unit(folder,record,unit,checked["binaries"])
-        if unit["module"]=="USCodeReferences":
+        if unit["module"]==library:
             require(wire(unit["records"])==wire(read("templates.json")), "changed reference templates")
-        elif unit["module"]!="USCodeReferenceCases":
+        elif unit["module"]!=probes:
             locations.extend(unit["locations"])
-    frames = contrast.reference_contrasts()
-    require(wire(frames)==wire(read("cases.json")) and locations==read("index.json"), "changed reference answers")
-    choices,proofs = _citation_responses(train,inputs,locations,frames)
+    require(wire(cases)==wire(read("cases.json")) and locations==read("index.json"), "changed reference answers")
+    choices,proofs = responses(train,inputs,locations,cases)
     require(report["controls"]==len(choices) and choices==read("choices.json") and proofs==read("witnesses.json"),
             "changed reference learning signal")
     return train,dev,inputs,choices,checked
