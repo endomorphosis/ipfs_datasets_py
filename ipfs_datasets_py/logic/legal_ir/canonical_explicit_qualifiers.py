@@ -242,6 +242,7 @@ def _parse_with_temporal(source, vocabulary, modal_surfaces, *, calendar_dates=F
     from ipfs_datasets_py.logic.deontic.utils.deontic_parser import (
         _mental_state,
         extract_condition_details,
+        extract_exception_details,
         extract_override_clause_details,
     )
 
@@ -303,6 +304,12 @@ def _parse_with_temporal(source, vocabulary, modal_surfaces, *, calendar_dates=F
     ):
         raise _ParseError("explicit_qualifier.unrepresented_condition_direction",
                           "The flat condition list cannot preserve the relation expressed by this clause.")
+    # Match the source-withheld clause guard within the exact surfaces selected
+    # by this grammar. An atom match cannot absorb another qualifier's clause.
+    if (extract_exception_details(condition_text) or extract_exception_details(temporal_text)
+            or extract_condition_details(exception_text)):
+        raise _ParseError("explicit_qualifier.cross_facet_clause",
+                          "A condition or exception inside a different qualifier cannot be preserved by the flat rule.")
     return rule, temporal_text
 
 
