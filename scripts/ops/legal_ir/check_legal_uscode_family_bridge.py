@@ -1876,7 +1876,10 @@ def _status_sections(view, rows, *, partitions, release_root, revision, house_ar
                          row_index=row.row_index, shard=view["shard"], shard_sha256=view["shard_sha256"],
                          text_sha256=row.text_sha256, record_sha256=row.record_sha256,
                          sections=[v[0] for v in matches], comparison=comparison, gaps=gaps)
-        result[cid] = (reference, sites, ["".join(t.split()) for t in matches[0][1][:2]] if len(matches) == 1 else [])
+        compact = {}
+        if len(matches) == 1:
+            compact = {k: "".join(t.split()) for k, t in zip(("full", "elided"), views[:2], strict=True)}
+        result[cid] = (reference, sites, compact, row.text)
     return result
 
 
@@ -1887,7 +1890,7 @@ def _status_occurrence(item, shard, comparison):
 
     interval = item["interval"]
     text = interval["source_text"]
-    ref, sites, views = comparison
+    ref, sites, views, document = comparison
     risk = _guard_reference_risk(dict(item["parent"], **interval, shard=shard), ref)
     item.update(reference=risk, obligations=[])
     _require(not risk["review_reasons"], "reference_review")
@@ -1908,8 +1911,21 @@ def _status_occurrence(item, shard, comparison):
     if veto:
         raise Refusal(veto)
     compact = "".join(literal.split())
-    _require(len(views) == 2 and all(v.find(compact) == v.rfind(compact) >= 0 for v in views),
+    # Use the same non-whitespace code points as the whole-document
+    # comparison. A reference outside this span may shift the two House
+    # offsets. Never use either of them to slice the indexed passage.
+    _require(compact and set(views) == {"full", "elided"}
+             and all(v.find(compact) == v.rfind(compact) >= 0 for v in views.values()),
              "second_or_elided_mention")
+    matched = "elided" if ref["comparison"].startswith("matches_after_omitting_references") else "full"
+    coords = {}
+    for name, view in views.items():
+        left = view.index(compact)
+        coords[name] = [left, left + len(compact)]
+    lo = len("".join(document[:interval["char_start"] + start].split()))
+    hi = len("".join(document[:interval["char_end"]].split()))
+    _require([lo, hi] == coords[matched], "status_reference_location_differs")
+    item["nonspace_coordinates"] = dict(coords, indexed=[lo, hi], matched_view=matched)
     hypothesis = uslm._indexed_status_hypothesis(literal)
     _require(hypothesis is not None, "missing_predicate")
     if hypothesis["status"] != "hypothesis":
@@ -1949,8 +1965,11 @@ def prepare_indexed_status_review(selectors, *, relative_path, revision, release
 
     The historical House ZIP is only a second observation of boundaries.
     Every returned reading keeps its original occurrence key, unassigned
-    text, unresolved dependencies and applicability premises. No model,
-    external lookup, solver, legal authorization or permission is invoked.
+    text, unresolved dependencies and applicability premises. Half-open
+    nonspace_coordinates count Unicode code points after removing whitespace
+    from each whole document view. Only the projected slot offsets address
+    the original characters and UTF-8 bytes. No model, external lookup,
+    solver, legal authorization or permission is invoked.
     """
     from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
 

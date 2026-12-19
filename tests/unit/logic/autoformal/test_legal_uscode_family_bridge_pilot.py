@@ -4901,7 +4901,7 @@ def test_quoted_definition_rejects_unbound_physical_rows(tmp_path, monkeypatch):
         pilot.prepare_indexed_definition_review([first], **opts)
 
 
-def _indexed_status_inputs(tmp_path, monkeypatch, passages, sections=None):
+def _indexed_status_inputs(tmp_path, monkeypatch, passages, sections=None, *, headings=None):
     import io
     import zipfile
     from xml.sax.saxutils import escape
@@ -4916,7 +4916,8 @@ def _indexed_status_inputs(tmp_path, monkeypatch, passages, sections=None):
         if spec is None:
             continue
         for body in spec if isinstance(spec, tuple) else [spec]:
-            xml.append(f'<section identifier="/us/usc/t5/s{i}"><heading>Preamble 𝄞.</heading>{body}</section>')
+            label = headings[i-1] if headings is not None else "Preamble 𝄞."
+            xml.append(f'<section identifier="/us/usc/t5/s{i}"><heading>{label}</heading>{body}</section>')
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as archive:
         archive.writestr("usc05.xml", ("".join(xml) + "</uscDoc>").encode())
@@ -5053,3 +5054,48 @@ def test_indexed_status_requires_exact_local_source_and_house_bytes(tmp_path, mo
     file.write_bytes(file.read_bytes() + b"!")
     with pytest.raises(ValueError):
         pilot.prepare_indexed_status_review(selectors, **opts)
+
+
+def test_indexed_status_binds_both_nonspace_reference_views_to_the_same_suffix(tmp_path, monkeypatch):
+    # The reference precedes the selected span. Indexing omitted its visible text.
+    # A second copy in the full view must still block a unique assignment.
+    clause = "No officer is authorized to inspect a file."
+    mark = "§ 𝄞 "
+    title = "Preamble 𝄞."
+    headings = [f'<ref href="/us/usc/t5/s2">{value}</ref>{title}' for value in ("Note", clause)]
+    sections = [f"<num>{mark}</num><content>{clause}</content>"] * 2
+    selectors, opts, _ = _indexed_status_inputs(
+        tmp_path, monkeypatch, [mark + clause] * 2, sections, headings=headings)
+    report = pilot.prepare_indexed_status_review(selectors, **opts)
+    verified, ambiguous = report["rows"]
+    assert verified["status"] == "conditional"
+    assert verified["reference"]["contact_indices"] == []
+    assert verified["mention"]["polarity"] == "noSubject"
+    assert verified["mention"]["candidates"] == ["noPermission"]
+    assert "quantifier_domain" in verified["assumptions"]
+    assert "unassigned_prefix" in verified["assumptions"]
+    first = len("".join((title + mark).split()))
+    last = first + len("".join(clause.split()))
+    assert verified["nonspace_coordinates"] == {
+        "indexed": [first, last], "elided": [first, last], "full": [first + 4, last + 4],
+        "matched_view": "elided",
+    }
+    assert ambiguous["status"] == "refused"
+    assert ambiguous["reason"] == "second_or_elided_mention"
+    assert "mention" not in ambiguous and not ambiguous["obligations"]
+
+
+def test_indexed_status_never_interprets_the_absence_of_a_prohibition_as_a_grant(tmp_path, monkeypatch):
+    clause = "The officer is not prohibited from requesting a report."
+    selectors, opts, _ = _indexed_status_inputs(tmp_path, monkeypatch, [clause])
+    report = pilot.prepare_indexed_status_review(selectors, **opts)
+    only, = report["rows"]
+    assert only["status"] == "conditional"
+    assert only["mention"]["relation"] == "prohibition" and only["mention"]["polarity"] == "negated"
+    assert only["mention"]["candidates"] == []
+    assert "modal_bridge" not in only["assumptions"]
+    assert any(goal.endswith(".no_modal_link") for goal in only["obligations"])
+    assert not any(".project_" in goal for goal in only["obligations"])
+    start = len("Preamble𝄞.")
+    coords = [start, start + len("".join(clause.split()))]
+    assert only["nonspace_coordinates"] == dict(indexed=coords, full=coords, elided=coords, matched_view="full")
