@@ -1688,6 +1688,37 @@ def test_omitted_counterexamples_cannot_supply_explicit_credit(omitted_side, sce
     assert not result.complete
 
 
+@pytest.mark.parametrize("omitted_side", ["reference", "candidate"])
+@pytest.mark.parametrize("empty_graph", [True, False], ids=["explicit-empty", "nonempty"])
+def test_omitted_graph_leaves_isomorphism_unmeasured(omitted_side, empty_graph):
+    reference, candidate = _reference_ir(), _isomorphic_ir()
+    if empty_graph:
+        reference["graph"] = {"nodes": [], "edges": []}
+        candidate["graph"] = {"nodes": [], "edges": []}
+    del {"reference": reference, "candidate": candidate}[omitted_side]["graph"]
+
+    result = semantic_equivalence_from_metrics(
+        {**_all_semantic_scores(), "reference_ir": reference, "candidate_ir": candidate}, family="deontic",
+    )
+    assert result.missing_metrics == (GRAPH_ISOMORPHISM,)
+    assert GRAPH_ISOMORPHISM not in result.scores
+    assert result.detail["graph_comparison"] == "graph_missing_on_one_side"
+    assert not result.complete
+
+
+@pytest.mark.parametrize("explicit", [True, False], ids=["explicit-empty", "legacy-both-omitted"])
+def test_matching_empty_graph_conventions_keep_their_measurement(explicit):
+    reference, candidate = _reference_ir(), _isomorphic_ir()
+    for value in (reference, candidate):
+        if explicit:
+            value["graph"] = {"nodes": [], "edges": []}
+        else:
+            del value["graph"]
+    result = evaluate_legal_ir_semantic_equivalence(reference, candidate, family="deontic")
+    assert result.complete
+    assert result.scores[GRAPH_ISOMORPHISM] == 1.0
+
+
 @pytest.mark.parametrize(("reference_window", "candidate_window", "measured"), [
     pytest.param(None, None, True, id="no-temporal-constraint"),
     pytest.param({"deadline": "2026-02-01"}, {"deadline": "2026-02-01"}, True, id="reported-date"),

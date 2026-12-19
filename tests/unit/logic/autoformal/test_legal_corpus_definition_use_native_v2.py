@@ -7263,6 +7263,8 @@ def _check_reviewed_physical_native_plan_and_live_handle(
 
 @pytest.mark.parametrize("change", [
     "none", "official", "signed", "missing", "duplicate", "swapped", "suite_error",
+    "changed-output", "missing-output", "symlink-output", "oversize-output", "nonfixture",
+    "unexpected-role",
 ])
 def test_physical_replay_export_requires_the_checked_receipt_per_case(tmp_path, change):
     """Exercise only the workflow's offline collector with fictional bytes."""
@@ -7274,29 +7276,76 @@ def test_physical_replay_export_requires_the_checked_receipt_per_case(tmp_path, 
     collector = textwrap.dedent(section.split("\n        PHYSICAL_REPLAY_JUNIT\n")[0])
     cases = ["official", "signed"]
     payloads = {}
+    packets = {}
     for label, directory in zip(cases, ["original-request-bound-physical-build",
                                         "actual-source-bound-realization"], strict=True):
         source = "physical" if label == "official" else "source-bound"
         theorems = [f"fixture_{i}" for i in range(30)]
+        modules = [f"Fixture{i}" for i in range(10)]
+        sources = {module + ".lean": f"-- {label}: {module}\n".encode() for module in modules}
+        sources["lean-toolchain"] = b"leanprover/lean4:v4.34.1\n"
+        source_pins = {name: sha(body) for name, body in sources.items()}
+        artifact_paths = {f".lake/build/lib/lean/{module}.olean": f"compiled/{module}.olean"
+                          for module in modules}
+        artifacts = {name: f"{label}: {path}".encode() for name, path in artifact_paths.items()}
+        logs = {"stdout.txt": b"full original report\n", "stderr.txt": b"", "runner-error.txt": b""}
+        manifest = canonical({"file_sha256": source_pins})
         receipt = {
             "schema": f"legal-reviewed-{source}-definition-realization-native-build/v2",
             "instance_identity_profile": "reviewed-source-use/v1",
             "definition_application_profile": "whole-norm-definition-expansion/v1",
+            "provenance_kind": "official_source" if change == "nonfixture" and label == "signed"
+                               else "fictional_fixture",
             "backend_executed": True, "build_passed": True, "workspace_cleaned": True,
             "returncode": 0, "toolchain": "leanprover/lean4:v4.34.1",
             "binaries_unchanged": True, "axiom_observations_passed": True,
-            "compiled_modules": [f"Fixture{i}" for i in range(10)],
+            "compiled_modules": modules,
+            "preparation_manifest_sha256": sha(manifest),
+            "executed_project_sha256": source_pins,
+            "artifact_files": artifact_paths,
+            "artifact_bytes": {name: len(body) for name, body in artifacts.items()},
+            "artifact_sha256": {name: sha(body) for name, body in artifacts.items()},
+            "log_bytes": {name: len(body) for name, body in logs.items()},
+            "log_sha256": {name: sha(body) for name, body in logs.items()},
             "definition_application_obligations": theorems[:4],
             "conditional_theorems": theorems, "theorem_axiom_dependencies": {t: [] for t in theorems},
             "authority": {"proof": False}, "admitted": False, "Lean_admitted": False,
             "elapsed_seconds": 5.0,
         }
+        if change == "unexpected-role" and label == "signed":
+            receipt["artifact_files"][next(iter(artifact_paths))] = "compiled/Unrelated.olean"
         payloads[label] = canonical(receipt)
         output = tmp_path / "physical-native-replay-cases" / label / directory
         output.mkdir(parents=True)
         if label == change:
             receipt["elapsed_seconds"] += 1.0
-        (output / "build-receipt.json").write_bytes(canonical(receipt))
+        packets[label] = {
+            "build-receipt.json": canonical(receipt),
+            "project/corpus-manifest.json": manifest,
+            **logs,
+            **{folder + "/" + name: body for folder in ("project", "executed-inputs")
+               for name, body in sources.items()},
+            **{f"compiled/{module}.olean": body for module, body in zip(modules, artifacts.values(), strict=True)},
+        }
+        for name, body in packets[label].items():
+            path = output / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(body)
+        (output / "unselected-data.txt").write_bytes(b"separate fixture data")
+        if label == "signed":
+            compiled = output / "compiled/Fixture0.olean"
+            if change == "changed-output":
+                compiled.write_bytes(b"x" * compiled.stat().st_size)
+            elif change == "missing-output":
+                compiled.unlink()
+            elif change == "symlink-output":
+                outside = tmp_path / "unselected.olean"
+                outside.write_bytes(compiled.read_bytes())
+                compiled.unlink()
+                compiled.symlink_to(outside)
+            elif change == "oversize-output":
+                with compiled.open("r+b") as stream:
+                    stream.truncate(8 * 1024**2 + 1)
 
     xml = ET.Element("testsuites")
     suite = ET.SubElement(xml, "testsuite", tests="2", failures="0", errors="0", skipped="0")
@@ -7318,14 +7367,23 @@ def test_physical_replay_export_requires_the_checked_receipt_per_case(tmp_path, 
     )
     official = tmp_path / "physical-native-replay-build-receipt.json"
     signed = tmp_path / "physical-native-direct-signed-build-receipt.json"
+    packet_root = tmp_path / "physical-native-replay-packets"
     if change == "none":
         assert result.returncode == 0, result.stderr
         assert official.read_bytes() == payloads["official"]
         assert signed.read_bytes() == payloads["signed"]
+        for name, label in (("primary", "official"), ("direct-signed", "signed")):
+            captured = reviewed_live_success_packet_v2(packet_root / name)
+            assert dict(captured) == packets[label]
+            assert native._reviewed_physical_retained_packet_v2(captured)[0] == packets[label]
     else:
         assert result.returncode == 1, result.stderr
-        assert ("each selected installed Lean" if change == "suite_error" else "checked build receipt") in result.stderr
+        error = ("each selected installed Lean" if change == "suite_error" else
+                 "checked build receipt" if change in {"official", "signed", "missing", "duplicate", "swapped"}
+                 else "selected fixture packet")
+        assert error in result.stderr
         assert not official.exists() and not signed.exists()
+        assert not packet_root.exists()
 
 
 @pytest.fixture

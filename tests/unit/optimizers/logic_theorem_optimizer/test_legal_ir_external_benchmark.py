@@ -172,6 +172,27 @@ def test_external_source_anchor_coverage_distinguishes_labels_from_bound_spans()
     assert "source_anchor_coverage" not in report.packet_results[0].to_dict()
 
 
+def test_external_report_leaves_omitted_empty_graph_unmeasured():
+    from dataclasses import replace
+
+    packet = _packets()[0]
+    reference = {**packet.reference_ir, "graph": {"nodes": [], "edges": []}}
+    packet = replace(packet, reference_ir=reference)
+    result = evaluate_external_legal_expert_benchmark([packet], [_prediction(packet)])
+    assert result.accepted
+    candidate = {key: value for key, value in reference.items() if key != "graph"}
+    report = evaluate_external_legal_expert_benchmark([packet], [
+        {**_prediction(packet), "candidate_ir": candidate},
+    ])
+    row, = report.packet_results
+    assert not report.accepted
+    assert row.block_reasons == ("semantic_equivalence_failed",)
+    assert row.detail["semantic_equivalence"]["missing_metrics"] == ["graph_isomorphism"]
+    measured = report.to_dict()["measured_validity"]
+    assert measured["packet_count"] == 1
+    assert measured["measured_pair_count"] == measured["consistent_accepted_measured_packet_count"] == 0
+
+
 @pytest.mark.parametrize("gap", ["split-claim", "wrong-span", "conflicting-claim",
                                "reference-span-missing", "incomplete", "no-prediction"])
 def test_external_source_anchor_coverage_keeps_unavailable_anchors_in_denominator(gap):

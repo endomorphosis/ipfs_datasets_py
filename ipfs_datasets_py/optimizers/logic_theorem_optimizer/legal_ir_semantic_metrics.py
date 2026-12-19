@@ -435,14 +435,19 @@ def evaluate_legal_ir_semantic_equivalence(
     graph_left = graph_right = None
     if not any(path.startswith(("/graph:", "/graph/")) for paths in (unsupported_left, unsupported_right)
                for path in paths):
-        left, right = _reported_graph(reference), _reported_graph(candidate)
-        if left is None or right is None:
-            graph_status = "unresolved_graph"
+        reference_reports_graph = isinstance(reference, Mapping) and "graph" in reference
+        candidate_reports_graph = isinstance(candidate, Mapping) and "graph" in candidate
+        if reference_reports_graph != candidate_reports_graph:
+            graph_status = "graph_missing_on_one_side"
         else:
-            graph_left, graph_right = left.signatures(), right.signatures()
-            similarity = _empty_aware_similarity(graph_left, graph_right)
-            graph_score = similarity if similarity < 1.0 else _graph_score(left, right)
-            graph_status = "measured" if graph_score is not None else "comparison_budget_exhausted"
+            left, right = _reported_graph(reference), _reported_graph(candidate)
+            if left is None or right is None:
+                graph_status = "unresolved_graph"
+            else:
+                graph_left, graph_right = left.signatures(), right.signatures()
+                similarity = _empty_aware_similarity(graph_left, graph_right)
+                graph_score = similarity if similarity < 1.0 else _graph_score(left, right)
+                graph_status = "measured" if graph_score is not None else "comparison_budget_exhausted"
     if graph_score is None:
         missing.add(GRAPH_ISOMORPHISM)
     else:

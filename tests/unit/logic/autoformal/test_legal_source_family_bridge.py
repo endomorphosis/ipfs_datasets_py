@@ -153,10 +153,22 @@ def test_temporal_literal_is_not_hidden_as_a_native_guard(literal):
         bridge.interpretation_skeleton(candidate)
 
 
+_TYPED_EVENT_DEADLINES = (
+    'less than 2 calendar days after event "notice"',
+    'within 2 calendar days after event "notice"',
+    'within 2 business days after event "notice"',
+)
+
+
 @pytest.mark.parametrize("facet", ["conditions", "exceptions"])
-def test_recognized_time_literals_cannot_be_smuggled_into_other_qualifier_slots(facet):
-    candidate, _, _ = case()
-    candidate["canonical_ir"]["rules"][0][facet] = ["within 30 days"]
+@pytest.mark.parametrize("literal", ("within 30 days",) + _TYPED_EVENT_DEADLINES)
+def test_recognized_time_literals_cannot_be_smuggled_into_other_qualifier_slots(facet, literal):
+    candidate, _, _ = case(qualified=False)
+    connector = " if " if facet == "conditions" else " unless "
+    source = candidate["source_text"][:-1] + connector + literal + "."
+    candidate["source_text"] = source
+    candidate["source_sha256"] = hashlib.sha256(source.encode()).hexdigest()
+    candidate["canonical_ir"]["rules"][0][facet] = [literal]
     with pytest.raises(ValueError, match="temporal literal"):
         bridge.interpretation_skeleton(candidate)
 
@@ -403,6 +415,40 @@ def test_single_guard_lean_inverse_requires_exact_typed_atoms_and_implication(ch
 def test_literal_guard_refuses_clock_and_nonliteral_values(value):
     with pytest.raises(ValueError):
         bridge.literal_guard_expression(value)
+
+
+@pytest.mark.parametrize("condition", [True, False])
+@pytest.mark.parametrize("literal", _TYPED_EVENT_DEADLINES)
+def test_reverse_guard_refuses_typed_deadline_in_old_opaque_term(condition, literal):
+    family = "deontic_fol"
+    opaque = "the court agrees"
+    report = prepare(_one_guard(condition=condition, literal=opaque), family)
+    guard_name = bridge.literal_guard_expression(opaque)["predicate"]["name"]
+    old = bridge._Symbols(family)
+    old.predicate(guard_name, [opaque])
+    replacement = bridge._Symbols(family)
+    replacement.predicate(guard_name, [literal])
+    body = report["lean_body"]
+    table = {row["symbol"]: row for row in report["symbol_table"]}
+    for previous, revised in zip(old.rows.values(), replacement.rows.values(), strict=True):
+        symbol = previous["symbol"]
+        assert table.pop(symbol) == previous
+        table[revised["symbol"]] = revised
+        body = body.replace('"' + symbol + '"', '"' + revised["symbol"] + '"')
+    with pytest.raises(ValueError, match="temporal literal needs an explicit clock"):
+        bridge.read_literal_guard_lean_rule(body, family=family, symbol_table=list(table.values()))
+
+
+@pytest.mark.parametrize("condition", [True, False])
+def test_guard_still_roundtrips_literal_quoting_a_typed_deadline(condition):
+    literal = 'the title quotes “' + _TYPED_EVENT_DEADLINES[0] + '”'
+    family = "deontic_fol"
+    report = prepare(_one_guard(condition=condition, literal=literal), family)
+    recovered = bridge.read_literal_guard_lean_rule(
+        report["lean_body"], family=family, symbol_table=report["symbol_table"])
+    assert recovered.to_dict() == report["canonical_roundtrip"]
+    facet = "conditions" if condition else "exceptions"
+    assert recovered.to_dict()["rules"][0][facet] == [literal]
 
 
 @pytest.mark.parametrize("force", ["O", "P", "F"])

@@ -139,6 +139,11 @@ Omission on one side leaves the facet unmeasured, even when a separate metric
 claims full credit. Pairs where both sides omit the field keep their legacy
 scoring behavior, and the result records both omissions.
 
+Graph isomorphism is unmeasured when only one side reports a graph,
+including when that side reports an empty graph. A supplied graph score
+does not fill the missing comparison. When both sides omit graph data,
+the legacy empty-graph convention applies.
+
 External benchmark scores measure the supplied reports. Lean kernel checking
 establishes proof validity, and independent review establishes whether the
 formalization preserves the intended legal reading. The benchmark remains
