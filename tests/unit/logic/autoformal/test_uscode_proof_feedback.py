@@ -2722,6 +2722,20 @@ def test_enumeration_choices_cannot_hide_unsupported_or_mismatched_control():
         pr._enumeration_rank({k:v for k,v in arms.items() if k!="matched"})
 
 
+def test_enumeration_lock_binds_real_policy_wire_format(tmp_path):
+    from ipfs_datasets_py.logic.modal.leanstral import LeanstralProofPolicy
+
+    policy = LeanstralProofPolicy(strategies=tuple(pr.pairs._LIST_BODIES))
+    value = {"policy": pr._proof_policy_state(policy, "a"*64), "updates": 1}
+    digest = pr._reservation_write(tmp_path, "policy", value)
+    path = tmp_path / "policy.json"
+    assert pr._enumeration_commitment(path, digest, value)
+    assert not pr._enumeration_commitment(path, digest, dict(value, updates=True))
+    assert not pr._enumeration_commitment(path, "0"*64, value)
+    path.write_bytes(path.read_bytes() + b" ")
+    assert not pr._enumeration_commitment(path, digest, value)
+
+
 def test_enumeration_check_retains_whole_disjunction_without_deciding_it():
     p = pr.pairs
     reader = p._enumeration_reader()
