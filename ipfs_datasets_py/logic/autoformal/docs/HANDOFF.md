@@ -13850,6 +13850,14 @@ Both source-decoder heads check generation vocabulary width against the selected
 
 External benchmark JSONL intake rejects duplicate object fields before packet construction or scoring. Local controls cover conflicting source and nested proof-target fields in both pinned and legacy input rows.
 
+Reviewed occurrence identity rejects comma-separated or conjoined sections in one U.S. Code address before either admission path can count the occurrence. Explicit ranges and recognized subsection aliases retain their purpose.
+
+Proof-cache migration uses the canonical v2 record address reconstructed by the verified reader when optional identity fields were omitted. Distinct proof receipts retain distinct migrated keys. Local software controls exercised migration without a managed SQL dispatch.
+
+Lean source preparation replays the complete temporal wrapper before using the existing lowering. The original native formula, typed expression and bridge record must agree, including operand order. The four software preservation controls passed through the existing CI selectors in a local checkout.
+
+Completed reviewed retrieval abstentions retain their verified protected query and input roles. Pinned evaluation can count a no-hit for an insufficient index or an unavailable representation. Historical empty-role rows still require separate eligibility evidence for that attribution.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer

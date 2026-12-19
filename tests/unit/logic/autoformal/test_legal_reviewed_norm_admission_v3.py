@@ -562,6 +562,8 @@ def test_governing_definition_rejects_implication_instead_of_complete_equivalenc
     ('usc_hyphenated_alias', 'logical source occurrence'),
     ('usc_alias_overlap', 'overlapping logical source'),
     ('usc_malformed_alias', 'invalid U.S. Code provision identity'),
+    ('usc_comma_separated_sections', 'invalid U.S. Code provision identity'),
+    ('usc_conjoined_sections', 'invalid U.S. Code provision identity'),
     ('overlapping_repackage', 'overlapping logical source'),
     ('repackaged_source_id', 'logical source occurrence'),
     ('overlapping_repackage_source_id', 'overlapping logical source'),
@@ -616,6 +618,18 @@ def test_reviewed_v3_distinct_legal_identities_and_nonoverlapping_uses_survive(s
         original['source_version']['record_cid'], alternate['source_version']['record_cid'],
     }
     assert original['occurrence']['span_text'] == alternate['occurrence']['span_text']
+
+
+def test_reviewed_provision_identity_preserves_an_explicit_section_range():
+    from ipfs_datasets_py.processors.legal_data.uscode_identity import logical_occurrence_provision_id
+
+    canonical = "usc:us:99:10001(a)-10003(b)"
+    assert logical_occurrence_provision_id("usc:us:099:010001(a)–010003(b)") == (
+        logical_occurrence_provision_id(canonical)
+    )
+    assert logical_occurrence_provision_id(canonical) != (
+        logical_occurrence_provision_id("usc:us:99:10003(b)")
+    )
 
 
 def test_old_generation_source_pin_cannot_be_rehashed_into_current_v2_preparation(sibling, v2_saved):
