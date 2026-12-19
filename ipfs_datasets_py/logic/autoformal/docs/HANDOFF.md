@@ -13575,6 +13575,10 @@ Historical replay now requires unique obligation addresses in a validated invent
 
 Matched decoder reports expose the supplied context token counts per query and per panel. In the saved Qwen comparison, the source-only panel supplied zero separate context tokens and the rich panel supplied 17,481 across its three queries, including standalone tokenizer boundary markers. These counts describe supplied context and leave full prompt and compute accounting separate. Ten local saved-replay tests passed.
 
+Keep the native proof-cache fixture digest synchronized with its owning file. Three loader cases reproduced the stale digest. The selector tests now require refusal for renamed records and duplicate JSON keys, retain exact historical CID reads, and check selection after restoring the record. All 1,623 ordinary kernel and cache cases passed with 15 native cases deselected. The two affected installed Lean 4.34.1 cases passed separately after an earlier host resource refusal. Seven observed Lean commands finished with clean process closure, including five compilations. Cache reuse and refusal made no new Lean calls. The fixtures are fictional.
+
+Historical replay checks compiler schema, version commitments and exact obligation before classifying a worker result. Mismatched new results stay out of the cache. Earlier stored mismatches remain readable for inspection and supply no feedback. Three local regressions reproduced the failure and all 258 owning tests passed.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer

@@ -427,6 +427,64 @@ def test_replay_can_resume_after_an_interrupted_attempt(tmp_path, legacy, status
         assert not interruption_was_cached
 
 
+def _unsupported_replay_result(candidate, context, **bindings):
+    return _fresh(
+        candidate, context, status="unsupported_translation", translation_status="unsupported",
+        backend_proved=False, proof_checked=False, trusted=False, proof_receipt_id="",
+        reconstruction_receipt_id="", reconstruction_attempted=False,
+        reconstruction_verified=False, reconstruction_status="not_attempted", **bindings,
+    )
+
+
+@pytest.mark.parametrize(("bindings", "expected"), [
+    ({"versions_fingerprint": _versions("compiler-previous").fingerprint}, ReplayFailureClass.STALE_RECEIPT),
+    ({"compiler_schema_version": "previous-obligation-schema"}, ReplayFailureClass.COMPILER_SCHEMA_MISMATCH),
+])
+def test_bound_unsupported_replay_does_not_cache_results_from_previous_versions(tmp_path, bindings, expected):
+    _, inventory = _inventory(tmp_path)
+    calls = []
+
+    def executor(candidate, context):
+        calls.append(context.execution_key)
+        return _unsupported_replay_result(candidate, context, **(bindings if len(calls) == 1 else {}))
+
+    replay = HistoricalHammerProofFeedbackReplay(executor, state_dir=tmp_path / "state", policy=_policy())
+    prior = replay.run(inventory)
+    [outcome] = prior.outcomes
+    assert outcome.failure_class is expected
+    assert not outcome.cache_hit and not prior.feedback_replay.records
+    assert not replay.cache.path_for(outcome.execution_key).exists()
+
+    fresh, warm = replay.run(inventory), replay.run(inventory)
+    [current], [cached] = fresh.outcomes, warm.outcomes
+    assert calls == [outcome.execution_key] * 2
+    assert current.failure_class is cached.failure_class is ReplayFailureClass.UNSUPPORTED_TRANSLATION
+    assert current.cache_hit is False and cached.cache_hit is True
+    assert not fresh.feedback_replay.records and not warm.feedback_replay.records
+
+
+def test_bound_unsupported_replay_keeps_old_unbound_diagnostics_as_stale(tmp_path):
+    _, inventory = _inventory(tmp_path)
+    [candidate] = inventory.obligations
+
+    def executor(item, context):
+        pytest.fail("an existing unbound cache receipt must not authorize a fresh execution")
+
+    replay = HistoricalHammerProofFeedbackReplay(executor, state_dir=tmp_path / "state", policy=_policy())
+    key = replay._execution_key(candidate)
+    context = replay._context(candidate, key)
+    old = _unsupported_replay_result(candidate, context, versions_fingerprint=_versions("compiler-old").fingerprint)
+    assert replay.cache.put(key, old)
+    path = replay.cache.path_for(key)
+    saved = path.read_bytes()
+
+    report = replay.run(inventory)
+    [outcome] = report.outcomes
+    assert outcome.failure_class is ReplayFailureClass.STALE_RECEIPT
+    assert outcome.cache_hit and not report.feedback_replay.records
+    assert path.read_bytes() == saved
+
+
 @pytest.mark.parametrize("later_proves", [False, True], ids=["same-result", "conflicting-proof"])
 def test_concurrent_replay_keeps_the_first_selected_cache_result(tmp_path, monkeypatch, later_proves):
     _, inventory = _inventory(tmp_path)

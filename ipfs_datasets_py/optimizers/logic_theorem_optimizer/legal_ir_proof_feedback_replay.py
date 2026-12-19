@@ -1420,12 +1420,33 @@ def load_replay_executor(specification: str) -> HistoricalHammerExecutor:
     return value
 
 
+def _receipt_binding_failure(
+    result: ReplayExecutorResult,
+    *,
+    candidate: HistoricalHammerObligation,
+    context: ReplayExecutorContext,
+) -> ReplayFailureClass | None:
+    if result.compiler_schema_version != context.compiler_schema_version:
+        return ReplayFailureClass.COMPILER_SCHEMA_MISMATCH
+    if (
+        result.execution_fingerprint != context.execution_fingerprint
+        or result.versions_fingerprint != context.versions.fingerprint
+    ):
+        return ReplayFailureClass.STALE_RECEIPT
+    if result.obligation_content_address != candidate.content_address:
+        return ReplayFailureClass.RECEIPT_MISMATCH
+    return None
+
+
 def _classify_result(
     result: ReplayExecutorResult,
     *,
     candidate: HistoricalHammerObligation,
     context: ReplayExecutorContext,
 ) -> ReplayFailureClass:
+    binding_failure = _receipt_binding_failure(result, candidate=candidate, context=context)
+    if binding_failure is not None:
+        return binding_failure
     status = result.status.lower()
     translation = result.translation_status.lower()
     reconstruction_status = result.reconstruction_status.lower()
@@ -1439,15 +1460,6 @@ def _classify_result(
         return ReplayFailureClass.UNSUPPORTED_TRANSLATION
     if translation not in _SUPPORTED_TRANSLATION_STATUSES:
         return ReplayFailureClass.UNSUPPORTED_TRANSLATION
-    if result.compiler_schema_version != context.compiler_schema_version:
-        return ReplayFailureClass.COMPILER_SCHEMA_MISMATCH
-    if (
-        result.execution_fingerprint != context.execution_fingerprint
-        or result.versions_fingerprint != context.versions.fingerprint
-    ):
-        return ReplayFailureClass.STALE_RECEIPT
-    if result.obligation_content_address != candidate.content_address:
-        return ReplayFailureClass.RECEIPT_MISMATCH
     if status not in _PROVED_STATUSES or not result.backend_proved:
         return ReplayFailureClass.PROOF_NOT_PROVED
     if not result.proof_checked:
@@ -1869,8 +1881,11 @@ class HistoricalHammerProofFeedbackReplay:
             result = self._execute_one(candidate, context, inputs)
             self._check_current_source(candidate, inputs)
             outcome = self._outcome(candidate, execution_key, result, cache_hit=False)
-            if outcome.failure_class not in _RETRYABLE_INTERRUPTION_CLASSES:
-                # Cache only the bounded receipt validated against the live route.
+            if (
+                outcome.failure_class not in _RETRYABLE_INTERRUPTION_CLASSES
+                and _receipt_binding_failure(result, candidate=candidate, context=context) is None
+            ):
+                # Retain negative evidence only for the selected replay.
                 self.cache.put(execution_key, replace(result, route_result=None))
             return outcome
         except _HistoricalHammerRouteBindingError:

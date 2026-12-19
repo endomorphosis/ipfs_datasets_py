@@ -3193,24 +3193,25 @@ def test_reload_rejects_renamed_record_without_losing_verified_indexes(
     assert cache.get(record.content_cid).to_dict() == before_wire
     assert cache._profile_index == {"legal-strict": record.content_cid}
     assert cache._source_index == {record.source_digest: {"legal-strict": record.content_cid}}
-    if with_index:
-        assert cache.get_by_profile("legal-strict").to_dict() == before_wire
-        assert cache.get_by_source_digest(record.source_digest).to_dict() == before_wire
-        assert cache.get_by_source_digest(
-            record.source_digest, profile="legal-strict"
-        ).to_dict() == before_wire
-    else:
-        with pytest.raises(LegalProofIntegrityError, match="filename"):
-            cache.get_by_profile("legal-strict")
-        with pytest.raises(LegalProofIntegrityError, match="filename"):
-            cache.get_by_source_digest(record.source_digest)
-        with pytest.raises(LegalProofIntegrityError, match="filename"):
-            cache.get_by_source_digest(record.source_digest, profile="legal-strict")
+    # A retained index cannot make a missing or renamed record current.
+    with pytest.raises(LegalProofIntegrityError, match="filename"):
+        cache.get_by_profile("legal-strict")
+    with pytest.raises(LegalProofIntegrityError, match="filename"):
+        cache.get_by_source_digest(record.source_digest)
+    with pytest.raises(LegalProofIntegrityError, match="filename"):
+        cache.get_by_source_digest(record.source_digest, profile="legal-strict")
     assert renamed_path.read_bytes() == original_bytes
     assert (index_path.read_bytes() if with_index else None) == index_bytes
     assert index_path.exists() is with_index
     with pytest.raises(LegalProofIntegrityError, match="filename"):
         LegalProofCache(root=cache.root)
+
+    renamed_path.rename(canonical_path)
+    assert cache.get_by_profile("legal-strict").to_dict() == before_wire
+    assert cache.get_by_source_digest(record.source_digest).to_dict() == before_wire
+    assert cache.get_by_source_digest(
+        record.source_digest, profile="legal-strict"
+    ).to_dict() == before_wire
 
 
 def test_reload_canonical_record_without_persisted_index(tmp_path: Path) -> None:
@@ -3936,18 +3937,23 @@ def test_duplicate_disk_json_keys_refuse_reload_without_replacing_proof_indexes(
     assert cache._source_index == {record.source_digest: {record.profile: record.content_cid}}
     assert cache.get(record.content_cid).theorem_receipt_results(
         expected_context=context) == (receipt,)
-    if location == "index":
-        with pytest.raises(LegalProofIntegrityError, match="duplicate proof cache JSON key"):
-            cache.get_by_profile(record.profile)
-    else:
-        assert cache.get_by_profile(record.profile).theorem_receipt_results(
-            expected_context=context) == (receipt,)
+    # Either the selector or its selected record can become invalid.
+    with pytest.raises(LegalProofIntegrityError, match="duplicate proof cache JSON key"):
+        cache.get_by_profile(record.profile)
+    with pytest.raises(LegalProofIntegrityError, match="duplicate proof cache JSON key"):
+        cache.get_by_source_digest(record.source_digest, profile=record.profile)
     assert target.read_text(encoding="utf-8") == text
 
     if location != "index":
         cache.clear()
         with pytest.raises(LegalProofIntegrityError, match="duplicate proof cache JSON key"):
             cache.get(record.content_cid)
+
+    target.write_text(json.dumps(original), encoding="utf-8")
+    assert cache.get_by_profile(record.profile).theorem_receipt_results(
+        expected_context=context) == (receipt,)
+    assert cache.get_by_source_digest(record.source_digest, profile=record.profile).theorem_receipt_results(
+        expected_context=context) == (receipt,)
 
 
 @pytest.mark.parametrize("location", ["manifest", "record"])
