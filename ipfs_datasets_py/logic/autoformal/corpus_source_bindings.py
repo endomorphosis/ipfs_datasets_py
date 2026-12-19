@@ -908,13 +908,20 @@ def _prepare_bound_norm_component(binding_report, *, binding_replay_inputs,
         if (official and old_context['availability'] == 'required_unavailable'
                 and choice.get('resolved_context_ref') != _ref(supplied)):
             _fail('official context resolution differs from signed declaration')
-        # An explicitly declared governing-definition reference must identify
-        # the same occurrence actually selected by the reviewed typed unit.
+        # Aligned source intake calls its unresolved requirement "definition".
+        # A resolved norm must name every definition selected by its typed uses.
+        references = supplied['context_references']
+        aligned_definitions = set()
+        if not official and unit['kind'] == 'norm':
+            aligned_definitions = {(ref['record_kind'], ref['record_cid'])
+                for ref in references if ref['purpose'] == 'definition'}
         declared_definitions = {(ref['record_kind'], ref['record_cid'])
-            for ref in supplied['context_references'] if ref['purpose'] == 'governing definition'}
-        if declared_definitions:
+            for ref in references if ref['purpose'] == 'governing definition'}
+        if aligned_definitions or declared_definitions:
             selected_definitions = {('source_occurrence', unit_occurrences[use['definition_unit_id']])
                 for use in prepared_unit['canonical_ir']['definition_uses'] if use['use_unit_id'] == unit['unit_id']}
+            if aligned_definitions and aligned_definitions != selected_definitions:
+                _fail('aligned definition context differs from selected typed definition occurrences')
             if not declared_definitions <= selected_definitions:
                 _fail('governing definition context differs from selected typed definition occurrences')
         context_catalog = catalog['records'] if official else component_records

@@ -9710,6 +9710,7 @@ def test_modal_definition_packets_require_nonphysical_source_bound_source_use():
 
 
 def _source_bound_multi_use_source_history_case(tmp_path, *, reverse_duty_uses):
+    from ipfs_datasets_py.logic.autoformal import corpus_source
     from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as source_owner
     from ipfs_datasets_py.logic.autoformal import legal_corpus_shared_lake as shared
     from ipfs_datasets_py.logic.autoformal import legal_reviewed_norm_admission_v3 as admission_owner
@@ -9768,6 +9769,17 @@ def _source_bound_multi_use_source_history_case(tmp_path, *, reverse_duty_uses):
     reviews.assert_signatures_valid(case)
 
     source_inputs = sources._lir02_arguments(seed)
+    # The revised fictional duty now applies both definitions. Carry both
+    # exact occurrences into its completed aligned source context.
+    duty_binding = next(link for link in source_inputs["unit_bindings"] if link["unit_id"] == duty_id)
+    context = duty_binding["context_declaration"]
+    references = [{"record_cid": unit["occurrence"]["record_cid"],
+                   "record_kind": "source_occurrence", "purpose": "definition"}
+                  for unit in (dependent, governing)]
+    references.extend(ref for ref in context["context_references"] if ref["purpose"] != "definition")
+    duty_binding["context_declaration"] = corpus_source.build_context_declaration(
+        duty["occurrence"], expected_occurrence_cid=duty["occurrence"]["record_cid"],
+        availability=context["availability"], reason=context["reason"], context_references=references)
     source_inputs["norm_preparation_inputs"] = {
         "declaration": case["declaration"], **reviews.prepare_args(case)}
     assert duty["occurrence"]["span_text"] == duty_text

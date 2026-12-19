@@ -202,6 +202,17 @@ false. Source-decision and physical-governing-binding counts remain zero.
 Meaning, graph, training and Lean authority are not promoted. There is no
 filesystem/database publication or automatic current-head discovery.
 
+## Carry aligned definition context into norm preparation
+
+When an aligned norm occurrence resolves its required `definition` context,
+the references for that purpose must name exactly the source occurrences of
+the governing definitions selected by the norm's reviewed typed uses. A
+reference to the containing source version identifies the document but leaves
+the definition occurrence unspecified. The original unavailable context and
+its record identity remain in source history. This check establishes
+correspondence with the typed selection for the downstream candidate graph.
+Legal applicability and review authority still require their existing evidence.
+
 ## Bounds and qualification scope
 
 One preflight bound covers the full history, replay inputs and prospective

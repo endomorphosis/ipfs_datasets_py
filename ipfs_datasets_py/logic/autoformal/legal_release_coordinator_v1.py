@@ -3767,6 +3767,11 @@ def _same_checked_corpus_review(original, replayed):
     )
 
 
+def _require_retained_checked_corpus_assumptions(record, admission):
+    _need(record["formal_assumptions"] == admission["formal_assumptions"],
+          "retained checked corpus formal assumptions differ from the replayed admission")
+
+
 def _retained_checked_corpus_observation(archived, report, review, retained_application_scope):
     """Attach the original observation only to the same replayed rows and review."""
     record, historical_review, historical_project, units, _ = archived
@@ -3821,7 +3826,8 @@ def validate_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
 
     A retained checked corpus archive can attach the original conditional
     observations to those same rows after verifying the archived byte and
-    record bindings under the current review. For the grouped multi-use
+    record bindings under the current review. Its formal assumptions must
+    match the independently replayed admission. For the grouped multi-use
     profile, the archived checked application order and realization artifact
     must also agree with the signed graph. The result records historical
     conditional checks without running the compiler or issuing proof authority.
@@ -3979,6 +3985,8 @@ def _replay_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
             if grouped_scope == "retained":
                 retained_application_scope.update(_replay_retained_multi_use_application_scope(
                     context, archived, review))
+            elif archived is not None:
+                _require_retained_checked_corpus_assumptions(archived_record, context["admission"])
             checked = whole_project = None
             if native_selection is not None:
                 checked, whole_project = _observe_physical_v4_checked_native(
@@ -4522,6 +4530,7 @@ def _replay_retained_multi_use_application_scope(context, archived, review):
     from . import legal_corpus_shared_lake as shared, legal_native_ast_preservation as ast
 
     record, historical_review, checked, _, (manifest, receipt) = archived
+    _require_retained_checked_corpus_assumptions(record, context["admission"])
     upstream = context["preparation"].to_dict()
     _need(_canonical(manifest["upstream_manifest"]) == _canonical(upstream),
           "retained checked corpus application belongs to a different preservation project")

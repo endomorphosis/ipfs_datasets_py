@@ -11082,7 +11082,7 @@ def test_source_bound_physical_multi_use_replays_retained_checked_corpus(
 
 @pytest.mark.parametrize("damage", [
     "row", "application-order", "application-artifact", "application-fixture-flag",
-    "application-derived-selection", "source-trust",
+    "application-derived-selection", "source-trust", "formal-assumptions",
 ])
 def test_source_bound_physical_multi_use_refuses_wrong_retained_join(
         source_bound_physical_multi_use_packet, retained_grouped_corpus_projection, damage):
@@ -11106,6 +11106,20 @@ def test_source_bound_physical_multi_use_refuses_wrong_retained_join(
         # source occurrence. Only replay of the pinned crosswalk can rule that out.
         record["rows"][2]["corpus_row"]["entry_cid"] = cid("different physical corpus entry")
         error = "retained checked corpus archive differs from current review or verified corpus rows"
+    elif damage == "formal-assumptions":
+        manifest, receipt = grouped
+        assumptions = packet["control"]["admission"]["formal_assumptions"]
+        assert record["formal_assumptions"] == checked["formal_assumptions"] == receipt["formal_assumptions"] == assumptions
+        # The archived evidence still agrees internally. The independent signed
+        # admission, which the physical observer replays, remains unchanged.
+        different = [*assumptions, "unreviewed fictional premise"]
+        receipt["formal_assumptions"] = different
+        release._require_retained_corpus_manifest_binding(manifest, receipt)
+        checked["formal_assumptions"] = record["formal_assumptions"] = different
+        checked["retained_receipt_sha256"] = hashlib.sha256(release._canonical(receipt)).hexdigest()
+        checked = seal_record({key: value for key, value in checked.items() if key not in {"record_cid", "cid_scope"}})
+        record["checked_whole_project_observation_cid"] = checked["record_cid"]
+        error = "retained checked corpus formal assumptions differ from the replayed admission"
     else:
         if damage == "application-order":
             duty, = [group for group in checked["checked_definition_applications"] if len(group["uses"]) == 2]

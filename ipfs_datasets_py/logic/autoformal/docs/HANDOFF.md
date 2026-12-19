@@ -13764,6 +13764,14 @@ Reviewed contrastive mask preparation checks already-enrolled sources of each co
 
 Current frozen decoder comparisons require unique source IDs across the complete prepared population before sealed references are opened. A matching corpus, checkpoint history and independently pinned output panels cannot qualify a training identity reused for challenge, held-out or transfer. Three previously accepted overlaps reproduced. Completed historical comparison formats keep their existing reporting scope.
 
+Successor staging and decoder preparation check archived component rows in their parent order and bind each receipt to the parent’s frozen split, including historical withdrawal predecessors. Two signed fictional controls reproduced acceptance of independently repinned parent discrepancies and now reject them before staging.
+
+Saved held-out comparisons replay each supplemental TRAIN row’s definition links to a retrieved example in the same reviewed component. The scorer refuses missing retrieval roots and disconnected evidence while preserving the full denominator for valid panels.
+
+V4 retained-corpus replay compares the archived formal assumptions with the independently replayed admission in grouped and non-grouped archives. Local signed fictional fixtures cover both matching and different assumptions.
+
+Aligned source-to-norm preparation now verifies that a normative unit's definition context names exactly the governing definition occurrences selected by its reviewed typed uses. Three pre-change false acceptances allowed another norm, an extraneous norm beside the correct occurrence, or a whole source-version reference. Twenty-five local signed-fictional cases passed, including complete V4 graph replay, official source handling, and both signed orders of the physical crosswalk and grouped preparation fixtures. Independent Title 10 legal review remains pending.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer
