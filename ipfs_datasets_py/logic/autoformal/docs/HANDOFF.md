@@ -14020,3 +14020,23 @@ The frozen qualification passed all 1,199 owning cases and three downstream
 software cases. The latter checked graph and preservation preparation and
 current source trust with both a current and a revoked key. The binding tests
 ran in six disjoint groups covering the complete collected suite.
+
+
+### Replay reviewed relational inputs across installations
+
+Use the [package-relative transport](guides/legal_relational_norm_v1.md#replay-across-installations)
+to hand Object and Mixed reports to another installation. The signed V3
+context uses one producer pin profile for the complete component. Retain the
+original request bytes, complete portable reports and independent hashes, and
+select the profile before collecting review signatures.
+
+Two separate package installations reproduced the same fictional V3
+preparation and assessment byte for byte. They checked two fixture signatures
+and kept two different use occurrences. A source-bound V4 fixture also
+regenerates a graph with one definition and two uses and prepares a fresh
+15-obligation Lean project. The project binds the destination's local
+producers. Compilation, proof and statutory review remain pending for that
+fixture. Training and gold masks are zero.
+
+The original lowering file still supplies the default authored reports and
+the exact code identity used by counted and compact consumers.
