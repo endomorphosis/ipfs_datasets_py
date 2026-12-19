@@ -2128,6 +2128,32 @@ def test_reviewed_source_contrast_refuses_unjoined_pairs_or_changed_saved_eviden
         _producer_owner.evaluate_reviewed_source_contrasts(artifact, pairs, **pins)
 
 
+@pytest.mark.parametrize("wire_kind", ["own-canonical", "other-canonical", "noncanonical"])
+def test_reviewed_source_contrast_checks_the_observed_invalid_wire(
+        reviewed_source_contrast_controls, wire_kind):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_evaluation_cache import _canonical_json
+
+    original = reviewed_source_contrast_controls["invalid"]
+    offered = original.to_dict()
+    rows = _producer_payload(original)["reference_population"]
+    invalid = offered["metadata"]["source_generation_observation"]["last_call"]["raw_generation_outputs"][1]
+    assert invalid["reason"] == "invalid_complete_norm_json" and invalid["candidate"] is None
+    reference = rows[0 if wire_kind == "other-canonical" else 1]["canonical_ir"]
+    invalid["generated_text"] = _canonical_json(reference)
+    if wire_kind == "noncanonical":
+        invalid["generated_text"] += "\n"
+    artifact = _reseal_reviewed_retention(original, offered)
+    _, pairs, pins = _reviewed_source_contrast_arguments(artifact)
+
+    if wire_kind == "noncanonical":
+        report = _producer_owner.evaluate_reviewed_source_contrasts(artifact, pairs, **pins)
+        assert report["observation_outcome_counts"]["invalid"] == 1
+        assert report["contrast"]["counts"]["both_follow_typed_contrast"] == 0
+    else:
+        with pytest.raises(ValueError, match="saved invalid output is a complete canonical norm"):
+            _producer_owner.evaluate_reviewed_source_contrasts(artifact, pairs, **pins)
+
+
 def test_reviewed_source_contrast_refuses_generic_callback():
     _, _, _, _, rows, _, options = _producer_public_mixed_case()
     artifact = _producer_evaluate(options, lambda _: _producer_exact_outputs(rows))
