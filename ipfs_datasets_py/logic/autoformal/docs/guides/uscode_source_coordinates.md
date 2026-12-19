@@ -943,6 +943,26 @@ uses 767 verified files. It matched the three coverage files and
 117 passage files byte for byte without invoking a model or Lean.
 The older table below is the baseline for this increment.
 
+### Check the combined v8 Lean project
+
+Use the [rebuild and replay guide](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/31e5a20affd4c09333e42b94d5e1b4521cb8802f/releases/uslm-119-102-files-v1/evidence/group-project/v8/README.md).
+The [inventory](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/40d149b071a8e8d884fcdae3f7725f2e2de52d9f/releases/uslm-119-102-files-v1/evidence/group-project/v8/replay.json) covers 832 project files and
+151 separate readers. The three combined readers include all grouped
+passages, recovered lists, provisions and branch outlines. The client
+checks 340 additional reader sources. The clean build took 5,220.37
+seconds with Lean 4.34.1 on the recorded machine. The resulting 746
+modules yielded 399,543 distinct expected names with no reported axiom
+dependencies. The 154 warnings were 152 unused-name reports and two
+deprecation messages.
+
+The references read back in the same order as in the 81 individual
+source modules. All 9,000 matched the existing shard outputs. The eight
+case assignments include inactive guards. Release verification with the
+public client checked 1,323 source files and matched the saved comparison
+byte for byte. A local transcript audit performs no Lean execution.
+The cumulative build reuses the same passages and adds no new corpus
+coverage. Its input and output hashes are in `public_group_build_v8`.
+
 ## Find a passage by occurrence
 
 Use the [public walkthrough](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/dee8afb1f9263f49cd32b3d715f6eda74d16feb9/releases/uslm-119-102-files-v1/passages/v1/README.md) for lookup, inference, training and

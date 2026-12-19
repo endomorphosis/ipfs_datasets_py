@@ -120,6 +120,12 @@ includes both model checkpoints and datasets of Lean artifacts.
 
 ### Stage a finished U.S. Code release
 
+To [rebuild all 746 modules](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/31e5a20affd4c09333e42b94d5e1b4521cb8802f/releases/uslm-119-102-files-v1/evidence/group-project/v8/README.md),
+use the release client with `--stage-project` and a fresh directory.
+For transcript verification use `--audit-project` with the eight
+readback files and the build log specified in the guide. Check the
+download against `public_group_build_v8` in the evidence index.
+
 For [citation lookup and CPU training](guides/uscode_source_coordinates.md#decode-a-statutory-cross-reference),
 use the verified `unified/v4` client and runtime. The
 [public instructions](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/72d1e04a10270b852a0220083e0ba18ae6d2dfa2/releases/uslm-119-102-files-v1/unified/v4/README.md) cover a new input, stored term,

@@ -1873,7 +1873,8 @@ process fixture and establish no new native or statutory result.
 
 For USLM 119-102, [start with citation inference and training](guides/uscode_source_coordinates.md#decode-a-statutory-cross-reference).
 The [evidence](../../../../docs/autoformalization/evidence/legal-ir-uslm-119-102.json)
-entries `paired_cpu_v8`, `reference_study_v1` and `reference_coverage_v7`
+entries `paired_cpu_v8`, `reference_study_v1`, `reference_coverage_v7` and
+`public_group_build_v8`
 bind the public client and runtime, training controls and coverage.
 Continue from the [31,061 open parts](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/e569c752f524528477dda2b442bfe8fa42e30aba/releases/uslm-119-102-files-v1/evidence/coverage/v7/remaining.tsv).
 Keep the original text and history digests. Of these, 2,451 have an

@@ -47,6 +47,10 @@ See [reference alternatives](docs/guides/uscode_source_coordinates.md#decode-a-s
 for the 9,000 added occurrences, the limits of a text cycle and how to
 keep model predictions distinct from compiled rule terms.
 
+[Rebuild the 746 Lean modules or check the saved readbacks](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/31e5a20affd4c09333e42b94d5e1b4521cb8802f/releases/uslm-119-102-files-v1/evidence/group-project/v8/README.md).
+The build includes the reference declarations. It checks the formal
+claims and reconstruction under their stated assumptions.
+
 [Find a passage in the U.S. Code](docs/guides/uscode_source_coordinates.md#find-a-passage-by-occurrence).
 Open a [plain Lean file](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/7d2f9b0d7c5f426cacc4345fcdb1bee6ee6480d4/releases/uslm-119-102-files-v1/passages/v1/example/Compare.lean) or run the [CPU example](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/dee8afb1f9263f49cd32b3d715f6eda74d16feb9/releases/uslm-119-102-files-v1/passages/v1/README.md) to
 generate it from text, recover the wording and continue training. The
