@@ -2865,10 +2865,11 @@ def _retrieval_split_population(evidence, index):
     for side in endpoints.values():
         for endpoint in side:
             sample = examples.get(endpoint.get("split_sample_id"))
+            jurisdiction = splits._safe_key(endpoint.get("jurisdiction"))
             if (sample is None or population.assignments.get(sample.sample_id) != splits.TRAIN_SPLIT
                     or endpoint.get("split") != splits.TRAIN_SPLIT or not sample.lineage_group_id
-                    or endpoint.get("exposure_group") != sample.lineage_group_id or not sample.jurisdiction
-                    or sample.jurisdiction != splits._safe_key(endpoint.get("jurisdiction"))):
+                    or endpoint.get("exposure_group") != sample.lineage_group_id or not jurisdiction
+                    or splits._safe_key(sample.jurisdiction) != jurisdiction):
                 raise ValueError("index endpoint differs from retained TRAIN split")
     return population, examples
 
@@ -3111,6 +3112,7 @@ def _replay_retrieval_eligibility(evidence, index, query_ids, depth):
                 or len(set(forbidden)) != len(forbidden)):
             raise ValueError("bounded unique opaque reference digests required")
         source = hashlib.sha256(text.encode("utf-8")).hexdigest()
+        query_jurisdiction = splits._safe_key(sample.jurisdiction)
         excluded = []
         # Independently replay the retriever's first matching rule in endpoint order.
         for endpoint in index["formal_endpoints"]:
@@ -3123,7 +3125,7 @@ def _replay_retrieval_eligibility(evidence, index, query_ids, depth):
                 reason = "reference_source_family"
             elif endpoint["formal_view_sha256"] in forbidden:
                 reason = "forbidden_reference_artifact"
-            elif sample.jurisdiction and train.jurisdiction != sample.jurisdiction:
+            elif sample.jurisdiction and splits._safe_key(train.jurisdiction) != query_jurisdiction:
                 reason = "query_jurisdiction_differs"
             else:
                 continue

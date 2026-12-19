@@ -3474,6 +3474,11 @@ checkpoint identities stay attached to their original results.
 The composed registry, reconstruction and saved-evaluation software
 suite passed 1,157 cases. The installed-Lean cases ran separately.
 
+Reviewed V4 retrieval and its saved ranking verifier compare jurisdictions
+using the existing split key. Equivalent spellings now produce the same
+eligible rows in both paths. The signed split keeps its original spelling.
+A different jurisdiction still excludes the candidate.
+
 ## Lean policy and independent review evidence
 
 The preceding LIR-14 and LIR-15 release used `lean-kernel-verification/v7`

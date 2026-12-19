@@ -1109,6 +1109,7 @@ class ReviewedLegalJointRetriever:
         endpoints = current["formal_endpoints"]
         for query, row, sample in queries:
             raw_source_sha256 = hashlib.sha256(query["source_text"].encode("utf-8")).hexdigest()
+            query_jurisdiction = splits._safe_key(sample.jurisdiction)
             reasons = []
             if row["status"] != "available": reasons.append("query_representation_unavailable")
             eligible = []
@@ -1124,7 +1125,7 @@ class ReviewedLegalJointRetriever:
                     rule = "reference_source_family"
                 elif endpoint["formal_view_sha256"] in exclusions[query["id"]]:
                     rule = "forbidden_reference_artifact"
-                elif sample.jurisdiction and splits._safe_key(endpoint["jurisdiction"]) != sample.jurisdiction:
+                elif sample.jurisdiction and splits._safe_key(endpoint["jurisdiction"]) != query_jurisdiction:
                     rule = "query_jurisdiction_differs"
                 if rule is None: eligible.append(index)
                 else: excluded.append({"id": endpoint["id"], "reason": rule})
