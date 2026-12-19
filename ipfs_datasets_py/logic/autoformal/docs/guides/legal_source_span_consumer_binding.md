@@ -327,6 +327,18 @@ digests alongside the paired scores and emitted token counts. Each comparison
 requires its declared producer family and replays saved output without model
 execution or weight updates.
 
+For a compact context arm, select `reviewed-source-exemplars/v1` in the
+same reviewed TRAIN context preparation. The projection sends the selected
+records in retrieval order with their IDs, source text, source links and
+selection roles. Screening still inspects the complete reviewed records,
+including their typed annotations. The managed request and independent
+parent policy bind `projected_context_records_sha256` alongside the existing
+full selection and rich payload commitments. Plain and shared JSON transport
+use the same projection. The saved Qwen and Llama comparators reconstruct the
+visible context from the original full TRAIN records and report the projection
+and its digest. For a three-arm experiment, use the same source-only panel
+for the compact and full-context comparisons.
+
 For completed source-only preparations, a saved retention comparison
 reconstructs the interpretation context and source wire from the
 reviewed rows. It checks the exact producer receipt fields, access flags,
