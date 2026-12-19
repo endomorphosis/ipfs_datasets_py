@@ -14245,6 +14245,17 @@ The physical release observations retained their respective local owner
 paths. A separate installed Lean check built ten modules and checked
 thirty conditional declarations with empty axiom lists.
 
+The installed whole-norm test on `09a20b3f` also used the exact V4 request
+already replayed by both installations. It joined one fictional definition
+and two distinct source uses to the ten compiled modules, retained all
+thirty declaration bindings, and passed the archive and fixture handoff
+checks. The receiving installation reproduced the archived occurrence
+record from retained bytes without reopening the five original physical
+tables. Proof authority and admission remain pending. The
+[verified archive](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/e208782b2d82dc7f9c249a44b00ab063b782b5f4/experiments/20261219-portable-v4-fictional-checked-corpus-v1)
+contains the request, compiler packet, emitted occurrence record, and
+qualification receipts.
+
 ### LIR-20 · Compare predicate patterns in frozen retrieval
 
 The optional `relational-predicate-pattern/v1` comparison is part of
@@ -14298,8 +14309,9 @@ vocabulary used by the child under the enclosing signature. An
 independent formula using a different declaration, argument order, or
 quantifier stays available. Structural matching of detached nodes
 requires closed variable bindings. Exact held-out bytes are still screened.
+Annotation fields outside the expression grammar are screened on their own.
 
 The original signed fictional fixture reached the producer when its
 TRAIN text carried a renamed root or a renamed formula inside a typed
-wrapper. All 85 focused checks passed with the correction, including
-producer dispatch and saved rich-panel replay.
+wrapper. All 86 focused checks passed, including producer dispatch, saved rich-panel replay
+and a detached formula embedded in a parser-ignored annotation.
