@@ -1549,6 +1549,54 @@ def test_civil_deadline_roundtrip_distinguishes_opposite_unit_reference():
     assert report["measurements"]["proof_validity_verified"] is False
 
 
+@pytest.mark.parametrize("with_effective_window", [False, True], ids=["deadline", "effective-window"])
+@pytest.mark.parametrize(("reference_limit", "candidate_limit"), [
+    ("less than", "less than"),
+    ("less than", "within"),
+    ("within", "less than"),
+])
+def test_civil_deadline_roundtrip_separates_the_cutoff_date_from_its_boundary(
+        with_effective_window, reference_limit, candidate_limit):
+    from datetime import date
+
+    from ipfs_datasets_py.logic.legal_ir.extended_compiler import compile_extended
+    from ipfs_datasets_py.logic.legal_ir.extended_decompiler import (
+        EFFECTIVE_DATE_PROSE_PROFILE, TYPED_DEADLINE_PROSE_PROFILE,
+    )
+
+    def text(limit):
+        window = "effective through 2024-05-28; " if with_effective_window else ""
+        return ('Norm: "Agency" must "file" "report". Temporal: '
+                + window + f'{limit} 2 calendar days after event "notice".')
+
+    if with_effective_window:
+        profile = EFFECTIVE_DATE_PROSE_PROFILE
+        score = scorer.score_effective_date_legal_text_roundtrip
+        context = {"as_of_date": date(2024, 5, 25)}
+    else:
+        profile = TYPED_DEADLINE_PROSE_PROFILE
+        score = scorer.score_deadline_legal_text_roundtrip
+        context = {}
+    reference = compile_extended(text(reference_limit), profile=profile)
+    assert reference is not None
+    report = score(reference, text(candidate_limit), anchor_dates={"notice": date(2024, 5, 24)}, **context)
+    assert report["status"] == "complete_candidate_scored"
+    if with_effective_window:
+        assert report["deadline_evaluation_status"] == "complete_candidate_scored"
+        assert report["measurements"]["effective_window_exact_as_of"] is True
+    assert report["reference_due_dates"] == report["candidate_due_dates"] == ["2024-05-26"]
+    for side, limit in (("reference", reference_limit), ("candidate", candidate_limit)):
+        interval, = report[f"{side}_deadline_intervals"]
+        assert interval == {"statement_index": 0, "trigger_date": "2024-05-24",
+                            "cutoff_date": "2024-05-26", "lower_inclusive": False,
+                            "upper_inclusive": limit == "within"}
+    exact = reference_limit == candidate_limit
+    assert report["measurements"]["due_dates_exact"] is True
+    assert report["measurements"]["deadline_intervals_exact"] is exact
+    assert report["measurements"]["complete_typed_structure_exact"] is exact
+    assert report["measurements"]["proof_validity_verified"] is False
+
+
 def test_civil_deadline_inverse_receives_only_candidate_prose_and_profile(monkeypatch):
     from datetime import date
     from ipfs_datasets_py.logic.legal_ir import extended_compiler

@@ -997,7 +997,9 @@ def _prepare_civil_deadline_context(anchor_dates, workday_calendar):
 
 def _score_civil_deadlines(reference, candidate, *, anchors, workday_calendar):
     from dataclasses import replace
-    from ipfs_datasets_py.logic.TDFOL.compiler_repairs import TemporalDeadline, evaluate_civil_deadline
+    from ipfs_datasets_py.logic.TDFOL.compiler_repairs import (
+        TemporalDeadline, _calendar_day_deadline_cutoff, evaluate_civil_deadline,
+    )
     from ipfs_datasets_py.logic.legal_ir.extended_contracts import EffectiveFrom, EffectiveThrough, NormV2
 
     def due_dates_by_statement(ir):
@@ -1015,9 +1017,16 @@ def _score_civil_deadlines(reference, candidate, *, anchors, workday_calendar):
             attachment = replace(statement, temporal=remaining)
             for deadline in deadlines:
                 _require(deadline.anchor in anchors, "missing civil date for deadline anchor")
-                due = evaluate_civil_deadline(deadline, anchors[deadline.anchor],
-                                              workday_calendar=workday_calendar)
-                result.append((statement_index, attachment, due.isoformat()))
+                trigger = anchors[deadline.anchor]
+                if (not deadline.inclusive and deadline.unit == "calendar_days"
+                        and deadline.anchor_type == "event" and deadline.relation == "after"):
+                    cutoff = _calendar_day_deadline_cutoff(trigger, deadline.offset)
+                else:
+                    cutoff = evaluate_civil_deadline(deadline, trigger, workday_calendar=workday_calendar)
+                interval = {"statement_index": statement_index, "trigger_date": trigger.isoformat(),
+                            "cutoff_date": cutoff.isoformat(), "lower_inclusive": False,
+                            "upper_inclusive": deadline.inclusive}
+                result.append((attachment, interval))
         return result
 
     reference_dates = due_dates_by_statement(reference)
@@ -1030,13 +1039,29 @@ def _score_civil_deadlines(reference, candidate, *, anchors, workday_calendar):
             status = "candidate_deadline_unresolved"
         else:
             status = "complete_candidate_scored" if reference_dates or candidate_dates else "no_deadlines"
-    return {
-        "status": status,
-        "reference_due_dates": [due for _, _, due in reference_dates],
-        "candidate_due_dates": None if candidate_dates is None else [due for _, _, due in candidate_dates],
-        "due_dates_exact": (None if candidate_dates is None or status == "no_deadlines"
-                            else candidate_dates == reference_dates),
+    def date_attachments(rows):
+        return [(interval["statement_index"], statement, interval["cutoff_date"])
+                for statement, interval in rows]
+
+    observations = {
+        "reference_due_dates": [interval["cutoff_date"] for _, interval in reference_dates],
+        "candidate_due_dates": None if candidate_dates is None else
+            [interval["cutoff_date"] for _, interval in candidate_dates],
     }
+    measurements = {
+        "due_dates_exact": (None if candidate_dates is None or status == "no_deadlines"
+                            else date_attachments(candidate_dates) == date_attachments(reference_dates)),
+    }
+    if any(not interval["upper_inclusive"] for _, interval in reference_dates + (candidate_dates or [])):
+        observations.update(
+            reference_deadline_intervals=[interval for _, interval in reference_dates],
+            candidate_deadline_intervals=None if candidate_dates is None else
+                [interval for _, interval in candidate_dates],
+        )
+        measurements["deadline_intervals_exact"] = (
+            None if candidate_dates is None else candidate_dates == reference_dates
+        )
+    return {"status": status, "observations": observations, "measurements": measurements}
 
 
 def score_deadline_legal_text_roundtrip(reference_ir, candidate_text, *,
@@ -1047,9 +1072,11 @@ def score_deadline_legal_text_roundtrip(reference_ir, candidate_text, *,
     The date and workday context is used after reconstruction. Due date
     equality compares ordered dates, statement positions, and the typed norms
     carrying those deadlines. Different deadline clauses on the same norm can
-    produce the same date in that context. Candidate-only date evaluation
-    failures keep the reconstruction measurements and leave date agreement
-    unresolved. The support and abstention counts describe prose reconstruction.
+    produce the same date in that context. An exclusive calendar-day cutoff
+    also reports interval agreement, including both endpoint conventions.
+    Candidate-only date evaluation failures keep reconstruction measurements
+    and leave date agreement unresolved. The support and abstention counts
+    describe prose reconstruction.
     """
     from ipfs_datasets_py.logic.legal_ir.extended_contracts import ExtendedDeadlineLegalIR
     from ipfs_datasets_py.logic.legal_ir.extended_decompiler import TYPED_DEADLINE_PROSE_PROFILE
@@ -1072,11 +1099,10 @@ def score_deadline_legal_text_roundtrip(reference_ir, candidate_text, *,
         "abstention_count": int(candidate is None),
         "normalized_reference_prose": reference_prose,
         "normalized_candidate_prose": candidate_prose,
-        "reference_due_dates": deadline["reference_due_dates"],
-        "candidate_due_dates": deadline["candidate_due_dates"],
+        **deadline["observations"],
         "measurements": {
             **measurements,
-            "due_dates_exact": deadline["due_dates_exact"],
+            **deadline["measurements"],
             "semantic_equivalence_verified": False,
             "source_correspondence_verified": False,
             "proof_validity_verified": False,
@@ -1216,10 +1242,9 @@ def score_effective_date_legal_text_roundtrip(reference_ir, candidate_text, *,
         deadline = _score_civil_deadlines(reference, candidate, anchors=anchors, workday_calendar=workday_calendar)
         deadline_fields = {
             "deadline_evaluation_status": deadline["status"],
-            "reference_due_dates": deadline["reference_due_dates"],
-            "candidate_due_dates": deadline["candidate_due_dates"],
+            **deadline["observations"],
         }
-        date_measurements["due_dates_exact"] = deadline["due_dates_exact"]
+        date_measurements.update(deadline["measurements"])
 
     return {
         "schema": "legal-effective-date-text-roundtrip-score/v1",

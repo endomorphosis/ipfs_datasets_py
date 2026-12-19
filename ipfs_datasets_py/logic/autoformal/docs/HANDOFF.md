@@ -13555,6 +13555,12 @@ Saved source contrast replay uses the selected digest-omitted assembler before c
 
 Direct reviewed ranking now uses the same FP32 CPU geometry as saved replay, including under an outer BF16 autocast context. Three baselines reproduced changed raw, joint and random scores. Seven focused fixture cases passed with zero optimizer updates. A separate rich-context fixture abstained at example custody before ranking on both versions. Earlier checkpoints retain their original source bindings.
 
+The civil-deadline and effective-date scorers now compare the computed exclusive calendar cutoff with its endpoint setting. A strict and an inclusive deadline can share a date while admitting different days. Six local controls reproduced the former refusal. All 508 selected scorer and calendar cases passed, including installed Lean checks of the open boundary and its closed-endpoint counterexample. The [replay package](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/97d7f898f421aebce9c32f51877a693030de5baa/experiments/20261219-exclusive-calendar-cutoff-479223ab75a2) contains the fictional project, compiled witness and three empty axiom reports.
+
+External benchmarks award source-anchor coverage only for a valid nonempty range under the existing split parser. Citation labels and the full required-anchor denominator remain available for every packet. Five local cases reproduced excess credit for incomplete ranges. All 299 selected functional cases passed.
+
+The rich-context fixture now includes both governing definitions in its signed TRAIN split. The original custody check refused before ranking because those definition sources were absent. The repaired fixture keeps the same ranked examples and the same family exclusion. Five local cases passed on the current review and report-transport code. Direct and rich FP32 rankings agree under ambient BF16 autocast, and independent replay checks the eligible order, scores, weights and context. The fixture used zero optimizer updates.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer
