@@ -2227,6 +2227,9 @@ def _check_observed_source_only_retention_receipt(receipt, rows):
             raise InvalidEvaluationArtifactError(scope + " source wire or token commitment differs")
 
 
+_CONTEXT_PROJECTION_FIELDS = ("context_projection", "projected_context_records_sha256")
+
+
 def _check_observed_rich_retention_receipt(receipt, commitment, arguments, rows, budget_profile):
     """Rebuild the committed rich source wires without loading a tokenizer."""
     from ipfs_datasets_py.logic.autoformal import training_cycle_inputs as inputs
@@ -2241,10 +2244,22 @@ def _check_observed_rich_retention_receipt(receipt, commitment, arguments, rows,
 
     version = "v2" if budget_profile is not None else "v1"
     profile = "reviewed-decoder-training-context/v1"
+    context_population = [{key: argument[key] for key in ("id", "context")} for argument in arguments]
+    projection = commitment.get("context_projection")
+    projected_fields = {}
+    mode = "rich_full_ast"
+    if projection is not None:
+        context_population = inputs._project_reviewed_source_exemplars(context_population)
+        projected_sha256 = stable_digest(context_population)
+        if commitment["projected_context_records_sha256"] != projected_sha256:
+            raise InvalidEvaluationArtifactError("normal retention source-exemplar projection differs from reviewed TRAIN records")
+        projected_fields = {"context_projection": projection, "projected_context_records_sha256": projected_sha256}
+        mode = "compact_profile"
     expected = {
         "schema": "reviewed-decoder-context-generation-input-receipt/" + version,
         "profile": "rich-TRAIN-reviewed-decoder-generation-inputs/" + version,
-        "source_profile": source_profile, "context_profile": profile, "context_mode": "rich_full_ast",
+        "source_profile": source_profile, "context_profile": profile, "context_mode": mode,
+        **projected_fields,
         "context_records_sha256": commitment["context_records_sha256"],
         "max_context_tokens": commitment["max_context_tokens"],
         "max_context_bytes": commitment["max_context_bytes"],
@@ -2273,9 +2288,10 @@ def _check_observed_rich_retention_receipt(receipt, commitment, arguments, rows,
         scope="normal retention rich",
     )
 
-    for item, argument, source_row in zip(receipt["row_commitments"], arguments, source_rows, strict=True):
-        context = (pack(argument["context"]) if pack else
-                   {"profile": profile, "mode": "rich_full_ast", **argument["context"]})
+    for item, argument, source_row, projected in zip(
+            receipt["row_commitments"], arguments, source_rows, context_population, strict=True):
+        context = (pack(projected["context"]) if pack else
+                   {"profile": profile, "mode": mode, **projected["context"]})
         source = {"profile": source_profile, "source_text": argument["source_text"], "selection_context": selection,
                   "context": context, "governing_context": source_row["governing_context"],
                   "source_binding": source_row["source_binding"]}
@@ -2618,7 +2634,9 @@ def _compare_reviewed_context_profiles(
                                 expected_reviewed_context_records_sha256, producer),
     )
     result["schema"] = f"reviewed-{producer}-context-comparison/v1"
-    result["scope"] = "paired_source_only_and_reviewed_TRAIN_context_on_one_frozen_heldout_component"
+    result["scope"] = ("paired_source_only_and_reviewed_source_exemplars_on_one_frozen_heldout_component"
+                       if "context_projection" in result["context_comparison"]["after"] else
+                       "paired_source_only_and_reviewed_TRAIN_context_on_one_frozen_heldout_component")
     result["producer_route"] = "normal_source_and_reviewed_train_context"
     result["reviewed_context_records_sha256"] = expected_reviewed_context_records_sha256
     source_rows = result["before_source_generation"]["input_receipt"]["row_commitments"]
@@ -2703,7 +2721,7 @@ def _compare_context_inputs(prior, current, configs, payloads, split_manifests,
     context_commitments = {
         "supplied_context_supported", "context_profile", "context_inputs_sha256", "context_records_sha256",
         "rich_payload_sha256", "context_source_sha256", "max_context_tokens", "max_context_bytes",
-        "context_transport", "max_expanded_context_bytes", "shared_context_schema",
+        "context_transport", "max_expanded_context_bytes", "shared_context_schema", *_CONTEXT_PROJECTION_FIELDS,
     }
     stripped_source, stripped_rich = (
         {key: value for key, value in observation["fixed_commitment"].items() if key not in context_commitments}
@@ -2754,8 +2772,10 @@ def _compare_context_inputs(prior, current, configs, payloads, split_manifests,
             "dependency_group_sha256": config["heldout_evaluation"]["dependency_group_sha256"],
             "encoder": config["checkpoint_declarations"]["encoder"],
             "inference_context_profile": config["heldout_evaluation"]["inference_context_profile"],
+            **{key: observation["fixed_commitment"][key] for key in _CONTEXT_PROJECTION_FIELDS
+               if key in observation["fixed_commitment"]},
         }
-        for arm, config in zip(("before", "after"), configs, strict=True)
+        for arm, config, observation in zip(("before", "after"), configs, (prior, current), strict=True)
     }
 
 
@@ -3146,6 +3166,8 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
             shared_scope = {"context_transport", "max_expanded_context_bytes", "shared_context_schema"}
             if type(commitment) is dict and shared_scope.intersection(commitment):
                 fields.update(shared_scope)
+            if type(commitment) is dict and any(key in commitment for key in _CONTEXT_PROJECTION_FIELDS):
+                fields.update(_CONTEXT_PROJECTION_FIELDS)
         require((admission_profile is None and "admission_profile" not in observation
                  or admission_profile is not None and observation.get("admission_profile") == admission_profile)
                 and all(type(payload.get(field)) is dict
@@ -3235,6 +3257,14 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
         if rich:
             from ipfs_datasets_py.logic.autoformal import training_cycle_inputs as inputs
 
+            projected_fields = {}
+            if "context_projection" in fields:
+                projected_fields = {key: commitment[key] for key in _CONTEXT_PROJECTION_FIELDS}
+                projected_sha256 = projected_fields["projected_context_records_sha256"]
+                require(consumer_schema == REVIEWED_V3_SCHEMA
+                        and projected_fields["context_projection"] == inputs.REVIEWED_SOURCE_EXEMPLAR_PROJECTION
+                        and type(projected_sha256) is str and re.fullmatch(r"[0-9a-f]{64}", projected_sha256) is not None,
+                        "normal retention requires an exact reviewed V3 source-exemplar projection")
             require(1 <= len(payload["reference_population"]) <= 32,
                     "normal retention rich generation requires a bounded row population")
             rich_receipt = config["rich_training_context"]
@@ -3272,7 +3302,7 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
                 "context_records_sha256": commitment["context_records_sha256"], "context_source_sha256": context_pins,
                 "inputs_sha256": commitment["context_inputs_sha256"],
                 "context_permission_source": "trusted_caller_callback_only",
-                "heldout_context_supported": True, "context_policy_certified": False}
+                "heldout_context_supported": True, "context_policy_certified": False, **projected_fields}
             counters = {"full_replays", "provider_checks", "policy_checks"}
             require(type(observed_context) is dict and set(observed_context) == context_projection.keys() | counters
                     and stable_digest({key: observed_context[key] for key in context_projection}) == stable_digest(context_projection)
@@ -3292,10 +3322,12 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
                     "normal retention digest-omitted assembly declaration differs")
         profile = config["input_profile"]
         identity = commitment["backend_identity"]
+        supplied_context = (inputs.REVIEWED_SOURCE_EXEMPLAR_CONTEXT_SCOPE if "context_projection" in fields
+                            else "complete_replayed_TRAIN_rich_examples" if rich
+                            else "empty_permitted_and_retrieved_only")
         require(commitment["operation"] == config["operation"]
                 and commitment["training_requested"] is commitment["restore_requested"] is False
-                and commitment["supplied_context_supported"] == ("complete_replayed_TRAIN_rich_examples" if rich
-                    else "empty_permitted_and_retrieved_only")
+                and commitment["supplied_context_supported"] == supplied_context
                 and commitment["max_source_tokens"] == profile["max_source_tokens"]
                 and commitment["max_output_tokens"] == profile["max_output_tokens"]
                 and (rich or profile["max_context_tokens"] == 1)

@@ -6016,6 +6016,121 @@ def test_reviewed_mixed_rich_v3_lossless_input_capacity():
     assert result["rows"]==3 and result["all_source_and_train_ast_bytes_preserved"] is True
 
 
+@pytest.fixture(scope="module")
+def reviewed_source_exemplar_arguments():
+    from tests.unit.optimizers.logic_theorem_optimizer import test_legal_ir_evaluation_artifacts as evaluation
+
+    _, options, _, _, components = evaluation._rich_v3_heldout_case()
+    declaration = components["holdout"]["declaration"]
+    source_contexts = {
+        "profile": "reviewed-source-selection-context/v2",
+        "selection_context": {
+            "schema": "caller-known-interpretation-selection/v1",
+            "interpretation_id": declaration["interpretation_id"],
+            "selection_mode": "identifier_only",
+        },
+        "rows": [{
+            "id": row["id"],
+            "unit_id": row["unit_id"],
+            "governing_context": row["canonical_ir"]["governing_context"],
+            "source_binding": row["canonical_ir"]["source_binding"],
+        } for row in options["rows"]],
+    }
+    arguments = [{
+        "id": row["id"],
+        "source_text": row["source_text"],
+        "context": {"permitted": [], "retrieved": options["retrieved_examples"][row["id"]]},
+    } for row in options["rows"]]
+    return arguments, source_contexts
+
+
+@pytest.mark.parametrize("transport", ["plain_json_v1", "shared_json_v3"])
+def test_reviewed_source_exemplar_projection_pins_full_and_visible_context(
+        reviewed_source_exemplar_arguments, transport):
+    from ipfs_datasets_py.logic.autoformal import training_cycle_inputs as inputs
+
+    arguments, source_contexts = reviewed_source_exemplar_arguments
+    original = inputs._reviewed_wire(arguments)
+    visible_contexts = []
+    for argument in arguments:
+        examples = argument["context"]["retrieved"]
+        assert len(examples) >= 2
+        assert all("canonical_ir" in example["content"] for example in examples)
+        visible_contexts.append({
+            "id": argument["id"],
+            "context": {
+                "mode": "compact_profile",
+                "permitted": [],
+                "retrieved": [{
+                    "id": example["id"],
+                    "content": {key: example["content"][key]
+                                for key in ("source_text", "source_link", "selection_role")},
+                } for example in examples],
+            },
+        })
+    full_contexts = [{"id": argument["id"], "context": argument["context"]} for argument in arguments]
+    full_pin = hashlib.sha256(inputs._reviewed_wire(full_contexts)).hexdigest()
+    visible_pin = hashlib.sha256(inputs._reviewed_wire(visible_contexts)).hexdigest()
+    assert visible_pin != full_pin
+    tokenizer = _CompleteReviewedByteTokenizer()
+    prepared = inputs.prepare_reviewed_decoder_context_generation_inputs(
+        arguments, source_contexts=source_contexts,
+        expected_source_contexts_sha256=hashlib.sha256(inputs._reviewed_wire(source_contexts)).hexdigest(),
+        expected_context_records_sha256=full_pin, tokenizer=tokenizer, max_source_tokens=4096,
+        context_transport=transport, context_projection="reviewed-source-exemplars/v1")
+
+    receipt = prepared["receipt"]
+    assert receipt["context_projection"] == "reviewed-source-exemplars/v1"
+    assert receipt["context_mode"] == "compact_profile"
+    assert receipt["context_records_sha256"] == full_pin
+    assert receipt["projected_context_records_sha256"] == visible_pin
+    assert receipt["target_access_performed"] is False
+    assert inputs._reviewed_wire(arguments) == original
+    for record, visible, argument, source in zip(
+            prepared["records"], visible_contexts, arguments, source_contexts["rows"], strict=True):
+        assert (record["id"], record["unit_id"]) == (visible["id"], source["unit_id"])
+        assert tokenizer.decode(record["source_token_ids"][1:-1]) == record["source_wire"]
+        wire = json.loads(record["source_wire"])
+        assert wire["source_text"] == argument["source_text"]
+        assert wire["source_binding"] == source["source_binding"]
+        assert wire["governing_context"] == source["governing_context"]
+        assert wire["selection_context"] == source_contexts["selection_context"]
+        context = wire["context"]
+        if transport == "shared_json_v3":
+            assert inputs.unpack_reviewed_context_json_v3(context) == visible["context"]
+        else:
+            assert context == {"profile": worker.REVIEWED_GENERATION_CONTEXT_PROFILE, **visible["context"]}
+
+
+@pytest.mark.parametrize("damage", ["omitted-example", "substituted-AST"])
+def test_reviewed_source_exemplar_projection_rejects_changed_full_context_before_tokenization(
+        reviewed_source_exemplar_arguments, damage):
+    from ipfs_datasets_py.logic.autoformal import training_cycle_inputs as inputs
+
+    class TokenizationTripwire(_CompleteReviewedByteTokenizer):
+        def pipeline_serialization(self):
+            pytest.fail("changed committed TRAIN context reached the tokenizer")
+
+    original, source_contexts = reviewed_source_exemplar_arguments
+    full_contexts = [{"id": argument["id"], "context": argument["context"]} for argument in original]
+    full_pin = hashlib.sha256(inputs._reviewed_wire(full_contexts)).hexdigest()
+    arguments = json.loads(inputs._reviewed_wire(original))
+    examples = arguments[0]["context"]["retrieved"]
+    assert len(examples) >= 2
+    if damage == "omitted-example":
+        examples.pop()
+    else:
+        # The substitution changes only the unprojected evidence.
+        assert examples[0]["content"]["canonical_ir"] != examples[1]["content"]["canonical_ir"]
+        examples[0]["content"]["canonical_ir"] = examples[1]["content"]["canonical_ir"]
+    with pytest.raises(inputs.ReviewedDecoderInputValidationError, match="context population"):
+        inputs.prepare_reviewed_decoder_context_generation_inputs(
+            arguments, source_contexts=source_contexts,
+            expected_source_contexts_sha256=hashlib.sha256(inputs._reviewed_wire(source_contexts)).hexdigest(),
+            expected_context_records_sha256=full_pin, tokenizer=TokenizationTripwire(), max_source_tokens=4096,
+            context_projection="reviewed-source-exemplars/v1")
+
+
 def _run_actual_GTE_ranked_decoder_case(tmp_path, monkeypatch, *, transport="shared_json_v1",
         ranking_modes=("lexical", "raw", "joint")):
     """Complete ranked context capacity; separate actual source-only T5 baseline."""
