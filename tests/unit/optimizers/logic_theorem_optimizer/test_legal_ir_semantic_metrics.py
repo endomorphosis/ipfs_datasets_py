@@ -2184,6 +2184,31 @@ def test_temporal_agreement_keeps_supported_windows_bound_to_owning_rule(window_
     assert TEMPORAL_WINDOW_AGREEMENT in report.family_results["deontic"].threshold_failures
 
 
+@pytest.mark.parametrize("at_rule,field,before,after", [
+    pytest.param(False, "id", "release-2026-04-01", "release-2026-05-01", id="release-id"),
+    pytest.param(True, "id", "notice-2026-04-01", "notice-2026-05-01", id="rule-id"),
+    pytest.param(False, "created_at", "2026-04-01", "2026-05-01", id="creation-date"),
+    pytest.param(True, "source_span", "page from 2026-04-01", "page from 2026-05-01",
+                 id="source-custody"),
+    pytest.param(True, "metadata", {"deadline": "2026-04-01", "duration": "within 12 days"},
+                 {"deadline": "2026-05-01", "duration": "within 13 days"}, id="nested-metadata"),
+    pytest.param(True, "proof_obligation_ids", ["po-notice-2026-04-01"], ["po-notice-2026-05-01"],
+                 id="proof-label"),
+])
+def test_temporal_agreement_ignores_identity_and_proof_metadata(at_rule, field, before, after):
+    reference = _paired_rule_window_fixture()
+    candidate = deepcopy(reference)
+    left, right = (reference["rules"][0], candidate["rules"][0]) if at_rule else (reference, candidate)
+    left[field], right[field] = before, after
+
+    result = evaluate_legal_ir_semantic_equivalence(reference, candidate, family="deontic")
+
+    assert result.complete is True
+    assert result.scores[TEMPORAL_WINDOW_AGREEMENT] == 1.0
+    if field == "proof_obligation_ids":
+        assert result.raw_deltas[PROOF_OBLIGATION_DELTA] == 2.0
+
+
 @pytest.mark.parametrize("reorder,rename", [(False, False), (True, False),
                                           (False, True), (True, True)])
 def test_temporal_rule_association_preserves_rule_order_and_id_independence(reorder, rename):

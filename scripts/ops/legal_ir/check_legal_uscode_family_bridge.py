@@ -871,7 +871,7 @@ _ENUM_NON_ACTION = frozenset((
 ))
 
 
-def enumerated_modal_positions(text):
+def enumerated_modal_positions(text, *, prefaced=False):
     """Locate two to eight numbered items following one printed cue and an em dash.
 
     Each view copies the shared words, the space after one label, the
@@ -879,7 +879,12 @@ def enumerated_modal_positions(text):
     list order and connector stay outside the views. The first word in
     each item is a proposed action and the rest is opaque. No modal scope,
     shared-argument semantics or statutory reading is established.
+
+    With prefaced=True, keep one introductory phrase ending at a comma.
+    The remaining actor starts with a lowercase determiner. The modifier
+    belongs to the group and is never inserted into a projected item.
     """
+    _require(type(prefaced) is bool, "preface_profile_boolean_required")
     _require(type(text) is str and 0 < len(text) <= 16384 and text.endswith(".")
              and all(line and line == line.strip() and line.isprintable() for line in text.split("\n")),
              "bounded_enumeration_required")
@@ -893,8 +898,19 @@ def enumerated_modal_positions(text):
     lead = text.rfind("\n", 0, a) + 1
     tag = re.match(r"(?:\([a-zA-Z0-9]{1,6}\) )+", text[lead:a-1])
     start = lead + (tag.end() if tag else 0)
+    initial = start
+    if prefaced:
+        phrase, delim, rest = text[start:a-1].partition(", ")
+        _require(delim and re.match("[a-z]", rest), "prefaced_list_boundary_required")
+        try:
+            kind = gate.enumerated_preface_kind(phrase)
+        except ValueError as error:
+            raise Refusal("invalid_enumerated_preface") from error
+        start += len(phrase) + 2
     actor = text[start:a-1]
-    _require(_PAIRED_ACTOR.fullmatch(actor) and not _PAIRED_QUALIFIER.search(actor),
+    # Use a capital only to test the existing subject grammar. Never retitle the copied text.
+    subject = actor[0].upper() + actor[1:] if prefaced else actor
+    _require(_PAIRED_ACTOR.fullmatch(subject) and not _PAIRED_QUALIFIER.search(actor),
              "enumerated_subject_needs_context")
     _printed_fields((actor,), ())
     rows = text[b+2:].split("\n")
@@ -929,13 +945,17 @@ def enumerated_modal_positions(text):
         views.append(view)
         at += len(line) + 1
     _require(at == len(text)+1 and len(sequences) == 1, "incomplete_list")
-    return {"schema": "legal-source-enumerated-modal-positions/v1", "prefix": [0, start],
-            "actor": [start, a-1], "modality": [a, b], "dash": [b, b+1], "connective": connective,
-            "items": items, "views": views, "source_sha256": hashlib.sha256(text.encode()).hexdigest(),
-            "modal_scope": None, "source_semantics_verified": False, "admitted": False, "formalized": False}
+    result = {"schema": "legal-source-enumerated-modal-positions/v1", "prefix": [0, initial],
+              "actor": [start, a-1], "modality": [a, b], "dash": [b, b+1], "connective": connective,
+              "items": items, "views": views, "source_sha256": hashlib.sha256(text.encode()).hexdigest(),
+              "modal_scope": None, "source_semantics_verified": False, "admitted": False, "formalized": False}
+    if prefaced:
+        result.update(schema="legal-source-prefaced-enumerated-modal-positions/v1",
+                      preface=[initial, start-2], preface_kind=kind)
+    return result
 
 
-def enumerated_modal_requests_for_predictions(source, predictions, checkpoint_sha256):
+def enumerated_modal_requests_for_predictions(source, predictions, checkpoint_sha256, *, prefaced=False):
     """Require one ordered ground triple for each item, all from unchanged predictions.
 
     A successful return keeps every prediction, the original layout and
@@ -948,7 +968,7 @@ def enumerated_modal_requests_for_predictions(source, predictions, checkpoint_sh
              "one_enumerated_source_required")
     _require(type(checkpoint_sha256) is str and re.fullmatch("[a-f0-9]{64}", checkpoint_sha256),
              "enumerated_checkpoint_digest_required")
-    layout = enumerated_modal_positions(source["source_text"])
+    layout = enumerated_modal_positions(source["source_text"], prefaced=prefaced)
     _require(layout["source_sha256"] == source["source_sha256"], "enumerated_source_hash_disagreement")
     _require(type(predictions) in (list, tuple) and len(predictions) == len(layout["views"])
              and all(type(row) is dict for row in predictions), "one_prediction_per_item_required")
@@ -969,9 +989,13 @@ def enumerated_modal_requests_for_predictions(source, predictions, checkpoint_sh
         _require(request["occurrence_bindings"][0]["facets"]["actor"]["source_text"] == actor,
                  "enumerated_actor_disagreement")
         requests.extend(dict(deepcopy(request), family=f) for f in FAMILIES)
-    return {"schema": "legal-source-enumerated-modal-requests/v1", "source_id": source["id"], "layout": layout,
-            "group": {"connective": layout["connective"],
-                      "keys": [_digest(requests[i:i+3]) for i in range(0, len(requests), 3)]},
+    group = {"connective": layout["connective"],
+             "keys": [_digest(requests[i:i+3]) for i in range(0, len(requests), 3)]}
+    schema = "legal-source-enumerated-modal-requests/v1"
+    if prefaced:
+        schema = "legal-source-prefaced-enumerated-modal-requests/v1"
+        group["preface"] = source["source_text"][slice(*layout["preface"])]
+    return {"schema": schema, "source_id": source["id"], "layout": layout, "group": group,
             "checkpoint_sha256": checkpoint_sha256, "requests": requests, "source_binding_verified": False,
             "checkpoint_authenticated": False, "actor_attachment_verified": False, "admitted": False,
             "formalized": False, "source_semantics_verified": False, "operator_distribution_assumed": False}
@@ -984,6 +1008,23 @@ def enumerated_modal_wording_options(triples, *, connective):
     an individual item's formula. Do not supply a subject hint, caption,
     label sequence, original cue spelling, expected passage or location.
     """
+    return _enumerated_wordings(triples, connective, None)
+
+
+def prefaced_enumerated_wording_options(triples, *, expression, symbol_table):
+    """Read the connective and introductory phrase from the Lean term and lexical entry.
+
+    No caption, printed numbering, original location or expected spelling
+    is supplied. Hold the list order fixed across every candidate.
+    """
+    try:
+        terms = gate.read_enumerated_preface(expression, symbol_table=symbol_table)
+    except ValueError as error:
+        raise Refusal("invalid_enumerated_preface_evidence") from error
+    return _enumerated_wordings(triples, terms["connective"], terms["preface"])
+
+
+def _enumerated_wordings(triples, connective, phrase):
     _require(type(triples) in (list, tuple) and 2 <= len(triples) <= 8, "bounded_enumeration_terms_required")
     _require(type(connective) is str and connective in ("and", "or"), "explicit_list_connector_required")
     choices = [ground_wording_options(group) for group in triples]
@@ -1001,14 +1042,14 @@ def enumerated_modal_wording_options(triples, *, connective):
         _require(all(x in variants for x, variants in zip(projected, choices, strict=True)),
                  "enumerated_ground_wording_disagrees")
         for sequence in _ENUM_SEQUENCES:
-            lines = [start + "—"]
+            lines = [(phrase + ", " if phrase is not None else "") + start + "—"]
             for i, term in enumerate(terms):
                 end = ("." if i == len(terms)-1 else "; " + connective if i == len(terms)-2 else ";")
                 lines.append(f"({sequence[i]}) {term}{end}")
             option = "\n".join(lines)
             if len(option) > 16384:
                 continue
-            layout = enumerated_modal_positions(option)
+            layout = enumerated_modal_positions(option, prefaced=phrase is not None)
             _require(layout["prefix"] == [0, 0] and layout["connective"] == connective
                      and [v["source_text"] for v in layout["views"]] == projected, "enumerated_inverse_changed")
             options.append(option)
@@ -1312,27 +1353,46 @@ def _list_wordings(view):
     return enumerated_modal_wording_options(view["triples"], connective=view["connective"])
 
 
-def recover_enumerated_indexed_wording(views, *, release_root, partitions, revision, section_node_cids=None):
+_PREFACED_LIST_SCOPE = (
+    "One modifier-to-period fragment in TRAIN across supported labels and modal spellings. "
+    "The connective and introductory modifier come from a supplied term and lexical dictionary. "
+    "No heading, occurrence, attachment or statutory reading inferred.")
+
+
+def _prefaced_list_wordings(view):
+    _require(type(view) is dict and set(view) == {"triples", "expression", "symbol_table"},
+             "exact_prefaced_list_evidence_required")
+    return prefaced_enumerated_wording_options(**view)
+
+
+def recover_enumerated_indexed_wording(views, *, release_root, partitions, revision, section_node_cids=None,
+                                       prefaced=False):
     """Look up one to 75 proposed lists on the same local TRAIN index.
 
     A view contains the ordered triples and the connective from the
-    declared statement. All spellings compete for one physical hit.
+    declared statement. With prefaced=True, provide triples and the
+    Preface expression and its symbol table instead of a connector.
+    All spellings compete for one physical hit.
     Optional section context is supplied separately and never changes
     the unconstrained result.
     """
     return _recover_wording(views, release_root, partitions, revision, trailing_guard=False, shared_scan=True,
-                            enumerated=True, section_node_cids=section_node_cids)
+                            enumerated=True, section_node_cids=section_node_cids, prefaced=prefaced)
 
 
-def compare_enumerated_wording_origins(answer, *, answer_sha256, terms, originals, hosts, release_id, partitions):
+def compare_enumerated_wording_origins(answer, *, answer_sha256, terms, originals, hosts, release_id, partitions,
+                                       prefaced=False):
     """Charge any missing or substituted list body the full actor-to-period interval.
 
     Use separately held originals and physical hosts, as for paired clauses.
-    The dropped prefix is never part of the reconstructed text.
+    With prefaced=True the charged interval starts at the modifier.
+    Headings and any preceding label stay outside the comparison.
     """
-    _check_list_or_pair_answer(answer, answer_sha256, _LIST_WORDING_SCOPE, "enumerated")
+    _require(type(prefaced) is bool, "preface_profile_boolean_required")
+    scope = _PREFACED_LIST_SCOPE if prefaced else _LIST_WORDING_SCOPE
+    _check_list_or_pair_answer(answer, answer_sha256, scope, "enumerated")
     return _compare_fragment_origins(answer, terms=terms, originals=originals, hosts=hosts, release_id=release_id,
-                                     partitions=partitions, paired=False, enumerated=True)
+                                     partitions=partitions, paired=False, enumerated=True, prefaced=prefaced)
 
 
 def _check_list_or_pair_answer(answer, answer_sha256, expected, kind):
@@ -2094,7 +2154,7 @@ def recover_indexed_printed_day_wording(declarations, *, release_root, partition
 def _recover_wording(views, release_root, partitions, revision, *, trailing_guard, include_dcec=False,
                      shared_scan=False, section_node_cids=None, deadline=False, printed_day=False, action_words=None,
                      dated_action=False, order_window=None, paired=False, explicit_subjects=False, embedded=False,
-                     allow_separated_period=False, include_interposed=False, enumerated=False):
+                     allow_separated_period=False, include_interposed=False, enumerated=False, prefaced=False):
     from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
 
     ordered = order_window is not None
@@ -2114,6 +2174,7 @@ def _recover_wording(views, release_root, partitions, revision, *, trailing_guar
     _require(type(paired) is bool and (not paired or (shared_scan and action_words is None
              and not any((ordered, deadline, printed_day, trailing_guard, include_dcec, dated_action)))),
              "paired_wording_scope_differs")
+    _require(type(prefaced) is bool and (not prefaced or enumerated is True), "preface_requires_a_list")
     _require(type(enumerated) is bool and (not enumerated or (
         shared_scan and action_words is None and not any((ordered, deadline, printed_day, trailing_guard, include_dcec,
             dated_action, paired, explicit_subjects, embedded, allow_separated_period, include_interposed)))),
@@ -2157,7 +2218,7 @@ def _recover_wording(views, release_root, partitions, revision, *, trailing_guar
     if paired:
         enumerate_options = paired_modal_wording_options
     if enumerated:
-        enumerate_options = _list_wordings
+        enumerate_options = _prefaced_list_wordings if prefaced else _list_wordings
     if embedded:
         enumerate_options = embedded_wording_options
     options = {"include_dcec": True} if include_dcec else {}
@@ -2252,6 +2313,9 @@ def _recover_wording(views, release_root, partitions, revision, *, trailing_guar
     elif explicit_subjects:
         schema = "legal-uscode-indexed-paired-explicit-wording/v1"
         scope = _EXPLICIT_WORDING_SCOPE
+    elif prefaced:
+        schema = "legal-uscode-indexed-prefaced-enumerated-wording/v1"
+        scope = _PREFACED_LIST_SCOPE
     elif enumerated:
         schema = "legal-uscode-indexed-enumerated-wording/v1"
         scope = _LIST_WORDING_SCOPE
@@ -2448,13 +2512,15 @@ def compare_dated_action_origins(answer, *, terms, originals, hosts, release_id,
 
 
 def _compare_fragment_origins(answer, *, terms, originals, hosts, release_id, partitions, paired,
-                              explicit_subjects=False, enumerated=False):
+                              explicit_subjects=False, enumerated=False, prefaced=False):
     from ipfs_datasets_py.logic.autoformal import uscode_ingest as ingest
 
     _require(type(explicit_subjects) is bool and (not explicit_subjects or paired),
              "explicit_subjects_require_paired_wording")
+    _require(type(prefaced) is bool and (not prefaced or enumerated is True), "preface_requires_a_list")
     _require(type(enumerated) is bool and not (paired and enumerated), "enumerated_origin_scope_differs")
-    expected_schema = ("legal-uscode-indexed-enumerated-wording/v1" if enumerated
+    expected_schema = ("legal-uscode-indexed-prefaced-enumerated-wording/v1" if prefaced
+                       else "legal-uscode-indexed-enumerated-wording/v1" if enumerated
                        else "legal-uscode-indexed-paired-explicit-wording/v1" if explicit_subjects
                        else "legal-uscode-indexed-paired-wording/v1" if paired
                        else "legal-uscode-indexed-dated-action-wording/v1")
@@ -2483,7 +2549,7 @@ def _compare_fragment_origins(answer, *, terms, originals, hosts, release_id, pa
                  "dated_origin_node_order_differs")
         enumerate_options = paired_modal_wording_options if paired else dated_action_wording_options
         if enumerated:
-            enumerate_options = _list_wordings
+            enumerate_options = _prefaced_list_wordings if prefaced else _list_wordings
         kwargs = {"explicit_subjects": explicit_subjects} if paired else {}
         choices = [enumerate_options(v, **kwargs) for v in terms]
         batch, = _wording_batches(dict.fromkeys(q for opts in choices for q in opts), shared_scan=True)
@@ -2504,7 +2570,7 @@ def _compare_fragment_origins(answer, *, terms, originals, hosts, release_id, pa
                 host = hosts[original["selector"]["source_span_id"]]
                 binding = host["binding"]
                 full = host["document_text"][binding["char_start"]:binding["char_end"]]
-                layout = (enumerated_modal_positions(full) if enumerated
+                layout = (enumerated_modal_positions(full, prefaced=prefaced) if enumerated
                           else paired_modal_positions(full, explicit_subjects=explicit_subjects))
                 start = layout["prefix"][1]
                 _require(original["char_start"] == start and original["char_end"] == len(full),
@@ -2537,7 +2603,8 @@ def _compare_fragment_origins(answer, *, terms, originals, hosts, release_id, pa
         _require(type(trace["matches"]) is int and trace["matches"] == sum(x["alignments"] for x in totals.values())
                  and all(sum(x["alignments"] for x in group.values()) <= totals[q]["alignments"]
                          for q, group in subsets.items()), "dated_alignment_total_differs")
-        schema = ("legal-uscode-enumerated-wording-origin-comparison/v1" if enumerated
+        schema = ("legal-uscode-prefaced-enumerated-wording-origin-comparison/v1" if prefaced
+                  else "legal-uscode-enumerated-wording-origin-comparison/v1" if enumerated
                   else "legal-uscode-paired-explicit-wording-origin-comparison/v1" if explicit_subjects
                   else "legal-uscode-paired-wording-origin-comparison/v1" if paired
                   else "legal-uscode-dated-action-origin-comparison/v1")

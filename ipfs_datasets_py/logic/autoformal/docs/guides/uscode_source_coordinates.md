@@ -1,5 +1,62 @@
 # Exact supplied-text coordinates for U.S. Code spans
 
+## Keeping an introductory phrase with an ordered list
+
+Consider this fictional sentence.
+
+```text
+(a) Requests
+If a request arrives, the office shall—
+(1) retain the request; and
+(2) send a copy.
+```
+
+A reconstruction that starts at “the office” loses the condition. A proof of the two actions alone would miss the same distinction. Keep the exact modifier, the connective and the full item order throughout the comparison.
+
+### Run the conditional comparison
+
+1. Use `enumerated_modal_positions(text, prefaced=True)` in the [existing family bridge](../../../../../scripts/ops/legal_ir/check_legal_uscode_family_bridge.py). The introductory phrase ends before the comma. The body starts at the first character of that phrase. The prefix holds only earlier material. Preserve the lowercase actor and the Unicode and UTF-8 offsets for each item. An unsupported layout needs a separate review.
+2. Decode each item view with the grounded decoder. Pass the original occurrence, ordered predictions and checkpoint digest to `enumerated_modal_requests_for_predictions(source, predictions, checkpoint_sha256, prefaced=True)`. The decoder sees the repeated actor and modal plus one action and object. The modifier and connective come from the printed layout.
+3. In the [Lean comparison owner](../../legal_source_family_lake.py), supply the ordered requests and groups to `prepare_prefaced_enumerated_ground_comparison`. Call `validate_prefaced_enumerated_ground_comparison` before using the report. Check the exact program, statement, toolchain and named dependencies in the native proof receipt. Keep the grouped comparison and the scoped theorem together.
+4. The comparison assumes a common interpretation. It preserves three placements of the modifier separately. It can govern one modal over combined content, appear inside that modal, or govern the combination of individually modal items. The counterexamples explain why one placement cannot stand in for another. `If` and `Unless` have separate readings. Other supported qualifiers stay opaque, including dates. No reading is promoted to a decision about the law.
+5. To recover wording, call `prefaced_enumerated_wording_options(triples, **item["preface_term"])` with each recovered family triple and the expression and single lexical entry for that list. For indexed retrieval, pass views with exactly `triples`, `expression` and `symbol_table` to `recover_enumerated_indexed_wording` with `prefaced=True`. Use the same switch in `compare_enumerated_wording_origins` after sealing the answer. Withhold ambiguous occurrences. A section ID is a separate retrieval aid. It does not verify the original coordinates.
+
+### What was recovered
+
+The [frozen proof cache](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/43e56389d3773bc6fa0883b7a572116da79f1841/experiments/20261219-ipfs-uscode-prefaced-lists-v1-proofs) starts from 576 additional TRAIN occurrences in [ipfs_uscode](https://huggingface.co/datasets/justicedao/ipfs_uscode/tree/91ca1838853ac82d7a12dd4ab47d9686f47667f9). The width-16 decoder matched 1,501 projected items. Its disabled-trigger control missed items on 70 lists. Comparison with a historical House edition withheld 212 occurrences for review. Of the remaining 364, 44 contain conditions, one contains an exception and 319 retain an opaque modifier.
+
+Lean 4.34.1 checked the deontic first-order, temporal and DCEC comparisons in 25 modules. Each of two successful variants produced 1,893 empty axiom reports, including repeated helpers. Replacing only the ground list witnesses saved 2,912 UTF-8 bytes. Deliberately opposing each connective caused 364 errors at the intended proof lines. Neither conditional agreement nor an empty dependency list resolves the meaning of a statute.
+
+The [retrieval archive](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/5a660a975328494c9a620988f075fc0b1cbd59b1/experiments/20261219-ipfs-uscode-prefaced-lists-v1-positions) covers all 50,406 TRAIN entries in the local index. The unconstrained search placed 356 of the 364 lists at the original occurrence. Eight had multiple matches. Section assistance resolved all eight. Only 34 bodies already contained their full indexed span. The other 330 needed the enclosing source to restore 9,860 leading characters.
+
+### Compare proof feedback with a direct rule
+
+The [checkpoint archive](https://huggingface.co/Publicus/legal-ir-autoencoder/tree/f2abb441dbeb9435c79669263121396a1cce44f0/experiments/20261219-ipfs-uscode-prefaced-lists-v1-policies) contains 324 snapshots from 81 local runs. Three seeds, a linear model and two tanh widths share the same features and 96 updates. Two schedules start with 24 supervised updates before 72 reward updates. The remaining methods include length, shuffled-feedback and zero-update controls. Invalid proofs earn the lowest reward regardless of length. A correct term earns additional credit for brevity and a low character edit distance.
+
+Shared projections and duplicates leave 247 fitting, 51 development and 54 reserved examples inside TRAIN. None met the full development criterion across all seeds. The fallback was an eight-unit preference model. Only two reserved lists used “or”. The single “Unless” example belonged to the fitting group.
+
+| Reserved results by seed | 207 | 1403 | 1619 |
+| --- | ---: | ---: | ---: |
+| Valid shortest proofs out of 54 | 52 | 53 | 52 |
+| Exact bodies | 23 | 25 | 25 |
+| Exact full spans without retrieval | 1 | 1 | 1 |
+| Character edits over 22,458 body characters | 90 | 84 | 84 |
+| Shortest proofs after a reversible proof-head edit | 54 | 54 | 54 |
+
+A fit-only ridge correction changed three proof outputs while preserving every wording choice. Directly routing the explicit connective also produced 54 shortest valid proofs. Combining that rule with the most frequent fitting spelling recovered 26 bodies. Prefer the direct rule for this witness and preserve or retrieve the printed numbering.
+
+### Check the saved runs
+
+Use a clean directory for each pinned revision. Inspect `verify.py.txt`, then run `python3 -BIS verify.py.txt . EXPECTED_INDEX_SHA256`. Add `--decisions` for the checkpoint package to reproduce the arithmetic. The verifier does not execute Lean.
+
+| Package | Index SHA-256 |
+| --- | --- |
+| Proofs | `8390987706682da72d6d2ff605a0a08e201833bb34086a7582b508b0cf300e92` |
+| Positions | `e6fb76ccabb2c5f184ed4bc251576fcdc0a8028e478c161dc3b768518eca7c11` |
+| Checkpoints | `f298461e6d35d3e273db5bfa83041e903469c588b804ffd6e397bda020db34ed` |
+
+These measurements use the recorded experimental checkout `5f75189fb1fcda032b0daedebcada50570c3fa43`. Keep its source pins when replaying the archive. Later process supervision and split handling have separate checks.
+
 ## One printed modal followed by an ordered list
 
 Consider this fictional passage.

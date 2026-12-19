@@ -619,6 +619,11 @@ _REVIEW_INPUT_SCHEMAS = frozenset({
     "legal-reviewed-mixed-sort-norm-subject/v3",
     "legal-reviewed-norm-preparation/v2",
     "legal-reviewed-mixed-sort-norm-preparation/v3",
+    # A prior machine assessment does not describe the independent review process.
+    "legal-reviewed-norm-admission-assessment/v2",
+    "legal-reviewed-norm-authority-assessment/v2",
+    "legal-reviewed-mixed-sort-norm-admission-assessment/v3",
+    "legal-reviewed-mixed-sort-norm-authority-assessment/v3",
     "legal-bound-norm-component-preparation/v1",
     "legal-bound-norm-component-preparation/v2",
     CANDIDATE_KNOWN_INPUT_SCHEMA,
