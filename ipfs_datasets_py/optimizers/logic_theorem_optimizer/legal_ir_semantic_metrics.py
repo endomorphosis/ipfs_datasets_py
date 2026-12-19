@@ -3879,14 +3879,21 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
             need('source_sha256' not in row or pin(source), 'reported query source digest is invalid')
             need(query_sources.setdefault(qid, source) == source,
                  'retrieval methods have different reported query sources')
+            reasons = row.get("abstention_reasons", [])
+            if "abstention_reasons" in row:
+                need(type(reasons) is list and bool(reasons) == (status == "abstained")
+                     and all(identity(reason) and reason.strip() for reason in reasons),
+                     "reported query disposition differs from abstention reasons")
             inputs = {field: row[field] for field in input_digest_fields + input_split_fields if field in row}
+            vector_unavailable = method == "lexical" or (
+                status == "abstained" and "query_representation_unavailable" in reasons)
             need(all(pin(inputs[field])
-                     or (method == "lexical" and field == "query_vector_sha256" and inputs[field] is None)
+                     or (vector_unavailable and field == "query_vector_sha256" and inputs[field] is None)
                      for field in input_digest_fields if field in inputs)
                  and all(identity(inputs[field]) for field in input_split_fields if field in inputs),
                  'reported query input identities are invalid')
-            # A regular abstention omits input/vector and split details. With
-            # no reported details it participates only in the source check.
+            # Older abstentions without a reported binding still participate
+            # in the source check and can use independently replayed inputs.
             if status == 'retrieved' or inputs:
                 need(query_inputs.setdefault(qid, inputs) == inputs,
                      'retrieval methods have different reported query input identities')
@@ -3896,11 +3903,6 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
                 need(len(inputs) == len(input_digest_fields) + len(input_split_fields)
                      and inputs["source_split"] in splits.PROTECTED_LEGAL_IR_SPLITS and source is not None,
                      "reported query requires complete inputs and a protected source split")
-            if "abstention_reasons" in row:
-                reasons = row["abstention_reasons"]
-                need(type(reasons) is list and bool(reasons) == (status == "abstained")
-                     and all(identity(reason) and reason.strip() for reason in reasons),
-                     "reported query disposition differs from abstention reasons")
             excluded=row.get('excluded_examples');need(type(excluded) is list,'explicit query candidate exclusions required')
             excluded_ids=[]
             for item in excluded:
@@ -3922,7 +3924,7 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
                 need(source == raw_pin and excluded == omissions,
                      "query source or ordered candidate exclusions differ from eligibility replay")
                 need(row.get("abstention_reasons") == reasons and (status == "abstained") == bool(reasons)
-                     and inputs == ({} if reasons else observed_inputs),
+                     and (inputs == observed_inputs or (bool(reasons) and not inputs)),
                      "query eligibility, inputs or abstention differs from replay")
             links=row.get('retrieved_endpoint_refs',[])
             need(type(links) is list and len(links)==len(chosen),'complete ranked producer endpoint links required')

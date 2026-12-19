@@ -620,6 +620,12 @@ def logical_occurrence_provision_id(provision_id):
         return provision_id
     try:
         identity = parse_legal_id(provision_id, strict_qualifiers=True)
+        # The general citation normalizer may select the last token in prose.
+        # A machine occurrence ID has one section address or an explicit range.
+        base = provision_id.split(";", 1)[0]
+        raw_section = base.rsplit(":", 1)[-1]
+        if len(list(_SECTION_TOKEN_RE.finditer(normalize_dash_chars(raw_section)))) > 1:
+            raise ValueError("multiple independent sections in a single provision identity")
         # Move only the final lowercase label into the separate qualifier.
         # Keep any earlier components, including their case and repeated labels.
         section = split_section_path(identity.section)

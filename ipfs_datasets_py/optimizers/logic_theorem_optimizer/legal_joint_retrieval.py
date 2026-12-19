@@ -1121,6 +1121,10 @@ class ReviewedLegalJointRetriever:
         endpoints = current["formal_endpoints"]
         for query, row, sample in queries:
             raw_source_sha256 = hashlib.sha256(query["source_text"].encode("utf-8")).hexdigest()
+            query_binding = {"id": query["id"], "source_sha256": raw_source_sha256,
+                             "source_split": expected_query_split, "split_sample_id": sample.sample_id,
+                             "source_exposure_group": sample.lineage_group_id, "query_input_sha256": row["input_sha256"],
+                             "query_vector_sha256": row["vector_sha256"]}
             query_jurisdiction = splits._safe_key(sample.jurisdiction)
             reasons = []
             if mode != "lexical" and row["status"] != "available":
@@ -1156,7 +1160,7 @@ class ReviewedLegalJointRetriever:
                     * len(query_terms) <= lexical_profile["max_token_comparisons"],
                     "lexical token comparison budget exceeded")
             if reasons:
-                results.append({"id": query["id"], "source_sha256": raw_source_sha256,
+                results.append({**query_binding,
                     "status": "abstained", "abstention_reasons": reasons, "eligible_rows": len(eligible),
                     "excluded_examples": excluded, "context": None, "retrieved_ids": []})
                 continue
@@ -1208,10 +1212,7 @@ class ReviewedLegalJointRetriever:
                     weights = torch.softmax(logits, dim=0)
                 context = (formal[selected] * weights[:, None]).sum(dim=0).tolist()
             chosen = [endpoints[eligible[i]] for i in selected]
-            results.append({"id": query["id"], "source_sha256": raw_source_sha256, "status": "retrieved",
-                "source_split": expected_query_split, "split_sample_id": sample.sample_id,
-                "source_exposure_group": sample.lineage_group_id, "query_input_sha256": row["input_sha256"],
-                "query_vector_sha256": row["vector_sha256"], "context": context,
+            results.append({**query_binding, "status": "retrieved", "context": context,
                 "context_sha256": checkpoint_digest(context), "context_dimension": INPUT_DIMENSION,
                 "retrieved_ids": [item["id"] for item in chosen], "retrieved_endpoint_refs": copy.deepcopy(chosen),
                 "scores": scores, "weights": weights.tolist(), "eligible_rows": len(eligible),

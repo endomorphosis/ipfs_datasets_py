@@ -1884,6 +1884,67 @@ def test_artifact_coverage_requires_one_proof_context(variant, projection):
     assert record.to_dict() == before
 
 
+@pytest.mark.parametrize("omit_artifact_digest", (False, True), ids=["record-address", "artifact-and-record-address"])
+def test_bound_migration_recomputes_omitted_record_identity(omit_artifact_digest):
+    from ipfs_datasets_py.logic.common.duckdb_proof_migration import RawLegacyRecord, normalize_legacy_record
+
+    record, *_ = _bound_record()
+    complete = record.to_dict()
+    inferred = {name: value for name, value in complete.items() if name not in {"content_cid", "content_digest"}}
+    if omit_artifact_digest:
+        del inferred["artifact_digest"]
+    assert LegalProofRecord.from_dict(inferred) == record
+
+    canonical = normalize_legacy_record(RawLegacyRecord(0, 1, complete), family="legal_ir")
+    migrated = normalize_legacy_record(RawLegacyRecord(1, 2, inferred), family="legal_ir")
+    assert migrated.status is canonical.status
+    assert migrated.legacy_entry_digest != canonical.legacy_entry_digest
+    assert migrated.result_id == canonical.result_id == record.content_cid
+    assert migrated.key == canonical.key
+    assert migrated.result_payload == canonical.result_payload
+
+
+def test_bound_migration_does_not_alias_distinct_receipts_with_omitted_addresses():
+    """Use checked fictional evidence and the in-memory store without a connection."""
+    from ipfs_datasets_py.logic.common.duckdb_proof_migration import RawLegacyRecord, normalize_legacy_record
+    from ipfs_datasets_py.logic.common.duckdb_proof_store import DuckDBProofStore
+
+    first, artifact, receipt, binding, context = _bound_record()
+    claim = IRClaim.from_dict(binding["claim"])
+    request = BackendRequest.from_dict(binding["request"])
+    attempt = BackendAttempt.from_dict(binding["attempt"])
+    result = replace(ProofResult.from_dict(binding["result"]), result_id="result:alternate-fictional-cache")
+    second_receipt = ProofReceipt.issue(
+        claim, request, attempt, result, receipt_id="receipt:alternate-fictional-cache", verifier=receipt.verifier,
+    )
+    second_binding = build_legal_proof_binding(
+        artifact, second_receipt, claim=claim, request=request, attempt=attempt, result=result, context=context,
+    )
+    second = LegalProofRecord.build(
+        artifact, profile=first.profile, jurisdiction=first.jurisdiction,
+        theorem_receipts=(second_receipt,), proof_bindings=(second_binding,),
+    )
+    assert first.content_cid != second.content_cid
+
+    selected = []
+    store = DuckDBProofStore()
+    for index, record in enumerate((first, second)):
+        wire = record.to_dict()
+        del wire["content_cid"], wire["content_digest"]
+        assert LegalProofRecord.from_dict(wire) == record
+        projected = normalize_legacy_record(RawLegacyRecord(index, index + 1, wire), family="legal_ir")
+        entry = projected.to_unified_entry(created_at=100.0)
+        assert store.put(entry, now=100.0).usable
+        selected.append(entry)
+
+    for entry, original in zip(selected, (first, second), strict=True):
+        recovered = store.get(entry.key, now=101.0)
+        assert recovered is not None
+        assert recovered.result_payload.to_dict()["theorem_receipts"] == original.to_dict()["theorem_receipts"]
+        assert recovered.result_id == original.content_cid
+    assert selected[0].key != selected[1].key
+
+
 @pytest.mark.parametrize(("legacy_version", "had_complete_context"), [
     ("legacy", False), ("bound-v2", False), ("bound-v2-coherent-coverage/v1", True),
     ("bound-v2-coherent-coverage/v2", True), ("bound-v2-coherent-coverage/v3", True),

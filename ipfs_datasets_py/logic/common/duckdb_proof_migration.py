@@ -1815,6 +1815,11 @@ def _normalize_legal_ir(
             from ..legal_ir.proof_cache import LegalProofRecord
 
             bound_record = LegalProofRecord.from_dict(payload)
+            # The v2 reader derives omitted addresses from the verified
+            # artifact and receipts. Use those addresses for cache selection.
+            artifact_digest = bound_record.artifact_digest
+            content_digest = bound_record.content_digest
+            content_cid = bound_record.content_cid
             formal_scope = bound_record._formal_obligation_coverage()
             proved = bool(formal_scope["complete_proof_contexts"])
             bound_contexts = [item["context"] for item in bound_record.to_dict()["proof_bindings"]]

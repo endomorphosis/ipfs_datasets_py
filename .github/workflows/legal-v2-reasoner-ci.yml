@@ -682,6 +682,8 @@ jobs:
         set -euo pipefail
         python -m pytest -c /dev/null --noconftest --rootdir="$GITHUB_WORKSPACE" \
           tests/unit/logic/autoformal/test_legal_native_ast_preservation.py \
+          tests/unit/logic/autoformal/test_legal_family_routes.py::test_supplemental_legal_temporal_bridge_reaches_existing_lowering \
+          tests/unit/logic/autoformal/test_legal_family_routes.py::test_supplemental_temporal_bridge_refuses_conflicting_ordered_roles \
           tests/unit/logic/autoformal/test_legal_native_ast_preservation_native.py \
           'tests/unit/logic/autoformal/test_legal_corpus_definition_use_native_v2.py::test_native_report_requires_physical_line' \
           'tests/unit/logic/autoformal/test_legal_corpus_definition_use_preservation_native_v2.py::test_native_report_requires_physical_line' \

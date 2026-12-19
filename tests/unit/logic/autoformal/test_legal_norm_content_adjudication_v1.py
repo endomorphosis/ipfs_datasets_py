@@ -2034,6 +2034,10 @@ def reviewed_repeated_permission_source_v2(case, mutation):
             alternate_citation = uscode_identity.parse_legal_id(alias, strict_qualifiers=True)
             assert original_citation.legal_id != alternate_citation.legal_id
             assert original_citation.canonical_citation == alternate_citation.canonical_citation
+        elif mutation == "usc_comma_separated_sections":
+            alias = "usc:us:99:10001(a),10002(a)"
+        elif mutation == "usc_conjoined_sections":
+            alias = "usc:us:99:10001(a) and 10002(a)"
         elif mutation == "usc_malformed_alias":
             alias += ";subsection=b"
         else:
@@ -2119,6 +2123,8 @@ def reviewed_refresh_signed_preparation_v2(owner, case):
     ("usc_hyphenated_alias", "logical source occurrence"),
     ("usc_alias_overlap", "overlapping logical source"),
     ("usc_malformed_alias", "invalid U.S. Code provision identity"),
+    ("usc_comma_separated_sections", "invalid U.S. Code provision identity"),
+    ("usc_conjoined_sections", "invalid U.S. Code provision identity"),
     ("overlapping_repackage", "overlapping logical source"),
     ("repackaged_source_id", "logical source occurrence"),
     ("overlapping_repackage_source_id", "overlapping logical source"),

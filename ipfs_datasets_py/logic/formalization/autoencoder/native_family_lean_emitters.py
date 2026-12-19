@@ -162,8 +162,25 @@ def native_modal(payload,family):
 
 def temporal_document(payload):
     from ...software_verification.temporal import TemporalFormula
+    bridge_payload = None
+    if type(payload) is dict and 'native_document' in payload:
+        require(set(payload) == {'native_document', 'typed_expression', 'bridge'},
+                'closed_temporal_bridge_record_required')
+        bridge_payload, payload = payload, payload['native_document']
     native=TemporalFormula.from_dict(payload)
     require(native.to_dict()==payload,'native_temporal_roundtrip_differs')
+    if bridge_payload is not None:
+        from . import family_training as family
+        from ...software_verification.syntax_bridge import SoftwareVerificationSyntaxBridge
+
+        # Replay the complete typed wrapper before lowering its native formula.
+        replayed = SoftwareVerificationSyntaxBridge().round_trip(native)
+        require(replayed.exact and replayed.expression is not None,
+                'exact_temporal_bridge_roundtrip_required')
+        expected = {'native_document': native.to_dict(),
+                    'typed_expression': replayed.expression.to_dict(), 'bridge': replayed.to_dict()}
+        require(family._wire(bridge_payload) == family._wire(expected),
+                'temporal_bridge_original_replay_differs')
     operators=[]
     def expression(node,depth=0):
         require(depth<=64 and node['logic']=='ltl' and node['interval'] is None and node['path_quantifier'] is None,
@@ -364,7 +381,8 @@ def emit_projection(row):
         require(not re.search(r'(?m)^\s*(?:import|axiom|constant|unsafe)\b|\b(?:sorry|admit|sorryAx)\b',source),'unsafe_native_Lean_source')
         return source,{'validator':'exact_native_source_replay_existing_Intent_Lean_generator','operators':['typed_predicate','parameterized_modality'],
             'assumptions':['Native Lean emitter assumptions are retained in its original generated source and source-bound payload.']}
-    if family=='temporal' and isinstance(payload,dict) and payload.get('schema_version')=='temporal-formula/v1':
+    if family=='temporal' and isinstance(payload,dict) and (
+            payload.get('schema_version')=='temporal-formula/v1' or 'native_document' in payload):
         return temporal_document(payload)
     if family=='transition_system' and isinstance(payload,dict):
         if payload.get('schema_version')=='state-transition-ir/v1': return state_document(payload)

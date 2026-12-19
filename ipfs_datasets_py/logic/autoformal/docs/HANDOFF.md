@@ -13850,6 +13850,14 @@ Both source-decoder heads check generation vocabulary width against the selected
 
 External benchmark JSONL intake rejects duplicate object fields before packet construction or scoring. Local controls cover conflicting source and nested proof-target fields in both pinned and legacy input rows.
 
+Reviewed occurrence identity rejects comma-separated or conjoined sections in one U.S. Code address before either admission path can count the occurrence. Explicit ranges and recognized subsection aliases retain their purpose.
+
+Proof-cache migration uses the canonical v2 record address reconstructed by the verified reader when optional identity fields were omitted. Distinct proof receipts retain distinct migrated keys. Local software controls exercised migration without a managed SQL dispatch.
+
+Lean source preparation replays the complete temporal wrapper before using the existing lowering. The original native formula, typed expression and bridge record must agree, including operand order. The four software preservation controls passed through the existing CI selectors in a local checkout.
+
+Completed reviewed retrieval abstentions retain their verified protected query and input roles. Pinned evaluation can count a no-hit for an insufficient index or an unavailable representation. Historical empty-role rows still require separate eligibility evidence for that attribution.
+
 The physical training and held-out evaluation handoffs recheck the
 caller's review, admission, source rows, split and exposure selections
 once physical replay closes. They also recheck the existing consumer
@@ -14672,3 +14680,9 @@ original results for all three saved panels, including all eight deadline
 exits. The current local run passed 65 checks. This is a consistency check on
 saved measurements. The comparison keeps the original per-row outcomes and
 full population denominator.
+
+### Relocate an exact reviewed decoder checkpoint pair
+
+An inference owner can select a digest-pinned `reviewed-local-decoder-checkpoint-relocation-request/v1` with the original complete configuration, tokenizer pipeline, backend identity, six local assets and five Source pins. The owner supplies current admission and live execution and asset-policy guards. `relocate_reviewed_decoder_checkpoint_pair` verifies the same maintained worker at both origins and proves the tokenizer semantics match. The fresh private output contains the receiving pair, full configuration and tokenizer pipeline. The receipt points to assets accepted by the ordinary strict V3 loader under the receiving identity.
+
+All 62 selected local checks passed. The two tiny CPU BF16 Llama pairs retained their exact parameters, optimizer state and CPU RNG after strict reload. One fixture had zero optimizer steps and the other had one genuine fixture step. The local 135M SmolLM2 recovery separately reproduced the original configuration and proved the wrapper-origin move from the archived tokenizer bytes. Its model and optimizer remain the original pair. Full relocation and a fresh generation trace remain pending. The original archive is [pinned on Hugging Face](https://huggingface.co/Publicus/legal-ir-autoencoder/tree/c08619649c908ced2aa52d4e3f5a8fb9620f3c43/recovery/smollm2-135m-instruct-zero-step/81ec6fb0-9ea4ab88).

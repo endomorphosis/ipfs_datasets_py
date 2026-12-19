@@ -14,6 +14,62 @@ from ipfs_datasets_py.logic.intent_ir.formalize.modal_projections import _ast
 from ipfs_datasets_py.logic.formalization.autoencoder import native_family_lean_emitters as emitter
 
 
+@pytest.fixture(scope="module")
+def legal_temporal_family_report():
+    from ipfs_datasets_py.logic.formalization.autoencoder import family_training_v2 as family
+    from ipfs_datasets_py.logic.legal_ir.canonical_contracts import CanonicalRoundTripIR, CanonicalRule
+    from ipfs_datasets_py.logic.software_verification.temporal import TemporalFormula
+
+    source_inputs = {
+        "document": CanonicalRoundTripIR((CanonicalRule("O", "clerk", "retain", "record"),)),
+        "source_text": "The clerk shall retain the record until its release is recorded.",
+        "requested_families": ["temporal"],
+    }
+    source_ref = family.supplemental_source_ref("legal_ir", **source_inputs)
+    retained = TemporalFormula.atom("retained")
+    released = TemporalFormula.atom("released")
+    until = TemporalFormula("until", operands=(retained, released))
+    formula = TemporalFormula("always", operands=(until,), source_ref_ids=(source_ref.ref_id,))
+    evidence = family.TypedFamilyEvidence(formula, source_ref)
+    inputs = {**source_inputs, "supplemental_inputs": (evidence,)}
+    report = family.prepare_family_training_targets_v2("legal_ir", **inputs)
+    row, = report["projections"]
+    assert row["ready_for_training"] and row["logic_family"] == "temporal"
+    assert row["payload"]["native_document"] == formula.to_dict()
+    # Reversing the until arguments changes the temporal meaning.
+    alternate = TemporalFormula("always", operands=(
+        TemporalFormula("until", operands=(released, retained)),), source_ref_ids=(source_ref.ref_id,))
+    changed = family.prepare_family_training_targets_v2("legal_ir", **{
+        **inputs, "supplemental_inputs": (family.TypedFamilyEvidence(alternate, source_ref),)
+    })
+    return report, inputs, row, changed["projections"][0]["payload"]
+
+
+def test_supplemental_legal_temporal_bridge_reaches_existing_lowering(legal_temporal_family_report):
+    from ipfs_datasets_py.logic.formalization.autoencoder import native_family_lake as lake
+
+    report, inputs, row, _ = legal_temporal_family_report
+    source_inputs = {key: value for key, value in inputs.items() if key != "requested_families"}
+    prepared = lake.prepare_native_family_lean(report, source_inputs=source_inputs)
+    observation, = prepared["per_projection"]
+    assert observation["semantic_lowering_supported"], observation["reason"]
+    assert observation["parser_status"] == "passed" and observation["lake_status"] == "not_run"
+    source, lowering = emitter.emit_projection({**row, "payload": row["payload"]["native_document"]})
+    assert lowering["operators"] == ["always", "until", "atom", "atom"]
+    assert lowering == observation["lowering"]
+    assert '(alwaysTime (untilTime (fun t => i.atom "retained" [] t) (fun t => i.atom "released" [] t)))' in source
+    assert source in prepared["lean_source"]
+    assert prepared["backend_executed"] is prepared["proof_authority"] is False
+
+
+@pytest.mark.parametrize("field", ["native_document", "typed_expression", "bridge"])
+def test_supplemental_temporal_bridge_refuses_conflicting_ordered_roles(legal_temporal_family_report, field):
+    _, _, row, changed = legal_temporal_family_report
+    mixed = {**row, "payload": {**row["payload"], field: changed[field]}}
+    with pytest.raises(emitter.UnsupportedNativeLean, match="temporal_bridge_original_replay_differs"):
+        emitter.emit_projection(mixed)
+
+
 FIXTURES = [
     ("fol", "forall x. (Person(x) -> Eligible(x))"),
     ("deontic_fol", "O(retain(entity:agency, entity:record))"),

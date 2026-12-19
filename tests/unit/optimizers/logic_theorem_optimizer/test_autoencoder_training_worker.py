@@ -14701,3 +14701,183 @@ def test_reviewed_source_bound_v5_persists_selected_miniature_successor():
     assert continuation["stage_ancestry"]["ancestor_stage"] == stage["parent_artifact"]
     assert continuation["stage_ancestry"]["successor_stage"] == selected["successor_stage"]
     check_frozen_inputs()
+
+
+@pytest.fixture
+def reviewed_llama_relocation_pair(tmp_path, monkeypatch, request):
+    import importlib.util
+    import sys
+    from copy import deepcopy
+    from types import SimpleNamespace
+    from ipfs_datasets_py.optimizers import logic_theorem_optimizer as package
+
+    pristine = getattr(request, "param", True)
+    maintained = worker
+    profile = maintained.REVIEWED_MIXED_ADMISSION_PROFILE
+    archived = tmp_path / "import-checkout" / Path(maintained.__file__).name
+    archived.parent.mkdir()
+    archived.write_bytes(Path(maintained.__file__).read_bytes())
+    spec = importlib.util.spec_from_file_location(maintained.__name__, archived)
+    original = importlib.util.module_from_spec(spec)
+    with monkeypatch.context() as patch:
+        patch.setitem(sys.modules, maintained.__name__, original)
+        patch.setattr(package, "autoencoder_training_worker", original)
+        patch.setitem(globals(), "worker", original)
+        spec.loader.exec_module(original)
+        fixture = _reviewed_local_loader_hf_fixture(tmp_path, "causal_lm",
+            local_model_profile="builtin-llama-bfloat16/v1", pristine_pair=pristine)
+        configuration = original._json_bytes(fixture.backend._configuration())
+        pipeline = fixture.backend.tokenizer.pipeline_serialization()
+        assert any(row["path"] == str(archived) for row in json.loads(pipeline)["implementation"])
+        source_pins = original._reviewed_decoder_source_pins(admission_profile=profile)
+        model_state = deepcopy(fixture.backend._model_state())
+        optimizer_state = deepcopy(fixture.backend.optimizer.state_dict())
+        assert fixture.backend._optimizer_steps == int(not pristine)
+        assert bool(optimizer_state["state"]) is not pristine
+        options = fixture.options
+        original_identity = options["expected_backend_identity"]
+        assets = {name: asdict(options[name]) for name in (
+            "recipe_artifact", "model_config_artifact", "tokenizer_artifact", "license_artifact",
+            "model_checkpoint", "optimizer_checkpoint")}
+
+    assert worker is maintained
+    assert source_pins == maintained._reviewed_decoder_source_pins(admission_profile=profile)
+    request = {"schema": "reviewed-local-decoder-checkpoint-relocation-request/v1",
+        "assets": assets, "original_backend_identity": original_identity, "source_pins": source_pins,
+        "original_configuration": _complete_reviewed_artifact(tmp_path / "import-configuration.json", configuration),
+        "original_tokenizer_pipeline": _complete_reviewed_artifact(tmp_path / "import-tokenizer-pipeline.json", pipeline),
+        "expected_admission_inputs_sha256": options["expected_admission_inputs_sha256"],
+        "max_model_bytes": options["max_model_bytes"]}
+    originals = {path: path.read_bytes() for path in (
+        archived, *(Path(item["path"]) for item in (
+            *assets.values(), request["original_configuration"], request["original_tokenizer_pipeline"])))}
+    _reviewed_local_loader_no_remote_or_training(monkeypatch, fixture)
+    def forbid_forward(*args, **kwargs):
+        pytest.fail("checkpoint relocation reached a model forward")
+    monkeypatch.setattr(fixture.model_class, "forward", forbid_forward)
+    return SimpleNamespace(steps=int(not pristine), request=request, originals=originals, model_state=model_state,
+        optimizer_state=optimizer_state, rng=fixture.pair_rng, torch=fixture.torch,
+        profile=profile, controls={name: options[name] for name in (
+            "registry", "current_admission_provider", "execution_guard", "asset_policy_guard")})
+
+
+def _reviewed_relocation_request_artifact(tmp_path, request):
+    return worker.CheckpointArtifact.from_dict(_complete_reviewed_artifact(
+        tmp_path / "relocation-request.json", worker._json_bytes(request)))
+
+
+def _reviewed_relocation_strict_load(pair, assets, identity):
+    request = pair.request
+    return worker.load_local_reviewed_decoder_runtime_v3(admission_profile=pair.profile,
+        **{name: worker.CheckpointArtifact.from_dict(item) for name, item in assets.items()},
+        **pair.controls, expected_backend_identity=identity, expected_source_sha256=request["source_pins"],
+        expected_admission_inputs_sha256=request["expected_admission_inputs_sha256"],
+        max_model_bytes=request["max_model_bytes"], runtime_profile="builtin-llama-bfloat16/v1")
+
+
+@pytest.mark.parametrize("reviewed_llama_relocation_pair", (True, False), indirect=True, ids=("pristine", "adam"))
+def test_reviewed_llama_checkpoint_relocation_preserves_pair_and_strict_reload(
+        tmp_path, reviewed_llama_relocation_pair):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_inference as inference
+
+    pair = reviewed_llama_relocation_pair
+    request = pair.request
+    torch = pair.torch
+    entry_rng = torch.get_rng_state().clone()
+    with pytest.raises(worker.TrainingJobValidationError, match="local constructed decoder backend identity differs"):
+        _reviewed_relocation_strict_load(pair, request["assets"], request["original_backend_identity"])
+    assert torch.equal(torch.get_rng_state(), entry_rng)
+
+    policies = []
+    def observe_policy(policy):
+        policies.append(policy["schema"])
+        pair.controls["asset_policy_guard"](policy)
+
+    output = tmp_path / "receiving-checkpoint"
+    reference = _reviewed_relocation_request_artifact(tmp_path, request)
+    result = inference.relocate_reviewed_decoder_checkpoint_pair(reference, output_directory=output,
+        **{**pair.controls, "asset_policy_guard": observe_policy})
+    assert torch.equal(torch.get_rng_state(), entry_rng)
+    assert policies[0] == "reviewed-local-decoder-checkpoint-relocation-policy/v1"
+    assert "reviewed-local-decoder-load-policy/v2" in policies[1:]
+    assert (output / "receipt.json").read_bytes() == worker._json_bytes(result)
+    assert set(result["assets"]) == set(request["assets"])
+    assert result["backend_identity"] != request["original_backend_identity"]
+    assert result["source_pins"] == request["source_pins"] and result["optimizer_steps"] == pair.steps
+    for name in ("configuration", "tokenizer_pipeline"):
+        description = result[name]
+        path = Path(description["path"])
+        assert path.parent == output
+        raw = path.read_bytes()
+        assert len(raw) == description["bytes"] and hashlib.sha256(raw).hexdigest() == description["sha256"]
+    assert result["backend_identity"]["backend_id"].endswith(":" + result["configuration"]["sha256"])
+    assert result["receiving_pipeline_sha256"] == result["tokenizer_pipeline"]["sha256"]
+    pair_bytes = {}
+    for name, description in result["assets"].items():
+        if name in {"model_checkpoint", "optimizer_checkpoint"}:
+            path = Path(description["path"])
+            assert path.parent == output and description["sha256"] != request["assets"][name]["sha256"]
+            raw = path.read_bytes()
+            assert len(raw) == description["bytes"] and hashlib.sha256(raw).hexdigest() == description["sha256"]
+            pair_bytes[name] = raw
+        else:
+            assert description == request["assets"][name]
+
+    torch.manual_seed(314159)
+    runtime, loaded = _reviewed_relocation_strict_load(pair, result["assets"], result["backend_identity"])
+    assert loaded["matched_pair"] and loaded["checkpoint_restored"] and loaded["optimizer_steps"] == pair.steps
+    assert runtime.backend.restored_checkpoint_matches(pair_bytes["model_checkpoint"], pair_bytes["optimizer_checkpoint"])
+    assert runtime.backend._same(runtime.backend._model_state(), pair.model_state)
+    assert runtime.backend._same(runtime.backend.optimizer.state_dict(), pair.optimizer_state)
+    assert bool(runtime.backend.optimizer.state) == bool(pair.steps)
+    assert torch.equal(torch.get_rng_state(), pair.rng)
+    assert all(path.read_bytes() == body for path, body in pair.originals.items())
+
+
+@pytest.mark.parametrize("damage", ("configuration", "pipeline", "admission", "policy", "output"))
+def test_reviewed_llama_checkpoint_relocation_refuses_changed_inputs_without_sealing(
+        tmp_path, reviewed_llama_relocation_pair, damage):
+    from copy import deepcopy
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_inference as inference
+
+    pair = reviewed_llama_relocation_pair
+    request = deepcopy(pair.request)
+    controls = dict(pair.controls)
+    output = tmp_path / "receiving-checkpoint"
+    displaced = tmp_path / "displaced-output"
+    denied = PermissionError("reviewed relocation denied by the original caller")
+    if damage in {"configuration", "pipeline"}:
+        role = "original_configuration" if damage == "configuration" else "original_tokenizer_pipeline"
+        body = json.loads(Path(request[role]["path"]).read_bytes())
+        if damage == "configuration":
+            body["gradient_clip"] = 2.0
+        else:
+            body["frontend"]["fixed_options"]["encode"]["padding"] = True
+        request[role] = _complete_reviewed_artifact(tmp_path / ("different-" + damage + ".json"), worker._json_bytes(body))
+    elif damage == "admission":
+        controls["current_admission_provider"] = lambda: {"current_fixture_generation": 1}
+    elif damage == "output":
+        def replace_output():
+            if output.exists():
+                output.rename(displaced)
+                output.mkdir(mode=0o700)
+        controls["execution_guard"] = replace_output
+    else:
+        def deny(policy):
+            assert policy["schema"] == "reviewed-local-decoder-checkpoint-relocation-policy/v1"
+            raise denied
+        controls["asset_policy_guard"] = deny
+
+    reference = _reviewed_relocation_request_artifact(tmp_path, request)
+    entry_rng = pair.torch.get_rng_state().clone()
+    with pytest.raises(PermissionError if damage == "policy" else ValueError) as caught:
+        inference.relocate_reviewed_decoder_checkpoint_pair(reference, output_directory=output, **controls)
+    if damage == "policy":
+        assert caught.value is denied
+    if damage == "output":
+        assert str(caught.value) == "relocation output directory identity changed"
+        assert displaced.is_dir() and not tuple(displaced.iterdir())
+        assert not tuple(output.iterdir())
+    assert not (output / "receipt.json").exists()
+    assert pair.torch.equal(pair.torch.get_rng_state(), entry_rng)
+    assert all(path.read_bytes() == body for path, body in pair.originals.items())

@@ -1882,6 +1882,76 @@ def test_reviewed_v4_fixed_comparison_retains_attempts_when_all_modes_abstain(re
             assert cutoff["conditional_exact_match_rates"]["full_nine_payload_exact"] == 0
 
 
+@pytest.mark.parametrize("available", (True, False), ids=("insufficient-index", "unavailable-vector"))
+def test_reviewed_v4_abstention_binds_the_protected_source_for_judgment_scoring(available):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics as metrics
+
+    evidence = {}
+    retrieve, references, candidates, index, _ = _reviewed_v4_fixed_comparison(
+        evidence_out=evidence, query_vector_available=available)
+    depth = len(candidates) + 1 if available else 2
+    rankings = retrieve(("raw",), depth)
+    row, = rankings["raw"]["rows"]
+    assert row["status"] == "abstained"
+    assert row["abstention_reasons"] == [
+        "insufficient_permitted_training_examples" if available else "query_representation_unavailable"]
+    assert row["retrieved_ids"] == [] and row["context"] is None
+    assert rankings["raw"]["model_forward_executed"] is False
+
+    query_payload = evidence["query_payload"]
+    query, = query_payload["query_rows"]
+    sample = next(entry for entry in evidence["split_manifest"]["examples"]
+                  if entry["sample_id"] == query["split_sample_id"])
+    binding = {"source_sha256": hashlib.sha256(query["source_text"].encode("utf-8")).hexdigest(),
+               "split_sample_id": sample["sample_id"], "source_split": evidence["expected_query_split"],
+               "source_exposure_group": sample["lineage_group_id"]}
+    excluded = {entry["id"] for entry in row["excluded_examples"]}
+    representatives = {}
+    for endpoint in sorted(index["formal_endpoints"], key=lambda entry: entry["id"]):
+        if endpoint["id"] not in excluded:
+            representatives.setdefault(endpoint["formal_view_sha256"], endpoint)
+    entries = [{"id": endpoint["id"], "formal_view_sha256": formal_hash,
+                "semantic_relation": "analogy" if offset else "corresponding",
+                "legal_applicability": "applicable" if offset else "inapplicable",
+                "semantic_evidence_sha256": "a" * 64, "applicability_evidence_sha256": "b" * 64}
+               for offset, (formal_hash, endpoint) in enumerate(representatives.items())]
+    original = _score_v4_fixed_comparison(rankings, references, candidates, ranking_depth=depth)
+    ledger = {"schema": "complete-norm-retrieval-judgments/v1", "purpose": "evaluation",
+              "input_commitments": original["input_commitments"],
+              "queries": [{"id": query["id"], "query_binding": binding, "candidates": entries}]}
+    ledger_pin = hashlib.sha256(metrics._complete_norm_payload_wire(ledger)).hexdigest()
+    result = _score_v4_fixed_comparison(
+        rankings, references, candidates, ranking_depth=depth,
+        judgment_ledger=ledger, expected_judgment_ledger_sha256=ledger_pin)
+    assert result["eligibility_evidence_replayed"] is False
+    assert result["methods"]["raw"]["abstention_count"] == 1
+    for field in ("semantic_relevance_metrics", "legal_applicability_metrics"):
+        observed = result[field]["methods"]["raw"]["1"]
+        assert observed["query_count"] == observed["confirmed_no_hit_queries"] == 1
+        assert observed["confirmed_hit_queries"] == observed["indeterminate_hit_queries"] == 0
+    lane_row, = query_payload["query_source_lane"]["rows"]
+    assert row["query_input_sha256"] == lane_row["input_sha256"]
+    assert row["query_vector_sha256"] == lane_row["vector_sha256"]
+
+    def replay(data):
+        return _score_v4_fixed_comparison(
+            data, references, candidates, ranking_depth=depth, current_index_handoff=index,
+            expected_current_index_handoff_sha256=retrieval.checkpoint_digest(index),
+            eligibility_evidence=evidence, expected_eligibility_evidence_sha256=retrieval.checkpoint_digest(evidence))
+
+    assert replay(rankings)["eligibility_evidence_replayed"] is True
+    archived = copy.deepcopy(rankings)
+    saved_row, = archived["raw"]["rows"]
+    for key in ("source_split", "split_sample_id", "source_exposure_group",
+                "query_input_sha256", "query_vector_sha256"):
+        saved_row.pop(key)
+    assert replay(archived)["eligibility_evidence_replayed"] is True
+    edited = copy.deepcopy(rankings)
+    edited["raw"]["rows"][0]["query_input_sha256"] = "d" * 64
+    with pytest.raises(ValueError, match="inputs or abstention differs from replay"):
+        replay(edited)
+
+
 @pytest.mark.parametrize(("damage", "message"), [
     ("unranked-payload", "index endpoint.*formal payload"),
     ("omitted-candidate", "index endpoint roster"),
