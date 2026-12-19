@@ -1,5 +1,532 @@
 {
   "profile": "USLM-119-102-ground-v1",
+  "group_coverage_v2": {
+    "schema": "legal-uslm-group-coverage/v2",
+    "root": "releases/uslm-119-102-files-v1/evidence/coverage/v2",
+    "summary_sha256": "86b5a409daa73daee0bc9fc9162ff84f743e42ef27a39a09456ec063af0598b3",
+    "retrieval": {
+      "aggregate_sha256": "50599ca3e1754369d38073a99e5754d332c23ef8f1b18eaa360d426010243112",
+      "authenticated": false,
+      "bytes": 129981194,
+      "downloaded": true,
+      "files": 59,
+      "repo": "Publicus/autoformalization-artifacts",
+      "revision": "6a3e5deb6913a375c0bc523aa25b678fdf68f762"
+    },
+    "code_sha256": "2c11f0653f2432e6a8706549f2e06e36f0858b5c7e9c9e937ed44bd663ce922f",
+    "prior_sha256": "f2230102c3ef270cea5b0de39d046f709236468d926102bdcccab63473d04380",
+    "profiles": [
+      "collection",
+      "enumeration",
+      "list",
+      "reading",
+      "tree"
+    ],
+    "counts": {
+      "blocks": 692662,
+      "checked": 417224,
+      "checked_blocks": 406165,
+      "cycle": 413919,
+      "cycle_blocks": 402926,
+      "direct": 354649,
+      "enrolled": 428309,
+      "enrolled_blocks": 417055,
+      "gap": 73088,
+      "gap_no_candidate": 72289,
+      "multiple_checked": 74261,
+      "open": 314993,
+      "open_checked": 241905,
+      "open_checked_whole_leaf": 189723,
+      "open_complete": 24346,
+      "open_complete_checked": 23832,
+      "open_cycle": 240014,
+      "open_enrolled": 248312,
+      "open_partial_checked": 7668,
+      "open_partial_only": 7953,
+      "open_skipped_only": 0,
+      "parts": 771908,
+      "prior": 456915,
+      "reverse_without_check": 227,
+      "skipped_only": 0
+    },
+    "change_vs_v1": {
+      "checked": 33596,
+      "cycle": 34858,
+      "open_checked": 19102,
+      "direct": 0
+    },
+    "prior": "group_coverage_v1",
+    "gap_outside": 66681,
+    "gap_no_declaration": 6407,
+    "anonymous_rebuild_matches": true,
+    "source_units": "Distinct occurrences in the same 58 normalized books. Group membership gives no direct reading.",
+    "new_direct_readings": 0,
+    "independent_review_required": false,
+    "admitted": false,
+    "formalized": false
+  },
+  "named_layouts_v1": {
+    "schema": "legal-uslm-named-layouts/v1",
+    "prefix": "releases/uslm-119-102-files-v1",
+    "source_commit": "79e88d49593249822cc858603a8f43e309dd2a4f",
+    "merged_code": "56544fd9f7367d1648afd57ac795a78d39670ee5",
+    "lift_pin": "be1bcff81e4d4ba9c001c8ae85f9579e863c3767",
+    "model": {
+      "authenticated_read": false,
+      "file": {
+        "bytes": 24265,
+        "sha256": "a493958bd715cb12da29328a1605a5ef5b5bd3687e3e57519778ff8e2dcdd76b"
+      },
+      "parent_observed": "bdd8897d927e4a5a0b0d9123317ce58a1e6cebc5",
+      "preserved_files": 9620,
+      "repo": "Publicus/legal-ir-autoencoder",
+      "restored": true,
+      "revision": "b3a633acdab94b671346adc67a1056effa1873d9",
+      "type": "model"
+    },
+    "dataset": {
+      "authenticated_read": false,
+      "file": {
+        "bytes": 22211,
+        "sha256": "b4ca14a7208f9ebf20313f62600a5f40170ed6e5624e118cbbee10d8bcff166a"
+      },
+      "parent_observed": "e94cbd051ceda1b699d78675f50a44fcbf73a29e",
+      "preserved_files": 4226,
+      "repo": "Publicus/autoformalization-artifacts",
+      "restored": true,
+      "revision": "55818a3c98e705f291a546b72ebcadc86de50293",
+      "type": "dataset"
+    },
+    "model_guide_revision": "bdd8897d927e4a5a0b0d9123317ce58a1e6cebc5",
+    "dataset_guide_revision": "e94cbd051ceda1b699d78675f50a44fcbf73a29e",
+    "client_revision": "5f1bbcb1d7f1410c440c23e6eb8881c31959ec06",
+    "scripts_revision": "73589317e231674cbd922977a320c066d7b8d938",
+    "data_revisions": {
+      "dataset": "627d0bd77b4e4fa93baf291061126b0d484ac7ca",
+      "model": "3266063f523e1c5ce06251f3c59816bf50b83c36"
+    },
+    "script_sha256": {
+      "readings/v1/downloads.json": "bc40135b7d3617ceb8aba2616e888558ef09d5ba2e93cde49e289004e5180fce",
+      "readings/v1/checkpoint_hub.py": "61a04bafd5f951c7aa4f4ae8daedfb923c27ecaf14ba3c91ff518a06ddea0551",
+      "readings/v1/check_coverage.py": "b4efcc0916e0a9535efbb1100f8434c43522b23535a862920b4556676c35a2ff",
+      "readings/v1/check_examples.py": "9d723a51949ccd387ee5ae4fc8ee5c376921ceefd9b59e08dde0dc3739d4207e",
+      "readings/v1/check_forecast.py": "f5e8dddd00ae760d114fd62ff8cab1a0bf01656d369629da6898a7b974dfe2fa",
+      "readings/v1/check_regeneration.py": "8e8b97b3df514909cc45587a38088c23c319772fee688b7e4038ee6ec434f289",
+      "readings/v1/fit_profiles.py": "af2b897ad226104344ecaf677bb1ab4112fe7f53c55a151b833c6458a24c862c",
+      "readings/v1/use_retrained.py": "2cd5d16e034f255372afa8ca3e6a8c5fb1038679afffb3de8cc980393434d216"
+    },
+    "model_guide_sha256": "79461f37632720a3393ebcc37ea3838eff1e2f4b6a20636bf4121c995a20415a",
+    "dataset_guide_sha256": "0e72d889bb986455264cf42c4069646194019e8d3f3c61e7fe2df8ecc7cf9c5c",
+    "runtime_manifest_sha256": "15bbf790df0a3c5dde9a667c6323555977e6f828afb1b4fc1d6993004893b201",
+    "manifest_sha256": "bc40135b7d3617ceb8aba2616e888558ef09d5ba2e93cde49e289004e5180fce",
+    "downloads": {
+      "all": {
+        "bytes": 1042318234,
+        "declarations": true,
+        "files": 1381,
+        "grouped": true,
+        "library": true,
+        "manifest_sha256": "bc40135b7d3617ceb8aba2616e888558ef09d5ba2e93cde49e289004e5180fce",
+        "profile": "all",
+        "training": true,
+        "verified": true
+      },
+      "small": {
+        "bytes": 15973644,
+        "declarations": false,
+        "files": 75,
+        "library": false,
+        "manifest_sha256": "bc40135b7d3617ceb8aba2616e888558ef09d5ba2e93cde49e289004e5180fce",
+        "profile": "collection",
+        "training": false,
+        "verified": true
+      },
+      "with_training": {
+        "book": "usc01.xml",
+        "bytes": 77825137,
+        "declarations": false,
+        "files": 92,
+        "library": false,
+        "manifest_sha256": "bc40135b7d3617ceb8aba2616e888558ef09d5ba2e93cde49e289004e5180fce",
+        "profile": "collection",
+        "training": true,
+        "verified": true
+      },
+      "reused_identical_v3_files": 1198,
+      "fetched_for_full": 183,
+      "stage": {
+        "built": false,
+        "files": 882,
+        "modules": 522
+      }
+    },
+    "retrievals": [
+      {
+        "aggregate_sha256": "64d96042d0d9ddb5c663bff5838e595af8c30a2e6fac203588fecfc05fff0bb6",
+        "authenticated": false,
+        "bytes": 4455381,
+        "downloaded": true,
+        "files": 70,
+        "repo": "Publicus/legal-ir-autoencoder",
+        "revision": "bdd8897d927e4a5a0b0d9123317ce58a1e6cebc5"
+      },
+      {
+        "aggregate_sha256": "ad348cf7bbbd4fa477556b986f8fccc78b2df624296c5a6df246fef34688745d",
+        "authenticated": false,
+        "bytes": 31705,
+        "downloaded": true,
+        "files": 6,
+        "repo": "Publicus/autoformalization-artifacts",
+        "revision": "e94cbd051ceda1b699d78675f50a44fcbf73a29e"
+      },
+      {
+        "aggregate_sha256": "f9b765e721234cc4c5f1dc272be4a5dfae580375bf83e85a42ae88f699529dce",
+        "authenticated": false,
+        "bytes": 68059686,
+        "downloaded": true,
+        "files": 124,
+        "repo": "Publicus/autoformalization-artifacts",
+        "revision": "627d0bd77b4e4fa93baf291061126b0d484ac7ca"
+      },
+      {
+        "aggregate_sha256": "2489e5bf2365a8f04d4de2024a5b0c47fc84d829e0c22f527e59838b5ced967a",
+        "authenticated": false,
+        "bytes": 184832844,
+        "downloaded": true,
+        "files": 9,
+        "repo": "Publicus/autoformalization-artifacts",
+        "revision": "627d0bd77b4e4fa93baf291061126b0d484ac7ca"
+      }
+    ],
+    "example": {
+      "example_sha256": "e43a0748af597b28da14ab308b4b6b91dcfb04f99ff2249616a290d0cba67763",
+      "id": "usc01.xml:49",
+      "source_sha256": "040822b76cd173480db174768917592221368645273d50ba5009550fce1aeed2",
+      "emitted": {
+        "line": 7,
+        "path": "lean/grouped/reading/USCodeUSLMReading0001.lean",
+        "source_sha256": "c878810ca0ee7d0d8659c10ab3e9ce92e386971b8384e4e41ceb270e54e723be",
+        "term_sha256": "8062f2900979bd7eee691033e9e95cc73b2a6c625a5f5dd59932bce0bb6e2783"
+      },
+      "standalone_sha256": "04f084a0bb74a0c747e3624f48632d748d0f853f224e27a269d63360491eee63",
+      "standalone_lean": "79fb1d26fa5a39385d59fdc48a711a14b0710ca6480271acce99b4d177cea085",
+      "standalone_report": "464f60f0e069258c5b70b5cb3b95204cdf4fc002caee05d9b9e584b4f1a7ed20",
+      "standalone_lean_exit": 0,
+      "exact_forward": true,
+      "exact_reverse": true,
+      "postposed_exact": "usc02.xml:1508"
+    },
+    "negative": {
+      "pre_call_refusal": "usc05.xml:9368",
+      "reason": "fields",
+      "reverse_invalid": "usc05.xml:5607"
+    },
+    "tests": {
+      "reading-basic-01": {
+        "tests": 665,
+        "skipped": 0,
+        "failures": 0,
+        "errors": 0,
+        "sha256": "3e2a9547fc23843ae4c81e8f91423c683b744d3f236d356ca725385a51600510"
+      },
+      "readings-hub-01": {
+        "tests": 1656,
+        "skipped": 0,
+        "failures": 0,
+        "errors": 0,
+        "sha256": "06b5c37cfeaa24a25f729c3677e0a488d410e44b9c2caaebffe80a98c167b960"
+      },
+      "reading-joined-01": {
+        "tests": 1658,
+        "skipped": 0,
+        "failures": 0,
+        "errors": 0,
+        "sha256": "94c06b622b6a7c3ee95b3eea82a92209cb4d0373a6826e7b28e961f679eb773a"
+      }
+    },
+    "paired_replay": {
+      "profiles": 14,
+      "validation_matches": "collection_release_v1.profile_replay",
+      "examples_sha256": "c6b88e53ea75be401e6515ecb4307e4c08da80e60f8e8f411caf52c5704b2f67",
+      "all_heads_sha256": "d3e750b37f68f9f61bb73cb6757e6e720ebec79e05b30ebb56f920a91c60e388",
+      "identical_updates": 28,
+      "train_rows": 106235,
+      "validation_rows": 5942,
+      "both_exact": 5621,
+      "scratch_report_sha256": "a5b1e6a733ffd794d7d2b07820e1f5d9defeb3291b193ae756af52ab684de2a7",
+      "torch": "2.9.1+cpu",
+      "intermediate_tensor_matches": 12,
+      "final_tensor_matches": {
+        "checked": "b0ccea0b07983174bbfc8e2297a008d04ee478e6b58d38a910ff5467cdba3e55",
+        "half": "15744d3774e2d86340360bd9c01d3df423c38cc29d862151105f16945638457c",
+        "matched": "4bafb317d1ac46c1b090cce764a3415237f6bab02616cb4db44570bfa9475eb0"
+      },
+      "all_final_states_match": true,
+      "proof_cache_sha256": "8f38f057e48cedf273ae5adb96264292e83c19dd624ef83d3ed336fd19bd86f0",
+      "matched_local_example_reproduced": true
+    },
+    "forecast": {
+      "batch_size": 64,
+      "checkpoint_sha256": "ae3f9f67ae871f69ad34ef0fcb72ee98fbf57301dfd357097e81ddd2fd4a76f6",
+      "counts": {
+        "aligned": 11326,
+        "aligned_and_reconstructed": 11305,
+        "blocks_with_repetition": 55323,
+        "changed": 0,
+        "comparable": 11359,
+        "forward_generated": 11336,
+        "forward_invalid_or_incomplete_output": 17,
+        "forward_invalid_prediction": 6,
+        "groups": 11359,
+        "operators_equal": 11326,
+        "printed": 11326,
+        "printed_with_wrong_operators": 0,
+        "rechecks": 0,
+        "reconstructed": 11305,
+        "reconstructed_without_alignment": 0,
+        "reverse_generated": 11315,
+        "reverse_invalid_prediction": 21
+      },
+      "lead_subset": "non_anonymous",
+      "lean_checked": false,
+      "legal_gold": false,
+      "legal_meaning_verified": false,
+      "meaning_selected": false,
+      "new_test_set": false,
+      "predictions_sha256": "7524342ea8277fe8a6b0ec9f6aa72053725884f25994ddca9ee498d01e9c90b3",
+      "producers": {
+        "index": "3d6805081ac33add0bc9192498ac2032c53fc9c30181bc80613aec68f988de14",
+        "roundtrip": "b7528f34887816cb31f7edc1034a3373efb848b5423397fef3293a711aaad9f8",
+        "search": "b57fbc75e4c474aece84c82c3518e44abc2903057468ad9f88e5df40f2a2df20",
+        "source": "b4d565fbc3731fb0b0807ca399cb0c46f99acc52fc3d8490910bc19dbd54922d"
+      },
+      "profile": "collection",
+      "roles_predicted": false,
+      "schema": "uslm-enumeration-layouts/v1",
+      "selection": false,
+      "source_profile": "enumeration",
+      "strata_sha256": "743f5b2bfb1bc5db22fb6ab9b9c4d6e9c80b78ecfb15e1783c383045882dce02",
+      "training": false,
+      "weights_sha256": "4bafb317d1ac46c1b090cce764a3415237f6bab02616cb4db44570bfa9475eb0"
+    },
+    "forecast_sha256": "53ce29d541e9c044dc5ff06e1fadf80e34c4f823b919479f707dc3dacf2be004",
+    "replayed_predictions_identical": true,
+    "regenerated_sources": {
+      "imports": 2,
+      "modules": 31,
+      "observations": 11359,
+      "emitted": 11326
+    },
+    "lookup_sha256": "70504abc7b0e48a13055f3d532e4781130e7d148e809c55ec77ae8ca92c4ee5f",
+    "receipt_sha256": "7411cb0035691a118b2da26f4ec5566ffc6bd8ee6de867834a3da63e6de84e33",
+    "native": {
+      "admitted": false,
+      "alternatives": {
+        "comparisons.json": "f67e7c8766f098c1c045f7d2a8392d7b6d874cbc2093664fa6fbd848a2c7d51b",
+        "links.jsonl": "1036a8705ec0cc094a3fbea11be8d3196619ba4f0ea31e76555b1a535d47efc4"
+      },
+      "applicability_verified": false,
+      "axiom_reports": 33987,
+      "binaries": {
+        "lake": "f80f50cbab5322e35bcb0bf88937e22e9d908b5e4e336e83ddfc30eb1506aacf",
+        "lean": "79fb1d26fa5a39385d59fdc48a711a14b0710ca6480271acce99b4d177cea085"
+      },
+      "checkpoint_sha256": "ae3f9f67ae871f69ad34ef0fcb72ee98fbf57301dfd357097e81ddd2fd4a76f6",
+      "counts": {
+        "activation": 1398,
+        "attempted": 11359,
+        "block_occurrences": 54657,
+        "checked": 11326,
+        "common": 11326,
+        "condition_prefix": 173,
+        "continuation": 2984,
+        "cycle_exact": 11305,
+        "named:continuation": 305,
+        "named:definition": 3684,
+        "named:description": 2060,
+        "named:intro": 8961,
+        "named:modal": 7118,
+        "named:qualified": 524,
+        "numbered_readings": 41545,
+        "opaque_lead": 0,
+        "opposite_membership": 2810,
+        "outline_controls": 0,
+        "prior_comparison": 11326,
+        "separated": 10452,
+        "two_connectors": 5104,
+        "unmodeled_tail": 2679
+      },
+      "downloaded_objects_loaded": false,
+      "evidence": [
+        "0f931e8fdd9af569a61fe95530d2a92f956539ef9a5720354cdc81fcde4fbae3",
+        "bd2725b02c004cc5680778273bc961f048e6f36c47d278083cc3bbee13f28d63",
+        "e53da6f8d7431ea3f5c823a3936c7a15057c10897b2a68e8d2dcb602778e1c96"
+      ],
+      "formalized": false,
+      "governing_scope_selected": false,
+      "human_review_required": false,
+      "independent_review_required": false,
+      "index_sha256": "671ec718ff2aadcf3ed7b80965674b0309e99532b85b31278f338d7e8c20ae0b",
+      "items_sha256": "8f38f057e48cedf273ae5adb96264292e83c19dd624ef83d3ed336fd19bd86f0",
+      "layout_predictions_sha256": "7524342ea8277fe8a6b0ec9f6aa72053725884f25994ddca9ee498d01e9c90b3",
+      "layout_summary_sha256": "53ce29d541e9c044dc5ff06e1fadf80e34c4f823b919479f707dc3dacf2be004",
+      "lead_subset": "non_anonymous",
+      "lock_sha256": "a16c4196bbe3e81fcdf79f9f1e48a1e31017acd9a5534a18aabe452854d86d39",
+      "meaning_selected": false,
+      "nominals_sha256": "92481b77f0852e13b5fa37cd90f87297abf5ad11d6780489da80f17fa8106a36",
+      "outcomes": {
+        "fields": 10,
+        "invalid_or_incomplete_output": 17,
+        "invalid_prediction": 6,
+        "reading": 11326
+      },
+      "passed": true,
+      "policy_sha256": "5d881cdc6e749da6aba364b25f44241828094d37eb2748c7746d1e86d31c7e49",
+      "producers": {
+        "ipfs_datasets_py.logic.autoformal.corpus_index": "3d6805081ac33add0bc9192498ac2032c53fc9c30181bc80613aec68f988de14",
+        "ipfs_datasets_py.logic.autoformal.legal_relational_contrast": "53737ac4c477a0c3df36b72cb14eda2a9ddc5f6383b4203e04003436a964e724",
+        "ipfs_datasets_py.logic.autoformal.uscode_definitions": "cb6325e33d5876e487ca0121ce0883d4791625bfb2a6f55459308192afe8aa13",
+        "ipfs_datasets_py.logic.autoformal.uscode_proof_feedback": "cc73d1bba23ccf782e46ff4032bf9766c6115f544a76bcbd4038ec7ef1b09c76",
+        "ipfs_datasets_py.logic.autoformal.uscode_roundtrip": "4bd1977c580a92e4f8aa40eea603c6b01000c785f5e0ea239379afdf1651013b",
+        "ipfs_datasets_py.logic.autoformal.uscode_uslm": "b4d565fbc3731fb0b0807ca399cb0c46f99acc52fc3d8490910bc19dbd54922d"
+      },
+      "profile": "reading",
+      "proof_sha256": "d1da75007fffeb028daa8832ff283d3f8922eb995de8504ff0b9d70f88cf6495",
+      "rebuilt_sha256": "402b3da0f96ba949086786fe95c0939a6ed9e65f62ba3bf162c5fadd6c689de4",
+      "recipe": "reuse",
+      "recipe_checked_on_each_emission": true,
+      "roles_predicted": false,
+      "schema": "legal-uslm-group-readback/v1",
+      "seconds": 278.0083436924033,
+      "semantic_gold": false,
+      "shard_size": 384,
+      "source_semantics_verified": false,
+      "toolchain": "leanprover/lean4:v4.34.1",
+      "training_qualified": false,
+      "weights_sha256": "4bafb317d1ac46c1b090cce764a3415237f6bab02616cb4db44570bfa9475eb0"
+    },
+    "additional_axiom_reports": 33981,
+    "limitations": [
+      "Source grouping is supplied. No new training or qualification on named layouts.",
+      "The paired model predicts structure. Deterministic source roles and earlier finite comparisons supply the alternatives.",
+      "Zero new formalized laws are claimed. Applicability and scope remain open."
+    ],
+    "meaning_selected": false,
+    "legal_gold": false,
+    "independent_review_required": false,
+    "provider_calls": 0,
+    "admitted": false,
+    "formalized": false
+  },
+  "public_group_build_v3": {
+    "additional_readers": 4,
+    "admitted": false,
+    "anonymous_download_replay": true,
+    "audited_sources": 821,
+    "axiom_reports": 294732,
+    "binaries": {
+      "lake": "f80f50cbab5322e35bcb0bf88937e22e9d908b5e4e336e83ddfc30eb1506aacf",
+      "lean": "79fb1d26fa5a39385d59fdc48a711a14b0710ca6480271acce99b4d177cea085"
+    },
+    "clean_build": true,
+    "client_revision": "bdc1fea560fa54d4dabc88ffc19769c61ad5e3ae",
+    "client_sha256": "4a83fdc1cf94adecd4a8b6f761220365672993004da0c84a885b0fef77b2b25e",
+    "compiled_object_reuse": false,
+    "coverage": "239 base modules plus USCodeItems, 250 grouped modules and the import root",
+    "download_manifest_sha256": "59505b6c027b19bb83181409ede6bee5c843420d21a3b2479b2252b8610b175f",
+    "downloaded_objects_loaded": false,
+    "elapsed_seconds": 4140.485049558105,
+    "execution_input_count": 579,
+    "formalized": false,
+    "joint_status": 0,
+    "legal_meaning_verified": false,
+    "meaning_selected": false,
+    "modules": 491,
+    "observed_words": {
+      "collection": 43030,
+      "enumeration": 4913,
+      "list": 33791,
+      "tree": 12040
+    },
+    "original_receipt_sha256": "813262e79e0f2c6326668cbb938cf9b7e404f21fbe26e427163ce8864cadd8bc",
+    "passed": true,
+    "prior_statements_proved_true": false,
+    "process_record_published": false,
+    "process_sha256": "4560e1033a1682024a0b5a1825ae97ae2f9a2570309ec643ac808a45fbc65875",
+    "project_revision": "5c5ec29dedeee5367d35f029de8a939d7d68d8dc",
+    "proof_authority": false,
+    "provider_calls": 0,
+    "readers": [
+      "USCodeUSLMList0001",
+      "USCodeUSLMTree0001",
+      "USCodeUSLMEnumeration0001",
+      "USCodeUSLMCollection0001"
+    ],
+    "receipts": {
+      "collection": "5d78201387b2374c3b072f8755d9582f2eabb61f1b6f16642eabe2b72d318708",
+      "enumeration": "424ccf125fa4e3d81dd0ead64834daca886ed42e6534c3e143a567a6d75e7f53",
+      "list": "d8cc874e1a8745fbcd6ba8933573a1ce0e9c9eefe3858007191da102efcb7c62",
+      "tree": "ebb767dfc2d7c836450d93661f0a3b966c9c2487e0195654bb5fab647867af0c"
+    },
+    "review_required": false,
+    "schema": "uslm-public-project-replay/v1",
+    "sources_scope": "Build inputs with four separate readers. The audit also checks the 242 other reader sources.",
+    "sources_sha256": "7efd8fe7ce39c0677f32fbcc8c4768ddc9f146ea5d6b53adc30433dedeb06856",
+    "stdout_sha256": "b84568c5f1b4247db0561bf6cf8d22651b53aebb437e498679d5e32a807ee93a",
+    "toolchain": "leanprover/lean4:v4.34.1",
+    "training_eligible": false,
+    "versions": {
+      "lake": "Lake version 5.0.0-src+5045d00 (Lean version 4.34.1)",
+      "lean": "Lean (version 4.34.1, aarch64-unknown-linux-gnu, commit 5045d0056413266e57c625dcd7c365b10e377c52, Release)"
+    },
+    "warning_counts": {
+      "deprecated_syntax": 2,
+      "unused_names": 152
+    },
+    "warnings": 154,
+    "words_sha256": "0934950590b0ffea5ad1456b1d7e9bbb5a85458a8463ea52b19bfd5176d6a532",
+    "prefix": "releases/uslm-119-102-files-v1/evidence/group-project/v3",
+    "dataset": "Publicus/autoformalization-artifacts",
+    "replay_sha256": "8698a57e58ed3fd52f740200469267f57d933961714e4231247ee498f6c9fd60",
+    "audit_sha256": "300cc9a8b888a80873ceb5a24523562860cdc7e35a37572ba6f7a810ac94b538",
+    "guide_revision": "26c8ecb806b87590f1ecec7ed0e183203e654877",
+    "guide_sha256": "43e55d010f758d5df71fd52980215ef7b5c5cf619df6646961b6829bd10cb8cd",
+    "retrieval": [
+      {
+        "aggregate_sha256": "63ebe3b4bee8b4e628c82f889716432790805da2eb00258ca0f4384ad1316c30",
+        "authenticated": false,
+        "bytes": 117786114,
+        "downloaded": true,
+        "files": 11,
+        "repo": "Publicus/autoformalization-artifacts",
+        "revision": "9e92cf07cfce16fe0fb79d1594cd99bba6a433b6"
+      },
+      {
+        "aggregate_sha256": "842a70312a2acdc18cc57535d5a70e9e89fe10712771ac152ee08a19023ea024",
+        "authenticated": false,
+        "bytes": 7011,
+        "downloaded": true,
+        "files": 1,
+        "repo": "Publicus/autoformalization-artifacts",
+        "revision": "26c8ecb806b87590f1ecec7ed0e183203e654877"
+      }
+    ],
+    "client_audit": {
+      "axiom_reports": 294732,
+      "checked_sources": 821,
+      "lean_executed_by_audit": false,
+      "meaning_selected": false,
+      "passages": {
+        "collection": 43030,
+        "enumeration": 4913,
+        "list": 33791,
+        "tree": 12040
+      },
+      "transcript_matches": true,
+      "words_sha256": "0934950590b0ffea5ad1456b1d7e9bbb5a85458a8463ea52b19bfd5176d6a532"
+    },
+    "transcript_coverage": "239 base modules, USCodeItems, 250 grouped modules and the import root with four additional readers. Before the named-layout extension."
+  },
   "group_coverage_v1": {
     "schema": "legal-uslm-group-coverage/v1",
     "root": "releases/uslm-119-102-files-v1/evidence/coverage/v1",

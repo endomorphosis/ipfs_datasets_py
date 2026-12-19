@@ -1607,6 +1607,17 @@ process fixture and establish no new native or statutory result.
 
 ## USLM 119-102
 
+[Use the named layout reader](guides/uscode_source_coordinates.md#decode-a-list-with-a-printed-lead)
+for lists with an operative lead or postposed cue. The v4 profile
+keeps the same 14 model checkpoints. The [public walkthrough](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/bdd8897d927e4a5a0b0d9123317ce58a1e6cebc5/releases/uslm-119-102-files-v1/readings/v1/README.md)
+and [ordinary Lean files](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/e94cbd051ceda1b699d78675f50a44fcbf73a29e/releases/uslm-119-102-files-v1/readings/v1/README.md)
+cover inference, training and reproduction. The 11,326 checked
+declarations reuse a separate deterministic role binding. The model
+does not predict the binding. Of 771,908 parts, 73,088 remain outside
+both the earlier direct and structural index and the checked groups.
+Use `group_coverage_v2` for the next source pass. Keep `public_group_build_v3`
+separate from the v4 project.
+
 [Count source parts before adding a new decoder](guides/uscode_source_coordinates.md#audit-group-coverage-by-source-part).
 The 58 v3 coverage tables reproduce from an anonymous download. Use
 the lead coordinate in each edge to inspect a saved group. Do not sum

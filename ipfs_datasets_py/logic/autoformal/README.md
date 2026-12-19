@@ -40,8 +40,8 @@ retains multiple matches and does not use old flags as labels.
 
 ## Self-supervised U.S. Code formalization
 
-[Download a pretrained model, generate Lean and reconstruct the wording](docs/guides/uscode_source_coordinates.md#train-and-decode-with-the-collection-release).
-The [CPU walkthrough](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/512a7ad0b7fffae08f9ef8c6e5ceb240b6680084/releases/uslm-119-102-files-v1/collection/v1/README.md)
+[Download a pretrained model, generate Lean and reconstruct the wording](docs/guides/uscode_source_coordinates.md#decode-a-list-with-a-printed-lead).
+The [CPU walkthrough](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/bdd8897d927e4a5a0b0d9123317ce58a1e6cebc5/releases/uslm-119-102-files-v1/readings/v1/README.md)
 covers inference, fine-tuning and resuming across 14 profiles.
 It includes a full training replay for `collection`. The [dataset](https://huggingface.co/datasets/Publicus/autoformalization-artifacts)
 contains the plain Lean source tree, example pairs and reproducible

@@ -1029,6 +1029,83 @@ variant. Compare tensor digests separately from timestamped receipts.
 See [the observations](../TRAINING_HISTORY.md#placing-the-boundary-in-anonymous-groups)
 for the limits of the evidence.
 
+## Decode a list with a printed lead
+
+Start with the [CPU walkthrough](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/bdd8897d927e4a5a0b0d9123317ce58a1e6cebc5/releases/uslm-119-102-files-v1/readings/v1/README.md)
+or inspect the [plain files and their schema](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/e94cbd051ceda1b699d78675f50a44fcbf73a29e/releases/uslm-119-102-files-v1/readings/v1/README.md).
+In the [Title 1 example](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/7d036b50940ae6ec1e46ffb8e627c1674798f54e/releases/uslm-119-102-files-v1/readings/v1/usc01-49)
+you can compare the six lines, their predicted constructor, the standalone Lean
+file and the reverse prediction without extracting an archive.
+
+Use the v4 downloader in a new directory. Its `collection` checkpoint
+is unchanged. `reading` is the index of named groups. It shares the
+same model as anonymous groups. From the activated shell and variables
+in the walkthrough, fetch the first book and the saved declaration.
+
+```bash
+python "$CLIENT" --out "$ROOT" --sha256 "$MANIFEST" --profile collection \
+  --saved-reading usc01.xml:49 --book usc01.xml
+python -m "$RT" --model-dir "$ROOT" --profile collection roundtrip \
+  --enumeration-layout usc01.xml:49 --lean-out layout.lean > cycle.json
+python -m "$RT" --model-dir "$ROOT" --profile collection decode --input-file layout.lean
+python -m "$RT" --model-dir "$ROOT" --profile collection decode --saved-reading usc01.xml:49
+```
+
+The first prediction starts from the book, the next from the standalone
+file and the last from [line 7 of the checked shard](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/7d036b50940ae6ec1e46ffb8e627c1674798f54e/releases/uslm-119-102-files-v1/lean/grouped/reading/USCodeUSLMReading0001.lean#L7).
+The book coordinate identifies a block, not a citation. The two text
+hashes distinguish the original grouping from the one-space indentation
+supplied to the decoder. The first and any resumed parent line start
+at column zero. For this example all three texts match. The standalone
+file also passed a separate Lean 4.34.1 check.
+
+On a verified v4 download you can read a term without running the model.
+
+```python
+from ipfs_datasets_py.logic.autoformal import uscode_roundtrip as rt
+
+item = rt.read_published_group(root, "reading", "usc01.xml:49")
+if item["term"] is not None:
+    print(item["declaration"]["line"], item["connector_options"])
+else:
+    print(item["outcome"])
+```
+
+Keep the source ID in the download command aligned with the lookup.
+For `usc02.xml:1508` the operative cue appears after the last child.
+For `usc05.xml:9368` a field mismatch leaves no declaration and CLI
+decoding exits before model inference. For `usc05.xml:5607` the
+declaration exists, but the model failed the reverse pass. The v4
+walkthrough reproduces forecast, source regeneration and part coverage
+separately. See [the training record](../TRAINING_HISTORY.md#named-uslm-layouts)
+for the limits of the transfer.
+
+### Recount v4 occurrences
+
+Use the full v4 selection with the original [prior table](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/7d036b50940ae6ec1e46ffb8e627c1674798f54e/releases/uslm-119-102-files-v1/evidence/coverage/v1/prior.tsv)
+and a fresh output directory. Add `include_readings=True` to the
+[coverage call](#audit-group-coverage-by-source-part). The
+[58 v2 tables](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/7d036b50940ae6ec1e46ffb8e627c1674798f54e/releases/uslm-119-102-files-v1/evidence/coverage/v2) count 417,224 distinct
+parts in checked groups. They include 413,919 in groups with exactly
+recovered wording and 74,261 in multiple checked groups.
+
+| Parts outside the earlier direct and structural index | V3 | V4 |
+| --- | ---: | ---: |
+| With a checked enclosing group | 222,803 | 241,905 |
+| Linked but without any checked group | 25,509 | 6,407 |
+| No group link | 66,681 | 66,681 |
+
+These 314,993 parts have the same denominator in both versions.
+V4 reached 19,102 more of them. The 73,088 remaining parts and the
+unresolved meanings inside checked groups still need attention. The
+direct count remains 354,649. Do not add 11,326 named groups to 4,913
+earlier enumeration successes as if their inputs were disjoint.
+
+See `named_layouts_v1` and `group_coverage_v2` in the
+[evidence catalog](../../../../../docs/autoformalization/evidence/legal-ir-uslm-119-102.json).
+The [earlier project transcript](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/26c8ecb806b87590f1ecec7ed0e183203e654877/releases/uslm-119-102-files-v1/evidence/group-project/v3/README.md)
+covers the separate 491-module v3 build.
+
 ## Audit group coverage by source part
 
 Use the [public 58-book index and replay commands](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/96ae41d76ab550cb2440db0962285930da1cffb9/releases/uslm-119-102-files-v1/evidence/coverage/v1/README.md)

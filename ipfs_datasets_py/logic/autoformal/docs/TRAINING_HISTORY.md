@@ -659,6 +659,63 @@ and 28 small update files matched byte for byte. Profiles overlap.
 See [the commands](guides/uscode_source_coordinates.md#train-and-decode-with-the-collection-release)
 and `collection_release_v1` in the [catalog](../../../../docs/autoformalization/evidence/legal-ir-uslm-119-102.json).
 
+### Named USLM layouts
+
+The earlier segmented enumeration model produced checked terms for
+4,913 named layouts. We tested whether the frozen `collection` model
+could carry their structure without predicting normative roles. We
+kept the original lead, indented the supplied children by one space
+and preserved a resumed parent as a final unindented line. No new
+weights or targets entered this transfer. These are public corpus
+observations, including previously exposed examples. The split labels
+fix batches. They do not define another blind holdout.
+
+| Stage | Count |
+| --- | ---: |
+| Named layouts attempted | 11,359 |
+| Invalid or incomplete output | 17 |
+| Invalid prediction | 6 |
+| Field mismatch after generation | 10 |
+| Aligned terms checked in Lean | 11,326 |
+| Exact normalized cycles among checked terms | 11,305 |
+
+Of 11,336 forward generations, 11,315 also generated a reverse
+prediction. The 10 mismatched terms were never substituted into the
+checked index. For 21 aligned terms the reverse prediction failed.
+The [replay](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/bdd8897d927e4a5a0b0d9123317ce58a1e6cebc5/releases/uslm-119-102-files-v1/readings/v1/README.md#rebuild-the-named-layout-cache) reproduced every prediction
+byte, all 31 new Lean files, two shared imports, the declaration index
+and all 58 part tables. The newer runtime hashes differ from the
+original producers. The [source guide](guides/uscode_source_coordinates.md#decode-a-list-with-a-printed-lead)
+shows the invocation and the failed examples.
+
+The source reader binds 3,684 definitional, 7,118 modal and 524 qualified
+layouts to 41,545 conditional alternatives. It retains both connector
+choices on 5,104 groups. Of 2,984 checked resumptions, 305 have a cue in
+the resumed text. In the other 2,679 the tail is preserved with its
+effect still open. The finite comparisons previously recorded a
+separating observation for 10,452 groups, activation differences for
+1,398 and opposite membership for 2,810. The categories overlap.
+These measurements do not choose a governing interpretation.
+
+The first pilot used string operations in the statement proof and
+failed the axiom check. The next reader lacked two grammar helpers.
+The corrected pilot bound the printed terms in the theorem and
+checked slicing in the executable Lean reader. The first full launch
+failed while serializing the run design. The corrected 30-shard run
+took 278.01 seconds of reported native time and had 33,987 empty
+axiom reports, including six shared with earlier imports. Keep
+this run distinct from a whole-project build.
+
+The public v4 package also reproduced the earlier 14-profile scores
+(5,621 of 5,942 validation pairs exact in both directions), all
+28 head updates and the two six-stage `collection` fits plus three
+final states. One extra forecast invocation rejected a noncanonical
+input path. Using an absolute normalized directory kept the file
+check intact. The first local training check incorrectly expected 12
+top-level runs. The saved report has two runs and six matched stages
+per run. Checking that structure and loading the reproduced weights
+gave the expected forward file and reverse wording.
+
 ### Repeating the public paired model checks
 
 The [grouped client](guides/uscode_source_coordinates.md#run-a-saved-group-or-create-a-new-lean-file)

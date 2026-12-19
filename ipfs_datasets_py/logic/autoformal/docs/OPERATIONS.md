@@ -106,7 +106,7 @@ local copies. Archival does not grant approval for training or legal use.
 
 ### Stage a finished U.S. Code release
 
-For the current plain-file client see [the collection release](guides/uscode_source_coordinates.md#train-and-decode-with-the-collection-release).
+For the v4 client see [the named layout release](guides/uscode_source_coordinates.md#decode-a-list-with-a-printed-lead).
 Pin the client, manifest and payload revisions together. For a new
 release, verify anonymous restoration, both inference directions,
 continued training and the recorded source lookups in a fresh directory.
