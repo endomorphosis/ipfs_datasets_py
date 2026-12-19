@@ -141,12 +141,19 @@ def _quoted_mask(text: str, *, include_unclosed: bool = True) -> bytearray:
     diagnoses. An unmatched opening quote is conservatively masked to the end;
     this helper does not attest that quotations themselves are well formed.
     Use include_unclosed=False when a complete quoted span is required.
+    A backslash escapes the next character, so paired backslashes leave a
+    following quote available as a delimiter.
     """
     mask = bytearray(len(text))
     closing, start = None, None
+    escaped = False
     pairs = {'"': '"', "“": "”", "‘": "’", "'": "'"}
     for index, character in enumerate(text):
-        if index and text[index - 1] == "\\":
+        if escaped:
+            escaped = False
+            continue
+        if character == "\\":
+            escaped = True
             continue
         before = text[index - 1] if index else ""
         after = text[index + 1] if index + 1 < len(text) else ""

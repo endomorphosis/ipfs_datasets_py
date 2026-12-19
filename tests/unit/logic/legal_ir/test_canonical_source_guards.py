@@ -76,3 +76,24 @@ def test_fronted_condition_guard_binds_only_the_adjacent_source_span(text, actor
     assert has_unrepresented_condition_direction(
         text, support_span=(start, len(text)), field_spans={}, conditions=(),
     ) is blocked
+
+
+@pytest.mark.parametrize(("quote", "close"), [('"', '"'), ("'", "'"), ("“", "”")],
+                         ids=("double", "single", "curly"))
+@pytest.mark.parametrize("backslash_count", [2, 4])
+def test_closed_quotation_cannot_hide_a_following_attributed_norm(quote, close, backslash_count):
+    escaped_close = "\\" + close
+    backslashes = "\\" * backslash_count
+    quoted = (
+        f"{quote}An escaped {escaped_close} delimiter. "
+        f"The clerk told the custodian that they must file notice{backslashes}{close}"
+    )
+    source = f"The title reads {quoted}. The officer informed the registrar that she may retain record."
+
+    result = analyze_canonical_source(source)
+
+    assert result["requires_clarification"] is True
+    diagnostic, = result["diagnostics"]
+    assert diagnostic["pronoun"] == "she"
+    assert source[diagnostic["start"]:diagnostic["end"]] == "she"
+    assert diagnostic["competing_participants"] == ["The officer", "the registrar"]

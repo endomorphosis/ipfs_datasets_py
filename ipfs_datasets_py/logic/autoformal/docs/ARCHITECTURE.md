@@ -1263,6 +1263,12 @@ same limit on a continuation line against the preceding parsed duty
 span. A full stop or a blank line separates that check from the
 earlier duty. Quoted document titles retain their literal text.
 
+The shared source guard counts consecutive backslashes before a quote.
+Pairs leave the delimiter active. An unpaired backslash escapes it.
+This keeps later normative clauses outside a closed title and makes
+the reconstruction comparison detect spelling or spacing changes inside
+the complete quoted title.
+
 The [source-withheld renderer](../../legal_ir/canonical_decompiler.py)
 checks generated prose for hidden clauses, negated actors, reassigned
 modal heads and additional operative statements. Both rendering profiles

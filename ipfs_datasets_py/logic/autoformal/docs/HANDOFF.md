@@ -14784,3 +14784,13 @@ The rich arm lacks a verified complete observation in this run. The host did not
 The release coordinator evaluates the current signed review at the selected clock and replays the archived review at its original clock using the same trust and dependency inputs. It rejects clock rollback and attaches the archived conditional evidence only when the original provenance, proof profiles and corpus rows still match. The original archive stays distinct from the current review observation.
 
 Local qualification covered 32 distinct cases, including signed fictional physical replay in both grouping orders, clock rollback, and archive pin and proof-profile checks. The fixture used an authored archive projection. Live Lean compilation and statutory review remain pending for this change.
+
+### Preserve role boundaries in admission, reconstruction and benchmark scoring
+
+A generated provision assembly can accompany independent review in V2 and V3. It cannot supply the independent process evidence required for the provision, its governing definition or a cross-reference use. The signed fictional controls also verify permitted-use dispatch, revocation and target-tamper refusal.
+
+The shared source guard distinguishes closing quotation marks after paired backslashes from escaped interior marks. This preserves quoted text during reconstruction checks and keeps subsequent normative clauses visible to source diagnostics.
+
+External benchmark scoring excludes counterexample observations from proof-declaration collection. Witness variables cannot supply a missing declaration or contradict an actual declaration. Scenario equivalence is measured independently.
+
+Local baseline qualification reproduced 26 failures across the three owners. Local software qualification remains separate from independent statutory review, Lean proof validation and measured model quality.

@@ -2541,6 +2541,37 @@ def test_release_review_replay_cannot_replace_independent_meaning_evidence(
 
 
 @pytest.fixture(scope="module")
+def reviewed_provision_assembly_report(tmp_path_factory):
+    from types import SimpleNamespace
+
+    from ipfs_datasets_py.logic.autoformal import corpus_norm_definition_adapter as owner
+    from tests.unit.logic.autoformal import test_corpus_norm_definition_adapter as assembly_fixture
+
+    operands, options, _ = assembly_fixture.provision_assembly_inputs.__wrapped__(
+        SimpleNamespace(param="direct"), tmp_path_factory)
+    report = owner.assemble_reviewed_provision_v1(*operands, **options)
+    assert report["schema"] == owner.REVIEWED_PROVISION_SCHEMA
+    assert len(report["units"]) == 3
+    assert report["unmapped_statute_blocks"] and not any(report["authority"].values())
+    return report
+
+
+@pytest.mark.parametrize("domain", ("v2", "v3"))
+@pytest.mark.parametrize("placement,blocker", [
+    ("sole-review-attachment",
+     "whole_body_and_independent_process_evidence_required_for_each_review_obligation"),
+    ("definition-use", "definition_or_cross_reference_process_evidence_missing_or_changed"),
+    ("supplemental", None),
+])
+def test_reviewed_provision_assembly_requires_independent_meaning_evidence(
+        sibling, v2_saved, mixed_case, reviewed_provision_assembly_report, domain, placement, blocker):
+    case = cloned(v2_saved[0]) if domain == "v2" else mixed_case
+    raw = (norm._wire(reviewed_provision_assembly_report) if domain == "v2" else
+           json.dumps(reviewed_provision_assembly_report, indent=1).encode("utf-8-sig"))
+    _assess_review_attachment(sibling, case, domain, "reviewed-provision-assembly", raw, placement, blocker)
+
+
+@pytest.fixture(scope="module")
 def short_release_cli_receipt(tmp_path_factory):
     from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_lake_v2 as wire
     from tests.unit.logic.autoformal import test_corpus_release_cli as release_fixture

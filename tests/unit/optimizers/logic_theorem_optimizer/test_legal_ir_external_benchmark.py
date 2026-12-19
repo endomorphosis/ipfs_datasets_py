@@ -2108,3 +2108,34 @@ def test_declarations_agree_across_simultaneous_proof_aliases(conflict):
     [result] = evaluate_external_legal_expert_benchmark([packet], [prediction]).packet_results
     assert result.accepted is (not conflict)
     assert ("conflicting_proof_obligation_declaration" in result.block_reasons) is conflict
+
+
+@pytest.mark.parametrize("variable", ("obligation_id", "proof_obligations", "proof_obligation_ids"))
+@pytest.mark.parametrize("declared", (False, True), ids=("scenario-only", "genuine-declaration"))
+def test_external_benchmark_keeps_scenario_variables_out_of_proof_declarations(variable, declared):
+    from dataclasses import replace
+
+    packet, control = _packets()
+    first, second = packet.required_proof_obligation_ids
+    reference = packet.to_dict()["reference_ir"]
+    reference["rules"][0]["proof_obligation_ids"] = [second]
+    assignment = {variable: first}
+    if declared:
+        # This variable belongs to the scenario and says nothing about the
+        # statement in the genuine proof report.
+        assignment["statement"] = "The applicant filed notice."
+    reference["counterexamples"] = [{"assignment": assignment, "violates": first}]
+    packet = replace(packet, reference_ir=reference)
+    prediction = _prediction(packet)
+    if not declared:
+        del prediction["proof_obligations"][0]
+
+    report = evaluate_external_legal_expert_benchmark([packet, control], [prediction, _prediction(control)])
+    result, retained = report.packet_results
+    assert retained.accepted
+    assert result.detail["semantic_equivalence"]["scores"]["counterexample_equivalence"] == 1.0
+    assert result.accepted is declared
+    assert result.scores["proof_obligations"] == (1.0 if declared else 0.5)
+    assert result.detail["proof_obligations"]["missing"] == ([] if declared else [first])
+    assert result.block_reasons == (() if declared else ("missing_required_proof_obligation",))
+    assert report.to_dict()["measured_validity"]["consistent_accepted_measured_packet_count"] == (2 if declared else 1)
