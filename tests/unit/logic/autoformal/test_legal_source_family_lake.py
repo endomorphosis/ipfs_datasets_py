@@ -3913,7 +3913,7 @@ def test_lean_logic_library_covers_theorem_queries_and_packaging():
         assert not scope
     queries = [line.removeprefix("#print axioms ") for line in sources["Tests/Axioms.lean"].splitlines()
                if line.startswith("#print axioms ")]
-    assert len(queries) == len(set(queries)) >= 394 and expected <= set(queries)
+    assert len(queries) == len(set(queries)) >= 435 and expected <= set(queries)
     patterns = tomllib.loads((root / "pyproject.toml").read_text())["tool"]["setuptools"]["package-data"]
     dist = (root / "MANIFEST.in").read_text().splitlines()
     setup = (root / "setup.py").read_text().splitlines()
@@ -3942,6 +3942,10 @@ def test_lean_logic_library_covers_theorem_queries_and_packaging():
     ("DescriptionTDFOL", "(.here :: liftVars js) k", "(liftVars js) k"),
     ("DescriptionTDFOL", "i [] (n+1))", "i [] n)"),
     ("DescriptionTDFOL", "inclusion d (.not c)", "inclusion d c"),
+    ("USCode/Definition", "inclusion p.concept (.name h)", "inclusion (.name h) p.concept"),
+    ("USCode/Definition", ".bothOf (← readAtom x) (← readAtom y)", ".eitherOf (← readAtom x) (← readAtom y)"),
+    ("USCode/DefinitionText", "if shall then \" shall not include ", "if shall then \" shall include "),
+    ("USCode/DefinitionText", "q = r ∧ encode r = code", "r = r ∧ encode r = code"),
     ("USCode/Ground", "| .permission => .permissible", "| .permission => .obligatory"),
     ("USCode/Ground", "then some (render r shall) else none", "then some (render r false) else none"),
     ("TDFOL", "offset ≤ n ∧ p w", "offset < n ∧ p w"),
@@ -3985,7 +3989,7 @@ def test_lean_logic_library_native_checks(module, old, new):
     goals = [line.split()[-1] for line in files[source].splitlines() if line.startswith("#print axioms ")]
     observed, problems, clean = corpus._empty_axiom_observations(
         result.stdout, result.stderr, goals, source_overrides=dict.fromkeys(goals, source))
-    assert clean and not problems and len(observed) == len(goals) >= 394, (problems, result.stdout, result.stderr)
+    assert clean and not problems and len(observed) == len(goals) >= 435, (problems, result.stdout, result.stderr)
 
 
 def test_lean_logic_library_has_named_examples_for_the_current_catalog():

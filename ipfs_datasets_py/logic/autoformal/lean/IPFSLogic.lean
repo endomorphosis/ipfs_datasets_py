@@ -33,3 +33,5 @@ import IPFSLogic.Dependent
 import IPFSLogic.Finite
 import IPFSLogic.USCode.Feedback
 import IPFSLogic.DescriptionTDFOL
+import IPFSLogic.USCode.Definition
+import IPFSLogic.USCode.DefinitionText
