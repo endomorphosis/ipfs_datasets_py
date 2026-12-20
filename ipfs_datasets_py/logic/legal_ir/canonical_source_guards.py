@@ -28,6 +28,7 @@ _APPROVAL_REQUIREMENT = re.compile(
 
 _CONDITION_HEAD = r"(?:if|when(?:ever)?|where|provided\s+that)"
 _SCOPE_LIMIT_HEAD = r"(?:in\s+the\s+absence\s+of|insofar\s+as|to\s+the\s+extent)\b(?=\s+\S)"
+_EXCEPTING_HEAD = r"excepting\b(?=\s+\S)"
 _SAVE_FOR_HEAD = r"save[^\S\r\n]+for\b(?=\s+\S)"
 _SAVE_FOR_VERB_MODIFIERS = r"(?:(?:not|also|only|then|instead|\w+ly)\s+)*"
 _SAVE_FOR_LEADING_VERB = re.compile(rf"\s*{_SAVE_FOR_VERB_MODIFIERS}", re.IGNORECASE)
@@ -67,7 +68,7 @@ _UNREPRESENTED_CONDITION = re.compile(
     # Other exception cues can be ordinary words outside a fronted clause.
     r"|\b(?P<fronted_restriction>whether\s+or\s+not|save\s+(?:if|when(?:ever)?|where)"
     r"|(?:barring|absent)(?=\s+\S))\b"
-    rf"|\b(?P<save_for>{_SAVE_FOR_HEAD})"
+    rf"|\b(?P<save_for>{_SAVE_FOR_HEAD})|\b(?P<excepting>{_EXCEPTING_HEAD})"
     # A comma is optional before a determiner-led subject in an alternative.
     r"|(?:\A|(?<=[.!?;]))[^\S\r\n]*otherwise\b"
     r"(?=[^\S\r\n]*,|[^\S\r\n]+(?:the|an?|any|each|every)\b)"
@@ -75,7 +76,7 @@ _UNREPRESENTED_CONDITION = re.compile(
     re.IGNORECASE,
 )
 _WRAPPED_SCOPE_LIMIT = re.compile(
-    rf"[^\S\r\n]*(?:,[^\S\r\n]*)?(?:\r\n?|\n)[^\S\r\n]*(?:{_SCOPE_LIMIT_HEAD}|{_SAVE_FOR_HEAD})",
+    rf"[^\S\r\n]*(?:,[^\S\r\n]*)?(?:\r\n?|\n)[^\S\r\n]*(?:{_SCOPE_LIMIT_HEAD}|{_SAVE_FOR_HEAD}|{_EXCEPTING_HEAD})",
     re.IGNORECASE,
 )
 _DETACHED_NECESSITY_TAIL = re.compile(
@@ -85,7 +86,8 @@ _DETACHED_NECESSITY_TAIL = re.compile(
 _WRAPPED_EXCLUSIVE_SCOPE = re.compile(
     r"(?:\A|(?<=[.!?;\r\n]))[^\S\r\n]*"
     rf"(?P<scope>{_EXCLUSIVE_PREFIX}[^\S\r\n]+[^,;.!?\r\n]+|{_EXCLUSIVE_SUFFIX}"
-    rf"|(?P<save_for>{_SAVE_FOR_HEAD})[^\S\r\n]+[^,;.!?\r\n]+)"
+    rf"|(?P<save_for>{_SAVE_FOR_HEAD})[^\S\r\n]+[^,;.!?\r\n]+"
+    rf"|(?P<excepting>{_EXCEPTING_HEAD})[^\S\r\n]+[^,;.!?\r\n]+)"
     r"[^\S\r\n]*,[^\S\r\n]*(?:\r\n?|\n)[^\S\r\n]*",
     re.IGNORECASE,
 )
@@ -300,7 +302,7 @@ _CALENDAR_ITEM = (
     r"(?:the\s+)?(?:day|date)\s+of\s+(?:notice|service|filing|receipt|delivery))\b"
 )
 _DAY_LIST = re.compile(
-    r"\b(?P<prefix>(?:except(?:\s+for)?|other\s+than|excluding|including|"
+    r"\b(?P<prefix>(?:except(?:ing|\s+for)?|other\s+than|excluding|including|"
     r"(?:exclusive|inclusive)\s+of|not\s+(?:counting|including)|counting)\s+)?"
     + _CALENDAR_ITEM
     + r"(?:(?:\s*,\s*(?:(?:and|or)\s+)?|\s+(?:and|or)\s+)" + _CALENDAR_ITEM + r")*"
@@ -696,6 +698,8 @@ def _condition_cue_is_quoted(match: re.Match, quoted: bytearray) -> bool:
         groups = ("exclusive_prefix",)
     elif match["save_for"] is not None:
         groups = ("save_for",)
+    elif match["excepting"] is not None:
+        groups = ("excepting",)
     else:
         return any(quoted[match.start():match.end()])
     return any(any(quoted[match.start(group):match.end(group)]) for group in groups)
@@ -748,6 +752,13 @@ def has_unrepresented_condition_direction(
     for match in matches:
         start, end = match.span()
         if match["additive"] is not None or _condition_cue_is_quoted(match, quoted):
+            continue
+        if (match["excepting"] is not None and subject is not None
+                and subject[0] <= start < subject[1]
+                and source_text[subject[0]:start].strip().casefold() in {"", "the", "a", "an"}
+                and not any(separator.group() == "," and not quoted[separator.start()]
+                            for separator in _CLAUSE_BOUNDARY.finditer(source_text, end, subject[1]))):
+            # An adjectival actor such as "the excepting party" stays a literal.
             continue
         if match["necessity_tail"] is not None and any(
             upper <= start and not source_text[upper:start].strip(" ,;\t\r\n")

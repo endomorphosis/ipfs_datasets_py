@@ -1872,6 +1872,8 @@ def test_official_v2_typed_response_assessment_requires_independent_pins(
     "bare", "xml-delivery", "stale-packet", "stale-subject", "wrong-dependency",
     "wrong-ordinal", "mixed-preparation", "changed-return", "duplicate-return", "existing-output",
     "template-bare", "template-xml-delivery", "template-ordinal", "template-changed-packet", "template-existing-output",
+    "direct-xml-delivery", "direct-stale-preparation-file",
+    "template-direct-xml-delivery", "template-direct-stale-preparation-file",
 ])
 def test_record_official_response_from_exact_return_files(
     owner, official_v2_signed_typed_data, tmp_path, case,
@@ -1910,6 +1912,22 @@ def test_record_official_response_from_exact_return_files(
             "source_custody_sha256": "3" * 64, "review_inputs_sha256": "4" * 64,
             "packet": packet,
         })
+    if case in {
+        "direct-xml-delivery", "direct-stale-preparation-file",
+        "template-direct-xml-delivery", "template-direct-stale-preparation-file",
+    }:
+        documents["preparation"] = canonical({
+            "schema": "legal-olrc-uslm-source-review-preparation/v1", "preparation": preparation,
+        })
+        documents["packet"] = canonical({
+            "schema": "legal-olrc-uslm-source-review-packet-delivery/v1",
+            "source_preparation_file_sha256": sha(documents["preparation"]),
+            "source_preparation_manifest_sha256": selection["expected_preparation_manifest_sha256"],
+            "source_custody_sha256": "3" * 64, "review_inputs_sha256": "4" * 64,
+            "packet": packet,
+        })
+        if case.endswith("stale-preparation-file"):
+            documents["preparation"] += b"\n"
     if case == "mixed-preparation":
         prep = deepcopy(preparation)
         prep["dependency_manifests"][0] = deepcopy(prep["dependency_manifests"][1])
@@ -1961,6 +1979,7 @@ def test_record_official_response_from_exact_return_files(
             "template-ordinal": "queue ordinal is outside the selected packet",
             "template-changed-packet": "packet record bytes differ from expected SHA256",
             "template-existing-output": "overwrite refused",
+            "template-direct-stale-preparation-file": "XML packet preparation file differs",
         }
         if case in template_refusals:
             assert prepared.returncode == 1 and template_refusals[case] in prepared.stderr, prepared.stderr
@@ -2002,6 +2021,7 @@ def test_record_official_response_from_exact_return_files(
         "wrong-dependency": "returned request, subject or dependency differs",
         "wrong-ordinal": "returned request, subject or dependency differs",
         "mixed-preparation": "independent regeneration",
+        "direct-stale-preparation-file": "XML packet preparation file differs",
         "changed-return": "record bytes differ from expected SHA256",
         "duplicate-return": "duplicate original report JSON key",
         "existing-output": "overwrite refused",

@@ -1659,6 +1659,8 @@ jobs:
           legal-source-withheld-cycle-junit.xml
           legal-proof-feedback-trust-junit.xml
           native-preservation-cases/**/installed-legacy-unary/**
+          native-preservation-cases/**/sorted-native/**
+          native-preservation-cases/**/sorted-mutation.log
           native-preservation-cases/**/original-pointwise-conditional/**
           native-preservation-cases/**/pointwise-witness-refusal/**
           native-preservation-cases/**/installed-relational-*/**

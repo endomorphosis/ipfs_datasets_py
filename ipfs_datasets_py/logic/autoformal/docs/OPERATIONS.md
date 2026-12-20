@@ -50,6 +50,12 @@ runs, join actual passing `(classname, name)` identities to the workflow
 roster under the same source and toolchain pins. Report how many runs were
 used and retain each original result.
 
+For the sorted preservation cases, retain each `sorted-native/` directory
+under its case folder in `native-preservation-cases/`. Keep the build
+receipt with the exact input project, compiled modules and transcripts.
+Keep the corresponding `sorted-mutation.log` files from the mutation
+cases so reviewers can inspect the actual Lean refusals.
+
 The unqualified, qualified and calendar pilot receipts require an observed
 process for the selected command and nonempty compiled modules for every
 expected output. A failed build retains the observed command and output

@@ -436,18 +436,22 @@ def _prepare_reviewed_relation_declaration(body, *, expected_body_sha256, endpoi
             _require(sample is not None and sample.content_hash == content_hash
                 and sample.lineage_group_id and endpoint["exposure_group"] == sample.lineage_group_id,
                 "endpoint exposure group or exact source differs from split population")
-            # A known source-version CID can enroll a document, a named span,
-            # or an exact half-open range. Check its prefix even if an offered
-            # range cannot be parsed. External grouping keys remain opaque.
-            split_version, separator, span_key = sample.source_span_key.partition(":")
+            # Prefer the selected document and range from a structured row.
+            # Only older rows infer those roles from the serialized key.
+            span_identity = sample.source_span_identity
+            if span_identity is None:
+                split_version, separator, span_key = sample.source_span_key.partition(":")
+                declares_range = separator and (not span_key or ":" in span_key)
+            else:
+                split_version = span_identity.document_id
+                declares_range = span_identity.interval is not None
             if split_version in verified_source_versions:
                 declared_unit = next(row for row in declaration["units"] if row["unit_id"] == unit["unit_id"])
                 version = declared_unit["source_version"]["record_cid"]
                 occurrence = declared_unit["occurrence"]
                 expected_span = (version, occurrence["start_char"], occurrence["end_char"])
-                declares_range = separator and (not span_key or ":" in span_key)
                 _require(split_version == version and (not declares_range or
-                    splits._source_interval(sample.source_span_key) == expected_span),
+                    splits._example_source_interval(sample) == expected_span),
                     "split source coordinates differ from reviewed endpoint")
             split_jurisdiction = splits._safe_key(sample.jurisdiction)
             _require(bool(split_jurisdiction) and split_jurisdiction == splits._safe_key(jurisdiction),

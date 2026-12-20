@@ -1333,6 +1333,8 @@ def test_tdfol_repair_does_not_extract_a_quoted_authored_deadline():
 
 @pytest.mark.parametrize(("deadline", "exclusion"), [
     ("within 10 days (Sundays excepted) after receipt", "Sundays excepted"),
+    ("within 3 business days after receipt, excepting holidays", "excepting holidays"),
+    ("within 3 calendar days after receipt excepting Sundays", "excepting Sundays"),
     ("not later than 10 days after receipt, excluding Sundays and public holidays",
      "excluding Sundays and public holidays"),
 ])

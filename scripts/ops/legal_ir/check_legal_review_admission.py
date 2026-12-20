@@ -51,8 +51,9 @@ _CLAIM_PARAMETERS = {
 _XML_PACKET_BASE_FIELDS = {
     "schema", "packet", "source_preparation_manifest_sha256", "review_inputs_sha256", "source_custody_sha256",
 }
+_XML_PACKET_DIRECT_SCHEMA = "legal-olrc-uslm-source-review-packet-delivery/v1"
 _XML_PACKET_LINEAGE_FIELDS = {
-    "legal-olrc-uslm-source-review-packet-delivery/v1": {"source_preparation_file_sha256"},
+    _XML_PACKET_DIRECT_SCHEMA: {"source_preparation_file_sha256"},
     "legal-olrc-uslm-source-review-packet-current-lineage/v1": {
         "retained_source_preparation_file_sha256", "retained_source_preparation_manifest_sha256",
     },
@@ -152,6 +153,9 @@ def _replay_official_response_guide(args, current_sha, selection, ordinal):
                                "XML packet envelope")
         if packet["source_preparation_manifest_sha256"] != current_sha:
             raise contracts.CorpusContractError("XML packet envelope differs from selected preparation")
+        if (packet_schema == _XML_PACKET_DIRECT_SCHEMA
+                and packet["source_preparation_file_sha256"] != args.preparation_sha256):
+            raise contracts.CorpusContractError("XML packet preparation file differs from the selected file")
         packet = packet["packet"]
     preparation, replay, profile = _replay_official_preparation(args, current_sha, selection)
     packet = packets.validate_source_review_packets(

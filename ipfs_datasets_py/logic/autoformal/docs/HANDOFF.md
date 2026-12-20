@@ -18617,3 +18617,38 @@ zero, empty string or empty list alongside a competing result now
 causes a refusal. Eight cases reproduced measured acceptance from
 those conflicting inputs. All 681 external benchmark and promotion
 cases passed locally after the correction.
+
+### Use structured source spans in reviewed relation masks
+
+Reviewed endpoint selection and the whole-component split guard now use
+the selected document and range from a structured split row. A name such
+as `120:150` supplies no coordinates. A held-out named span of the same
+source version blocks the TRAIN component, including its governing
+definitions. Seven cases reproduced invalid eligibility or refusals
+before the correction. The 421 relation and objective cases and 149
+split cases passed locally.
+
+### Check the exact companion file for direct review packets
+
+Direct XML delivery packets now bind the selected preparation file as
+well as its replayed manifest when preparing or recording a review
+return. Four contradictory file bindings passed on the old path.
+The matching direct companions still pass, and the bare and
+current-lineage receipt paths retain their existing rules.
+Both Title 10 occurrences still await independent review returns.
+
+### Preserve participial exceptions across controlled prose
+
+The flat compiler and source-withheld renderer now keep an unquoted
+`excepting` clause unresolved when the current profile cannot represent
+it. TDFOL day-count extraction also keeps an `excepting` convention
+visible when it cannot attach it to the deadline. Quoted titles and
+independent supported rules retain their existing behavior.
+
+### Retain sorted Lean proof packages and refusal logs
+
+The existing artifact list now retains the sorted native preservation
+packages and the corresponding mutation logs. The local procedure
+calls out the same folders. Replaying the archive patterns against
+six saved builds and four mutation cases retained all 142 files.
+The existing native test roster and JUnit requirements stay in use.

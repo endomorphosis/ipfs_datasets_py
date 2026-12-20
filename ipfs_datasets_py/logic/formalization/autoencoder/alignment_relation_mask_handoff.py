@@ -426,11 +426,12 @@ def _reviewed_component_crosses_training_split(endpoint_admissions, split_manife
             occurrence = unit["occurrence"]
             component_spans.setdefault(version, []).append((occurrence["start_char"], occurrence["end_char"]))
     for row in nontraining:
-        key = row["source_span_key"]
-        version = key.partition(":")[0]
+        example = splits.LegalIRSplitExample.from_mapping(row)
+        identity = example.source_span_identity
+        version = identity.document_id if identity is not None else example.source_span_key.partition(":")[0]
         if version not in component_spans:
             continue
-        interval = splits._source_interval(key)
+        interval = splits._example_source_interval(example)
         # A document or named excerpt of this version does not establish
         # disjointness. Only a complete interval for the same version can.
         if interval is None or interval[0] != version:

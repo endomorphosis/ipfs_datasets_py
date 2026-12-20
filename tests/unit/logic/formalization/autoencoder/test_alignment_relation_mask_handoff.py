@@ -1110,6 +1110,7 @@ def test_reviewed_v4_train_requires_consistent_declared_split_jurisdiction(
 @pytest.mark.parametrize("mode", [
     "exact", "shifted", "different_version", "reversed_range", "empty_range", "nondecimal_range",
     "document", "named", "opaque", "opaque_range",
+    "structured_exact", "structured_shifted", "structured_named_numeric",
 ])
 def test_reviewed_v4_split_coordinates_bind_the_admitted_occurrence(reviewed_pair_case_v4, mode):
     from dataclasses import replace
@@ -1125,7 +1126,7 @@ def test_reviewed_v4_split_coordinates_bind_the_admitted_occurrence(reviewed_pai
     version = unit["source_version"]["record_cid"]
     occurrence = unit["occurrence"]
     first, last = occurrence["start_char"], occurrence["end_char"]
-    if mode == "shifted":
+    if mode in ("shifted", "structured_shifted"):
         first, last = first + 1, last + 1
     elif mode == "different_version":
         version = next(row["source_version"]["record_cid"] for entry in inputs["endpoint_admissions"].values()
@@ -1147,9 +1148,17 @@ def test_reviewed_v4_split_coordinates_bind_the_admitted_occurrence(reviewed_pai
     elif mode == "opaque_range":
         key = "fixture:external-source-coordinate-id:20:10"
 
+    identity = None
+    if mode in ("structured_exact", "structured_shifted"):
+        identity = splits.LegalIRSourceSpanIdentity(version, first, last)
+    elif mode == "structured_named_numeric":
+        identity = splits.LegalIRSourceSpanIdentity(version, span_id=f"{first + 1}:{last + 1}")
+    if identity is not None:
+        key = identity.legacy_key
     original = splits.LegalIRSplitManifest.from_mapping(inputs["split_manifest"])
     changed = replace(original, examples=tuple(
-        replace(sample, source_span_key=key) if sample.sample_id == endpoint["split_sample_id"] else sample
+        replace(sample, source_span_key=key, source_span_identity=identity)
+        if sample.sample_id == endpoint["split_sample_id"] else sample
         for sample in original.examples))
     assert changed.guard_result().passed
     assert all(partition == "train" for partition in changed.assignments.values())
@@ -1161,7 +1170,7 @@ def test_reviewed_v4_split_coordinates_bind_the_admitted_occurrence(reviewed_pai
     next(row for row in inputs["dependency_manifest"]["artifacts"]
          if row["artifact_id"] == split_id)["artifact_sha256"] = split_pin
     case["observed_artifacts"][split_id] = split_pin
-    if mode in ("shifted", "different_version", "reversed_range", "empty_range", "nondecimal_range"):
+    if mode in ("shifted", "structured_shifted", "different_version", "reversed_range", "empty_range", "nondecimal_range"):
         try:
             _refresh_reviewed_pair_ledger(case, "v4")
         except ValueError as exc:
@@ -1189,7 +1198,8 @@ def test_reviewed_v4_split_coordinates_bind_the_admitted_occurrence(reviewed_pai
     "protected_dependency_legacy_alias", "train_dependency_legacy_alias",
     "protected_dependency_subspan", "train_dependency_subspan",
     "protected_dependency_named_subspan", "train_dependency_named_subspan", "unrelated_named_subspan",
-    "protected_dependency_malformed_subspan",
+    "protected_dependency_numeric_named_subspan", "train_dependency_numeric_named_subspan",
+    "unrelated_numeric_named_subspan", "protected_dependency_malformed_subspan",
 ])
 def test_reviewed_pair_masks_respect_enrolled_governing_definition(request, version, enrollment):
     from dataclasses import replace
@@ -1218,9 +1228,18 @@ def test_reviewed_pair_masks_respect_enrolled_governing_definition(request, vers
         assert source_text != definition["source_text"]
         version_cid = declared_definition["source_version"]["record_cid"]
         if enrollment.endswith("_named_subspan"):
+            label = "named-excerpt"
+            if enrollment.endswith("_numeric_named_subspan"):
+                # This label resembles a disjoint range, but the structured
+                # record supplies no start or end. Exact text and fingerprints
+                # must not be the reason this short excerpt is withheld.
+                label = f"{end + 1024}:{end + 1025}"
+                source_text = view[start:start + 5]
             if enrollment == "unrelated_named_subspan":
                 version_cid = "fixture:independent-document"
-            span = {"source_document_id": version_cid, "source_span": {"span_id": "named-excerpt"}}
+            elif enrollment == "unrelated_numeric_named_subspan":
+                version_cid += ":independent-document"
+            span = {"source_document_id": version_cid, "source_span": {"span_id": label}}
         else:
             span = {"source_document_id": version_cid, "source_span": {"start": start, "end": end}}
     if enrollment.endswith("_alias"):
@@ -1250,7 +1269,8 @@ def test_reviewed_pair_masks_respect_enrolled_governing_definition(request, vers
     if enrollment.endswith("_legacy_alias"):
         assert example.token_fingerprint == alias_fingerprint
     if enrollment == "protected_dependency_malformed_subspan":
-        example = replace(example, source_span_key=f"{version_cid}:{end}:{start}")
+        # A historical row has no structured identity to reconcile.
+        example = replace(example, source_span_key=f"{version_cid}:{end}:{start}", source_span_identity=None)
     assert example.content_hash not in {sample.content_hash for sample in manifest.examples}
     partition = "train" if enrollment.startswith("train_dependency") else "holdout"
     manifest = replace(manifest, examples=(*manifest.examples, example),

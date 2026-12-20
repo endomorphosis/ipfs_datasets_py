@@ -4610,6 +4610,79 @@ def test_save_for_exception_detection_preserves_verbs_and_titles(modal, operator
     assert result.canonical_ir.rules == (CanonicalRule(operator, "agency", action, object_atom),)
 
 
+@pytest.mark.parametrize(("restricted", "object_atom"), [
+    ("Excepting an emergency, the agency may file notice.", "notice"),
+    ("Excepting emergencies,\n  the agency may file notice.", "notice"),
+    ("The agency may file notice excepting an emergency.", "notice_excepting_an_emergency"),
+    ("The agency may file notice, excepting emergencies.", "notice,_excepting_emergencies"),
+    ("The agency may file notice\n  excepting an emergency.", "notice"),
+])
+def test_excepting_scope_keeps_only_independent_flat_rules(restricted, object_atom):
+    source = f"The clerk must retain record. {restricted} The director may send form."
+    vocabulary = _vocabulary(
+        actors=("agency", "clerk", "director"), actions=("file", "retain", "send"),
+        objects=tuple(dict.fromkeys(("notice", object_atom, "record", "form"))),
+    )
+    compiler = TypedDeonticCanonicalCompiler()
+
+    strict = compiler.compile(_request(source, vocabulary=vocabulary))
+    assert strict.status is OperationStatus.ABSTAINED
+    assert strict.canonical_ir is None
+    issue, = strict.unsupported_semantics
+    assert issue.code == "typed_deontic.unrepresented_condition_direction"
+    support = source[issue.start:issue.end].casefold()
+    assert "excepting" in support
+    assert "clerk" not in support and "director" not in support
+
+    partial = compiler.compile(_request(
+        source, vocabulary=vocabulary, allow_explicit_partial=True,
+    ))
+    assert partial.status is OperationStatus.SUCCESS
+    assert partial.canonical_ir == CanonicalRoundTripIR((
+        CanonicalRule("O", "clerk", "retain", "record"),
+        CanonicalRule("P", "director", "send", "form"),
+    ))
+    issue, = partial.unsupported_semantics
+    assert issue.disposition is UnsupportedDisposition.EXPLICIT_PARTIAL
+    assert source[issue.start:issue.end].casefold() == support
+
+
+@pytest.mark.parametrize("rule", [
+    CanonicalRule("P", "agency", "file", "notice_excepting_an_emergency"),
+    CanonicalRule("P", "agency", "file_notice_excepting_emergencies"),
+    CanonicalRule("P", "excepting_an_emergency,_the_agency", "file", "notice"),
+])
+def test_excepting_scope_cannot_be_realized_from_an_opaque_predicate_or_actor(rule):
+    from ipfs_datasets_py.logic.legal_ir.canonical_decompiler import SourceWithheldCanonicalDecompiler
+
+    decompiler = SourceWithheldCanonicalDecompiler()
+    request = DecompilerRequest(CanonicalRoundTripIR((rule,)), "excepting-scope")
+    result = decompiler.decompile(request)
+    assert result.status is OperationStatus.ABSTAINED
+    assert result.text is None
+    assert result.error.details == {"facet": "rule", "delimiter": "condition_direction"}
+
+
+@pytest.mark.parametrize(("actor", "object_atom"), [
+    ("agency", 'notice_titled_"excepting_an_emergency"'),
+    ("excepting_party", "notice"),
+])
+def test_excepting_scope_retains_literal_titles_and_adjectival_actor(actor, object_atom):
+    from ipfs_datasets_py.logic.legal_ir.canonical_decompiler import SourceWithheldCanonicalDecompiler
+
+    rule = CanonicalRule("P", actor, "file", object_atom)
+    ir = CanonicalRoundTripIR((rule,))
+    rendered = SourceWithheldCanonicalDecompiler().decompile(
+        DecompilerRequest(ir, "literal-excepting")
+    )
+    assert rendered.status is OperationStatus.SUCCESS
+    vocabulary = _vocabulary(actors=(actor,), actions=("file",), objects=(object_atom,))
+    replay = TypedDeonticCanonicalCompiler().compile(_request(rendered.text, vocabulary=vocabulary))
+    assert replay.status is OperationStatus.SUCCESS
+    assert replay.unsupported_semantics == ()
+    assert replay.canonical_ir == ir
+
+
 @pytest.mark.parametrize("instrument", ["mail", "e-mail", "fax", "hand", "noon"])
 def test_passive_method_or_deadline_cannot_be_the_actor_of_a_flat_rule(instrument):
     target = f"The notice shall be filed by {instrument}."
