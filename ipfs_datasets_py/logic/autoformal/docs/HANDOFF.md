@@ -23,6 +23,21 @@ outside these commands. No official legal review, fact finding or
 training admission follows from the proofs. Retain the difference
 between a recorded prohibition and behavior in the observed world.
 
+## Check CUDA precision for reviewed retrieval fits
+
+The V4 retrieval trainer checks effective CUDA matmul precision before
+allocating and during fitting. If oneDNN is enabled, its CPU matmul mode
+must also use full precision for the retained scoring path. Older
+PyTorch builds still use the legacy highest-precision check. The trainer
+leaves process precision settings with the caller.
+
+A fixed four-source, six-formal fictional fixture completed three FP32
+updates on an NVIDIA GB10 using the explicit backend controls. The
+matched CPU fit and CUDA fit produced the same two selected candidates
+for the fixed query. The lexical, raw and joint scores were reproduced
+on CPU. This is a software and runtime check on authored vectors. It
+supplies no held-out quality, statutory review, or training admission.
+
 ## Keep the subject and name separate from the generated reading
 
 The [fixed-weight comparison](TRAINING_HISTORY.md#copying-subjects-and-labels)

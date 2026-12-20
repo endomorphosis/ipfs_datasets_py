@@ -421,6 +421,7 @@ _PREDECESSOR_CPU_OWNER_SHA256 = "20a80030036c49e2e645fea0d21fb6589bcda57c9f38d5d
 _PREDECESSOR_CPU_OBJECTIVE_SHA256 = "5cee398fc3ab29f046f7d828ee62746e25ebd38fa66fa7fc88ccff5929b42500"
 _CUDA_CAPABLE_OBJECTIVE_SHA256 = "578b20f24a29a6656bff44485be50f93162e0068ec90d832d8d89c86720255ce"
 _PRE_QUERY_CENSUS_OWNER_SHA256 = "fe698d2c0974f78a23bd5cfc0664ea8e7a1bf1c19ffdfd6516b930205e67e94f"
+_PRE_BACKEND_PRECISION_OWNER_SHA256 = "815ca294935145c09b4bb3b79423fd7b216a756199222277e20a3d36b55e5b2d"
 _COMPATIBLE_REVIEWED_READER_AST_SHA256 = "093cec5039e273a22beebb1a83f2ed939a9b268e522901b9bb7168980c04853f"
 
 
@@ -498,11 +499,10 @@ def _reviewed_implementation_compatible(checkpoint, current):
     if type(config) is not dict or set(current) != {"legacy_numerical_owner", "reviewed_owners"}:
         return False
     legacy_owner = current["legacy_numerical_owner"]
-    before_query_census = {**current, "legacy_numerical_owner":
-        _legacy_owner_with_retrieval_pin(legacy_owner, _PRE_QUERY_CENSUS_OWNER_SHA256)}
-    # Preserve the exact predecessor's saved CPU and CUDA weights. The
-    # successor tightens the query census while preserving numerical replay.
-    if offered == before_query_census:
+    # Both predecessors use the same CPU reader. Only the exact retrieval
+    # owner pin may differ from the current implementation.
+    if any(offered == {**current, "legacy_numerical_owner": _legacy_owner_with_retrieval_pin(legacy_owner, pin)}
+           for pin in (_PRE_QUERY_CENSUS_OWNER_SHA256, _PRE_BACKEND_PRECISION_OWNER_SHA256)):
         return _reviewed_cpu_reader_ast_sha256() == _COMPATIBLE_REVIEWED_READER_AST_SHA256
     if "fit_execution_profile" in config:
         return False
@@ -769,12 +769,28 @@ def _bind_reviewed_v4_cuda_budget(budget, uuid, execution_guard):
     return guard
 
 
+def _reviewed_v4_ieee_matmul(torch):
+    """Check the effective CUDA fit and CPU scoring precision without setting either."""
+    mkldnn = torch.backends.mkldnn
+    cpu_mode = getattr(getattr(mkldnn, "matmul", None), "fp32_precision", "none")
+    if mkldnn.enabled and cpu_mode not in ("none", "ieee"):
+        return False
+    cuda_mode = getattr(torch.backends.cuda.matmul, "fp32_precision", None)
+    if cuda_mode is not None:
+        return cuda_mode in ("none", "ieee")
+    # Older builds expose only the legacy control.
+    try:
+        return torch.get_float32_matmul_precision() == "highest"
+    except RuntimeError:
+        return False
+
+
 def _admit_reviewed_v4_cuda_fit(torch, budget, uuid, owner_guard):
     from .autoencoder_training_worker import _reviewed_cuda_device
     from .legacy_span_campaign_resources import admit_cuda_device
 
     identity = _reviewed_cuda_device(torch, uuid, model_label="reviewed V4 retrieval")
-    _require(torch.get_float32_matmul_precision() == "highest", "reviewed V4 CUDA fit requires IEEE float32 matmul")
+    _require(_reviewed_v4_ieee_matmul(torch), "reviewed V4 CUDA fit requires IEEE float32 matmul")
     budget.check(admission=True)
     allocator = admit_cuda_device(0, budget_bytes=budget.budget_bytes, safety_bytes=budget.safety_bytes,
                                   torch_module=torch)
@@ -784,7 +800,7 @@ def _admit_reviewed_v4_cuda_fit(torch, budget, uuid, owner_guard):
         budget.check()
         _require(os.environ.get("CUDA_VISIBLE_DEVICES") == uuid
                  and torch.cuda.get_per_process_memory_fraction(0) == allocator["allocator_fraction"]
-                 and torch.get_float32_matmul_precision() == "highest",
+                 and _reviewed_v4_ieee_matmul(torch),
                  "reviewed V4 CUDA fit numerical or allocator profile changed")
 
     record = {"profile": REVIEWED_V4_CUDA_FIT_PROFILE, "device": "cuda:0", "dtype": "float32",
@@ -1056,8 +1072,9 @@ def _legacy_implementation_compatible(checkpoint, source_profile):
     if checkpoint.get("implementation") == current:
         return source_profile is None
     if source_profile is None:
-        accepted = (_legacy_owner_with_retrieval_pin(current, _PREDECESSOR_CPU_OWNER_SHA256),
-                    _legacy_owner_with_retrieval_pin(current, _PRE_QUERY_CENSUS_OWNER_SHA256))
+        accepted = tuple(_legacy_owner_with_retrieval_pin(current, pin) for pin in (
+            _PREDECESSOR_CPU_OWNER_SHA256, _PRE_QUERY_CENSUS_OWNER_SHA256,
+            _PRE_BACKEND_PRECISION_OWNER_SHA256))
         return (checkpoint.get("implementation") in accepted
                 and _legacy_numerical_ast_identity(Path(__file__).read_bytes()) == SELECTED_LEGACY_NUMERICAL_AST_SHA256)
     expected = _selected_legacy_source_profile(checkpoint)

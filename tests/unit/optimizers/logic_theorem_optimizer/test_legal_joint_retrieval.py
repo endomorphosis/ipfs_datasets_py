@@ -3630,10 +3630,14 @@ def test_reviewed_v4_live_retrieval_counts_each_protected_sample_once(monkeypatc
         retrieve((mode,), 2)
 
 
-def test_reviewed_v4_query_census_preserves_prior_source_pins_without_checkpoint_restore():
+@pytest.mark.parametrize("owner_at_previous_public_revision", [
+    "fe698d2c0974f78a23bd5cfc0664ea8e7a1bf1c19ffdfd6516b930205e67e94f",
+    "815ca294935145c09b4bb3b79423fd7b216a756199222277e20a3d36b55e5b2d",
+], ids=["pre-query-census", "pre-backend-precision"])
+def test_reviewed_v4_query_census_preserves_prior_source_pins_without_checkpoint_restore(
+        owner_at_previous_public_revision):
     current = retrieval._reviewed_implementation("v4")
     legacy = current["legacy_numerical_owner"]
-    owner_at_previous_public_revision = "fe698d2c0974f78a23bd5cfc0664ea8e7a1bf1c19ffdfd6516b930205e67e94f"
     prior_legacy = {**legacy, "files": {**legacy["files"],
                     "legal_joint_retrieval.py": owner_at_previous_public_revision}}
     prior = {**current, "legacy_numerical_owner": prior_legacy}
@@ -3656,3 +3660,60 @@ def test_reviewed_v4_query_census_preserves_prior_source_pins_without_checkpoint
     altered["reviewed_owners"][objective_path] = "0" * 64
     assert not retrieval._reviewed_implementation_compatible({"implementation": altered, "config": profile}, current)
     assert not retrieval._reviewed_implementation_compatible({"implementation": altered, "config": {}}, current)
+
+
+@pytest.mark.parametrize(("cuda_precision", "cpu_precision", "mkldnn_enabled", "legacy_precision", "allowed"), [
+    ("ieee", "tf32", False, None, True),
+    ("ieee", "ieee", True, None, True),
+    ("tf32", "ieee", True, None, False),
+    ("ieee", "bf16", True, None, False),
+    ("none", "none", True, None, True),
+    ("none", "tf32", False, None, True),
+    (None, "none", True, "highest", True),
+    (None, "none", True, "high", False),
+    (None, "none", True, None, False),
+])
+def test_reviewed_v4_cuda_fit_reads_effective_matmul_precision(
+        monkeypatch, cuda_precision, cpu_precision, mkldnn_enabled, legacy_precision, allowed):
+    from types import SimpleNamespace
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_training_worker as worker
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legacy_span_campaign_resources as resources
+
+    def legacy():
+        if legacy_precision is None:
+            raise RuntimeError("legacy accessor cannot resolve per-backend precision")
+        return legacy_precision
+
+    admissions = []
+    cuda_matmul = SimpleNamespace()
+    if cuda_precision is not None:
+        cuda_matmul.fp32_precision = cuda_precision
+    probe = SimpleNamespace(
+        backends=SimpleNamespace(cuda=SimpleNamespace(matmul=cuda_matmul),
+            mkldnn=SimpleNamespace(enabled=mkldnn_enabled, matmul=SimpleNamespace(fp32_precision=cpu_precision))),
+        get_float32_matmul_precision=legacy,
+        cuda=SimpleNamespace(get_per_process_memory_fraction=lambda _: 0.25))
+    budget = SimpleNamespace(budget_bytes=32, safety_bytes=16, check=lambda **kwargs: None)
+    monkeypatch.setattr(worker, "_reviewed_cuda_device", lambda *args, **kwargs: {"uuid": "selected-device"})
+    monkeypatch.setattr(resources, "admit_cuda_device",
+                        lambda *args, **kwargs: admissions.append(True) or {"allocator_fraction": 0.25})
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "selected-device")
+
+    def bind():
+        return retrieval._admit_reviewed_v4_cuda_fit(probe, budget, "selected-device", lambda: None)
+
+    if not allowed:
+        with pytest.raises(ValueError, match="requires IEEE float32 matmul"):
+            bind()
+        assert admissions == []
+        return
+
+    guard, _ = bind()
+    guard()
+    assert admissions == [True]
+    if not mkldnn_enabled and cpu_precision == "tf32":
+        probe.backends.mkldnn.enabled = True
+    else:
+        cuda_matmul.fp32_precision = "tf32"
+    with pytest.raises(ValueError, match="numerical or allocator profile changed"):
+        guard()
