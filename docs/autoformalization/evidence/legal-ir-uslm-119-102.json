@@ -1,5 +1,227 @@
 {
   "profile": "USLM-119-102-ground-v1",
+  "attribution_cuda_v1": {
+    "guide": "https://huggingface.co/Publicus/legal-ir-autoencoder/blob/5b846726ce78ba5f4dee1329629c0d7dda90c9fd/releases/uslm-119-102-files-v1/attribution/v1/README.md",
+    "passages": "https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/a06da5c98931fe320c24b94e52751c0f2892a670/releases/uslm-119-102-files-v1/attribution/v1/README.md",
+    "model_repo": "Publicus/legal-ir-autoencoder",
+    "proof_dataset": "Publicus/autoformalization-artifacts",
+    "model": {
+      "revision": "8970a6da011d3f9a9310d6f618e0c729777e1c8d",
+      "file": "releases/uslm-119-102-files-v1/attribution/v1/files.json",
+      "sha256": "4b36b72235a880071cb047a3c4e9f2550e604b6c7d0a7b64204dd9e83420bdda"
+    },
+    "selection": {
+      "revision": "8970a6da011d3f9a9310d6f618e0c729777e1c8d",
+      "file": "releases/uslm-119-102-files-v1/attribution/v1/selection.json",
+      "sha256": "f7fd153e35bbe04a115e5f815c10a8b45e63b5d6ab5f9134d227a150d0c0b144"
+    },
+    "results": {
+      "revision": "8970a6da011d3f9a9310d6f618e0c729777e1c8d",
+      "file": "releases/uslm-119-102-files-v1/attribution/v1/results/index.json",
+      "sha256": "c2f599c1fb0f3a106d7a1ab5d3834807674881a08f9f9bf9d6017d5481a4277f"
+    },
+    "client": {
+      "revision": "3f4fc55822f5031436017ac17eeca316dc9b7200",
+      "file": "releases/uslm-119-102-files-v1/attribution/v1/client/client.json",
+      "sha256": "71639ecf1d3233bd2b57bcb9e5bddf506a23849303da39433681898820f4b2b1"
+    },
+    "replay": {
+      "revision": "79e53d0115d244fa666e9836553860184cbdb514",
+      "file": "releases/uslm-119-102-files-v1/attribution/v1/replay/verification.json",
+      "sha256": "367a3380782c2207c889350803eb74661d5d085d0664b3b5a627a05c340ca85c"
+    },
+    "proofs": {
+      "revision": "4e822ee5498e1483a4302c2d45a1c9cd1a473cb9",
+      "file": "releases/uslm-119-102-files-v1/attribution/v1/proofs/validation.json",
+      "sha256": "cd3760b481b1c4b7dd67dc3e120ca41971083f0d20b908570381536da75ae7e4"
+    },
+    "observations": {
+      "revision": "e33a17f4765969ed35dad25f5ecb2866a1fcc5a0",
+      "file": "releases/uslm-119-102-files-v1/attribution/v1/observations/files.json",
+      "sha256": "a19c4db8758e397664a513fbc0172591fa8311449b6cd2a93b19b518b98c45c7"
+    },
+    "additional_index": {
+      "revision": "d3b61df74a9117b68275e12cfd6bcae211f82442",
+      "file": "releases/uslm-119-102-files-v1/attribution/v1/passages/manifest.json",
+      "sha256": "52d38b22bd8263d64c8086c8e326497bd0e29225f56a4810b38dc2a901fcc6a6"
+    },
+    "reader": {
+      "revision": "0fef6b8e35758091f9d5e1a6e5cb2e8c8f998b25",
+      "file": "releases/uslm-119-102-files-v1/attribution/v1/reader/files.json",
+      "sha256": "72989ca3d2c0003bd24913fe2f1426f253879d0fa7acdcbafc8c83da435cde35"
+    },
+    "arm": "w32-compact-grammar-24",
+    "occurrences": 11097,
+    "synthetic_training": 328,
+    "sources": {
+      "train": 3756,
+      "validation": 239,
+      "canary": 225,
+      "exposed_holdout": 206,
+      "outside": 6671
+    },
+    "synthetic_combinations": 1536000,
+    "columns": [
+      "both_source",
+      "both_synthetic",
+      "shorter_on_exact_source_statement",
+      "updates"
+    ],
+    "arms": {
+      "w16-compact": [
+        10274,
+        1031815,
+        10274,
+        1416
+      ],
+      "w16-compact-24": [
+        10904,
+        1024128,
+        10904,
+        2832
+      ],
+      "w32-compact": [
+        11093,
+        1137504,
+        11093,
+        1416
+      ],
+      "w32-compact-24": [
+        11095,
+        1207200,
+        11095,
+        2832
+      ],
+      "w32-compact-alphabet-24": [
+        11094,
+        1350240,
+        11094,
+        3072
+      ],
+      "w32-compact-grammar-24": [
+        11097,
+        1536000,
+        11097,
+        3072
+      ],
+      "w32-compact-repeat-24": [
+        11095,
+        1249452,
+        11095,
+        3072
+      ],
+      "w32-plain": [
+        11094,
+        1156843,
+        11089,
+        1416
+      ],
+      "w32-plain-24": [
+        11089,
+        1140815,
+        816,
+        2832
+      ],
+      "w32-plain-grammar-24": [
+        11097,
+        1536000,
+        11094,
+        3072
+      ],
+      "w32-support": [
+        11093,
+        1119511,
+        10799,
+        1416
+      ],
+      "w32-support-24": [
+        11094,
+        1164288,
+        797,
+        2832
+      ],
+      "w32-support-grammar-24": [
+        11097,
+        1536000,
+        11040,
+        3072
+      ],
+      "w8-compact": [
+        6766,
+        345504,
+        6766,
+        1416
+      ]
+    },
+    "replay_exact_weights": 14,
+    "native_lean": {
+      "modules": 49,
+      "readers": 48,
+      "axiom_reports": 68554,
+      "synthetic_reports": 1968,
+      "shared_reports": 4
+    },
+    "new_addresses": 6313,
+    "prior_retained": 4784,
+    "inventory": {
+      "nonblank": 771908,
+      "available": 694872,
+      "earlier_only": 59459,
+      "open": 17577
+    },
+    "meaning_selected": false,
+    "unseen_repository_test": false
+  },
+  "definition_use_v1": {
+    "guide": "https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/0d3fda67f75f2225b19f8e55a81532e42eef1485/releases/uslm-119-102-files-v1/definitions/v1/uses/README.md",
+    "proof_dataset": "Publicus/autoformalization-artifacts",
+    "evidence": {
+      "revision": "67f34a513f03bcbe4d11e95dfa850e38332584ed",
+      "file": "releases/uslm-119-102-files-v1/definitions/v1/uses/files.json",
+      "sha256": "7f4cd3364692d6cca359f52d1c94f29f66c995fad330ef65e3f22b9978c0502c"
+    },
+    "counts": {
+      "all_direct": 282395,
+      "all_terminal": 285319,
+      "all_terminal_without_recorded_gaps": 282664,
+      "competing": 17477,
+      "gap:case_only": 19435,
+      "gap:defining_block": 4954,
+      "gap:inside_reference": 10,
+      "gap:no_direction": 48415,
+      "gap:no_location": 812,
+      "gap:uncertain_boundary": 3472,
+      "mentions": 469575,
+      "multi_scope": 7102,
+      "open": 77098,
+      "part_all_query_terminals_without_recorded_gaps": 133729,
+      "part_any_direct": 157977,
+      "part_any_terminal": 159290,
+      "part_competing": 12679,
+      "partial": 4370,
+      "parts": 771908,
+      "passage:available": 688559,
+      "passage:earlier_only": 65772,
+      "passage:open": 17577,
+      "queries": 392477,
+      "query_links": 413899,
+      "query_parts": 205325,
+      "residual_all_query_terminals_without_recorded_gaps": 20005,
+      "residual_any_direct": 23994,
+      "residual_any_terminal": 24170,
+      "residual_competing": 2019,
+      "residual_parts": 31162,
+      "residual_queries": 64293,
+      "sets": 20896,
+      "some_direct": 289121,
+      "some_terminal": 291800,
+      "transport": 4670
+    },
+    "cells": 3187540,
+    "controls": 5586,
+    "meaning_selected": false,
+    "source_conflict_asserted": false
+  },
   "definition_cuda_v1": {
     "schema": "legal-uslm-definition-cuda/v1",
     "prefix": "releases/uslm-119-102-files-v1/definitions/v1",

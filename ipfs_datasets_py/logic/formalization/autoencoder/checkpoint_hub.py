@@ -1926,7 +1926,9 @@ _PASSAGE_FIELDS = ("id", "stop", "kind", "flags", "text_sha256", "prior", "group
                    "contexts", "records", "status")
 
 
-_PASSAGE_REVISION = "d7714f62097367ad9e7db074bb3ed6d2362bf399"
+_ATTRIBUTION_PASSAGES = "52d38b22bd8263d64c8086c8e326497bd0e29225f56a4810b38dc2a901fcc6a6"
+_ATTRIBUTION_SELECTED = "671f3400155eb24746b7bce5d2e1e37842a64e3384aebd5a5046fa45e9f14b05"
+_PASSAGE_REVISION = "d3b61df74a9117b68275e12cfd6bcae211f82442"
 
 
 def _passage_indexes():
@@ -1938,6 +1940,7 @@ def _passage_indexes():
         ("single-modal/v1/passages", _SINGLE_MODAL_PASSAGES, 26023),
         ("chains/v1/passages", _SCOPE_CHAIN_PASSAGES, 29280),
         ("definitions/v1/context/passages", _DEFINITION_CONTEXT_PASSAGES, 28938),
+        ("attribution/v1/passages", _ATTRIBUTION_PASSAGES, 35687),
     )
 
 
@@ -1998,7 +2001,7 @@ def _passage_choice(tables, original, increments):
             continue
         _require(
             original["status"] == ("earlier_only" if table[1] in (
-                _SINGLE_MODAL_PASSAGES, _SCOPE_CHAIN_PASSAGES, _DEFINITION_CONTEXT_PASSAGES) else "open")
+                _SINGLE_MODAL_PASSAGES, _SCOPE_CHAIN_PASSAGES, _DEFINITION_CONTEXT_PASSAGES, _ATTRIBUTION_PASSAGES) else "open")
             and not original["records"]
             and hit["status"] == "available"
             and hit["records"]
@@ -2231,7 +2234,7 @@ def read_definition_uses(
 def resolve_passage(directory, identifier, *, record=None, fetch=False, download=None):
     """Find one occurrence across the pinned base and its increments.
 
-    Include passages/, references/, finite/, single-modal/, chains/ and definitions/. Offline by
+    Include passages/, references/, finite/, single-modal/, chains/, definitions/ and attribution/. Offline by
     default. If fetch=True, add only verified per-title files as needed.
     Never infer an open address from a missing file or select a reading.
     """
@@ -2379,6 +2382,43 @@ def _definition_choice(entry, expected):
         )
 
 
+def _attribution_choice(entry):
+    """Keep the cached proof location, the diagnostic prediction and any legal interpretation separate."""
+    source = entry["source_link"]
+    module, group, proof = entry["module"], entry["namespace"], entry["strategy"]
+    cohort = entry["cohort"]
+    _require(
+        entry["profile"] == "attribution"
+        and entry["checkpoint_sha256"] == _ATTRIBUTION_SELECTED
+        and source["source"] == entry["id"]
+        and source["meaning_selected"]
+        is entry["meaning_selected"]
+        is entry["role_selected"]
+        is entry["binding_resolved"]
+        is entry["training_allowed"]
+        is entry["governing_attachment_verified"]
+        is False
+        and entry["origin"] == "prediction"
+        and all(entry[k] is True for k in ("forward_exact", "reverse_exact", "through_lean", "through_prose"))
+        and all(re.fullmatch(r"[a-f0-9]{64}", entry[k]) for k in ("prediction_sha256", "readback_sha256"))
+        and cohort in ("train", "validation", "canary", "holdout", "outside")
+        and (cohort == "outside" or cohort == entry["split"])
+        and re.fullmatch(r"USCodeAttribution(Train|Use)[0-9]{4}", module)
+        and (cohort == "train") == module.startswith("USCodeAttributionTrain")
+        and type(entry["line"]) is int
+        and entry["line"] > 0
+        and re.fullmatch("Attr[a-f0-9]{64}", group)
+        and proof in ("reuse", "directions")
+        and entry["theorem"] == ".".join((module, group, proof))
+        and type(entry["participant"]) is type(entry["role_ambiguous"]) is bool
+        and type(entry["readings"]) is list
+        and entry["readings"]
+        and type(entry["assumptions"]) is list,
+        "unbound attribution reading",
+    )
+
+
+
 def read_passage(directory, identifier, *, record=None):
     """Find a normalized occurrence in the base index or a pinned increment.
 
@@ -2392,7 +2432,7 @@ def read_passage(directory, identifier, *, record=None):
     raw = _group_bytes(base / "manifest.json")
     pin = hashlib.sha256(raw).hexdigest()
     _require(pin in (_PASSAGE_INDEX, _REFERENCE_INDEX, _FINITE_PASSAGES, _SINGLE_MODAL_PASSAGES, _SCOPE_CHAIN_PASSAGES,
-                     _DEFINITION_CONTEXT_PASSAGES),
+                     _DEFINITION_CONTEXT_PASSAGES, _ATTRIBUTION_PASSAGES),
              "passage manifest SHA256 mismatch")
     index = json.loads(raw)
     subset = {
@@ -2400,6 +2440,7 @@ def read_passage(directory, identifier, *, record=None):
         _FINITE_PASSAGES: ("finite", _REFERENCE_INDEX, _FINITE_SELECTED),
         _SINGLE_MODAL_PASSAGES: ("single_modal", _FINITE_PASSAGES, _SINGLE_MODAL_SELECTED),
         _SCOPE_CHAIN_PASSAGES: ("scope_chain", _SINGLE_MODAL_PASSAGES, _SCOPE_CHAIN_SELECTED),
+        _ATTRIBUTION_PASSAGES: ("attribution", _DEFINITION_CONTEXT_PASSAGES, _ATTRIBUTION_SELECTED),
         _DEFINITION_CONTEXT_PASSAGES: ("definition_context", _SCOPE_CHAIN_PASSAGES, _DEFINITION_CONTEXT_SELECTED),
     }.get(pin)
     if subset is None:
@@ -2457,6 +2498,9 @@ def read_passage(directory, identifier, *, record=None):
                      and entry["cycle_without_relation"] == (entry["through_lean"] and not entry["forward_exact"])
                      and source["stop"] == int(identifier.rsplit(":", 1)[-1])+len(text),
                      "changed "+route_name+" result")
+        if route == "attribution":
+            _require(pin == _ATTRIBUTION_PASSAGES, "different attribution index")
+            _attribution_choice(entry)
         if route == "definition_context":
             _require(pin == _DEFINITION_CONTEXT_PASSAGES and numbers == list(range(numbers[0], numbers[0]+len(numbers)))
                      and all(records[numbers[0]][k] == entry[k] for k in
@@ -2480,7 +2524,7 @@ def read_passage(directory, identifier, *, record=None):
                      and entry["scope_mismatch"] is (entry["status"]=="supported")
                      and entry["forward_exact"] is (entry["status"]=="match")
                      and entry["governing_attachment_verified"] is False, "changed scope chain result")
-        if route in ("effect", "negative", "citation", "finite", "single_modal", "scope_chain", "definition_context"):
+        if route in ("effect", "negative", "citation", "finite", "single_modal", "scope_chain", "definition_context", "attribution"):
             _require(entry["id"] == identifier, "different single-part address")
             piece = text
         else:

@@ -3869,7 +3869,7 @@ def _passage_constructor(route, term, templates):
             text = {"collection": rt.collection_prose, "tree": rt.tree_prose,
                     "effect": rt.effect_prose, "negative": rt.chain_prose, "chain": rt.chain_prose,
                     "citation": rt.citation_prose, "finite": rt.finite_prose,
-                    "definition_context": rt.located_definition_prose}[profile](term)
+                    "definition_context": rt.located_definition_prose, "attribution": rt.attribution_prose}[profile](term)
     marker = "\ndef candidate := "
     before, sep, rest = lean.partition(marker)
     require(sep and rest.startswith(term+"\n"), "ambiguous candidate declaration")
@@ -4276,10 +4276,18 @@ def _active_word(part, body, cells, heads):
 
 
 def _active_passages(root, member):
+    from ..formalization.autoencoder import checkpoint_hub as hub
+
+    for block, body, part, entry in _checked_passages(root, member, hub._DEFINITION_CONTEXT_PASSAGES):
+        yield block, body, part, entry["status"]
+
+
+def _checked_passages(root, member, previous):
+    """Replay each earlier increment against one verified title in source order."""
     from . import uscode_uslm as u
     from ..formalization.autoencoder import checkpoint_hub as hub
 
-    tables, book = hub._passage_tables(root, member, lambda *_: None, through=hub._DEFINITION_CONTEXT_PASSAGES)
+    tables, book = hub._passage_tables(root, member, lambda *_: None, through=previous)
     u.require(book == u._PUBLIC_BOOKS_SHA256, "different application book")
     first, *later = [hub._passage_lines(root / name, member, pins) for name, _, pins in tables]
     adds = []
@@ -4308,7 +4316,7 @@ def _active_passages(root, member):
                 and body[part[5] : int(selected["stop"])] == text,
                 "changed use source",
             )
-            yield b, body, part, selected["status"]
+            yield b, body, part, selected
     u.require(not first.read(1) and not any(adds), "unclaimed application passage")
 
 
@@ -4977,6 +4985,324 @@ def export_located_definition_passages(directory, *, out):
     )
     u._snapshot_write(out / "manifest.json", wire(result))
     return result
+
+
+_ATTR_PROOFS = "b49da42ee311780327dfda7ecb9fdcc5ec618d74c520b1056117ba82d5b1dfe4"
+_ATTR_OBSERVATIONS = "a19c4db8758e397664a513fbc0172591fa8311449b6cd2a93b19b518b98c45c7"
+_ATTR_CHECKPOINT = "671f3400155eb24746b7bce5d2e1e37842a64e3384aebd5a5046fa45e9f14b05"
+
+
+def _attribution_cache(root):
+    """Join the unedited, freely generated packets with the separately compiled source proof cache."""
+    import json
+    from . import uscode_roundtrip as rt
+    from .uscode_uslm import require, sha, wire
+    from ..formalization.autoencoder import checkpoint_hub as hub
+
+    def checked(folder, digest):
+        base = root / "attribution/v1" / folder
+        manifest = json.loads(hub._group_bytes(base / "files.json", digest))
+
+        def read(k, pin=None):
+            entry = manifest["files"][k]
+            raw = hub._group_bytes(base / k, entry["sha256"])
+            require(
+                len(raw) == entry["bytes"] and (pin is None or pin == entry["sha256"]),
+                "different attribution file",
+            )
+            return raw
+
+        return manifest, read
+
+    cache, read = checked("proofs", _ATTR_PROOFS)
+    snapshot, evaluate = checked("observations", _ATTR_OBSERVATIONS)
+    evidence = json.loads(read("validation.json", cache["index"]))
+    name = snapshot["name"]
+    release = json.loads(evaluate("selection.json", rt._ATTRIBUTION_SELECTION))
+    receipt = json.loads(evaluate("receipt.json", snapshot["receipt"]))
+    report = json.loads(evaluate("report.json", receipt["variants"][name]))
+    arm = release["arms"][name]
+    require(
+        snapshot["proof_files"] == release["cache"]["files"] == _ATTR_PROOFS
+        and snapshot["selection"] == rt._ATTRIBUTION_SELECTION
+        and snapshot["proof"] == release["cache"]["native"] == cache["index"]
+        and snapshot["arm"] == arm
+        and arm["artifact"] == report["model"] == _ATTR_CHECKPOINT
+        and receipt["protocol"] == report["protocol"] == sha(evaluate("protocol.json"))
+        and report["observations"] == snapshot["observations"]
+        and snapshot["report"] == receipt["variants"][name]
+        and release["source"] == evidence["source"]
+        and release["enrollment"] == snapshot["enrollment"]
+        and snapshot["meaning_selected"]
+        is snapshot["training_allowed"]
+        is evidence["source_semantics_verified"]
+        is False,
+        "unbound attribution release",
+    )
+    rows = list(map(json.loads, read("source.jsonl", evidence["source"]).splitlines()))
+    predictions = list(map(json.loads, evaluate("predictions.jsonl", report["observations"]).splitlines()))
+    enrolled = json.loads(evaluate("enrollment.json", snapshot["enrollment"]))
+    locations = json.loads(read("locations.json", evidence["locations"]))
+    require(
+        len(rows)
+        == len(predictions)
+        == len(locations)
+        == evidence["source_rows"]
+        == report["scores"]["both"]
+        == 11097
+        and len(enrolled) == 4426
+        and enrolled.keys() <= locations.keys(),
+        "incomplete attribution cohort",
+    )
+    by = {}
+    for i, (row, pred) in enumerate(zip(rows, predictions, strict=True)):
+        key = row["id"]
+        require(
+            key == row["source"] == row["link"]["source"] == pred["id"]
+            and key not in by
+            and key in locations
+            and row["link"]["sequence"] == i
+            and enrolled.get(key, row["split"]) == row["split"],
+            "wrong attribution enrollment",
+        )
+        by[key] = row
+    matched = set()
+    for module, meta in evidence["modules"].items():
+        if meta["kind"] == "grammar":
+            continue
+        folder = "cache/" + meta["folder"] + "/"
+        header = json.loads(read(folder + "receipt.json", evidence["cache"][meta["folder"]]))
+        record = meta["report"]
+        if meta["kind"] == "library":
+            unit = rt.attribution_rule_unit()
+            require(header["library"] == record, "different attribution library")
+        else:
+            require(
+                meta["kind"] == "source" and meta["entry"] == header["modules"][module],
+                "expected a source module",
+            )
+            receipt = json.loads(read(folder + module + ".json", meta["entry"]))
+            block = list(
+                map(json.loads, read("locations/" + module + ".jsonl", receipt["locations"]).splitlines())
+            )
+            batch = [by[z["id"]] for z in block]
+            training = module.startswith("USCodeAttributionTrain")
+            unit = rt.attribution_scope_unit(batch, int(module[-4:]), training=training)
+            require(
+                header["plan"] == receipt["plan"]
+                and receipt["report"] == record
+                and block == unit["locations"]
+                and record["rows"] == len(batch)
+                and unit["reader"].encode() == read("readers/" + module + ".lean", record["reader_sha256"])
+                and unit["expected"] == read("observed/" + module + ".tsv", record["readback_sha256"]),
+                "changed attribution observation",
+            )
+            for loc in block:
+                key = loc["id"]
+                require(
+                    key not in matched
+                    and locations[key] == dict(loc, reference=meta["entry"])
+                    and (enrolled.get(key) == "train") == training,
+                    "mixed attribution evidence",
+                )
+                matched.add(key)
+        paths = unit["paths"]
+        require(
+            unit["module"] == module == record["module"]
+            and unit["source"].encode() == read(module + ".lean", record["source_sha256"])
+            and wire(paths) == read("theorems/" + module + ".json", record["paths_sha256"])
+            and record["axiom_reports"] == len(paths)
+            and sorted(read("reports/" + module + ".txt", meta["log"]).decode().splitlines())
+            == sorted("'" + k + "' does not depend on any axioms" for k in paths),
+            "changed attribution proof scope",
+        )
+    require(matched == locations.keys(), "missing attribution proofs")
+    for row, pred in zip(rows, predictions, strict=True):
+        key = row["id"]
+        yield row, pred, locations[key], enrolled.get(key, "outside")
+
+
+def _attribution_passage(row, pred, loc, cohort, part, templates):
+    """All identity and scope checks apply even to an exact text cycle."""
+    from . import uscode_roundtrip as rt
+    from .uscode_uslm import require, sha, wire
+
+    key = row["id"]
+    term = row["term"]
+    text, standalone = _passage_constructor("attribution", term, templates)
+    values = rt.parse_attribution_term(term)
+    _, _, _, mode, _, relation, status, actor, _, _ = values
+    observation = rt._attr_declaration(row, term, strategies=True)[3]
+    start = part[5]
+    require(
+        key == loc["id"] == pred["id"] == f"{row['member']}:{part[0]}:{start}"
+        and row["part"] == [start, start + len(text)]
+        and "".join(part[8:11]) == text == row["wording"] == row["normalized"]
+        and row["sha256"] == loc["source_sha256"] == sha(text.encode())
+        and loc["term_sha256"] == sha(term.encode())
+        and loc["readback_sha256"] == sha(observation)
+        and (cohort == "outside" or cohort == row["split"])
+        and cohort in ("train", "validation", "canary", "holdout", "outside")
+        and row["link"]["meaning_selected"] is False
+        and row["link"]["source"] == key
+        and row["participant"] is (actor == "available")
+        and row["relation"] == relation
+        and row["mode"] == mode
+        and row["status"] == status
+        and row["readings"] == rt._attr_options(relation, mode)[2],
+        "different attribution occurrence",
+    )
+    flags = pred["status"]
+    proof = pred["proof"]
+    require(
+        pred["roles"] == [term, text, text, term]
+        and proof in rt._ATTR_PROOF_OPTIONS
+        and {k: v for k, v in flags.items() if k.startswith("strategy:")} == {"strategy:" + proof: 1}
+        and type(flags["strategy:" + proof]) is int
+        and all(flags.get(k) is True for k in ("forward", "reverse", "both", "through_term", "through_prose"))
+        and all(flags.get("field:" + key) is True for key in rt._ATTR_FIELDS)
+        and flags.get("misleading") is flags.get("unchanged_prose_wrong_fields") is False,
+        "different attribution prediction",
+    )
+    return dict(
+        id=key,
+        route="attribution",
+        profile="attribution",
+        text=text,
+        lean=term,
+        standalone_sha256=standalone,
+        text_sha256=loc["source_sha256"],
+        term_sha256=loc["term_sha256"],
+        readback_sha256=loc["readback_sha256"],
+        checkpoint_sha256=_ATTR_CHECKPOINT,
+        prediction_sha256=sha(wire(pred)),
+        origin="prediction",
+        strategy=proof,
+        source_link=row["link"],
+        split=row["split"],
+        cohort=cohort,
+        module=loc["module"],
+        namespace=loc["namespace"],
+        line=loc["line"],
+        theorem=loc["module"] + "." + loc["namespace"] + "." + proof,
+        assumptions=row["warnings"],
+        mode=mode,
+        relation=relation,
+        status=status,
+        participant=row["participant"],
+        role_ambiguous=row["role_ambiguous"],
+        readings=row["readings"],
+        role_selected=False,
+        forward_exact=True,
+        reverse_exact=True,
+        through_lean=True,
+        through_prose=True,
+        cycle_without_relation=False,
+        binding_resolved=False,
+        meaning_selected=False,
+        training_allowed=False,
+        governing_attachment_verified=False,
+    )
+
+
+
+def export_attribution_passages(directory, *, out):
+    """Keep prior choices intact. Add only checked predictions on uncovered, earlier-only addresses."""
+    from collections import Counter
+    from pathlib import Path
+    from . import uscode_uslm as u, uscode_definitions as d
+    from ..formalization.autoencoder import checkpoint_hub as hub
+
+    root, out = Path(directory).absolute(), Path(out).absolute()
+    u.require(
+        root.resolve() == root
+        and out.resolve() == out
+        and out != root
+        and root not in out.parents
+        and not out.exists(),
+        "fresh external passage output required",
+    )
+    entries = iter(_attribution_cache(root))
+    current = next(entries, None)
+    out.mkdir(parents=True)
+    previous = hub._DEFINITION_CONTEXT_PASSAGES
+    templates, books, totals = {}, {}, Counter()
+    for member in u.member_names():
+        parts = bytearray(d._tsv(*hub._PASSAGE_FIELDS))
+        records, counts = bytearray(), Counter()
+        for _, _, part, addr in _checked_passages(root, member, previous):
+            if current is None or current[0]["id"] != addr["id"]:
+                continue
+            entry = _attribution_passage(*current, part, templates)
+            current = next(entries, None)
+            counts["inspected"] += 1
+            if addr["status"] == "available":
+                counts["prior"] += 1
+                continue
+            u.require(
+                addr["status"] == "earlier_only" and not addr["records"], "unexpected prior attribution status"
+            )
+            counts.update(
+                (
+                    "parts",
+                    "declarations",
+                    "origin:prediction",
+                    "relation:" + entry["relation"],
+                    "cohort:" + entry["cohort"],
+                    "strategy:" + entry["strategy"],
+                )
+            )
+            counts.update(
+                unresolved=int(entry["status"] == "unresolved"),
+                participant=int(entry["participant"]),
+                ambiguous=int(entry["role_ambiguous"]),
+                multiple=int(len(entry["readings"]) > 1),
+            )
+            records.extend(u.wire(entry))
+            parts.extend(
+                d._tsv(*(addr[k] for k in hub._PASSAGE_FIELDS[:8]), str(counts["declarations"]), "available")
+            )
+        u._snapshot_write(out / "parts" / (member + ".tsv"), parts)
+        u._snapshot_write(out / "terms" / (member + ".jsonl"), records)
+        books[member] = dict(
+            counts=dict(counts),
+            parts_sha256=u.sha(parts),
+            terms_sha256=u.sha(records),
+            parts_bytes=len(parts),
+            terms_bytes=len(records),
+        )
+        totals.update(counts)
+    u.require(
+        current is None
+        and totals["parts"] == totals["declarations"] == 6313
+        and totals["prior"] == 4784
+        and totals["inspected"] == 11097,
+        "different attribution membership",
+    )
+    prior = d._pinned_json(root / "passages/v1/manifest.json", hub._PASSAGE_INDEX)
+    result = dict(
+        schema="legal-uslm-passage-index/v1",
+        release="119-102",
+        subset="attribution",
+        counts=dict(totals),
+        books=books,
+        templates=templates,
+        checkpoints={"attribution": _ATTR_CHECKPOINT},
+        flags=prior["flags"],
+        prior_index_sha256=previous,
+        proof_files_sha256=_ATTR_PROOFS,
+        observations_sha256=_ATTR_OBSERVATIONS,
+        books_sha256=u._PUBLIC_BOOKS_SHA256,
+        edition_admitted=False,
+        legal_meaning_verified=False,
+        training_allowed=False,
+        independent_review_required=False,
+        model_invoked=False,
+        lean_executed=False,
+    )
+    u._snapshot_write(out / "manifest.json", u.wire(result))
+    return result
+
 
 
 def export_single_modal_passages(directory, *, out):

@@ -59,10 +59,13 @@ weights in a local checkout, [choose a device](docs/guides/uscode_source_coordin
 or [train and reload the 18 profiles](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/e4d59147a1b9e802570885e304a077a7775345f4/releases/uslm-119-102-files-v1/unified/v5/replay/README.md).
 The [finite-verb study](docs/guides/uscode_source_coordinates.md#decode-a-finite-verb-and-check-its-reading)
 explains why 198 incorrect relations survive a wording cycle.
-The combined reader returns 147,252 declarations for 481,516
-nonblank parts. It preserves alternative readings, rule fallbacks
-and 17,577 open parts. Earlier structural evidence alone covers
-another 272,815 parts. These are separate inventory counts.
+[Look up a passage and run the attribution model](docs/guides/uscode_source_coordinates.md#recover-actor-and-status-readings-without-selecting-one).
+The seven public indexes return candidate terms for 694,872 of 771,908
+nonblank parts. Another 59,459 have earlier structural evidence only
+and 17,577 remain open. A retrieved term can cover just one feature
+of a passage. The earlier 147,252 declarations for 481,516 parts
+are included in this history. No percentage of legal meaning follows
+from an address count.
 
 ### Previous reference and grouped releases
 

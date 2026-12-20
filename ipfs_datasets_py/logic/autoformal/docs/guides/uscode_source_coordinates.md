@@ -1448,6 +1448,61 @@ the nine subject-dependent answers. An anonymous download of all
 running Lean. This adds no coverage and leaves interpretation open.
 See `public_group_build_v9` for the file commitments and toolchain.
 
+## Recover actor and status readings without selecting one
+
+Use the [public lookup and Lean guide](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/a06da5c98931fe320c24b94e52751c0f2892a670/releases/uslm-119-102-files-v1/attribution/v1/README.md)
+and the [CUDA training and inference guide](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/5b846726ce78ba5f4dee1329629c0d7dda90c9fd/releases/uslm-119-102-files-v1/attribution/v1/README.md).
+The guides pin the reader, its dependencies, training examples,
+model states, observations and plain UTF-8 Lean modules. Both support
+anonymous downloads. Pick a record before extracting its text.
+
+```bash
+mkdir passages
+python ipfs_datasets_py/logic/formalization/autoencoder/checkpoint_hub.py passage \
+  --release passages --fetch --id usc02.xml:100:0
+python ipfs_datasets_py/logic/formalization/autoencoder/checkpoint_hub.py passage \
+  --release passages --id usc02.xml:100:0 --record 1 \
+  --lean-out Original.lean --text-out Original.txt
+```
+
+The key identifies a normalized body block and character offset
+in edition 119-102. For inference, use the model guide's verified
+client environment and set `ARM=w32-compact-grammar-24`.
+
+```bash
+attribute "$ARM" roundtrip --input-file Original.txt --lean-out Predicted.lean > encode.json
+attribute "$ARM" decode --input-file Predicted.lean > decode.json
+attribute "$ARM" score-attribution --split source > scores.json
+```
+
+Compare the constructor fields with the stored declaration before
+crediting the return trip. A model can preserve all of the wording
+while swapping arguments. The decoder predicts an ordered stream of
+typed handles. The reversible local table restores the supplied words.
+The cached proof checks the scope and reconstruction of these fields.
+An actor mention by itself does not establish who has authority.
+
+The seventh index preserves 4,784 already addressed occurrences and
+adds 6,313 of 11,097 source occurrences. Of the additions, 503 keep
+unresolved statuses, 448 retain ambiguous roles and 1,819 carry
+multiple instruction readings. These categories can overlap. Querying
+all seven tables covers 694,872 distinct addresses. The other 59,459
+earlier-only and 17,577 open addresses stay visible. No record here
+marks an interpretation as governing.
+
+### Follow the scope of a defined term
+
+Use the [definition-use replay](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/0d3fda67f75f2225b19f8e55a81532e42eef1485/releases/uslm-119-102-files-v1/definitions/v1/uses/README.md)
+against its original six-index snapshot. Among 469,575 potential
+mentions, 392,477 generated queries across 205,325 parts and 77,098
+abstained. More than one definition can match. The replay enumerates
+3,187,540 subsets in 5,586 controls. It compares CUDA masks with Lean
+readback, including cases in which incompatible readings would both
+apply under a proposed context. Retain both readings and their
+conditions. A hypothetical conflict does not establish a conflict
+in the statute. The later seventh index does not resolve a prior
+scope assumption.
+
 ## Generate and test two readings of a quoted definition
 
 The [CUDA checkpoints](https://huggingface.co/Publicus/legal-ir-autoencoder/tree/7667149dc2760469aa3337ad91ec703cc746b6b9/releases/uslm-119-102-files-v1/definitions/v1)
@@ -1570,7 +1625,7 @@ omission at the fifth cue. It leaves interpretation and applicability open.
 | Adjacent cue candidates | 88,171 |
 
 The [address inventory](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/56bda89e9a0740caf26c352b50549b0defde738b/releases/uslm-119-102-files-v1/chains/v1/metrics/addresses.json)
-finds 669,608 parts with a retrievable term among 771,908 nonblank
+for the five-index snapshot finds 669,608 parts with a retrievable term among 771,908 nonblank
 parts. Another 84,723 have earlier records only and 17,577 remain
 open. Count each source address once, even when several readings
 survive. The [CUDA comparison](../TRAINING_HISTORY.md#modal-reconstruction-on-cuda)

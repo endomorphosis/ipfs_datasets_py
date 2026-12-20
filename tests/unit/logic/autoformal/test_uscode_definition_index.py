@@ -5,6 +5,118 @@ import pytest
 from ipfs_datasets_py.logic.autoformal import corpus_index as ci, uscode_uslm as u
 
 
+def test_attribution_index_joins_the_proof_native_readback_and_unselected_roles(tmp_path, monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import uscode_roundtrip as rt, uscode_definitions as d
+    from ipfs_datasets_py.logic.formalization.autoencoder import checkpoint_hub as hub
+
+    key = "usc01.xml:5:0"
+    fields = ["", "The class", "may", "P", "include", "membership", "unresolved", "available", "a tomato", "."]
+    term = rt.attribution_term(fields)
+    text = rt.attribution_prose(term)
+    row = dict(
+        id=key,
+        source=key,
+        member="usc01.xml",
+        part=[0, len(text)],
+        link=dict(source=key, meaning_selected=False),
+        term=term,
+        wording=text,
+        normalized=text,
+        sha256=u.sha(text.encode()),
+        relation="membership",
+        participant=True,
+        role_ambiguous=True,
+        mode="P",
+        status="unresolved",
+        readings=["allowed"],
+        split="validation",
+        warnings=["no_frame"],
+    )
+    unit = rt.attribution_scope_unit([row], 3)
+    (location,) = unit["locations"]
+    flags = {"field:" + name: True for name in rt._ATTR_FIELDS}
+    flags.update(
+        {"strategy:directions": 1},
+        forward=True,
+        reverse=True,
+        both=True,
+        through_term=True,
+        through_prose=True,
+        misleading=False,
+        unchanged_prose_wrong_fields=False,
+    )
+    pred = dict(id=key, proof="directions", roles=[term, text, text, term], status=flags)
+    part = [5, 1, 2, 3, 4, 0, 32, "s", text]
+    templates = {}
+
+    def emit(r=row, p=pred, loc=location, slot=part):
+        return ci._attribution_passage(r, p, loc, "validation", slot, templates)
+
+    result = emit()
+    assert result["theorem"] in unit["paths"] and result["status"] == "unresolved" and result["participant"]
+    assert result["role_ambiguous"] and not result["role_selected"] and result["assumptions"] == row["warnings"]
+    assert (
+        result["origin"] == "prediction" and result["readings"] == ["allowed"] and not result["binding_resolved"]
+    )
+    for options in (
+        dict(r=dict(row, split="canary")),
+        dict(r=dict(row, role_ambiguous=True, readings=["required"])),
+        dict(loc=dict(location, readback_sha256="0" * 64)),
+        dict(p=dict(pred, proof="reuse")),
+        dict(p=dict(pred, roles=[term, text + "!", text, term])),
+        dict(p=dict(pred, status=dict(flags, misleading=True))),
+        dict(slot=[*part[:5], 1, *part[6:]]),
+    ):
+        with pytest.raises(ValueError):
+            emit(**options)
+    with pytest.raises(ValueError):
+        hub._attribution_choice(dict(result, meaning_selected=True))
+    with pytest.raises(ValueError):
+        hub._attribution_choice(dict(result, module="USCodeAttributionGrammar0002"))
+    with pytest.raises(ValueError):
+        hub._attribution_choice(dict(result, theorem=result["theorem"] + "x"))
+    table = d._tsv(*hub._PASSAGE_FIELDS) + d._tsv(
+        key, str(len(text)), "s", "32", row["sha256"], "direct", "", "", "1", "available"
+    )
+    terms = u.wire(result)
+    index = dict(
+        schema="legal-uslm-passage-index/v1",
+        release="119-102",
+        books={"usc01.xml": dict(parts_sha256=u.sha(table), terms_sha256=u.sha(terms))},
+        flags=[],
+        templates=templates,
+        subset="attribution",
+        checkpoints={"attribution": hub._ATTRIBUTION_SELECTED},
+        prior_index_sha256=hub._DEFINITION_CONTEXT_PASSAGES,
+    )
+    for path, raw in (
+        ("manifest.json", u.wire(index)),
+        ("parts/usc01.xml.tsv", table),
+        ("terms/usc01.xml.jsonl", terms),
+    ):
+        u._snapshot_write(tmp_path / path, raw)
+    monkeypatch.setattr(hub, "_ATTRIBUTION_PASSAGES", u.sha(u.wire(index)))
+    output = hub.read_passage(tmp_path, key, record=1)
+    assert output["selected"]["text"] == text and not output["model_invoked"]
+    assert rt.read_paired_term("attribution", output["selected"]["document"]) == term
+    assert output["choices"][0]["role_selected"] is False
+    with pytest.raises(ValueError):
+        hub.read_passage(tmp_path, key, record=2)
+    tables = [
+        ("base", hub._PASSAGE_INDEX, {}),
+        ("chain", hub._SCOPE_CHAIN_PASSAGES, {}),
+        ("extra", hub._ATTRIBUTION_PASSAGES, {}),
+    ]
+    add = hub._part_fields(table.splitlines(keepends=True)[1])
+    base = dict(add, status="earlier_only", records="")
+    assert hub._passage_choice(tables, base, [None, add]) == (tables[-1], add)
+    with pytest.raises(ValueError):
+        hub._passage_choice(tables, base, [add, add])
+    with pytest.raises(ValueError):
+        hub._passage_choice(tables, dict(base, status="open"), [None, add])
+
+
+
 def test_active_word_checks_block_and_uses_character_and_utf8_part_offsets():
     part = (8, 7, 6, 56, 220, 4, 64, "s", "“café” includes …")
     body = "£§. " + part[8]

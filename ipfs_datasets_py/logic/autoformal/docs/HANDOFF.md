@@ -205,6 +205,26 @@ A useful next check is whether a competing exception actually defeats
 the rule for the same occurrence. Keep missing exceptions, contrary
 evidence and absent evidence separate.
 
+## Run attribution inference on the seven-index release
+
+Start with the [source and checkpoint walkthrough](guides/uscode_source_coordinates.md#recover-actor-and-status-readings-without-selecting-one).
+The public checkpoint client reproduces all 14 training states on
+the captured CUDA stack. The additional index uses
+`w32-compact-grammar-24` explicitly. Keep the older default as a
+control. Compare exact fields in both directions, free cycles,
+proof choice and loss separately. The 328 extra examples are
+synthetic. Exclude their 1,968 theorem checks from source totals.
+The original 11,097 hypotheses and their 66,582 checks preserve
+alternative readings. Four shared checks complete the library.
+
+Use `corpus_index.export_attribution_passages` after the located
+definition export. Its input pins bind source, free predictions,
+Lean readback, prior manifests and the selected state. The reader
+must reject a duplicate physical address. The
+[definition-use analysis](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/0d3fda67f75f2225b19f8e55a81532e42eef1485/releases/uslm-119-102-files-v1/definitions/v1/uses/README.md)
+remains tied to its own snapshot. Keep later lookup coverage separate
+from the claims made by that analysis.
+
 ## Reproduce the CUDA definition comparison
 
 Start with [the paired definition example](guides/uscode_source_coordinates.md#generate-and-test-two-readings-of-a-quoted-definition).

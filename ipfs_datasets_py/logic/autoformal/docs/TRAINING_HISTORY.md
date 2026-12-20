@@ -239,6 +239,44 @@ These are conditional statements with source-derived targets. The
 deterministic comparison also recovers all 932. No decision about the
 appropriate legal interpretation, source edition or effect follows.
 
+### Attribution reconstruction with proof alternatives
+
+The [published recipe and CUDA replay](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/5b846726ce78ba5f4dee1329629c0d7dda90c9fd/releases/uslm-119-102-files-v1/attribution/v1/README.md)
+bind the 14 fits and [plain Lean inputs](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/a06da5c98931fe320c24b94e52751c0f2892a670/releases/uslm-119-102-files-v1/attribution/v1/README.md).
+All 14 replayed to the same final weight hashes on GB10. Together
+the original recipes specify 33,768 updates. Their summed training
+intervals were 861.09 seconds, excluding data preparation, proof
+work, loading, scoring and replay. The comparison exposed all
+11,097 source occurrences. Of those, 6,994 use an input handle
+stream seen during augmented training. The 1,536,000 synthetic
+combinations exercise a finite grammar. Neither score estimates
+performance on unseen laws.
+
+| Width 32 at 24 epochs | Paired source matches | Paired synthetic matches | Short proof on correct statement |
+| --- | ---: | ---: | ---: |
+| Compact, no additions | 11,095 | 1,207,200 | 11,095 |
+| Compact, 328 repeats | 11,095 | 1,249,452 | 11,095 |
+| Compact, 326 repeats and two alphabet controls | 11,094 | 1,350,240 | 11,094 |
+| Plain, 328 grammar controls | 11,097 | 1,536,000 | 11,094 |
+| Support, 328 grammar controls | 11,097 | 1,536,000 | 11,040 |
+| Compact, 328 grammar controls | 11,097 | 1,536,000 | 11,097 |
+
+The augmented runs use 3,756 original TRAIN packets plus 328
+controls. The compact objective adds expected cached reward with
+weight 0.5. A valid proof earns twice the reciprocal of the sum of
+its relative byte length and that of the statement, each measured
+against the shortest supported alternative. Both valid bodies
+(29 and 101 bytes) prove the same statement. Dropping the strategy
+or cutting an argument earns zero. The plain objective omits
+reward and the support objective values the two proofs equally.
+
+Doubling the last affine layer in a temporary compact model lowered
+validation nats per token from 0.02152 to 0.02120 forward and 0.044008
+to 0.043996 reverse. Moving halfway toward the plain weights lost
+22,518 synthetic pairs. Neither edit changed released weights.
+Check the [evidence catalog](../../../../docs/autoformalization/evidence/legal-ir-uslm-119-102.json)
+for the smaller models, exposure and checkpoint identities.
+
 ### Definition readings with retained context
 
 The same width-32 compact weights ran on 18,951 source parts with 20,408
