@@ -102,6 +102,30 @@ def test_all_body_text_in_mixed_parent_child_markup_is_retained_once_with_exact_
     assert report["raw_sha256"] == hashlib.sha256(raw).hexdigest()
 
 
+@pytest.mark.parametrize("paragraph_attributes", ["", ' class="footnote"'], ids=["paragraph", "footnote"])
+def test_source_credit_wrapper_preserves_nested_region_without_moving_text(paragraph_attributes):
+    raw, args, report = prepared(
+        statute='<p>Retain the original.</p><div class="source-credit"><blockquote>'
+                f'<p{paragraph_attributes}>Credit for Café.</p></blockquote></div>'
+                '<p>Log the version.</p>',
+    )
+    descriptions = {block["text"]: block for block in report["document"]["blocks"]}
+    credit = descriptions["Credit for Café."]
+    assert credit["region_kind"] == "source_credit"
+    assert credit["field_regions"] == ["statute"]
+    assert credit["classes"] == (["footnote"] if paragraph_attributes else [])
+    assert descriptions["Retain the original."]["region_kind"] == "statute"
+    assert descriptions["Log the version."]["region_kind"] == "statute"
+
+    selected, = views.exact_view_occurrences(
+        report, raw, expected_report_sha256=digest(report), text=credit["text"], **args,
+    )
+    intersection, = views.occurrence_region_intersections(report, selected)["blocks"]
+    assert intersection["region_kind"] == "source_credit"
+    text = report["document"]["document_text"].encode()
+    assert text[selected["utf8_byte_start"]:selected["utf8_byte_end"]].decode() == "Credit for Café."
+
+
 def test_inline_PDF_comment_does_not_split_or_duplicate_visible_body_text():
     _, _, report = prepared(statute='<p class="statutory-body">One<!-- PDFPage:123 -->two<i>three</i>.</p>')
     assert any(block["text"] == "Onetwothree." for block in report["document"]["blocks"])

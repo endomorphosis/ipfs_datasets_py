@@ -528,3 +528,67 @@ def test_external_named_alias_keeps_declared_target_scope(
         assert result.symbol_ids == (selected,)
         assert result.alias_ids == ("alias:external-officer",)
         assert validation.valid, validation.to_dict()
+
+
+@pytest.mark.parametrize(
+    ("pin_scope", "via_alias", "include_section_definition", "selected"),
+    [
+        (True, False, True, "term:local-officer"),
+        (True, False, False, None),
+        (False, False, False, "term:document-officer"),
+        (True, True, True, "term:local-officer"),
+        (True, True, False, None),
+        (False, True, False, "term:document-officer"),
+    ],
+    ids=("match", "parent-only", "ordinary-parent", "nested-match", "nested-parent", "ordinary-nested"),
+)
+def test_local_named_alias_keeps_declared_target_scope(
+    pin_scope, via_alias, include_section_definition, selected,
+):
+    kind = LegalIRSymbolKind.DEFINED_TERM
+    builder = LegalIRSymbolTableBuilder(symbol_table_id="local-named-alias")
+    document_id = "doc-a"
+    document = builder.add_document_scope(document_id)
+    section = builder.add_scope(
+        "section:doc-a:records", LegalIRScopeKind.SECTION,
+        parent_scope_id=document.scope_id, document_id=document_id,
+    )
+    target = builder.add_definition(
+        "records officer", kind, symbol_id="term:document-officer",
+        scope_id=document.scope_id, document_id=document_id,
+    )
+    if include_section_definition:
+        target = builder.add_definition(
+            "records officer", kind, symbol_id="term:local-officer",
+            scope_id=section.scope_id, document_id=document_id,
+        )
+    target_name = target.name
+    if via_alias:
+        delegation = builder.add_alias(
+            "appointed officer", alias_id="alias:appointment", target_symbol_id=target.symbol_id,
+            symbol_kind=kind, scope_id=section.scope_id, document_id=document_id,
+        )
+        target_name = delegation.alias
+    alias = builder.add_alias(
+        "reporting officer", alias_id="alias:reporting", target_name=target_name,
+        target_scope_id=section.scope_id if pin_scope else "",
+        symbol_kind=kind, scope_id=section.scope_id, document_id=document_id,
+    )
+    reference = builder.add_reference(
+        alias.alias, kind, scope_id=section.scope_id, document_id=document_id,
+    )
+    table = builder.to_symbol_table()
+    result = resolve_legal_ir_symbol(table, reference)
+    assert table.resolution_by_reference_id[reference.reference_id] == result
+    if selected is None:
+        assert result.status is LegalIRResolutionStatus.UNRESOLVED
+        assert result.symbol_ids == ()
+        assert any(
+            diagnostic.diagnostic_type is LegalIRSymbolDiagnosticType.ALIAS_TARGET_UNRESOLVED
+            and diagnostic.alias_ids == (alias.alias_id,)
+            for diagnostic in result.diagnostics
+        )
+    else:
+        assert result.status is LegalIRResolutionStatus.RESOLVED
+        assert result.symbol_ids == (selected,)
+        assert result.alias_ids == ((alias.alias_id, delegation.alias_id) if via_alias else (alias.alias_id,))

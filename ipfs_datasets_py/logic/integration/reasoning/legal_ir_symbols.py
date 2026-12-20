@@ -1472,7 +1472,11 @@ def _resolve_alias(
             ),
         )
 
-    scope_path = _scope_path(table, alias.scope_id, explicit_scope_id=alias.target_scope_id)
+    # A declared target scope names the definition's scope. Only unpinned
+    # aliases may inherit a name through their declaration's enclosing scopes.
+    scope_path = (
+        (alias.target_scope_id,) if alias.target_scope_id else _scope_path(table, alias.scope_id)
+    )
     candidates: list[tuple[LegalIRSymbolDefinition, tuple[str, ...]]] = []
     diagnostics: list[LegalIRSymbolDiagnostic] = []
     for scope_id in scope_path:
@@ -1495,7 +1499,11 @@ def _resolve_alias(
                     external_tables=external_tables,
                     stack=(*stack, alias.alias_id),
                 )
-                candidates.extend(resolved)
+                candidates.extend(
+                    (definition, alias_path)
+                    for definition, alias_path in resolved
+                    if not alias.target_scope_id or definition.scope_id == alias.target_scope_id
+                )
                 diagnostics.extend(alias_diagnostics)
             break
     if not candidates and alias.target_document_id:

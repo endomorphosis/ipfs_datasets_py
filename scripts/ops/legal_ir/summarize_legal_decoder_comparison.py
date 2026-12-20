@@ -342,6 +342,10 @@ def _validate_saved_token_traces(rows, codec, *, require_decoded_tokens):
                 and tokens[0] == legal_formula_codec.TARGET_BOS
                 and all(type(token) is int and token >= 0 for token in tokens),
                 "saved generation token trace is malformed or exceeds the codec limit")
+        if require_decoded_tokens and codec is not None:
+            vocabulary_size = len(codec["target_vocabulary"])
+            require(all(token < vocabulary_size for token in tokens),
+                    "saved generation token trace has IDs outside its checkpoint vocabulary")
         eos = legal_formula_codec.TARGET_EOS
         ends_at_eos = tokens[-1] == eos
         if decoded or (require_decoded_tokens and ends_at_eos):

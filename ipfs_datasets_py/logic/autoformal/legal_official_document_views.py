@@ -125,6 +125,12 @@ class _Markup(HTMLParser):
 
     def _region(self, owner):
         classes = owner["classes"]
+        # The child block keeps its own classes. If its source-credit marker
+        # lives only on a surrounding block, preserve it as the region so it
+        # survives even when the child is itself marked as a footnote.
+        if ("sourcecredit" not in self.fields and "source-credit" not in classes
+                and any(node["tag"] in _BLOCK and "source-credit" in node["classes"] for node in self.stack)):
+            return "source_credit"
         if "footnote" in self.fields or "footnote" in classes:
             return "footnote"
         if "notes" in self.fields or any(field.endswith("-note") for field in self.fields):

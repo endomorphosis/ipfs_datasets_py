@@ -18007,3 +18007,24 @@ exercise stage and checkpoint lineage metadata.
 
 V5 receipts retain their original producer bindings. Prepare a fresh
 stage/binding pair for a continuation under the updated owner.
+
+### Keep source regions, definition scopes and token traces exact
+
+Official markup replay retains an enclosing source-credit block when a
+nested paragraph supplies the text. A nested footnote retains its own
+markup classes and the source-credit region. The paragraph text and its
+Unicode and UTF-8 coordinates stay exact. Both direct official source
+profiles refuse an operative declaration for these blocks.
+
+Local named definition aliases with an explicit target scope resolve
+within that scope, including through nested aliases. Aliases that omit
+the target scope still use their existing ancestor lookup.
+
+Saved decoder comparison requires each recorded token of a current trace
+to belong to the selected checkpoint vocabulary. The check covers
+incomplete generation and rejected EOS-terminated output. Historical
+traces retain their original evidence rules.
+
+The current local suites passed 112 markup and source-binding cases,
+243 definition resolution and use cases, and 160 saved decoder
+comparison cases. The statutory pilot still requires independent review.

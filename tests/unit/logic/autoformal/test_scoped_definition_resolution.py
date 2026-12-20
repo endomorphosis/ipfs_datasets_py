@@ -940,3 +940,37 @@ def test_named_alias_scope_survives_pinned_external_lookup(
         assert result["owner_resolution"]["alias_ids"] == ["alias:covered-filer"]
     assert all(result[key] is False for key in owner.FALSE_FLAGS)
     assert owner.validate_definition_lookup(result, value, wire(request), sha(wire(request))) == result
+
+
+@pytest.mark.parametrize("section_definition", [False, True], ids=("missing", "present"))
+def test_pinned_local_alias_uses_only_its_declared_definition_scope(owner, section_definition):
+    kind = symbols.LegalIRSymbolKind.DEFINED_TERM
+    table_builder = symbols.LegalIRSymbolTableBuilder(symbol_table_id="scoped-local-named-alias")
+    document = table_builder.add_document_scope("doc-A")
+    section = table_builder.add_scope(
+        "section:doc-A:registry", symbols.LegalIRScopeKind.SECTION,
+        parent_scope_id=document.scope_id, document_id="doc-A",
+    )
+    table_builder.add_definition(
+        "registered member", kind, symbol_id="term:document-member",
+        scope_id=document.scope_id, document_id="doc-A",
+    )
+    if section_definition:
+        table_builder.add_definition(
+            "registered member", kind, symbol_id="term:section-member",
+            scope_id=section.scope_id, document_id="doc-A",
+        )
+    table_builder.add_alias(
+        "covered filer", alias_id="alias:covered-filer", target_name="registered member",
+        target_scope_id=section.scope_id, symbol_kind=kind,
+        scope_id=document.scope_id, document_id="doc-A",
+    )
+    local = partition("local")
+    local["table_raw"] = wire(table_builder.to_symbol_table().to_dict())
+    value = registry(owner, local)
+    request = query(["local"])
+    result = lookup(owner, value, request)
+    assert result["status"] == ("resolved" if section_definition else "unresolved")
+    assert result["selected_symbol_id"] == ("term:section-member" if section_definition else None)
+    assert all(result[key] is False for key in owner.FALSE_FLAGS)
+    assert owner.validate_definition_lookup(result, value, wire(request), sha(wire(request))) == result

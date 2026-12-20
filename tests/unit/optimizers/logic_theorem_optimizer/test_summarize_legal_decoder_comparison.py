@@ -1275,6 +1275,8 @@ def test_unversioned_saved_comparison_preserves_descriptive_results(saved_compar
     pytest.param("generation_length_limit", "interior_eos", False, id="length-limit-with-interior-eos"),
     pytest.param("generated_ir_rejected", "unterminated", False, id="rejection-before-eos"),
     pytest.param("generated_ir_rejected", "interior_and_terminal_eos", False, id="rejection-with-interior-eos"),
+    pytest.param("generation_length_limit", "foreign_vocabulary_unterminated", False, id="length-limit-with-foreign-token"),
+    pytest.param("generated_ir_rejected", "foreign_vocabulary_eos", False, id="rejection-with-foreign-token"),
     pytest.param("generation_length_limit", "unterminated", True, id="observed-length-limit"),
     pytest.param("generated_ir_rejected", "rejected_eos", True, id="observed-eos-rejection"),
     pytest.param("generated_ir_rejected", "unrecorded", True, id="hybrid-rejection-trace-unavailable"),
@@ -1291,11 +1293,16 @@ def test_frozen_comparison_replays_abstention_reason_against_terminal_tokens(
         bos, eos = legal_formula_codec.TARGET_BOS, legal_formula_codec.TARGET_EOS
         complete = row["generated_token_ids"]
         assert complete[-1] == eos and eos not in complete[:-1]
+        plan = _read(saved_comparison / "plan.json")
+        checkpoint = _read(Path(plan["latent_package"]["path"]))["formula_checkpoint"]
+        vocabulary_end = len(checkpoint["codec"]["target_vocabulary"])
         row["generated_token_ids"] = {
             "rejected_eos": [bos, eos],
             "interior_eos": [bos, eos, complete[1]],
             "interior_and_terminal_eos": [bos, eos, complete[1], eos],
             "unterminated": complete[:-1],
+            "foreign_vocabulary_unterminated": [bos, vocabulary_end],
+            "foreign_vocabulary_eos": [bos, vocabulary_end, eos],
         }[trace]
     else:
         assert "generated_token_ids" not in row
@@ -1313,7 +1320,9 @@ def test_frozen_comparison_replays_abstention_reason_against_terminal_tokens(
     # Historical rows with an unavailable terminal contract remain readable.
     comparison._validate_saved_token_traces([row], codec=None, require_decoded_tokens=False)
     if not accepted:
-        with pytest.raises(ValueError, match="saved abstention reason differs from terminal tokens"):
+        error = ("saved generation token trace has IDs outside its checkpoint vocabulary"
+                 if trace.startswith("foreign_vocabulary_") else "saved abstention reason differs from terminal tokens")
+        with pytest.raises(ValueError, match=error):
             comparison.summarize(saved_comparison)
     else:
         result = comparison.summarize(saved_comparison)
