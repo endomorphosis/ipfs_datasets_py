@@ -28,6 +28,28 @@ completed result so the final review replay covers the consumption.
 The evaluation cache rechecks compilation and embedding durations against
 the sealed graph at its wire precision before crediting saved time.
 
+## Run installed Lean preservation locally
+
+Use the two pytest selectors and the exact JUnit identities in the installed
+preservation step of the [Legal V2 workflow](../../../../.github/workflows/legal-v2-reasoner-ci.yml).
+On the local AArch64 host, select the pinned Lean and Lake 4.34.1 binaries.
+The standalone fixture uses `IPFS_DATASETS_RUN_NATIVE_LEAN` and
+`IPFS_DATASETS_NATIVE_LAKE_TEST_EXECUTABLE`. The whole-norm fixture also
+uses `IPFS_DATASETS_BOUND_NORM_NATIVE_LAKE` to check the local pair.
+
+Keep the live Source read and existing validation reservation through native
+cleanup. The two whole-norm tests authenticate the original default
+`BoundedToolRunner.run` callable. Run them inside the admitted validation
+envelope with that callable intact. A wrapper that replaces it can be
+refused before it reaches Lean.
+
+Keep the raw JUnit and native closeout for each attempt. If tool admission
+refuses a case before launch, retain the refusal and select that case again
+when the existing resource policy admits it. For a roster verified across
+runs, join actual passing `(classname, name)` identities to the workflow
+roster under the same source and toolchain pins. Report how many runs were
+used and retain each original result.
+
 ## Share a qualified checkpoint across worktrees
 
 Use the existing [backup command](../../../../scripts/ops/legal_ir/backup_autoformalization_progress.py)

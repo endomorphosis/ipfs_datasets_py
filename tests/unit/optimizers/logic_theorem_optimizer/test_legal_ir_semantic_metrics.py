@@ -4277,6 +4277,60 @@ def test_reported_day_period_distinguishes_calendar_and_business_days(surface):
     assert result.scores[TEMPORAL_WINDOW_AGREEMENT] < 1.0
 
 
+@pytest.mark.parametrize(("field", "prefix"), [
+    ("action", "file a form titled"),
+    ("condition", "the form's title equals"),
+    ("exception", "the form is titled"),
+])
+@pytest.mark.parametrize(("original_title", "changed_title"), [
+    ('"2027-01-01"', '"2027-01-02"'),
+    ("“Submit within 30 calendar days”", "“Submit within 30 business days”"),
+], ids=["quoted-date", "quoted-duration"])
+def test_reported_temporal_agreement_ignores_quoted_rule_titles(
+    field, prefix, original_title, changed_title,
+):
+    reference = _reference_ir()
+    rule, = reference["rules"]
+    del rule["condition"], rule["temporal_window"]
+    rule[field] = f"{prefix} {original_title}"
+    candidate = deepcopy(reference)
+    candidate["rules"][0][field] = f"{prefix} {changed_title}"
+
+    result = evaluate_legal_ir_semantic_equivalence(reference, candidate, family="deontic")
+
+    assert result.complete
+    assert result.scores[STRUCTURAL_EQUIVALENCE] < 1.0
+    assert result.scores[OBLIGATION_EQUIVALENCE] < 1.0
+    assert result.scores[TEMPORAL_WINDOW_AGREEMENT] == 1.0
+
+
+@pytest.mark.parametrize(("surface", "original", "changed"), [
+    ("action", "2027-02-01", "2027-02-02"),
+    ("deadline", "2027-02-01", "2027-02-02"),
+    ("duration", '"20 days"', '"30 days"'),
+])
+def test_reported_temporal_agreement_detects_real_windows_beside_quoted_titles(
+    surface, original, changed,
+):
+    def payload(time_value):
+        value = _reference_ir()
+        rule, = value["rules"]
+        del rule["condition"], rule["temporal_window"]
+        rule["action"] = 'file a form titled "Submit within 30 calendar days"'
+        if surface == "action":
+            rule["action"] += f" by {time_value}"
+        else:
+            rule["temporal_window"] = {surface: time_value}
+        return value
+
+    result = evaluate_legal_ir_semantic_equivalence(
+        payload(original), payload(changed), family="deontic",
+    )
+
+    assert result.complete
+    assert result.scores[TEMPORAL_WINDOW_AGREEMENT] < 1.0
+
+
 @pytest.mark.parametrize("field", ["action", "condition", "exception"])
 def test_reported_day_period_exchange_stays_bound_to_its_rule_and_field(field):
     reference = _paired_rule_window_fixture()

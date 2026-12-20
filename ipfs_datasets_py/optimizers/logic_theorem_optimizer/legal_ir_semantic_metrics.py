@@ -1432,7 +1432,9 @@ _REPORTED_DURATION_CUE = re.compile(r"\bwithin\s+" + _REPORTED_DURATION_VALUE, r
 
 
 def _temporal_window_signature(value: Any) -> frozenset[str]:
-    """Compare time limits reported by rules separately from graph labels."""
+    """Compare reported rule time limits apart from graph labels and quotes."""
+    from ...logic.legal_ir.canonical_source_guards import _opaque_quoted_view
+
     windows: set[str] = set()
     date_cue = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
 
@@ -1493,8 +1495,11 @@ def _temporal_window_signature(value: Any) -> frozenset[str]:
             if not isinstance(rule, Mapping):
                 continue
             window = rule.get("temporal_window")
+            # Mask only the prose searched for timing cues. Explicit windows
+            # and the full rule used for association retain their own values.
             reported: dict[str, Any] = {
-                field: rule[field] for field in temporal_text_fields if type(rule.get(field)) is str
+                field: _opaque_quoted_view(rule[field])
+                for field in temporal_text_fields if type(rule.get(field)) is str
             }
             if isinstance(window, Mapping) and window:
                 reported["temporal_window"] = window

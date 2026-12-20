@@ -18399,8 +18399,12 @@ existing lowering and independent Lean witness. The witness advances the
 ambient Nat clock by one tick and leaves the bound Time value unchanged.
 Three installed Lean 4.34.1 cases cover Next inside duty, duty inside
 Next, and an inclusive one-tick expression. Removing the clock advance
-while retaining the witness fails the denotation theorem. All 34 planned
-native preservation cases collect on the pinned workflow roster.
+while retaining the witness fails the denotation theorem. All 34 installed
+cases passed locally across three runs on `a671b212` with matching source and
+toolchain pins. The targeted rerun recovered 12 prelaunch resource refusals.
+Both whole-norm profiles passed with the original native runner, each with
+30 empty axiom-dependency reports. The [local procedure](OPERATIONS.md#run-installed-lean-preservation-locally)
+retains the original refusal and passing receipts separately.
 
 Saved managed-CUDA SmolLM2 comparisons enforce the live worker's 8192
 position limit on the full ChatML prompt and reserved output, including
@@ -18408,3 +18412,16 @@ source-only checkpoint pairs. 8192 remains eligible and 8193 is refused
 before scoring even if both recorded prompts match. This validates saved
 evidence. A managed CUDA dispatch selection and independent statutory
 review are still pending.
+
+### Keep quoted names out of temporal cue scoring
+
+The reported-rule evaluator distinguishes quoted document titles from
+unquoted timing cues. A title such as "Submit within five days" still
+contributes its literal value to the structural and obligation facets.
+Actual deadline cues and explicit temporal windows remain associated with
+the complete rule.
+
+Six fictional examples reproduced incorrect temporal scores across actions,
+conditions, and exceptions. All nine focused examples passed after the fix.
+The owning and downstream benchmark and promotion suites passed 1,034
+distinct local cases. The selected evidence covers software behavior.
