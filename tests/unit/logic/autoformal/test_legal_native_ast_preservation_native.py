@@ -1524,6 +1524,45 @@ def test_native_preservation_checks_compiler_diagnostics_even_with_all_theorem_r
     )
 
 
+@pytest.mark.parametrize(("warning_shape", "passed"), [
+    ("complete", True), ("crlf", True), ("stray", False),
+    ("wrong_suggestion", False), ("disconnected", False), ("subsequent_error", False),
+])
+def test_native_preservation_checks_plain_unused_variable_editor_hint(
+        mixed_native_base, synthetic_compiler, tmp_path, warning_shape, passed):
+    captured, preparation = mixed_native_base
+    instance = meta(preparation)["expected_modules"][2].replace(".", "/") + ".lean"
+    hint = (
+        f"warning: {instance}:23:15: Variable name `e` is not explicitly referenced.\n\n"
+        "Hint: The binding can be removed (if unused) or named `_` (if used implicitly). "
+        "Alternatively, prefix the name with `_` to silence this warning:\n"
+        "  [apply] _e\n\n"
+        "Note: This linter can be disabled with `set_option linter.unusedVariables false`\n"
+    )
+    if warning_shape == "crlf":
+        hint = hint.replace("\n", "\r\n")
+    elif warning_shape == "stray":
+        hint = "  [apply] _e\n"
+    elif warning_shape == "wrong_suggestion":
+        hint = hint.replace("[apply] _e", "[apply] _other")
+    elif warning_shape == "disconnected":
+        hint = hint.replace("  [apply] _e", "unexpected record\n  [apply] _e")
+    elif warning_shape == "subsequent_error":
+        hint += json.dumps({"severity": "error", "data": "type mismatch"}) + "\n"
+    stdout = axiom_stdout(preparation) + hint
+    executable, calls = synthetic_compiler(preparation, stdout=stdout)
+    output = tmp_path / "native-plain-warning"
+    receipt = build_mixed_native(captured, preparation, executable, output)
+
+    assert len(calls) == 1
+    assert (output / "stdout.txt").read_bytes() == stdout.encode("utf-8")
+    assert receipt["native_observations"]["theorem_axiom_dependencies"] == {
+        name: [] for name in meta(preparation)["theorems"]
+    }
+    assert receipt["native_observations"]["axiom_observations_passed"] is passed
+    assert_mixed_native_scope(receipt, passed=passed)
+
+
 @pytest.mark.parametrize("field", [
     "expected_preparation_sha256", "expected_report_sha256", "expected_request_sha256",
 ])

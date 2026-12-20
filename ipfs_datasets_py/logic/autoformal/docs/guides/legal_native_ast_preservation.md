@@ -481,6 +481,12 @@ A line separator inside diagnostic text cannot begin another report. Each
 expected theorem needs exactly one report. Unknown, duplicate, incomplete,
 conflicting and stderr claims invalidate the observation.
 
+The diagnostic reader recognizes a plain unused-variable suggestion only
+inside its complete located Lean warning. Detached suggestions and
+compiler errors still invalidate proof evidence. The Native CI artifact
+selection keeps both role refusals and the counted collision control
+beside the successful build outputs.
+
 The native executor still checks the exact theorem set for the selected
 preservation profile. Read back executed inputs, compiled artifacts and
 compiler logs against their receipt hashes. A successful project establishes

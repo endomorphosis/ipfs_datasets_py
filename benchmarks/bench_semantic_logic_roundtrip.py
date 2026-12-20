@@ -26,6 +26,7 @@ import os
 import platform
 import re
 import shutil
+import statistics
 import subprocess
 import sys
 import tempfile
@@ -2270,6 +2271,24 @@ def capability_inventory(
     return inventory
 
 
+def _observed_arm_wall_time(records: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    timings: list[float] = []
+    for record in records:
+        # Unsupported translation can be observed after a real attempt.
+        # Skipped and unavailable records do not supply attempt timings.
+        if record.get("status") not in ("success", "failed", "unsupported"):
+            continue
+        timing = record.get("timing")
+        elapsed = timing.get("total_seconds") if isinstance(timing, Mapping) else None
+        if type(elapsed) in (int, float) and 0 <= elapsed <= sys.float_info.max:
+            timings.append(float(elapsed))
+    count = len(timings)
+    return {
+        "mean_total_seconds": round(statistics.mean(timings), 9) if count else None,
+        "timed_case_count": count,
+    }
+
+
 def _aggregate_standard_arm(records: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     successful = [record for record in records if record.get("status") == "success"]
     forward_covered = [
@@ -2357,7 +2376,7 @@ def _aggregate_standard_arm(records: Sequence[Mapping[str, Any]]) -> dict[str, A
         "conditional_mean_end_to_end_semantic_score": conditional_mean(
             ("end_to_end_vs_gold", "semantic_score")
         ),
-        "mean_total_seconds": conditional_mean(("timing", "total_seconds")),
+        **_observed_arm_wall_time(records),
         "timing_scope": "arm_reported_wall_time_on_executed_cases",
         "copy_risk_count": sum(
             bool(record.get("source_copy", {}).get("copy_risk")) for record in successful
@@ -2396,12 +2415,6 @@ def summarize_cases(cases: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
                 for record in successful
                 if isinstance(record.get("gold_atom_lexical_recall"), (int, float))
             ]
-            timings = [
-                float(record["timing"]["total_seconds"])
-                for record in successful
-                if isinstance(record.get("timing"), Mapping)
-                and isinstance(record["timing"].get("total_seconds"), (int, float))
-            ]
             result[arm_id] = {
                 "case_count": len(records),
                 "success_count": len(successful),
@@ -2411,7 +2424,7 @@ def summarize_cases(cases: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
                     round(sum(values) / len(records), 9) if records else None
                 ),
                 "lexical_recall_scope": ("all_cases_missing_or_failed_cases_score_zero"),
-                "mean_total_seconds": (round(sum(timings) / len(timings), 9) if timings else None),
+                **_observed_arm_wall_time(records),
                 "timing_scope": "adapter_wall_time_on_executed_cases",
             }
         else:
@@ -2420,6 +2433,9 @@ def summarize_cases(cases: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
 
 
 def _summary_markdown(report: Mapping[str, Any]) -> str:
+    def show(value: Any) -> str:
+        return "n/a" if value is None else f"{float(value):.3f}"
+
     summary = report["summary"]
     lines = [
         "# Semantic logic round-trip pilot",
@@ -2437,24 +2453,24 @@ def _summary_markdown(report: Mapping[str, Any]) -> str:
         ),
         "",
         (
-            "| Arm | Executed | L1 coverage | L1+L2 coverage | Forward | "
-            "Cycle | End-to-end | Arm-reported s |"
+            "| Arm | Succeeded | L1 coverage | L1+L2 coverage | Forward | "
+            "Cycle | End-to-end | Arm-reported s | Timed cases |"
         ),
-        "|---|---:|---:|---:|---:|---:|---:|---:|",
+        "|---|---:|---:|---:|---:|---:|---:|---:|---:|",
     ]
     for arm_id, values in summary.items():
+        timing_columns = (
+            f"{show(values.get('mean_total_seconds'))} | {values.get('timed_case_count', 'n/a')} |"
+        )
         if values.get("roundtrip_supported") is False:
             lines.append(
                 f"| {arm_id} | {values['success_count']}/"
                 f"{values['case_count']} | forward evidence | unsupported | "
-                f"{float(values['mean_gold_atom_lexical_recall']):.3f} "
+                f"{show(values.get('mean_gold_atom_lexical_recall'))} "
                 "lexical recall | n/a | n/a | "
-                f"{float(values['mean_total_seconds']):.3f} |"
+                f"{timing_columns}"
             )
             continue
-
-        def show(value: Any) -> str:
-            return "n/a" if value is None else f"{float(value):.3f}"
 
         lines.append(
             f"| {arm_id} | {values['success_count']}/"
@@ -2466,7 +2482,7 @@ def _summary_markdown(report: Mapping[str, Any]) -> str:
             f"{show(values.get('mean_forward_semantic_score'))} | "
             f"{show(values.get('mean_cycle_semantic_score'))} | "
             f"{show(values.get('mean_end_to_end_semantic_score'))} | "
-            f"{show(values.get('mean_total_seconds'))} |"
+            f"{timing_columns}"
         )
     lines.extend(
         [
@@ -2482,8 +2498,9 @@ def _summary_markdown(report: Mapping[str, Any]) -> str:
             "tests structure and scope, not open-world ontology induction.",
             "- Realizers never receive the source. Source-overlap is a separate "
             "diagnostic and does not enter the semantic score.",
-            "- Timing is each arm's reported wall time and is not a uniform "
-            "end-to-end resource measurement.",
+            "- Timing averages observed arm wall times for successful, failed, "
+            "and unsupported attempts. The timed case count is the denominator. "
+            "Arm timings do not provide a uniform end-to-end resource measurement.",
             "",
         ]
     )

@@ -24,6 +24,14 @@ class FeedbackCycleError(RuntimeError):
     pass
 
 
+class _QueueObservationChanged(FeedbackCycleError):
+    def __init__(self):
+        super().__init__("queue changed during observation; retry a consistent native snapshot")
+
+
+_QUEUE_OBSERVATION_ATTEMPTS = 3
+
+
 # These names describe lifecycle state only. Eligibility (including backoff and
 # dependencies) must come from the native selector, never these sets alone.
 PENDING_STATUSES = frozenset({"proposed", "admitted", "pending", "ready", "todo", "queued", "retrying"})
@@ -32,10 +40,24 @@ UNSUCCESSFUL_STATUSES = frozenset({"blocked", "failed", "quarantined", "cancelle
 COMPLETED_STATUSES = frozenset({"complete", "completed", "done"})
 
 
-def queue_observation(source) -> dict:
-    counts, cursor = {}, ""
+def _read_queue_snapshot(source) -> dict:
+    counts, cursor, revision = {}, "", None
     while True:
-        page = source.list_tasks(cursor=cursor, limit=100)
+        try:
+            page = source.list_tasks(cursor=cursor, limit=100)
+        except Exception as error:
+            if not cursor or error.args != ("task page cursor revision is stale",):
+                raise
+            # The pinned native source owns cursor validity. Only its precise
+            # stale-page conflict can restart this read; other errors propagate.
+            from ipfs_accelerate_py.agent_supervisor.task_sources.database_task_source import TaskSourceConflictError
+            if not isinstance(error, TaskSourceConflictError):
+                raise
+            raise _QueueObservationChanged() from error
+        if revision is None:
+            revision = page.revision
+        elif page.revision != revision:
+            raise _QueueObservationChanged()
         for task in page.tasks:
             if task.body.get("board_namespace") != NAMESPACE:
                 raise FeedbackCycleError("feedback runner requires a dedicated repair task database")
@@ -44,10 +66,19 @@ def queue_observation(source) -> dict:
         if not cursor:
             break
     ready = source.ready_tasks(limit=1)
-    revision = source.snapshot().revision
-    if page.revision != revision or ready.revision != revision:
-        raise FeedbackCycleError("queue changed during observation; retry a consistent native snapshot")
+    if ready.revision != revision or source.snapshot().revision != revision:
+        raise _QueueObservationChanged()
     return {"counts": counts, "revision": revision, "has_eligible_task": bool(ready.tasks)}
+
+
+def queue_observation(source) -> dict:
+    """Read one stable native revision without carrying counts across retries."""
+    for _ in range(_QUEUE_OBSERVATION_ATTEMPTS - 1):
+        try:
+            return _read_queue_snapshot(source)
+        except _QueueObservationChanged:
+            pass
+    return _read_queue_snapshot(source)
 
 
 def next_phase(observation: dict, input_identity: str, previous_training: dict | None) -> str:

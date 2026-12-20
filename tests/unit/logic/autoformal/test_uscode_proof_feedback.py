@@ -4155,3 +4155,134 @@ def test_projected_clause_controls_keep_verified_source_and_reject_wrong_formula
         run([rows[0], rows[0]])
     with pytest.raises(ValueError):
         pr._clause_controls(rows, table, links, matrix, compact=True, project_guard=1)
+
+
+@pytest.fixture(scope="module")
+def numbered_comparison_worlds():
+    from ipfs_datasets_py.logic.autoformal import legal_relational_contrast as c
+
+    first = c.qualifier_contrasts()
+    formulas = {key.split("_")[0]+"_"+s+"_"+key.split("_")[1]: obs
+                for key, ctx in first["contexts"].items() for s, obs in ctx["reports"].items()}
+    table = c.joint_qualifier_contrasts(formulas, first)
+    _, _, matrix = c.joint_proof_source(table)
+    return table, matrix
+
+
+def _feedback_clause(text):
+    from ipfs_datasets_py.logic.autoformal import legal_relational_contrast as c
+
+    fields = pr.pairs._direct_clause(text)
+    kind, mode, key = fields[0], fields[-1], "usc07.xml:155:0"
+    term = pr.pairs.clause_term(fields)
+    row = dict(source=key, id=key, split="train", link=dict(split="train"), term=term,
+               kind=kind, mode=mode, wording=text, order=fields[1], readings=list(c._CUE_READINGS[mode]))
+    label = dict(links={k: [kind, mode] for k in ("shared", "independent")},
+                 record_sha256=pr.sha(("\t".join([key, *fields])+"\n").encode()))
+    return row, {key: label}
+
+
+def _feedback_attempt(row, method=None):
+    p = pr.pairs
+    obs = dict(id=row["id"], row_sha256=pr.sha(pr.wire(row)), source_bound=True,
+               encode_exact=True, decode_exact=True)
+    for d, source, target in (("encode", "wording", "term"), ("decode", "term", "wording")):
+        pair = (p._clause_pair(row, d, compact=True) if method is None
+                else p.numbered_clause_pair(row, d, numbering=method))
+        pred = obs[d] = dict(input_sha256=p.sha(row[source].encode()), target_access=False,
+                             tokens=pair["target"].split(), ended=True, status="generated",
+                             generated=True, value=row[target])
+        if method is not None:
+            _, table = p.numbered_clause_stream(row[source], d, numbering=method)
+            pred.update(numbering=method, phrase_order_preserved=True,
+                        wording_preserved=True, alias_count=len(table))
+    return obs
+
+
+@pytest.mark.parametrize("receiver", ["pairs", "strategy"])
+@pytest.mark.parametrize("split", ["train", "canary", "holdout", "validation", None])
+def test_numbered_feedback_cannot_override_a_carried_source_split(
+        receiver, split, numbered_comparison_worlds):
+    table, matrix = numbered_comparison_worlds
+    row, links = _feedback_clause("The carrier shall send notice, if the permit exists.")
+    row["link"]["split"] = split
+    def run():
+        if receiver == "pairs":
+            return pr._clause_controls([row], table, links, matrix, compact=True)
+        return pr._strategy_program([row], [_feedback_attempt(row)], links, compact=True)
+    if split == "train":
+        assert run()
+    else:
+        with pytest.raises(ValueError, match="source split"):
+            run()
+
+
+@pytest.mark.parametrize("numbering", ["ordinal", "sorted"])
+@pytest.mark.parametrize("text, projected", [
+    ("If it rains, no agency shall act.", False),
+    ("No carrier may deliver letters unless the office agrees.", False),
+    ("The office may not act, unless the agency agrees.", False),
+    ("The office shall not act if the permit exists.", False),
+    ("The office must not act, if the permit exists.", True),
+    ("The office is allowed to act unless the permit exists.", True),
+])
+def test_numbered_feedback_compares_two_separated_alternatives_in_the_same_slots(
+        text, projected, numbering, numbered_comparison_worlds):
+    table, matrix = numbered_comparison_worlds
+    p = pr.pairs
+    row, links = _feedback_clause(text)
+    opts = dict(compact=True, project_guard=projected)
+    old, certs = pr._clause_controls([row], table, links, matrix, **opts)
+    choices, observed = pr._clause_controls([row], table, links, matrix, numbering=numbering, **opts)
+    assert len(choices) == 2 and certs == observed and old != choices
+    chosen = observed[row["id"]]
+    src = dict(row, term=chosen["projection"] if projected else row["term"])
+    for choice, d in zip(choices, ("encode", "decode"), strict=True):
+        pair = p.numbered_clause_pair(src, d, numbering=numbering, projected=projected)
+        assert choice["id"] == pair["id"] and choice["target"] == pair["target"]
+        forward = d == "encode"
+        raw = src["wording" if forward else "term"]
+        _, lexicon = p.numbered_clause_stream(raw, d, numbering=numbering)
+        for neg, evidence in zip(choice["rejected"], chosen["observations"], strict=True):
+            rival = evidence["projection" if projected else "term"]
+            assert p._clause_output(neg.split(), d, lexicon) == (
+                rival if forward else p.clause_prose(rival))
+            assert evidence["original_truth"] != evidence["rival_truth"] and len(evidence["references"]) == 2
+            assert neg != pair["target"]
+
+
+@pytest.mark.parametrize("receiver", ["pairs", "strategy"])
+@pytest.mark.parametrize("problem", ["no_link", "wrong_mode", "wrong_readings", "wrong_order",
+                                      "wrong_kind", "wrong_profile", "not_compact"])
+def test_numbered_feedback_refuses_stale_hypotheses(
+        receiver, problem, numbered_comparison_worlds):
+    table, matrix = numbered_comparison_worlds
+    row, links = _feedback_clause("No carrier may deliver letters unless the office agrees.")
+    if problem == "no_link": del row["link"]
+    if problem == "wrong_mode": row["mode"] = "P"
+    if problem == "wrong_readings": row["readings"] = ["allowed"]
+    if problem == "wrong_order": row["order"] = "separated"
+    if problem == "wrong_kind": row["kind"] = "condition"
+    method = "ascending" if problem == "wrong_profile" else "ordinal"
+    opts = dict(compact=problem != "not_compact", numbering=method)
+    with pytest.raises(ValueError):
+        if receiver == "pairs":
+            pr._clause_controls([row], table, links, matrix, **opts)
+        else:
+            pr._strategy_program([row], [_feedback_attempt(row, "ordinal")], links, **opts)
+
+
+@pytest.mark.parametrize("numbering", ["sorted", "ordinal"])
+def test_numbered_feedback_keeps_the_exact_proof_length_comparison(numbering):
+    row, links = _feedback_clause("If it rains, no agency shall act.")
+    obs = _feedback_attempt(row, numbering)
+    def materialize():
+        return pr._strategy_program([row], [obs], links, compact=True, numbering=numbering)
+    lean, paths, (attempt,) = materialize()
+    assert len(paths) == 7 and attempt["both_exact"]
+    assert lean.count("whenApplied emitted c a e t s r ↔") == 2
+    assert {k:v["proof_utf8_bytes"] for k,v in attempt["bindings"].items()} == {
+        k:len(v.encode()) for k,v in pr.pairs._CLAUSE_BODIES.items()}
+    obs["encode"]["tokens"][3] = "w0"
+    with pytest.raises(ValueError):
+        materialize()

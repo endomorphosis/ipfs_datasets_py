@@ -17,6 +17,7 @@ import math
 from pathlib import Path
 
 from . import legal_joint_retrieval as joint
+from .legal_span_consumer_binding import REVIEWED_HELDOUT_PURPOSE
 
 SCHEMA = "legal-structured-retrieval-context/v1"
 REPRESENTATION_ID = "legal-retrieved-profile-histogram-repeat16/v1"
@@ -403,15 +404,20 @@ def _require_disjoint_reviewed_dependency_sources(group, subject, dependencies, 
 
 
 def _require_disjoint_reviewed_checkpoint_sources_v12(query_receipt, query_admission_inputs,
-        checkpoint_admission_inputs, *, expected_checkpoint_admission_inputs_sha256):
+        checkpoint_admission_inputs, *, expected_checkpoint_admission_inputs_sha256,
+        heldout_purpose=REVIEWED_HELDOUT_PURPOSE):
     """Compare a freshly replayed direct V3 query with an authenticated V5 TRAIN aggregate.
 
     The caller supplies the receipt from current bound-component validation and
     the original TRAIN admission pin from the locally authenticated checkpoint.
     The V5 stage replay verifies the component reviews and their source custody.
+    Rich retrieval must separately validate its own TRAIN components.
     """
     from . import legal_span_consumer_binding as bound
 
+    bound._require(type(heldout_purpose) is str and heldout_purpose in (
+        bound.REVIEWED_HELDOUT_PURPOSE, bound.REVIEWED_V3_HELDOUT_CONTEXT_PURPOSE),
+        "explicit supported V3 checkpoint heldout purpose required")
     query, query_sha = bound._reviewed_snapshot(query_admission_inputs)
     bound._require(
         type(query) is dict and type(query_receipt) is dict
@@ -427,11 +433,25 @@ def _require_disjoint_reviewed_checkpoint_sources_v12(query_receipt, query_admis
     heldout = query_receipt.get("heldout_evaluation")
     bound_identity = query_receipt.get("bound_component_identity")
     bound._require(
-        type(heldout) is dict and heldout.get("purpose") == bound.REVIEWED_HELDOUT_PURPOSE
+        type(heldout) is dict and heldout.get("purpose") == heldout_purpose
         and heldout.get("partition") == bound.splits.HOLDOUT_SPLIT
         and type(bound_identity) is dict
         and bound_identity.get("norm_preparation_sha256") == query.get("expected_preparation_sha256"),
         "current bound single-component heldout query required")
+    rich = heldout_purpose == bound.REVIEWED_V3_HELDOUT_CONTEXT_PURPOSE
+    expected_context = (bound.REVIEWED_V3_HELDOUT_CONTEXT_PROFILE
+                        if rich else "declared_source_only_empty_retrieval_context")
+    training_ids = heldout.get("training_example_ids")
+    dependency_group = heldout.get("dependency_group")
+    input_pins = query_receipt.get("input_sha256s")
+    bound._sha256(heldout.get("split_manifest_sha256"), "heldout split manifest SHA256")
+    bound._require(
+        heldout.get("inference_context_profile") == expected_context
+        and type(training_ids) is list and bool(training_ids) == rich
+        and type(input_pins) is dict and input_pins.get("split_manifest") == heldout["split_manifest_sha256"]
+        and type(dependency_group) is dict
+        and heldout.get("dependency_group_sha256") == bound._guard(dependency_group).sha256,
+        "current heldout purpose and commitment differ from the replayed receipt")
     bound._sha256(query_receipt.get("bound_component_inputs_sha256"), "current bound heldout query inputs SHA256")
     bound._sha256(expected_checkpoint_admission_inputs_sha256, "original checkpoint TRAIN admission input SHA256")
     train, train_sha = bound._reviewed_snapshot(checkpoint_admission_inputs)
@@ -441,10 +461,17 @@ def _require_disjoint_reviewed_checkpoint_sources_v12(query_receipt, query_admis
     query_subject, query_dependencies = bound._reviewed_dependency_closure(query)
     bound._require(query_receipt.get("declaration_sha256") == query_subject["declaration_sha256"],
              "current heldout query declaration differs from its replay")
+    legal_pins = bound._reviewed_legal_dependency_pins(query_dependencies)
+    bound._require(
+        dependency_group.get("component_id") == query_subject["graph_id"]
+        and dependency_group.get("declaration_sha256") == query_subject["declaration_sha256"]
+        and dependency_group.get("dependency_manifest_sha256") == query_subject["dependency_manifest_sha256"]
+        and (not rich or dependency_group.get("legal_dependency_pins") == legal_pins),
+        "current heldout dependency group differs from its signed replay")
     declaration = query["preparation"]["declaration"]
     group = {
         "component_id": query_subject["graph_id"], "dependencies": query_dependencies["artifacts"],
-        "legal_dependency_pins": bound._reviewed_legal_dependency_pins(query_dependencies),
+        "legal_dependency_pins": legal_pins,
         "source_units": [{"source_version_cid": unit["source_version"]["record_cid"],
                           "occurrence_cid": unit["occurrence"]["record_cid"],
                           **_reviewed_source_identity_fields(declaration, unit)} for unit in declaration["units"]],

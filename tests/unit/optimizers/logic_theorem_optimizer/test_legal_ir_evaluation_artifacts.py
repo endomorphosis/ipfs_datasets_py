@@ -4311,6 +4311,18 @@ def _cuda_saved_retention_wire(artifact, phase):
     return offered, commitment, marker, call
 
 
+def test_reviewed_saved_cuda_retention_rejects_rich_marker_on_source_only_pair(reviewed_source_contrast_controls):
+    artifact = reviewed_source_contrast_controls["incomplete"]
+    arms = []
+    for phase in ("pristine", "fitted"):
+        offered, commitment, _, _ = _cuda_saved_retention_wire(artifact, phase)
+        commitment["cuda_rich_context"] = True
+        arms.append(_recommit_profiled_retention(artifact, offered, prefix=_CUDA_SAVED_PRODUCER_PREFIX))
+    with pytest.raises(_producer_owner.InvalidEvaluationArtifactError,
+                       match="CUDA rich retention requires the explicit complete aggregate TRAIN v4 scope"):
+        _compare_reviewed_retention(*arms)
+
+
 @pytest.mark.parametrize("cuda", [True, False], ids=["cuda", "cpu"])
 def test_reviewed_saved_cuda_retention_compares_exact_checkpoint_lineage(reviewed_source_contrast_controls, cuda):
     artifact = reviewed_source_contrast_controls["incomplete"]

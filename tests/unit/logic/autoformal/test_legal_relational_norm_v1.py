@@ -1748,3 +1748,61 @@ def test_portable_object_relational_checks_raw_nested_producer_pins(monkeypatch)
         transport.prepare_relational_norm_v1(
             raw, expected_request_sha256=hashlib.sha256(raw).hexdigest(),
             producer_pin_profile="package_relative/v1")
+
+
+def _native_payload(source):
+    from ipfs_datasets_py.logic.autoformal import family_qualification
+    from ipfs_datasets_py.logic.intent_ir.formalize import modal_projections
+
+    formula, _ = family_qualification._strict_tdfol(source)
+    return {"source": source, "ast": modal_projections._ast(formula)}
+
+
+def test_conditional_deontic_xor_keeps_exact_source_and_differs_from_inclusive_or():
+    from ipfs_datasets_py.logic.autoformal import legal_relational_contrast
+    from ipfs_datasets_py.logic.formalization.autoencoder import native_family_lean_emitters as native
+
+    payload = _native_payload("Ready -> O((xor NoticeFiled HearingHeld))")
+    modal = payload["ast"]["right"]
+    assert payload["ast"]["operator"]["value"] == "→"
+    assert modal["operator"]["value"] == "O"
+    xor = modal["formula"]
+    assert xor["operator"]["value"] == "⊕"
+    assert (xor["left"]["name"], xor["right"]["name"]) == ("NoticeFiled", "HearingHeld")
+    code, receipt = native.native_modal(payload, "deontic_fol")
+    assert receipt["validator"] == "strict_native_reparse_and_exact_AST"
+    assert "⊕" in receipt["operators"]
+    notice = '(fun t => i.atom "NoticeFiled" [] t) t'
+    hearing = '(fun t => i.atom "HearingHeld" [] t) t'
+    xor_body = f"(fun t => (fun p q : Prop => (p ∧ ¬ q) ∨ (¬ p ∧ q)) ({notice}) ({hearing}))"
+    assert code.endswith(
+        '(fun t => ((fun t => i.atom "Ready" [] t) t) → '
+        f'((i.modal "deontic:O" [] none {xor_body}) t))'
+    )
+
+    # Independently interpret the expansion and inclusive OR in the same
+    # one-world modal policy. O observes the truth of its argument in that world.
+    exclusive = _native_payload(
+        "Ready -> O(((NoticeFiled and not HearingHeld) or (not NoticeFiled and HearingHeld)))"
+    )
+    inclusive = _native_payload("Ready -> O((NoticeFiled or HearingHeld))")
+    for ready, left, right in itertools.product((False, True), repeat=3):
+        atoms = {name: {(0,)} if present else set() for name, present in
+                 (("Ready", ready), ("NoticeFiled", left), ("HearingHeld", right))}
+        world = legal_relational_contrast._Finite({}, 1, 0, atoms, {"O": [2]})
+        actual = legal_relational_contrast._bounded_evaluation(exclusive["ast"], world, projected=True)
+        control = legal_relational_contrast._bounded_evaluation(inclusive["ast"], world, projected=True)
+        assert actual == (not ready or left != right, ready, True)
+        assert control == (not ready or left or right, ready, True)
+        if ready and left and right:
+            assert not actual[0] and control[0]
+
+
+def test_nested_xor_renders_each_operand_once():
+    from ipfs_datasets_py.logic.formalization.autoencoder import native_family_lean_emitters as native
+
+    payload = _native_payload("(xor (xor First Second) Third)")
+    code, receipt = native.native_modal(payload, "fol")
+    assert receipt["operators"].count("⊕") == 2
+    for name in ("First", "Second", "Third"):
+        assert code.count(f'i.atom "{name}" [] t') == 1

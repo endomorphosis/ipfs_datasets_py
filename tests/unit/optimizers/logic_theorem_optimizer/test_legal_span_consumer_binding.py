@@ -2319,6 +2319,56 @@ def test_current_checkpoint_source_isolation_accepts_independent_signed_sources(
         require_isolated(incomplete, query_inputs, aggregate, expected_checkpoint_admission_inputs_sha256=pinned)
 
 
+def test_current_checkpoint_source_isolation_requires_explicit_committed_rich_purpose(
+        current_checkpoint_isolation_query):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_structured_retrieval as structured
+    from tests.unit.optimizers.logic_theorem_optimizer import test_legal_ir_evaluation_artifacts as evaluation
+
+    source_only, query_inputs, current, handoff = current_checkpoint_isolation_query
+    _, _, populations, replays, _ = evaluation._rich_v3_heldout_case()
+    _, _, _, query_rows, options = reviewed_public_mixed_consumer_case(
+        current=current, operation="heldout_evaluation")
+    holdout = splits.LegalIRSplitManifest.from_mapping(manifest_for(query_rows, "holdout"))
+    training = splits.LegalIRSplitManifest.from_mapping(manifest_for(populations["train"], "train"))
+    split = splits.LegalIRSplitManifest(
+        examples=holdout.examples + training.examples,
+        assignments={**holdout.assignments, **training.assignments},
+        config_digest=holdout.config_digest,
+    ).to_dict()
+    purpose = owner.REVIEWED_V3_HELDOUT_CONTEXT_PURPOSE
+    options.update(split_manifest=split, expected_split_manifest_sha256=digest(split),
+                   heldout_evaluation_purpose=purpose)
+    assert options["admission_inputs"] == query_inputs
+    rich = owner.prepare_reviewed_source_span_consumer_binding_v3(
+        query_rows, **options, bound_component_inputs=handoff).receipt()
+    assert rich["status"] == "ready"
+    admitted = replays["train"]
+    checkpoint = {admitted["preparation"]["subject"]["graph_id"]: admitted}
+    pinned = owner.reviewed_admission_inputs_sha256(checkpoint)
+    isolate = structured._require_disjoint_reviewed_checkpoint_sources_v12
+    isolate(rich, query_inputs, checkpoint, expected_checkpoint_admission_inputs_sha256=pinned,
+            heldout_purpose=purpose)
+    with pytest.raises(owner.SourceSpanConsumerBindingError, match="current bound single-component heldout query"):
+        isolate(rich, query_inputs, checkpoint, expected_checkpoint_admission_inputs_sha256=pinned)
+
+    forged = deepcopy(source_only)
+    forged["heldout_evaluation"]["purpose"] = purpose
+    forged["heldout_evaluation"]["inference_context_profile"] = owner.REVIEWED_V3_HELDOUT_CONTEXT_PROFILE
+    with pytest.raises(owner.SourceSpanConsumerBindingError, match="heldout purpose and commitment"):
+        isolate(forged, query_inputs, checkpoint, expected_checkpoint_admission_inputs_sha256=pinned,
+                heldout_purpose=purpose)
+    wrong_dependency = deepcopy(rich)
+    wrong_dependency["heldout_evaluation"]["dependency_group_sha256"] = "0" * 64
+    with pytest.raises(owner.SourceSpanConsumerBindingError, match="heldout purpose and commitment"):
+        isolate(wrong_dependency, query_inputs, checkpoint, expected_checkpoint_admission_inputs_sha256=pinned,
+                heldout_purpose=purpose)
+
+    overlapping = {query_inputs["preparation"]["subject"]["graph_id"]: query_inputs}
+    with pytest.raises(owner.SourceSpanConsumerBindingError, match="share a reviewed dependency"):
+        isolate(rich, query_inputs, overlapping, heldout_purpose=purpose,
+                expected_checkpoint_admission_inputs_sha256=owner.reviewed_admission_inputs_sha256(overlapping))
+
+
 @pytest.mark.parametrize("version,operation", [
     ("legacy", "training"), ("legacy", "hparam_selection"),
     ("v2", "training"), ("v3", "training"), ("v3", "hparam_selection"),

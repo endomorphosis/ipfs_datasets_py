@@ -1692,3 +1692,175 @@ def test_published_table_cannot_clear_prior_warning(tmp_path, monkeypatch):
     result["projection_sha256"] = u.sha(u.wire(result))
     with pytest.raises(ValueError, match="projection changed"):
         u.validate_published_table_rows(result, tmp_path, archive, **kw)
+
+
+def _projection_sample(xml=None, indexed="Café   1/4+!"):
+    from xml.etree import ElementTree as et
+
+    body = (
+        xml
+        if xml is not None
+        else (
+            " \nCafe\u0301<ref href='/s1'>X<i>Y</i></ref><ref href='/s2'>z</ref>\u202f"
+            "１/４<sourceCredit>omitted</sourceCredit>+<note><ref>nested</ref></note>"
+            "<h:a href='#1'>a</h:a><notes/><footnoteRef/>!\t"
+        )
+    )
+    root = et.fromstring(
+        f'<section xmlns="{u.NS[1:-1]}" xmlns:h="http://www.w3.org/1999/xhtml">{body}</section>'
+    )
+    row = u.section_projection_witness(root, indexed)
+    return root, indexed, row
+
+
+def _recover_projection(text, row):
+    return u.recover_section_text(
+        text, row, witness_sha256=u.sha(u.wire(row)), parsed_sha256=row["parsed_sha256"]
+    )
+
+
+def test_index_projection_preserves_nested_text_and_tails():
+    node, text, view = _projection_sample()
+    exact = "".join(node.itertext())
+    assert _recover_projection(text, view) == exact
+    assert exact == " \nCafe\u0301XYz\u202f１/４omitted+nesteda!\t"
+    holes = view["omissions"]
+    assert [v[2] for v in holes] == [
+        "ref",
+        "ref",
+        "sourceCredit",
+        "note",
+        "html",
+        "notes",
+        "footnoteRef",
+    ]
+    assert holes[:2] == [
+        [7, [0], "ref", {"href": "/s1"}, "XY"],
+        [7, [1], "ref", {"href": "/s2"}, "z"],
+    ]
+    assert all(
+        view[k] is False
+        for k in (
+            "formalized",
+            "governing_meaning_reviewed",
+            "source_authenticated",
+            "edition_admitted",
+            "training_qualified",
+            "indexed_text_modified",
+            "matches_unique_occurrence",
+        )
+    )
+
+
+@pytest.mark.parametrize(
+    "source,indexed",
+    [
+        ("direct text", "direct text"),
+        ("é\t x\n y", "éxy"),
+        ("mark<ref/>s", "marks"),
+        ("end<note>full</note>", "end"),
+        ("<ref>first</ref> <p>a</p>\n<p>b</p> ", "a b"),
+        ("ab<ref>x</ref><ref>y</ref>ab", "a b a b"),
+        ("e<notes/>\u0301", "é"),
+        ("㍍", "メートル"),
+        ("ﬁ", "fi"),
+        ("¼", "1⁄4"),
+        ("「令」𠀀", "「令」 𠀀"),
+        ("\u1100\u1161 hold", "가hold"),
+        ("\u00a0a&amp;b\u2009", "a&b"),
+        ("1<h:sub>2</h:sub>3", "123"),
+    ],
+)
+def test_index_projection_recovers_exact_parsed_unicode(source, indexed):
+    element, text, view = _projection_sample(source, indexed)
+    assert _recover_projection(text, view) == "".join(element.itertext())
+    assert view["indexed_sha256"] == u.sha(text.encode())
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "role",
+        "grant",
+        "head",
+        "spelling",
+        "raw",
+        "run",
+        "bool",
+        "gap",
+        "truncated",
+        "duplicate",
+        "hole",
+        "order",
+        "supplied",
+        "path_bool",
+        "attrs",
+        "prefix",
+        "extra",
+        "parsed",
+        "same_compact",
+        "reassign",
+    ],
+)
+def test_index_projection_refuses_inconsistent_reconstruction(change):
+    _, text, view = _projection_sample()
+    holes = view["omissions"]
+    if change == "role":
+        holes[0][2] = "not-a-role"
+    if change == "grant":
+        view["training_qualified"] = True
+    if change == "head":
+        view["schema"] = "other"
+    if change == "spelling":
+        view["spellings"][0][1] = True
+    if change == "raw":
+        view["spellings"][-1][2] += "!"
+    if change == "run":
+        view["layout"][0] = -1
+    if change == "bool":
+        view["layout"][0] = False
+    if change == "gap":
+        view["layout"][1] = "X"
+    if change == "truncated":
+        view["layout"].pop()
+    if change == "duplicate":
+        holes.append(holes[-1])
+    if change == "hole":
+        holes[0][4] = "X"
+    if change == "order":
+        holes.reverse()
+    if change == "supplied":
+        holes[0][0] = False
+    if change == "path_bool":
+        holes[0][1] = [False]
+    if change == "attrs":
+        holes[0][3] = {"href": False}
+    if change == "prefix":
+        holes[1][1] = [0, 0]
+    if change == "extra":
+        view["grant"] = False
+    if change == "parsed":
+        view["parsed_sha256"] = "0" * 64
+    if change == "same_compact":
+        text = "Café1/4+!"
+    if change == "reassign":
+        view["edition_admitted"] = 0
+    with pytest.raises(ValueError):
+        _recover_projection(text, view)
+
+
+def test_index_projection_external_digest_and_different_wording():
+    elem, text, view = _projection_sample()
+    digest = u.sha(u.wire(view))
+    original = view["parsed_sha256"]
+    with pytest.raises(ValueError):
+        u.section_projection_witness(elem, text + "x")
+    with pytest.raises(ValueError):
+        u.section_projection_witness(elem, "  ")
+    with pytest.raises(ValueError):
+        u.section_projection_witness(elem[0], text)
+    with pytest.raises(ValueError):
+        u.recover_section_text(text, view, witness_sha256=digest, parsed_sha256="0" * 64)
+    view["omissions"][0][3]["href"] = "/s3"
+    with pytest.raises(ValueError):
+        u.recover_section_text(text, view, witness_sha256=digest, parsed_sha256=original)

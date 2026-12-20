@@ -1,5 +1,102 @@
 # Training and experiment history
 
+## Balanced feedback on numbered clauses
+
+We continued the two 16,328-parameter [clause models](#numbered-phrases-and-the-limits-of-copying)
+on the same second half of the training set. All 2,896 clauses supplied
+both aligned reconstruction targets. For the additional comparison
+we took the 76 negative subjects, 76 other comma-separated suffixes
+and 76 remaining examples selected by a fixed hash. For each direction
+we compared the correct completion with two role or force changes
+distinguished by the reopened Lean tables. Each comparison started
+at the first differing symbol and included termination.
+
+Each fit used 273 fresh Adam steps at 0.0015 with a matched schedule.
+Reward weights were zero and one. The midpoint interpolated all
+matching parameters without an additional step. We sealed independent
+input-only generations before scoring the exposed 461-row development
+set. Byte loss averages the two normalized edit distances and charges
+one for missing output.
+
+| Numbering and update | TRAIN wins of 912 | Forward | Reverse | Both | Mean byte loss |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| First mention, aligned | 893 | 293 | 301 | 262 | 0.1719 |
+| First mention, reward | 908 | 288 | 310 | 262 | 0.1668 |
+| First mention, midpoint | 906 | 290 | 307 | 262 | 0.1679 |
+| Sorted, aligned | 902 | 323 | 277 | 259 | 0.1313 |
+| Sorted, reward | 909 | 310 | 275 | 254 | 0.1491 |
+| Sorted, midpoint | 906 | 320 | 269 | 250 | 0.1423 |
+
+First mention traded five exact pairs in each direction between
+the aligned and reward fits. Sorted gained four and lost nine.
+On 280 rows with both streams unseen under both numberings,
+first mention fell from 97 to 95 jointly exact and sorted from
+92 to 88. Reward left joint exact counts on 21 negative subjects
+at zero and eleven respectively, and on 42 comma-separated suffixes
+at zero and two. All six models together covered 356 distinct exact
+forward terms. Lean 4.34.1 checked 1,426 statements with empty axiom
+reports. Compiled readback reproduced 90,941 bytes. No model alone
+achieved that combined coverage.
+
+For a separate proof-length update we selected 64 TRAIN sources by
+a second hash. At least one model recovered both directions for 26
+distinct sources. The two strategies supplied 30 and 190 UTF-8 bytes
+for each identical goal. The native check recorded 132 empty axiom
+reports. Reopening the cache in another process moved the probability
+of the shorter strategy from 0.5 to 0.804898 over 26 unique updates.
+Only the strategy distribution changed at this step. Translation errors
+earned no length credit. These results describe conditional role
+preservation and spelling, with no reviewed legal labels.
+
+## Numbered phrases and the limits of copying
+
+We kept width 32 and the two directions of the paired copy model.
+The control numbered each input's phrases by their resolved hash slots.
+The treatment numbered them by first mention. Both reused a phrase's
+local number, including after a collision. No hidden spelling was sent
+to the reverse model. The following are development measurements on
+exposed USLM 119-102 data. All comparisons used free generation.
+
+On the [suffix projection](#width-and-negative-obligations-in-suffix-clauses),
+the initial pair check found multiple reverse labels for identical
+inputs. Canonicalizing the reverse training label changed 432 of 1,923.
+We excluded 13 overlapping tuning rows for both methods. Each model
+had 15,275 parameters and made 1,159 updates. The control and treatment
+recovered both the projected term and the original wording in 90 and
+97 of 161 cases. Both matched the projected roles in 109. First mention
+recovered both forward terms in only 53 of 93 paired polarity edits.
+
+For the full syntax run we retained all 5,792 training clauses in two
+equal halves, alternating them twice with six epochs per visit. Each
+visit used fresh Adam state. Two fictional diagnostic rows affected
+neither weights nor selection. Both 16,328-parameter models made 2,184
+updates. We sealed the two input-only prediction files separately before
+scoring against the same 461 development references.
+
+| Exact matches | Hash order | First mention |
+| --- | ---: | ---: |
+| Text to term | 301 | 289 |
+| Term to text | 270 | 308 |
+| Both at halfway | 194 | 200 |
+| Both at the end | 242 | 259 |
+| Both on 280 patterns absent in both training alphabets | 82 | 95 |
+| Both with copying disabled | 0 | 0 |
+
+Mean byte edit loss, normalized by the longer byte length with failed
+outputs charged one, was 0.2045 and 0.2283 forward, 0.1137 and 0.1140
+in reverse. Each final model returned one altered intermediate text
+to its starting term. First mention missed all 21 forward cases in
+the negative-subject classes and never recovered both directions
+on any of the 42 comma-separated suffixes. The selection parser itself
+recovered all 461 references in this restricted language.
+
+The union of exact forward results contained 342 occurrences. Lean
+4.34.1 checked four statements per occurrence and two shared statements
+with empty axiom reports. Running the compiled reader reproduced the
+87,116 expected bytes. The other 119 have no forward proof from these
+models. These are conditional syntactic and denotational checks on
+specific roles, with no reviewed meaning or downstream training grant.
+
 ## Width and negative obligations in suffix clauses
 
 We reused the [same 1,923 training clauses and 161 development clauses](#suffix-clauses-with-and-without-checked-feedback).

@@ -16,6 +16,12 @@ from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_embe
 from ipfs_datasets_py.optimizers.logic_theorem_optimizer.autoencoder_corpus_manifest import SourceArtifact, SourceSpan
 
 
+GTE_TEST_SNAPSHOT = Path(os.environ.get("IPFS_DATASETS_TEST_GTE_SNAPSHOT", str(runtime.DEFAULT_SNAPSHOT_PATH)))
+requires_local_gte = pytest.mark.skipif(
+    not (GTE_TEST_SNAPSHOT / "model.safetensors").is_file(), reason="pinned local GTE-small unavailable; no download"
+)
+
+
 class FixtureModel:
     """A conspicuous diagnostic model; it never enters the native constructor."""
     def __init__(self, *, drift=False, dtype=torch.float32, nonfinite=False):
@@ -86,6 +92,89 @@ def test_guard_restores_environment_sockets_and_bytecode_after_failure(monkeypat
     assert os.environ["HF_HUB_OFFLINE"] == "original"
     assert "TRANSFORMERS_OFFLINE" not in os.environ
     assert (socket.create_connection, socket.socket.connect, sys.dont_write_bytecode) == originals
+
+
+_CUDA_UUID = "GPU-01234567-0123-0123-0123-0123456789ab"
+
+
+def test_cuda_offline_guard_retains_only_caller_selected_visibility(monkeypatch):
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "0")
+    with pytest.raises(runtime.EmbeddingRuntimeError, match="exact GTE CUDA device UUID"):
+        with runtime._offline_guard(cuda_device_uuid=_CUDA_UUID):
+            pytest.fail("borrowed CUDA visibility was accepted")
+    assert os.environ["CUDA_VISIBLE_DEVICES"] == "0"
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", _CUDA_UUID)
+    with runtime._offline_guard(cuda_device_uuid=_CUDA_UUID):
+        assert os.environ["CUDA_VISIBLE_DEVICES"] == _CUDA_UUID
+        assert os.environ["HF_HUB_OFFLINE"] == "1"
+        with pytest.raises(runtime.EmbeddingRuntimeError, match="network"):
+            socket.create_connection(("127.0.0.1", 9))
+    assert os.environ["CUDA_VISIBLE_DEVICES"] == _CUDA_UUID
+
+
+@pytest.mark.parametrize("offer", ["uuid_only", "missing_guard", "closed_budget"])
+def test_cuda_selection_is_closed_before_source_or_model_access(tmp_path, offer):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legacy_span_campaign_resources import CudaDeviceBudget
+
+    options = {"cuda_device_uuid": _CUDA_UUID}
+    if offer != "uuid_only":
+        options["cuda_budget"] = CudaDeviceBudget(tmp_path)
+    if offer == "closed_budget":
+        options["execution_guard"] = lambda: pytest.fail("inactive budget reached owner guard")
+    with pytest.raises(runtime.EmbeddingRuntimeError, match="execution guard required|open exact CUDA:0"):
+        runtime.produce_native_embedding_receipt([], resolver=lambda _: pytest.fail("read source"), **options)
+
+
+def test_admitted_cuda_math_settings_restore_after_budget_denial(monkeypatch):
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", _CUDA_UUID)
+    monkeypatch.setenv("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
+    prior = (torch.are_deterministic_algorithms_enabled(),
+             torch.is_deterministic_algorithms_warn_only_enabled(), torch.get_float32_matmul_precision())
+    denial = RuntimeError("fixture budget refused before CUDA initialization")
+
+    def check(*, admission):
+        assert admission is True and torch.are_deterministic_algorithms_enabled()
+        assert not torch.is_deterministic_algorithms_warn_only_enabled()
+        assert torch.get_float32_matmul_precision() == "highest"
+        raise denial
+
+    with pytest.raises(RuntimeError, match="fixture budget refused") as caught:
+        with runtime._admitted_cuda_runtime(torch, SimpleNamespace(check=check), _CUDA_UUID, lambda: None):
+            pytest.fail("denied CUDA runtime was entered")
+    assert caught.value is denial
+    assert prior == (torch.are_deterministic_algorithms_enabled(),
+                     torch.is_deterministic_algorithms_warn_only_enabled(), torch.get_float32_matmul_precision())
+
+
+@pytest.mark.parametrize("mutate", [False, True])
+def test_cuda_forward_preserves_full_padded_tokens_and_guard_order_without_gpu(monkeypatch, mutate):
+    calls = []
+    monkeypatch.setattr(torch.cuda, "synchronize", lambda device: calls.append("synchronize"))
+    model = FixtureModel()
+    offered = model.tokenize(["short", "a longer input"])
+
+    def forward(features):
+        calls.append("forward")
+        output = model(features)
+        if mutate:
+            # The first row's last slot is padding. Active-token checks alone
+            # would miss a change to the actual padded forward tensor.
+            output["input_ids"][0, -1] += 1
+        return output
+
+    def run():
+        return runtime._cuda_forward(forward, offered, torch, device=torch.device("cpu"),
+                                     guard=lambda: calls.append("guard"), rows=2)
+
+    if mutate:
+        with pytest.raises(runtime.EmbeddingRuntimeError, match="exact padded inputs"):
+            run()
+    else:
+        result, forwarded = run()
+        assert result.shape == (2, 384)
+        assert torch.equal(forwarded["input_ids"], offered["input_ids"])
+    assert offered["input_ids"][0, -1] == 0
+    assert calls == ["guard", "guard", "forward", "synchronize", "guard"]
 
 
 def test_exact_token_boundary_and_batch_forward_keep_input_order(tmp_path):
@@ -239,7 +328,7 @@ def test_native_batch_bound_is_checked_before_loading(batch_size):
         runtime.produce_native_embedding_receipt([], resolver=lambda _: None, batch_size=batch_size)
 
 
-@pytest.mark.skipif(not (Path.home()/".cache/huggingface/hub/models--thenlper--gte-small/snapshots/17e1f347d17fe144873b1201da91788898c639cd/model.safetensors").is_file(),reason="pinned local GTE-small unavailable; no download")
+@requires_local_gte
 def test_native384_complete_formal_IR_chunks_cover_every_byte_and_actual_forward(tmp_path):
     import json
     from tests.unit.optimizers.logic_theorem_optimizer import test_legal_ir_evaluation_artifacts as reviewed
@@ -253,11 +342,11 @@ def test_native384_complete_formal_IR_chunks_cover_every_byte_and_actual_forward
         inputs.append(codec.EmbeddingInput(source,"fictional complete typed IR",row["id"],text,source.citation))
     resolver=lambda ref:paths[ref["sha256"]]
     expected=hashlib.sha256(codec._canonical([item.to_dict() for item in inputs])).hexdigest()
-    raw_receipt=runtime.produce_native_embedding_receipt(inputs,resolver=resolver,batch_size=1)
+    raw_receipt=runtime.produce_native_embedding_receipt(inputs,resolver=resolver,batch_size=1,snapshot_path=GTE_TEST_SNAPSHOT)
     assert raw_receipt.status_counts["token_limit_exceeded"]==6 and raw_receipt.status_counts["embedded"]==0
     plan=codec.prepare_native384_complete_chunks(inputs,expected_inputs_sha256=expected)
     children=[codec.EmbeddingInput.from_dict(row["input"]) for row in plan["chunks"]]
-    receipt=runtime.produce_native_embedding_receipt(children,resolver=resolver,batch_size=1)
+    receipt=runtime.produce_native_embedding_receipt(children,resolver=resolver,batch_size=1,snapshot_path=GTE_TEST_SNAPSHOT)
     assert receipt.status_counts["embedded"]==len(children) and all(len(row["tokens"]["input_ids"])<=512 for row in receipt.to_dict()["results"])
     bound=codec.bind_native384_complete_chunk_receipt(plan,receipt,inputs=inputs,expected_inputs_sha256=expected,expected_manifest_sha256=hashlib.sha256(codec._canonical(plan)).hexdigest(),expected_receipt_sha256=receipt.sha256)
     assert bound["complete_parent_count"]==6 and bound["aggregation_performed"] is False
@@ -323,11 +412,12 @@ def _run_actual_complete_GTE_reviewed_case(tmp_path, *, reviewed_case=None):
         original_sha=hashlib.sha256(codec._canonical([item.to_dict() for item in original_inputs])).hexdigest()
         plan=codec.prepare_native384_complete_chunks(original_inputs,expected_inputs_sha256=original_sha)
         if side=='formal':
-            raw_refusal=runtime.produce_native_embedding_receipt(original_inputs,resolver=resolver,batch_size=1)
+            raw_refusal=runtime.produce_native_embedding_receipt(
+                original_inputs,resolver=resolver,batch_size=1,snapshot_path=GTE_TEST_SNAPSHOT)
             assert raw_refusal.status_counts['token_limit_exceeded']==len(original_inputs)
             raw_refusal.save(tmp_path/'actual-joint-formal-raw-refusal.json',resolver=resolver)
         children=[codec.EmbeddingInput.from_dict(chunk['input']) for chunk in plan['chunks']]
-        native=runtime.produce_native_embedding_receipt(children,resolver=resolver,batch_size=1)
+        native=runtime.produce_native_embedding_receipt(children,resolver=resolver,batch_size=1,snapshot_path=GTE_TEST_SNAPSHOT)
         assert native.native_execution_profile and native.status_counts['embedded']==len(children)
         assert all(len(row['tokens']['input_ids'])<=512 for row in native.to_dict()['results'])
         options=dict(inputs=original_inputs,expected_inputs_sha256=original_sha,
@@ -408,12 +498,11 @@ def _run_actual_complete_GTE_reviewed_case(tmp_path, *, reviewed_case=None):
     return case,fitted,save
 
 
-@pytest.mark.skipif(not (Path.home()/".cache/huggingface/hub/models--thenlper--gte-small/snapshots/17e1f347d17fe144873b1201da91788898c639cd/model.safetensors").is_file(), reason="pinned local GTE-small unavailable; no download")
+@requires_local_gte
 def test_actual_complete_GTE_source_formal_vectors_reach_reviewed_v3_masked_joint_fit(tmp_path):
     _run_actual_complete_GTE_reviewed_case(tmp_path)
 
 
-@pytest.mark.skipif(not (Path.home()/".cache/huggingface/hub/models--thenlper--gte-small/snapshots/17e1f347d17fe144873b1201da91788898c639cd/model.safetensors").is_file(), reason="pinned local GTE-small unavailable; no download")
 def _run_actual_GTE_fixed_heldout_case(tmp_path):
     from copy import deepcopy
     from tests.unit.optimizers.logic_theorem_optimizer import test_legal_ir_evaluation_artifacts as evaluated
@@ -448,7 +537,9 @@ def _run_actual_GTE_fixed_heldout_case(tmp_path):
     resolver=lambda ref:paths[ref['sha256']]
     source_sha=hashlib.sha256(codec._canonical([item.to_dict() for item in inputs])).hexdigest()
     manifest=codec.prepare_native384_complete_chunks(inputs,expected_inputs_sha256=source_sha)
-    native=runtime.produce_native_embedding_receipt([codec.EmbeddingInput.from_dict(row['input']) for row in manifest['chunks']],resolver=resolver,batch_size=1)
+    native=runtime.produce_native_embedding_receipt(
+        [codec.EmbeddingInput.from_dict(row['input']) for row in manifest['chunks']],
+        resolver=resolver,batch_size=1,snapshot_path=GTE_TEST_SNAPSHOT)
     assert native.status_counts['embedded']==len(manifest['chunks'])
     composed=numerical.compose_native384_complete_chunks(manifest,native,inputs=inputs,expected_inputs_sha256=source_sha,
         expected_manifest_sha256=hashlib.sha256(codec._canonical(manifest)).hexdigest(),expected_receipt_sha256=native.sha256)
@@ -494,5 +585,6 @@ def _run_actual_GTE_fixed_heldout_case(tmp_path):
         outcomes=outcomes, checkpoint_sha=checkpoint_sha, save=save)
 
 
+@requires_local_gte
 def test_actual_GTE_fixed_heldout_queries_compare_lexical_raw_and_joint_without_reference_payload(tmp_path):
     _run_actual_GTE_fixed_heldout_case(tmp_path)

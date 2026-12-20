@@ -24,6 +24,7 @@ from .autoencoder_corpus_manifest import (
 from .autoencoder_training_worker import SampleRecord
 
 SCHEMA = "autoencoder-embedding-production-v1"
+CUDA_SCHEMA = "autoencoder-embedding-production-v2"
 MODEL_ID = "thenlper/gte-small"
 MODEL_REVISION = "17e1f347d17fe144873b1201da91788898c639cd"
 DIMENSION = 384
@@ -34,11 +35,17 @@ MAX_TEXT_BYTES = 1024 * 1024
 STATUSES = ("embedded", "token_limit_exceeded", "missing_input")
 _HASH = re.compile(r"[0-9a-f]{64}")
 _INPUT_ID = re.compile(r"sha256:[0-9a-f]{64}")
+_CUDA_UUID = re.compile(r"GPU-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+_CUDA_VERSION = re.compile(r"[0-9]{1,3}\.[0-9]{1,3}")
 _EXECUTION = {
     "backend": "sentence-transformers", "device": "cpu", "eval_mode": True,
     "gradient_mode": "inference_mode", "pooling": "mean", "normalization": "l2",
     "max_tokens": MAX_TOKENS, "truncation": False,
     "dtype": "float32", "cpu_threads": 1, "seed": 0,
+}
+_CUDA_EXECUTION = {
+    **_EXECUTION, "device": "cuda:0", "attention": "eager", "tf32": False,
+    "deterministic_algorithms": True, "cublas_workspace_config": ":4096:8",
 }
 _QUALIFICATION = {
     "record_integrity": True,
@@ -175,20 +182,56 @@ class EmbeddingInput:
 
 
 def native_execution_profile(*, batch_size: int = 16) -> dict[str, Any]:
-    """Return the sole qualified runtime profile; the caller must execute it."""
+    """Return the legacy CPU runtime profile; the caller must execute it."""
     _integer(batch_size, "batch_size", 1, 16)
     return {"kind": "native", "batch_size": batch_size, **_EXECUTION}
 
 
-def _execution(value):
-    value = _keys(value, {"kind", "batch_size", *_EXECUTION}, "execution")
+def native_cuda_execution_profile(*, batch_size: int, device_uuid: str,
+                                  compute_capability: list[int], cuda_version: str) -> dict[str, Any]:
+    """Describe the opt-in CUDA forward; validation here never grants execution."""
+    return _execution({
+        "kind": "native_cuda", "batch_size": batch_size, **_CUDA_EXECUTION,
+        "device_uuid": device_uuid, "compute_capability": compute_capability,
+        "cuda_version": cuda_version,
+    }, schema=CUDA_SCHEMA)
+
+
+def _execution(value, *, schema=SCHEMA):
+    if schema == CUDA_SCHEMA:
+        expected_profile = _CUDA_EXECUTION
+        expected_kinds = ("native_cuda",)
+        fields = {"device_uuid", "compute_capability", "cuda_version"}
+    else:
+        expected_profile = _EXECUTION
+        expected_kinds = ("native", "injected_fixture")
+        fields = set()
+    value = _keys(value, {"kind", "batch_size", *expected_profile, *fields}, "execution")
     _integer(value["batch_size"], "batch_size", 1, 16)
-    if value["kind"] not in ("native", "injected_fixture"):
+    if value["kind"] not in expected_kinds:
         raise EmbeddingProductionError("unsupported execution kind")
-    for key, expected in _EXECUTION.items():
+    for key, expected in expected_profile.items():
         if type(value[key]) is not type(expected) or value[key] != expected:
             raise EmbeddingProductionError(f"unqualified execution {key}")
+    if schema == CUDA_SCHEMA:
+        if type(value["device_uuid"]) is not str or not _CUDA_UUID.fullmatch(value["device_uuid"]):
+            raise EmbeddingProductionError("expected one canonical physical CUDA UUID")
+        if type(value["cuda_version"]) is not str or not _CUDA_VERSION.fullmatch(value["cuda_version"]):
+            raise EmbeddingProductionError("expected a CUDA major.minor runtime version")
+        capability = value["compute_capability"]
+        if type(capability) is not list or len(capability) != 2:
+            raise EmbeddingProductionError("expected a two-component CUDA compute capability")
+        _integer(capability[0], "compute capability major", 1, 99)
+        _integer(capability[1], "compute capability minor", 0, 99)
+        value["compute_capability"] = list(capability)
     return value
+
+
+def _cuda_representation_sha256(receipt):
+    """Pin the numerical producer profile while retaining the UUID in the receipt."""
+    execution = _execution(receipt["execution"], schema=CUDA_SCHEMA)
+    del execution["device_uuid"]
+    return _sha(_canonical({"execution": execution, "producer": _producer(receipt["producer"])}))
 
 
 def _tokens(value, *, maximum=MAX_TOKENS):
@@ -353,12 +396,12 @@ class EmbeddingProductionReceipt:
             raise EmbeddingProductionError("receipt exceeds byte bound")
         data = _keys(_parse(self._raw), {"schema", "model", "execution", "model_assets", "producer",
                                        "inputs", "results", "status_counts", "qualification"}, "receipt")
-        if data["schema"] != SCHEMA or _canonical(data) != self._raw:
+        if data["schema"] not in (SCHEMA, CUDA_SCHEMA) or _canonical(data) != self._raw:
             raise EmbeddingProductionError("unsupported or noncanonical receipt")
         model = _keys(data["model"], {"model_id", "revision", "dimension"}, "model")
         if model != {"model_id": MODEL_ID, "revision": MODEL_REVISION, "dimension": DIMENSION} or type(model["dimension"]) is not int:
             raise EmbeddingProductionError("model differs from the pinned qualified model")
-        _execution(data["execution"])
+        _execution(data["execution"], schema=data["schema"])
         _assets(data["model_assets"])
         _producer(data["producer"])
         if type(data["inputs"]) is not list or not 1 <= len(data["inputs"]) <= MAX_RECORDS:
@@ -411,11 +454,12 @@ class EmbeddingProductionReceipt:
 
     @property
     def native_execution_profile(self):
+        """Identify the legacy CPU profile expected by corpus and daemon callers."""
         return self.to_dict()["execution"]["kind"] == "native"
 
     def verification_summary(self):
         data = self.to_dict()
-        return {"schema": SCHEMA, "sha256": self.sha256, "bytes": len(self._raw),
+        return {"schema": data["schema"], "sha256": self.sha256, "bytes": len(self._raw),
                 "input_count": len(data["inputs"]), "status_counts": data["status_counts"],
                 "execution_kind": data["execution"]["kind"],
                 "native_execution_profile": data["execution"]["kind"] == "native",
@@ -465,6 +509,8 @@ class EmbeddingProductionReceipt:
 
     def _corpus_records(self):
         data = self.to_dict()
+        if data["schema"] == CUDA_SCHEMA:
+            raise EmbeddingProductionError("CUDA vectors require an explicitly selected representation lane")
         if data["execution"]["kind"] != "native":
             raise EmbeddingProductionError("injected fixtures are not eligible for native corpus conversion")
         result = []
@@ -525,7 +571,8 @@ def build_embedding_production_receipt(inputs: Sequence[EmbeddingInput], *, resu
     input dispositions assert only that no vector was produced, not global absence.
     """
     inputs = _validate_inputs(inputs)
-    _execution(execution)
+    schema = CUDA_SCHEMA if type(execution) is dict and execution.get("kind") == "native_cuda" else SCHEMA
+    execution = _execution(execution, schema=schema)
     _assets(model_assets)
     _producer(producer)
     if type(results) not in (list, tuple) or len(results) != len(inputs):
@@ -546,7 +593,7 @@ def build_embedding_production_receipt(inputs: Sequence[EmbeddingInput], *, resu
             raise EmbeddingProductionError("invalid missing input disposition")
         rows.append(row)
     receipt = EmbeddingProductionReceipt(_canonical({
-        "schema": SCHEMA, "model": {"model_id": MODEL_ID, "revision": MODEL_REVISION, "dimension": DIMENSION},
+        "schema": schema, "model": {"model_id": MODEL_ID, "revision": MODEL_REVISION, "dimension": DIMENSION},
         "execution": execution, "model_assets": model_assets, "producer": producer,
         "inputs": [item.to_dict() for item in inputs], "results": rows,
         "status_counts": {status: sum(row["status"] == status for row in rows) for status in STATUSES},
@@ -669,7 +716,7 @@ def bind_native384_complete_chunk_receipt(manifest, receipt, *, inputs,
     if _sha(native_raw) != expected_receipt_sha256:
         raise EmbeddingProductionError("complete native receipt commitment differs")
     native = EmbeddingProductionReceipt(native_raw).to_dict()
-    if native["execution"]["kind"] != "native":
+    if native["execution"]["kind"] not in ("native", "native_cuda"):
         raise EmbeddingProductionError("injected fixtures cannot bind as native chunk production")
     if _canonical(native["inputs"]) != _canonical([row["input"] for row in prepared["chunks"]]):
         raise EmbeddingProductionError("native receipt does not cover every exact ordered chunk")

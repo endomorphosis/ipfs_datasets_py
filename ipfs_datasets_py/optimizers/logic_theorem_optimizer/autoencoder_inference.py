@@ -572,7 +572,7 @@ def _reviewed_evaluation_lifecycle_options(request):
         "rich_context": "training_context" in request,
         "json_envelope": type(profile) is str and profile in REVIEWED_LLAMA_JSON_ENVELOPE_GENERATION_PROFILES,
         "source_bound": request["schema"] in _SOURCE_BOUND_EVALUATION_SCHEMAS,
-        "cuda": request["schema"] == _CUDA_LLAMA_EVALUATION_REQUEST_SCHEMA,
+        "cuda": request["schema"] in _CUDA_LLAMA_EVALUATION_SCHEMAS,
         "packed_bound_component_transports": (type(replay) is dict and "packed_bound_component_transports" in replay),
         "physical_corpus": ("physical_corpus_handoff_sha256" in request
             or (type(replay) is dict and _CHECKPOINT_CUSTODY_PIN in replay)),
@@ -612,10 +612,12 @@ REVIEWED_SOURCE_BOUND_EVALUATION_REQUEST_SCHEMA = "reviewed-source-evaluation-re
 REVIEWED_FITTED_LLAMA_EVALUATION_REQUEST_SCHEMA = "reviewed-source-evaluation-request/v13"
 REVIEWED_PRISTINE_LLAMA_EVALUATION_REQUEST_SCHEMA = "reviewed-source-evaluation-request/v14"
 _CUDA_LLAMA_EVALUATION_REQUEST_SCHEMA = "reviewed-source-evaluation-request/v15"
+_CUDA_RICH_LLAMA_EVALUATION_REQUEST_SCHEMA = "reviewed-source-evaluation-request/v16"
+_CUDA_LLAMA_EVALUATION_SCHEMAS = (_CUDA_LLAMA_EVALUATION_REQUEST_SCHEMA, _CUDA_RICH_LLAMA_EVALUATION_REQUEST_SCHEMA)
 _SMOLLM2_EVALUATION_SCHEMAS = (
     REVIEWED_FITTED_LLAMA_EVALUATION_REQUEST_SCHEMA,
     REVIEWED_PRISTINE_LLAMA_EVALUATION_REQUEST_SCHEMA,
-    _CUDA_LLAMA_EVALUATION_REQUEST_SCHEMA,
+    *_CUDA_LLAMA_EVALUATION_SCHEMAS,
 )
 _SOURCE_BOUND_EVALUATION_SCHEMAS = (
     REVIEWED_SOURCE_BOUND_EVALUATION_REQUEST_SCHEMA, *_SMOLLM2_EVALUATION_SCHEMAS,
@@ -643,7 +645,8 @@ _CHECKPOINT_CUSTODY_TRANSPORT = "checkpoint_physical_custody_transport_artifact"
 _NO_CURRENT_SOURCE_BOUND_INPUTS = object()
 
 
-def _require_reviewed_checkpoint_heldout_isolation(*, history, query_rows, query_split_manifest, split_config):
+def _require_reviewed_checkpoint_heldout_isolation(*, history, query_rows, query_split_manifest, split_config,
+                                                   context_training_rows=None):
     """Screen complete heldout source against the checkpoint's retained split history."""
     import hashlib
     from ...logic.autoformal import training_cycle_inputs as inputs
@@ -663,19 +666,31 @@ def _require_reviewed_checkpoint_heldout_isolation(*, history, query_rows, query
     manifest = inputs._reviewed_copy(query_split_manifest)
     resolved = splits.LegalIRSplitManifest.from_mapping(manifest)
     row_ids = {row["id"] for row in rows}
-    inputs._reviewed_need(len(row_ids) == len(rows) and set(resolved.assignments) == row_ids
-                   and {example.sample_id for example in resolved.examples} == row_ids
-                   and all(value == splits.HOLDOUT_SPLIT for value in resolved.assignments.values()),
+    expected_assignments = dict.fromkeys(row_ids, splits.HOLDOUT_SPLIT)
+    population = list(rows)
+    if context_training_rows is not None:
+        training = inputs._reviewed_copy(context_training_rows)
+        inputs._reviewed_need(type(training) is list and 0 < len(training) <= inputs.MAX_REVIEWED_HISTORY
+                   and all(type(row) is dict and type(row.get("id")) is str and row["id"]
+                           and type(row.get("source_text")) is str for row in training),
+                   "bounded complete TRAIN context sources required for checkpoint isolation")
+        training_ids = {row["id"] for row in training}
+        inputs._reviewed_need(len(training_ids) == len(training) and not row_ids.intersection(training_ids),
+                              "TRAIN context and heldout source identities must be distinct")
+        expected_assignments.update(dict.fromkeys(training_ids, splits.TRAIN_SPLIT))
+        population.extend(training)
+    inputs._reviewed_need(len(row_ids) == len(rows) and resolved.assignments == expected_assignments
+                   and {example.sample_id for example in resolved.examples} == set(expected_assignments),
                    "checkpoint evaluation requires the exact complete heldout partition")
 
     records = {record["id"]: record for record in history["records"]}
     inputs._reviewed_need(len(records) == len(history["records"]), "duplicate checkpoint split history row")
     examples = {example.sample_id: example.to_dict() for example in resolved.examples}
-    for row in rows:
+    for row in population:
         sample_id, source = row["id"], row["source_text"]
         record = {"id": sample_id, "source_text": source,
                   "source_sha256": hashlib.sha256(source.encode("utf-8")).hexdigest(),
-                  "split_example": examples[sample_id], "assignment": splits.HOLDOUT_SPLIT}
+                  "split_example": examples[sample_id], "assignment": expected_assignments[sample_id]}
         inputs._reviewed_need(records.get(sample_id, record) == record,
                        "heldout sample conflicts with the retained checkpoint split history")
         records[sample_id] = record
@@ -1037,7 +1052,7 @@ def _source_bound_admission_callbacks(request, current_admission_provider):
 
 
 def _smollm2_checkpoint_phase(request):
-    if request["schema"] == _CUDA_LLAMA_EVALUATION_REQUEST_SCHEMA:
+    if request["schema"] in _CUDA_LLAMA_EVALUATION_SCHEMAS:
         return request["cuda_checkpoint_phase"]
     return "pristine" if request["schema"] == REVIEWED_PRISTINE_LLAMA_EVALUATION_REQUEST_SCHEMA else "fitted"
 
@@ -1059,7 +1074,7 @@ def _check_cuda_evaluation_selection(request):
             or any(type(value) is not int or not 0 <= value < 2**31 for value in device["compute_capability"])
             or type(device["runtime_version"]) is not str
             or re.fullmatch(r"[0-9]{1,3}\.[0-9]{1,3}(?:\.[0-9]{1,3})?", device["runtime_version"]) is None):
-        raise ValueError("v15 requires an exact CUDA checkpoint phase, device and allocator budget")
+        raise ValueError("reviewed CUDA evaluation requires an exact checkpoint phase, device and allocator budget")
 
 
 def _check_fitted_llama_checkpoint(request, spec):
@@ -1081,8 +1096,8 @@ def _check_fitted_llama_checkpoint(request, spec):
             or worker._json_bytes(parent.get("optimizer_state")) != worker._json_bytes(asdict(spec.base_optimizer_checkpoint))):
         raise ValueError(f"{scope} requires the exact-resume V5 checkpoint and its exact model/optimizer pair")
     binding, progress = parent["training_binding"], parent.get("progress")
-    if request["schema"] == _CUDA_LLAMA_EVALUATION_REQUEST_SCHEMA and spec.continuation_profile is not None:
-        raise ValueError("v15 requires the exact-resume CUDA checkpoint without a stage transition")
+    if request["schema"] in _CUDA_LLAMA_EVALUATION_SCHEMAS and spec.continuation_profile is not None:
+        raise ValueError("reviewed CUDA evaluation requires the exact-resume checkpoint without a stage transition")
     if _smollm2_checkpoint_phase(request) == "pristine":
         if binding is not None or worker._json_bytes(progress) != worker._json_bytes(
                 {"epochs_completed": 0, "row_cursor": 0, "optimizer_steps": 0}):
@@ -1102,7 +1117,7 @@ def _check_fitted_llama_loader_output(loader, request, spec):
     from . import autoencoder_training_worker as worker
 
     pristine = _smollm2_checkpoint_phase(request) == "pristine"
-    cuda = request["schema"] == _CUDA_LLAMA_EVALUATION_REQUEST_SCHEMA
+    cuda = request["schema"] in _CUDA_LLAMA_EVALUATION_SCHEMAS
     minimum_steps, maximum_steps = (0, 0) if pristine else (1, 10**9)
     if (type(loader) is not dict
             or loader.get("schema") != "reviewed-local-source-bound-decoder-runtime-load/v1"
@@ -1134,7 +1149,7 @@ def _check_fitted_llama_loader_output(loader, request, spec):
                 or not budget["budget_bytes"] <= allocation["total_bytes"] < 2**63
                 or type(allocation.get("allocator_fraction")) is not float
                 or allocation["allocator_fraction"] != budget["budget_bytes"] / allocation["total_bytes"]):
-            raise ValueError("v15 saved CUDA loader device or allocator admission differs from the original request")
+            raise ValueError("saved CUDA loader device or allocator admission differs from the original request")
 
 
 def _source_generation_checkpoint_selection(request, spec, loader, *, checkpoint_manifest=None):
@@ -1242,7 +1257,7 @@ def _read_source_bound_checkpoint_job(request):
 
 
 def _check_source_bound_checkpoint_history(request, spec, rows, query_manifest, *, checkpoint_custody=None,
-                                           expected_training_row_count=None):
+                                           expected_training_row_count=None, context_training_rows=None):
     from . import autoencoder_training_worker as worker
     from ...logic.autoformal import training_cycle_inputs as inputs
 
@@ -1295,7 +1310,8 @@ def _check_source_bound_checkpoint_history(request, spec, rows, query_manifest, 
             for item in history["split_manifests"])):
         raise ValueError("checkpoint split history omits the selected TRAIN split manifest")
     _require_reviewed_checkpoint_heldout_isolation(history=history, query_rows=rows,
-        query_split_manifest=query_manifest, split_config=spec.to_dict()["split_config"])
+        query_split_manifest=query_manifest, split_config=spec.to_dict()["split_config"],
+        context_training_rows=context_training_rows)
 
 
 def _check_source_bound_asset_policy(request, spec, policy):
@@ -1309,7 +1325,7 @@ def _check_source_bound_asset_policy(request, spec, policy):
         raise ValueError("closed source-bound evaluation asset policy required")
     schema = policy.get("schema")
     fitted_llama = request["schema"] == REVIEWED_FITTED_LLAMA_EVALUATION_REQUEST_SCHEMA
-    cuda = request["schema"] == _CUDA_LLAMA_EVALUATION_REQUEST_SCHEMA
+    cuda = request["schema"] in _CUDA_LLAMA_EVALUATION_SCHEMAS
     smollm2 = request["schema"] in _SMOLLM2_EVALUATION_SCHEMAS
     producer_schema = ("reviewed-decoder-source-producer-policy/v3" if smollm2
                        else "reviewed-decoder-source-producer-policy/v2")
@@ -1349,6 +1365,8 @@ def _check_source_bound_asset_policy(request, spec, policy):
         if cuda:
             expected.update(runtime_profile=request["runtime_profile"],
                             **{key: request[key] for key in _CUDA_EVALUATION_FIELDS})
+        if request["schema"] == _CUDA_RICH_LLAMA_EVALUATION_REQUEST_SCHEMA:
+            expected["cuda_rich_context"] = True
     else:
         raise ValueError("source-bound evaluation asset policy domain differs")
     if request.get("runtime_profile") == _V12_COMPACT_CUDA_RUNTIME_PROFILE:
@@ -1372,7 +1390,7 @@ def _reviewed_generation_tokenizer(assets, expected_tokens, *, scope, target_cod
         recipe_schemas = (worker.REVIEWED_SOURCE_CONTEXT_SHARED_RECIPE_SCHEMA,)
     elif profiled_qwen:
         recipe_schemas = ("reviewed-local-decoder-recipe/v2", "reviewed-local-decoder-recipe/v3")
-    elif scope in ("v7", "v8", "v13", "v14", "v15"):
+    elif scope in ("v7", "v8", "v13", "v14", "v15", "v16"):
         recipe_schemas = ("reviewed-local-decoder-recipe/v2",)
     elif scope == "v11":
         recipe_schemas = (worker.REVIEWED_DIGEST_OMITTED_RECIPE_SCHEMA,)
@@ -1656,7 +1674,8 @@ def _replay_saved_source_inputs(call, request, rows, contexts, contexts_sha256, 
     return (tokenizer, prepared["records"]) if include_records else tokenizer
 
 
-def _replay_saved_rich_generation_inputs(call, request, arguments, commitment, expected_tokens, *, scope):
+def _replay_saved_rich_generation_inputs(call, request, arguments, commitment, expected_tokens, *, scope,
+                                         include_records=False):
     """Rebuild the exact rich source wires and tokens without reopening a model."""
     from ...logic.autoformal import training_cycle_inputs as inputs
     from . import autoencoder_training_worker as worker
@@ -1690,15 +1709,16 @@ def _replay_saved_rich_generation_inputs(call, request, arguments, commitment, e
     # The original callback arguments already contain the ordered source text
     # and retrieved TRAIN records. The preparer receives no reference targets.
     try:
-        replayed = inputs.prepare_reviewed_decoder_context_generation_inputs(
+        prepared = inputs.prepare_reviewed_decoder_context_generation_inputs(
             arguments, source_contexts=contexts,
             expected_source_contexts_sha256=commitment["source_contexts_sha256"],
             expected_context_records_sha256=commitment.get("context_records_sha256"),
             tokenizer=decoder, max_source_tokens=request["max_source_tokens"],
             context_transport=transport if transport is not None else "plain_json_v1", context_budget_profile=budget,
-            context_projection=projection.get("context_projection"))["receipt"]
+            context_projection=projection.get("context_projection"))
     except inputs.ReviewedDecoderInputValidationError as error:
         raise ValueError(f"{scope} saved rich generation input differs from the original source or TRAIN records") from error
+    replayed = prepared["receipt"]
     budget_fields = ("max_context_bytes", "max_context_tokens")
     if transport is not None:
         budget_fields += ("max_expanded_context_bytes",)
@@ -1710,7 +1730,7 @@ def _replay_saved_rich_generation_inputs(call, request, arguments, commitment, e
                    for key in budget_fields)
             or transport is None and "max_expanded_context_bytes" in commitment):
         raise ValueError(f"{scope} saved rich generation input receipt differs from the replayed source and tokens")
-    return decoder
+    return (decoder, prepared["records"]) if include_records else decoder
 
 
 def _replay_reviewed_generation_text(item, decoder, *, scope):
@@ -1765,7 +1785,7 @@ def _check_fitted_llama_generation_frames(call, request, decoder, prepared_recor
             raise ValueError(f"{scope} saved prompt progress differs from the exact bounded ChatML frame")
 
 
-def _check_source_bound_generation_rows(generation, request, rows, contexts_sha256):
+def _check_source_bound_generation_rows(generation, request, rows, contexts_sha256, *, rich_arguments=None):
     """Join recorded source-bound tokens to the complete saved output population."""
     from . import autoencoder_training_worker as worker
     from .legal_ir_evaluation_artifacts import _check_reviewed_generation_terminal
@@ -1781,6 +1801,11 @@ def _check_source_bound_generation_rows(generation, request, rows, contexts_sha2
     raw = call.get("raw_generation_outputs")
     outputs = call.get("producer_outputs")
     receipt = call.get("input_receipt")
+    cuda_rich = schema == _CUDA_RICH_LLAMA_EVALUATION_REQUEST_SCHEMA
+    receipt_schema = ("reviewed-decoder-context-generation-input-receipt/v1" if cuda_rich
+                      else "reviewed-decoder-generation-input-receipt/v1")
+    receipt_profile = ("rich-TRAIN-reviewed-decoder-generation-inputs/v1" if cuda_rich
+                       else "source-only-reviewed-decoder-generation-inputs/v1")
     if raw is None:
         # Even an exception after preparation has an exact input receipt.
         # Never infer a generated token sequence for the failed invocation.
@@ -1792,8 +1817,8 @@ def _check_source_bound_generation_rows(generation, request, rows, contexts_sha2
                       and type(outputs) is list and len(outputs) == len(raw))
     if (not valid_call or "closeout_exception_type" in call
             or type(receipt) is not dict
-            or receipt.get("schema") != "reviewed-decoder-generation-input-receipt/v1"
-            or receipt.get("profile") != "source-only-reviewed-decoder-generation-inputs/v1"
+            or receipt.get("schema") != receipt_schema
+            or receipt.get("profile") != receipt_profile
             or type(receipt.get("record_count")) is not int or receipt["record_count"] != len(rows)
             or receipt.get("source_contexts_sha256") != contexts_sha256
             or receipt.get("max_source_tokens") != request["max_source_tokens"]
@@ -1816,14 +1841,20 @@ def _check_source_bound_generation_rows(generation, request, rows, contexts_sha2
             or type(model_config.get("vocab_size")) is not int or model_config["vocab_size"] != vocab):
         raise ValueError(f"{scope} saved tokenizer differs from the request-pinned model configuration")
 
-    contexts = worker._parse_json(worker._reviewed_decoder_artifact(
-        worker.CheckpointArtifact.from_dict(request["source_contexts_artifact"]), limit=4 * 1024**2))
-    if smollm2 or shared_target:
-        decoder, prepared_records = _replay_saved_source_inputs(
-            call, request, rows, contexts, contexts_sha256, expected_tokens, scope=scope, include_records=True)
+    if cuda_rich:
+        decoder, prepared_records = _replay_saved_rich_generation_inputs(
+            call, request, rich_arguments, generation["input_commitment"], expected_tokens,
+            scope=scope, include_records=True)
     else:
-        decoder = _replay_saved_source_inputs(
-            call, request, rows, contexts, contexts_sha256, expected_tokens, scope=scope)
+        contexts = worker._parse_json(worker._reviewed_decoder_artifact(
+            worker.CheckpointArtifact.from_dict(request["source_contexts_artifact"]), limit=4 * 1024**2))
+        replayed = _replay_saved_source_inputs(
+            call, request, rows, contexts, contexts_sha256, expected_tokens, scope=scope,
+            include_records=smollm2 or shared_target)
+        if smollm2 or shared_target:
+            decoder, prepared_records = replayed
+        else:
+            decoder = replayed
     if raw is None:
         return
     fields = {"id", "unit_id", "outcome", "candidate", "generated_token_ids", "generated_text", "reason"}
@@ -1919,8 +1950,95 @@ def _replay_parent_physical_corpus(request, physical_inputs, live_admission):
     return {"receipt": receipt, "sha256": digest}
 
 
+def _check_saved_cuda_rich_context(cycle, request, generation, payload, manifest, approved):
+    """Join saved TRAIN examples and the original parent policy."""
+    from ...logic.autoformal import training_cycle_inputs as inputs
+    from . import legal_structured_retrieval as structured
+
+    context = request["training_context"]
+    _check_reviewed_context_transport_policy(context, approved)
+    commitment = generation["input_commitment"]
+    arguments = payload["producer_arguments"]
+    if any(type(item["context"]) is not dict or set(item["context"]) != {"permitted", "retrieved"}
+            or item["context"]["permitted"] != [] or type(item["context"]["retrieved"]) is not list
+            for item in arguments):
+        raise ValueError("v16 saved arguments require complete retrieved TRAIN context")
+
+    def digest(value):
+        return hashlib.sha256(inputs._reviewed_wire(value)).hexdigest()
+
+    retrieval = {item["id"]: item["context"]["retrieved"] for item in arguments}
+    before = payload["admission_before"]
+    heldout = before.get("heldout_evaluation")
+    if (type(heldout) is not dict or heldout.get("purpose") != request["heldout_evaluation_purpose"]
+            or payload.get("empty_context_enforced_at_argument_boundary") is not False
+            or any(payload.get(key) is not False for key in (
+                "native_proof_verified", "source_fidelity_proved", "semantic_equivalence_proved", "corpus_admitted"))):
+        raise ValueError("v16 saved evaluation differs from the scoped rich heldout admission")
+    structured._screen_reviewed_heldout_context(list(retrieval.values()),
+        heldout_evaluation=heldout, reference_rows=payload["reference_population"])
+
+    training_digest = _reviewed_context_policy_admission_sha256(context)
+    population_digest = digest([{"id": item["id"], "context": item["context"]} for item in arguments])
+    source_names = {
+        "legal_structured_retrieval.py", "legal_joint_retrieval.py", "legal_formula_codec.py",
+        "legal_ir_grammar_decoder.py", "legal_ir_evaluation_artifacts.py", "canonical_contracts.py",
+    }
+    context_pins = {Path(path).name: sha for path, sha in request["lifecycle_source_sha256"].items()
+                    if Path(path).name in source_names}
+    observed_context = generation.get("context")
+    expected_observation = {
+        "profile": context["profile"], "inputs_sha256": context["context_inputs_sha256"],
+        "rich_payload_sha256": commitment["rich_payload_sha256"],
+        "context_records_sha256": population_digest, "context_source_sha256": context_pins,
+        "context_permission_source": "trusted_caller_callback_only",
+        "heldout_context_supported": True, "context_policy_certified": False,
+    }
+    counters = {"full_replays", "provider_checks", "policy_checks"}
+    if (type(observed_context) is not dict or set(observed_context) != expected_observation.keys() | counters
+            or any(type(observed_context[key]) is not int or observed_context[key] < 1 for key in counters)
+            or any(digest(observed_context[key]) != digest(value) for key, value in expected_observation.items())):
+        raise ValueError("v16 saved TRAIN observation differs from the original context")
+    expected_policy = {
+        "operation": request["operation"], "context_profile": context["profile"],
+        "query_binding_receipt_sha256": digest(before),
+        "context_inputs_sha256": context["context_inputs_sha256"],
+        "rich_payload_sha256": commitment["rich_payload_sha256"],
+        "context_record_population_sha256": population_digest,
+        "query_source_population_sha256": digest(
+            [{key: item[key] for key in ("id", "source_text")} for item in arguments]),
+        "split_manifest_sha256": digest(manifest),
+        "training_admission_inputs_sha256": training_digest,
+        "context_source_sha256": context_pins,
+        "max_source_tokens": request["max_source_tokens"], "max_output_tokens": request["max_output_tokens"],
+        "training_requested": False, "heldout_requested": True,
+        "heldout_dependency_group_sha256": heldout.get("dependency_group_sha256"),
+    }
+    if (set(context_pins) != source_names
+            or any(digest(approved.get(key)) != digest(value) for key, value in expected_policy.items())
+            or any(digest(commitment[key]) != digest(approved[key]) for key in (
+                "context_profile", "context_transport", "shared_context_schema", "context_inputs_sha256",
+                "context_source_sha256", "max_context_tokens", "max_context_bytes", "max_expanded_context_bytes"))
+            or commitment["context_records_sha256"] != population_digest
+            or cycle.get("current_training_admission_sha256") != context["admission_inputs_sha256"]
+            or cycle.get("context_inputs_sha256") != context["context_inputs_sha256"]
+            or cycle.get("current_training_policy_admission_sha256") != training_digest):
+        raise ValueError("v16 saved TRAIN context differs from the original parent policy")
+    rich_receipt = {
+        "profile": context["profile"], "endpoint_context_profile": heldout["inference_context_profile"],
+        "heldout_dependency_group_sha256": expected_policy["heldout_dependency_group_sha256"],
+        "training_dependency_manifest_sha256": approved["training_dependency_manifest_sha256"],
+        "training_admission_inputs_sha256": training_digest,
+        "context_payload_sha256": commitment["rich_payload_sha256"],
+        "retrieved_example_ids": sorted({record["id"] for records in retrieval.values() for record in records}),
+    }
+    return {"profile": "reviewed-source-span-producer-heldout-aggregate-TRAIN/v4",
+            "retrieved_examples": retrieval, "rich_training_context": rich_receipt,
+            "reviewed_training_context_profile": context["profile"]}
+
+
 def _check_source_bound_evaluation_outputs(cycle, request, outputs, *, physical_corpus_handoff=None,
-                                           require_checkpoint_manifest_lineage=False):
+                                           approved_context_policy=None, require_checkpoint_manifest_lineage=False):
     from dataclasses import asdict
     import re
     from . import autoencoder_training_worker as worker
@@ -1936,9 +2054,10 @@ def _check_source_bound_evaluation_outputs(cycle, request, outputs, *, physical_
     spec = _read_source_bound_checkpoint_job(request)
     smollm2 = request["schema"] in _SMOLLM2_EVALUATION_SCHEMAS
     pristine = _smollm2_checkpoint_phase(request) == "pristine"
-    cuda = request["schema"] == _CUDA_LLAMA_EVALUATION_REQUEST_SCHEMA
+    cuda = request["schema"] in _CUDA_LLAMA_EVALUATION_SCHEMAS
     compact_cuda = request.get("runtime_profile") == _V12_COMPACT_CUDA_RUNTIME_PROFILE
     expected = _source_bound_evaluation_commitment(request)
+    cuda_rich = request["schema"] == _CUDA_RICH_LLAMA_EVALUATION_REQUEST_SCHEMA
     if (cycle.get("source_bound_evaluation_inputs") != expected
             or cycle.get("current_admission_sha256") != expected["query_admission"]):
         raise ValueError("saved source-bound evaluation input commitment differs from request")
@@ -2052,6 +2171,13 @@ def _check_source_bound_evaluation_outputs(cycle, request, outputs, *, physical_
     bound_keys = {"source_sha256", "exposure_sha256", "supplied_context_supported", "bound_component_identity",
                   "bound_component_inputs_sha256", "checkpoint_admission_inputs_sha256",
                   "checkpoint_bound_component_inputs_sha256"}
+    supplied_context = "empty_permitted_and_retrieved_only"
+    if cuda_rich:
+        policy_keys.add("cuda_rich_context")
+        bound_keys.update({"context_profile", "context_inputs_sha256", "context_records_sha256",
+            "rich_payload_sha256", "context_source_sha256", "max_context_tokens", "max_context_bytes",
+            "context_transport", "max_expanded_context_bytes", "shared_context_schema"})
+        supplied_context = "complete_replayed_TRAIN_rich_examples"
     exposure = worker._parse_json(read(request["exposure_artifact"]))
     if (generation.get("schema") != observation_schema
             or type(generation.get("calls")) is not int or generation["calls"] != 1
@@ -2061,7 +2187,7 @@ def _check_source_bound_evaluation_outputs(cycle, request, outputs, *, physical_
             or type(commitment) is not dict or set(commitment) != policy_keys | bound_keys
             or commitment["source_sha256"] != request["source_sha256"]
             or commitment["exposure_sha256"] != worker._digest(inputs._reviewed_wire(exposure))
-            or commitment["supplied_context_supported"] != "empty_permitted_and_retrieved_only"
+            or commitment["supplied_context_supported"] != supplied_context
             or commitment["bound_component_inputs_sha256"] != expected["query_bound_component_inputs"]
             or commitment["checkpoint_admission_inputs_sha256"] != expected["checkpoint_admission"]
             or commitment["checkpoint_bound_component_inputs_sha256"] != expected["checkpoint_bound_component_inputs"]):
@@ -2100,11 +2226,17 @@ def _check_source_bound_evaluation_outputs(cycle, request, outputs, *, physical_
 
     rows = worker._parse_json(read(request["rows_artifact"]))
     manifest = worker._parse_json(read(request["split_manifest_artifact"]))
+    context_training_rows = None
+    if cuda_rich:
+        context_training_rows = [row for component in request["training_context"]["components"]
+                                 for row in worker._parse_json(read(component["rows_artifact"]))]
     _check_source_bound_checkpoint_history(request, spec, rows, manifest,
-        checkpoint_custody=checkpoint_custody, expected_training_row_count=training_row_count)
-    _check_source_bound_generation_rows(generation, request, rows, commitment["source_contexts_sha256"])
+        checkpoint_custody=checkpoint_custody, expected_training_row_count=training_row_count,
+        context_training_rows=context_training_rows)
+    if not cuda_rich:
+        _check_source_bound_generation_rows(generation, request, rows, commitment["source_contexts_sha256"])
     _reviewed_evaluation_measurement_cases(
-        rows, evaluation, generation, request["checkpoint_declarations"], source_only=True)
+        rows, evaluation, generation, request["checkpoint_declarations"], source_only=not cuda_rich)
     payload = evaluation["compiler_artifact"]["reviewed_source_span_producer_evaluation"]
     configuration = payload["configuration"]
     last = generation["last_call"]
@@ -2135,6 +2267,12 @@ def _check_source_bound_evaluation_outputs(cycle, request, outputs, *, physical_
                 or receipt.get("bound_component_identity") != identity
                 or receipt.get("target_codec") != consumer.REVIEWED_TARGET_CODEC):
             raise ValueError("saved source-bound query admission observation differs from request")
+    rich_configuration = {}
+    if cuda_rich:
+        rich_configuration = _check_saved_cuda_rich_context(
+            cycle, request, generation, payload, manifest, approved_context_policy)
+        _check_source_bound_generation_rows(generation, request, rows, commitment["source_contexts_sha256"],
+                                            rich_arguments=payload["producer_arguments"])
     if (payload.get("declared_compiler_identity") != request["compiler_commit"]
             or last.get("entry_pair_match") is not True or last.get("exit_pair_match") is not True
             or worker._digest(inputs._reviewed_wire(payload["producer_arguments"])) != last.get("source_arguments_sha256")):
@@ -2150,13 +2288,15 @@ def _check_source_bound_evaluation_outputs(cycle, request, outputs, *, physical_
         "operation": request["operation"],
         "target_codec": consumer.REVIEWED_TARGET_CODEC,
         "input_profile": {"profile_id": profile_id, "max_source_tokens": request["max_source_tokens"],
-                          "max_context_tokens": 1, "max_output_tokens": request["max_output_tokens"]},
+                          "max_context_tokens": commitment["max_context_tokens"] if cuda_rich else 1,
+                          "max_output_tokens": request["max_output_tokens"]},
         "checkpoint_declarations": request["checkpoint_declarations"],
         "permitted_context": [], "retrieved_examples": {row["id"]: [] for row in rows},
         "producer_arguments_sha256": stable_digest(payload["producer_arguments"]),
         "producer_outputs_sha256": stable_digest(payload["producer_outputs"]),
         "admission_before_sha256": stable_digest(before), "admission_after_sha256": stable_digest(after),
         "heldout_evaluation": before.get("heldout_evaluation"),
+        **rich_configuration,
     }
     expected_key = LegalIREvaluationCacheKey.for_sample(
         {"rows": rows}, compiler_commit=request["compiler_commit"],
@@ -2289,7 +2429,7 @@ def _check_reviewed_evaluation_outputs(cycle, request, *, physical_corpus_handof
             source_bound_outputs[name] = worker._parse_json(body)
     if source_bound:
         return _check_source_bound_evaluation_outputs(cycle, request, source_bound_outputs,
-            physical_corpus_handoff=physical_corpus_handoff,
+            physical_corpus_handoff=physical_corpus_handoff, approved_context_policy=approved_context_policy,
             require_checkpoint_manifest_lineage=require_checkpoint_manifest_lineage)
     if "generation_policy" in request:
         generation = worker._parse_json(worker._reviewed_decoder_artifact(
@@ -2407,12 +2547,15 @@ def _check_reviewed_aggregate_training_context(request, context):
     schema = request["schema"]
     context_fields = {"profile", "transport", "components", "admission_inputs_sha256",
                       "context_inputs_sha256", "retrieval_rows_artifact"}
-    context_fields.update(_reviewed_context_projection(context))
+    cuda_rich = schema == _CUDA_RICH_LLAMA_EVALUATION_REQUEST_SCHEMA
+    if not cuda_rich:
+        context_fields.update(_reviewed_context_projection(context))
     if schema == "reviewed-source-evaluation-request/v10":
         context_fields.add("context_budget_profile")
         if context.get("context_budget_profile") != request["generation_policy"]["context_budget_profile"]:
             raise ValueError("explicit Qwen2 lossless complete-context budget required")
-    if (schema not in ("reviewed-source-evaluation-request/v8", "reviewed-source-evaluation-request/v10")
+    if ((not cuda_rich and schema not in (
+                "reviewed-source-evaluation-request/v8", "reviewed-source-evaluation-request/v10"))
             or set(context) != context_fields
             or context["transport"] != "shared_json_v4"
             or type(context["components"]) is not list or not 1 <= len(context["components"]) <= 32
@@ -2427,6 +2570,11 @@ def _check_reviewed_aggregate_training_context(request, context):
     paths.update(request[name]["path"] for name in
         ("admission_transport_artifact", "source_contexts_artifact", "rows_artifact",
          "split_manifest_artifact", "exposure_artifact"))
+    if cuda_rich:
+        replay = request["source_bound_replay"]
+        if type(replay) is not dict or "query_bound_component_transport_artifact" not in replay:
+            raise ValueError("v16 requires independent bound query inputs")
+        paths.add(worker.CheckpointArtifact.from_dict(replay["query_bound_component_transport_artifact"]).path)
     remaining = MAX_INPUT_BYTES
 
     def bind(descriptor):
@@ -2491,8 +2639,11 @@ def _read_reviewed_evaluation_request(request_artifact):
         raise ValueError("closed reviewed source evaluation DATA request required")
     source_bound = value["schema"] in _SOURCE_BOUND_EVALUATION_SCHEMAS
     smollm2 = value["schema"] in _SMOLLM2_EVALUATION_SCHEMAS
-    cuda = value["schema"] == _CUDA_LLAMA_EVALUATION_REQUEST_SCHEMA
-    rich_context = value["schema"] in ("reviewed-source-evaluation-request/v2", "reviewed-source-evaluation-request/v4", "reviewed-source-evaluation-request/v6", "reviewed-source-evaluation-request/v8", "reviewed-source-evaluation-request/v10")
+    cuda = value["schema"] in _CUDA_LLAMA_EVALUATION_SCHEMAS
+    cuda_rich = value["schema"] == _CUDA_RICH_LLAMA_EVALUATION_REQUEST_SCHEMA
+    if cuda_rich and reference.bytes > 1024**2:
+        raise ValueError("v16 request exceeds the fixed evaluation child byte bound")
+    rich_context = cuda_rich or value["schema"] in ("reviewed-source-evaluation-request/v2", "reviewed-source-evaluation-request/v4", "reviewed-source-evaluation-request/v6", "reviewed-source-evaluation-request/v8", "reviewed-source-evaluation-request/v10")
     mixed_admission = value["schema"] in ("reviewed-source-evaluation-request/v3", "reviewed-source-evaluation-request/v4", "reviewed-source-evaluation-request/v5", "reviewed-source-evaluation-request/v6", "reviewed-source-evaluation-request/v7", "reviewed-source-evaluation-request/v8", "reviewed-source-evaluation-request/v9", "reviewed-source-evaluation-request/v10", REVIEWED_DIGEST_OMITTED_EVALUATION_REQUEST_SCHEMA)
     explicit_runtime = value["schema"] in ("reviewed-source-evaluation-request/v5", "reviewed-source-evaluation-request/v6", "reviewed-source-evaluation-request/v7", "reviewed-source-evaluation-request/v8", "reviewed-source-evaluation-request/v9", "reviewed-source-evaluation-request/v10", REVIEWED_DIGEST_OMITTED_EVALUATION_REQUEST_SCHEMA)
     explicit_generation = value["schema"] in ("reviewed-source-evaluation-request/v7", "reviewed-source-evaluation-request/v8", "reviewed-source-evaluation-request/v9", "reviewed-source-evaluation-request/v10", REVIEWED_DIGEST_OMITTED_EVALUATION_REQUEST_SCHEMA)
@@ -2557,7 +2708,7 @@ def _read_reviewed_evaluation_request(request_artifact):
         if (type(value["runtime_profile"]) is not str or value["runtime_profile"] not in runtime_profiles
                 or value["operation"] != "heldout_evaluation"):
             scope = value["schema"].rsplit("/", 1)[-1]
-            raise ValueError(f"{scope} requires the source-only V5 heldout evaluation profile")
+            raise ValueError(f"{scope} requires the V5 heldout evaluation profile")
     identity = value.get("backend_identity")
     if compact_cuda and (value["schema"] != REVIEWED_SOURCE_BOUND_EVALUATION_REQUEST_SCHEMA
             or type(identity) is not dict
@@ -2583,7 +2734,7 @@ def _read_reviewed_evaluation_request(request_artifact):
             raise ValueError("source-context shared objective requires a distinct V5 pair and source-only v12 request")
     from . import legal_span_consumer_binding as consumer
     heldout = value["operation"] == "heldout_evaluation"
-    heldout_purpose = (consumer.REVIEWED_V3_HELDOUT_CONTEXT_PURPOSE if rich_context and mixed_admission else
+    heldout_purpose = (consumer.REVIEWED_V3_HELDOUT_CONTEXT_PURPOSE if rich_context and (mixed_admission or cuda_rich) else
                        consumer.REVIEWED_HELDOUT_CONTEXT_PURPOSE if rich_context else
                        consumer.REVIEWED_HELDOUT_PURPOSE if heldout else None)
     if (rich_context and not heldout) or value["heldout_evaluation_purpose"] != heldout_purpose:
@@ -2600,6 +2751,8 @@ def _read_reviewed_evaluation_request(request_artifact):
         worker.CheckpointArtifact.from_dict(item)
     if rich_context and _reviewed_aggregate_training_context(value["training_context"]):
         _check_reviewed_aggregate_training_context(value, value["training_context"])
+    elif cuda_rich:
+        raise ValueError("v16 requires complete aggregate TRAIN context")
     elif rich_context:
         from ...logic.autoformal import training_cycle_inputs as inputs
 
@@ -2732,7 +2885,7 @@ def _enter_cuda_evaluation_budget(request, resources):
     if (profile["device_uuid"] != selected["uuid"]
             or profile["gpu_memory_mb"] * 2**20 != selected["budget_bytes"]
             or os.environ.get("TMPDIR") != str(scratch)):
-        raise ValueError("v15 CUDA allocator selection differs from the original validation grant")
+        raise ValueError("reviewed CUDA allocator selection differs from the original validation grant")
     budget = resources.enter_context(CudaDeviceBudget(scratch, device=0,
         budget_bytes=selected["budget_bytes"], safety_bytes=selected["safety_bytes"]))
     return budget, grant
@@ -2788,7 +2941,7 @@ def _execute_bound_evaluation_request(reference, request_raw, request, *, parent
 
     source_bound = request["schema"] in _SOURCE_BOUND_EVALUATION_SCHEMAS
     smollm2 = request["schema"] in _SMOLLM2_EVALUATION_SCHEMAS
-    cuda = request["schema"] == _CUDA_LLAMA_EVALUATION_REQUEST_SCHEMA
+    cuda = request["schema"] in _CUDA_LLAMA_EVALUATION_SCHEMAS
     pristine = smollm2 and _smollm2_checkpoint_phase(request) == "pristine"
     cuda_grant = None
     bound_replay = request.get("source_bound_replay")
@@ -3000,10 +3153,15 @@ def _execute_bound_evaluation_request(reference, request_raw, request, *, parent
             custody_options = dict(current_physical_custody_inputs_provider=checkpoint_custody_provider,
                 expected_physical_custody_inputs_sha256=bound_replay[_CHECKPOINT_CUSTODY_PIN])
         _source_bound_evaluation_commitment(request, live_roles)
+        cuda_rich = request["schema"] == _CUDA_RICH_LLAMA_EVALUATION_REQUEST_SCHEMA
+        context_training_rows = ([row for component in prepared_components for row in component["training_rows"]]
+                                 if cuda_rich else None)
         _check_source_bound_checkpoint_history(request, checkpoint_spec, rows, manifest,
-            checkpoint_custody=live_roles.get(_CHECKPOINT_CUSTODY_ROLE))
+            checkpoint_custody=live_roles.get(_CHECKPOINT_CUSTODY_ROLE), context_training_rows=context_training_rows)
+        purpose = {"heldout_purpose": request["heldout_evaluation_purpose"]} if cuda_rich else {}
         structured._require_disjoint_reviewed_checkpoint_sources_v12(binding.receipt(), admission,
-            checkpoint_admission, expected_checkpoint_admission_inputs_sha256=checkpoint_spec.expected_admission_inputs_sha256)
+            checkpoint_admission, expected_checkpoint_admission_inputs_sha256=checkpoint_spec.expected_admission_inputs_sha256,
+            **purpose)
         execution_guard()
         continuation_options = {"allow_stage_transition": False} if checkpoint_spec.continuation_profile is not None else {}
         if cuda:
@@ -3035,6 +3193,8 @@ def _execute_bound_evaluation_request(reference, request_raw, request, *, parent
             source_options["expected_checkpoint_job_sha256"] = checkpoint_spec.canonical_sha256
         if cuda:
             source_options["cuda_checkpoint_phase"] = request["cuda_checkpoint_phase"]
+        if cuda_rich:
+            source_options["cuda_rich_context"] = True
     else:
         runtime, load_receipt = load_runtime(registry=registry,
             current_admission_provider=current_admission, execution_guard=execution_guard,
@@ -3100,7 +3260,7 @@ def _execute_bound_evaluation_request(reference, request_raw, request, *, parent
     if cuda:
         from .validation_run_resources import verify_owned_validation_cuda_child
         if verify_owned_validation_cuda_child() != cuda_grant:
-            raise ValueError("v15 original CUDA validation grant changed during evaluation")
+            raise ValueError("original CUDA validation grant changed during evaluation")
         cycle["cuda_validation_grant"] = cuda_grant
     worker._write_exclusive(directory / "cycle.json", worker._json_bytes(cycle))
     return cycle
@@ -3196,13 +3356,13 @@ def run_reviewed_source_inference_cycle(config, cli, *, owner, source_guard, ass
     attempt = Path(request["attempt_directory"])
     worker_argv = [sys.executable, "-I", "-S", "-B", str(processes.WORKER_SCRIPT),
                    "--reviewed-source-evaluation", reference.path, reference.sha256, str(reference.bytes)]
-    cuda_evaluation = request["schema"] == "reviewed-source-evaluation-request/v15"
+    cuda_evaluation = request["schema"] in _CUDA_LLAMA_EVALUATION_SCHEMAS
     cuda_profile = None
     if cuda_evaluation:
         from . import validation_run_resources as validation
 
         if not isinstance(owner, validation.ValidationResourceReservation):
-            raise ValueError("v15 requires an original entered CUDA validation reservation")
+            raise ValueError("reviewed CUDA evaluation requires an original entered CUDA validation reservation")
         cuda_profile = validation.ordinary_cuda_profile(owner.request)
         budget = request["cuda_device_budget"]
         if (cuda_profile is None or owner._cuda_profile != cuda_profile
@@ -3218,7 +3378,7 @@ def run_reviewed_source_inference_cycle(config, cli, *, owner, source_guard, ass
                 or str(Path(validation.__file__).resolve()) not in owner.request["source_sha256"]
                 or any(owner.request["source_sha256"].get(path) != digest
                        for path, digest in request["lifecycle_source_sha256"].items())):
-            raise ValueError("v15 evaluation differs from the original frozen CUDA validation binding")
+            raise ValueError("reviewed CUDA evaluation differs from the original frozen CUDA validation binding")
         if owner.cancelled or not owner.heartbeat():
             raise ValueError("original CUDA validation custody was lost before evaluation")
     checked_asset_policy = asset_policy_guard
@@ -3229,10 +3389,11 @@ def run_reviewed_source_inference_cycle(config, cli, *, owner, source_guard, ass
         raise ValueError("physical corpus requires both a pinned request and a live original parent provider")
     callback_admission_provider = final_admission_provider = current_admission_provider
     if source_bound:
-        if any(value is not None for value in (current_training_admission_provider, context_policy_guard,
-                                                 typed_structure_profile, candidate_syntax_profile)):
+        if (typed_structure_profile is not None or candidate_syntax_profile is not None
+                or request["schema"] != _CUDA_RICH_LLAMA_EVALUATION_REQUEST_SCHEMA
+                and (current_training_admission_provider is not None or context_policy_guard is not None)):
             scope = request["schema"].rsplit("/", 1)[-1]
-            raise ValueError(f"{scope} source-only evaluation requires its closed original parent profile")
+            raise ValueError(f"{scope} evaluation requires its closed original parent profile")
         checkpoint_spec = _read_source_bound_checkpoint_job(request)
 
         callback_admission_provider, final_admission_provider = _source_bound_admission_callbacks(
@@ -3332,7 +3493,7 @@ def run_reviewed_source_inference_cycle(config, cli, *, owner, source_guard, ass
                 or child_environment.get(validation.CUDA_REQUEST_ENV) != str(owner.request_path)
                 or child_environment.get(validation.CUDA_REQUEST_SHA_ENV) != owner.request_sha256
                 or child_environment.get(validation.CUDA_LEDGER_ENV) != str(owner.ledger_path)):
-            raise ValueError("v15 child environment differs from the original CUDA validation custody")
+            raise ValueError("reviewed CUDA child environment differs from the original CUDA validation custody")
         owner.check_limits(full=False)
     else:
         owner.check_usage(attempt_directory=attempt)
@@ -3471,7 +3632,7 @@ def run_reviewed_source_inference_cycle(config, cli, *, owner, source_guard, ass
                         or cuda_residency["request_sha256"] != owner.request_sha256
                         or cuda_residency["native_lease_id"] != owner._record["native_lease_id"]
                         or cuda_residency["device_uuid"] != cuda_profile["device_uuid"]):
-                    raise ValueError("v15 original SDK residency differs from the attached child or device")
+                    raise ValueError("original CUDA SDK residency differs from the attached child or device")
             else:
                 owner.check_usage(attempt_directory=attempt)
             from . import autoencoder_training_worker as worker
@@ -3493,7 +3654,7 @@ def run_reviewed_source_inference_cycle(config, cli, *, owner, source_guard, ass
                         "request_sha256": owner.request_sha256, "profile": cuda_profile,
                         "reservation_id": owner.reservation_id, "native_lease_id": owner._record["native_lease_id"],
                         "owner": owner_identity, "child": child_identity}:
-                    raise ValueError("v15 child CUDA grant differs from original SDK custody")
+                    raise ValueError("reviewed child CUDA grant differs from original SDK custody")
             elif "cuda_validation_grant" in cycle:
                 raise ValueError("CUDA validation grant is unselected for this inference request")
             audit_wire = candidate_audit_wire = None
@@ -3616,6 +3777,8 @@ def run_reviewed_source_inference_cycle(config, cli, *, owner, source_guard, ass
             if context is not None:
                 report.update(parent_current_training_admission_rechecked_after_wait=True,
                               parent_context_policy_rechecked_after_wait=True)
+            if request["schema"] == _CUDA_RICH_LLAMA_EVALUATION_REQUEST_SCHEMA:
+                report["parent_reviewed_context_policy"] = json.loads(last_context_policy)
             if cuda_evaluation:
                 report["original_cuda_observation"] = {
                     "schema": "reviewed-source-evaluation-original-cuda-observation/v1",

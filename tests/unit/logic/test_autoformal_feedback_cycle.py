@@ -67,13 +67,78 @@ def test_observation_reads_native_backoff_without_writing_lifecycle():
 
 
 def test_concurrent_queue_change_refuses_mixed_observation():
+    cursors = []
+
+    def list_tasks(*, cursor, limit):
+        cursors.append(cursor)
+        return SimpleNamespace(tasks=(), next_cursor="", revision=1)
+
     source = SimpleNamespace(
-        list_tasks=lambda **kwargs: SimpleNamespace(tasks=(), next_cursor="", revision=1),
+        list_tasks=list_tasks,
         ready_tasks=lambda **kwargs: SimpleNamespace(tasks=(), revision=2),
         snapshot=lambda: SimpleNamespace(revision=2),
     )
     with pytest.raises(FeedbackCycleError, match="changed during observation"):
         queue_observation(source)
+    assert cursors == ["", "", ""]
+
+
+@pytest.fixture
+def native_cursor_conflict(monkeypatch):
+    class ConflictError(RuntimeError):
+        pass
+
+    module = "ipfs_accelerate_py.agent_supervisor.task_sources.database_task_source"
+    monkeypatch.setitem(sys.modules, module, SimpleNamespace(TaskSourceConflictError=ConflictError))
+    return ConflictError
+
+
+@pytest.mark.parametrize("change", ["stale_cursor", "mixed_page_revision", "changed_ready_snapshot"])
+def test_read_only_queue_restarts_at_the_first_page_after_transient_change(native_cursor_conflict, change):
+    def task(status):
+        return SimpleNamespace(status=status, body={"board_namespace": NAMESPACE})
+
+    class Source:
+        def __init__(self):
+            self.calls = []
+
+        def list_tasks(self, *, cursor, limit):
+            self.calls.append(cursor)
+            if len(self.calls) == 1:
+                next_cursor = "" if change == "changed_ready_snapshot" else "first-revision"
+                return SimpleNamespace(tasks=(task("pending"),), revision=82, next_cursor=next_cursor)
+            if cursor:
+                if change == "stale_cursor":
+                    raise native_cursor_conflict("task page cursor revision is stale")
+                return SimpleNamespace(tasks=(task("completed"),), revision=83, next_cursor="")
+            return SimpleNamespace(tasks=(task("completed"),), revision=83, next_cursor="")
+
+        def ready_tasks(self, *, limit):
+            assert limit == 1
+            return SimpleNamespace(tasks=(), revision=83)
+
+        def snapshot(self):
+            return SimpleNamespace(revision=83)
+
+    source = Source()
+    observed = queue_observation(source)
+    assert observed == {"counts": {"completed": 1}, "revision": 83, "has_eligible_task": False}
+    assert source.calls == (["", ""] if change == "changed_ready_snapshot" else ["", "first-revision", ""])
+    assert next_phase(observed, "new", None) == "train"
+
+
+def test_queue_does_not_retry_a_malformed_native_cursor(native_cursor_conflict):
+    calls = []
+
+    def list_tasks(*, cursor, limit):
+        calls.append(cursor)
+        if cursor:
+            raise native_cursor_conflict("task page cursor is malformed")
+        return SimpleNamespace(tasks=(), revision=82, next_cursor="malformed")
+
+    with pytest.raises(native_cursor_conflict, match="is malformed"):
+        queue_observation(SimpleNamespace(list_tasks=list_tasks))
+    assert calls == ["", "malformed"]
 
 
 def test_huggingface_child_flags_forward_schedule_queue(monkeypatch):

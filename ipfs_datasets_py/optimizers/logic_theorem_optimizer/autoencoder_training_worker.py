@@ -961,6 +961,15 @@ class _ReviewedCudaCheckpointScope:
 
 
 @dataclass(frozen=True)
+class _ReviewedCudaRichContextInput:
+    """Bind one producer-prepared batch to its current CUDA and context guards."""
+
+    checkpoint_scope: _ReviewedCudaCheckpointScope
+    records_sha256: str
+    execution_guard: Callable[[], Any]
+
+
+@dataclass(frozen=True)
 class ReviewedDecoderRuntime:
     """Trusted application injection, not a portable grant or serialized job.
 
@@ -3252,7 +3261,7 @@ REVIEWED_QWEN2_EXPANDED_CONTEXT_BUDGET_PROFILE = "qwen2-full-context-16384/v1"
 REVIEWED_QWEN2_EXPANDED_CONTEXT_MAX_TOKENS = 16384
 
 
-def _reviewed_generation_context_wire(source, query_identifiers):
+def _reviewed_generation_context_wire(source, query_identifiers, *, rich_full_ast_only=False):
     from ...logic.autoformal import training_cycle_inputs as inputs
     # This validates transport, never review/exposure/context policy.
     # Complete TRAIN canonical_ir values are permitted DATA here;
@@ -3288,6 +3297,8 @@ def _reviewed_generation_context_wire(source, query_identifiers):
             or type(context["mode"]) is not str or context["mode"] not in {"compact_profile", "rich_full_ast"}
             or type(context["permitted"]) is not list or type(context["retrieved"]) is not list):
         raise TrainingJobValidationError("closed explicit context DATA profile required")
+    if rich_full_ast_only and context["mode"] != "rich_full_ast":
+        raise TrainingJobValidationError("CUDA rich generation requires complete typed TRAIN examples")
     records = context["permitted"] + context["retrieved"]
     if not 1 <= len(records) <= REVIEWED_GENERATION_CONTEXT_MAX_RECORDS:
         raise TrainingJobValidationError("bounded nonempty complete context records required")
@@ -4572,7 +4583,8 @@ class TorchReviewedDecoderBackend:
     def generate_batch(self, records, *, max_output_tokens, execution_guard,
                        generation_profile="full-prefix/v1", conditioning_profile="raw-source-bos/v1",
                        max_generation_seconds=None, context_budget_profile=None, terminal_profile=None,
-                       source_commitments=None, _row_phase_observations=None, _cuda_checkpoint_scope=None):
+                       source_commitments=None, _row_phase_observations=None, _cuda_checkpoint_scope=None,
+                       _cuda_rich_context_input=None):
         """Greedy BOS-to-EOS inference on the caller-owned model.
 
         The original five-key source-only v2 remains unchanged. A separate
@@ -4623,6 +4635,12 @@ class TorchReviewedDecoderBackend:
         """
         if not callable(execution_guard):
             raise TrainingJobValidationError("caller-owned generation execution guard required")
+        if _cuda_rich_context_input is not None and (
+                type(_cuda_rich_context_input) is not _ReviewedCudaRichContextInput
+                or _cuda_checkpoint_scope is None
+                or _cuda_rich_context_input.checkpoint_scope is not _cuda_checkpoint_scope
+                or _cuda_rich_context_input.execution_guard is not execution_guard):
+            raise TrainingJobValidationError("CUDA rich generation requires the exact reviewed batch and live guard")
         if _cuda_checkpoint_scope is not None:
             if (type(_cuda_checkpoint_scope) is not _ReviewedCudaCheckpointScope
                     or generation_profile != REVIEWED_LLAMA_BOUNDED_PREFILL_GENERATION_PROFILE
@@ -4740,6 +4758,18 @@ class TorchReviewedDecoderBackend:
         except (ValueError, TypeError) as error:
             raise TrainingJobValidationError("bounded ordinary generation records required") from error
         owned = _parse_json(original_raw)
+        cuda_context_sources = None
+        if _cuda_rich_context_input is not None:
+            if _digest(original_raw) != _cuda_rich_context_input.records_sha256:
+                raise TrainingJobValidationError("CUDA rich generation records differ from the reviewed batch")
+            try:
+                cuda_context_sources = [_parse_json(row["source_wire"].encode("utf-8")) for row in owned]
+            except (ValueError, UnicodeError) as error:
+                raise TrainingJobValidationError("canonical CUDA rich generation source JSON required") from error
+            if any(type(source) is not dict
+                   or source.get("profile") != REVIEWED_GENERATION_SHARED_CONTEXT_SOURCE_PROFILE_V4
+                   for source in cuda_context_sources):
+                raise TrainingJobValidationError("CUDA rich generation requires the complete shared TRAIN v4 wire")
         source_wire_pins = ()
         if shared_target:
             from ...logic.autoformal.training_cycle_inputs import _reviewed_source_context_shared_fields
@@ -4993,20 +5023,22 @@ class TorchReviewedDecoderBackend:
             # All sources and full requested output budgets pass before the
             # first forward. No shorter prefix or early-EOS assumption admits
             # an otherwise oversized source/output pair.
-            for row in owned:
+            for index, row in enumerate(owned):
                 if type(row["unit_id"]) is not str or not 0 < len(row["unit_id"]) <= 512:
                     raise TrainingJobValidationError("bounded generation unit ID required")
                 wire = row["source_wire"]
                 try:
-                    source = _parse_json(wire.encode("utf-8"))
+                    source = (_parse_json(wire.encode("utf-8")) if cuda_context_sources is None
+                              else cuda_context_sources[index])
                 except (ValueError, UnicodeError) as error:
                     raise TrainingJobValidationError("canonical source-only generation JSON required") from error
                 context_text, transport_source = None, source
                 if type(source) is dict and source.get("profile") in (
                         _REVIEWED_GENERATION_SHARED_SOURCE_PROFILES | {REVIEWED_GENERATION_CONTEXT_SOURCE_PROFILE}):
-                    if _cuda_checkpoint_scope is not None:
+                    if _cuda_checkpoint_scope is not None and cuda_context_sources is None:
                         raise TrainingJobValidationError("managed CUDA generation forbids supplied TRAIN context")
-                    context_text = _reviewed_generation_context_wire(source, query_identifiers)
+                    context_text = _reviewed_generation_context_wire(
+                        source, query_identifiers, rich_full_ast_only=cuda_context_sources is not None)
                     transport_source = {key: value for key, value in source.items() if key != "context"}
                     transport_source["profile"] = "reviewed-source-selection-context/v2"
                 if (type(transport_source) is not dict or set(transport_source) != {"profile", "source_text", "governing_context", "source_binding", "selection_context"}
@@ -5580,7 +5612,8 @@ def make_reviewed_decoder_source_producer_v3(runtime, *, binding, rows, split_ma
         expected_query_bound_component_inputs_sha256=None,
         expected_checkpoint_admission_inputs_sha256=None,
         expected_checkpoint_bound_component_inputs_sha256=None,
-        expected_checkpoint_job_sha256=None, cuda_checkpoint_phase=None, _query_opening_reuse=None):
+        expected_checkpoint_job_sha256=None, cuda_checkpoint_phase=None, cuda_rich_context=False,
+        _query_opening_reuse=None):
     """Bind admission V3 source or explicitly reviewed heldout TRAIN context.
 
     A source-bound query has its own pinned component replay. For a V5 runtime,
@@ -5588,6 +5621,8 @@ def make_reviewed_decoder_source_producer_v3(runtime, *, binding, rows, split_ma
     fitted SmolLM2 profile also requires the exact V5 checkpoint job digest.
     An explicit CUDA phase selects only the exact restored CUDA V5 state with
     its still-live admission guard and independently replayed checkpoint and query.
+    An explicit CUDA rich-context selection additionally requires current
+    aggregate TRAIN context in the lossless shared v4 wire.
     """
     codec_options = {}
     if (isinstance(backend_identity, Mapping)
@@ -5610,6 +5645,7 @@ def make_reviewed_decoder_source_producer_v3(runtime, *, binding, rows, split_ma
         expected_checkpoint_admission_inputs_sha256=expected_checkpoint_admission_inputs_sha256,
         expected_checkpoint_bound_component_inputs_sha256=expected_checkpoint_bound_component_inputs_sha256,
         expected_checkpoint_job_sha256=expected_checkpoint_job_sha256, cuda_checkpoint_phase=cuda_checkpoint_phase,
+        cuda_rich_context=cuda_rich_context,
         _admission_version="v3", _query_opening_reuse=_query_opening_reuse, **codec_options)
 
 
@@ -5626,7 +5662,7 @@ def _make_reviewed_decoder_source_producer(runtime, *, binding, rows, split_mani
         expected_query_bound_component_inputs_sha256=None,
         expected_checkpoint_admission_inputs_sha256=None,
         expected_checkpoint_bound_component_inputs_sha256=None,
-        expected_checkpoint_job_sha256=None, cuda_checkpoint_phase=None,
+        expected_checkpoint_job_sha256=None, cuda_checkpoint_phase=None, cuda_rich_context=False,
         _admission_version, _target_codec="complete-reviewed-norm-json/v2", _query_opening_reuse=None):
     """Bind a trusted admitted runtime to the reviewed source evaluator.
 
@@ -5758,6 +5794,9 @@ def _make_reviewed_decoder_source_producer(runtime, *, binding, rows, split_mani
     optimizer_profile = (getattr(backend, "_optimizer_state_profile", None)
                          if type(backend) is TorchReviewedDecoderBackend else None)
     cuda_checkpoint = cuda_checkpoint_phase is not None
+    need(type(cuda_rich_context) is bool and (not cuda_rich_context or cuda_checkpoint
+         and aggregate_context and context_transport == "shared_json_v4" and context_projection is None),
+         "CUDA rich context requires explicit aggregate heldout TRAIN context and shared_json_v4")
     cuda_scope = runtime._loaded_cuda_checkpoint_scope if cuda_checkpoint else None
     fitted_llama = not cuda_checkpoint and (
         optimizer_scope is not None or optimizer_profile is not None
@@ -5766,7 +5805,8 @@ def _make_reviewed_decoder_source_producer(runtime, *, binding, rows, split_mani
     if cuda_checkpoint:
         need(type(cuda_checkpoint_phase) is str and cuda_checkpoint_phase in ("pristine", "fitted")
              and _admission_version == "v3" and query_bound and checkpoint_bound_provider is not None
-             and allow_heldout_evaluation is True and context_profile is None and context_transport == "plain_json_v1"
+             and allow_heldout_evaluation is True
+             and (cuda_rich_context or context_profile is None and context_transport == "plain_json_v1")
              and not shared_target and context_projection is None
              and type(expected_checkpoint_job_sha256) is str
              and re.fullmatch(r"[0-9a-f]{64}", expected_checkpoint_job_sha256) is not None
@@ -5943,6 +5983,8 @@ def _make_reviewed_decoder_source_producer(runtime, *, binding, rows, split_mani
                                           "safety_bytes": cuda_scope.safety_bytes},
                       cuda_device={"uuid": cuda_scope.uuid, "compute_capability": list(cuda_scope.compute_capability),
                                    "runtime_version": cuda_scope.runtime_version})
+        if cuda_rich_context:
+            policy["cuda_rich_context"] = True
     elif cuda_checkpoint_job is not None:
         policy.update(runtime_profile=REVIEWED_COMPACT_CUDA_RUNTIME_PROFILE, device="cuda:0", dtype="float32")
     if digest_omitted:
@@ -6398,6 +6440,9 @@ def _make_reviewed_decoder_source_producer(runtime, *, binding, rows, split_mani
                 generation_options["_cuda_checkpoint_scope"] = cuda_scope
                 # The backend checks its pinned live CUDA guard first.
                 generation_guard = lambda: current(cuda_guard_checked=True)
+                if cuda_rich_context:
+                    generation_options["_cuda_rich_context_input"] = _ReviewedCudaRichContextInput(
+                        cuda_scope, call["source_records_sha256"], generation_guard)
             generated = backend.generate_batch(records, max_output_tokens=max_output_tokens, execution_guard=generation_guard,
                 **generation_options)
             need(wire(arguments) == arguments_raw and wire(records) == records_raw,

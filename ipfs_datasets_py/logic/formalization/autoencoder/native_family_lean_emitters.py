@@ -112,6 +112,11 @@ class FormulaRenderer:
             values=[self.formula(x,environment,depth+1)+' t' for x in children]
             if op in ('¬','not'):
                 require(len(values)==1,'negation_arity'); body='¬ ('+values[0]+')'
+            elif op in ('⊕','xor'):
+                require(len(values)==2,'xor_arity')
+                left,right=values
+                # Bind each operand once so nested XORs do not duplicate rendered subtrees.
+                body=f'(fun p q : Prop => (p ∧ ¬ q) ∨ (¬ p ∧ q)) ({left}) ({right})'
             else:
                 symbol={'∧':'∧','and':'∧','∨':'∨','or':'∨','→':'→','implies':'→','↔':'↔','iff':'↔'}.get(op)
                 require(symbol is not None and len(values)>=2 and (symbol in ('∧','∨') or len(values)==2),'unsupported_connective_or_arity')

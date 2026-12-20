@@ -1409,6 +1409,9 @@ _UNUSED_VARIABLE_WARNING = re.compile(
     r"[ \t]*\[apply\] _(?P=name)\n\nNote: This linter can be disabled with "
     r"`set_option linter\.unusedVariables false`)?"
 )
+_PLAIN_LEAN_WARNING_LOCATION = re.compile(
+    r"warning: (?:[A-Za-z]:)?[^:\x00-\x1f\x7f]+\.lean:[1-9][0-9]{0,8}:[0-9]{1,9}: "
+)
 
 
 # A caption or nested diagnostic cannot supply dependency evidence. Only
@@ -1460,11 +1463,23 @@ def _has_lean_stderr_dependency_marker(stderr: str) -> bool:
     return False
 
 
+def _is_lean_plain_unused_variable_suggestion(lines: list[str], index: int) -> bool:
+    """Match the editor suggestion only inside its complete plain warning."""
+    if index < 3 or index + 2 >= len(lines):
+        return False
+    header = _PLAIN_LEAN_WARNING_LOCATION.match(lines[index - 3])
+    if header is None:
+        return False
+    body = "\n".join((lines[index - 3][header.end():], *lines[index - 2:index + 3]))
+    return _UNUSED_VARIABLE_WARNING.fullmatch(body) is not None
+
+
 def _lean_error_diagnostics(stdout: str, stderr: str) -> tuple[str, ...]:
     """Inspect both diagnostic streams; neither stream supplies proof evidence."""
     errors = []
     for stream, text in (("stdout", stdout), ("stderr", stderr)):
-        for raw_line in _lean_diagnostic_lines(text):
+        lines = _lean_diagnostic_lines(text)
+        for index, raw_line in enumerate(lines):
             line = raw_line.strip(" \t")
             if not line:
                 continue
@@ -1476,6 +1491,8 @@ def _lean_error_diagnostics(stdout: str, stderr: str) -> tuple[str, ...]:
             except (json.JSONDecodeError, ValueError):
                 if _NON_NATIVE_BREAK.search(line):
                     errors.append("invalid Lean diagnostic framing on " + stream)
+                elif line.startswith("[apply] ") and _is_lean_plain_unused_variable_suggestion(lines, index):
+                    continue
                 elif line.lstrip().startswith(("{", "[", "\ufeff")):
                     errors.append("malformed Lean JSON diagnostic on " + stream)
                 elif _PLAIN_LEAN_ERROR.match(line):

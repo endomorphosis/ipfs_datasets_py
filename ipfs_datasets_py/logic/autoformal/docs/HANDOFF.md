@@ -1,5 +1,33 @@
 # Current handoff
 
+## Separate ranking gains from recovery of whole clauses
+
+[Balanced proof feedback](TRAINING_HISTORY.md#balanced-feedback-on-numbered-clauses)
+improved candidate ranking on TRAIN. Exact two-way development counts
+were flat or lower. Keep both controls, both reward checkpoints and
+both parameter midpoints as experimental results. Follow the
+[numbered replay procedure](guides/uscode_source_coordinates.md#replay-numbered-proof-feedback)
+to retain the original split and attach the exact comparison.
+Replaying the proof-length policy is independent of decoder fitting.
+
+Before increasing width, isolate force and qualifier placement under
+source-preserving edits and test how much a deterministic constrained
+choice can recover. Keep the 461 exposed rows outside training.
+Preserve failed and incomplete outputs. A conditional proof under
+assumed roles cannot choose a statutory interpretation.
+
+## Check the missing negatives before increasing width
+
+The [numbered phrase comparison](TRAINING_HISTORY.md#numbered-phrases-and-the-limits-of-copying)
+retains every attempt. The [replay procedure](guides/uscode_source_coordinates.md#track-phrase-order-during-free-decoding)
+rebuilds each model's input dictionary before Lean emission. The
+first-mention model improved reverse accuracy but missed all 21
+negative-subject forward terms. Check the competing force tags and
+comma placements on independent training rows with the same source
+projection and proof cache. Keep the 461 development rows out of all
+updates. Do not promote either checkpoint or treat a printed clause
+as an independently reviewed interpretation.
+
 ## Check permission support and retain the wording
 
 The [ground action monitor](guides/uscode_source_coordinates.md#check-the-permission-rules-as-a-least-model)
@@ -16787,3 +16815,127 @@ The other four declarations in the mutated project kept their empty
 axiom reports. The native lease closed. The local suite passed 104 mixed
 Python checks and a separate signed fictional graph-join check. The
 authored hypotheses remain pending statutory review.
+
+### Retain complete native preservation successes and refusals
+
+The existing 24-case Native preservation selection ran locally with
+pinned AArch64 Lean and Lake 4.34.1. The counted preservation build
+returned zero with five empty axiom reports, but the diagnostic reader
+classified a plain unused-variable editor suggestion as malformed JSON.
+The reader now recognizes that suggestion only in the complete located
+warning with its matching variable name. Compiler errors, malformed
+diagnostics and dependency-report checks retain their refusal behavior.
+
+The corrected run passed all 24 cases and the exact workflow JUnit check.
+It checked the counted collision countermodel. The artifact list now
+retains its mutation logs and both mixed-role refusal receipts.
+
+### Reopen saved guard scores through the published ranker
+
+The public ranker reproduced all 644 raw row-and-arm results for 161
+development validation inputs using the originating EOS scores. On the
+reward arm, mean token scoring raised exact syntax matches from 142 to
+155 of 161. All 13 changes were among the 28 negated obligations.
+Positive obligations and permissions kept the same outputs. This replay
+reused saved scores and establishes development syntax agreement.
+
+### Encode reviewed native384 inputs on an admitted CUDA device
+
+The existing GTE-small producer can run FP32 eager inference on the caller's
+admitted physical CUDA device. It verifies the complete padded token tensors
+and preserves the whole-text token ceiling. CUDA receipt v2 and the raw and
+composed lanes carry a distinct numerical profile. The CPU receipt v1 wire
+remains readable and the legacy CPU corpus route rejects CUDA receipts.
+
+A matched signed fictional run verified exact token evidence across 103
+chunks and a maximum embedding component difference below 0.000001. The GB10
+run took 7.9 seconds and the CPU run 15.7
+seconds, including setup and cleanup. Fresh CUDA embeddings supplied three
+reviewed V4 optimizer updates on CUDA. Independently replayed lexical,
+raw GTE and joint rankings agreed between the saved CPU and CUDA projection
+fits on one protected source-only query. The focused local suite recorded
+476 passes and one optional cached-asset skip. Statutory admission and
+independent relevance judgments remain pending.
+
+The [fixture checkpoints](https://huggingface.co/Publicus/legal-ir-autoencoder/tree/86f5d36c8a9614b0d99ddd0c9b51628712ecca0a)
+were verified by anonymous download. The workspace decoder validation
+archive retains the matched-run receipts and ranking replay.
+
+## Recovering indexed section text without losing omitted references
+
+The [source coordinates guide](guides/uscode_source_coordinates.md#reversible-section-comparison)
+covers `uscode_uslm.section_projection_witness` and `recover_section_text`.
+The [checked cache](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/019c8c44bfae9db9d8141b7c952b634fa1c48fec/experiments/20261220-ipfs-uscode-reversible-section-cache-v1)
+includes the two comparison tables and a standalone verifier. It keeps the 137
+ambiguous rows unresolved. Never replace a physical row, create a legal identity
+or transfer text between splits on the strength of this comparison.
+
+All 501 local reader cases passed, including the 36 that failed before the change.
+The 23 checked Lean statements cover reversible character edits and the observed
+section counts. An independent House source supplies the missing text. Keep it
+separate from decoder output when measuring round-trip reconstruction loss.
+
+### Keep exclusive choice in the native Lean interpretation
+
+The TDFOL parser already produced an exclusive-or AST, but the Lean
+emitter refused it. The emitter now lowers binary XOR constructively and
+emits each operand once, preserving time and modality. Lean 4.34.1
+checked an exactly-one case, a both-true XOR refusal, the corresponding
+inclusive disjunction, and a case outside the trigger. All four checked
+declarations have empty axiom dependency reports. These are fictional
+interpretation witnesses. The [exact witnesses and build receipt](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/dd450b08d547186ea7389d052f4c4435fc7bc69c)
+were verified by anonymous download.
+
+### Restart a stale feedback-queue read from its first page
+
+The feedback loop discards partial counts when the native page cursor
+becomes stale or the observed revision changes. It tries up to three
+read-only snapshots. Persistent conflict and malformed cursors still
+refuse. A controlled run of the existing native pagination code changed
+the revision after the first read, reproduced the original refusal, and
+then returned all 101 current rows from one revision.
+
+### Count every measured round-trip attempt
+
+The semantic round-trip benchmark averages observed arm wall times for
+successful, failed and unsupported attempts, excludes skipped or
+unavailable placeholders, and shows the timing denominator. Reports
+retain all-failed SyMAI results with or without recorded times.
+Semantic scoring uses its existing denominators. The combined scoped
+software and native selections passed 197 tests with one existing
+environment-gated skip.
+
+### Resolve declared conflicts before selecting applicable legal constraints
+
+Explicit conflict links now connect provisions across separate applicability
+keys. Missing or unresolved peers withhold affected provisions while unrelated
+eligible provisions remain selectable. A peer that is definitively out of
+scope does not withhold a linked provision. Strict preemption comes before
+equal-priority comparison, so a preempted provision cannot create a new tie.
+
+Temporal applicability accepts boolean proof-safety evidence and checks the
+date and jurisdiction of a supplied temporal query context. With a temporal
+binding, each selected provision must identify an eligible law version.
+The same 77 local software tests ran in the same order. The published
+implementation with the final tests passed 61 and failed 16. The candidate
+passed all 77. These are software fixture results.
+
+### Evaluate complete TRAIN context with the managed CUDA decoder
+
+The opt-in `reviewed-source-evaluation-request/v16` uses the same owned CUDA
+reservation and exact pristine or fitted V5 SmolLM2 checkpoint selection as
+V15. It accepts complete aggregate V4 TRAIN examples over `shared_json_v4`.
+The evaluator replays the signed TRAIN components against the complete held-out
+split and checks the checkpoint's retained source and dependency history. Query
+reference targets stay separate from the producer's source arguments.
+
+After the child exits, the parent rechecks current admission, the approved
+context selection, the saved source wires and tokens, and the evaluation cache
+identity. The fixed context, model, and execution budgets still apply. V15
+remains available for the source-only evaluation baseline. This is an
+evaluation route. SmolLM2 optimization still requires its managed CUDA loader.
+
+Local qualification uses fictional signed admissions and an inert model with
+the pinned tokenizer. It exercises the evidence joins and counts abstentions.
+Numerical quality, current statutory meaning, and corpus admission require
+their own evidence.

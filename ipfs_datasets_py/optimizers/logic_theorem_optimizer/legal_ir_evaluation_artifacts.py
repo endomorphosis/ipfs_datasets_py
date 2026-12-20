@@ -3509,6 +3509,14 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
         digest_omitted_generation = terminal_generation or prefix == "reviewed-decoder-digest-omitted-producer/v1:"
         qwen2_generation = digest_omitted_generation or prefix == "reviewed-decoder-qwen2-profiled-producer/v1:"
         cuda_llama = prefix == _SMOLLM2_CUDA_PRODUCER_PREFIX
+        cuda_rich = type(commitment) is dict and "cuda_rich_context" in commitment
+        if cuda_rich:
+            require(cuda_llama and commitment["cuda_rich_context"] is True
+                    and config["profile"] == "reviewed-source-span-producer-heldout-aggregate-TRAIN/v4"
+                    and commitment.get("context_transport") == "shared_json_v4"
+                    and not any(key in commitment for key in _CONTEXT_PROJECTION_FIELDS),
+                    "CUDA rich retention requires the explicit complete aggregate TRAIN v4 scope")
+            fields.add("cuda_rich_context")
         pristine_llama = checkpoint_selection is not None and checkpoint_selection["checkpoint_phase"] == "pristine"
         fitted_llama = prefix == "reviewed-decoder-fitted-llama-producer/v1:" or (cuda_llama and not pristine_llama)
         if cuda_llama:
@@ -3572,7 +3580,7 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
                 fields.update(checkpoint_source_fields)
                 checkpoint_sources = {key: commitment[key] for key in checkpoint_source_fields}
         if fitted_llama or cuda_llama:
-            require(not rich and source_bound and checkpoint_source_fields <= checkpoint_sources.keys()
+            require((not rich or cuda_rich) and source_bound and checkpoint_source_fields <= checkpoint_sources.keys()
                     and type(commitment.get("checkpoint_job_sha256")) is str
                     and re.fullmatch(r"[0-9a-f]{64}", commitment["checkpoint_job_sha256"]) is not None
                     and type(commitment.get("optimizer_state_byte_limit")) is int
@@ -3712,6 +3720,11 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
                     and derivation["other_default_filling"] is False,
                     "normal retention digest-omitted assembly declaration differs")
         profile = config["input_profile"]
+        if cuda_rich:
+            require(3 <= profile["max_source_tokens"] <= 65536
+                    and 2 <= profile["max_output_tokens"] <= 65536
+                    and all(len(records) <= 32 for records in config["retrieved_examples"].values()),
+                    "CUDA rich retention exceeds the bounded source or TRAIN population limits")
         identity = commitment["backend_identity"]
         supplied_context = (inputs.REVIEWED_SOURCE_EXEMPLAR_CONTEXT_SCOPE if "context_projection" in fields
                             else "complete_replayed_TRAIN_rich_examples" if rich
@@ -3892,7 +3905,7 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
                                  == sha256(row["source_text"].encode("utf-8")).hexdigest())
                             for observed, row in zip(receipt["row_commitments"], rows, strict=True)),
                     "normal retention input receipt differs from source generation commitments")
-            if digest_omitted_generation or cuda_llama:
+            if digest_omitted_generation or cuda_llama and not cuda_rich:
                 _check_closed_retention_source_receipt(receipt)
             tokenizer_scope = scope + " source input receipt" if digest_omitted_generation else scope
             vocab, bos, eos = _check_observed_tokenizer_contract(
@@ -3964,6 +3977,10 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
                 "fitted Llama retention requires bounded-prefill row observations")
         require(not pristine_llama or call.get("completed") is not True or row_phase is not None,
                 "pristine Llama retention requires bounded-prefill row observations")
+        if cuda_rich and row_phase is not None:
+            require(all(row["prompt_tokens"] + profile["max_output_tokens"] - 1 <= 8192
+                        for row in row_phase["rows"]),
+                    "CUDA rich retention exceeds the complete ChatML and output position budget")
         normalized = {key: value for key, value in commitment.items()
                       if key not in pair and key not in checkpoint_sources and key != "assets"}
         normalized["assets"] = normalized_assets

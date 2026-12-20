@@ -476,6 +476,121 @@ def test_equal_authority_conflict_is_preserved_and_abstains() -> None:
         assert assessment.disposition is LegalConstraintDisposition.CONFLICTING
 
 
+@pytest.mark.parametrize("shared_key", [False, True])
+def test_explicit_conflict_is_a_single_edge_even_without_modality_opposition(shared_key):
+    left = _record(
+        constraint_id="prov:left",
+        conflict_key="declared-key" if shared_key else "",
+        conflicts_with=("prov:right",),
+    )
+    right = _record(
+        constraint_id="prov:right",
+        conflict_key="declared-key" if shared_key else "",
+        conflicts_with=("prov:left",),
+    )
+    result = _query().select([right, left])
+    assert result.disposition is LegalSelectionDisposition.CONFLICT
+    assert result.selected == ()
+    conflict, = result.contradictions
+    assert not conflict.resolved
+    assert conflict.constraint_ids == ("prov:left", "prov:right")
+    assert {assessment.conflicts_with for assessment in result.assessments} == {("prov:left",), ("prov:right",)}
+
+
+def test_cross_key_conflict_uses_the_declared_hierarchy_once():
+    narrow = _record(constraint_id="prov:narrow", conflict_key="narrow", conflicts_with=("prov:broad",))
+    broad = _record(constraint_id="prov:broad", conflict_key="broad", hierarchy_rank=60)
+    result = _query().select([narrow, broad])
+    assert [record.constraint_id for record in result.selected] == ["prov:broad"]
+    contradiction, = result.contradictions
+    assert contradiction.kind == "authority_preemption"
+    assert contradiction.winning_constraint_id == "prov:broad"
+
+
+@pytest.mark.parametrize("peer_jurisdiction, reviewed, expected", [
+    ("US-OR", False, LegalSelectionDisposition.REVIEW_REQUIRED),
+    ("US-WA", True, LegalSelectionDisposition.APPLICABLE),
+])
+@pytest.mark.parametrize("declared_by_peer", [False, True], ids=["outgoing", "incoming"])
+def test_explicit_peer_uncertainty_is_distinct_from_known_scope_mismatch(
+    peer_jurisdiction, reviewed, expected, declared_by_peer
+):
+    left = _record(constraint_id="prov:left", conflict_key="left",
+                   conflicts_with=() if declared_by_peer else ("prov:right",))
+    right = _record(constraint_id="prov:right", conflict_key="right", jurisdictions=(peer_jurisdiction,),
+                    reviewed=reviewed, conflicts_with=("prov:left",) if declared_by_peer else ())
+    result = _query().select([left, right])
+    assert result.disposition is expected
+    assert not result.contradictions
+    declaring = result.assessments[0]
+    if reviewed:
+        assert [record.constraint_id for record in result.selected] == ["prov:left"]
+        assert "unresolved_conflict_reference" not in declaring.reason_codes
+    else:
+        assert not result.selected
+        assert "unresolved_conflict_reference" in declaring.reason_codes
+
+
+@pytest.mark.parametrize(
+    ("duty_id", "exception_id"), [("prov:a-duty", "prov:z-exception"), ("prov:z-duty", "prov:a-exception")]
+)
+def test_exception_uncertainty_propagates_regardless_of_identifier_order(duty_id, exception_id):
+    duty = _record(constraint_id=duty_id, exception_ids=(exception_id,))
+    exception = _record(constraint_id=exception_id, modality=LegalModality.EXCEPTION,
+                        exception_to=(duty_id,), exception_ids=("prov:unresolved",))
+    result = _query().select([exception, duty])
+    assert result.disposition is LegalSelectionDisposition.INDETERMINATE
+    assert not result.selected
+    assert all("unresolved_exception" in assessment.reason_codes for assessment in result.assessments)
+
+
+def test_unresolved_linked_provision_does_not_block_an_unrelated_clean_provision():
+    first = _record(constraint_id="prov:first", conflict_key="first", conflicts_with=("prov:second",))
+    second = _record(constraint_id="prov:second", conflict_key="second", conflicts_with=("prov:unknown",))
+    unrelated = _record(constraint_id="prov:unrelated", conflict_key="unrelated")
+    result = _query().select([unrelated, first, second])
+    assert result.disposition is LegalSelectionDisposition.APPLICABLE
+    assert [record.constraint_id for record in result.selected] == ["prov:unrelated"]
+    assert all("unresolved_conflict_reference" in assessment.reason_codes
+               for assessment in result.assessments if not assessment.active)
+
+
+@pytest.mark.parametrize("invalid_peer", [
+    {"modality": LegalModality.EXCEPTION},
+    {"modality": LegalModality.EXCEPTION, "exception_to": ("prov:missing",)},
+    {"supersedes": ("prov:missing",)},
+])
+def test_incomplete_relationship_withholds_a_declared_competitor(invalid_peer):
+    first = _record(constraint_id="prov:first", conflict_key="first", conflicts_with=("prov:second",))
+    second = _record(constraint_id="prov:second", conflict_key="second", **invalid_peer)
+    result = _query().select([first, second])
+    assert result.disposition is LegalSelectionDisposition.INDETERMINATE
+    assert not result.selected
+    assert "unresolved_conflict_reference" in result.assessments[0].reason_codes
+
+
+@pytest.mark.parametrize("higher_id", ["prov:a-higher", "prov:z-higher"])
+def test_preempted_provision_cannot_create_an_equal_priority_conflict(higher_id):
+    higher = _record(constraint_id=higher_id, conflict_key="higher", hierarchy_rank=60,
+                     conflicts_with=("prov:bridge",))
+    bridge = _record(constraint_id="prov:bridge", conflict_key="bridge", conflicts_with=("prov:independent",))
+    independent = _record(constraint_id="prov:independent", conflict_key="independent")
+    result = _query().select([bridge, independent, higher])
+    assert result.disposition is LegalSelectionDisposition.APPLICABLE
+    assert {record.constraint_id for record in result.selected} == {higher_id, "prov:independent"}
+    contradiction, = result.contradictions
+    assert contradiction.kind == "authority_preemption"
+    assert contradiction.winning_constraint_id == higher_id
+
+
+def test_opposed_modalities_without_shared_scope_or_declared_edge_do_not_infer_a_conflict():
+    left = _record(constraint_id="prov:left", conflict_key="", modality=LegalModality.PROHIBITION)
+    right = _record(constraint_id="prov:right", conflict_key="", modality=LegalModality.PERMISSION)
+    result = _query().select([left, right])
+    assert result.disposition is LegalSelectionDisposition.APPLICABLE
+    assert len(result.selected) == 2 and not result.contradictions
+
+
 def test_retrieval_rank_never_selects_authority() -> None:
     """High retrieval rank on a weaker authority cannot beat hierarchy."""
 
@@ -589,6 +704,66 @@ def test_temporal_applicability_binding_excludes_law_versions() -> None:
     )
     assert unsafe.disposition is LegalSelectionDisposition.REVIEW_REQUIRED
     assert unsafe.abstains
+
+
+@pytest.mark.parametrize("unsafe_type", ["false", 1, {"operator_note": "not verified"}])
+def test_temporal_proof_safe_requires_a_boolean(unsafe_type):
+    with pytest.raises(LegalConstraintQueryError, match="proof_safe.*bool"):
+        _query().select([_record(law_version_id="law:v1")], temporal_applicability={
+            "proof_safe": unsafe_type,
+            "applicable_law_version_ids": ("law:v1",),
+        })
+
+
+def test_temporal_selection_cannot_accept_an_unlinked_candidate():
+    orphan = _record(constraint_id="prov:unlinked")
+    result = _query().select([orphan], temporal_applicability={
+        "proof_safe": True, "applicable_law_version_ids": ("law:other",),
+    })
+    assert result.disposition is LegalSelectionDisposition.INDETERMINATE
+    assert not result.selected
+    assert "missing_temporal_law_version_id" in result.assessments[0].reason_codes
+
+
+def test_actual_temporal_result_is_bound_to_its_date_and_declared_jurisdiction():
+    from ipfs_datasets_py.logic.integration.reasoning.legal_ir_temporal_authority import (
+        LegalIRTemporalAuthorityGraphBuilder,
+        LegalIRTemporalQueryContext,
+        query_legal_ir_temporal_applicability,
+    )
+
+    builder = LegalIRTemporalAuthorityGraphBuilder(temporal_authority_graph_id="fictional-temporal-join")
+    builder.add_authority("fictional-assembly", name="Fictional Assembly", jurisdiction="US-OR",
+                          authority_type="statute", hierarchy_rank=50)
+    builder.add_law_version("Fictional Statute 1", law_version_id="law:fictional-v1",
+                            authority_id="fictional-assembly", jurisdiction="US-OR",
+                            effective_date="2020-01-01", sunset_date="2024-07-01",
+                            source_node_ids=("node:fictional",))
+    graph = builder.to_temporal_authority_graph()
+    as_of = "2024-06-15"
+    temporal = query_legal_ir_temporal_applicability(
+        graph, LegalIRTemporalQueryContext(query_date=as_of, jurisdiction="US-OR"),
+    )
+    assert temporal.proof_safe and temporal.applicable_law_version_ids == ("law:fictional-v1",)
+    record = _record(law_version_id="law:fictional-v1")
+    assert _query(as_of=as_of).select([record], temporal_applicability=temporal.to_dict()).allows_action
+    with pytest.raises(LegalConstraintQueryError, match="query_date.*as_of"):
+        _query(as_of="2024-07-02").select([record], temporal_applicability=temporal.to_dict())
+    with pytest.raises(LegalConstraintQueryError, match="temporal applicability jurisdiction"):
+        _query(as_of=as_of, jurisdiction="US-WA").select(
+            [_record(law_version_id="law:fictional-v1", jurisdictions=("US-WA",))],
+            temporal_applicability=temporal.to_dict(),
+        )
+    unscoped = query_legal_ir_temporal_applicability(graph, LegalIRTemporalQueryContext(query_date=as_of))
+    assert unscoped.proof_safe
+    with pytest.raises(LegalConstraintQueryError, match="temporal applicability jurisdiction"):
+        _query(as_of=as_of).select([record], temporal_applicability=unscoped.to_dict())
+
+    timestamped = query_legal_ir_temporal_applicability(
+        graph, LegalIRTemporalQueryContext(query_date=as_of + " 00:00:00", jurisdiction="US-OR"),
+    )
+    assert timestamped.proof_safe
+    assert _query(as_of=as_of).select([record], temporal_applicability=timestamped.to_dict()).allows_action
 
 
 # ---------------------------------------------------------------------------
