@@ -3913,7 +3913,7 @@ def test_lean_logic_library_covers_theorem_queries_and_packaging():
         assert not scope
     queries = [line.removeprefix("#print axioms ") for line in sources["Tests/Axioms.lean"].splitlines()
                if line.startswith("#print axioms ")]
-    assert len(queries) == len(set(queries)) >= 455 and expected <= set(queries)
+    assert len(queries) == len(set(queries)) >= 565 and expected <= set(queries)
     patterns = tomllib.loads((root / "pyproject.toml").read_text())["tool"]["setuptools"]["package-data"]
     dist = (root / "MANIFEST.in").read_text().splitlines()
     setup = (root / "setup.py").read_text().splitlines()
@@ -3992,7 +3992,7 @@ def test_lean_logic_library_native_checks(module, old, new):
     goals = [line.split()[-1] for line in files[source].splitlines() if line.startswith("#print axioms ")]
     observed, problems, clean = corpus._empty_axiom_observations(
         result.stdout, result.stderr, goals, source_overrides=dict.fromkeys(goals, source))
-    assert clean and not problems and len(observed) == len(goals) >= 455, (problems, result.stdout, result.stderr)
+    assert clean and not problems and len(observed) == len(goals) >= 565, (problems, result.stdout, result.stderr)
 
 
 def test_lean_logic_library_has_named_examples_for_the_current_catalog():
@@ -4008,3 +4008,37 @@ def test_lean_logic_library_has_named_examples_for_the_current_catalog():
     assert examples == sorted(DEFAULT_CANONICAL_CATALOG_SNAPSHOT.family_ids)
     assert len(set(examples)) == len(examples) >= 40
     assert checks == [f"IPFSLogic.Examples.{name}" for name in examples]
+
+
+def test_lean_logic_library_includes_cached_translation_and_credit():
+    import tomllib
+
+    pinned = gate.lean_logic_sources()
+    root = Path(gate.__file__).parent / "lean"
+    entry = set(pinned["IPFSLogic.lean"].splitlines())
+    version = tomllib.loads(pinned["lakefile.toml"])["version"]
+    assert tuple(map(int, version.split("."))) >= (0, 3, 0)
+    for leaf in (
+        "Surface", "Status", "StatusMeaning", "Predication",
+        "Correspondence", "Feedback", "Credit", "Choice",
+    ):
+        name = f"IPFSLogic/USCode/{leaf}.lean"
+        assert name in pinned
+        assert f"import IPFSLogic.USCode.{leaf}" in entry
+    queries = set(pinned["Tests/Axioms.lean"].splitlines())
+    for name in (
+        "Status.independentInverse", "Predication.sourceWithheld",
+        "Status.sortedMeaning", "Correspondence.frameEvent",
+        "Feedback.noOmissionBonus", "Choice.everyPaidSlot",
+        "Choice.proofStrict", "Choice.clauseStrict", "Choice.matrix",
+    ):
+        assert f"#print axioms IPFSLogic.USCode.{name}" in queries
+    for component in (
+        "Tools/InspectStatus.lean", "Tools/InspectPredication.lean",
+        "Tools/EmitReadings.lean", "Tools/ScoreReadings.lean", "Tests/Feedback.lean",
+    ):
+        body = (root / component).read_text(encoding="utf-8")
+        imports = [s[7:] for s in body.splitlines() if s.startswith("import ")]
+        assert imports and all(s.replace(".", "/") + ".lean" in pinned for s in imports)
+    guards = (root / "Tests/Feedback.lean").read_text(encoding="utf-8").splitlines()
+    assert sum(s.startswith("#guard ") for s in guards) >= 37

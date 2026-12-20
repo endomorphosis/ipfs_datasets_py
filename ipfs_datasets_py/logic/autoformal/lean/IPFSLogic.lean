@@ -36,3 +36,10 @@ import IPFSLogic.DescriptionTDFOL
 import IPFSLogic.USCode.Definition
 import IPFSLogic.USCode.DefinitionText
 import IPFSLogic.USCode.DefinitionRoles
+import IPFSLogic.USCode.Surface
+import IPFSLogic.USCode.Status
+import IPFSLogic.USCode.StatusMeaning
+import IPFSLogic.USCode.Predication
+import IPFSLogic.USCode.Correspondence
+import IPFSLogic.USCode.Credit
+import IPFSLogic.USCode.Choice

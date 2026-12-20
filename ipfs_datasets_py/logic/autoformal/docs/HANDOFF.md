@@ -1,5 +1,11 @@
 # Current handoff
 
+### Check translation and reward in Lean
+
+Use the [typed reading guide](guides/uscode_source_coordinates.md#check-reversible-readings-and-proof-feedback-in-lean) and the [portable proof cache](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/d483b936e0e854cb360aca93a21227efae5025a1/experiments/20261220-ipfs-uscode-lean-readings-v1) for the two conditional grammars. IPFSLogic 0.3.0 compiled 44 modules with 565 named dependency checks. The 1,102 training positions yielded 3,306 specialized theorems. Keep 282 competing interpretations open. Additional fiscal wording in positions 36861 and 234008 needs separate review.
+
+The cache covers the reading library subset and per-position results. The source tree also contains the later credit function and its finite action table. Its caller must bind the edition, selector, proof receipt and exact occurrence before issuing a cache entry. A positive score verifies an answer against that supplied entry. It cannot select a legal interpretation, admit data or authorize a job. No decoder or model claim follows from this change.
+
 ## Match role names and archived definition formulas in Lean
 
 [Replay with roles](guides/uscode_source_coordinates.md#match-a-definition-to-an-archived-unaryfol-declaration)

@@ -1,5 +1,7 @@
 # Legal autoformalization
 
+[Check reversible readings and proof feedback in Lean](docs/guides/uscode_source_coordinates.md#check-reversible-readings-and-proof-feedback-in-lean). The source loader includes the typed readings, conditional interpretations and bounded credit rules. The guide separates reconstruction evidence from legal review.
+
 [Check each logic family in Lean](docs/guides/uscode_source_coordinates.md#test-each-catalog-family-through-the-lean-entry-point) with a named example for each of 40 catalog IDs. The guide lists the assumptions and limits of each fragment.
 
 [Use IPFSLogic directly in Lean](docs/guides/uscode_source_coordinates.md#import-the-shared-logic-directly-in-lean) for explicit TDFOL, DCEC, frame, action and Datalog readings. The checked examples distinguish matching the words from satisfying the conditions of a rule.

@@ -1,5 +1,50 @@
 # Exact supplied-text coordinates for U.S. Code spans
 
+## Check reversible readings and proof feedback in Lean
+
+The Lean project under `logic/autoformal/lean` owns the executable grammars, interpretation functions, correspondence theorems and conditional credit calculation. The pinned library snapshot from `legal_source_family_lake.lean_logic_sources()` includes all module sources, the aggregate proof audit and the Lake files. Standalone examples and tools ship next to the library. With the matching installed Lean 4.34.1 toolchain, work from a private copy of this folder.
+
+```sh
+lake build
+lake env lean Tests/Axioms.lean
+lake env lean Tests/Feedback.lean
+printf '%s' 'When active, the board is required to file.' > example.bin
+lake env lean --run Tools/InspectStatus.lean parse example.bin terms.bin
+lake env lean --run Tools/InspectStatus.lean invert terms.bin returned.bin
+```
+
+Each input record is UTF-8. Use NUL between records, with no final separator. The inverse consumes the canonical term alone. The last tab-separated field contains the reconstructed sentence. `open` means that the grammar abstained. Use `InspectPredication.lean` for the class grammar. Selection between overlapping grammars requires an explicit task. A caller must keep any omitted heading and surrounding source bytes separately, with the release identifier, coordinates and selector.
+
+| Module in `IPFSLogic.USCode` | Checked relationship | Remaining assumptions |
+| --- | --- | --- |
+| `Status` and `Predication` | A successful forward step has an exact inverse, and accepted terms reparse. | Grammars cover restricted sentence suffixes. |
+| `StatusMeaning` | Sorted temporal deontic first-order evaluation agrees with the conditional reading, including scope and negation. | An interpretation must supply actors, applicability, class membership, predicates and ideal histories. |
+| `Predication` | Inclusion, exclusion and existential readings agree on an inhabited singleton subject. | The subject must actually have a unique instance. Multiple readings remain available otherwise. |
+| `Correspondence` | Event, action, positive Horn, description and frame fragments connect through explicit alignment hypotheses. | Neither an event nor its legal effect follows just from a textual assertion. |
+| `Credit` and `Choice` | Only complete, source-matched answers earn credit. Repeated copies cost points, and omitting the term or receipt earns zero. | The external caller authenticates the cache. This finite task does not measure arbitrary proofs or decide normative truth. |
+
+Use the [verified training-position archive](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/d483b936e0e854cb360aca93a21227efae5025a1/experiments/20261220-ipfs-uscode-lean-readings-v1) to replay a specific study on the pinned `justicedao/ipfs_uscode` index. The SHA-256 digests of `index.json` and `verify.py.txt` are `bada354f973a88532d78cb78f59d749893a39c39a9af1461040031ccf2842cae` and `36235f88311920d77ae3ee74244f713704b87ababe1cd42c290fd2f093bab5c8`. Its 14-module subset preserves the compiler inputs used for these observations. That archive preceded the later credit functions.
+
+The observed panel has 807 passive and 295 class sentences. All 1,102 positions round-tripped exactly through Lean. There were 1,076 distinct sentence strings. The three per-position dependency queries cover the rendered text, encoding and a conditional interpretation theorem. The 282 ambiguous class packets retain both alternatives. An initial attempt to normalize long monolithic literals exceeded its resource budget. The emitted proof program now uses exact source chunks with an independent concatenation check. The ten bounded units preserve all the clauses and proof names. A separate longest-input pilot contributes no additional coverage.
+
+The combined 44-module package contains 397 public theorems. Its 565 dependency queries also cover 168 other declarations, including the new definition role checks. `Tests/DefinitionNative.lean` is a separate cross-project client. The package retains `Feedback.lean` for the grounded grammar and adds `Credit.lean` for the two reversible grammars. Both use the `IPFSLogic.USCode.Feedback` namespace. A replay with the merged library reproduced all three reward tables byte for byte across 2,204 directions. The prior 40 catalog examples and 15 contract theorems, plus six feedback theorems and 37 executable feedback guards, passed separately. These checks concern the stated fragments and assumptions. Complete coverage of the U.S. Code, equivalence with every legacy reasoning procedure, legal fidelity and out-of-sample training results remain open.
+
+### Prepare a finite feedback table
+
+Use `Tools/ScoreReadings.lean` with arguments `status|class`, the input filename and the output filename. For each training example supply six NUL-separated fields in order, using NUL between records as well. The fields are the increasing positive rank, the source binding digest, the exact preceding bytes, the sentence, its canonical term and the bound proof receipt digest. Supply both digests as lowercase hexadecimal SHA-256 values. The loader authenticates these digests against the independently verified manifest and native receipts. The tool validates their shape and recomputes the sentence-to-term relationship.
+
+The tool returns a tab-separated row per direction with rank, direction, observed cue and scores. Semicolons separate actions and commas separate scores for the six forms defined by `Choice.forms`. Source roles, remaining lexical fields and grammar selection are fixed. The model chooses the predicate and polarity or the class reading on the forward task. The reverse chooses the corresponding passive cue or the class verb and negation. The cost function charges one point per extra byte and separator up to 1,023 points, preserving positive credit for a verified but redundant answer. A complete answer receives 1,024 points regardless of the length of the source.
+
+### Reproduce the local GPU comparison
+
+The [pinned GB10 study](https://huggingface.co/Publicus/legal-ir-autoencoder/tree/824f58402bdcb75387e619cf6d5781e2701cbb70/experiments/20261220-ipfs-uscode-lean-policy-gb10-v1) includes the original Lean scorer and 16 input modules, three action tables and 21 safetensors snapshots. Check `verify.py.txt` against SHA-256 `361d65275b3af5f6cd2ae2a9d316ca480de67190de3e6c4a0d19b7714e68b89f`. Then run the offline check with the independently recorded index digest.
+
+```sh
+python3 -BIS verify.py.txt c3cda15f26d0f0a1c4f83324c5a27c231590b630f50daa2dee2b1ccc12f8b61d
+```
+
+A policy with 11,486 parameters took 256 GPU updates per seed and objective. The segmentation and copy fields were supplied. All nine fits recovered every target slot in both directions on the same 1,102 pairs, with only 100 distinct input cues. Across seeds 1729, 2718 and 3141 the direct form was chosen in both directions on 34, 9 and 737 pairs with binary feedback. The byte cost gave 1,102 in every seed. An explicit edit of only the six presentation rows and biases achieved the same preference while preserving all recorded slot logits. The logged steps show no earlier perfect slot result from the reward. These figures concern training examples only. General proof length, unseen text and independent clause discovery require separate evaluation.
+
 ## Test each catalog family through the Lean entry point
 
 Import `IPFSLogic` for the version 0.2 definitions. The examples in
