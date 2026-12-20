@@ -1644,6 +1644,47 @@ A fresh process checked the saved projects and reproduced the rational
 prices. The exercise supplies no statutory interpretation or review.
 
 
+## Check both turns of a construction reading
+
+A model may repeat a mistaken actor or effect when it translates its
+own output back. [ConstructionRollout.lean](../../lean/IPFSLogic/USCode/ConstructionRollout.lean)
+checks both directions against a separate typed reading. It also proves
+which input supplies the literal on each turn. At generation time the
+effect is temporarily replaced with an agreed phrase. Restoration fails
+if the reply exchanges that phrase for any other argument.
+
+Use the same NUL-delimited file convention as the plan checker. From
+the Lean project run the following commands with fresh output paths.
+
+```sh
+lake build IPFSLogic.USCode.ConstructionRollout
+lake env lean --run Tools/CheckConstruction.lean source-cycle source.bin from-source.bin
+lake env lean --run Tools/CheckConstruction.lean formula-cycle formulas.bin from-formulas.bin
+lake env lean --run Tools/CheckConstruction.lean joint pairs.bin decisions.bin
+```
+
+Each single-direction record starts with the placeholder, the input and
+the two actual masked replies. The source input is a sentence. The formula
+input is its I1 code. The inverse builds a concise prompt from the lowered
+formula, with no sentence argument. Each command returns prose and plan,
+or two REFUSED fields. The second turn takes the literal only from the
+result of the first. For joint evaluation concatenate a source record
+and the last three fields of its formula counterpart. A positive result
+requires the same wording and parsed packet through both cycles.
+
+Pass only the selected direction to each generation process and save the
+replies before scoring. The checker cannot authenticate their model or
+split. Keep the checkpoint, tokenizer and source pins with the original
+run. The [training comparison](../TRAINING_HISTORY.md#construction-clauses-with-two-free-generation-cycles)
+records the unrestricted decoding results and later placeholder sensitivity tests.
+
+To reproduce the CPU comparison, use the [original Python sources](https://github.com/endomorphosis/ipfs_datasets_py/tree/d0a3eb5ace828531ce408366e925014c520c370a).
+All 72 imported project files matched that tree. The training runs used
+the earlier two-argument gradient measurement helper. The construction
+cycle tools used the 0.8.0 project. The 0.9.0 library audit also
+checks the proof declarations. The tool is preserved separately.
+It does not repeat the training or change the checkpoint identities.
+
 ## Bind ground projections to the original sentence
 
 The ground projection reader recomputes the UTF-8 digest of every source,

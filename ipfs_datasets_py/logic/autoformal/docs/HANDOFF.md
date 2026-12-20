@@ -1,5 +1,19 @@
 # Current handoff
 
+## Check which text a reverse translation used
+
+[Construction cycles](guides/uscode_source_coordinates.md#check-both-turns-of-a-construction-reading)
+use only the immediately preceding input to restore a literal. The
+[experiment](TRAINING_HISTORY.md#construction-clauses-with-two-free-generation-cycles)
+compares supervised copying, two checked reward treatments and a
+parameter blend. The best development model passed 104 of 112 fictional
+test cases. On 1,275 exposed normalized Code sentences it passed two
+without a placeholder and all with an argument copied using a familiar
+phrase. A different placeholder changed every plan length in the later
+sensitivity panel. Preserve the failed two-word control. The next
+evaluation needs a new family of structural contrasts and an independent
+check of the argument itself. No statutory review or model promotion.
+
 ## Count nested proof-obligation identifiers consistently
 
 The external benchmark recognizes the existing `id` alias inside

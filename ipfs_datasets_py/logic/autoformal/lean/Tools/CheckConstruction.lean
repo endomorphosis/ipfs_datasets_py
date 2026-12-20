@@ -1,4 +1,4 @@
-import IPFSLogic.USCode.ConstructionPolicy
+import IPFSLogic.USCode.ConstructionRollout
 
 /- NUL-delimited rows. Source authorities, file hashes and proof-cache
    identities must be checked by the driver. Printing a proposed proof
@@ -115,11 +115,40 @@ private def runCheck (mode : String) (rows : Array String) : IO String := do
       out := out.push (← stringOf (recovered.getD (w "REFUSED")))
   return String.intercalate "\x00" out.toList
 
+/-- A standalone inverse receives only the marker, an I1 formula code
+    and two model outputs. No original sentence is read in this mode. -/
+private def freeTurns (mode : String) (rows : Array String) : IO String := do
+  let width := if mode == "joint" then 7 else 4
+  let n ← groups rows width 1024
+  let mut lines := #[]
+  for i in [:n] do
+    let j := i*width
+    let marker := w rows[j]!
+    unless phrase marker do throw (IO.userError "marker")
+    let x : Rollout.Reply := ⟨w rows[j+2]!,w rows[j+3]!⟩
+    if mode == "joint" then
+      let s := w rows[j+1]!
+      let some p := read (w rows[j+4]!) | throw (IO.userError "formula")
+      unless parse s = some p do throw (IO.userError "reference")
+      let y : Rollout.Reply := ⟨w rows[j+5]!,w rows[j+6]!⟩
+      lines := lines.push (if (Rollout.check marker s p x y).isSome then "exact" else "refused")
+    else
+      let result ← if mode == "source-cycle" then
+          pure (Rollout.translate marker (w rows[j+1]!) x)
+        else do
+          let some p := read (w rows[j+1]!) | throw (IO.userError "formula")
+          pure (Rollout.reverse marker .short (lower p) x)
+      match result with
+      | none => lines := (lines.push "REFUSED").push "REFUSED"
+      | some c => lines := (lines.push (← stringOf c.prose)).push (← stringOf c.plan)
+  return String.intercalate "\x00" lines.toList
+
 def main (args : List String) : IO Unit := do
   let [mode,file,dest] := args | throw (IO.userError "mode input output")
   let rows ← decodeFields file
   let result ← match mode with
     | "project" | "options" | "price" => emitData mode rows
+    | "source-cycle" | "formula-cycle" | "joint" => freeTurns mode rows
     | "mask" | "fill" | "score" => runCheck mode rows
     | _ => throw (IO.userError "mode")
   unless result.utf8ByteSize ≤ 4*1024*1024 do throw (IO.userError "result size")
