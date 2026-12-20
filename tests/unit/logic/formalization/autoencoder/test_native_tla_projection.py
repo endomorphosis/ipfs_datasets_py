@@ -198,3 +198,28 @@ def test_extra_UI_predicate_and_changed_origin_event_join_reject():
     with pytest.raises(UnsupportedNativeLean,match="extra_or_missing_native_predicate"):tla.compile_bounded_state(rebuild(wire))
     wire=ui_state().to_dict();wire["actions"][0]["attributes"]["event_id"]="changed"
     with pytest.raises(UnsupportedNativeLean,match="action_event_origin_differs"):tla.compile_bounded_state(rebuild(wire))
+
+
+@pytest.mark.parametrize("mode", ["full", "unconstrained", "frame", "stutter"])
+def test_tlc_assigns_next_values_before_reading_primed_type_predicate(mode):
+    doc = state(stutter=mode == "stutter")
+    if mode in ("unconstrained", "frame"):
+        wire = doc.to_dict()
+        next(p for p in wire["predicates"] if p["role"] == "next")["expression"] = {"x": 0}
+        if mode == "frame":
+            wire["actions"][0]["frame"]["writes"] = ["var:x"]
+        doc = rebuild(wire)
+    report = tla.compile_bounded_state(doc, max_steps=1)
+    lines = report["model_text"].splitlines()
+    action, = [s for s in lines if s.startswith("Action0 ==")]
+    step, = [s for s in lines if s.startswith("Next ==")]
+    assert step.endswith(" /\\ TypeOK'")
+    assert step.index("step' = step + 1") < step.index("Action0") < step.index("TypeOK'")
+    if mode == "stutter":
+        assert step.index("DeclaredStutter") < step.index("TypeOK'")
+    b = report["source_variable_aliases"]["b"]
+    x = report["source_variable_aliases"]["x"]
+    assert x + "' \\in " not in action
+    assert (b + "' \\in " + b + "Domain" in action) == (mode == "unconstrained")
+    assert (b + "' = " + b in action) == (mode == "frame")
+    assert report["model_checker_executed"] is False

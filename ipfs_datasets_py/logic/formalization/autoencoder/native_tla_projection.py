@@ -290,9 +290,15 @@ def compile_bounded_state(document, *, max_steps=64):
         parts = [pnames[a["next_predicate_id"]], "actionLabel' = " + _literal(a["action_id"])]
         if a["guard_predicate_id"]:
             parts.insert(0, pnames[a["guard_predicate_id"]])
+        # TLC evaluates conjuncts left to right. Bind every primed field before
+        # reading TypeOK'. A writable field omitted from the next predicate
+        # can take any value of its finite domain, including its old value.
+        assigned = {aliases[key] for key in predicates_by_id[a["next_predicate_id"]]["expression"]}
         for var_id, symbol in names.items():
             if var_id not in a["frame"]["writes"]:
                 parts.append(symbol + "' = " + symbol)
+            elif symbol not in assigned:
+                parts.append(symbol + "' \\in " + symbol + "Domain")
         lines.append(anames[a["action_id"]] + " == " + " /\\ ".join(parts))
     stutter = any(t["allows_stutter"] for t in wire["transitions"])
     used = {a for t in wire["transitions"] for a in t["action_ids"]}
@@ -301,7 +307,7 @@ def compile_bounded_state(document, *, max_steps=64):
         lines.append("DeclaredStutter == UNCHANGED <<" + ", ".join(symbols) + ">> /\\ actionLabel' = \"stutter\"")
         choices.append("DeclaredStutter")
     lean.require(choices, "nonempty_declared_transition_required")
-    lines += ["Next == TypeOK /\\ TypeOK' /\\ step < MaxSteps /\\ step' = step + 1 /\\ (" + " \\/ ".join(choices) + ")",
+    lines += ["Next == TypeOK /\\ step < MaxSteps /\\ step' = step + 1 /\\ (" + " \\/ ".join(choices) + ") /\\ TypeOK'",
               "Spec == Init /\\ [][Next]_vars"]
     invariants = [pnames[p["predicate_id"]] for p in predicates if p["role"] == "invariant"]
     lines += ["Safety == TypeOK" + (" /\\ " + " /\\ ".join(invariants) if invariants else ""), "====", ""]

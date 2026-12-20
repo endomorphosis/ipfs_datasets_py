@@ -1,5 +1,24 @@
 # Current handoff
 
+## Recheck a ground action without inferring an event
+
+The [action report comparison](guides/uscode_source_coordinates.md#check-an-action-report-against-one-ground-reading)
+binds F-logic slots, a Datalog permission query and a bounded TLA+
+report to the same ground family requests. Unknown and conflicting
+reports stay separate from an explicit omission. TLC now executes
+the successor relation because each variable receives a value before
+the primed type check. A reversed report label fails in both TLC and Lean.
+
+The owning checks passed locally on 752 software cases, seven installed
+Lean cases and the 28 TLA+ adapter cases. The latter include a Java 21
+parser and installed Lake checks. On the repeated 119-102 pilot,
+[84 matched predictions](TRAINING_HISTORY.md#ground-action-replay-with-the-v12-verifier)
+passed the conditional checks. The proof reward and model midpoint did
+not beat supervised reconstruction. Keep unsupported modifiers and
+dependencies open. The next useful comparison needs separate source
+groups with more prohibitions and explicit scope changes. No permission,
+governing reading or corpus admission follows from these proofs.
+
 ## Resolve an ambiguous proof lookup
 
 An imported proof and a counterexample can share the shorter cache
@@ -15808,3 +15827,50 @@ history and source-dependency isolation checks passed, and the fixture
 handoff retained a zero evaluation-gold mask. The current cohort preserves
 its own signed provenance. The earlier target-wire refusal and field-delta
 diagnostic remain separate. Managed inference has yet to run for this cohort.
+
+### Bind the statutory operative-body role to the official source region
+
+The direct official source admission path now rejects an explicit section
+heading claimed as operative body. Both direct producer profiles use the
+source parser's region classification. A heading tag classified within
+the statute body still passes the same source and independent review checks.
+Two signed fictional cases reproduced before the fix; all 19 local cases
+passed afterward, including the two statutory subheading controls and
+signed source-to-graph and Lean preparation. The independent Title 10
+responses, governing-edition selection and distinct §7213 and §7214
+definition-use decisions are still pending. This suite exercised software
+and preparation.
+
+Additional local signed retrieval checks passed across 18 cases. They
+verified exact governing-definition exclusion in V2 and V3 and current
+jurisdiction and expired-endpoint handling in V4. These cases exercised
+contracts on declared fixtures. The separate fixed GTE comparison has
+measured rankings for one held-out reference and awaits independent
+semantic and applicability judgments.
+
+### Verify the checkpoint parent in matched SmolLM2 held-out evaluation
+
+New V13 and V14 runs record the exact loaded V5 checkpoint manifest digest
+and the manifest's declared parent. The original inference owner checks
+that evidence against the pinned manifest when the child returns. Saved
+comparisons report direct lineage only when both arms carry the evidence
+and the fitted checkpoint names the pristine manifest as its direct
+training parent. A different or absent fitted parent fails this comparison.
+Archived selection records still support their original stage-matched
+comparison, with ancestry left unverified.
+
+Thirty-three local checks exercised the permitted paths, changed manifest and
+parent digests, an unrelated fitted checkpoint on the same TRAIN stage,
+and refusal to downgrade a fresh result to an archived record. These are
+software fixture checks. The existing CUDA admission, actual fitted state
+and held-out inference require their own run receipts.
+
+The current V13 and V14 generation paths require CPU checkpoint runtime
+identities. A CUDA SmolLM2 checkpoint also binds its CUDA worker, device
+and device RNG. The paired CUDA evaluation still needs an explicit shared
+generation profile and an original owner that admits and observes the
+actual callback child. This requirement applies before sealing a new
+checkpoint for the comparison. The latest official-source guard changes
+two roles in the earlier 264-file CUDA preflight frame. That receipt
+continues to cover its original Source; a current-frame run requires
+the current signed inputs.

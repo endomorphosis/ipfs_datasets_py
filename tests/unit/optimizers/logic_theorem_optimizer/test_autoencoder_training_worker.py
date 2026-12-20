@@ -5060,6 +5060,25 @@ def test_reviewed_source_producer_replays_signed_query_and_independent_checkpoin
             "before": pristine_selection, "after": fitted_selection}
         assert paired["denominator"] == len(rows)
         assert paired["loaded_checkpoint_identity_verified"] is False
+        assert "matched_checkpoint_manifest_lineage" not in paired
+
+        def lineage(selection, manifest, parent):
+            return dict(selection, schema="reviewed-source-generation-checkpoint-selection/v2",
+                        checkpoint_manifest_sha256=manifest, checkpoint_parent_manifest_sha256=parent)
+
+        exact_pristine = seal("pristine", lineage(pristine_selection, "1" * 64, None))
+        exact_fitted = seal("fitted", lineage(fitted_selection, "2" * 64, "1" * 64))
+        assert compare(exact_pristine, exact_fitted)["matched_checkpoint_manifest_lineage"] == {
+            "pristine_manifest_sha256": "1" * 64, "fitted_manifest_sha256": "2" * 64,
+        }
+        assert "matched_checkpoint_manifest_lineage" not in compare(pristine, exact_fitted)
+        assert "matched_checkpoint_manifest_lineage" not in compare(exact_pristine, pristine)
+        for parent in ("3" * 64, None):
+            unrelated = seal("fitted", lineage(fitted_selection, "2" * 64, parent))
+            with pytest.raises(ValueError, match="direct training parent"):
+                compare(exact_pristine, unrelated)
+        with pytest.raises(ValueError, match="selection is malformed"):
+            compare(exact_pristine, seal("fitted", lineage(fitted_selection, "2" * 64, "2" * 64)))
         assert "matched_checkpoint_training_stage" not in compare(artifact, fitted)
         for left, right, diagnostic in (
             (fitted, pristine, "ordered pristine and fitted"),

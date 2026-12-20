@@ -2647,3 +2647,293 @@ def validate_prefaced_enumerated_ground_comparison(report, requests, *, groups, 
     except (TypeError, ValueError, RecursionError) as error:
         raise ValueError("finite prefaced ground comparison required") from error
     raise ValueError("prefaced ground comparison changed")
+
+
+# A single report concerns the addressed action during one chosen interval.
+# It is independent of the truth of the source's normative interpretation.
+_MONITOR_LABELS = (("Performed", True, False), ("Omitted", False, True), ("Conflict", True, True))
+_MONITOR_FIELDS = ("action", "actor", "force", "target")
+_MONITOR_EFFECT = {
+    "deontic:O": ("unknown", "omitted"), "deontic:P": ("allow", None), "deontic:F": ("deny", "performed"),
+}
+
+
+def _observation_model():
+    """Use the same finite event machine in TLA+ and Lean, allowing explicit stuttering."""
+    from ..software_verification.state import FiniteDomainBound, StatePredicate, StateSchema, StateVariable
+    from ..software_verification.transitions import Action, ActionFrame, StateTransitionIR, TransitionRelation
+    from ..formalization.autoencoder import native_tla_projection
+
+    names = ("performed", "omitted")
+    variables = tuple("var:" + key for key in names)
+    schema = StateSchema(variables=tuple(
+        StateVariable("var:" + key, key, "boolean", "finite",
+                      domain_bound=FiniteDomainBound("bound:" + key, cardinality=2)) for key in names))
+    predicates = [StatePredicate(role, role, "unobserved", expression=dict.fromkeys(names, False))
+                  for role in ("initial", "guard")]
+    actions = []
+    for name, did, omitted in _MONITOR_LABELS:
+        predicates.append(StatePredicate("next:" + name, "next", name,
+                                         expression={"performed": did, "omitted": omitted}))
+        actions.append(Action("action:" + name, name, ActionFrame(reads=variables, writes=variables),
+                              guard_predicate_id="guard", next_predicate_id="next:" + name))
+    relation = TransitionRelation("relation:report", "action", "Report",
+                                  action_ids=tuple(action.action_id for action in actions))
+    document = StateTransitionIR(schema=schema, predicates=tuple(predicates),
+                                 actions=tuple(actions), transitions=(relation,))
+    model = native_tla_projection.compile_bounded_state(document, max_steps=1)
+    if (model["source_variable_aliases"] != {"var:omitted": "v0", "omitted": "v0",
+                                             "var:performed": "v1", "performed": "v1"}
+            or model["native_document"] != document.to_dict() or model["actual_event_occurrence_asserted"]):
+        raise ValueError("observation frame or state aliases changed")
+    return model
+
+
+def _monitor_views(frame):
+    """Bind one addressed scalar frame and a finite positive Datalog permission query."""
+    from dataclasses import replace
+    from . import legal_relational_contrast as contrast
+    from ..backends.datalog.adapters import ReferenceAuthorizationEvaluator
+    from ..formalization.autoencoder import native_authorization_lean as auth
+
+    force = frame["force"]
+    slots = {"action": "a" + frame["pred"], "actor": "c" + frame["fnActor"],
+             "force": "f" + force[-1], "target": "c" + frame["fnObj"]}
+    fact, parsed = contrast._slot_frame("r" + frame["request"], slots)
+    native, meta = emitters.supplied_formula({
+        "ast_format": "flogic_native", "formula": parsed.printed, "printed": parsed.printed,
+        "native_ast": parsed.document.to_dict(),
+    })
+    if meta["operators"] != ["scalar_value"] * len(_MONITOR_FIELDS):
+        raise ValueError("incomplete ground frame")
+    # Only an explicit permission or prohibition supplies the corresponding
+    # premise. In particular a duty does not establish a grant or a denial.
+    base = contrast._power_policy("principal:" + frame["actor"], frame["pred"], "resource:" + frame["obj"],
+                                  positive=force == "deontic:P", negative=force == "deontic:F",
+                                  source=frame["source"])
+    document = replace(base, rules=tuple(replace(r, kind="datalog") for r in base.rules), document_id="")
+    decision, _, exhausted = ReferenceAuthorizationEvaluator().evaluate(document)
+    expected, flag = _MONITOR_EFFECT[force]
+    payload = document.to_dict()
+    source, details = auth.emit_authorization(payload)
+    if (exhausted or decision.outcome.value != expected or details["authorization_granted"]
+            or details["admitted"] or details["query_symbols"] != {"query:probe": "authorizationQuery_0"}
+            or not source.startswith(auth.PRELUDE)):
+        raise ValueError("inconsistent ground permission query")
+    return {"flogic": fact, "flogic_lean": native, "datalog": payload, "outcome": expected,
+            "flag_on_unopposed_report": flag,
+            "goal": "LegalSourceFamily.Indexed.Monitor.Case_" + frame["request"] + ".checked"}, source[len(auth.PRELUDE):]
+
+
+_MONITOR_CORE = r'''
+inductive Observation where
+  | pending | did | omitted | conflict
+
+def observed (omitted performed : Bool) : Observation :=
+  if omitted then (if performed then .conflict else .omitted)
+  else (if performed then .did else .pending)
+
+def labelKind (label : String) : Observation :=
+  if label == "action:Conflict" then .conflict
+  else if label == "action:Omitted" then .omitted
+  else if label == "action:Performed" then .did
+  else .pending
+
+def Coherent (s : BoundedState) : Prop :=
+  observed s.state.v0 s.state.v1 = labelKind s.lastLabel
+
+theorem coherentReports (trace : Nat → BoundedState) (h : specification trace) :
+    ∀ n, Coherent (trace n) := by
+  intro n
+  induction n with
+  | zero =>
+      unfold Coherent
+      rw [h.1.2.1.2.1, h.1.2.1.2.2, h.1.2.2.2]
+      rfl
+  | succ n ih =>
+      cases h.2 n with
+      | inr same => exact same.symm ▸ ih
+      | inl step =>
+          unfold Coherent
+          rcases step.2.2.2.2.2.2 with conflict | omission | done
+          · rw [conflict.2.2.1, conflict.2.2.2, conflict.1]
+            rfl
+          · rw [omission.2.2.1, omission.2.2.2, omission.1]
+            rfl
+          · rw [done.2.2.1, done.2.2.2, done.1]
+            rfl
+
+-- Compare the actual bytes in each native constant. String.append's proof
+-- of UTF-8 validity imports propositional extensionality on this toolchain.
+def symbol (tag key : String) : ByteArray :=
+  "{\"kind\":\"constant\",\"name\":\"".toUTF8 ++ tag.toUTF8 ++ key.toUTF8 ++ "\"}".toUTF8
+
+structure Slots where
+  occurrence : String
+  operation : String
+  actor : String
+  force : String
+  target : String
+
+def Addresses (r : Frame) (s : Slots) : Prop :=
+  s.occurrence.toUTF8 = symbol "r" r.request ∧
+  s.operation.toUTF8 = symbol "a" r.pred ∧
+  s.actor.toUTF8 = symbol "c" r.fnActor ∧
+  s.force.toUTF8 = symbol "f"
+    (if r.force == "deontic:O" then "O" else if r.force == "deontic:P" then "P" else "F") ∧
+  s.target.toUTF8 = symbol "c" r.fnObj
+
+def addressed {E A : Type} (s : Slots) (i : Interpretation E A) : Prop :=
+  FrameShape.frameSlots i s.occurrence s.operation s.actor s.force s.target
+
+def direct (r : Frame) (obs : Observation) : Prop :=
+  (r.force = "deontic:O" ∧ obs = .omitted) ∨ (r.force = "deontic:F" ∧ obs = .did)
+
+def viaQuery (r : Frame) (decision : AuthOutcome) (obs : Observation) : Prop :=
+  (r.force = "deontic:O" ∧ obs = .omitted) ∨ (decision = .deny ∧ obs = .did)
+
+def Agrees (r : Frame) (decision : AuthOutcome) : Prop :=
+  ∀ {E A : Type} (i : Interpretation E A) (trace : Nat → BoundedState),
+    specification trace → ∀ n t,
+      (deontic r i t ∧ viaQuery r decision (observed (trace n).state.v0 (trace n).state.v1)) ↔
+      (dcec r (adapt r i) t ∧ direct r (labelKind (trace n).lastLabel))
+
+theorem agrees (r : Frame) (decision : AuthOutcome) (link : decision = .deny ↔ r.force = "deontic:F") :
+    Agrees r decision := by
+  intro E A i trace h n t
+  have obs := coherentReports trace h n
+  unfold Coherent at obs
+  change (temporalNorm r i t ∧ _) ↔ _
+  rw [agreement r i, obs]
+  exact and_congr_right fun _ => or_congr Iff.rfl (and_congr link Iff.rfl)
+'''
+
+
+def _monitor_case(frame, view, authorization):
+    key = frame["request"]
+    # Show the negated cases by disjoint observations. The positive
+    # case reduces definitionally, and different constructors/strings have
+    # distinct Boolean observations in the other two cases.
+    link = "⟨fun _ => rfl, fun _ => rfl⟩" if frame["force"] == "deontic:F" else (
+        '⟨fun h => False.elim (Bool.false_ne_true (congrArg (fun d => d == AuthOutcome.deny) h)), '
+        'fun h => False.elim (Bool.false_ne_true (congrArg (fun s => s == "deontic:F") h))⟩')
+    values = ("r" + key, "a" + frame["pred"], "c" + frame["fnActor"],
+              "f" + frame["force"][-1], "c" + frame["fnObj"])
+    fields = ", ".join(emitters.string(_json({"kind": "constant", "name": v})) for v in values)
+    return f"""namespace Case_{key}
+
+{view["flogic_lean"]}
+{authorization}
+
+def slots : Slots := ⟨{fields}⟩
+
+theorem checked :
+    Addresses row_{key} slots ∧
+    (∀ {{E A : Type}} (i : Interpretation E A), frame_0 i ↔ addressed slots i) ∧
+    authorizationQuery_0.principal.toUTF8 = "principal:".toUTF8 ++ row_{key}.actor.toUTF8 ∧
+    authorizationQuery_0.action = row_{key}.pred ∧
+    authorizationQuery_0.resource.toUTF8 = "resource:".toUTF8 ++ row_{key}.obj.toUTF8 ∧
+    authorizationDecision authorizationQuery_0 = .{view["outcome"]} ∧
+    Agrees row_{key} (authorizationDecision authorizationQuery_0) :=
+  ⟨⟨rfl, rfl, rfl, rfl, rfl⟩, fun _ => Iff.rfl, rfl, rfl, rfl, rfl,
+   agrees row_{key} (authorizationDecision authorizationQuery_0) {link}⟩
+end Case_{key}"""
+
+
+def _monitor_pins():
+    from . import legal_relational_contrast, uscode_roundtrip
+    from ..backends.datalog import adapters
+    from ..families import registry
+    from ..formalization.autoencoder import native_authorization_lean, native_tla_projection
+    from ..parsers import flogic
+    from ..software_verification import authorization, state, transitions
+
+    return _pins() | {
+        str(Path(module.__file__).resolve()): _sha(Path(module.__file__).read_bytes())
+        for module in (legal_relational_contrast, uscode_roundtrip, adapters, registry, native_authorization_lean,
+                       native_tla_projection, flogic, authorization, state, transitions)
+    }
+
+
+def _monitor_roles():
+    from ..families.registry import build_default_registry
+
+    roles = {entry.family_id: "not_projected" for entry in build_default_registry()}
+    active = {
+        "deontic": "ground_norm", "tdfol": "ground_norm", "dcec": "ground_norm",
+        "first_order": "action_content", "temporal": "action_content",
+        "frame_logic": "addressed_slots", "transition_system": "bounded_observations",
+        "authorization": "conditional_permission_query", "datalog": "conditional_permission_query",
+    }
+    if not active.keys() <= roles.keys():
+        raise ValueError("monitor family missing from the registry")
+    return roles | active
+
+
+def _monitor_source(request):
+    from . import uscode_roundtrip as pairs
+
+    candidate = request["candidate"]
+    bindings = request["occurrence_bindings"]
+    source = candidate["source_text"]
+    if len(bindings) != 1 or pairs._ground_surface(source)[0] is None:
+        raise ValueError("one complete controlled action per monitor required")
+    rule, = candidate["canonical_ir"]["rules"]
+    original = pairs.request_for_rule(source, pairs.CanonicalRule.from_dict(rule), identity=candidate["candidate_id"])
+    exact, = original["occurrence_bindings"]
+    if _json(dict(exact, occurrence_id=bindings[0]["occurrence_id"])) != _json(bindings[0]):
+        raise ValueError("action monitor requires the exact ordered source spans")
+
+
+def prepare_action_monitor_comparison(requests, *, toolchain):
+    """Relate one ground O/P/F reading to slots, a permission query and explicit observations.
+
+    Each row has its own observation trace. The caller supplies the norm's
+    interpretation and evaluation instant. There is no inference of applicability,
+    omitted events, permission from obligation, or a legally sufficient violation.
+    """
+    from . import legal_relational_contrast as contrast
+    from ..formalization.autoencoder import native_authorization_lean as auth
+
+    requests = _inputs(requests)
+    pins = _monitor_pins()
+    primary = prepare_shared_ground_comparison(requests, toolchain=toolchain)
+    event = _observation_model()
+    roles = _monitor_roles()
+    namespace = "LegalSourceFamily.Indexed.Monitor"
+    parts = [primary["lean_source"], "namespace " + namespace, "set_option autoImplicit false",
+             event["lean_source"], auth.PRELUDE, "namespace FrameShape",
+             contrast._frame_correspondence(_MONITOR_FIELDS), "end FrameShape", _MONITOR_CORE]
+    rows = []
+    goals = [namespace + ".coherentReports"]
+    for index, row in enumerate(primary["comparisons"]):
+        _monitor_source(requests[3 * index])
+        view, body = _monitor_views(row["frame"])
+        rows.append(dict(row, monitor=view))
+        parts.append(_monitor_case(row["frame"], view, body))
+        goals.append(view["goal"])
+    parts.append("end " + namespace)
+    parts.extend("#print axioms " + goal for goal in goals)
+    source = "\n\n".join(parts) + "\n"
+    if len(source.encode()) > MAX_PROJECT_BYTES or shared._REFUSED.search(source):
+        raise ValueError("unsafe or oversized action monitor comparison")
+    if _monitor_pins() != pins:
+        raise ValueError("monitor producers changed during comparison")
+    return {**primary, "schema": "legal-source-ground-action-monitor/v1", "comparisons": rows,
+            "family_roles": roles, "producer_pins": pins, "observation_model": event,
+            "axiom_queries": [row["goal"] for row in rows] + goals,
+            "shared_lean_sha256": primary["lean_sha256"], "lean_source": source, "lean_sha256": _sha(source),
+            "actual_event_occurrence_asserted": False, "authorization_granted": False,
+            "scope": "One conditional query on an isolated ground reading. Only unopposed explicit reports flag "
+                     "a potential breach under the assumed active norm. No actual reports or legal decisions."}
+
+
+def validate_action_monitor_comparison(report, requests, *, toolchain):
+    """Rebuild the complete report from independent source requests before using any row."""
+    expected = prepare_action_monitor_comparison(requests, toolchain=toolchain)
+    try:
+        if type(report) is dict and _json(report) == _json(expected):
+            return True
+    except (TypeError, ValueError, RecursionError) as error:
+        raise ValueError("finite action monitor comparison required") from error
+    raise ValueError("action monitor comparison changed")

@@ -608,6 +608,7 @@ _SOURCE_BOUND_EVALUATION_SCHEMAS = (
 )
 _FITTED_LLAMA_PRODUCER_PROFILE_PREFIX = "reviewed-decoder-fitted-llama-producer/v1:"
 _SOURCE_GENERATION_CHECKPOINT_SELECTION = "source_generation_checkpoint_selection"
+_EXACT_SOURCE_GENERATION_CHECKPOINT_SELECTION = "reviewed-source-generation-checkpoint-selection/v2"
 _SOURCE_BOUND_DIGEST_KEYS = {
     "query_admission": "admission_inputs_sha256",
     "query_bound_component_inputs": "query_bound_component_inputs_sha256",
@@ -990,7 +991,7 @@ def _check_fitted_llama_checkpoint(request, spec):
         if binding is not None or worker._json_bytes(progress) != worker._json_bytes(
                 {"epochs_completed": 0, "row_cursor": 0, "optimizer_steps": 0}):
             raise ValueError("v14 requires pristine zero progress and null TRAIN binding")
-        return
+        return parent
     if (type(binding) is not dict or binding.get("stage_artifact_sha256") != spec.stage_artifact.sha256
             or type(binding.get("record_count")) is not int
             or not 1 <= binding["record_count"] <= inputs.MAX_REVIEWED_CYCLE_ROWS
@@ -998,6 +999,7 @@ def _check_fitted_llama_checkpoint(request, spec):
             or progress["optimizer_steps"] <= 0):
         raise ValueError("v13 requires a fitted model and optimizer pair on the selected TRAIN stage")
     worker._reviewed_validate_resume_progress(progress, binding["record_count"], spec.batch_size)
+    return parent
 
 
 def _check_fitted_llama_loader_output(loader, request, spec):
@@ -1024,15 +1026,27 @@ def _check_fitted_llama_loader_output(loader, request, spec):
         raise ValueError(f"{phase} V5 loader receipt differs from the selected job and profile")
 
 
-def _source_generation_checkpoint_selection(request, spec, loader):
+def _source_generation_checkpoint_selection(request, spec, loader, *, checkpoint_manifest=None):
+    import re
+
     pristine = request["schema"] == REVIEWED_PRISTINE_LLAMA_EVALUATION_REQUEST_SCHEMA
-    return {
+    selection = {
         "schema": "reviewed-source-generation-checkpoint-selection/v1",
         "checkpoint_phase": "pristine" if pristine else "fitted",
         "checkpoint_job_sha256": spec.canonical_sha256,
         "checkpoint_stage_sha256": spec.stage_artifact.sha256,
         "optimizer_steps": loader["optimizer_steps"],
     }
+    if checkpoint_manifest is not None:
+        parent = checkpoint_manifest.get("parent_checkpoint_sha256")
+        manifest = spec.parent_checkpoint_artifact.sha256
+        if ("parent_checkpoint_sha256" not in checkpoint_manifest
+                or (parent is not None and (type(parent) is not str
+                    or re.fullmatch(r"[0-9a-f]{64}", parent) is None or parent == manifest))):
+            raise ValueError("checkpoint selection requires an exact checkpoint manifest lineage")
+        selection.update(schema=_EXACT_SOURCE_GENERATION_CHECKPOINT_SELECTION,
+            checkpoint_manifest_sha256=manifest, checkpoint_parent_manifest_sha256=parent)
+    return selection
 
 
 def _read_source_bound_checkpoint_job(request):
@@ -1735,7 +1749,8 @@ def _replay_parent_physical_corpus(request, physical_inputs, live_admission):
     return {"receipt": receipt, "sha256": digest}
 
 
-def _check_source_bound_evaluation_outputs(cycle, request, outputs, *, physical_corpus_handoff=None):
+def _check_source_bound_evaluation_outputs(cycle, request, outputs, *, physical_corpus_handoff=None,
+                                           require_checkpoint_manifest_lineage=False):
     from dataclasses import asdict
     import re
     from . import autoencoder_training_worker as worker
@@ -1890,9 +1905,15 @@ def _check_source_bound_evaluation_outputs(cycle, request, outputs, *, physical_
             or worker._json_bytes(metadata.get("source_generation_observation")) != worker._json_bytes(generation)
             or metadata.get("source_generation_input_commitment_sha256") != commitment_sha256):
         raise ValueError("saved source-bound evaluation observation differs from generation")
-    if smollm2 and (pristine or _SOURCE_GENERATION_CHECKPOINT_SELECTION in metadata):
-        expected_checkpoint = _source_generation_checkpoint_selection(request, spec, loader)
-        if worker._json_bytes(metadata.get(_SOURCE_GENERATION_CHECKPOINT_SELECTION)) != worker._json_bytes(expected_checkpoint):
+    if smollm2 and (require_checkpoint_manifest_lineage or pristine or _SOURCE_GENERATION_CHECKPOINT_SELECTION in metadata):
+        observed_checkpoint = metadata.get(_SOURCE_GENERATION_CHECKPOINT_SELECTION)
+        with_lineage = (type(observed_checkpoint) is dict
+                        and observed_checkpoint.get("schema") == _EXACT_SOURCE_GENERATION_CHECKPOINT_SELECTION)
+        if require_checkpoint_manifest_lineage and not with_lineage:
+            raise ValueError("live SmolLM2 evaluation requires exact checkpoint manifest lineage")
+        expected_checkpoint = _source_generation_checkpoint_selection(
+            request, spec, loader, checkpoint_manifest=parent if with_lineage else None)
+        if worker._json_bytes(observed_checkpoint) != worker._json_bytes(expected_checkpoint):
             raise ValueError("saved checkpoint selection differs from the original request and V5 receipt")
 
     rows = worker._parse_json(read(request["rows_artifact"]))
@@ -2046,7 +2067,7 @@ def _check_reviewed_generation_policy(request, policy):
 
 
 def _check_reviewed_evaluation_outputs(cycle, request, *, physical_corpus_handoff=None,
-                                       approved_context_policy=None):
+                                       approved_context_policy=None, require_checkpoint_manifest_lineage=False):
     """Check the closed output set against its original child byte descriptors.
 
     Call after caller-owned completion callbacks. This authenticates local
@@ -2082,7 +2103,8 @@ def _check_reviewed_evaluation_outputs(cycle, request, *, physical_corpus_handof
             source_bound_outputs[name] = worker._parse_json(body)
     if source_bound:
         return _check_source_bound_evaluation_outputs(cycle, request, source_bound_outputs,
-            physical_corpus_handoff=physical_corpus_handoff)
+            physical_corpus_handoff=physical_corpus_handoff,
+            require_checkpoint_manifest_lineage=require_checkpoint_manifest_lineage)
     if "generation_policy" in request:
         generation = worker._parse_json(worker._reviewed_decoder_artifact(
             worker.CheckpointArtifact.from_dict(descriptors["generation"]), limit=REVIEWED_EVALUATION_OUTPUT_LIMIT))
@@ -2711,6 +2733,9 @@ def _execute_reviewed_evaluation_request(request_artifact, *, parent_client):
             runtime_profile=request["runtime_profile"], **continuation_options, **custody_options)
         if fitted_llama or pristine:
             _check_fitted_llama_loader_output(load_receipt, request, checkpoint_spec)
+            checkpoint_selection = _source_generation_checkpoint_selection(
+                request, checkpoint_spec, load_receipt,
+                checkpoint_manifest=_check_fitted_llama_checkpoint(request, checkpoint_spec))
         if pristine and (type(runtime.backend) is not worker.TorchReviewedDecoderBackend
                 or type(runtime.backend._optimizer_steps) is not int or runtime.backend._optimizer_steps != 0
                 or not isinstance(runtime.backend.optimizer.state, dict)
@@ -2755,8 +2780,7 @@ def _execute_reviewed_evaluation_request(request_artifact, *, parent_client):
     if fitted_llama or pristine:
         evaluation["metadata"] = {
             **evaluation["metadata"],
-            _SOURCE_GENERATION_CHECKPOINT_SELECTION: _source_generation_checkpoint_selection(
-                request, checkpoint_spec, load_receipt),
+            _SOURCE_GENERATION_CHECKPOINT_SELECTION: checkpoint_selection,
         }
     output_artifacts = {}
     for name, value in (("evaluation.json", evaluation), ("loader.json", load_receipt),
@@ -3143,6 +3167,8 @@ def run_reviewed_source_inference_cycle(config, cli, *, owner, source_guard, ass
                     server._guard_parent()
             # Every caller callback is finished before checking the final child bytes.
             replay_options = {"physical_corpus_handoff": physical_handoff}
+            if request["schema"] in _SMOLLM2_EVALUATION_SCHEMAS:
+                replay_options["require_checkpoint_manifest_lineage"] = True
             if context is not None and (_reviewed_aggregate_training_context(context)
                                         or _reviewed_context_projection(context)):
                 replay_options["approved_context_policy"] = json.loads(last_context_policy)

@@ -3341,18 +3341,29 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
         selection_field = "source_generation_checkpoint_selection"
         checkpoint_selection = metadata.get(selection_field)
         if selection_field in metadata:
-            require(type(checkpoint_selection) is dict and set(checkpoint_selection) == {
-                        "schema", "checkpoint_phase", "checkpoint_job_sha256", "checkpoint_stage_sha256",
-                        "optimizer_steps"}
-                    and checkpoint_selection["schema"] == "reviewed-source-generation-checkpoint-selection/v1"
+            require(type(checkpoint_selection) is dict, "retention checkpoint selection is malformed")
+            schema = checkpoint_selection.get("schema")
+            with_lineage = schema == "reviewed-source-generation-checkpoint-selection/v2"
+            digest_fields = {"checkpoint_job_sha256", "checkpoint_stage_sha256"}
+            if with_lineage:
+                digest_fields.add("checkpoint_manifest_sha256")
+            fields = {"schema", "checkpoint_phase", "optimizer_steps", *digest_fields}
+            if with_lineage:
+                fields.add("checkpoint_parent_manifest_sha256")
+            require(set(checkpoint_selection) == fields
+                    and (with_lineage or schema == "reviewed-source-generation-checkpoint-selection/v1")
                     and checkpoint_selection["checkpoint_phase"] in ("pristine", "fitted")
                     and all(type(checkpoint_selection[key]) is str
                             and re.fullmatch(r"[0-9a-f]{64}", checkpoint_selection[key]) is not None
-                            for key in ("checkpoint_job_sha256", "checkpoint_stage_sha256"))
+                            for key in digest_fields)
                     and type(checkpoint_selection["optimizer_steps"]) is int
                     and 0 <= checkpoint_selection["optimizer_steps"] <= 10**9
                     and ((checkpoint_selection["optimizer_steps"] == 0)
                          == (checkpoint_selection["checkpoint_phase"] == "pristine")),
+                    "retention checkpoint selection is malformed")
+            parent = checkpoint_selection.get("checkpoint_parent_manifest_sha256")
+            require(parent is None or (type(parent) is str and re.fullmatch(r"[0-9a-f]{64}", parent) is not None
+                    and parent != checkpoint_selection["checkpoint_manifest_sha256"]),
                     "retention checkpoint selection is malformed")
         contracts = {
             "reviewed-decoder-source-producer/v1:": (
@@ -3867,6 +3878,7 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
     cache_profile_evidence = None
     projected_commitments = None
     matched_checkpoint_selections = None
+    matched_checkpoint_lineage = None
     prior_generation, prior_row_phase = normal_source_observation(previous, prior_payload, prior_config)
     next_generation, next_row_phase = normal_source_observation(current, next_payload, next_config)
     require((prior_generation is None) == (next_generation is None), "retention producer routes differ")
@@ -3956,7 +3968,8 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
             prior_selection, next_selection = (item.get("checkpoint_selection") for item in
                                                (prior_generation, next_generation))
             if prior_selection is not None and next_selection is not None:
-                require(not same_pair or prior_selection == next_selection,
+                shared_fields = prior_selection.keys() & next_selection.keys() - {"schema"}
+                require(not same_pair or all(prior_selection[key] == next_selection[key] for key in shared_fields),
                         "retention checkpoint selections differ for the same checkpoint pair")
                 if prior_selection["checkpoint_phase"] != next_selection["checkpoint_phase"]:
                     source_roles = ("checkpoint_admission_inputs_sha256", "checkpoint_bound_component_inputs_sha256")
@@ -3969,6 +3982,13 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
                             and all(prior_generation["checkpoint_source_commitments"][key]
                                     == next_generation["checkpoint_source_commitments"][key] for key in source_roles),
                             "retention requires ordered pristine and fitted selections from the same checkpoint TRAIN stage")
+                    pristine_manifest = prior_selection.get("checkpoint_manifest_sha256")
+                    fitted_manifest = next_selection.get("checkpoint_manifest_sha256")
+                    if pristine_manifest is not None and fitted_manifest is not None:
+                        require(next_selection["checkpoint_parent_manifest_sha256"] == pristine_manifest,
+                                "retention requires the pristine checkpoint to be the fitted checkpoint's direct training parent")
+                        matched_checkpoint_lineage = {"pristine_manifest_sha256": pristine_manifest,
+                                                      "fitted_manifest_sha256": fitted_manifest}
                     # The expanded optimizer limit bounds state loading. It
                     # never controls which source tokens or outputs are used.
                     projected_commitments = [prior_generation["fixed_commitment"], {
@@ -4237,6 +4257,8 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
 
     if matched_checkpoint_selections is not None:
         result["matched_checkpoint_training_stage"] = matched_checkpoint_selections
+    if matched_checkpoint_lineage is not None:
+        result["matched_checkpoint_manifest_lineage"] = matched_checkpoint_lineage
 
     if any(phase is not None for phase in row_phases.values()):
         result["row_phase_observations"] = {

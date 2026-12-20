@@ -3086,7 +3086,8 @@ def test_direct_release_closure_report_requires_independent_meaning_evidence(
 
 
 @pytest.mark.parametrize("source_profile", ["aligned-producer", "worksheet-producer"])
-@pytest.mark.parametrize("region", ["statute", "editorial_notes", "editorial_footnote", "statute_after_editorial"])
+@pytest.mark.parametrize("region", ["statute", "editorial_notes", "editorial_footnote", "statute_after_editorial",
+                                     "section_heading", "statute_subheading"])
 def test_direct_official_bound_component_respects_original_markup_region(sibling, mixed_case, region, source_profile):
     from html import escape
 
@@ -3103,6 +3104,13 @@ def test_direct_official_bound_component_respects_original_markup_region(sibling
         paragraph = "<p>" + escape(text) + "</p>"
         statute, notes, prefix = paragraph, None, None
         observed_region = "statute"
+        heading = f"§{section}. Fictional provision"
+        if section == "7214" and region == "section_heading":
+            heading = f"§{section}. {escape(text)}"
+            statute = "<p>A separate clause in the fictional statute.</p>"
+            observed_region = "section_heading"
+        elif section == "7214" and region == "statute_subheading":
+            statute = '<h4 class="subsection-head">' + escape(text) + '</h4><p>Visible continuation.</p>'
         editorial_heading = '<!-- field-start:notes --><h4 class="note-head">Editorial Notes</h4>'
         if section == "7214" and region in ("editorial_notes", "editorial_footnote"):
             statute = "<p>A separate clause in the fictional statute.</p>"
@@ -3112,7 +3120,7 @@ def test_direct_official_bound_component_respects_original_markup_region(sibling
             observed_region = "footnote" if region == "editorial_footnote" else "editorial_notes"
         elif section == "7214" and region == "statute_after_editorial":
             prefix = editorial_heading + '<p>Editorial material only.</p><!-- field-end:notes -->'
-        raw = markup.html(heading=f"§{section}. Fictional provision",
+        raw = markup.html(heading=heading,
                           statute=statute, notes=notes, prefix=prefix).encode()
         descriptor = markup.inputs(raw, legal_id=f"usc:us:10:{section}")
         if source_profile == "worksheet-producer":
@@ -3124,16 +3132,21 @@ def test_direct_official_bound_component_respects_original_markup_region(sibling
             view = views.prepare_official_document_view(raw, **descriptor)
             version, extracted = alignment._comparison_source_version(raw, view["descriptor"], view)
             assert version["extracted_view"]["extraction_profile"] == views.PARSER_PROFILE
-        block, = [row for row in view["document"]["blocks"] if row["text"] == text]
+        selected_block_text = f"§{section}. {text}" if observed_region == "section_heading" else text
+        block, = [row for row in view["document"]["blocks"] if row["text"] == selected_block_text]
         assert block["region_kind"] == observed_region
+        if section == "7214" and region in ("section_heading", "statute_subheading"):
+            assert block["block_kind"] == "heading"
+        start = block["char_start"] + len(selected_block_text) - len(text)
+        assert extracted[start:block["char_end"]] == text
         if section == "7214" and region in ("editorial_footnote", "statute_after_editorial"):
             assert block["note_group_observation"] == "Editorial Notes"
             assert ("notes" in block["field_regions"]) == (region == "editorial_footnote")
         occurrence = sources.build_source_occurrence(version,
             expected_raw_sha256=version["raw_artifact"]["sha256"],
             expected_extracted_sha256=version["extracted_view"]["sha256"], extracted_text=extracted,
-            start_char=block["char_start"], end_char=block["char_end"],
-            start_utf8=block["utf8_byte_start"], end_utf8=block["utf8_byte_end"])
+            start_char=start, end_char=block["char_end"],
+            start_utf8=len(extracted[:start].encode("utf-8")), end_utf8=block["utf8_byte_end"])
         chosen[unit["unit_id"]] = {"source_version": version, "occurrence": occurrence,
                                    "raw_bytes": raw, "extracted_text": extracted}
     bind_reviewed_occurrences(mixed_case, chosen)
@@ -3148,8 +3161,9 @@ def test_direct_official_bound_component_respects_original_markup_region(sibling
     assert selected["structured_source_binding_declared_under_selected_profile"] is True
     assert selected["binding_declaration_record"]["choice"]["declared_region_role"] == "operative_body"
     assert "document_observation_ref" not in selected["binding_declaration_record"]["choice"]
-    if region in ("editorial_notes", "editorial_footnote"):
-        with pytest.raises(ValueError, match="operative source role conflicts with replayed block region: editorial notes"):
+    if region in ("editorial_notes", "editorial_footnote", "section_heading"):
+        conflict = "section heading" if region == "section_heading" else "editorial notes"
+        with pytest.raises(ValueError, match=f"operative source role conflicts with replayed block region: {conflict}"):
             bindings.prepare_bound_norm_component_v2(**inputs)
     else:
         report = bindings.prepare_bound_norm_component_v2(**inputs)

@@ -1,5 +1,76 @@
 # Exact supplied-text coordinates for U.S. Code spans
 
+## Check an action report against one ground reading
+
+Use this comparison for one active, unqualified norm with an explicit actor,
+verb and object. The caller chooses an interpretation and time. For example,
+suppose the reading is “The Agency must retain records.” A report that the
+agency omitted the action can raise a flag. Silence alone cannot establish
+omission. An observer reporting both outcomes produces a conflict.
+
+| Reading supplied | Permission query in isolation | Report that raises a flag |
+| --- | --- | --- |
+| Obligation | Unknown | Omission only |
+| Permission | Allow | None |
+| Prohibition | Deny | Performance only |
+
+An obligation alone supplies no permission or denial premise. A query
+result here confers no authority. Reports describe one interval and one
+action. Concurrent duties, priority rules, conditions, exceptions, legal
+applicability and external facts remain outside the comparison.
+
+```python
+from ipfs_datasets_py.logic.autoformal import legal_source_family_lake as lake
+from ipfs_datasets_py.logic.autoformal import uscode_roundtrip as rt
+
+toolchain = "leanprover/lean4:v4.34.1"
+text = "The Agency must retain records."
+term = rt.CanonicalRule("O", "The Agency", "retain", "records")
+request = rt.request_for_rule(text, term, identity="example")
+requests = [dict(request, family=family) for family in lake.bridge.SUPPORTED_FAMILIES]
+report = lake.prepare_action_monitor_comparison(requests, toolchain=toolchain)
+lake.validate_action_monitor_comparison(report, requests, toolchain=toolchain)
+assert report["comparisons"][0]["monitor"]["outcome"] == "unknown"
+```
+
+For generated output, decode the original tokens with `term_from_tokens`.
+Keep every failed prediction in the denominator. Never replace the predicted
+term with a reference. Retain the input, including occurrence coordinates,
+separately from the report. Regeneration checks the complete source and
+ordered facets. It refuses extra clauses and unresolved dependencies.
+The producer pins include the original checkout paths. After relocation,
+regenerate from the independent inputs and retain both reports. The path
+keys also occur inside native receipts and affect the family digests.
+
+The term has ground deontic FOL, TDFOL and DCEC readings. The two action
+projections check the FOL atom and its temporal counterpart without a
+time operator. They do not encode the norm alone. A scalar F-logic frame
+binds the occurrence, verb, actor, force and object. Two positive Datalog
+rules query an explicit permission or prohibition premise. The generated
+Lean theorem compares the original norm with the DCEC reading under the
+declared adaptation and relates the resulting flags at every point on
+every trace satisfying the bounded specification. This does not establish
+general equivalence of those logics. `family_roles` lists all registered
+families and leaves unused ones marked `not_projected`.
+
+Preparation alone does not run the tools. In an admitted local environment,
+set `LEGAL_SOURCE_FAMILY_NATIVE_LAKE` to the pinned native Lake binary and
+select `test_native_action_monitor_rechecks_correspondence` in
+`tests/unit/logic/autoformal/test_legal_source_family_lake.py`.
+The original example and role, principal, label and breach mutations check
+the distinction between a proof and a mere parse. For a separate TLA+
+check, use the returned `observation_model` fields `model_text` and
+`tlc_config_text` as `BoundedNativeState.tla` and `BoundedNativeState.cfg`.
+The single bounded report can be followed by stuttering. The exporter
+enumerates unconstrained writes over their finite domains, binds the
+unchanged variables, then reads the primed type predicate.
+
+TLC 1.8.0 explored four states for this specification. An independent
+invariant compared the two flags with the three possible report labels.
+Replacing the performance label with omission violated it at step one.
+See the [local model results](../TRAINING_HISTORY.md#ground-action-replay-with-the-v12-verifier)
+for what was checked on predictions.
+
 ## Review passive status words in their original span
 
 An authorization of appropriations and a grant of permission to a person can both contain “is authorized”. The surrounding language determines which question to ask. In the example below the system keeps a funding condition open. It cannot infer from the cue alone that funds were appropriated.
