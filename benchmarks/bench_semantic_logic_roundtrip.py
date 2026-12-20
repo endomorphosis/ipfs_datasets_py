@@ -1429,6 +1429,7 @@ def _leanstral_encode(
                 "Conditions, exceptions, and temporal must be arrays. Stop "
                 "immediately after the final JSON brace."
             )
+        attempt_started = time.perf_counter()
         try:
             result = client.complete_json(
                 system=(
@@ -1442,48 +1443,55 @@ def _leanstral_encode(
                 schema=response_schema,
                 max_tokens=max_tokens,
             )
-            total_seconds += result.elapsed_seconds
-            try:
-                ir = validate_semantic_ir(result.value, case)
-            except BenchmarkError as exc:
-                attempt_receipts.append(
-                    {
-                        "attempt": attempt + 1,
-                        "status": "contract_rejected",
-                        "failure_type": type(exc).__name__,
-                        "failure_detail": str(exc)[:500],
-                        "candidate_cid": cid_for_dag_json(result.value),
-                        **result.metadata,
-                    }
-                )
-                final_error = exc
-                continue
-            attempt_receipts.append(
-                {
-                    "attempt": attempt + 1,
-                    "status": "accepted",
-                    **result.metadata,
-                }
-            )
-            return TimedResult(
-                ir,
-                total_seconds,
-                {
-                    **result.metadata,
-                    "attempt_count": attempt + 1,
-                    "attempt_receipts": attempt_receipts,
-                },
-            )
         except BenchmarkError as exc:
+            # A failed completion has no TimedResult to carry its elapsed time.
+            attempt_seconds = time.perf_counter() - attempt_started
+            total_seconds += attempt_seconds
             attempt_receipts.append(
                 {
                     "attempt": attempt + 1,
                     "status": "generation_rejected",
                     "failure_type": type(exc).__name__,
                     "failure_detail": str(exc)[:500],
+                    "elapsed_seconds": round(attempt_seconds, 9),
                 }
             )
             final_error = exc
+            continue
+        total_seconds += result.elapsed_seconds
+        try:
+            ir = validate_semantic_ir(result.value, case)
+        except BenchmarkError as exc:
+            attempt_receipts.append(
+                {
+                    "attempt": attempt + 1,
+                    "status": "contract_rejected",
+                    "failure_type": type(exc).__name__,
+                    "failure_detail": str(exc)[:500],
+                    "candidate_cid": cid_for_dag_json(result.value),
+                    **result.metadata,
+                    "elapsed_seconds": round(result.elapsed_seconds, 9),
+                }
+            )
+            final_error = exc
+            continue
+        attempt_receipts.append(
+            {
+                "attempt": attempt + 1,
+                "status": "accepted",
+                **result.metadata,
+                "elapsed_seconds": round(result.elapsed_seconds, 9),
+            }
+        )
+        return TimedResult(
+            ir,
+            total_seconds,
+            {
+                **result.metadata,
+                "attempt_count": attempt + 1,
+                "attempt_receipts": attempt_receipts,
+            },
+        )
     raise BenchmarkError(
         "Leanstral semantic encoding failed after bounded repair: "
         + str(final_error or "unknown failure")

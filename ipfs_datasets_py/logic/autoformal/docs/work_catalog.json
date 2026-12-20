@@ -11841,7 +11841,7 @@
       "successor_evidence_id": "parent-shared-native-20261020-01"
     }
   ],
-  "last_updated_at_utc": "2026-12-19T18:47:33+00:00",
+  "last_updated_at_utc": "2026-12-20T08:10:29+00:00",
   "limits": [
     "Selected current owners and selected evidence references; a curated navigation catalog, not an exhaustive audit or a second task board.",
     "Recorded hashes are historical observations. Check validates explicit paths/APIs, not numerical qualification.",
@@ -42561,6 +42561,28 @@
       "required_for_catalog_check": false,
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY",
       "scope": "LIR-02 direct official normalized markup region replay. Signed fictional source and meaning fixtures."
+    },
+    {
+      "evidence_ordinal": 774,
+      "id": "legalir-matched-smollm2-cuda-context-20261220",
+      "observed_bytes": 1739,
+      "observed_sha256": "745f503dafe561cf926369d135cacda1fcb954cbe72fc480c33573534a9bc0e8",
+      "path": "/home/barberb/codex-recovery/2026-12-16/phase45-matched-cuda-context-hqjwl0bf/qualification.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "LIR-20 matched CUDA context comparison on one checkpoint. Signed fictional V15 and V16 fixtures and local retained-artifact replay.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "evidence_ordinal": 775,
+      "id": "legalir-leanstral-recovered-attempt-cost-20261220",
+      "observed_bytes": 25141,
+      "observed_sha256": "48b6b7411051f5fa43d2931a7582a03b86b354d2517b0c643993c5af541300e5",
+      "path": "/home/barberb/codex-recovery/2026-12-16/phase8-roundtrip-retry-cost-de3d2da-EamlfAJE/qualification.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "LIR-23 recovered Leanstral completion timing. Local injected HTTP and clock controls.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
     }
   ]
 }

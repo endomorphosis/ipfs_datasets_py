@@ -16980,3 +16980,27 @@ this change need a fresh configured run before reuse.
 The same 15 local compiler tests went from 11 passes to 15. All 22 selected
 corpus-wrapper controls also passed. These results cover compiler scheduling
 and cache reuse on software fixtures.
+
+### Compare CUDA context on one checkpoint
+
+LIR-20 uses the existing Llama comparison for a source-only V15 arm and a
+complete reviewed TRAIN V16 arm. The two saved artifacts must bind the same
+checkpoint selection, physical CUDA device, decoder inputs and generation
+budgets. The source-only split must be the exact held-out projection of the
+full TRAIN split. The original pristine-to-fitted retention check still
+requires ordered checkpoint lineage.
+
+Both original verifiers accepted the matched three-case fictional fixture.
+The comparator reproduced the saved source-only prompts of 468, 457 and
+478 tokens and the rich prompts of 3,793, 3,782 and 4,140 tokens. Every case
+abstained in both arms. The tokenizer and context measurements qualify the
+comparison path. Model accuracy and GPU performance remain unmeasured here.
+
+### Count rejected Leanstral attempts in benchmark timing
+
+LIR-23 now retains elapsed time for each encoding attempt, including a
+completion rejected before a structured result returns. The benchmark counts
+that time once when a later retry succeeds. In the injected HTTP control,
+the 1.25-second rejected attempt raises the reported cycle time from 14.50
+to 15.75 seconds. Cache hits still contribute zero completion time.
+Historical receipts without attempt durations retain their published totals.

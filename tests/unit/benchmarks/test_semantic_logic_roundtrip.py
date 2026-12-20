@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 import importlib.util
+import io
 import json
 import sys
 from copy import deepcopy
 from pathlib import Path
+from types import SimpleNamespace
+from urllib.request import Request
 
 import pytest
 
@@ -313,6 +316,71 @@ def test_leanstral_encode_budget_is_invariant_to_gold_rule_count() -> None:
     assert benchmark._semantic_encode_max_tokens(
         source, first_schema
     ) == benchmark._semantic_encode_max_tokens(source, second_schema)
+
+
+@pytest.mark.parametrize("rejection", ["generation_rejected", "contract_rejected"])
+def test_leanstral_cycle_timing_includes_recovered_attempt_once(
+    monkeypatch: pytest.MonkeyPatch, rejection: str
+) -> None:
+    case = _case()
+    gold = case["gold_ir"]
+    wrong_atom = deepcopy(gold)
+    wrong_atom["rules"][0]["action"] = "unlisted"
+    generation_rejected = rejection == "generation_rejected"
+    model = "fixture-model"
+    replies = iter(
+        [
+            (1.25, "length" if generation_rejected else "stop", wrong_atom),
+            (2.5, "stop", gold),
+            (4.0, "stop", {"text": "The agency must file a notice, except in emergencies."}),
+            (8.0, "stop", gold),
+        ]
+    )
+    now = 0.0
+    prompts = []
+
+    def urlopen(request: Request, *, timeout: float) -> io.BytesIO:
+        nonlocal now
+        assert timeout == 1
+        payload = json.loads(request.data)
+        prompts.append(payload["messages"][-1]["content"])
+        elapsed, finish_reason, content = next(replies)
+        now += elapsed
+        response = {
+            "model": model,
+            "choices": [
+                {"finish_reason": finish_reason, "message": {"content": json.dumps(content)}}
+            ],
+        }
+        return io.BytesIO(json.dumps(response).encode())
+
+    monkeypatch.setattr(benchmark.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(benchmark, "time", SimpleNamespace(perf_counter=lambda: now))
+    client = benchmark.LeanstralClient("http://127.0.0.1:1/v1", model, timeout_seconds=1)
+    arm = benchmark.run_leanstral_cycle(case, client)
+
+    assert arm["status"] == "success"
+    assert len(prompts) == 4
+    assert "SAFE_REPAIR_CLASS" not in prompts[0]
+    assert "SAFE_REPAIR_CLASS" in prompts[1]
+    assert arm["timing"] == {
+        "forward_seconds": 3.75,
+        "realize_seconds": 4.0,
+        "recompile_seconds": 8.0,
+        "total_seconds": 15.75,
+    }
+    attempts = arm["receipts"][0]["attempt_receipts"]
+    assert [attempt["status"] for attempt in attempts] == [rejection, "accepted"]
+    assert [attempt["elapsed_seconds"] for attempt in attempts] == [1.25, 2.5]
+    summary = benchmark.summarize_cases([{"arms": {"leanstral_direct_cycle": arm}}])
+    assert summary["leanstral_direct_cycle"]["timed_case_count"] == 1
+    assert summary["leanstral_direct_cycle"]["mean_total_seconds"] == 15.75
+
+    if not generation_rejected:
+        replay = benchmark.run_leanstral_cycle(case, client)
+        assert replay["status"] == "success"
+        assert replay["timing"]["total_seconds"] == 0.0
+        assert len(prompts) == 4
 
 
 def test_symai_reverse_is_source_withheld_strict_and_secret_safe() -> None:

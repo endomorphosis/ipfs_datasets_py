@@ -1074,7 +1074,8 @@ def _check_cuda_evaluation_selection(request):
             or any(type(value) is not int or not 0 <= value < 2**31 for value in device["compute_capability"])
             or type(device["runtime_version"]) is not str
             or re.fullmatch(r"[0-9]{1,3}\.[0-9]{1,3}(?:\.[0-9]{1,3})?", device["runtime_version"]) is None):
-        raise ValueError("reviewed CUDA evaluation requires an exact checkpoint phase, device and allocator budget")
+        scope = request["schema"].rsplit("/", 1)[-1]
+        raise ValueError(f"{scope} requires an exact CUDA checkpoint phase, device and allocator budget")
 
 
 def _check_fitted_llama_checkpoint(request, spec):

@@ -2984,6 +2984,8 @@ def _compare_context_inputs(prior, current, configs, payloads, split_manifests,
         "rich_payload_sha256", "context_source_sha256", "max_context_tokens", "max_context_bytes",
         "context_transport", "max_expanded_context_bytes", "shared_context_schema", *_CONTEXT_PROJECTION_FIELDS,
     }
+    if current["fixed_commitment"].get("cuda_rich_context") is True:
+        context_commitments.add("cuda_rich_context")
     stripped_source, stripped_rich = (
         {key: value for key, value in observation["fixed_commitment"].items() if key not in context_commitments}
         for observation in (prior, current)
@@ -4003,13 +4005,25 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
         phases = tuple(generation["fixed_commitment"].get("cuda_checkpoint_phase")
                        for generation in (prior_generation, next_generation))
         require(all(phase is not None for phase in phases), "CUDA retention requires two CUDA producer observations")
-        require(phases == ("pristine", "fitted") and matched_context_inputs is None
-                and not (llama_cache_profiles or source_conditioning_family or cache_source_epoch_profile),
-                "CUDA retention requires ordered pristine and fitted checkpoint observations")
-        if prior_row_phase is not None and next_row_phase is not None:
-            require(all(left["prompt_tokens"] == right["prompt_tokens"] for left, right in
-                        zip(prior_row_phase["rows"], next_row_phase["rows"], strict=True)),
-                    "CUDA retention prompt token counts differ")
+        other_comparison = llama_cache_profiles or source_conditioning_family or cache_source_epoch_profile
+        if matched_context_inputs is not None:
+            require(matched_context_inputs[2] == "llama" and compact_panel is None and not other_comparison
+                    and "cuda_rich_context" not in prior_generation["fixed_commitment"]
+                    and next_generation["fixed_commitment"].get("cuda_rich_context") is True,
+                    "CUDA context comparison requires source-only and complete aggregate TRAIN observations in order")
+            require(prior_generation["checkpoint_selection"] == next_generation["checkpoint_selection"],
+                    "CUDA context comparison requires the same checkpoint selection")
+            if prior_row_phase is not None:
+                require(all(row["prompt_tokens"] + prior_config["input_profile"]["max_output_tokens"] - 1 <= 8192
+                            for row in prior_row_phase["rows"]),
+                        "CUDA context comparison exceeds the complete ChatML and output position budget")
+        else:
+            require(phases == ("pristine", "fitted") and not other_comparison,
+                    "CUDA retention requires ordered pristine and fitted checkpoint observations")
+            if prior_row_phase is not None and next_row_phase is not None:
+                require(all(left["prompt_tokens"] == right["prompt_tokens"] for left, right in
+                            zip(prior_row_phase["rows"], next_row_phase["rows"], strict=True)),
+                        "CUDA retention prompt token counts differ")
     if cache_source_epoch_profile is not None:
         require(prior_generation is not None and next_generation is not None,
                 "cache retention profile requires actual normal digest source observations")

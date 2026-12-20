@@ -7377,7 +7377,7 @@ def reviewed_aggregate_rich_retention_artifacts():
                         for component in options["reviewed_training_context"]["components"]])
 
 
-def _observed_shared_rich_retention_pair(directory, tokenizer, **context_options):
+def _observed_shared_rich_retention_pair(directory, tokenizer, *, pair_source_only=False, **context_options):
     from pathlib import Path
 
     from tests.unit.optimizers.logic_theorem_optimizer import test_autoencoder_training_worker as models
@@ -7413,6 +7413,39 @@ def _observed_shared_rich_retention_pair(directory, tokenizer, **context_options
 
     options = {**fixture.kwargs, "backend_identity": identity, **context_options}
     before = observed(options)
+    if pair_source_only:
+        from ipfs_datasets_py.optimizers.logic_theorem_optimizer import (
+            legal_ir_eval_splits as splits, legal_span_consumer_binding as consumer,
+        )
+
+        manifest = splits.LegalIRSplitManifest.from_mapping(options["split_manifest"])
+        query_ids = {row["id"] for row in options["rows"]}
+        source_manifest = dataclasses.replace(
+            manifest,
+            examples=tuple(example for example in manifest.examples if example.sample_id in query_ids),
+            assignments={identity: manifest.assignments[identity] for identity in query_ids},
+            metadata={**manifest.metadata, "source_only_projection_of": manifest.digest},
+        ).to_dict()
+        source_options = {key: value for key, value in options.items() if key not in {
+            "context_profile", "current_context_inputs_provider", "expected_context_inputs_sha256",
+            "context_policy_guard", "context_transport",
+        }}
+        source_options.update(split_manifest=source_manifest,
+            binding=consumer.prepare_reviewed_source_span_consumer_binding_v3(
+                options["rows"], expected_rows_sha256=_producer_digest(options["rows"]),
+                split_manifest=source_manifest, expected_split_manifest_sha256=_producer_digest(source_manifest),
+                admission_inputs=fixture.runtime.current_admission_provider(),
+                expected_admission_inputs_sha256=options["expected_admission_inputs_sha256"],
+                exposure_records=options["exposure_records"],
+                expected_exposure_sha256=_producer_digest(options["exposure_records"]),
+                operation="heldout_evaluation", allow_fictional_fixture=True, allow_heldout_evaluation=True,
+                heldout_evaluation_purpose=consumer.REVIEWED_HELDOUT_PURPOSE,
+            ))
+        selected_context, = {policy["context_record_population_sha256"] for policy in fixture.policies}
+        return SimpleNamespace(
+            pair=(observed(source_options), before), source_only_split_manifest=source_manifest,
+            split_manifest=manifest.to_dict(), context_records_sha256=selected_context,
+        )
     backend.pair = (b"Second fictional model state", b"Second fictional optimizer state")
     for role, raw in zip(("model_checkpoint", "optimizer_checkpoint"), backend.pair, strict=True):
         path = directory / (role + "-second.txt")
@@ -8237,6 +8270,84 @@ def test_reviewed_llama_replays_matched_source_and_TRAIN_context(reviewed_llama_
         assert sum(report[arm + "_outcome_counts"].values()) == 3
     with pytest.raises(_producer_owner.InvalidEvaluationArtifactError, match="matched source preparation"):
         _compare_qwen_context(source, rich, **operands)
+
+
+@pytest.fixture(scope="module")
+def reviewed_cuda_context_replay_panels(tmp_path_factory, current_rich_retention_tokenizer):
+    # The structural backend emits authored abstentions. CUDA identity and
+    # row progress below exercise saved DATA only.
+    return _observed_shared_rich_retention_pair(
+        tmp_path_factory.mktemp("cuda-context-retention"), current_rich_retention_tokenizer,
+        pair_source_only=True,
+    )
+
+
+def _saved_cuda_context_wires(panels, phase):
+    source, rich = panels.pair
+    source_wire, _, _, source_call = _cuda_saved_retention_wire(source, phase)
+    rich_wire, rich_commitment, _, _ = _cuda_saved_retention_wire(rich, phase)
+    rich_commitment["cuda_rich_context"] = True
+    for row in source_call["row_phase_observation"]["rows"]:
+        row.update(prompt_tokens=450, prefill_tokens=450)
+    return source_wire, rich_wire
+
+
+def _compare_saved_cuda_context(panels, source_wire, rich_wire):
+    source, rich = (
+        _recommit_profiled_retention(artifact, wire, prefix=_CUDA_SAVED_PRODUCER_PREFIX)
+        for artifact, wire in zip(panels.pair, (source_wire, rich_wire), strict=True)
+    )
+    return _compare_llama_context(
+        source, rich, source_only_split_manifest=panels.source_only_split_manifest,
+        reviewed_context_split_manifest=panels.split_manifest,
+        expected_reviewed_context_records_sha256=panels.context_records_sha256,
+    )
+
+
+@pytest.mark.parametrize("phase", ("pristine", "fitted"))
+def test_reviewed_cuda_context_comparison_uses_the_same_checkpoint_and_full_TRAIN(
+        reviewed_cuda_context_replay_panels, phase):
+    panels = reviewed_cuda_context_replay_panels
+    report = _compare_saved_cuda_context(panels, *_saved_cuda_context_wires(panels, phase))
+    assert report["schema"] == "reviewed-llama-context-comparison/v1"
+    assert report["denominator"] == report["paired_exactness_transitions"]["denominator"] == 3
+    source, rich = (report[arm + "_source_generation"] for arm in ("before", "after"))
+    assert source["checkpoint_selection"] == rich["checkpoint_selection"]
+    assert source["checkpoint_selection"]["checkpoint_phase"] == phase
+    assert source["checkpoint_pair"] == rich["checkpoint_pair"]
+    assert rich["fixed_commitment"]["cuda_rich_context"] is True
+    assert rich["fixed_commitment"]["context_transport"] == "shared_json_v4"
+    counts = report["supplied_context_token_observations"]
+    assert counts["before"]["total_tokens"] == 0 < counts["after"]["total_tokens"]
+    assert report["proof_authority"] is report["loaded_checkpoint_identity_verified"] is False
+
+
+@pytest.mark.parametrize(("damage", "diagnostic"), (
+    ("checkpoint-manifest", "same checkpoint selection"),
+    ("cuda-device", "matched source preparation"),
+    ("source-position-budget", "complete ChatML and output position budget"),
+))
+def test_reviewed_cuda_context_comparison_refuses_unmatched_saved_arms(
+        reviewed_cuda_context_replay_panels, damage, diagnostic, monkeypatch):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics
+
+    panels = reviewed_cuda_context_replay_panels
+    source_wire, rich_wire = _saved_cuda_context_wires(panels, "pristine")
+    if damage == "checkpoint-manifest":
+        rich_wire["metadata"]["source_generation_checkpoint_selection"]["checkpoint_manifest_sha256"] = "a7" * 32
+    elif damage == "cuda-device":
+        commitment = rich_wire["metadata"]["source_generation_observation"]["input_commitment"]
+        for field in ("cuda_device", "cuda_device_budget"):
+            commitment[field]["uuid"] = "GPU-01234567-abcd-0123-abcd-123456789abc"
+    else:
+        row = source_wire["metadata"]["source_generation_observation"]["last_call"][
+            "row_phase_observation"]["rows"][0]
+        row.update(prompt_tokens=8192, prefill_tokens=8192)
+
+    monkeypatch.setattr(legal_ir_semantic_metrics, "evaluate_complete_norm_payloads",
+                        lambda *_: pytest.fail("incompatible CUDA context arms reached scoring"))
+    with pytest.raises(_producer_owner.InvalidEvaluationArtifactError, match=diagnostic):
+        _compare_saved_cuda_context(panels, source_wire, rich_wire)
 
 
 def test_reviewed_llama_context_triplet_replays_the_same_three_rows(
