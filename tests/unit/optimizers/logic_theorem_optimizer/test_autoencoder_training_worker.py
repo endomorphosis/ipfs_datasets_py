@@ -16396,3 +16396,109 @@ def test_reviewed_llama_envelope_forward_uses_literal_index_without_injecting_to
     assert actual["generated_token_ids"] == [backend.tokenizer.bos_token_id, *token_ids]
     assert len(selected) == len(token_ids) and all(index is selected[0] for index in selected)
     assert backend.snapshot_checkpoint() == before
+
+
+def _compact_t5_incremental_case(tmp_path, architecture="encoder_decoder"):
+    inputs, _, target = _digest_omitted_small_generation_target()
+    fixture = _reviewed_local_loader_hf_fixture(
+        tmp_path, architecture, pristine_pair=True, target_codec=inputs.REVIEWED_DECODER_SOURCE_CONTEXT_SHARED_TARGET_CODEC,
+    )
+    backend, torch = fixture.backend, fixture.torch
+    backend.model.set_attn_implementation("eager")
+    with torch.no_grad():
+        for token in (backend.tokenizer.bos_token_id, backend.tokenizer.eos_token_id):
+            backend.model.get_output_embeddings().weight[token].zero_()
+    texts = ["An agency must act.", "A different clerk must file a record."]
+    ids = ["first", "second"]
+    arguments = [{"id": name, "source_text": text, "context": {"permitted": [], "retrieved": []}}
+                 for name, text in zip(ids, texts, strict=True)]
+    contexts = {"profile": inputs.REVIEWED_DECODER_SOURCE_PROFILE,
+        "selection_context": {"schema": "caller-known-interpretation-selection/v1",
+            "interpretation_id": target["interpretation_id"], "selection_mode": "identifier_only"},
+        "rows": [{"id": name, "unit_id": name, "governing_context": target["governing_context"],
+                  "source_binding": target["source_binding"]} for name in ids]}
+    prepared = inputs.prepare_reviewed_decoder_generation_inputs(arguments, source_contexts=contexts,
+        expected_source_contexts_sha256=hashlib.sha256(inputs._reviewed_wire(contexts)).hexdigest(),
+        tokenizer=backend.tokenizer, max_source_tokens=2048)
+    return fixture, prepared["records"], prepared["receipt"]["row_commitments"]
+
+
+def test_compact_t5_incremental_matches_full_prefix_and_owns_fresh_row_state(tmp_path):
+    fixture, records, commitments = _compact_t5_incremental_case(tmp_path)
+    backend = fixture.backend
+    entry = backend.snapshot_checkpoint()
+    options = dict(max_output_tokens=12, execution_guard=lambda: None, source_commitments=commitments)
+    expected = backend.generate_batch(records, **options)
+    observed, encoded = [], []
+    model_hook = backend.model.register_forward_pre_hook(
+        lambda _, args, kwargs: observed.append((kwargs["past_key_values"],
+            kwargs["decoder_input_ids"].shape[-1], kwargs.get("encoder_outputs"))), with_kwargs=True)
+    encoder_hook = backend.model.get_encoder().register_forward_pre_hook(lambda *args: encoded.append(True))
+    try:
+        actual = backend.generate_batch(records, generation_profile="builtin-compact-t5-incremental/v1", **options)
+    finally:
+        model_hook.remove()
+        encoder_hook.remove()
+    assert actual == expected
+    assert len(observed) == 22 and encoded == [True, True]
+    assert {width for _, width, _ in observed} == {1}
+    left, right = observed[:11], observed[11:]
+    assert left[0][0] is not right[0][0]
+    for calls in (left, right):
+        assert calls[0][2] is None
+        assert all(cache is calls[0][0] and encoded_state is calls[1][2]
+                   for cache, _, encoded_state in calls[1:])
+    assert backend.restored_checkpoint_matches(entry["model_state"], entry["optimizer_state"])
+
+
+def test_compact_t5_incremental_rejects_a_replaced_cache_and_keeps_checkpoint(tmp_path):
+    fixture, records, commitments = _compact_t5_incremental_case(tmp_path)
+    backend = fixture.backend
+    entry = backend.snapshot_checkpoint()
+
+    def replace_cache(_, args, output):
+        output.past_key_values = None
+
+    hook = backend.model.register_forward_hook(replace_cache)
+    try:
+        with pytest.raises(worker.TrainingJobValidationError, match="row-local cache"):
+            backend.generate_batch(records, max_output_tokens=12, execution_guard=lambda: None,
+                source_commitments=commitments, generation_profile="builtin-compact-t5-incremental/v1")
+    finally:
+        hook.remove()
+    assert backend.restored_checkpoint_matches(entry["model_state"], entry["optimizer_state"])
+
+
+def test_compact_t5_incremental_rejects_gpt2_before_forward(tmp_path):
+    fixture, records, commitments = _compact_t5_incremental_case(tmp_path, architecture="causal_lm")
+    backend = fixture.backend
+    hook = backend.model.register_forward_pre_hook(lambda *args: pytest.fail("GPT2 entered T5 decoding"))
+    try:
+        with pytest.raises(worker.TrainingJobValidationError, match="exact float32 eager encoder-decoder"):
+            backend.generate_batch(records, max_output_tokens=12, execution_guard=lambda: None,
+                source_commitments=commitments, generation_profile="builtin-compact-t5-incremental/v1")
+    finally:
+        hook.remove()
+
+
+def test_compact_t5_incremental_propagates_post_forward_refusal(tmp_path):
+    fixture, records, commitments = _compact_t5_incremental_case(tmp_path)
+    backend = fixture.backend
+    entry = backend.snapshot_checkpoint()
+    forwards = []
+    refusal = PermissionError("original compact inference caller stopped")
+
+    def guard():
+        if forwards:
+            raise refusal
+
+    hook = backend.model.register_forward_hook(lambda *_: forwards.append(True))
+    try:
+        with pytest.raises(PermissionError) as caught:
+            backend.generate_batch(records, max_output_tokens=12, execution_guard=guard,
+                source_commitments=commitments, generation_profile="builtin-compact-t5-incremental/v1")
+        assert caught.value is refusal
+    finally:
+        hook.remove()
+    assert forwards == [True]
+    assert backend.restored_checkpoint_matches(entry["model_state"], entry["optimizer_state"])

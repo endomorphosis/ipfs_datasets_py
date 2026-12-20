@@ -16466,3 +16466,19 @@ the archived predictions and did not fit a model or validate statutory
 meaning.
 
 [Scorer guide](../../../../docs/autoencoders/legal_original_text_roundtrip.md)
+
+### Add explicit incremental decoding for compact CUDA T5
+
+The compact source-only V12 route can select the row-local encoder and
+decoder cache through an explicit generation policy. Full-prefix decoding
+remains the default. The original request, producer callback and saved
+generation commitment agree on the selected policy. The runtime checks
+the complete source and decoder prefix in the cache and propagates guard
+refusals before returning a token. GPT2 cannot select the T5 cache profile.
+
+The focused CPU suites passed 92 cases on the original source and 91 after
+rebinding the current source-review dependency. An independent comparison on the
+retained compact T5 tensors matched all 259 next-token choices. Incremental
+logits differed by at most 4.65e-6 on those inputs. CUDA throughput and
+complete typed output still require a managed replay under the new source
+epoch.

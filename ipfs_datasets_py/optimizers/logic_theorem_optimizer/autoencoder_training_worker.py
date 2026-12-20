@@ -662,6 +662,8 @@ REVIEWED_DIGEST_OMITTED_WORKER_RECEIPT_SCHEMA = "reviewed-digest-omitted-decoder
 REVIEWED_DIGEST_OMITTED_TARGET_CODEC = "complete-reviewed-norm-digest-omitted-json/v1"
 REVIEWED_SOURCE_CONTEXT_SHARED_TARGET_CODEC = "complete-reviewed-norm-source-context-shared-json/v1"
 REVIEWED_COMPACT_CUDA_RUNTIME_PROFILE = "builtin-t5-gpt2-float32-cuda/v1"
+REVIEWED_COMPACT_T5_GENERATION_PROFILE = "builtin-compact-t5-incremental/v1"
+REVIEWED_COMPACT_T5_GENERATION_POLICY_SCHEMA = "reviewed-compact-t5-generation-policy/v1"
 REVIEWED_SOURCE_CONTEXT_SHARED_RECIPE_SCHEMA = "reviewed-local-source-context-shared-decoder-recipe/v1"
 REVIEWED_DIGEST_OMITTED_CHATML_PROFILE = "qwen2-chatml-digest-omitted-legal-ir/v1"
 REVIEWED_DIGEST_OMITTED_GENERATION_POLICY_SCHEMA = "reviewed-decoder-digest-omitted-generation-policy/v1"
@@ -4604,6 +4606,11 @@ class TorchReviewedDecoderBackend:
         shared_target = selected_codec == REVIEWED_SOURCE_CONTEXT_SHARED_TARGET_CODEC
         if shared_target and conditioning_profile != "raw-source-bos/v1":
             raise TrainingJobValidationError("source-context shared generation requires the original source-only conditioning")
+        compact_t5 = (type(generation_profile) is str
+                      and generation_profile == REVIEWED_COMPACT_T5_GENERATION_PROFILE)
+        if compact_t5 and (not shared_target or context_budget_profile is not None
+                           or _cuda_checkpoint_scope is not None):
+            raise TrainingJobValidationError("incremental T5 requires the source-only compact objective")
         if not shared_target and source_commitments is not None:
             raise TrainingJobValidationError("source commitments are specific to source-context shared generation")
         if terminal_profile is not None and (
@@ -4614,7 +4621,8 @@ class TorchReviewedDecoderBackend:
                 selected_codec == REVIEWED_DIGEST_OMITTED_TARGET_CODEC and self.model_profile == "builtin-qwen2-bfloat16/v1"):
             raise TrainingJobValidationError("generation codec and conditioning profile differ")
         if (type(generation_profile) is not str or generation_profile not in
-                (_LLAMA_CACHE_GENERATION_PROFILES | {"full-prefix/v1", "builtin-qwen2-dynamic-kv/v1"})):
+                (_LLAMA_CACHE_GENERATION_PROFILES | {"full-prefix/v1", "builtin-qwen2-dynamic-kv/v1",
+                                                     REVIEWED_COMPACT_T5_GENERATION_PROFILE})):
             raise TrainingJobValidationError("closed explicit generation profile required")
         if (type(conditioning_profile) is not str or conditioning_profile not in
                 (_REVIEWED_LLAMA_CHATML_PROFILES | _REVIEWED_QWEN2_CHATML_PROFILES |
@@ -4735,6 +4743,17 @@ class TorchReviewedDecoderBackend:
             type(model_owner).__module__ == "transformers.models.qwen2.modeling_qwen2" and
             type(model_owner).__qualname__ == "Qwen2ForCausalLM")
         projected_model = llama_model or qwen2_model
+        if compact_t5:
+            from transformers.models.t5.modeling_t5 import T5ForConditionalGeneration
+            try:
+                from transformers.cache_utils import DynamicCache, DynamicLayer, EncoderDecoderCache
+                from transformers.modeling_outputs import BaseModelOutput
+            except ImportError as error:
+                raise TrainingJobValidationError("incremental T5 requires the encoder-decoder cache interface") from error
+            if (type(model_owner) is not T5ForConditionalGeneration or self.architecture != "encoder_decoder"
+                    or next(model_owner.parameters()).dtype != torch.float32
+                    or getattr(model_owner.config, "_attn_implementation", None) != "eager"):
+                raise TrainingJobValidationError("incremental T5 requires the exact float32 eager encoder-decoder")
 
         def exact_generation_device():
             device = next(model_owner.parameters()).device
@@ -4765,6 +4784,29 @@ class TorchReviewedDecoderBackend:
             query_identifiers = {row[key] for row in owned for key in ("id", "unit_id")}
             input_offset = 1 if chatml else 0
             framed_sources = {}
+            if compact_t5:
+                config = configuration["model_config"]
+                t5_layers, t5_heads, t5_width, t5_hidden = (
+                    config.get(key) for key in ("num_decoder_layers", "num_heads", "d_kv", "d_model"))
+                if any(type(value) is not int or value <= 0
+                       for value in (t5_layers, t5_heads, t5_width, t5_hidden)):
+                    raise TrainingJobValidationError("incremental T5 requires complete configured cache dimensions")
+
+                def check_t5_cache(output, cache, self_cache, cross_cache, source_tokens, decoder_tokens):
+                    if (getattr(output, "past_key_values", None) is not cache
+                            or cache.self_attention_cache is not self_cache
+                            or cache.cross_attention_cache is not cross_cache
+                            or cache.is_updated != dict.fromkeys(range(t5_layers), True)):
+                        raise TrainingJobValidationError("incremental T5 replaced its row-local cache")
+                    for state, tokens in ((self_cache, decoder_tokens), (cross_cache, source_tokens)):
+                        if (state.offloading is not False or len(state.layers) != t5_layers
+                                or any(type(layer) is not DynamicLayer or layer.is_initialized is not True
+                                       or any(not torch.is_tensor(value) or value.device != device
+                                              or value.dtype != torch.float32
+                                              or tuple(value.shape) != (1, t5_heads, tokens, t5_width)
+                                              for value in (layer.keys, layer.values))
+                                       for layer in state.layers)):
+                            raise TrainingJobValidationError("incremental T5 cache does not cover the full row prefix")
             if cached_llama:
                 import transformers
                 from transformers.cache_utils import DynamicCache
@@ -4996,6 +5038,7 @@ class TorchReviewedDecoderBackend:
                 for index, (row, outgoing_prefix) in enumerate(zip(owned, outgoing_prefixes, strict=True)):
                     source = framed_sources[row["id"]] if chatml else row["source_token_ids"]
                     generated = [bos]
+                    t5_encoder = None
                     prefill_tokens, decode_started = 0, False
                     envelope_state = envelope_initial_state
                     generation_started = time.monotonic() if max_generation_seconds is not None else None
@@ -5042,13 +5085,26 @@ class TorchReviewedDecoderBackend:
                                     "position_ids": torch.arange(prior_tokens, len(source) + len(generated) - input_offset,
                                         dtype=torch.long, device=device).unsqueeze(0),
                                     "past_key_values": cache, "use_cache": True}
+                        elif compact_t5:
+                            if first_forward:
+                                t5_self_cache, t5_cross_cache = DynamicCache(), DynamicCache()
+                                t5_cache = EncoderDecoderCache(t5_self_cache, t5_cross_cache)
+                                source_ids = torch.tensor([source], dtype=torch.long, device=device)
+                                t5_mask = torch.ones_like(source_ids)
+                                arguments = {"input_ids": source_ids}
+                            else:
+                                if t5_encoder.last_hidden_state._version != t5_encoder_version:
+                                    raise TrainingJobValidationError("incremental T5 encoder state changed within the row")
+                                arguments = {"encoder_outputs": t5_encoder}
+                            arguments.update(attention_mask=t5_mask, past_key_values=t5_cache, use_cache=True)
                         else:
                             input_ids = torch.tensor([source if self.architecture == "encoder_decoder" else source + generated[input_offset:]],
                                                      dtype=torch.long, device=device)
                             arguments = {"input_ids": input_ids, "attention_mask": torch.ones_like(input_ids)}
                         if not chunked_first:
                             if self.architecture == "encoder_decoder":
-                                arguments["decoder_input_ids"] = torch.tensor([generated], dtype=torch.long, device=device)
+                                prefix = generated[-1:] if compact_t5 else generated
+                                arguments["decoder_input_ids"] = torch.tensor([prefix], dtype=torch.long, device=device)
                             if projected_model:
                                 # Keep only the next-token position's logits.
                                 arguments["logits_to_keep"] = 1
@@ -5077,15 +5133,29 @@ class TorchReviewedDecoderBackend:
                                 raise TrainingJobValidationError("native cached Llama producer replaced owned cache")
                             cache_tokens = len(source) + len(generated) - input_offset
                             check_cache(cache, cache_tokens)
+                        if compact_t5:
+                            check_t5_cache(output, t5_cache, t5_self_cache, t5_cross_cache,
+                                           len(source), len(generated))
+                            hidden = getattr(output, "encoder_last_hidden_state", None)
+                            if first_forward:
+                                if (not torch.is_tensor(hidden) or hidden.device != device
+                                        or hidden.dtype != torch.float32 or tuple(hidden.shape) != (1, len(source), t5_hidden)):
+                                    raise TrainingJobValidationError("incremental T5 requires the full source encoder state")
+                                t5_encoder = BaseModelOutput(last_hidden_state=hidden)
+                                t5_encoder_version = hidden._version
+                            elif hidden is not t5_encoder.last_hidden_state or hidden._version != t5_encoder_version:
+                                raise TrainingJobValidationError("incremental T5 encoder state changed within the row")
                         logits = getattr(output, "logits", None)
                         del output
-                        positions = (1 if projected_model else len(generated) if self.architecture == "encoder_decoder"
+                        positions = (1 if projected_model or compact_t5 else len(generated) if self.architecture == "encoder_decoder"
                                      else len(source) + len(generated))
                         if (not torch.is_tensor(logits) or not torch.is_floating_point(logits)
                                 or logits.device != device or tuple(logits.shape) != (1, positions,
                                     configuration["model_config"]["vocab_size"] if qwen2_model else vocab)
                                 or not bool(torch.isfinite(logits).all())):
-                            raise TrainingJobValidationError("finite last-position Llama logits with exact vocabulary required" if llama_model else
+                            raise TrainingJobValidationError(
+                                "finite last-position Llama logits with exact vocabulary required" if llama_model else
+                                "finite incremental T5 logits with exact vocabulary required" if compact_t5 else
                                 "finite full-prefix generation logits with exact vocabulary required")
                         terminal_eos = False
                         terminal_text = None
@@ -5258,6 +5328,15 @@ def _reviewed_decoder_codec_terminal_body(model_wire, *, target_codec, terminal_
 
 def _reviewed_decoder_generation_policy(value):
     """Closed opt-in inference DATA, never execution or legal-use authority."""
+    if type(value) is dict and value.get("schema") == REVIEWED_COMPACT_T5_GENERATION_POLICY_SCHEMA:
+        if (set(value) != {"schema", "generation_profile", "conditioning_profile", "max_generation_seconds"}
+                or type(value["generation_profile"]) is not str
+                or value["generation_profile"] != REVIEWED_COMPACT_T5_GENERATION_PROFILE
+                or type(value["conditioning_profile"]) is not str
+                or value["conditioning_profile"] != "raw-source-bos/v1"
+                or value["max_generation_seconds"] is not None):
+            raise TrainingJobValidationError("closed compact T5 generation policy required")
+        return _parse_json(_json_bytes(value))
     if type(value) is dict and value.get("schema") == REVIEWED_DIGEST_OMITTED_TERMINAL_POLICY_SCHEMA:
         fields = {"schema", "generation_profile", "conditioning_profile", "max_generation_seconds",
                   "context_budget_profile", "target_codec", "terminal_profile"}
@@ -5423,6 +5502,8 @@ def _make_reviewed_decoder_source_producer(runtime, *, binding, rows, split_mani
     digest_omitted = _target_codec == REVIEWED_DIGEST_OMITTED_TARGET_CODEC
     shared_target = _target_codec == REVIEWED_SOURCE_CONTEXT_SHARED_TARGET_CODEC
     generation_copy = None if generation_policy is None else _reviewed_decoder_generation_policy(generation_policy)
+    compact_t5 = (generation_copy is not None
+                  and generation_copy["schema"] == REVIEWED_COMPACT_T5_GENERATION_POLICY_SCHEMA)
     need((generation_copy is not None and generation_copy["schema"] in {REVIEWED_DIGEST_OMITTED_GENERATION_POLICY_SCHEMA, REVIEWED_DIGEST_OMITTED_TERMINAL_POLICY_SCHEMA}) == digest_omitted,
          "explicit matching producer codec and generation policy required")
     qwen2_generation = generation_copy is not None and generation_copy["schema"] in {"reviewed-decoder-generation-policy/v2", REVIEWED_DIGEST_OMITTED_GENERATION_POLICY_SCHEMA, REVIEWED_DIGEST_OMITTED_TERMINAL_POLICY_SCHEMA}
@@ -5495,9 +5576,15 @@ def _make_reviewed_decoder_source_producer(runtime, *, binding, rows, split_mani
     if shared_target:
         need(_admission_version == "v3" and query_bound and checkpoint_anchor is not None
              and allow_heldout_evaluation is True and context_profile is None
-             and context_transport == "plain_json_v1" and generation_copy is None,
+             and context_transport == "plain_json_v1" and (generation_copy is None or compact_t5),
              "source-context shared generation requires exact V5 checkpoint and source-only held-out replay")
     cuda_checkpoint_job = runtime._loaded_cuda_job_sha256
+    if compact_t5:
+        need(shared_target and cuda_checkpoint_job is not None
+             and type(backend) is TorchReviewedDecoderBackend and backend.architecture == "encoder_decoder"
+             and type(backend.model).__module__ == "transformers.models.t5.modeling_t5"
+             and type(backend.model).__qualname__ == "T5ForConditionalGeneration",
+             "incremental T5 requires the exact owned compact CUDA encoder-decoder")
     if cuda_checkpoint_job is not None:
         need(cuda_checkpoint_phase is None and runtime._loaded_cuda_checkpoint_scope is None
              and shared_target and type(backend) is TorchReviewedDecoderBackend
@@ -5545,7 +5632,7 @@ def _make_reviewed_decoder_source_producer(runtime, *, binding, rows, split_mani
              "fitted Llama generation requires an optimizer step in the loaded pair")
     if fitted_llama or cuda_checkpoint:
         optimizer_state_limit = TorchReviewedDecoderBackend._checkpoint_byte_limit(backend, optimizer=True)
-    if generation_copy is not None:
+    if generation_copy is not None and not compact_t5:
         need(type(backend) is TorchReviewedDecoderBackend and backend.architecture == "causal_lm"
              and type(backend.model).__module__ == ("transformers.models.qwen2.modeling_qwen2" if qwen2_generation else "transformers.models.llama.modeling_llama")
              and type(backend.model).__qualname__ == ("Qwen2ForCausalLM" if qwen2_generation else "LlamaForCausalLM")
@@ -5679,7 +5766,9 @@ def _make_reviewed_decoder_source_producer(runtime, *, binding, rows, split_mani
         "operation": operation, "training_requested": False, "restore_requested": False}
     if admission_profile is not None:
         observation["admission_profile"] = policy["admission_profile"] = admission_profile
-    if generation_copy is not None:
+    if compact_t5:
+        policy["generation_policy"] = generation_copy
+    elif generation_copy is not None:
         observation["schema"] = "reviewed-decoder-source-producer-observation/v4" if qwen2_generation else "reviewed-decoder-source-producer-observation/v3"
         policy.update(schema="reviewed-decoder-source-producer-policy/v4" if qwen2_generation else "reviewed-decoder-source-producer-policy/v3", generation_policy=generation_copy)
         if qwen2_generation:

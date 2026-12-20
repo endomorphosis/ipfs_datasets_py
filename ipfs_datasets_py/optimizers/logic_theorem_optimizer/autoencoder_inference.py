@@ -1167,6 +1167,8 @@ def _check_v12_compact_cuda_checkpoint(request, spec):
             or ("is_encoder_decoder" in config
                 and config["is_encoder_decoder"] is not (architecture == "encoder_decoder"))):
         raise ValueError("v12 CUDA requires the pinned compact T5/GPT2 float32 recipe and configuration")
+    if "generation_policy" in request and model_type != "t5":
+        raise ValueError("incremental T5 requires the pinned compact T5 recipe and configuration")
 
     parent = worker._parse_json(worker._reviewed_decoder_artifact(
         spec.parent_checkpoint_artifact, limit=worker.MAX_REVIEWED_DECODER_STATE_BYTES))
@@ -1325,7 +1327,7 @@ def _check_source_bound_asset_policy(request, spec, policy):
             max_source_tokens=request["max_source_tokens"], max_output_tokens=request["max_output_tokens"],
             operation=request["operation"], training_requested=False, restore_requested=False,
             admission_profile=request["admission_profile"])
-        if smollm2:
+        if "generation_policy" in request:
             expected["generation_policy"] = request["generation_policy"]
         if fitted_llama or cuda:
             expected.update(checkpoint_job_sha256=spec.canonical_sha256,
@@ -2023,7 +2025,7 @@ def _check_source_bound_evaluation_outputs(cycle, request, outputs, *, physical_
     policy_keys = {"schema", "backend_identity", "assets", "model_checkpoint", "optimizer_checkpoint",
         "source_contexts_sha256", "admission_inputs_sha256", "max_source_tokens", "max_output_tokens",
         "operation", "training_requested", "restore_requested", "admission_profile"}
-    if smollm2:
+    if "generation_policy" in request:
         policy_keys.add("generation_policy")
     if smollm2 and (not pristine or cuda):
         policy_keys.update({"checkpoint_job_sha256", "optimizer_state_byte_limit"})
@@ -2480,7 +2482,9 @@ def _read_reviewed_evaluation_request(request_artifact):
     mixed_admission = value["schema"] in ("reviewed-source-evaluation-request/v3", "reviewed-source-evaluation-request/v4", "reviewed-source-evaluation-request/v5", "reviewed-source-evaluation-request/v6", "reviewed-source-evaluation-request/v7", "reviewed-source-evaluation-request/v8", "reviewed-source-evaluation-request/v9", "reviewed-source-evaluation-request/v10", REVIEWED_DIGEST_OMITTED_EVALUATION_REQUEST_SCHEMA)
     explicit_runtime = value["schema"] in ("reviewed-source-evaluation-request/v5", "reviewed-source-evaluation-request/v6", "reviewed-source-evaluation-request/v7", "reviewed-source-evaluation-request/v8", "reviewed-source-evaluation-request/v9", "reviewed-source-evaluation-request/v10", REVIEWED_DIGEST_OMITTED_EVALUATION_REQUEST_SCHEMA)
     explicit_generation = value["schema"] in ("reviewed-source-evaluation-request/v7", "reviewed-source-evaluation-request/v8", "reviewed-source-evaluation-request/v9", "reviewed-source-evaluation-request/v10", REVIEWED_DIGEST_OMITTED_EVALUATION_REQUEST_SCHEMA)
-    if explicit_generation or smollm2:
+    compact_generation = (value["schema"] == REVIEWED_SOURCE_BOUND_EVALUATION_REQUEST_SCHEMA
+                          and "generation_policy" in value)
+    if explicit_generation or smollm2 or compact_generation:
         fields.add("generation_policy")
     if explicit_runtime or source_bound:
         fields.add("runtime_profile")
@@ -2523,6 +2527,10 @@ def _read_reviewed_evaluation_request(request_artifact):
             or value["admission_profile"] != worker.REVIEWED_MIXED_ADMISSION_PROFILE):
         raise ValueError("explicit mixed-sort admission V3 request profile required")
     compact_cuda = value.get("runtime_profile") == _V12_COMPACT_CUDA_RUNTIME_PROFILE
+    if compact_generation and (
+            not compact_cuda or worker._reviewed_decoder_generation_policy(value["generation_policy"])["schema"]
+            != worker.REVIEWED_COMPACT_T5_GENERATION_POLICY_SCHEMA):
+        raise ValueError("compact T5 generation policy requires an explicit V12 CUDA request")
     if source_bound:
         if cuda:
             runtime_profiles = (worker.REVIEWED_SMOLLM2_135M_CUDA_OPTIMIZER_PROFILE,)
