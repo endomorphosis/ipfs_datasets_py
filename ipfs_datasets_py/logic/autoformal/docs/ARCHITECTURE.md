@@ -1878,6 +1878,11 @@ graph identity and structured retrieval the same definition selection.
 Declared norm uses retain their independent review evidence. The derived
 link carries no additional evidence and grants no authority.
 
+When an original official context explicitly names governing definitions,
+bound norm preparation requires that exact set of source occurrences to
+match the selected typed uses. The check covers normative uses and nested
+definition bodies. Generic definition references may supply background.
+
 The reviewed graph adapter emits each nested application once from the
 dependent definition’s IR. It identifies both ASTs and the admission
 record without issuing a new review record. Structural containment runs

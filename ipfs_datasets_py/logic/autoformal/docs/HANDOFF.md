@@ -12187,6 +12187,14 @@ view. It retains complete official contexts. Resolving an unavailable
 context requires a distinct complete context reference in the signed
 binding and preserves the existing references. A replacement citation
 under the same purpose requires a new signed declaration.
+
+An existing official context that explicitly names governing definitions
+must match every typed governing occurrence in the unit, including
+definitions used inside another definition. A signed fictional context
+that named only one of two typed parents previously passed bound
+preparation. The regression also checks that the complete context
+preserves both definition-use edges in the reviewed graph.
+
 The existing mixed-sort admission still requires separate signed
 meaning and permitted uses. The official Title 10 cohort remains
 pending independent decisions about governing edition, applicability,
