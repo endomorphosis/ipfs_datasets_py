@@ -17135,3 +17135,15 @@ fixtures. The managed training profile requires CUDA device identity, native
 BF16 and an admitted GPU budget. All 28 local policy tests passed, including
 CPU training refusal and lost admission. See the source-span consumer guide
 for both input contracts and the catalog for receipt-backed evidence.
+
+### Keep each exception alternative visible
+
+The typed compiler now preserves each declared alternative in a supported
+disjunctive exception. A supplied vocabulary entry for the whole clause
+cannot hide its connective. Conjunctive exceptions and unresolved
+alternatives withhold the affected rule. Explicit partial mode can retain
+independent rules and records the omission. Quoted connectives retain their
+literal text. Projection v42 has a separate configuration identity, and
+previous receipts retain their original version. Three controls reproduced the
+old behavior. All 1,846 final local compiler, renderer and parser cases passed.
+The evidence concerns the controlled source projection and reconstruction.

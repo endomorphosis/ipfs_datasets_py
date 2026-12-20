@@ -42616,6 +42616,17 @@
       "root": "artifact_workspace",
       "scope": "LIR-07, LIR-20 and LIR-21. Historical review transport, typed condition and citation scope, and matched V16 compact CUDA treatment. Local software fixtures.",
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "evidence_ordinal": 779,
+      "id": "legalir-explicit-exception-operands-20261220",
+      "observed_bytes": 3716,
+      "observed_sha256": "079bdce3108f38882b69a10c8d2f687b4820637481fd1696502d99c988f88e64",
+      "path": "/home/barberb/codex-recovery/2026-12-16/phase36-exception-connectives-4a7aa939-e8VgvufI/qualification.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "LIR-07 and LIR-23. Flat condition and exception connective semantics, exact source rule binding, and partial output. Local software fixtures.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
     }
   ]
 }

@@ -1404,14 +1404,14 @@ statutory use and proof eligibility to the independent review path.
 ## Preserve role order and clause boundaries
 
 For LIR-07 and LIR-23 the [typed compiler](../../legal_ir/canonical_compiler.py)
-uses projection revision v19. Ordered words distinguish an actor or
+uses projection revision v42. Ordered words distinguish an actor or
 object from a permutation with the same vocabulary. The flat profile
 declines coordinated participants and detected multiple predicates
 under one modal when it cannot preserve their roles. It can retain an
 exact institutional name or quoted document title. Approximate lexical
 matching elsewhere remains a heuristic.
 
-Projection v19 retains the earlier citation checks. It takes the verb
+The compiler retains the earlier citation checks. It takes the verb
 and counted direct object from the complete action after separating
 recognized time qualifiers. For “file at least 2 reports within 10 days”,
 the vocabulary must express the verb and the full phrase “at least 2
@@ -1428,6 +1428,14 @@ extraction must reproduce the original records. This matters when an
 exception is also inside the parser span of a condition. If a unique
 reading cannot be recovered, strict compilation abstains. Explicit
 partial output must disclose the unsupported meaning.
+
+The flat profile supports conjunctive conditions and disjunctive
+exceptions. It retains each declared alternative in `unless A or B`.
+An opaque vocabulary entry for the whole phrase cannot replace those
+alternatives. `Unless A and B` requires conjunctive exception scope, so
+the compiler withholds that rule and reports
+`typed_deontic.unrepresented_exception_connective`. Quoted words such as
+`or` inside a literal title remain part of the title.
 
 An attached scope limit can follow the action, as in ‘file notice to the
 extent practicable’. The compiler and renderer withhold the flat rule
