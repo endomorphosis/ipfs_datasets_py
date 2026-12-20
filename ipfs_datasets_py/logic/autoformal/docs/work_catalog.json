@@ -11841,7 +11841,7 @@
       "successor_evidence_id": "parent-shared-native-20261020-01"
     }
   ],
-  "last_updated_at_utc": "2026-12-20T10:57:18Z",
+  "last_updated_at_utc": "2026-12-20T16:18:53Z",
   "limits": [
     "Selected current owners and selected evidence references; a curated navigation catalog, not an exhaustive audit or a second task board.",
     "Recorded hashes are historical observations. Check validates explicit paths/APIs, not numerical qualification.",
@@ -42703,6 +42703,17 @@
       "required_for_catalog_check": false,
       "root": "artifact_workspace",
       "scope": "LIR-02, LIR-14, LIR-20 and LIR-23. Native report output bounds, direct source-role spans, fixed-vector reference isolation and original evaluation readback.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "evidence_ordinal": 787,
+      "id": "legalir-pinned-v16-capacity-and-current-proof-feedback-20261220",
+      "observed_bytes": 2185,
+      "observed_sha256": "be892df06f7989c725627e83cee8e7200badb4fd0b60a00cca3895855da05fd0",
+      "path": "/home/barberb/codex-recovery/2026-12-16/phase5-v16-pinned-train-capacity-e915-Tc5qptxp/publication/engineering-qualification.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "LIR-20, LIR-22 and LIR-23. Exact retained CUDA prompt preparation and current proof-feedback software controls.",
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
     }
   ]

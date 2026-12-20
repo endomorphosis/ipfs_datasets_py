@@ -246,7 +246,59 @@ def _read_reviewed_artifact(artifact, *, limit=None):
         reference, limit=inference.REVIEWED_EVALUATION_OUTPUT_LIMIT if limit is None else limit))
 
 
-def _measure_reviewed_cuda_reference_capacity(request):
+def _pinned_v16_train_arguments(request, references, arguments_artifact, policy_artifact):
+    """Bind saved target-free arguments to the original selected TRAIN policy."""
+    from ipfs_datasets_py.logic.autoformal import training_cycle_inputs as inputs
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_inference as inference
+
+    arguments = _read_reviewed_artifact(arguments_artifact, limit=inputs.MAX_REVIEWED_ARTIFACT_BYTES)
+    policy = _read_reviewed_artifact(policy_artifact, limit=64 * 1024)
+    train = request["training_context"]
+    inference._check_reviewed_context_transport_policy(train, policy)
+    sources = [{key: row[key] for key in ("id", "source_text")} for row in references]
+    require(type(arguments) is list and len(arguments) == len(sources)
+            and all(type(argument) is dict and set(argument) == {"id", "source_text", "context"}
+                    and all(argument[key] == source[key] for key in source)
+                    and type(argument["context"]) is dict
+                    and set(argument["context"]) == {"permitted", "retrieved"}
+                    and argument["context"]["permitted"] == []
+                    and type(argument["context"]["retrieved"]) is list
+                    and bool(argument["context"]["retrieved"])
+                    for argument, source in zip(arguments, sources, strict=True)),
+            "pinned TRAIN context requires the original ordered held-out source arguments")
+
+    def wire_sha(value):
+        return hashlib.sha256(inputs._reviewed_wire(value)).hexdigest()
+
+    population = [{key: row[key] for key in ("id", "context")} for row in arguments]
+    manifest = _read_reviewed_artifact(request["split_manifest_artifact"], limit=inputs.MAX_REVIEWED_ARTIFACT_BYTES)
+    context_roles = {"legal_structured_retrieval.py", "legal_joint_retrieval.py", "legal_formula_codec.py",
+        "legal_ir_grammar_decoder.py", "legal_ir_evaluation_artifacts.py", "canonical_contracts.py"}
+    context_pins = {Path(name).name: sha for name, sha in request["lifecycle_source_sha256"].items()
+                    if Path(name).name in context_roles}
+    expected = {
+        "operation": request["operation"], "context_profile": train["profile"],
+        "context_inputs_sha256": train["context_inputs_sha256"],
+        "context_record_population_sha256": wire_sha(population),
+        "query_source_population_sha256": wire_sha(sources), "split_manifest_sha256": wire_sha(manifest),
+        "training_admission_inputs_sha256": inference._reviewed_context_policy_admission_sha256(train),
+        "context_source_sha256": context_pins,
+        "max_source_tokens": request["max_source_tokens"], "max_output_tokens": request["max_output_tokens"],
+        "training_requested": False, "heldout_requested": True,
+    }
+    require(set(context_pins) == context_roles
+            and all(inputs._reviewed_wire(policy.get(key)) == inputs._reviewed_wire(value)
+                    for key, value in expected.items()),
+            "pinned TRAIN policy differs from the selected request or exact saved arguments")
+    return arguments, {
+        "arguments_artifact": arguments_artifact, "policy_artifact": policy_artifact,
+        "context_records_sha256": expected["context_record_population_sha256"],
+        **inference._reviewed_context_projection(train),
+    }
+
+
+def _measure_reviewed_cuda_reference_capacity(request, *, train_arguments_artifact=None,
+                                              train_context_policy_artifact=None):
     from ipfs_datasets_py.logic.autoformal import training_cycle_inputs as inputs
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_inference as inference
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_training_worker as worker
@@ -259,6 +311,10 @@ def _measure_reviewed_cuda_reference_capacity(request):
             and target_codec == inputs.REVIEWED_DECODER_TARGET_CODEC,
             "reviewed V15 or V16 CUDA request with the complete target codec required")
     source_only = scope == "v15"
+    if (train_arguments_artifact is None) != (train_context_policy_artifact is None):
+        raise ValueError("pinned TRAIN arguments and parent context policy are both required")
+    if source_only and train_arguments_artifact is not None:
+        raise ValueError("pinned TRAIN arguments require a V16 request")
     assets = request["assets"]
     config = _read_reviewed_artifact(assets["model_config_artifact"], limit=1024**2)
     token_keys = ("vocab_size", "bos_token_id", "eos_token_id")
@@ -278,28 +334,44 @@ def _measure_reviewed_cuda_reference_capacity(request):
             "complete ordered reviewed reference rows required")
     require(type(exposure) is list and len(exposure) == len(references),
             "complete ordered held-out exposure population required")
-    arguments = [{"id": row["id"], "source_text": row["source_text"],
-                  "context": {"permitted": [], "retrieved": []}} for row in references]
-    # Measure at the existing transport ceiling. The report compares lengths
-    # with the selected limits without truncating rows that exceed them.
-    prepared = inputs.prepare_reviewed_decoder_generation_inputs(
-        arguments, source_contexts=contexts,
-        expected_source_contexts_sha256=hashlib.sha256(inputs._reviewed_wire(contexts)).hexdigest(),
-        tokenizer=tokenizer, max_source_tokens=65536)
+    prepare_options = {
+        "source_contexts": contexts,
+        "expected_source_contexts_sha256": hashlib.sha256(inputs._reviewed_wire(contexts)).hexdigest(),
+        "tokenizer": tokenizer, "max_source_tokens": 65536,
+    }
+    # Measure at the transport ceiling without truncating a source that
+    # exceeds the selected request's source-token budget.
+    train_context = None
+    prompt_scope = "source_only_chatml" if source_only else "requires_replayed_train_context"
+    if train_arguments_artifact is None:
+        arguments = [{"id": row["id"], "source_text": row["source_text"],
+                      "context": {"permitted": [], "retrieved": []}} for row in references]
+        prepared = inputs.prepare_reviewed_decoder_generation_inputs(arguments, **prepare_options)
+    else:
+        arguments, train_context = _pinned_v16_train_arguments(
+            request, references, train_arguments_artifact, train_context_policy_artifact)
+        projection = train_context.get("context_projection")
+        prepared = inputs.prepare_reviewed_decoder_context_generation_inputs(
+            arguments, **prepare_options,
+            expected_context_records_sha256=train_context["context_records_sha256"],
+            context_transport=request["training_context"]["transport"], context_projection=projection)
+        require(inference._reviewed_context_projection(prepared["receipt"])
+                == inference._reviewed_context_projection(request["training_context"]),
+                "independently selected source-exemplar projection differs from the prepared arguments")
+        prompt_scope = "pinned_source_exemplar_chatml" if projection else "pinned_full_train_chatml"
     contract = prepared["receipt"]["tokenizer_contract"]
-    if source_only:
+    measure_prompt = source_only or train_context is not None
+    prompt_counts = [None] * len(references)
+    if measure_prompt:
         framing = SimpleNamespace(tokenizer=tokenizer, target_codec=target_codec)
         prompt_counts = [len(worker.TorchReviewedDecoderBackend._chatml_frame(
             framing, row["source_wire"], request["generation_policy"]["conditioning_profile"], contract))
             for row in prepared["records"]]
-    else:
-        # The source-only wire cannot stand in for the separately replayed
-        # TRAIN context, including the compact projection of that context.
-        prompt_counts = [None] * len(references)
     budget = request["max_output_tokens"]
     measured = []
-    for reference, record, context, declaration, prompt in zip(
-            references, prepared["records"], contexts["rows"], exposure, prompt_counts, strict=True):
+    for reference, record, context, declaration, prompt, row_receipt in zip(
+            references, prepared["records"], contexts["rows"], exposure, prompt_counts,
+            prepared["receipt"]["row_commitments"], strict=True):
         target = reference["canonical_ir"]
         require(_complete_norm_payload_shape(target), "complete reviewed norm reference required")
         require(reference["unit_id"] == record["unit_id"]
@@ -317,18 +389,20 @@ def _measure_reviewed_cuda_reference_capacity(request):
         body = inputs._reviewed_wire(target)
         count = len(inputs._reviewed_decoder_tokens(tokenizer, body.decode("utf-8"),
             contract, inputs.MAX_REVIEWED_ARTIFACT_BYTES, "complete reference"))
-        source_count = len(record["source_token_ids"]) if source_only else None
+        source_count = len(record["source_token_ids"]) if measure_prompt else None
         reference_positions = prompt + count - 1 if prompt is not None else None
         reserved_positions = prompt + budget - 1 if prompt is not None else None
         measured.append({"id": reference["id"], "unit_id": reference["unit_id"],
             "complete_reference_sha256": hashlib.sha256(body).hexdigest(),
             "reference_tokens_including_bos_eos": count, "fits_output_budget": count <= budget,
             "source_tokens_including_bos_eos": source_count,
-            "fits_source_budget": source_count <= request["max_source_tokens"] if source_only else None,
+            "fits_source_budget": source_count <= request["max_source_tokens"] if measure_prompt else None,
             "prompt_tokens": prompt, "context_positions_for_reference": reference_positions,
             "context_positions_for_selected_output_budget": reserved_positions,
-            "fits_reference_in_context": reference_positions <= position_budget if source_only else None,
-            "fits_output_budget_in_context": reserved_positions <= position_budget if source_only else None,
+            "fits_reference_in_context": reference_positions <= position_budget if measure_prompt else None,
+            "fits_output_budget_in_context": reserved_positions <= position_budget if measure_prompt else None,
+            **({"context_tokens_including_bos_eos": row_receipt["context_tokens_including_bos_eos"]}
+               if train_context is not None else {}),
         })
     return {
         "request_schema": request["schema"], "target_codec": target_codec,
@@ -340,21 +414,25 @@ def _measure_reviewed_cuda_reference_capacity(request):
         "output_budget_includes_bos_eos": True, "reference_count": len(measured),
         "reference_fits_output_budget_count": sum(row["fits_output_budget"] for row in measured),
         "minimum_output_tokens_for_population": max(row["reference_tokens_including_bos_eos"] for row in measured),
-        "maximum_common_output_tokens_in_context": max(0, position_budget - max(prompt_counts) + 1) if source_only else None,
-        "prompt_scope": "source_only_chatml" if source_only else "requires_replayed_train_context",
+        "maximum_common_output_tokens_in_context": max(0, position_budget - max(prompt_counts) + 1) if measure_prompt else None,
+        "prompt_scope": prompt_scope,
+        **({"train_context": train_context, "context_use_permission_verified": False}
+           if train_context is not None else {}),
         "rows": measured, "model_execution_performed": False, "training_executed": False,
         "current_admission_replayed": False,
     }
 
 
-def audit_reviewed_cuda_reference_capacity(request_artifact):
-    """Measure a selected V15/V16 request's full references before dispatch."""
+def audit_reviewed_cuda_reference_capacity(request_artifact, *, train_arguments_artifact=None,
+                                            train_context_policy_artifact=None):
+    """Measure selected references and optionally the saved V16 TRAIN frames."""
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_inference as inference
 
     _, _, request = inference._read_reviewed_evaluation_request(request_artifact)
     return {"schema": "reviewed-cuda-reference-capacity-preflight/v1", "request_artifact": request_artifact,
             "decoder_checkpoint_sha256": request["assets"]["model_checkpoint"]["sha256"],
-            **_measure_reviewed_cuda_reference_capacity(request)}
+            **_measure_reviewed_cuda_reference_capacity(request, train_arguments_artifact=train_arguments_artifact,
+                                                       train_context_policy_artifact=train_context_policy_artifact)}
 
 
 def _read_completed_reviewed_v12(request_artifact, parent_artifact):
@@ -572,6 +650,10 @@ def main():
     selection.add_argument("--reviewed-cuda-request", type=Path,
                            help="preflight a pinned V15/V16 request without model execution")
     parser.add_argument("--request-sha256")
+    parser.add_argument("--train-arguments", type=Path)
+    parser.add_argument("--train-arguments-sha256")
+    parser.add_argument("--train-context-policy", type=Path)
+    parser.add_argument("--train-context-policy-sha256")
     parser.add_argument("--parent-receipt", type=Path)
     parser.add_argument("--parent-sha256")
     parser.add_argument("--after-reviewed-v12-request", type=Path)
@@ -595,6 +677,17 @@ def main():
     after = (args.after_reviewed_v12_request, args.after_request_sha256,
              args.after_parent_receipt, args.after_parent_sha256)
     paired = any(value is not None for value in after)
+    train = (args.train_arguments, args.train_arguments_sha256,
+             args.train_context_policy, args.train_context_policy_sha256)
+    train_options = {}
+    if any(value is not None for value in train):
+        if (args.reviewed_cuda_request is None or any(value is None for value in train)
+                or not all(map(valid_sha256, train[1::2]))):
+            parser.error("CUDA TRAIN preflight requires both independently pinned artifacts")
+        train_options = {
+            "train_arguments_artifact": pinned(*train[:2]),
+            "train_context_policy_artifact": pinned(*train[2:]),
+        }
     if args.reviewed_v12_request is not None:
         before_pins = pinned_pair(args.reviewed_v12_request, args.request_sha256,
                                   args.parent_receipt, args.parent_sha256)
@@ -604,10 +697,11 @@ def main():
             report = audit_reviewed_v12(*before_pins)
     elif args.reviewed_cuda_request is not None:
         if paired or args.parent_receipt is not None or args.parent_sha256 is not None:
-            parser.error("CUDA reference preflight takes only the selected request and its SHA-256")
+            parser.error("parent and after receipts apply only to the reviewed V12 audit")
         if not valid_sha256(args.request_sha256):
             parser.error("CUDA reference preflight requires an independent lowercase request SHA-256")
-        report = audit_reviewed_cuda_reference_capacity(pinned(args.reviewed_cuda_request, args.request_sha256))
+        report = audit_reviewed_cuda_reference_capacity(
+            pinned(args.reviewed_cuda_request, args.request_sha256), **train_options)
     else:
         if paired or any(value is not None for value in (args.parent_receipt, args.request_sha256, args.parent_sha256)):
             parser.error("request and receipt arguments apply only to the reviewed audits")

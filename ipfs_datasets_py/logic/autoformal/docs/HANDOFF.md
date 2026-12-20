@@ -17484,3 +17484,28 @@ A reported deadline consumes its selected time within the serial callback.
 A contradictory count, duration or total refuses the observation. These
 results measure local software behavior. Independently reviewed statutory
 admission and model quality remain separate.
+
+### Check the chosen V16 TRAIN prompt before a model run
+
+The existing CUDA capacity audit accepts the exact saved producer arguments
+and original parent TRAIN policy as independently pinned artifacts. It
+reconstructs the selected full or compact frame through the existing
+lossless context preparer and tokenizer. Request, split, source order,
+complete context population, projection and budget commitments must agree.
+The reference-only V16 audit is still available.
+
+For the retained three-case fictional panel, preflight reproduced all nine
+prompt lengths and the original prepared-record and row commitments. The
+largest source-only, compact and full prompts use 478, 1,235 and 4,140
+positions. All complete references fit an 8,192-position window with those
+frames. The saved three-token output limit could not fit a reference.
+The worker's current admission and resource policy remain the authority for
+execution.
+
+The proof-feedback suite now uses the shared native-shaped fixture with
+sufficient recorded output for its declared dependency message. Twelve
+older fixture checks reached the evidence-size refusal before testing their
+intended review boundaries. The corrected wire restores those controls.
+Two new negative checks refuse the short-output record at producer and
+selected-target matching boundaries. No proof or model execution ran in
+these checks.

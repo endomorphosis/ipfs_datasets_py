@@ -512,7 +512,31 @@ including those that exceed the selected output cap. For V15 it calculates
 the exact source-only ChatML positions needed for each complete reference
 and for the entire configured output reservation. The prompt already
 provides the leading generation boundary, so the reservation is prompt
-length plus output budget minus one. For V16 the reference counts still
-apply to the complete output. Prompt positions require replay of the
-separately selected TRAIN context, including its compact projection when
-selected. The preflight does not open model or optimizer states.
+length plus output budget minus one. For V16, supply the exact saved
+target-free producer argument array and its original selected parent context
+policy to measure the full or compact prompt. Each artifact needs an
+independently selected SHA-256.
+
+```sh
+python scripts/ops/legal_ir/audit_legal_decoder_codec_scope.py \
+  --reviewed-cuda-request /path/to/request.json --request-sha256 "$REVIEWED_REQUEST_SHA256" \
+  --train-arguments /path/to/producer-arguments.json --train-arguments-sha256 "$ARGUMENTS_SHA256" \
+  --train-context-policy /path/to/context-policy.json --train-context-policy-sha256 "$POLICY_SHA256" \
+  --output /path/to/reference-capacity.json
+```
+
+The arguments use the existing ordered `producer_arguments` array with
+the original complete TRAIN records. For the compact treatment the audit
+recomputes the selected source-exemplar projection. It checks the argument
+order and fixed policy commitments before using the original lossless
+transport and tokenizer. Supplying neither artifact yields the
+reference-only V16 report. The report measures capacity. The live parent
+still owns current admission, context permission and execution.
+
+On the saved three-case fictional panel the exact largest prompts were
+478 positions source-only, 1,235 with source exemplars and 4,140 with
+full TRAIN examples. Complete references took 2,003, 2,459 and 3,141
+tokens. The longest full prompt and its complete reference use 7,280
+of 8,192 positions. The saved three-token output budget could not complete
+any reference. These measurements use the pinned tokenizer and open no
+model or optimizer state.

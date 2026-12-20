@@ -3457,7 +3457,7 @@ def test_checked_feedback_replays_review_of_all_selected_sources(samples, use, s
 ])
 @pytest.mark.parametrize("entrypoint", ["project", "saved"])
 def test_checked_feedback_keeps_fixture_evidence_out_of_reviewed_source_use(
-    samples, monkeypatch, sample_status, premise_status, fixture_only, refusal, entrypoint,
+    samples, sample_status, premise_status, fixture_only, refusal, entrypoint,
 ):
     from dataclasses import replace
 
@@ -3465,21 +3465,12 @@ def test_checked_feedback_keeps_fixture_evidence_out_of_reviewed_source_use(
         ProofFeedbackTrustError,
         build_legal_ir_proof_feedback_record,
     )
-    from ipfs_datasets_py.logic.ir_core.claims import Assumption, IRClaim
+    from ipfs_datasets_py.logic.ir_core.claims import Assumption, IRClaim, stable_digest
     from ipfs_datasets_py.logic.ir_core.protocols import BackendAttempt, BackendRequest, ProofReceipt, ProofResult
     from ipfs_datasets_py.logic.ir_core.provenance import SourceReviewStatus
     from ipfs_datasets_py.logic.legal_ir.proof_cache import LegalProofRecord, build_legal_proof_binding
     from tests.unit.logic.legal_ir import test_proof_cache as proof_fixture
 
-    # Exercise the saved wire shape of a native identity without running Lean.
-    original_identity = proof_fixture._fictional_native_identity
-    monkeypatch.setattr(proof_fixture, "_fictional_native_identity", lambda **options: replace(
-        original_identity(**options), observation_kind="bounded_native_version_probe",
-    ))
-    original_toolchain = proof_fixture._fictional_cache_toolchain
-    monkeypatch.setattr(proof_fixture, "_fictional_cache_toolchain", lambda: replace(
-        original_toolchain(), command_template="{lean} --json {source_file}",
-    ))
     sample, _ = samples
     versions = _versions()
     template, target = _current_feedback_fixture(sample, versions)
@@ -3498,7 +3489,9 @@ def test_checked_feedback_keeps_fixture_evidence_out_of_reviewed_source_use(
         obligation_id=target.obligation_id, claim_refs=cited,
         more_premises=(premise,) if premise_status else (),
         unused_premises=() if premise_status else (premise,),
+        native_report_output_offset=0,
     )
+    versions = replace(versions, checked_lean_toolchain_sha256=stable_digest(context["toolchain"]))
     if not fixture_only:
         # Reissue the fictional wire coherently so only the selected source
         # review classes distinguish the acceptance and refusal controls.
@@ -3524,13 +3517,15 @@ def test_checked_feedback_keeps_fixture_evidence_out_of_reviewed_source_use(
     assert proof.theorem_receipt_results(expected_context=context, obligation_id=obligation.obligation_id) == (receipt,)
     target = replace(target, legal_proof_record=proof, formal_obligation_sha256=obligation.digest,
                      expected_legal_proof_digest=proof.content_digest, expected_artifact_digest=artifact.digest,
-                     expected_proof_receipt_digest=receipt.digest, expected_feedback_record_id="")
+                     expected_proof_receipt_digest=receipt.digest, expected_feedback_record_id="",
+                     expected_proof_context=context)
 
     # A positive record may have been retained before the current use check.
     receipt_id = "protocol-proof-sha256:" + receipt.digest
     offered = replace(
         template, record_id="", receipt_ids=(receipt_id,), obligation_digest=target.obligation_digest,
         kernel_reconstruction=replace(template.kernel_reconstruction, receipt_id=receipt_id),
+        versions=versions,
     )
     offered = LegalIRProofFeedbackRecord.from_dict(
         replace(offered, record_id=offered.expected_record_id).to_dict(),
@@ -3551,6 +3546,67 @@ def test_checked_feedback_keeps_fixture_evidence_out_of_reviewed_source_use(
     else:
         with pytest.raises(ProofFeedbackTrustError, match=refusal):
             project()
+
+
+@pytest.mark.parametrize("report_output_offset", [-1, 0])
+def test_checked_feedback_replays_the_current_native_output_floor(samples, report_output_offset):
+    """Even pinned historical feedback needs a currently usable bound receipt."""
+    from dataclasses import replace
+
+    from ipfs_datasets_py.logic.integration.reasoning.legal_ir_proof_feedback import (
+        ProofFeedbackTrustError,
+        build_legal_ir_proof_feedback_record,
+    )
+    from ipfs_datasets_py.logic.ir_core.claims import stable_digest
+    from ipfs_datasets_py.logic.legal_ir.proof_cache import LegalProofRecord
+    from tests.unit.logic.legal_ir.test_proof_cache import _bound_fixture
+
+    sample, _ = samples
+    versions = _versions()
+    template, target = _current_feedback_fixture(sample, versions)
+    artifact, receipt, binding, context = _bound_fixture(
+        sample=sample, obligation_id=target.obligation_id,
+        retained_wire=True, native_report_output_offset=report_output_offset,
+    )
+    record = LegalProofRecord.build(
+        artifact, profile="fictional-feedback-native-output", jurisdiction="fictional",
+        theorem_receipts=(receipt,), proof_bindings=(binding,),
+    )
+    retained_wire = record.to_dict()
+    proof = LegalProofRecord.from_dict(retained_wire)
+    assert proof.to_dict() == retained_wire
+    obligation, = artifact.proof_obligations
+    versions = replace(versions, checked_lean_toolchain_sha256=stable_digest(context["toolchain"]))
+    target = replace(
+        target, legal_proof_record=proof, formal_obligation_sha256=obligation.digest,
+        expected_artifact_digest=proof.artifact_digest, expected_legal_proof_digest=proof.content_digest,
+        expected_proof_receipt_digest=receipt.digest, expected_proof_context=context,
+    )
+    receipt_ref = "protocol-proof-sha256:" + receipt.digest
+    offered = replace(
+        template, record_id="", receipt_ids=(receipt_ref,), obligation_digest=target.obligation_digest,
+        kernel_reconstruction=replace(template.kernel_reconstruction, receipt_id=receipt_ref),
+        versions=versions,
+    )
+    offered = replace(offered, record_id=offered.expected_record_id)
+    saved = LegalIRProofFeedbackRecord.from_dict(json.loads(offered.to_json()))
+    target = replace(target, expected_feedback_record_id=saved.record_id)
+
+    def project():
+        return build_legal_ir_proof_feedback_record(
+            obligation, training_target=target, semantic_slots={"exception": "present"},
+            evidence_ids=("proof-feedback-evidence",), versions=versions,
+            partition_policy=ProofFeedbackPartitionPolicy(holdout_fraction=0.0),
+        )
+
+    if report_output_offset < 0:
+        assert not target.matches(saved)
+        with pytest.raises(ProofFeedbackTrustError, match="failed current receipt replay"):
+            project()
+    else:
+        assert target.matches(saved)
+        assert project() == saved
+    assert record.to_dict() == retained_wire
 
 
 @pytest.mark.parametrize("reverse", [False, True])

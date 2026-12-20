@@ -260,6 +260,112 @@ def test_cuda_preflight_keeps_full_reference_counts_with_unreplayed_v16_context(
     )) for row in report["rows"])
 
 
+def _pinned_train_capacity_case(case, *, compact):
+    from tests.unit.optimizers.logic_theorem_optimizer.test_autoencoder_inference import _smollm2_rich_context_fixture
+    from tests.unit.optimizers.logic_theorem_optimizer.test_legal_ir_evaluation_artifacts import _producer_complete_norm
+
+    request, inference, inputs = case.request, case.inference, case.inputs
+    _smollm2_rich_context_fixture(case.fixture, case.rows, compact=False)
+    request["schema"] = "reviewed-source-evaluation-request/v16"
+    request["lifecycle_source_sha256"] = inference._reviewed_evaluation_lifecycle_source_sha256(
+        **inference._reviewed_evaluation_lifecycle_options(request))
+    train = request["training_context"]
+    # A deliberately small fictional example keeps both treatments within the
+    # fixed context limit of the fixture's byte-at-a-time tokenizer.
+    ir = _producer_complete_norm()
+    example = {"id": "train:example", "unit_id": "train:unit", "source_text": "A fictional training rule.",
+        "source_link": ir["source_binding"], "selection_role": "retrieved_example", "canonical_ir": ir}
+    arguments = [{"id": row["id"], "source_text": row["source_text"],
+                  "context": {"permitted": [], "retrieved": [{"id": example["id"], "content": example}]}}
+                 for row in case.rows]
+    population = [{"id": row["id"], "context": row["context"]} for row in arguments]
+    digest = lambda value: hashlib.sha256(inputs._reviewed_wire(value)).hexdigest()
+    if compact:
+        train.update(context_projection=inputs.REVIEWED_SOURCE_EXEMPLAR_PROJECTION,
+            projected_context_records_sha256=digest(inputs._project_reviewed_source_exemplars(population)))
+    selection = [dict(id=row["id"], source_text=row["source_text"]) for row in case.rows]
+    manifest = json.loads(Path(request["split_manifest_artifact"]["path"]).read_bytes())
+    source_roles = {"legal_structured_retrieval.py", "legal_joint_retrieval.py", "legal_formula_codec.py",
+        "legal_ir_grammar_decoder.py", "legal_ir_evaluation_artifacts.py", "canonical_contracts.py"}
+    policy = {
+        "schema": "reviewed-decoder-rich-context-use-policy/v2",
+        "context_profile": train["profile"], "context_transport": train["transport"],
+        "shared_context_schema": inputs.REVIEWED_SHARED_CONTEXT_SCHEMAS[train["transport"]],
+        "max_source_tokens": request["max_source_tokens"], "max_output_tokens": request["max_output_tokens"],
+        "max_context_tokens": case.fixture.worker.REVIEWED_GENERATION_CONTEXT_MAX_TOKENS,
+        "max_context_bytes": case.fixture.worker.REVIEWED_GENERATION_CONTEXT_MAX_BYTES,
+        "max_expanded_context_bytes": inputs.REVIEWED_SHARED_CONTEXT_MAX_EXPANDED_BYTES,
+        "context_inputs_sha256": train["context_inputs_sha256"],
+        "context_record_population_sha256": digest(population), "rich_payload_sha256": "a" * 64,
+        "split_manifest_sha256": digest(manifest), "query_source_population_sha256": digest(selection),
+        "context_source_sha256": {Path(name).name: sha for name, sha in request["lifecycle_source_sha256"].items()
+                                  if Path(name).name in source_roles},
+        "training_admission_inputs_sha256": inference._reviewed_context_policy_admission_sha256(train),
+        "operation": request["operation"], "training_requested": False, "heldout_requested": True,
+        **inference._reviewed_context_projection(train),
+    }
+    return arguments, policy
+
+
+@pytest.mark.parametrize("compact", [False, True], ids=["full-train", "source-exemplars"])
+def test_cuda_preflight_frames_pinned_v16_train_arguments(cuda_capacity_request, monkeypatch, tmp_path, compact):
+    case = cuda_capacity_request
+    arguments, policy = _pinned_train_capacity_case(case, compact=compact)
+    argument_ref = case.pin("v16-exact-arguments.json", arguments)
+    policy_ref = case.pin("v16-parent-policy.json", policy)
+    request_ref = case.fixture.write_request()
+    output = tmp_path / "v16-capacity.json"
+    monkeypatch.setattr(sys, "argv", ["audit", "--reviewed-cuda-request", request_ref["path"],
+        "--request-sha256", request_ref["sha256"], "--output", str(output),
+        "--train-arguments", argument_ref["path"], "--train-arguments-sha256", argument_ref["sha256"],
+        "--train-context-policy", policy_ref["path"], "--train-context-policy-sha256", policy_ref["sha256"]])
+    audit.main()
+
+    report = json.loads(output.read_bytes())
+    assert report["prompt_scope"] == ("pinned_source_exemplar_chatml" if compact else "pinned_full_train_chatml")
+    assert report["train_context"] == {"arguments_artifact": argument_ref, "policy_artifact": policy_ref,
+        "context_records_sha256": policy["context_record_population_sha256"],
+        **case.inference._reviewed_context_projection(case.request["training_context"])}
+    assert report["current_admission_replayed"] is report["context_use_permission_verified"] is False
+    assert report["model_execution_performed"] is report["training_executed"] is False
+    assert [row["reference_tokens_including_bos_eos"] for row in report["rows"]] == case.token_counts
+    for row in report["rows"]:
+        assert row["prompt_tokens"] > row["context_tokens_including_bos_eos"] > 0
+        assert row["context_positions_for_selected_output_budget"] == row["prompt_tokens"] + report["max_output_tokens"] - 1
+    assert not Path(case.request["output_directory"]).exists()
+    assert "REFERENCE_ONLY_MARKER" not in Path(argument_ref["path"]).read_text()
+
+
+@pytest.mark.parametrize(("damage", "diagnostic"), [
+    ("arguments-order", "ordered held-out source arguments"),
+    ("arguments-payload", "TRAIN policy differs"),
+    ("split-pin", "TRAIN policy differs"),
+    ("budget", "TRAIN policy differs"),
+    ("projection", "independently selected source-exemplar projection differs"),
+    ("argument-role", "pinned TRAIN arguments and parent context policy are both required"),
+])
+def test_cuda_preflight_refuses_crossed_v16_train_inputs(cuda_capacity_request, damage, diagnostic):
+    case = cuda_capacity_request
+    arguments, policy = _pinned_train_capacity_case(case, compact=damage == "projection")
+    if damage == "arguments-order":
+        arguments.reverse()
+    elif damage == "arguments-payload":
+        arguments[0]["context"]["retrieved"][0]["content"]["source_text"] += " Changed."
+    elif damage == "split-pin":
+        policy["split_manifest_sha256"] = "b" * 64
+    elif damage == "budget":
+        policy["max_output_tokens"] += 1
+    elif damage == "projection":
+        policy["projected_context_records_sha256"] = case.request["training_context"]["projected_context_records_sha256"] = "c" * 64
+    argument_ref = case.pin("v16-offered-arguments.json", arguments)
+    policy_ref = case.pin("v16-offered-policy.json", policy)
+    with pytest.raises(ValueError, match=diagnostic):
+        audit.audit_reviewed_cuda_reference_capacity(case.fixture.write_request(),
+            train_arguments_artifact=None if damage == "argument-role" else argument_ref,
+            train_context_policy_artifact=policy_ref)
+    assert not Path(case.request["output_directory"]).exists()
+
+
 @pytest.fixture
 def saved_v12_capacity(tmp_path, monkeypatch):
     from ipfs_datasets_py.logic.autoformal import training_cycle_inputs as inputs
