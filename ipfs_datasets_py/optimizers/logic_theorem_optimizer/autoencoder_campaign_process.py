@@ -43,6 +43,10 @@ class ReviewedParentCallbackDeadlineError(CampaignProcessError):
     """The original reviewed callback reached its absolute deadline."""
 
 
+class ReviewedCudaChildHeadroomError(CampaignProcessError):
+    """The original CUDA child reported that its device budget refused headroom."""
+
+
 def _require(condition, message):
     if not condition:
         raise CampaignProcessError(message)
@@ -666,10 +670,13 @@ class _ReviewedParentCallbackServer:
             return False
         self._sequence = pending["sequence"]
         self._record["acknowledged_requests"] += 1
-        self._record["operations"][pending["operation"]] += 1
-        finish = pending["operation"] == "FINISH"
+        operation = pending["operation"]
+        operations = self._record["operations"]
+        operations[operation] = operations.get(operation, 0) + 1
         self._pending = None
-        if finish:
+        if operation == "CUDA_HEADROOM":
+            raise ReviewedCudaChildHeadroomError("reviewed CUDA child reported memory headroom pressure")
+        if operation == "FINISH":
             self._finished = True
             self.close()
         return True
@@ -701,6 +708,7 @@ class _ReviewedParentCallbackServer:
             frame = self._protocol._reviewed_callback_decode(self._buffer,
                 self._protocol._REVIEWED_CALLBACK_MAX_REQUEST)
             self._buffer = b""
+            cuda_bound = self._reviewed_cuda_job is not None or self._cuda_observer is not None
             _require(type(frame) is dict and set(frame) == {"schema", "request_sha256", "sequence",
                 "operation", "owner_identity", "child_identity", "payload"}
                 and frame["schema"] == self._protocol._REVIEWED_CALLBACK_REQUEST
@@ -709,11 +717,12 @@ class _ReviewedParentCallbackServer:
                 and frame["sequence"] <= 2**31 - 1
                 and self._protocol._reviewed_callback_identity(frame["owner_identity"]) == self._owner_identity
                 and self._protocol._reviewed_callback_identity(frame["child_identity"]) == self._child_identity
-                and type(frame["operation"]) is str and frame["operation"] in self._record["operations"],
+                and type(frame["operation"]) is str and (frame["operation"] in self._record["operations"]
+                    or cuda_bound and frame["operation"] == "CUDA_HEADROOM"),
                 "closed reviewed callback request binding/sequence differs")
             operation, payload = frame["operation"], frame["payload"]
-            if operation in ("GUARD", "FINISH"):
-                _require(payload is None, "GUARD/FINISH callback accepts no payload")
+            if operation in ("GUARD", "FINISH", "CUDA_HEADROOM"):
+                _require(payload is None, operation + " callback accepts no payload")
             elif operation in ("ASSET", "CONTEXT"):
                 _require(type(payload) is dict, operation + " callback requires an ordinary policy mapping")
             else:

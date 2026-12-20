@@ -203,7 +203,9 @@ def _citation_identity(value: str) -> str:
             # An unparsed label may carry the law name or article in another
             # script. Preserve it instead of falling back to a bare number.
             return f"text:{citation}" if any(char.isalnum() for char in citation) else ""
-        text_key = _citation_text_key(citation)
+        # In an opaque locator, punctuation between numbers can distinguish
+        # provisions even when surrounding prose and abbreviations normalize.
+        text_key = ":".join(re.findall(r"(?:[a-z0-9]|(?<=[0-9])[-./](?=[0-9]))+", citation.lower()))
         return f"text:{text_key}" if text_key else ""
     title, section, subdivisions = match.groups()
     path = "".join(subdivisions.split())
@@ -1427,12 +1429,22 @@ def _accepted_citations_match(citations: Mapping[str, Any]) -> bool:
     if not isinstance(anchors, list) or len(anchors) != len(repeated):
         return False
     seen = set()
+    identities_by_label = {}
     for label, anchor in zip(repeated, anchors):
         if (not isinstance(anchor, Mapping) or anchor.get("matched") is not True
-                or type(anchor.get("citation")) is not str or _citation_identity(anchor["citation"]) != label
+                or type(anchor.get("citation")) is not str
                 or type(anchor.get("source_id")) is not str or not anchor["source_id"].strip()
                 or type(anchor.get("jurisdiction")) is not str or type(anchor.get("url")) is not str
                 or not isinstance(anchor.get("span"), Mapping)):
+            return False
+        citation = anchor["citation"]
+        identity = _citation_identity(citation)
+        # A historical ASCII label is replayable when its saved anchors still
+        # identify one locator after retaining the printed numeric separators.
+        if identity != label and not (citation.isascii() and identity.startswith("text:")
+                                      and label == f"text:{_citation_text_key(citation)}"):
+            return False
+        if identities_by_label.setdefault(label, identity) != identity:
             return False
         key = (label, *(_citation_value_key(anchor[k]) for k in _CITATION_PROVENANCE_FIELDS))
         if None in key or key in seen:
