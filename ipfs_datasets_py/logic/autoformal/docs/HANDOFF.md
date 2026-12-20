@@ -1,5 +1,27 @@
 # Current handoff
 
+## Lean ground clauses and source-withheld reconstruction
+
+`IPFSLogic.USCode.Ground` now reads restricted source sentences and
+quoted rule terms in Lean, preserves the modal spelling with one bit
+and lowers a rule to a sorted TDFOL sentence under an explicit reading.
+See the [source guide](guides/uscode_source_coordinates.md) for
+the grammar limits and interpretation choices.
+
+On the frozen 119-102 syntax cohort, all 76 training and eight previously
+exposed validation sentences matched their original rule terms, normalized
+renderings and exact byte inverses in Lean. Each of the 84 computational
+checks included 11 comparisons, including refusal of added exceptions
+and trailing material. Separate kernel theorems checked rendering, term
+encoding, normalization and typed interpretation for all 84 explicit
+rules. The library and these theorems had 264 empty axiom reports under
+Lean 4.34.1. This was a local syntax replay with no access to reserved
+splits. No statutory authority or measured model gain follows.
+
+Next, use the independent source-rule comparison in Lean to gate
+reconstruction and length rewards. Preserve refusals and test changed
+actors, negation and shortened but incorrect proposals.
+
 ## Check a duty through all five initial Lean families
 
 The [guarded notice example](guides/uscode_source_coordinates.md#check-a-guarded-notice-across-the-five-families)

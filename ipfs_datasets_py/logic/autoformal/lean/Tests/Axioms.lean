@@ -155,3 +155,64 @@ import IPFSLogic
 #print axioms IPFSLogic.USCode.Notice.meaning
 #print axioms IPFSLogic.USCode.Notice.premises_of_query
 #print axioms IPFSLogic.USCode.Notice.due_transition
+#print axioms IPFSLogic.USCode.Ground.Mode
+#print axioms IPFSLogic.USCode.Ground.Rule
+#print axioms IPFSLogic.USCode.Ground.O
+#print axioms IPFSLogic.USCode.Ground.P
+#print axioms IPFSLogic.USCode.Ground.F
+#print axioms IPFSLogic.USCode.Ground.Mode.tag
+#print axioms IPFSLogic.USCode.Ground.words
+#print axioms IPFSLogic.USCode.Ground.render
+#print axioms IPFSLogic.USCode.Ground.normalized
+#print axioms IPFSLogic.USCode.Ground.encode
+#print axioms IPFSLogic.USCode.Ground.inProfile
+#print axioms IPFSLogic.USCode.Ground.readTerm
+#print axioms IPFSLogic.USCode.Ground.accept
+#print axioms IPFSLogic.USCode.Ground.forward
+#print axioms IPFSLogic.USCode.Ground.inverse
+#print axioms IPFSLogic.USCode.Ground.checked
+#print axioms IPFSLogic.USCode.Ground.reconstruct
+#print axioms IPFSLogic.USCode.Ground.same_input
+#print axioms IPFSLogic.USCode.Ground.roundtrip_spec
+#print axioms IPFSLogic.USCode.Ground.source_withheld
+#print axioms IPFSLogic.USCode.Ground.Name
+#print axioms IPFSLogic.USCode.Ground.Predicate
+#print axioms IPFSLogic.USCode.Ground.language
+#print axioms IPFSLogic.USCode.Ground.arguments
+#print axioms IPFSLogic.USCode.Ground.operation
+#print axioms IPFSLogic.USCode.Ground.statement
+#print axioms IPFSLogic.USCode.Ground.Reading
+#print axioms IPFSLogic.USCode.Ground.resolve
+#print axioms IPFSLogic.USCode.Ground.relation
+#print axioms IPFSLogic.USCode.Ground.model
+#print axioms IPFSLogic.USCode.Ground.meaning
+#print axioms IPFSLogic.USCode.Ground.typed_denotation
+#print axioms IPFSLogic.USCode.Ground.source_to_sentence
+#print axioms IPFSLogic.USCode.Ground.opaqueReading
+#print axioms IPFSLogic.USCode.Ground.opaque_separates
+#print axioms IPFSLogic.USCode.Ground.faithful
+
+/- Executable controls use invented names. The universal statements above
+   separately cover successful reconstruction and typed interpretation. -/
+section
+open IPFSLogic.USCode.Ground IPFSLogic.USCode.Fiscal
+#guard forward (bytes "The Council shall file a notice.") == some (O "The Council" "file" "a notice", true)
+#guard forward (bytes "The Council must file a notice.") == some (O "The Council" "file" "a notice", false)
+#guard forward (bytes "The Mayor may seal the file.") == some (P "The Mayor" "seal" "the file", false)
+#guard forward (bytes "The Council shall not file a notice.") == some (F "The Council" "file" "a notice", true)
+#guard forward (bytes "The Council must not file a notice.") == some (F "The Council" "file" "a notice", false)
+#guard (forward (bytes "The Council may not file a notice.")).isNone
+#guard (forward (bytes "The Council shall file a notice unless excused.")).isNone
+#guard (forward (bytes "The Council shall file a notice within two days.")).isNone
+#guard (forward (bytes "The Council shall file and seal a notice.")).isNone
+#guard (forward (bytes "The Council shall be notified.")).isNone
+#guard (forward (bytes "The Council shall file  a notice.")).isNone
+#guard (forward (bytes "The Council shall file a notice.\n")).isNone
+#guard (forward (List.replicate 273 65)).isNone
+#guard inverse (bytes "F \"The Council\" \"file\" \"a notice\"") true == some (bytes "The Council shall not file a notice.")
+#guard (inverse (bytes "P \"The Council\" \"file\" \"a notice\"") true).isNone
+#guard (readTerm (bytes "P \"The Council\" \"file\" \"a notice\" ")).isNone
+#guard (readTerm (bytes "X \"The Council\" \"file\" \"a notice\"")).isNone
+#guard (readTerm (bytes "P \"The Council\" \"file\" \"a notice")).isNone
+#guard (readTerm (bytes "O \"The Council\" \"file\" \"a notice\"\n#check Prop")).isNone
+end
