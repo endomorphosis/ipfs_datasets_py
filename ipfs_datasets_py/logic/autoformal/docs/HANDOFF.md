@@ -15991,3 +15991,33 @@ configuration file. The complete 69-case binding suite passed, including
 four new path controls. The prior signed SmolLM2 TRAIN and QUERY receipts
 stay associated with their exact published worker. Current numerical
 qualification requires a fresh Source binding and an admitted CUDA run.
+
+### Keep reviewed corpus, role and proof witnesses tied to measurements
+
+The saved physical held-out handoff checks one corpus release and requires
+consistent entry and source identities and Parquet digests. Ten fictional
+cases reproduced acceptance of contradictory saved rows. The 85 selected
+evaluation tests passed after correction. The positive controls include
+distinct reviewed spans citing the same exact physical row and a release
+with more than one shard.
+
+The existing masked contrastive trainer enables gradients for requested
+updates and restores the caller's PyTorch modes afterward. Signed V4 fixture
+fits now return the same loss and checkpoint under ambient no-grad and
+inference modes. The 11 selected tests exercise the two caller modes and
+the existing float32, zero-step and label checks.
+
+The typed proof-feedback ablation rechecks the selected witnesses actually
+used in each measured arm. Two fictional evaluator callbacks reproduced
+measurement after a selected witness correction. The owning 95-test suite
+verifies refusal and preserves the unrelated-witness control. The mixed
+finite preservation tests now compare the source and renderer with their
+own role ledgers. The adversarial same-sort actor/recipient reversal differs
+under that finite interpretation. The 281 selected finite tests passed.
+
+The unsigned Title 10 reviewer kit was rebuilt against Datasets
+`fc996557`. The six source and request identities and their blank response
+bodies matched the retained requests. Both Source READs closed. The
+current CLI passed eight refusal controls, and readback verified all nine
+ZIP members. The six returns still require independent reviewers, selected
+trust and a governing-edition decision.

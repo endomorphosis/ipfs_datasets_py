@@ -50,6 +50,7 @@ from .trusted_feedback_trainer import (
     _feedback_items,
     _normalize_feedback,
     _proof_feedback_learning_payload,
+    _proof_selection_block_reason,
     _version_fingerprint,
 )
 
@@ -349,6 +350,8 @@ def run_proof_feedback_ablation(
     live_targets = current_proof_targets if current_proof_targets is not None else {}
     targets = dict(live_targets)
     selected_targets: dict[str, ProofFeedbackTrainingTarget] = {}
+    positive_targets: dict[str, tuple[LegalIRProofFeedbackRecord, ProofFeedbackTrainingTarget]] = {}
+    applied_typed_ids: set[str] = set()
     if typed:
         cfg = replace(cfg, legal_ir_targets=deepcopy(cfg.legal_ir_targets), legal_ir_evaluate_provers=False)
     evaluation_target_digest = proof_feedback_content_digest(cfg.legal_ir_targets) if typed else None
@@ -380,8 +383,13 @@ def run_proof_feedback_ablation(
             raise ValueError("ablation sample inputs changed during evaluation")
         if typed and proof_feedback_content_digest(cfg.legal_ir_targets) != evaluation_target_digest:
             raise ValueError("typed ablation evaluation targets changed during evaluation")
-        if any(live_targets.get(obligation_id) is not target
-               for obligation_id, target in selected_targets.items()):
+        # A detached witness can be corrected without replacing its target or
+        # changing the frozen trial samples. Reuse the trainer's custody check
+        # for proof evidence already consumed by either measured arm.
+        if (any(_proof_selection_block_reason(record, target, live_targets, samples_by_id)
+                for record_id, (record, target) in positive_targets.items() if record_id in applied_typed_ids)
+                or any(live_targets.get(obligation_id) is not target
+                       for obligation_id, target in selected_targets.items())):
             raise ValueError("typed ablation proof targets changed during evaluation")
 
     # Use the same observations for eligibility, every arm and later replay.
@@ -397,6 +405,8 @@ def run_proof_feedback_ablation(
         typed_records, donors, control_distributions = _typed_view_control(autoencoder, verified_items, targets)
         typed_ids = tuple(record.record_id for record in typed_records)
         selected_targets = {record.obligation_id: targets[record.obligation_id] for record in typed_records}
+        positive_targets = {record.record_id: (record, selected_targets[record.obligation_id])
+                            for record in typed_records if record.positive}
         candidate_arm, arms = VERIFIED_TYPED_FEEDBACK_ARM, _TYPED_RESEARCH_ARMS
     else:
         hammer_items = tuple(hammer) + tuple(item for item in proof if not _is_leanstral_feedback(item))
@@ -469,8 +479,10 @@ def run_proof_feedback_ablation(
                     production_weight_writes_enabled=True,
                     learning_rate=cfg.learning_rate,
                 ).to_dict()
-                if typed and arm == candidate_arm:
-                    typed_candidate_complete = tuple(training_report["applied_feedback_ids"]) == typed_ids
+                if typed:
+                    applied_typed_ids.update(training_report["applied_feedback_ids"])
+                    if arm == candidate_arm:
+                        typed_candidate_complete = tuple(training_report["applied_feedback_ids"]) == typed_ids
             require_fixed_population()
             metrics, family_metrics, compiler_loss_origin = _evaluate_holdout(
                 clone,

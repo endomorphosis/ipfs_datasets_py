@@ -640,7 +640,8 @@ def _mixed_renderer_truth(node, domains, atoms, modal, environment=None, ambient
 
 def _mixed_atoms(amount, *, later_amount=None, seen=None):
     """One authored guard tuple; purposes stay uninterpreted fixture facts."""
-    def atoms(name, values, ambient):
+    def atoms(name, arguments, ambient):
+        values = tuple(value for _, value in arguments)
         if seen is not None:
             seen.append((name, values, ambient))
         if name in {"President", "CorpsEngineers", "DistrictColumbia"}:
@@ -656,10 +657,62 @@ def _mixed_atoms(amount, *, later_amount=None, seen=None):
 
 
 def _mixed_both_truths(row, domains, atoms, modal):
-    original = _mixed_typed_truth(row["request"]["expression"]["root"], domains, atoms, modal)
-    projected = _mixed_renderer_truth(row["report"]["renderer_ast"]["root"], domains, atoms, modal)
+    def labelled_atoms(ledger):
+        roles = {entry["symbol"]: entry["roles"] for entry in ledger}
+
+        def evaluate(symbol, values, ambient):
+            return atoms(symbol, tuple(zip(roles[symbol], values, strict=True)), ambient)
+
+        return evaluate
+
+    request, report = row["request"], row["report"]
+    original = _mixed_typed_truth(request["expression"]["root"], domains,
+        labelled_atoms(request["argument_roles"]), modal)
+    projected = _mixed_renderer_truth(report["renderer_ast"]["root"], domains,
+        labelled_atoms(report["argument_roles"]), modal)
     assert original == projected
     return original
+
+
+def test_mixed_finite_truth_distinguishes_reordered_roles_without_reordering_terms():
+    request = role_request()
+    request.update(schema=bridge.MIXED_REQUEST_SCHEMA, profile=bridge.MIXED_PROFILE)
+    request["expression"]["signature"]["sorts"].extend(
+        signatures.LogicSort(name).to_dict() for name in ("EventFrame", "TimeFrame"))
+    _mixed_reseal_expression(request)
+    changed = deepcopy(request)
+    move_roles = next(row["roles"] for row in changed["argument_roles"] if row["symbol"] == "Move")
+    move_roles[0], move_roles[1] = move_roles[1], move_roles[0]
+    original, reordered = [_mixed_prepare(value) for value in (request, changed)]
+    assert original["typed_expression"] == reordered["typed_expression"]
+    assert original["renderer_ast"] == reordered["renderer_ast"]
+    assert original["lean_body"] == reordered["lean_body"]
+    assert original["argument_roles"] != reordered["argument_roles"]
+
+    domains = {"Object": (0, 1), "EventFrame": ("event",), "TimeFrame": ("time",)}
+    expected = {"actor": 0, "recipient": 1, "origin": 0, "destination": 1}
+
+    def atoms(symbol, arguments, ambient):
+        if symbol != "Move":
+            value = 0 if symbol in {"Actor", "Origin"} else 1
+            return arguments == (("subject", value),)
+        return dict(arguments) == expected
+
+    def permitted(operator, body, ambient):
+        assert operator == "P"
+        return body(ambient)
+
+    original_row = {"request": request, "report": original}
+    reordered_row = {"request": changed, "report": reordered}
+    assert [_mixed_both_truths(row, domains, atoms, permitted)
+            for row in (original_row, reordered_row)] == [True, False]
+    with pytest.raises(AssertionError):
+        _mixed_both_truths({"request": request, "report": reordered}, domains, atoms, permitted)
+    raw = wire(request)
+    with pytest.raises(ValueError, match="mixed report differs from complete authoritative replay"):
+        bridge.validate_mixed_relational_norm_v1(reordered, raw,
+            expected_request_sha256=hashlib.sha256(raw).hexdigest(),
+            expected_report_sha256=bridge.mixed_relational_norm_report_sha256(reordered))
 
 
 @pytest.mark.parametrize("alternative", [0, 1], ids=["cap-within-permission", "cap-as-guard"])
@@ -1497,10 +1550,10 @@ def test_mixed_cap_permission_counts_each_event_time_pair(mixed_retained_reports
     fallback = _mixed_atoms(0)
 
     def check(modal_members):
-        def atoms(symbol, values, world):
+        def atoms(symbol, arguments, world):
             if symbol != "Member":
-                return fallback(symbol, values, world)
-            person, event, time = values
+                return fallback(symbol, arguments, world)
+            person, event, time = (value for _, value in arguments)
             members = local_members if world == 0 else modal_members
             return person in members[event, time]
 

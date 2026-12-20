@@ -1586,6 +1586,11 @@ def _check_saved_physical_corpus_handoff(evidence, admission, references):
         row_fields.add("checked_occurrence")
     declarations = set()
     compiled_files = {}
+    release_fields = ("repository_id", "revision", "release_point", "manifest_sha256")
+    release_identity = None
+    parquet_files = {}
+    physical_entries = {}
+    source_entries = {}
     fields = {"entry_cid", "record_sha256", "legal_id", "source_cid", "release_point", "manifest_sha256",
               "parquet_path", "parquet_sha256", "repository_id", "revision", "unit_id", "source_version_cid",
               "source_occurrence_cid", "document_revision"}
@@ -1604,6 +1609,20 @@ def _check_saved_physical_corpus_handoff(evidence, admission, references):
                 contracts.require_sha256(physical[key], key)
             for key in ("entry_cid", "source_cid"):
                 need(validate_entry_cid(physical[key], name=key) == physical[key])
+            row_release = tuple(physical[key] for key in release_fields)
+            if release_identity is None:
+                release_identity = row_release
+            need(row_release == release_identity)
+            path = physical["parquet_path"]
+            need(parquet_files.setdefault(path, physical["parquet_sha256"]) == physical["parquet_sha256"])
+
+            # Multiple selected occurrences can share one physical law row.
+            # Keep the release's entry, source and shard identities consistent.
+            source_key = (physical["legal_id"], physical["source_cid"])
+            entry = physical["entry_cid"]
+            physical_key = (source_key, physical["record_sha256"], path)
+            need(physical_entries.setdefault(entry, physical_key) == physical_key
+                 and source_entries.setdefault(source_key, entry) == entry)
             if with_archive:
                 checked = row["checked_occurrence"]
                 graph_cids = ("graph_unit_record_cid", "graph_ast_record_cid", "interpretation_record_cid")

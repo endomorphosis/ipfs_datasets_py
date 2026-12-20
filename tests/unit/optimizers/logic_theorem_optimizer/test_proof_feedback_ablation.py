@@ -1279,6 +1279,57 @@ def test_matched_typed_ablation_requires_current_targets_through_heldout(arm_to_
     assert model.state.to_dict() == before
 
 
+@pytest.mark.parametrize(("arm_to_change", "correct_selected"), [
+    ("verified_typed", True),
+    (SHUFFLED_LABEL_CONTROL_ARM, True),
+    (SHUFFLED_LABEL_CONTROL_ARM, False),
+])
+def test_matched_typed_ablation_rechecks_detached_selected_witness(arm_to_change, correct_selected):
+    train, holdout, records, targets, versions = _typed_ablation_panel()
+    obligation = records[0].obligation_id
+    original = targets[obligation]
+    sample = original.current_sample
+    # The original reviewer can keep a distinct copy of the selected sample.
+    # Correcting that witness need not mutate a trial's frozen input objects.
+    witness = replace(sample, modal_ir=replace(sample.modal_ir, metadata=dict(sample.modal_ir.metadata)))
+    target = replace(original, current_sample=witness)
+    targets[obligation] = target
+    assert target.matches(records[0])
+    seen = []
+
+    def evaluate(model, samples, arm, repeat):
+        seen.append(arm)
+        if arm == arm_to_change:
+            metadata = witness.modal_ir.metadata if correct_selected else dict(witness.modal_ir.metadata)
+            metadata["interpretation"] = "fictional correction of the selected interpretation"
+            assert targets[obligation] is target
+            assert target.selected_sample_is_current() is not correct_selected
+        metric_arm = VERIFIED_LEANSTRAL_HAMMER_ARM if arm == "verified_typed" else arm
+        return _evaluator(model, samples, metric_arm, repeat)
+
+    model = AdaptiveModalAutoencoder(compute_device="python")
+    before = model.state.to_dict()
+
+    def measure():
+        return run_proof_feedback_ablation(
+            model, train, [holdout], proof_feedback=records, current_proof_targets=targets,
+            expected_versions=versions, config=ProofFeedbackAblationConfig(repeat_count=1),
+            metric_evaluator=evaluate,
+        )
+
+    arms = [NO_FEEDBACK_ARM, "verified_typed", SHUFFLED_LABEL_CONTROL_ARM]
+    if correct_selected:
+        with pytest.raises(ValueError, match="typed ablation proof targets changed"):
+            measure()
+        assert seen == arms[:arms.index(arm_to_change) + 1]
+    else:
+        report = measure()
+        assert seen == arms
+        assert report.heldout_benefit
+        assert report.block_reasons == ("typed_ablation_research_only",)
+    assert model.state.to_dict() == before
+
+
 @pytest.mark.parametrize("restriction", [
     {}, {"trusted": False}, {"partition": "holdout"}, {"source_copy_penalty": 1},
     {"training_sample_id": "another-sample"}, {"feedback_partition": "unselected"},

@@ -9250,7 +9250,11 @@ def test_reviewed_heldout_JSON_annotations_scan_quoted_objects_once(
 @pytest.mark.parametrize("case", ["agree", "distinct_paths", "canonical_prime", "same_row_bytes",
                                   "same_row_sha256", "cross_row_bytes", "cross_row_sha256",
                                   "empty_module_component", "separator_in_declaration",
-                                  "changed_assumption_summary", "mixed_row_assumptions"])
+                                  "changed_assumption_summary", "mixed_row_assumptions",
+                                  "shared_law_row", "distinct_shards", "mixed_release_point",
+                                  "mixed_manifest", "mixed_repository", "mixed_revision", "shard_digest",
+                                  "duplicate_entry", "duplicate_source", "shared_row_record", "shared_row_shard",
+                                  "duplicate_unchecked_entry"])
 def test_saved_checked_handoff_requires_consistent_artifact_descriptors_and_assumptions(case):
     from ipfs_datasets_py.logic.autoformal.corpus_contracts import seal_record
     from ipfs_datasets_py.utils.cid_utils import canonical_dag_json_bytes, cid_for_dag_json
@@ -9293,6 +9297,30 @@ def test_saved_checked_handoff_requires_consistent_artifact_descriptors_and_assu
         units.append({"id": reference["id"], "unit_id": unit_id, "source_version_cid": version})
         rows.append({**identity, "verified_corpus_row": physical, "checked_occurrence": checked})
 
+    left, right = [row["verified_corpus_row"] for row in rows]
+    if case in {"mixed_release_point", "mixed_manifest", "mixed_repository", "mixed_revision", "shard_digest"}:
+        field, value = {
+            "mixed_release_point": ("release_point", "v2"),
+            "mixed_manifest": ("manifest_sha256", digest("another manifest")),
+            "mixed_repository": ("repository_id", "fixture/another-corpus"),
+            "mixed_revision": ("revision", "another-revision"),
+            "shard_digest": ("parquet_sha256", digest("another parquet file")),
+        }[case]
+        right[field] = value
+    elif case == "distinct_shards":
+        right.update(parquet_path="fixtures/another.parquet", parquet_sha256=digest("another parquet file"))
+    elif case in {"duplicate_entry", "duplicate_unchecked_entry"}:
+        right["entry_cid"] = left["entry_cid"]
+    elif case in {"shared_law_row", "duplicate_source", "shared_row_record", "shared_row_shard"}:
+        for field in ("entry_cid", "legal_id", "source_cid", "record_sha256", "parquet_path", "parquet_sha256"):
+            right[field] = left[field]
+        if case == "duplicate_source":
+            right["entry_cid"] = digest("another entry for the same source")
+        elif case == "shared_row_record":
+            right["record_sha256"] = digest("another record for the same entry")
+        elif case == "shared_row_shard":
+            right.update(parquet_path="fixtures/another.parquet", parquet_sha256=digest("another shard"))
+
     first, second = [row["checked_occurrence"]["checked_declarations"] for row in rows]
     if case == "distinct_paths":
         second[-1] = declaration("Fixture.Separate", "apply_2")
@@ -9317,7 +9345,7 @@ def test_saved_checked_handoff_requires_consistent_artifact_descriptors_and_assu
         "admission_inputs_sha256": digest("admission"), "input_sha256s": {"rows": digest(references)},
         "provenance_kind": "fictional_fixture", "heldout_evaluation": {"dependency_group": {"source_units": units}}}
     admission = {**join, "evaluation_gold_mask": 0, "rows": observed}
-    receipt = seal_record({**join, "schema": "legal-reviewed-corpus-evaluation-handoff/v1", "rows": rows,
+    payload = {**join, "schema": "legal-reviewed-corpus-evaluation-handoff/v1", "rows": rows,
         "request_sha256": digest("request"), "reviewed_corpus_graph": {"graph_sha256": digest("graph"),
             "graph_cid": cid_for_dag_json({"graph": "fictional"}), "current_review_observation_cid": review_cid},
         "reviewed_evaluation_gold_mask": 0, "training_mask": 0, "evaluation_executed": False,
@@ -9329,10 +9357,15 @@ def test_saved_checked_handoff_requires_consistent_artifact_descriptors_and_assu
             "native_execution_performed": False, "proof_authority": False,
             "checked_under_explicit_hypotheses": True,
             "formal_assumptions": ["fixture:unreviewed-assumption"] if case == "changed_assumption_summary" else [],
-            "source_definition_premise_required": True, "fixture_only": True}})
+            "source_definition_premise_required": True, "fixture_only": True}}
+    if case == "duplicate_unchecked_entry":
+        del payload["retained_checked_corpus_occurrences"]
+        for row in rows:
+            del row["checked_occurrence"]
+    receipt = seal_record(payload)
     evidence = {"receipt": receipt, "sha256": digest(receipt)}
 
-    if case in {"agree", "distinct_paths", "canonical_prime"}:
+    if case in {"agree", "distinct_paths", "canonical_prime", "shared_law_row", "distinct_shards"}:
         _producer_owner._check_saved_physical_corpus_handoff(evidence, admission, references)
     else:
         with pytest.raises(_producer_owner.InvalidEvaluationArtifactError, match="physical corpus handoff differs"):
