@@ -1,5 +1,21 @@
 # Current handoff
 
+## Replay the enumerated powers against all eighteen paragraphs
+
+The [congress command](guides/uscode_source_coordinates.md#check-the-enumerated-powers-and-their-limits)
+requires the opening grant and every continuation. The original page and
+saved extract produced the same explicit terms. All 182 generated names
+passed the empty-axiom audit after replacing one memory-intensive reduction
+with per-paragraph proofs. The 2 GiB cap stayed in place. The 18 paired
+models and additional counterexamples check scope under supplied premises.
+
+These three selective commands address 31 of the 139 paragraphs. The
+register below separately proposes rules for the whole text. The new
+`Provision.Nested.same` proof preserves the register translation for
+all rule forms. The detailed readings and the register agree on text
+and boundaries. No approval, legal equivalence of independent readings
+or model-training permission follows.
+
 ## Check deadlines, citation anchors, and replay cache writes
 
 Temporal agreement measures the explicit time windows and action and

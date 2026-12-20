@@ -4752,7 +4752,7 @@ def _with_independent_views(primary, pins):
 # These bytes are an importable, offline Lake project. Keep legacy source-family
 # request bodies distinct from the library until a producer explicitly imports it.
 _LEAN_LOGIC_SOURCES = (
-    ("IPFSLogic.lean", 3337, "57308f86ec7f94f6394c03530d6d437f4a762e68040190da7dba7fdfb85f51df"),
+    ("IPFSLogic.lean", 3477, "90ffd7b1e7424efd037c5f4d9dd11a94b5b3257ad904e34d3f7a0936ff9573c5"),
     ("IPFSLogic/Actions.lean", 4672, "bbd5536187d09bcdc901de04b1c6db4915b8dc276cc0f5148fdca97519054527"),
     ("IPFSLogic/Agency.lean", 6335, "4fa8189985fea3c7b0ff967ffa60a9bd4479b3a9ce23e7b084006770fe008713"),
     ("IPFSLogic/Argumentation.lean", 3516, "7d8fc5defd7551c9cdaec72bcf4a899fc40bfceed054e169a87785cd85005c1b"),
@@ -4765,6 +4765,7 @@ _LEAN_LOGIC_SOURCES = (
     ("IPFSLogic/Constitution/Clauses.lean", 5451, "7625813e0b7c8b5a956178fbc402ab264bc316e1ad5ec046ec4ff4edfaf9d98d"),
     ("IPFSLogic/Constitution/Concordance.lean", 3520, "50db61bc2f2e88fa29ee497384c0bcc63a920607e30c193231b8b35a51fc1d53"),
     ("IPFSLogic/Constitution/Congress.lean", 8714, "3100cb9d6ecfeb43ff3c6300e755ef970b77ac91d8424ad6dc0acbe5c0e9ff31"),
+    ("IPFSLogic/Constitution/Enumerated.lean", 27493, "9d8832e23dd20294c589b6c2f4531f4e6ebd8ef33bfc3c303218a9f7319d3836"),
     ("IPFSLogic/Constitution/Federal.lean", 10233, "d23737f8637f45b907e079f1022d411c7b22338b7ff393f6f5b1577a68f99e80"),
     ("IPFSLogic/Constitution/Form.lean", 2593, "80c7f3a97cafdcd986bcb6283fa2b7fe7307fc2e6c5d00f47fc59cd79cae5421"),
     ("IPFSLogic/Constitution/Legislation.lean", 7289, "d691176c5b40f765ea27927f111e2cd148ecae08f527449ab3512a9ec773231f"),
@@ -4774,6 +4775,7 @@ _LEAN_LOGIC_SOURCES = (
     ("IPFSLogic/Constitution/Powers.lean", 11068, "be2f995ef57fe37c795f50a947b1581ac909329d9a1a36a0e51407cedb74628a"),
     ("IPFSLogic/Constitution/President.lean", 9136, "e8d1c5a3910b6b2c254d317e9104846f9054e159f8225b3c40eb25689a6c1cd8"),
     ("IPFSLogic/Constitution/Ratification.lean", 6046, "301002a75bfc1482ed61c57bb27cb3d525b6430da709157969f2f4c17db0e89f"),
+    ("IPFSLogic/Constitution/Reading.lean", 7515, "999ab329fdc4989a489d3dc4c132610f43455d80deae2e4d1474b99e719ff47b"),
     ("IPFSLogic/Constitution/Reconstruction.lean", 9498, "07799dfa4a228e0344f48d710f4175e8b11b83ec85f2941e6938e8c1dd8c891c"),
     ("IPFSLogic/Constitution/Reform.lean", 8078, "f9951c4c7dd2b2c8131af2dc31f626443b60584ca6bf3e325d32fe355368cc86"),
     ("IPFSLogic/Constitution/Register.lean", 3660, "c45d48744c332ed9a8d19c7be38d8ca749d754f318e6c3d481327de889407b5f"),
@@ -4799,6 +4801,8 @@ _LEAN_LOGIC_SOURCES = (
     ("IPFSLogic/ModalRules.lean", 5631, "9f55dfcafdf33f278de2a010c554b16a08042a4306e4c142a7c3338e42f88442"),
     ("IPFSLogic/Motivation.lean", 7666, "2481c1fc33cb76e6883691f3eb75543c19a3b8ec305460b5b7396d0d2c055757"),
     ("IPFSLogic/Native.lean", 1401, "7e9b8145bedad531aa6d8bc72f95f127c39d733fe67bd69142d372a4af696d05"),
+    ("IPFSLogic/NestedProvision.lean", 3973, "686df8629f486c4927df7deef3d8e450396d9dafa3a2c01d523bcbf11c915b9a"),
+    ("IPFSLogic/NestedRule.lean", 14940, "55163a93a29f20077cc3bc5a505d9ccb0e005d5ad77e647bc53c86fb71bd9dbc"),
     ("IPFSLogic/Norms.lean", 6272, "25744a5b2b1feaa6fbe5fc9bdb5c4303fdfea1f7fca5f73e67e18cb6e34f45d1"),
     ("IPFSLogic/Parallel.lean", 5001, "066d2de44acd501ed14d80d992aeaead6ded1961a75dcf004df3bbe9a03f4d21"),
     ("IPFSLogic/Program.lean", 4873, "42d0d8ad5360373191ae836945711ce2c62b59f5c7e1fe2e83cf054ae39172ef"),
@@ -4851,7 +4855,7 @@ _LEAN_LOGIC_SOURCES = (
     ("IPFSLogic/USCode/StatusMeaning.lean", 9041, "a4d82e110ec14923bccb40539ce5c5556e913764a6cfc48f809c520a4f89778f"),
     ("IPFSLogic/USCode/Surface.lean", 2052, "3f2dcc9a79b1ff1f095217abd4812d6ced621f6b7099a76bae144a3e00a2b7e3"),
     ("IPFSLogic/USCode/Workflow.lean", 4334, "26a30824bead108d28f63d305242ee60c3cf3a85284f97ad8275c6801bd776f8"),
-    ("Tests/Axioms.lean", 103413, "8086077aa9b4a61bc89ca378855f7ee0893d013af0907f922b15f749da8e95c7"),
+    ("Tests/Axioms.lean", 111846, "8d458ab62be0a9d89d68bc4ba584e2b2d92d91f52ec9e6823719a0df317e685d"),
     ("lakefile.toml", 101, "05b4274c65e1754ae40d51f509faee2a8984294de73045467d79a8a76478529e"),
     ("lean-toolchain", 25, "d5edba4e4b8faad9c1baeadb265716d20d03be4d1a2647dc5e35b0c0325bea7b"),
 )
