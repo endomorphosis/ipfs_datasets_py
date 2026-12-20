@@ -824,6 +824,13 @@ for one full key cannot transfer to another key during computation.
 If the selection changes, resolve the original request again before
 starting a new attempt.
 
+A completed claim tells waiting callers to read the store. The
+coordinator keeps no second copy of a successful proof. If a different
+worker clears, expires, evicts or invalidates the row, waiters can
+acquire a fresh claim. They recheck any replacement against the same
+key and authority limits. Failure notices refer to the unique claim
+ID because a clear can reset generation numbers.
+
 The [unified proof store](../../common/duckdb_proof_store.py) checks
 the formal scope both when storing and when reading a positive legal
 aggregate. The required obligation IDs and the complete proof contexts

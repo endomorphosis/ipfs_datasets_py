@@ -86,6 +86,7 @@ from ipfs_datasets_py.logic.common.duckdb_proof_coordination import (
     ExpiredFenceError,
     InvalidationReason,
     ProofAttemptRecord,
+    ProofCoordinationExecutionError,
     ProofCoordinationTimeout,
     ProofFenceClaim,
     StaleFenceError,
@@ -387,6 +388,113 @@ def test_coordinated_waiter_rejects_an_ineligible_published_handoff(monkeypatch)
     assert reply.role is CoordinationRole.WAITER and reply.single_flight_shared
     assert not reply.usable and reply.lookup.reason is CacheLookupReason.INSUFFICIENT_AUTHORITY
     assert coordinator.get(key, now=100.0) is not None
+
+
+@pytest.mark.parametrize("change", [
+    "peer-invalidate", "peer-clear", "direct-invalidate", "direct-clear",
+    "eviction", "expired", "unchanged", "replacement",
+])
+def test_handoff_never_restores_a_retired_proof(change):
+    coordinator = _coordinator(
+        max_entries=1, positive_ttl_seconds=1, negative_ttl_seconds=0.5, wait_timeout_seconds=0.5,
+    )
+    peer = _coordinator(store=coordinator.store)
+    key = _unified_key()
+    first = coordinator.get_or_compute(key, lambda: _theorem(result_id="first"), now=100)
+    assert first.usable
+    now = 101.5 if change == "expired" else 100.2
+    assert now < first.claim.expires_at
+    if change == "peer-invalidate":
+        assert peer.invalidate(key, now=100.1)
+    elif change == "peer-clear":
+        peer.clear()
+    elif change == "direct-invalidate":
+        assert coordinator.store.invalidate(key)
+    elif change == "direct-clear":
+        coordinator.store.clear()
+    elif change == "eviction":
+        coordinator.store.put_result(_unified_key(ir={"formula": "P(x)"}), _theorem(), now=100.1)
+    elif change == "replacement":
+        coordinator.store.put_result(key, _theorem(result_id="replacement"), now=100.1)
+
+    calls = []
+
+    def produce():
+        calls.append(key)
+        return _theorem(result_id="fresh")
+
+    expected = {"unchanged": "first", "replacement": "replacement"}.get(change, "fresh")
+    if expected == "fresh":
+        assert coordinator.get(key, now=now) is None
+    result = coordinator.get_or_compute(key, produce, now=now)
+    assert result.usable and result.entry.result_id == expected
+    assert coordinator.get(key, now=now).result_id == expected
+    if expected == "fresh":
+        assert result.role is CoordinationRole.RECOVERED_PRODUCER
+        assert result.claim.fence_generation == first.claim.fence_generation + 1
+        assert calls == [key]
+    else:
+        assert result.role is CoordinationRole.CACHE_HIT
+        assert calls == []
+
+
+@pytest.mark.parametrize("replacement", [True, False])
+def test_handoff_rechecks_current_row_after_waiter_miss(monkeypatch, replacement):
+    coordinator = _coordinator(wait_timeout_seconds=0.5)
+    key = _unified_key()
+    leader = coordinator.claim(key, now=100)
+    original = coordinator.lookup
+    published = False
+    changed = False
+
+    def publish(*, timeout):
+        nonlocal published
+        coordinator.publish(leader, _theorem(result_id="old"), key=key, now=100)
+        assert coordinator.store.invalidate(key)
+        published = True
+
+    def lookup(*args, **kwargs):
+        nonlocal changed
+        result = original(*args, **kwargs)
+        if published and not changed:
+            assert not result.hit
+            changed = True
+            if replacement:
+                coordinator.store.put_result(key, _theorem(result_id="new"), now=100)
+        return result
+
+    monkeypatch.setattr(coordinator._flights[key.digest].event, "wait", publish)
+    monkeypatch.setattr(coordinator, "lookup", lookup)
+    reply = coordinator.get_or_compute(key, lambda: _theorem(result_id="recover"), now=100)
+    assert published and changed and reply.usable
+    assert reply.entry.result_id == ("new" if replacement else "recover")
+    assert reply.role is (CoordinationRole.WAITER if replacement else CoordinationRole.RECOVERED_PRODUCER)
+    assert reply.single_flight_shared is replacement
+    assert coordinator.get(key, now=100).result_id == reply.entry.result_id
+
+
+@pytest.mark.parametrize("cleared", [False, True])
+def test_handoff_errors_only_reach_the_waiters_for_that_claim(monkeypatch, cleared):
+    coordinator = _coordinator(wait_timeout_seconds=0.5)
+    key = _unified_key()
+    leader = coordinator.claim(key, now=100)
+
+    def fail(*, timeout):
+        failing = leader
+        if cleared:
+            coordinator.clear()
+            failing = coordinator.claim(key, now=100)
+            assert failing.claim_id != leader.claim_id
+        coordinator.publish_error(failing, reason_code="worker_error", now=100)
+
+    monkeypatch.setattr(coordinator._flights[key.digest].event, "wait", fail)
+    if cleared:
+        reply = coordinator.get_or_compute(key, _theorem, now=100)
+        assert reply.usable and reply.role is CoordinationRole.RECOVERED_PRODUCER
+    else:
+        with pytest.raises(ProofCoordinationExecutionError, match="worker_error"):
+            coordinator.get_or_compute(key, _theorem, now=100)
+        assert coordinator.get(key, now=100) is None
 
 
 def _portable_claim_keys():

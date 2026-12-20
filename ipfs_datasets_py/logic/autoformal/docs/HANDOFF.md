@@ -21,6 +21,14 @@ eviction or expiry. All nine local cases now pass. On a changed key,
 start a fresh lookup with the original premises. Replacing the value
 under the same full key remains supported.
 
+For DQK-027, a second coordinator could remove a proof while a
+waiting caller still received the old result. Reproduce with
+`test_handoff_never_restores_a_retired_proof`. A successful publication
+now wakes waiters to read the live store. A missing row allows a fresh
+attempt. Errors follow the exact claim even across a cache clear.
+Nine of twelve local controls failed before the change. All twelve
+passed in the 579-case software run. This checks cache selection only.
+
 ## Recover a saved proof without losing evidence
 
 The [proof cache](ARCHITECTURE.md#bind-reuse-to-immutable-evidence) used
