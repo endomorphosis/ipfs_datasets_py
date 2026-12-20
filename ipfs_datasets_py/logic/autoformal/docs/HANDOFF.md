@@ -1,5 +1,24 @@
 # Current handoff
 
+## Check addressed flags under different schedules
+
+[Two-trace comparison](guides/uscode_source_coordinates.md#compare-observations-across-different-schedules)
+uses the existing separation logic and hyperproperty emitters. The Lean
+statements connect the flag to the frame, separate two cells and compare
+observations across arbitrary execution prefixes. The wrong-reader example
+retains the same local reports and changes only the flag it reads. Lean
+4.34.1 rejected nine mutations and checked the positive three-frame project
+with 70 empty axiom reports. The first version had an overlapping pattern
+whose generated elimination required propositional extensionality. The
+final explicit Boolean, integer and absent cases avoid it.
+
+The complete ground profile assigns 23 specific roles among 35 registered
+families. A separate finite check enumerates 21 schedules. No memory
+allocation, legal decision, authenticated event or new training follows.
+Keep the independent analysis distinct from confirmation of any statutory
+meaning. The next step is to make shared logic definitions importable
+directly in Lean, preserving compatibility with existing project receipts.
+
 ## Separate concurrent reports on adjacent occurrences
 
 The [addressed report example](guides/uscode_source_coordinates.md#separate-reports-about-different-occurrences)

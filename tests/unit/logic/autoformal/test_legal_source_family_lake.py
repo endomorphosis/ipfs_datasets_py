@@ -3633,3 +3633,206 @@ def test_native_concurrent_reports_preserve_per_address_information(edit):
         assert text.count(old) == 1
         text = text.replace(old, new)
     _native_comparison(report, text, edit == "original", 55)
+
+
+def _view_requests(force, obj):
+    from ipfs_datasets_py.logic.autoformal import uscode_roundtrip as pairs
+
+    term = pairs.CanonicalRule(force, "The Agency", "retain", obj)
+    cue = {"O": "must", "P": "may", "F": "shall not"}[force]
+    source = f"The Agency {cue} retain {obj}."
+    request = pairs.request_for_rule(source, term, identity="view-" + obj)
+    return [dict(request, family=f) for f in bridge.SUPPORTED_FAMILIES]
+
+
+@pytest.mark.parametrize("extended", [False, True])
+def test_distinct_report_views_emit_the_native_separation_and_relational_policies(extended):
+    from ipfs_datasets_py.logic.formalization.autoencoder import native_security_lean as emitter
+    from ipfs_datasets_py.logic.software_verification.hyperproperties import HyperpropertyIR
+    from ipfs_datasets_py.logic.software_verification.separation import SeparationLogicIR
+
+    req = _concurrent_requests() + _monitor_requests("F") + _view_requests("P", "reports")
+    opts = dict(toolchain=TOOLCHAIN, history=True, concurrent=True, horn=extended, perspectives=extended)
+    old = gate.prepare_action_monitor_comparison(req, **opts)
+    assert "independent_views" not in old
+    r = gate.prepare_action_monitor_comparison(req, independent=True, **opts)
+    assert gate.validate_action_monitor_comparison(r, req, independent=True, **opts)
+    assert r["schema"] == "legal-source-ground-action-monitor/v6"
+    assert r["lean_source"].startswith(old["lean_source"])
+    assert r["interleaved_lean_sha256"] == old["lean_sha256"]
+    assert r["concurrent_reports"] == old["concurrent_reports"]
+    assert {k for k, v in r["family_roles"].items() if v != old["family_roles"][k]} == {
+        "hyperproperty", "separation_logic"}
+    assert not any(r[k] for k in ("admitted", "actual_event_occurrence_asserted", "authorization_granted",
+                                     "source_semantics_verified", "proof_authority", "backend_executed"))
+    view = r["independent_views"]
+    for kind, owner, emit in [("cells", SeparationLogicIR, emitter.emit_separation),
+                              ("policy", HyperpropertyIR, emitter.emit_hyperproperty)]:
+        item = view[kind]
+        assert owner.from_dict(item["native"]).to_dict() == item["native"]
+        code, detail = emit(item["native"])
+        assert code in r["lean_source"] and item["emission"] == detail
+        assert any(k.endswith("/native_security_lean.py") for k in r["producer_pins"])
+    cells = view["cells"]["native"]
+    root = next(f for f in cells["formulas"] if f["formula_id"] == cells["root_formula_id"])
+    assert root["kind"] == "sep_conj" and len(root["operand_ids"]) == 2
+    assert len(cells["heap"]["locations"]) == 2
+    assert all(f["permission"]["numerator"] == f["permission"]["denominator"] == 1
+               for f in cells["formulas"] if f["kind"] == "points_to")
+    policy = view["policy"]["native"]["information_flow_policy"]
+    assert policy["low_input_fields"] == ["reports"]
+    assert policy["high_input_fields"] == ["schedule"]
+    assert policy["observation_fields"] == ["support", "against", "flag"]
+    assert [row["pair"] for row in view["checks"]] == r["concurrent_reports"]["pairs"]
+    assert len(r["family_roles"]) == 35
+    assert sum(v != "not_projected" for v in r["family_roles"].values()) == (23 if extended else 16)
+    for i, row in enumerate(view["checks"]):
+        for c, entry in enumerate(row["views"]):
+            frame = r["comparisons"][i+c]["frame"]
+            assert entry["request"] == row["pair"][c] == frame["request"]
+            assert entry["force"] == frame["force"] and entry["component"] == c
+            sample = entry["sample"]
+            assert sample["explored_traces"] == 21 and sample["explored_pairs"] == 210
+            assert sample["verdict"] == "holds" and not sample["bound_hit"]
+            assert sample["bounded"] and not sample["authorizes_universal_proof"]
+            assert "private_inputs" not in json.dumps(sample)
+    assert "theorem independent" in r["lean_source"] and "theorem disjointCells" in r["lean_source"]
+    assert len(r["axiom_queries"]) == len(set(r["axiom_queries"]))
+    with pytest.raises(ValueError):
+        gate.validate_action_monitor_comparison(r, req, **opts)
+
+
+@pytest.mark.parametrize("c", [0, 1])
+@pytest.mark.parametrize("force,alert", [("O", "o"), ("F", "p"), ("P", None)])
+def test_distinct_report_views_compare_actual_steps_with_a_wrong_remote_reader(c, force, alert):
+    from ipfs_datasets_py.logic.software_verification.hyperproperties import HyperpropertyIR
+
+    req = _monitor_requests(force) + _view_requests(force, "letters")
+    r = gate.prepare_action_monitor_comparison(req, toolchain=TOOLCHAIN, history=True, concurrent=True,
+                                               independent=True)
+    policy = HyperpropertyIR.from_dict(r["independent_views"]["policy"]["native"])
+    traces = gate._local_report_traces(r["concurrent_reports"], c, "deontic:" + force)
+    assert len(traces) == 21
+    visible = {dict(t.public_inputs)["reports"]: dict(t.observations) for t in traces}
+    assert set(visible) == {"", "p", "o", "pp", "po", "op", "oo"}
+    for seq, observation in visible.items():
+        assert observation == {"support": "p" in seq, "against": "o" in seq,
+                               "flag": alert is not None and set(seq) == {alert}}
+    assert policy.evaluate_bounded_noninterference(traces).verdict.value == "holds"
+    other = gate._local_report_traces(r["concurrent_reports"], 1-c, "deontic:" + force)
+    wrong = tuple(replace(t, observations=dict(o.observations)) for t, o in zip(traces, other, strict=True))
+    rejected = policy.evaluate_bounded_noninterference(wrong)
+    assert rejected.verdict.value == "violated" and rejected.witness_bundle is not None
+    assert "private_inputs" not in json.dumps(rejected.to_dict())
+
+
+@pytest.mark.parametrize("switch", [True, 1, "True", None, []])
+def test_distinct_report_views_require_exact_switch_and_concurrent_history(switch):
+    with pytest.raises(ValueError, match="independent"):
+        gate.prepare_action_monitor_comparison(_concurrent_requests(), toolchain=TOOLCHAIN,
+                                               history=True, concurrent=switch is not True, independent=switch)
+
+
+@pytest.mark.parametrize("edit", ["alias", "or", "fraction", "value", "public", "observed", "budget",
+                                   "pair", "force", "authority", "component", "sample", "observation",
+                                   "omit", "membership", "rebind", "role", "source", "queries", "lowering"])
+def test_distinct_report_views_rebuild_authority_pair_sample_and_heap(edit):
+    req = _concurrent_requests() + _monitor_requests("F")
+    opts = dict(toolchain=TOOLCHAIN, history=True, concurrent=True, independent=True)
+    r = gate.prepare_action_monitor_comparison(req, **opts)
+    v = r["independent_views"]
+    formulas = v["cells"]["native"]["formulas"]
+    points = [x for x in formulas if x["kind"] == "points_to"]
+    policy = v["policy"]["native"]["information_flow_policy"]
+    first = v["checks"][0]["views"][0]
+    if edit == "alias":
+        points[-1]["location_id"] = points[0]["location_id"]
+    elif edit == "or":
+        next(x for x in formulas if x["kind"] == "sep_conj")["kind"] = "or"
+    elif edit == "fraction":
+        points[0]["permission"]["denominator"] = 2
+    elif edit == "value":
+        points[0]["value_id"] = points[1]["value_id"]
+    elif edit == "public":
+        policy["low_input_fields"].append("schedule")
+    elif edit == "observed":
+        policy["observation_fields"].remove("flag")
+    elif edit == "budget":
+        v["policy"]["native"]["self_composition_bound"]["max_pairs"] += 1
+    elif edit == "pair":
+        v["checks"][0]["pair"].reverse()
+    elif edit == "force":
+        first["force"] = "deontic:P"
+    elif edit == "authority":
+        first["sample"]["authorizes_universal_proof"] = True
+    elif edit == "component":
+        first["component"] = False
+    elif edit == "sample":
+        first["sample"]["explored_pairs"] -= 1
+    elif edit == "observation":
+        first["sample"]["witness_bundle"] = None
+    elif edit == "omit":
+        v["checks"][0]["views"].pop()
+    elif edit == "membership":
+        v["checks"].reverse()
+    elif edit == "rebind":
+        r["interleaved_lean_sha256"] = "f"*64
+    elif edit == "role":
+        r["family_roles"]["hyperproperty"] = "not_projected"
+    elif edit == "source":
+        r["lean_source"] = r["lean_source"].replace("theorem independent ", "theorem unverified ")
+        r["lean_sha256"] = gate._sha(r["lean_source"])
+    elif edit == "queries":
+        r["axiom_queries"].pop()
+    else:
+        v["cells"]["emission"]["admitted"] = True
+    with pytest.raises(ValueError):
+        gate.validate_action_monitor_comparison(r, req, **opts)
+
+
+def test_distinct_report_views_detect_just_the_crossed_prohibition_flag():
+    from ipfs_datasets_py.logic.software_verification.hyperproperties import HyperpropertyIR
+
+    req = _view_requests("O", "files") + _view_requests("F", "reports")
+    r = gate.prepare_action_monitor_comparison(req, toolchain=TOOLCHAIN, history=True, concurrent=True,
+                                               independent=True)
+    doc = HyperpropertyIR.from_dict(r["independent_views"]["policy"]["native"])
+    left = gate._local_report_traces(r["concurrent_reports"], 0, "deontic:O")
+    right = gate._local_report_traces(r["concurrent_reports"], 1, "deontic:F")
+    assert dict(left[0].public_inputs) == dict(left[3].public_inputs) == {"reports": ""}
+    assert dict(left[0].observations) == dict(left[3].observations)
+    # No event, then a report of performance at the other, prohibited address.
+    bad = tuple(replace(left[i], observations=dict(left[i].observations, flag=right[i].observations["flag"]))
+                for i in (0, 3))
+    check = doc.evaluate_bounded_noninterference(bad)
+    assert check.verdict.value == "violated"
+    assert check.witness_bundle.differences[0].field == "flag"
+    assert "theorem remoteCounterexample" in r["lean_source"]
+
+
+@pytest.mark.skipif(not os.environ.get("LEGAL_SOURCE_FAMILY_NATIVE_LAKE"), reason="explicit native pilot only")
+@pytest.mark.parametrize("change", [
+    "original", "alias", "force", "flag_cell", "read_bits", "extra_input", "omit_flag",
+    "same_schedule", "private_flag", "overclaim",
+])
+def test_native_independent_report_cells_and_counterexample(change):
+    req = _concurrent_requests() + _view_requests("F", "reports")
+    r = gate.prepare_action_monitor_comparison(req, toolchain=TOOLCHAIN, history=True, concurrent=True,
+                                               perspectives=True, horn=True, independent=True)
+    text = r["lean_source"]
+    if change != "original":
+        before, after = {
+            "alias": ('key == "flag:0" then 0 else 1', 'key == "flag:0" then 0 else 0'),
+            "force": ('.omitted => decide (r.force = "deontic:O")', '.omitted => decide (r.force = "deontic:P")'),
+            "flag_cell": ("(encode a b s (cell c))\n  else", "(encode a b s (cell .c0))\n  else"),
+            "read_bits": ('.bit (bits c s).against', '.bit (bits c s).support'),
+            "extra_input": ('lowFields : List String := ["reports"]', 'lowFields : List String := ["schedule"]'),
+            "omit_flag": ('["support", "against", "flag"]', '["support", "against"]'),
+            "same_schedule": (".schedule (events t n)", ".schedule []"),
+            "private_flag": ("(encode a b (t.state n) (cell .c1))", "(encode a b (t.state n) (cell .c0))"),
+            "overclaim": ("universalNoninterferenceProved : Bool := false",
+                          "universalNoninterferenceProved : Bool := true"),
+        }[change]
+        assert before in text
+        text = text.replace(before, after, 1)
+    _native_comparison(r, text, change == "original", 70)

@@ -268,6 +268,49 @@ conflict between laws. Only the stated projections participate. To exercise
 the installed case and its seven mutations, use the same native Lake setup
 as above and select `test_native_concurrent_reports_preserve_per_address_information`.
 
+### Compare observations across different schedules
+
+Starting with `two`, `settings` and `concurrent` above, add the independence
+check at both boundaries.
+
+```python
+views = lake.prepare_action_monitor_comparison(two, **settings, concurrent=True, independent=True)
+assert lake.validate_action_monitor_comparison(
+    views, two, **settings, concurrent=True, independent=True)
+assert views["interleaved_lean_sha256"] == concurrent["lean_sha256"]
+check = views["independent_views"]["checks"][0]["views"][0]
+assert check["request"] == a
+assert check["sample"]["explored_pairs"] == 210
+assert not check["sample"]["authorizes_universal_proof"]
+```
+
+For a fixed frame and component the public input is its ordered list of
+reports. Compare schedules with the same local input. The observable result
+contains both evidence bits and the potential breach flag. A flag means
+only unopposed reported omission under an obligation or unopposed reported
+performance under a prohibition. The Boolean flag alone loses information
+about silence and conflicts.
+
+The v6 comparison uses the native finite-heap interpretation. Each flag
+occupies one cell with full permission. Lean proves the separating
+conjunction for the two-cell encoding, rules out aliasing in any satisfying
+heap and checks the value read at each address against the direct monitor.
+These cells describe a logical representation. No physical memory or
+access-control claim follows.
+
+The two-trace policy compares the 21 schedules of length at most two, 210
+unordered pairs per local view. The separate Lean theorem uses arbitrary
+valid executions from an empty store and independent prefix lengths. A
+witness changes only the other address. A counterexample swaps only the
+flag reader. If the other frame prohibits its action, a performance report
+there can then change the first display without any local input. The native
+emitter keeps its bounded evidence flags. Only the specialized theorem
+concerns arbitrary prefixes in this model.
+
+For an installed check use `test_native_independent_report_cells_and_counterexample`.
+The negative cases alter the address function, force, field and schedule
+bindings, the counterexample or the claimed authority.
+
 ### Replay numbered proof feedback
 
 Keep the split from the independently opened source roster. The
