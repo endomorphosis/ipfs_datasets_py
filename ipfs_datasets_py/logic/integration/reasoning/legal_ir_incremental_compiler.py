@@ -458,10 +458,15 @@ class LegalIRIncrementalCompiler:
         temporal: Mapping[str, Any] | Sequence[Any] | None = None,
         pass_functions: Mapping[str, IncrementalPassCallable] | None = None,
     ) -> LegalIRIncrementalCompileResult:
-        """Compile with cache reuse from ``previous`` when digests permit it."""
+        """Compile with cache reuse from ``previous`` when digests permit it.
+
+        Per-call pass overrides always run. Their recorded input digests are
+        separate from the digests of the configured pipeline.
+        """
 
         previous_snapshot = _snapshot(previous)
-        functions = {**self._functions, **dict(pass_functions or {})}
+        overrides = dict(pass_functions or {})
+        functions = {**self._functions, **overrides}
         external_nodes = _external_nodes(initial_state, sources, citations, symbols, temporal)
         external_digests = {node.node_id: node.digest for node in external_nodes}
         previous_external_digests = (
@@ -500,6 +505,7 @@ class LegalIRIncrementalCompiler:
             for node_id in changed_external:
                 candidate_passes.update(self._direct_external_consumers(node_id))
             candidate_passes.update(changed_specs)
+        candidate_passes.update(self._pass_by_id.keys() & overrides.keys())
 
         initial_invalidated = tuple(
             sorted(
@@ -635,6 +641,13 @@ class LegalIRIncrementalCompiler:
                         pass_output_digests,
                         previous_snapshot,
                     )
+                    # An override has no reusable implementation identity. Its
+                    # snapshot must also be distinct when the default returns.
+                    if pass_id in overrides:
+                        input_digest = _stable_hash({
+                            "profile": "run-local-pass-override/v1",
+                            "input_digest": input_digest,
+                        })
                     previous_record = (
                         previous_snapshot.records_by_pass_id.get(pass_id)
                         if previous_snapshot
@@ -655,6 +668,7 @@ class LegalIRIncrementalCompiler:
                     )
                     can_reuse = (
                         previous_snapshot is not None
+                        and pass_id not in overrides
                         and input_digest == previous_input_digest
                         and previous_spec_digests.get(pass_id) == pass_spec_digests[pass_id]
                         and bool(previous_output_digest)

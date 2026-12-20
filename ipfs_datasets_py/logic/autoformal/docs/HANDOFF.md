@@ -16967,3 +16967,16 @@ the rule and clause that reported it. The same 57 focused cases went from
 50 passes and seven failures to 57 passes, and all 535 model-free tests in the
 owning file passed on the current V16 base. The scorer compares reported
 durations. It does not compute deadlines or resolve a legal calendar.
+
+### Execute explicitly selected incremental compiler passes
+
+A per-call pass replacement now executes even when its input digest would
+otherwise match the previous snapshot. Its stored input digest occupies a
+separate namespace. Dependents use the new output digest and can still
+reuse unchanged results. The existing failure path blocks dependents if a
+selected pass refuses. Snapshots made with a per-call replacement before
+this change need a fresh configured run before reuse.
+
+The same 15 local compiler tests went from 11 passes to 15. All 22 selected
+corpus-wrapper controls also passed. These results cover compiler scheduling
+and cache reuse on software fixtures.
