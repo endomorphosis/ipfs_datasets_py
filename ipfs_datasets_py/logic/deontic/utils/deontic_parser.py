@@ -25,14 +25,13 @@ from ipfs_datasets_py.logic.deontic.ir import (
 from ipfs_datasets_py.logic.legal_ir.canonical_source_guards import (
     DEADLINE_QUANTITY_PATTERN,
     DURATION_UNIT as _DURATION_UNIT,
-    NESTED_MODAL_PREDICATE_UNREPRESENTED,
     WITHIN_EVENT_PATTERN,
     unresolved_duration_details,
     day_count_modifier_details,
     SPELLED_SMALL_NUMBER as _SPELLED_SMALL,
     SUBJECT_EXCEPTION_UNREPRESENTED,
     _opaque_quoted_view,
-    has_unrepresented_nested_modal_predicate,
+    modal_predicate_blockers,
     subject_exception_boundary_view,
     subject_exception_spans,
 )
@@ -6730,10 +6729,9 @@ def score_scaffold_quality(element: Dict[str, Any]) -> Dict[str, Any]:
     if norm_type in {"obligation", "permission", "prohibition"} and subject_exception_spans(element.get("text")):
         warnings.append(SUBJECT_EXCEPTION_UNREPRESENTED)
     if norm_type in {"obligation", "permission", "prohibition"}:
-        if has_unrepresented_nested_modal_predicate(
+        warnings.extend(modal_predicate_blockers(
             element.get("text"), field_spans=element.get("field_spans"), action=element.get("action"),
-        ):
-            warnings.append(NESTED_MODAL_PREDICATE_UNREPRESENTED)
+        ))
         warnings.extend(duration_blockers(
             element.get("text"), element.get("support_span"), element.get("field_spans"),
             element.get("temporal_constraint_details"),

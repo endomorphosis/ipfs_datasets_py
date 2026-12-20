@@ -82,7 +82,7 @@ MEASURED_TYPED_DEONTIC_ADAPTER_RAW_CID: Final = (
 """CIDv1/raw of the current measured typed-deontic adapter module bytes."""
 
 
-ATOM_PROJECTION_REVISION: Final = "ordered-roles-source-bound-qualifiers-citations-counts-direction-purpose-proviso-deadline-attachment-inverted-modals-declarations-source-heads-temporal-coordination-compound-qualifiers-nested-modals/v43"
+ATOM_PROJECTION_REVISION: Final = "ordered-roles-source-bound-qualifiers-citations-counts-direction-purpose-proviso-deadline-attachment-inverted-modals-declarations-source-heads-temporal-coordination-compound-qualifiers-modal-predicate-scope/v44"
 """Require a complete controlled parse for Boolean condition clauses."""
 
 
@@ -1010,15 +1010,12 @@ def _project_legal_norms(
         temporal_boundary_splits_action,
     )
     from .canonical_source_guards import (
-        NESTED_MODAL_PREDICATE_UNREPRESENTED,
+        MODAL_PREDICATE_BLOCKER_MESSAGES,
         SUBJECT_EXCEPTION_UNREPRESENTED,
         drops_alternative_clause,
-        UNREPRESENTED_PERFECT_MODAL_PREDICATE,
-        has_deemed_predicate,
         has_unrepresented_actor_participation,
         has_unrepresented_condition_direction,
-        has_unrepresented_nested_modal_predicate,
-        has_unrepresented_perfect_modal_predicate,
+        modal_predicate_blockers,
         separate_scope_provisos,
         subject_exception_spans,
     )
@@ -1131,25 +1128,12 @@ def _project_legal_norms(
                     norm=norm,
                     norm_index=norm_index,
                 ))
-            if has_unrepresented_perfect_modal_predicate(source_text, field_spans=field_spans):
-                unsupported.append(_UnsupportedProjection(
-                    code=f"typed_deontic.{UNREPRESENTED_PERFECT_MODAL_PREDICATE}",
-                    message="A modal over prior completion needs a separate interpretation.",
-                    norm=norm,
-                    norm_index=norm_index,
-                ))
-            if NESTED_MODAL_PREDICATE_UNREPRESENTED in retained or has_unrepresented_nested_modal_predicate(
-                source_text, field_spans=field_spans, action=data.get("action"),
+            for reason in modal_predicate_blockers(
+                source_text, field_spans=field_spans, action=data.get("action"), warnings=retained,
             ):
                 unsupported.append(_UnsupportedProjection(
-                    code=f"typed_deontic.{NESTED_MODAL_PREDICATE_UNREPRESENTED}",
-                    message="The flat profile cannot capture the scope of a modality inside another modality.",
-                    norm=norm, norm_index=norm_index,
-                ))
-            if has_deemed_predicate(source_text, field_spans=field_spans):
-                unsupported.append(_UnsupportedProjection(
-                    code="typed_deontic.unrepresented_deemed_predicate",
-                    message="A deeming clause cannot be represented as an ordinary action under this modal.",
+                    code=f"typed_deontic.{reason}",
+                    message=MODAL_PREDICATE_BLOCKER_MESSAGES[reason],
                     norm=norm,
                     norm_index=norm_index,
                 ))

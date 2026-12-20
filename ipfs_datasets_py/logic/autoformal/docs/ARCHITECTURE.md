@@ -1393,6 +1393,9 @@ conditions, exceptions and time separately at the forward, cycle and
 end-to-end stages. Each case contributes equally. Unmatched rules and
 missing comparisons contribute zero. The earlier matched-rule diagnostic
 still answers how much of the meaning survived among rules that aligned.
+Gold-seeded controls measure realization and inverse compilation. Their
+successful cases contribute to oracle reverse coverage. Source coverage
+requires a first logic result produced from the source text.
 
 The [router](../autoencoder_router.py) also checks all components before
 recording agreement. It can compare a span without any hints and can
@@ -1410,7 +1413,7 @@ statutory use and proof eligibility to the independent review path.
 ## Preserve role order and clause boundaries
 
 For LIR-07 and LIR-23 the [typed compiler](../../legal_ir/canonical_compiler.py)
-uses projection revision v43. Ordered words distinguish an actor or
+uses projection revision v44. Ordered words distinguish an actor or
 object from a permutation with the same vocabulary. The flat profile
 declines coordinated participants and detected multiple predicates
 under one modal when it cannot preserve their roles. It can retain an
@@ -1450,6 +1453,14 @@ source-withheld renderer report `unrepresented_nested_modal_predicate`.
 An independently supported neighboring rule can still compile in partial
 mode. Ordinary passive actions and direct prohibitions keep their existing
 readiness checks.
+
+The proof-readiness checks also preserve prior completion and deeming as
+unresolved semantics, including for historical parser records with
+retained action text. “May have filed” still needs an interpretation of
+the earlier event. “Is deemed to have filed” can express a legal fiction.
+The parser and formula exporter use the same scope checks as the flat
+compilers. Ordinary possession, as in “must have signed copies”, keeps
+its existing treatment.
 
 An attached scope limit can follow the action, as in ‘file notice to the
 extent practicable’. The compiler and renderer withhold the flat rule

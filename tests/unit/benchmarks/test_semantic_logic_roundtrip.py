@@ -243,6 +243,71 @@ def test_roundtrip_report_aggregates_facet_accuracy_over_selected_cases(
     assert "| typed_deontic | End-to-end | 0.250 | 0.125 | 0.250 | 0.125 |" in markdown
 
 
+@pytest.mark.parametrize("oracle_arm", ["leanstral_oracle_reverse", "symai_oracle_reverse"])
+def test_oracle_reverse_coverage_does_not_count_as_source_coverage(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, oracle_arm: str,
+) -> None:
+    realization = "The agency must file notice except during emergencies."
+    encodings = []
+
+    def encode(_client: object, case: dict, text: str, **_options: object) -> object:
+        encodings.append(text)
+        ir = {"rules": []} if case["id"] == "empty-recompile" else case["gold_ir"]
+        return benchmark.TimedResult(ir, 0.0, {})
+
+    def realize(*_args: object, **_options: object) -> object:
+        return benchmark.TimedResult(realization, 0.0, {})
+
+    monkeypatch.setattr(benchmark, "_leanstral_encode", encode)
+    monkeypatch.setattr(benchmark, "_leanstral_realize", realize)
+    case = _case()
+    empty_recompile = {**case, "id": "empty-recompile"}
+
+    def oracle(selected_case: dict) -> dict:
+        if oracle_arm == "symai_oracle_reverse":
+            return benchmark.run_symai_oracle_reverse_cycle(
+                selected_case, SimpleNamespace(realize=realize), object(), run_id="fixture",
+            )
+        return benchmark.run_leanstral_cycle(selected_case, object(), oracle_l1=True)
+
+    complete_oracle = oracle(case)
+    partial_oracle = oracle(empty_recompile)
+    assert encodings == [realization, realization]
+    complete_source = benchmark.run_leanstral_cycle(case, object())
+    assert encodings[2:] == [case["source_text"], realization]
+    failed = {"status": "failed"}
+    cases = [
+        {"arms": {oracle_arm: complete_oracle, "leanstral_direct": complete_source}},
+        {"arms": {oracle_arm: partial_oracle, "leanstral_direct": failed}},
+        {"arms": {oracle_arm: failed, "leanstral_direct": failed}},
+    ]
+    report = {
+        "run_id": "fixture",
+        "corpus": {"case_count": 3, "gold_rule_count": 3, "cid": "fixture"},
+        "cases": cases,
+        "summary": benchmark.summarize_cases(cases),
+    }
+    outputs = benchmark.write_report(report, tmp_path / "artifacts")
+    summary = json.loads(Path(outputs["report_path"]).read_bytes())["summary"]
+    oracle_summary = summary[oracle_arm]
+    source_summary = summary["leanstral_direct"]
+
+    assert oracle_summary["case_count"] == 3
+    assert oracle_summary["forward_semantic_coverage_count"] == 0
+    assert oracle_summary["full_roundtrip_coverage_count"] == 0
+    assert oracle_summary["semantic_coverage_count"] == 0
+    assert oracle_summary["oracle_l1_case_count"] == 2
+    assert oracle_summary["oracle_reverse_coverage_count"] == 1
+    assert oracle_summary["oracle_reverse_coverage_rate"] == pytest.approx(1 / 3)
+    assert oracle_summary["mean_cycle_semantic_score"] == pytest.approx(1 / 3)
+    assert source_summary["forward_semantic_coverage_count"] == 1
+    assert source_summary["full_roundtrip_coverage_count"] == 1
+    assert source_summary["oracle_reverse_coverage_count"] == 0
+    markdown = Path(outputs["summary_path"]).read_text(encoding="utf-8")
+    assert f"| {oracle_arm} | 2/3 | 0/3 | 0/3 | 1/3 |" in markdown
+    assert "| leanstral_direct | 1/3 | 1/3 | 1/3 | 0/3 |" in markdown
+
+
 @pytest.mark.parametrize("arm_id", ["typed_deontic", "symai_forward"])
 def test_summary_includes_timed_failures_but_not_unavailable_placeholders(
     arm_id: str, monkeypatch: pytest.MonkeyPatch,

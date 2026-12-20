@@ -33,12 +33,10 @@ from ipfs_datasets_py.logic.legal_ir.canonical_contracts import (
 from ipfs_datasets_py.logic.legal_ir.canonical_source_guards import (
     APPROVAL_NECESSITY_UNRESOLVED,
     DAY_COUNT_MODIFIER_UNREPRESENTED,
-    NESTED_MODAL_PREDICATE_UNREPRESENTED,
-    UNREPRESENTED_PERFECT_MODAL_PREDICATE,
+    MODAL_PREDICATE_BLOCKER_MESSAGES,
     analyze_canonical_source,
     has_unrepresented_condition_direction,
-    has_unrepresented_nested_modal_predicate,
-    has_unrepresented_perfect_modal_predicate,
+    modal_predicate_blockers,
     separate_scope_provisos,
     unresolved_duration_spans,
 )
@@ -316,16 +314,10 @@ def _parse_with_temporal(source, vocabulary, modal_surfaces, *, calendar_dates=F
             f"explicit_qualifier.{APPROVAL_NECESSITY_UNRESOLVED}",
             "The flat canonical rule cannot determine the scope of this approval requirement.",
         )
-    if has_unrepresented_perfect_modal_predicate(body, field_spans=field_spans):
-        raise _ParseError(
-            f"explicit_qualifier.{UNREPRESENTED_PERFECT_MODAL_PREDICATE}",
-            "A modal over prior completion needs a separate interpretation.",
-        )
-    if has_unrepresented_nested_modal_predicate(body, field_spans=field_spans):
-        raise _ParseError(
-            f"explicit_qualifier.{NESTED_MODAL_PREDICATE_UNREPRESENTED}",
-            "The flat profile cannot capture the scope of a modality inside another modality.",
-        )
+    modal_blockers = modal_predicate_blockers(body, field_spans=field_spans)
+    if modal_blockers:
+        reason = modal_blockers[0]
+        raise _ParseError(f"explicit_qualifier.{reason}", MODAL_PREDICATE_BLOCKER_MESSAGES[reason])
     _, scope_proviso = separate_scope_provisos(body, field_spans=field_spans, conditions=observed_conditions)
     if scope_proviso:
         raise _ParseError("explicit_qualifier.unrepresented_scope_proviso",

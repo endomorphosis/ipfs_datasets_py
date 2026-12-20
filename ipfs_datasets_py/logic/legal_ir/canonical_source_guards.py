@@ -91,6 +91,7 @@ _SUBJECT_TO = re.compile(r"subject\s+to\b", re.IGNORECASE)
 _SUBJECT_TO_DUTY = re.compile(r"(?:is|are)\s+subject\s+to\s+(?:(?:a|the)\s+)?duty\s+to", re.IGNORECASE)
 _POST_MODAL_ONLY = re.compile(r"\s+only(?=\s)", re.IGNORECASE)
 _POST_MODAL_DEEMED = re.compile(r"\s+(?:not\s+)?be\s+deemed\b", re.IGNORECASE)
+UNREPRESENTED_DEEMED_PREDICATE = "unrepresented_deemed_predicate"
 NESTED_MODAL_PREDICATE_UNREPRESENTED = "unrepresented_nested_modal_predicate"
 _NESTED_MODAL_PREDICATE = re.compile(
     r"\s*(?:(?:not|[a-z]+ly)\s+){0,3}be\s+(?:(?:not|[a-z]+ly)\s+){0,3}"
@@ -100,6 +101,11 @@ _NESTED_MODAL_PREDICATE = re.compile(
     re.IGNORECASE,
 )
 UNREPRESENTED_PERFECT_MODAL_PREDICATE = "unrepresented_perfect_modal_predicate"
+MODAL_PREDICATE_BLOCKER_MESSAGES = {
+    UNREPRESENTED_PERFECT_MODAL_PREDICATE: "A modal over prior completion needs a separate interpretation.",
+    NESTED_MODAL_PREDICATE_UNREPRESENTED: "The flat profile cannot capture the scope of a modality inside another modality.",
+    UNREPRESENTED_DEEMED_PREDICATE: "A deeming clause cannot be represented as an ordinary action under this modal.",
+}
 _POST_MODAL_PERFECT = re.compile(
     r"\s+(?:(?P<leading>already|previously)\s+)?have\s+"
     r"(?:(?P<trailing>already|previously)\s+)?"
@@ -798,13 +804,19 @@ def has_unrepresented_condition_direction(
     )
 
 
-def has_deemed_predicate(source_text: object, *, field_spans: object) -> bool:
+def _observed_actions(action: object) -> tuple[str, ...]:
+    values = action if isinstance(action, (list, tuple)) else (action,)
+    return tuple(item for item in values if isinstance(item, str))
+
+
+def has_deemed_predicate(source_text: object, *, field_spans: object, action: object = None) -> bool:
     """Reject the ambiguity between a deeming rule and an ordinary modality."""
-    if not isinstance(source_text, str) or not isinstance(field_spans, Mapping):
-        return False
-    modal = _local_span(field_spans.get("modal"), len(source_text))
-    match = _POST_MODAL_DEEMED.match(source_text, modal[1]) if modal is not None else None
-    return match is not None and not any(_quoted_mask(source_text)[match.start():match.end()])
+    if isinstance(source_text, str) and isinstance(field_spans, Mapping):
+        modal = _local_span(field_spans.get("modal"), len(source_text))
+        match = _POST_MODAL_DEEMED.match(source_text, modal[1]) if modal is not None else None
+        if match is not None and not any(_quoted_mask(source_text)[match.start():match.end()]):
+            return True
+    return any(_POST_MODAL_DEEMED.match(" " + item) for item in _observed_actions(action))
 
 
 def has_unrepresented_nested_modal_predicate(
@@ -818,26 +830,46 @@ def has_unrepresented_nested_modal_predicate(
             if match is not None and not any(_quoted_mask(source_text)[match.start():match.end()]):
                 return True
     # Older records can retain the action without its source offsets.
-    actions = action if isinstance(action, (list, tuple)) else (action,)
-    return any(isinstance(item, str) and _NESTED_MODAL_PREDICATE.match(item) for item in actions)
+    return any(_NESTED_MODAL_PREDICATE.match(item) for item in _observed_actions(action))
 
 
-def has_unrepresented_perfect_modal_predicate(source_text: object, *, field_spans: object) -> bool:
-    """Identify a verbal perfect without deciding what the preceding modal means."""
-    if not isinstance(source_text, str) or not isinstance(field_spans, Mapping):
-        return False
-    modal = _local_span(field_spans.get("modal"), len(source_text))
-    action = _local_span(field_spans.get("action"), len(source_text))
-    if modal is None or action is None or modal[1] > action[0]:
-        return False
-    match = _POST_MODAL_PERFECT.match(source_text, modal[1], action[1])
-    if match is None or any(_quoted_mask(source_text)[match.start():match.end()]):
+def _verbal_perfect_at(text: str, start: int, end: int) -> bool:
+    match = _POST_MODAL_PERFECT.match(text, start, end)
+    if match is None or any(_quoted_mask(text)[match.start():match.end()]):
         return False
     # Bare "have signed copies" can be an ordinary possessive construction.
     # Require a completion marker, auxiliary "been", or a verbal complement.
     return bool(
         match["leading"] or match["trailing"] or match["been"]
-        or _PERFECT_COMPLEMENT.match(source_text, match.end(), action[1])
+        or _PERFECT_COMPLEMENT.match(text, match.end(), end)
+    )
+
+
+def has_unrepresented_perfect_modal_predicate(
+    source_text: object, *, field_spans: object, action: object = None,
+) -> bool:
+    """Identify prior completion in a selected modal predicate."""
+    if isinstance(source_text, str) and isinstance(field_spans, Mapping):
+        modal = _local_span(field_spans.get("modal"), len(source_text))
+        span = _local_span(field_spans.get("action"), len(source_text))
+        if modal is not None and span is not None and modal[1] <= span[0]:
+            if _verbal_perfect_at(source_text, modal[1], span[1]):
+                return True
+    return any(_verbal_perfect_at(" " + item, 0, len(item) + 1) for item in _observed_actions(action))
+
+
+def modal_predicate_blockers(
+    source_text: object, *, field_spans: object, action: object = None,
+    warnings: tuple[str, ...] | list[str] = (),
+) -> tuple[str, ...]:
+    """Return unresolved scopes consistently for flat compilation and proof readiness."""
+    return tuple(
+        code for code, check in (
+            (UNREPRESENTED_PERFECT_MODAL_PREDICATE, has_unrepresented_perfect_modal_predicate),
+            (NESTED_MODAL_PREDICATE_UNREPRESENTED, has_unrepresented_nested_modal_predicate),
+            (UNREPRESENTED_DEEMED_PREDICATE, has_deemed_predicate),
+        )
+        if code in warnings or check(source_text, field_spans=field_spans, action=action)
     )
 
 

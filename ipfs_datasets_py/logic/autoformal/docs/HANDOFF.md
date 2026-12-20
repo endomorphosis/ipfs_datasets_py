@@ -17269,3 +17269,18 @@ panel still agrees on the first candidate across lexical, raw GTE
 and learned alignment. Raw GTE reverses the last two positions.
 Those observations compare saved rankings. Independent relevance
 and applicability judgments for that panel remain unset.
+
+### Keep prior completion, deeming and oracle coverage separate
+
+The parser and formula exporter now withhold proof readiness for the
+same completion and deeming predicates already withheld by the flat
+compiler. Retained action text still triggers the check on older
+records with saved positive readiness. Ordinary possession and quoted
+titles retain their earlier treatment. Projection v44 also rejects
+opaque deeming in the explicit qualifier route.
+
+Gold-seeded round-trip controls now report reverse coverage. Source
+coverage requires a first logic record produced from source. The
+benchmark retains the per-case comparisons and facet scores. Both
+old coverage errors reproduced on pinned local fixtures. The combined
+compiler, readiness and round-trip suite passed all 2,255 cases.

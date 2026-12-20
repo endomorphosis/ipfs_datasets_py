@@ -42649,6 +42649,17 @@
       "root": "artifact_workspace",
       "scope": "LIR-07, LIR-20 and LIR-23. Nested normative scope, matched reported TRAIN roles, and full-population roundtrip facet measurement. Local fictional tests and retained ranking replay.",
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "evidence_ordinal": 782,
+      "id": "legalir-modal-proof-readiness-oracle-coverage-20261220",
+      "observed_bytes": 3564,
+      "observed_sha256": "eb8e4345f83ddc4b2016a7f4cc28c7da59c425c6f4a3e2d48b2ef6f9170b0db8",
+      "path": "/home/barberb/codex-recovery/2026-12-16/phase1-completion-deeming-96398846-4Rra7KjB/qualification.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "LIR-07, LIR-14 and LIR-23. Consistent unsupported modal predicates across proof readiness and flat compilation, and source-generated versus oracle benchmark coverage. Local fixtures.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
     }
   ]
 }
