@@ -153,6 +153,14 @@ Write each continuation to its own directory. Verify both the parent and
 the output hashes before comparing workers. The catalogue entries
 `paired_cpu_v9` and `passage_index_v2` pin the scripts and checks.
 
+When you know only the wording, [use the v3 reader](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/6971e19797cbdad005aa0de51f23820ecaee9c8b/releases/uslm-119-102-files-v1/passages/v3/README.md).
+It needs the matching v5 paired runtime and a normalized book.
+Keep the source ID beside the output even if two file hashes agree.
+To [check the 870-module build](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/e8e197cae1d8d8fe1e6dc56239528f7c54b720da/releases/uslm-119-102-files-v1/evidence/group-project/v9/README.md), use a clean directory.
+The offline audit needs the ten combined and case tables and the Lake
+build log in addition to the staged sources. Its evidence entry is
+`public_group_build_v9`.
+
 To [rebuild all 746 modules](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/31e5a20affd4c09333e42b94d5e1b4521cb8802f/releases/uslm-119-102-files-v1/evidence/group-project/v8/README.md),
 use the release client with `--stage-project` and a fresh directory.
 For transcript verification use `--audit-project` with the eight

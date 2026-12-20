@@ -40,6 +40,11 @@ retains multiple matches and does not use old flags as labels.
 
 ## Self-supervised U.S. Code formalization
 
+[Search a phrase in one title](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/6971e19797cbdad005aa0de51f23820ecaee9c8b/releases/uslm-119-102-files-v1/passages/v3/README.md) and choose a source
+occurrence before extracting a standalone Lean file. The example shows
+why two identical files can belong to different parts of a statute.
+[Rebuild all 870 modules or check the recorded outputs](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/e8e197cae1d8d8fe1e6dc56239528f7c54b720da/releases/uslm-119-102-files-v1/evidence/group-project/v9/README.md).
+
 [Run the current text ↔ Lean 4 example](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/24da498db3a6de8adfa29ba890df4aaa9bbc4fe2/releases/uslm-119-102-files-v1/unified/v5/README.md),
 [extract a complete file by passage ID](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/84d99ddbe1a5ddadc25c7437498d20c3321e6169/releases/uslm-119-102-files-v1/passages/v2/README.md)
 or [train and reload the 18 profiles](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/e4d59147a1b9e802570885e304a077a7775345f4/releases/uslm-119-102-files-v1/unified/v5/replay/README.md).

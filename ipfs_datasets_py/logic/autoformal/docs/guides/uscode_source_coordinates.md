@@ -846,6 +846,58 @@ can change the request fingerprints and theorem names. A matching
 byte count alone cannot transfer proof credit. Keep the original
 records and qualify any new outputs separately.
 
+## Find a declaration by wording
+
+Use the [CPU walkthrough](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/6971e19797cbdad005aa0de51f23820ecaee9c8b/releases/uslm-119-102-files-v1/passages/v3/README.md) in a fresh directory.
+Its reader handles the base and both increments. It uses the existing
+`published_body_blocks` iterator for the normalized title, then checks
+the part IDs, hashes, offsets, flags and types in source order. A search
+downloads no term files. A separate lookup by ID can retrieve those for
+a title with a matching declaration. Leave all candidate record numbers
+in scope until selecting an exact location and constructor.
+
+Search for “The Eastern District comprises three divisions.” in
+`usc28.xml`. This returns IDs `usc28.xml:86:0` and `usc28.xml:320:0`,
+with matching characters 4 through 50 of each normalized block. Their
+records 19 and 122 produce identical Lean bytes. Location still matters
+when searching for surrounding definitions or qualifications. A result
+on this page can be `open` or `earlier_only`, with no selectable records.
+A missing or changed input is an error.
+
+The [reader](../../../formalization/autoencoder/checkpoint_hub.py)
+exposes `find_passages(root, member, phrase, limit=10, offset=0)` and
+`resolve_passage(root, identifier, record=number)`. Download the selected
+book and indexes first or pass `fetch=True` for missing index files.
+The lookup accepts one literal case-sensitive string, up to 512 characters.
+Each match represents a part. Follow `next_offset` until null. Wording
+that crosses a part boundary needs a separate source search.
+
+Across 58 members the check joined all 771,908 nonblank parts. Of those,
+607,047 contained the substring `the`. That count includes matches inside
+other words. All 114 sampled addresses agreed with the separate ID reader.
+With the public CPU checkpoint, the first Title 28 occurrence reproduced
+the selected standalone file before and after two updates. See
+`passage_index_v3` in the [evidence index](../../../../../docs/autoformalization/evidence/legal-ir-uslm-119-102.json).
+
+### Check the combined v9 Lean project
+
+Use the [rebuild and replay guide](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/e8e197cae1d8d8fe1e6dc56239528f7c54b720da/releases/uslm-119-102-files-v1/evidence/group-project/v9/README.md).
+The clean build and readback with Lean 4.34.1 took 5,568.74 seconds.
+The [receipt](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/a887e7508425b9f85c386a76aece29b0ca9883f8/releases/uslm-119-102-files-v1/evidence/group-project/v9/replay.json) binds 956 project inputs and 273
+individual readers. The client checks 340 additional reader sources,
+for 1,569 files in the staged project. The 870 modules produced 440,012
+expected named reports without axiom dependencies. There were 152
+unused-name warnings and two deprecation warnings.
+
+The 121 individual finite-verb tables concatenated to the same bytes
+as the new readback of 13,484 declarations. Another 182 rows encode
+the guard, activations and answers for test frames. The guard does
+not control the two location views. Keep those bits separate from
+the nine subject-dependent answers. An anonymous download of all
+286 evidence files reproduced the saved audit byte for byte without
+running Lean. This adds no coverage and leaves interpretation open.
+See `public_group_build_v9` for the file commitments and toolchain.
+
 ## Decode a finite verb and check its reading
 
 [Generate Lean and train on CPU](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/24da498db3a6de8adfa29ba890df4aaa9bbc4fe2/releases/uslm-119-102-files-v1/unified/v5/README.md) · [Extract a declaration](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/84d99ddbe1a5ddadc25c7437498d20c3321e6169/releases/uslm-119-102-files-v1/passages/v2/README.md) · [Understand the files](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/5cb6b06cb2e65024cb9b0252c13990c6cca1a8ef/releases/uslm-119-102-files-v1/finite/v1/README.md) · [Reproduce all 18 models](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/e4d59147a1b9e802570885e304a077a7775345f4/releases/uslm-119-102-files-v1/unified/v5/replay/README.md)

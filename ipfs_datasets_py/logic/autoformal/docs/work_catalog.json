@@ -11876,7 +11876,7 @@
     {
       "id": "uslm-119-102-development",
       "path": "docs/autoformalization/evidence/legal-ir-uslm-119-102.json",
-      "scope": "USLM 119-102 inventory, mixed outlines, negative subjects, source and context ledgers, competing reference and finite-verb readings, the 746-module build, 147,252 searchable Lean declarations and 18 paired CPU profiles with public inference and training checks. Legal interpretation and corpus acceptance remain open.",
+      "scope": "USLM 119-102 inventory, mixed outlines, negative subjects, source and context ledgers, competing reference and finite-verb readings, the 870-module build, literal wording search, 147,252 searchable Lean declarations and 18 paired CPU profiles with public inference and training checks. Legal interpretation and corpus acceptance remain open.",
       "status": "selected_development_observations_only",
       "root": "datasets_repository",
       "required_for_catalog_check": true

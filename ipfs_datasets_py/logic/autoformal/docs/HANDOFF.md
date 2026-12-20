@@ -1922,8 +1922,10 @@ process fixture and establish no new native or statutory result.
 
 For USLM 119-102, start with the [finite-verb study](guides/uscode_source_coordinates.md#decode-a-finite-verb-and-check-its-reading).
 The [evidence index](../../../../docs/autoformalization/evidence/legal-ir-uslm-119-102.json)
-records `paired_cpu_v9`, `finite_study_v1`, `finite_coverage_v8` and
-`passage_index_v2`. Use the [17,577 remaining occurrences](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/a89dfd931b7b158f745d1a20f5955462eb6155ac/releases/uslm-119-102-files-v1/evidence/coverage/v8/remaining.tsv)
+records `paired_cpu_v9`, `finite_study_v1`, `finite_coverage_v8`,
+`passage_index_v2`, `passage_index_v3` and `public_group_build_v9`.
+[Look up wording or check the cumulative build](guides/uscode_source_coordinates.md#find-a-declaration-by-wording).
+Use the [17,577 remaining occurrences](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/a89dfd931b7b158f745d1a20f5955462eb6155ac/releases/uslm-119-102-files-v1/evidence/coverage/v8/remaining.tsv)
 for new structural work. Keep the source ID, text and history hashes.
 The retained 2,451 source and boundary exclusions remain open. Check
 earlier grammars before extending them. The combined passage reader
