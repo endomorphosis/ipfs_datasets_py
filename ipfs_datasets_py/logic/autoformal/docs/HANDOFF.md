@@ -1,5 +1,19 @@
 # Current handoff
 
+## Bind agents and times inside quantified DCEC formulas
+
+The [typed DCEC language](guides/uscode_source_coordinates.md#write-a-quantified-cognitive-rule-in-lean)
+extends the existing Lean event history and TDFOL sorts. All TDFOL
+formulas embed and recover with the same truth conditions. Projection
+refuses constructs it cannot preserve. The guarded notice now distinguishes
+each addressee's ideal alternatives, knowledge of the duty, a policy of
+adopting known duties and actual performance. Two installed Lean 4.34.1
+builds checked 765 named declarations each with empty reported axiom
+dependencies. The examples are authored. No statutory scope, normative
+alternatives or decisions about mental state were inferred. A next check
+is to instantiate quantified rules with rigid terms under nested attitudes
+while preserving the original variable references.
+
 ## Recheck definition answers after a change of evidence
 
 [Definition revision in Lean](guides/uscode_source_coordinates.md#recheck-a-definition-after-evidence-changes)

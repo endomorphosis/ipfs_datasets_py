@@ -1,4 +1,4 @@
-import IPFSLogic.DCEC
+import IPFSLogic.DCECFormula
 import IPFSLogic.FrameLogic
 import IPFSLogic.Actions
 import IPFSLogic.Datalog
@@ -66,6 +66,68 @@ theorem event_correspondence (c : DCEC.Mind W (Party m)) (h : DCEC.History W E H
     obtain ⟨j, hi, event⟩ := statement d a active applies v ((sameIdeals a w t v).mp ideal)
     exact (within_iff m (bind m a d) sends limit v t).mpr
       ⟨j, hi, (sameEvents a d v (t+j)).mpr event⟩
+
+/- The bearer is bound by the innermost quantifier. This version can
+   assign different normative alternatives to different addressees. -/
+def guard : DCEC.Expression language Local :=
+  .binary .both (DCEC.embed eligible) (.unary .negate (DCEC.embed exempt))
+
+def deadline (limit : Nat) : DCEC.Expression language Local :=
+  DCEC.embed (within sends limit)
+
+def addressed (limit : Nat) : DCEC.Expression language [] :=
+  .all .object (.all .agent (.binary .implies guard
+    (.norm .obligation agent (deadline limit))))
+
+theorem addressed_iff (m : DCEC.Scenario language W) (limit : Nat) (w : W) (t : Nat) :
+    DCEC.denotes m empty (addressed limit) w t ↔
+      ∀ (d : Document m.base) (a : Party m.base), holds m.base (bind m.base a d) eligible w t →
+        ¬ holds m.base (bind m.base a d) exempt w t →
+        DCEC.owes m.minds a (byTime limit (holds m.base (bind m.base a d) sends)) w t := by
+  constructor
+  · intro rule d a active clear v ideal
+    have sent := rule d a ⟨active,clear⟩ v ideal
+    apply (within_iff m.base (bind m.base a d) sends limit v t).mp
+    exact (DCEC.semantics m (bind m.base a d) (within sends limit) v t).mp sent
+  · intro rule d a premise v ideal
+    have sent := rule d a premise.1 premise.2 v ideal
+    apply (DCEC.semantics m (bind m.base a d) (within sends limit) v t).mpr
+    exact (within_iff m.base (bind m.base a d) sends limit v t).mpr sent
+
+/-- The original TDFOL rule can be used if the normative alternatives
+    agree at this time and world for each party. -/
+theorem uniform (m : DCEC.Scenario language W) (limit : Nat) (w : W) (t : Nat)
+    (same : ∀ a v, m.minds.ideal a w t v ↔ m.base.ideal w t v) :
+    DCEC.denotes m empty (addressed limit) w t ↔ holds m.base empty (obligation limit) w t := by
+  constructor
+  · intro rule d a active clear v ideal
+    exact (within_iff m.base (bind m.base a d) sends limit v t).mpr
+      ((addressed_iff m limit w t).mp rule d a active clear v ((same a v).mpr ideal))
+  · intro rule
+    apply (addressed_iff m limit w t).mpr
+    intro d a active clear v ideal
+    exact instantiated m.base limit w t rule a d active clear v ((same a v).mp ideal)
+
+/-- Knowledge of applicability and of the rule across alternatives
+    entails knowledge of the duty. Acting on that knowledge requires
+    a separate policy. No actual send follows from either result. -/
+theorem knows_deadline (m : DCEC.Scenario language W)
+    (a : Party m.base) (d : Document m.base) (limit : Nat) :
+    Entails (conj
+      (DCEC.knows m.minds a (DCEC.denotes m empty (addressed limit)))
+      (DCEC.denotes m (bind m.base a d) (.cognitive .knowledge agent guard)))
+      (DCEC.denotes m (bind m.base a d)
+        (.cognitive .knowledge agent (.norm .obligation agent (deadline limit)))) :=
+  fun _ _ h v rel => h.1 v rel d a (h.2 v rel)
+
+theorem intends_notice (m : DCEC.Scenario language W)
+    (a : Party m.base) (d : Document m.base) (limit : Nat)
+    (policy : DCEC.Adopts m.minds a) :
+    Entails (conj
+      (DCEC.knows m.minds a (DCEC.denotes m empty (addressed limit)))
+      (DCEC.denotes m (bind m.base a d) (.cognitive .knowledge agent guard)))
+      (DCEC.denotes m (bind m.base a d) (.cognitive .intention agent (deadline limit))) :=
+  entail_trans (knows_deadline m a d limit) (policy _)
 
 /-- The positive evidence needed at a single source coordinate. In particular
     the absence of an exemption fact is not evidence of nonexemption. -/
