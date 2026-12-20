@@ -23,6 +23,8 @@ RECIPES = {"exact_source_only/v1", "role_marked_source_frame/v1", "role_marked_d
 COMPLETE_COMPOSITION_STAGE = "complete_chunk_composition"
 COMPLETE_COMPOSITION_SCHEMA = "native384-complete-chunk-composition/v1"
 COMPLETE_COMPOSITION_PROFILE = "thenlper/gte-small@17e1f347d17fe144873b1201da91788898c639cd:byte480-weighted-mean-f64-l2-f32/v1"
+CUDA_COMPOSITION_PROFILE_PREFIX = COMPLETE_COMPOSITION_PROFILE + ":cuda/"
+CUDA_RAW_PROFILE_PREFIX = "pinned-native384-cuda-production-receipt/v2/"
 COMPLETE_COMPOSITION_ENDPOINT = "complete_utf8_byte480_weighted_mean/v1"
 STAGES = {COMPLETE_COMPOSITION_STAGE, "historical_linguistic_features", "raw_embedding", "learned_latent", "learned_projection",
           "reconstruction", "decoder_condition", "final_hidden_embedding"}
@@ -148,11 +150,20 @@ def _profile(profile):
                  and profile["precision"] == "float32" and norm["kind"] == "l2"
                  and pooling["method"] == {"native384": "mean", "native768": "cls"}[lane]
                  and producer["checkpoint_sha256"] is None, "raw native lane profile differs")
+        if producer["profile_id"].startswith(CUDA_RAW_PROFILE_PREFIX):
+            _sha(producer["profile_id"].removeprefix(CUDA_RAW_PROFILE_PREFIX), "CUDA numerical profile")
+            _require(lane == "native384" and
+                     producer["model_id"] + "@" + producer["model_revision"] + ":byte480-weighted-mean-f64-l2-f32/v1"
+                     == COMPLETE_COMPOSITION_PROFILE, "CUDA native384 model identity differs")
     elif stage == COMPLETE_COMPOSITION_STAGE:
+        profile_id = producer["profile_id"]
+        if profile_id.startswith(CUDA_COMPOSITION_PROFILE_PREFIX):
+            _sha(profile_id.removeprefix(CUDA_COMPOSITION_PROFILE_PREFIX), "CUDA numerical profile")
+        else:
+            _require(profile_id == COMPLETE_COMPOSITION_PROFILE, "explicit pinned complete chunk composition profile required")
         _require(lane == "native384" and profile["dimension"] == 384 and profile["precision"] == "float32"
             and norm == {"kind":"l2","unit_tolerance":1e-5}
             and pooling == {"method":"mean","endpoint":COMPLETE_COMPOSITION_ENDPOINT}
-            and producer["profile_id"] == COMPLETE_COMPOSITION_PROFILE
             and producer["model_id"] + "@" + producer["model_revision"] + ":byte480-weighted-mean-f64-l2-f32/v1" == COMPLETE_COMPOSITION_PROFILE
             and producer["checkpoint_sha256"] is None
             and profile["inference_input_recipe"] == "exact_source_only/v1",
@@ -330,7 +341,7 @@ def prepare_native384_receipt_lane_bundle(receipt, *, expected_receipt_sha256,
     _require(hashlib.sha256(native_raw).hexdigest() == expected_receipt_sha256,
              "native receipt differs from independent commitment")
     native = codec.EmbeddingProductionReceipt(native_raw).to_dict()
-    _require(native["execution"]["kind"] == "native",
+    _require(native["execution"]["kind"] in ("native", "native_cuda"),
              "injected producer cannot enter the native384 receipt lane")
     artifact_raw, request_raw = _raw(artifact_binding), _raw(requests)
     artifact, offered = json.loads(artifact_raw), json.loads(request_raw)
@@ -347,9 +358,12 @@ def prepare_native384_receipt_lane_bundle(receipt, *, expected_receipt_sha256,
     def sealed(value):
         return {**value, "content_sha256": _digest(value)}
 
+    profile_id = "pinned-native384-production-receipt/v1"
+    if native["schema"] == codec.CUDA_SCHEMA:
+        profile_id = CUDA_RAW_PROFILE_PREFIX + codec._cuda_representation_sha256(native)
     profile = sealed({"schema": PROFILE_SCHEMA, "lane_id": "native384",
         "stage": "raw_embedding", "dimension": codec.DIMENSION,
-        "producer": {"profile_id": "pinned-native384-production-receipt/v1",
+        "producer": {"profile_id": profile_id,
             "model_id": codec.MODEL_ID, "model_revision": codec.MODEL_REVISION,
             "code_sha256": native["producer"]["code_sha256"],
             "model_assets_sha256": _digest(native["model_assets"]), "checkpoint_sha256": None},
@@ -426,8 +440,17 @@ def prepare_native384_composed_lane_bundle(composition, *, expected_composition_
         "semantic_admission_granted", "proof_authority")), "composition DATA cannot grant execution or semantic authority")
     profile = value["profile"]
     _profile(profile)
+    implementation = value["implementation"]
+    _require(type(implementation) is dict, "composition implementation must be a mapping")
+    profile_id = profile["producer"]["profile_id"]
+    if profile_id.startswith(CUDA_COMPOSITION_PROFILE_PREFIX):
+        _require(implementation.get("native_cuda_representation") ==
+                 profile_id.removeprefix(CUDA_COMPOSITION_PROFILE_PREFIX),
+                 "CUDA composition does not bind its numerical producer")
+    else:
+        _require("native_cuda_representation" not in implementation, "CUDA producer cannot use the CPU composition profile")
     _require(profile["stage"] == COMPLETE_COMPOSITION_STAGE
-        and profile["producer"]["code_sha256"] == _digest(value["implementation"]),
+        and profile["producer"]["code_sha256"] == _digest(implementation),
         "explicit complete composition stage and implementation identity required")
     for key in ("manifest_sha256", "native_receipt_sha256", "original_inputs_sha256"):
         _sha(value[key], key)

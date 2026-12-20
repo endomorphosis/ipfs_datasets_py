@@ -809,6 +809,28 @@ def test_native384_receipt_lane_actual_cached_encoder_complete_reviewed_sources(
     assert prepared["receipt"]["producer_execution_authenticated"] is False and checked["proof_authority"] is False
 
 
+def test_native384_cuda_raw_lane_uses_its_own_numerical_profile(tmp_path):
+    fixtures, cpu, _, options = _native384_declared_receipt_case(tmp_path)
+    cuda = fixtures.declared_cuda_receipt(cpu)
+    cpu_lane = subject.prepare_native384_receipt_lane_bundle(cpu, **options)
+    cuda_options = {**options, "expected_receipt_sha256": cuda.sha256,
+                    "artifact_binding": {"path": "unopened-cuda-declaration.json", "bytes": len(cuda.to_bytes()),
+                                         "sha256": cuda.sha256}}
+    cuda_lane = subject.prepare_native384_receipt_lane_bundle(cuda, **cuda_options)
+    cuda_profile = cuda_lane["bundle"]["profile"]
+    native = cuda.to_dict()
+    numerical = digest({"execution": {k: v for k, v in native["execution"].items() if k != "device_uuid"},
+                        "producer": native["producer"]})
+    assert cuda_profile["producer"]["profile_id"] == subject.CUDA_RAW_PROFILE_PREFIX + numerical
+    assert cuda_profile["stage"] == "raw_embedding"
+    assert cpu_lane["expected_bindings"]["profile_sha256"] != cuda_lane["expected_bindings"]["profile_sha256"]
+    assert [row["vector"] for row in cuda_lane["bundle"]["rows"]] == [row["vector"] for row in cpu_lane["bundle"]["rows"]]
+    assert cuda_lane["receipt"]["producer_execution_authenticated"] is False
+    for producer_lane, expected_lane in ((cpu_lane, cuda_lane), (cuda_lane, cpu_lane)):
+        with pytest.raises(ValueError, match="externally pinned producer/stage profile differs"):
+            subject.validate_lane_bundle(producer_lane["bundle"], expected_bindings=expected_lane["expected_bindings"])
+
+
 @pytest.mark.parametrize('damage',[None,'raw-impersonation','context','source','omitted-parent','artifact','authority','composition-hash'])
 def test_complete_native384_composed_lane_has_closed_independent_data_bindings(tmp_path,damage):
     from tests.unit.logic.formalization.autoencoder import test_alignment_richer_embeddings as numerical
@@ -837,3 +859,47 @@ def test_complete_native384_composed_lane_has_closed_independent_data_bindings(t
         assert prepared['bundle']['rows'][0]['upstream_vector_sha256']==composition['parents'][0]['upstream_vector_sha256']
         assert checked['proof_authority'] is checked['semantic_label_admission'] is False
         assert set(checked['masks'].values())=={0}
+
+
+def test_complete_native384_cuda_lane_keeps_composition_identity_and_refuses_cpu_relabel(tmp_path):
+    from tests.unit.logic.formalization.autoencoder import test_alignment_richer_embeddings as numerical
+
+    fixtures, plan, cpu, options = numerical._declared_complete_composition_case(tmp_path)
+    cuda = fixtures.declared_cuda_receipt(cpu)
+    cuda_options = {**options, "expected_receipt_sha256": cuda.sha256}
+    cpu_composition = numerical.subject.compose_native384_complete_chunks(plan, cpu, **options)
+    composition = numerical.subject.compose_native384_complete_chunks(plan, cuda, **cuda_options)
+    native = cuda.to_dict()
+    numerical_sha = digest({"execution": {k: v for k, v in native["execution"].items() if k != "device_uuid"},
+                            "producer": native["producer"]})
+    assert composition["implementation"]["native_cuda_representation"] == numerical_sha
+    cuda_id = composition["profile"]["producer"]["profile_id"]
+    assert cuda_id == subject.CUDA_COMPOSITION_PROFILE_PREFIX + numerical_sha
+    assert cuda_id != subject.CUDA_RAW_PROFILE_PREFIX + numerical_sha
+    assert composition["profile"]["stage"] == "complete_chunk_composition"
+    assert composition["parents"][0]["vector"] == cpu_composition["parents"][0]["vector"]
+
+    original = composition["original_inputs"][0]
+    requests = [{"id": "parent-source", "input_id": original["input_id"], "input": {"source_text": original["text"],
+        "context": {"role": "none_required", "text": "", "bindings": {}, "sha256": text_sha("")}}}]
+
+    def prepare(candidate):
+        sha = digest(candidate)
+        return subject.prepare_native384_composed_lane_bundle(candidate, expected_composition_sha256=sha,
+            artifact_binding={"path": "unopened-composition.json", "bytes": len(raw(candidate)), "sha256": sha},
+            requests=requests, expected_requests_sha256=digest(requests))
+
+    cuda_lane, cpu_lane = prepare(composition), prepare(cpu_composition)
+    assert cuda_lane["expected_bindings"]["profile_sha256"] != cpu_lane["expected_bindings"]["profile_sha256"]
+    with pytest.raises(ValueError, match="externally pinned producer/stage profile differs"):
+        subject.validate_lane_bundle(cuda_lane["bundle"], expected_bindings=cpu_lane["expected_bindings"])
+
+    # Recompute the normal external and internal pins after relabeling. The
+    # retained CUDA implementation witness still disagrees with the CPU profile.
+    falsely_cpu = deepcopy(composition)
+    falsely_cpu["profile"]["producer"]["profile_id"] = subject.COMPLETE_COMPOSITION_PROFILE
+    falsely_cpu["profile"]["content_sha256"] = digest({k: v for k, v in falsely_cpu["profile"].items()
+                                                     if k != "content_sha256"})
+    falsely_cpu["payload_sha256"] = digest({k: v for k, v in falsely_cpu.items() if k != "payload_sha256"})
+    with pytest.raises(ValueError, match="CUDA producer cannot use the CPU composition profile"):
+        prepare(falsely_cpu)

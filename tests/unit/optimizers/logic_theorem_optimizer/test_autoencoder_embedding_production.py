@@ -33,8 +33,8 @@ def resolver_for(entries):
     return lambda ref: paths[ref["sha256"]]
 
 
-def fixture_receipt(entries, *, results=None):
-    """All producer fixtures carry the explicit, ineligible injected profile."""
+def fixture_receipt(entries, *, results=None, execution=None):
+    """Build synthetic DATA with the injected profile unless a claim is selected."""
     assets = [{"name": name, "sha256": hashlib.sha256(name.encode()).hexdigest(), "bytes": 1}
               for name in sorted(("config.json", "tokenizer.json", "tokenizer_config.json", "vocab.txt",
                                   "special_tokens_map.json", "modules.json", "sentence_bert_config.json",
@@ -44,9 +44,11 @@ def fixture_receipt(entries, *, results=None):
                     "tokens": {"input_ids": [101, 2000, 102], "attention_mask": [1, 1, 1],
                                "token_type_ids": [0, 0, 0]},
                     "vector": [1.0, -0.0] + [0.0] * 382} for item, _ in entries]
+    if execution is None:
+        execution = {**codec.native_execution_profile(), "kind": "injected_fixture"}
     return codec.build_embedding_production_receipt(
         [item for item, _ in entries], results=results,
-        execution={**codec.native_execution_profile(), "kind": "injected_fixture"},
+        execution=execution,
         model_assets=assets,
         producer={"code_sha256": "a" * 64,
                   "runtime_versions": {name: "fixture" for name in ("python", "torch", "transformers", "sentence_transformers", "tokenizers")}},
@@ -62,6 +64,68 @@ def declared_native_receipt(receipt):
     data = receipt.to_dict()
     data["execution"]["kind"] = "native"
     return codec.EmbeddingProductionReceipt(canonical(data))
+
+
+def fixture_cuda_execution():
+    return codec.native_cuda_execution_profile(
+        batch_size=16, device_uuid="GPU-11111111-2222-3333-4444-555555555555",
+        compute_capability=[10, 0], cuda_version="13.0",
+    )
+
+
+def declared_cuda_receipt(receipt):
+    """Convert a synthetic receipt to a serialized CUDA claim without a run."""
+    data = receipt.to_dict()
+    data.update(schema=codec.CUDA_SCHEMA, execution=fixture_cuda_execution())
+    return codec.EmbeddingProductionReceipt(canonical(data))
+
+
+def test_legacy_native_cpu_receipt_matches_original_v1_bytes(tmp_path):
+    receipt = declared_native_receipt(fixture_receipt([input_entry(tmp_path)]))
+    assert receipt.to_dict()["schema"] == "autoencoder-embedding-production-v1"
+    assert receipt.native_execution_profile is True
+    assert len(receipt.to_bytes()) == 5823
+    assert receipt.sha256 == "fe578df03b07a52e4c3ae6638df49ea42d3fbc543cca65ec6b951b67e775cec5"
+
+
+def test_native_cuda_v2_receipt_declares_exact_precision_but_cannot_bind_legacy_corpus(tmp_path):
+    entries = [input_entry(tmp_path)]
+    execution = fixture_cuda_execution()
+    assert execution == dict(codec.native_execution_profile(), kind="native_cuda", device="cuda:0",
+        attention="eager", tf32=False, deterministic_algorithms=True, cublas_workspace_config=":4096:8",
+        device_uuid="GPU-11111111-2222-3333-4444-555555555555", compute_capability=[10, 0], cuda_version="13.0")
+    receipt = fixture_receipt(entries, execution=execution)
+    assert receipt.to_dict()["schema"] == "autoencoder-embedding-production-v2"
+    assert receipt.to_dict()["execution"] == execution
+    assert receipt.native_execution_profile is False
+    summary = receipt.validate_sources(resolver_for(entries))
+    assert summary["execution_kind"] == "native_cuda"
+    assert summary["source_inputs_verified"] == 1
+    assert summary["runtime_computation_proven"] is summary["runtime_cryptographically_attested"] is False
+    with pytest.raises(codec.EmbeddingProductionError, match="explicitly selected representation lane"):
+        receipt.to_corpus_records(resolver=resolver_for(entries))
+
+
+@pytest.mark.parametrize("damage", ("cpu-v2", "cuda-v1", "cpu-kind", "cpu-device", "dtype", "attention",
+    "tf32", "determinism", "workspace", "uuid", "capability", "runtime"))
+def test_native_cuda_receipt_refuses_schema_swaps_and_precision_drift(tmp_path, damage):
+    entries = [input_entry(tmp_path)]
+    data = fixture_receipt(entries, execution=fixture_cuda_execution()).to_dict()
+    if damage == "cpu-v2":
+        data["execution"] = codec.native_execution_profile()
+    elif damage == "cuda-v1":
+        data["schema"] = codec.SCHEMA
+    else:
+        field, wrong = {
+            "cpu-kind": ("kind", "native"), "cpu-device": ("device", "cpu"),
+            "dtype": ("dtype", "float16"), "attention": ("attention", "sdpa"), "tf32": ("tf32", True),
+            "determinism": ("deterministic_algorithms", 1), "workspace": ("cublas_workspace_config", ":16:8"),
+            "uuid": ("device_uuid", "cuda:0"), "capability": ("compute_capability", [10, True]),
+            "runtime": ("cuda_version", "13.0.1"),
+        }[damage]
+        data["execution"][field] = wrong
+    with pytest.raises(codec.EmbeddingProductionError):
+        codec.EmbeddingProductionReceipt(canonical(data))
 
 
 def test_exact_float32_canonical_roundtrip_and_exclusive_save(tmp_path):
