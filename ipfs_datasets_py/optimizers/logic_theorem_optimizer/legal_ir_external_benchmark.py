@@ -292,9 +292,11 @@ class ProofObligationExpectation:
     @classmethod
     def from_mapping(cls, value: Mapping[str, Any]) -> "ProofObligationExpectation":
         return cls(
-            obligation_id=_string(value.get("obligation_id") or value.get("id")),
-            family=_string(value.get("family") or value.get("ir_family")),
-            statement=_string(value.get("statement") or value.get("description")),
+            obligation_id=_reference_text_alias(value, "obligation_id", "id"),
+            family=_reference_text_alias(value, "family", "ir_family", comparison_key=_canonical_family),
+            statement=_reference_text_alias(
+                value, "statement", "description", comparison_key=lambda text: unicodedata.normalize("NFC", text),
+            ),
             required=_bool(value.get("required"), default=True),
             acceptance_criteria=_strings(value.get("acceptance_criteria")),
         )
@@ -338,7 +340,9 @@ class DecompilerExpectation:
     @classmethod
     def from_mapping(cls, value: Mapping[str, Any]) -> "DecompilerExpectation":
         return cls(
-            expected_reading=_string(value.get("expected_reading") or value.get("text")),
+            expected_reading=_reference_text_alias(
+                value, "expected_reading", "text", comparison_key=lambda text: unicodedata.normalize("NFC", text),
+            ),
             required_terms=_strings(value.get("required_terms")),
             forbidden_terms=_strings(value.get("forbidden_terms")),
             round_trip_required=_bool(value.get("round_trip_required"), default=True),

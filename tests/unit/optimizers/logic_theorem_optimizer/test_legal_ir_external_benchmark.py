@@ -1070,11 +1070,16 @@ def test_benchmark_packet_intake_refuses_inconsistent_declared_digest(mutation) 
     pytest.param("citation", "source_document_id", "another-fictional-source", id="source-id"),
     pytest.param("citation", "source_url", "https://example.invalid/other-edition", id="source-url"),
     pytest.param("citation", "source_span", {"start": False, "end": 151}, id="span-offset-type"),
+    pytest.param("proof", "id", "po-other-fictional-obligation", id="proof-id"),
+    pytest.param("proof", "ir_family", "tdfol", id="proof-family"),
+    pytest.param("proof", "description", "The agency may withhold notice.", id="proof-statement"),
+    pytest.param("decompiler", "text", "The agency may withhold notice.", id="decompiler-reading"),
 ])
 def test_benchmark_packet_intake_refuses_conflicting_reference_aliases(pinned, scope, alias, conflict):
     packet = _packets()[0]
     payload = packet.to_dict(include_digest=pinned)
-    fields = payload if scope == "packet" else payload["citations"][0]
+    fields = {"packet": payload, "citation": payload["citations"][0], "proof": payload["proof_obligations"][0],
+              "decompiler": payload["decompiler_expectations"]}[scope]
     fields[alias] = conflict
 
     with pytest.raises(LegalIRExternalBenchmarkError, match=rf"conflicting.*\b{alias}\b"):
@@ -1091,13 +1096,34 @@ def test_benchmark_packet_reference_aliases_preserve_the_canonical_digest(alias_
         ("citation", "text"), ("source_id", "source_document_id"),
         ("url", "source_url"), ("span", "source_span"),
     ))
+    obligation = payload["proof_obligations"][0]
+    pairs.extend((obligation, name, alias) for name, alias in (
+        ("obligation_id", "id"), ("family", "ir_family"), ("statement", "description"),
+    ))
+    pairs.append((payload["decompiler_expectations"], "expected_reading", "text"))
     for fields, primary, alias in pairs:
         fields[alias] = fields.pop(primary) if alias_only else fields[primary]
     if not alias_only:
         citation["text"] = "5 USC § 552a (e)(4)"
         citation["source_span"] = dict(reversed(tuple(citation["source_span"].items())))
+        obligation["ir_family"] = "DEONTIC"
 
     assert ExternalLegalExpertBenchmarkPacket.from_mapping(payload).to_dict() == packet.to_dict()
+
+
+@pytest.mark.parametrize("section", ["proof", "decompiler"])
+def test_benchmark_reference_aliases_keep_the_original_unicode_reading(section):
+    from unicodedata import normalize
+
+    payload = _packets()[0].to_dict(include_digest=False)
+    fields, name, alias = ((payload["proof_obligations"][0], "statement", "description") if section == "proof"
+                           else (payload["decompiler_expectations"], "expected_reading", "text"))
+    fields[name] = "Avis expérimental."
+    expected = ExternalLegalExpertBenchmarkPacket.from_mapping(payload)
+    fields[alias] = normalize("NFD", fields[name])
+    payload["packet_digest"] = expected.digest
+
+    assert ExternalLegalExpertBenchmarkPacket.from_mapping(payload).to_dict() == expected.to_dict()
 
 
 @pytest.mark.parametrize("field", ["citations", "proof_obligations"])
