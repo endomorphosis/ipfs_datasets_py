@@ -1,5 +1,11 @@
 # Current handoff
 
+## Review clause alternatives before using linked passages
+
+Start with [IPFSLogic 0.9](guides/uscode_source_coordinates.md#check-deadlines-and-reference-paths). Check the proposed calendars against an evidence journal, keep all alternatives for each exact source, and preserve an open result for a missing fact. A Lean proof of faithful encoding establishes no legal status.
+
+For a retrieval study, split by certified component before indexing context. Filter every known evaluation or uncertain component, including the containing sections of embedded material. The earlier separator study provided single passages, and its internal development split is unsuitable for retrieving neighbors. Keep the original manifests and report exclusions in any new experiment.
+
 ## Keep one physical span when building source-grouped splits
 
 The split builder checks every supplied offset alias for the same physical

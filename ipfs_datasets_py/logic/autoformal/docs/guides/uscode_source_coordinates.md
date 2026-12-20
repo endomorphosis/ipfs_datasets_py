@@ -1,5 +1,30 @@
 # Exact supplied-text coordinates for U.S. Code spans
 
+## Check deadlines and reference paths
+
+IPFSLogic 0.9 adds seven importable modules. Run `lake env lean Tests/Axioms.lean` in the packaged Lean directory after building it. For focused examples run `lake env lean Tests/ReferencePaths.lean` or replace the filename with `Reference.lean`, `Coordination.lean`, `CoordinationMeaning.lean`, `SeparatorWeights.lean`, `Presentment.lean` or `Inability.lean`. Each checks both constructive cases and limits. A printed empty axiom list concerns a particular declaration. It cannot establish a correct reading of a statute.
+
+### Examine the evidence and the proposed clock
+
+* [Article I, section 7](https://www.archives.gov/founding-docs/constitution-transcript). `Constitution.Presentment` considers a proposed non-return branch for an otherwise eligible unsigned bill. The day after presentation starts the count. The journal must cover the rest of the first day and Sundays, even though those intervals do not advance the ten-day count. A separate observation records whether adjournment prevented return. A stuttering clock need not reach the deadline.
+* [Amendment XXV, section 4](https://www.archives.gov/founding-docs/amendments-11-27). `Constitution.Inability` keeps separate evidence for the written declarations, the authorized body and both houses. Check the four-day response, the 48-hour assembly rule and both origins of the 21-day window. The proposed clock for a Congress out of session uses the required assembly time. A late vote alone cannot certify complete absence of a timely qualifying vote.
+
+The test inputs are synthetic. Supply an explicit calendar, definition of each electorate, transmission facts, interval boundaries and records of relevant intervening acts for any real application. Neither procedure chooses those facts or determines legal effect.
+
+### Resolve addresses before sharing context between agents
+
+The [GraphRAG release](https://huggingface.co/datasets/justicedao/ipfs_uscode/tree/91ca1838853ac82d7a12dd4ab47d9686f47667f9) has index digest `b629f7d990daf3575ea3c63342345b5730e97c3e5614ce122bb21bf6fe37cb34`. The separate [House XML release](https://uscode.house.gov/download/119-102.html) has archive digest `55c8d19543c4a972a33e33532b592ac3984c83fdcb04de9f5a64ef1f8483d300`. Preserve both identities. The structural check supplies no equivalence of editions.
+
+1. Pass each partition of the directory and its exact queries to `lake env lean --run Tools/InspectReferences.lean EDITION KEYS RESULT`. Use the archive digest for `EDITION`. `USCode.Reference` requires a literal reference key or a member-local identifier. It preserves ambiguous destinations, duplicates and unresolved addresses. The frame-logic result concerns an identified slot. Of 325,895 Code-address occurrences, 305,497 have one destination in the projection, 139 have several and 20,259 lack a match. This excludes other reference namespaces.
+2. For the restricted graph, use `lake env lean --run Tools/InspectReferencePaths.lean SITES EDGES FOREST`. The input selects 87,787 unique-target occurrences between eligible outer sections. That gives 58,935 distinct ordered pairs among 60,860 sites, including sites without edges. `USCode.ReferencePaths` distinguishes directional propagation from symmetric grouping for partition review. Datalog derivability matches finite reachability. The certificate checks descending predecessor paths and agreement across all selected edges.
+3. Group the 33,720 components before exposing any context. Apply the nested entries to the containing sites. The resulting check flags 21,000 training sites connected to evaluation roles and another 98 with missing or indirect evidence. The 23,254 direct training sites left by this filter still need independent duplicate and split checks. Excluded reference forms and other legal dependencies remain open. Do not mix book, section, address and passage counts.
+
+### Reconstruct without choosing an interpretation
+
+`Tools/InspectCoordination.lean` takes `compile INPUT OUTPUT` for an MC1 chain and `recover INPUT OUTPUT` for its CP1 term. The output must reconstruct both subjects and the actual conjunction. `USCode.CoordinationMeaning` leaves modal alternatives available. It separates a conjunction of duties from statements about a joint action and records assumptions for changes of perspective. On 11,627 two-marker inputs, 2,165 received a reversible proposal with 2,901 possible modal readings in total. Of those proposals, 316 inputs have multiple readings. The remaining 9,462 inputs have a recorded refusal. This leaves both longer chains and earlier extraction gaps visible.
+
+`Tools/InspectSeparatorWeights.lean` takes `encode INPUT SCORES FILTERS` or `decode INPUT SCORES FILTERS`. Compare the [weight intervention](https://huggingface.co/Publicus/legal-ir-autoencoder/tree/92e19ca813c3bb0b3bdc39b5dd410a38753f5461/experiments/20261220-ipfs-uscode-separator-weights-v1) with the unmodified control. This boundary task uses single passages. Preserve the original example splits for historical replay only. With retrieval enabled, two connected groups would span its fitting and development sets. Before training a retrieval policy, partition the full reachable data and ensure that no connected group crosses roles. Shorter output can earn preference only after recovery and evidence checks.
+
 ## Replay constitutional rule proposals
 
 IPFSLogic 0.8 records one or more typed readings for each of the 139 text paragraphs identified below. This is a source index for review. Every proposed reading has open questions. No reading is certified as a correct statement of the law.
