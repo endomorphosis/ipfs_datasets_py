@@ -2325,3 +2325,65 @@ def test_external_facet_summary_preserves_legacy_replay_and_marks_empty_rates_un
         "measured_exact_match_rate": None,
         "cohort_exact_match_rate": None,
     } for facet in empty["facets"].values())
+
+
+@pytest.mark.parametrize(("offered", "matched"), [
+    pytest.param("MODEL PROCEDURE ACT art 7.2", True, id="ordinary-ascii-format"),
+    pytest.param("Model Procedure Act art. 7-2", False, id="hyphen"),
+    pytest.param("Model Procedure Act art. 7/2", False, id="slash"),
+])
+def test_external_opaque_citation_preserves_compact_numeric_locator(offered, matched):
+    from dataclasses import replace
+
+    packet, control = _packets()
+    anchor = replace(packet.citations[0], citation="Model Procedure Act art. 7.2")
+    selected = replace(packet, citations=(anchor,))
+    prediction = {**_prediction(selected), "citations": [{**anchor.to_dict(), "citation": offered}]}
+    report = evaluate_external_legal_expert_benchmark([selected, control], [prediction, _prediction(control)])
+    result, retained = report.packet_results
+
+    assert result.accepted is matched
+    assert result.scores["citations"] == float(matched)
+    assert result.block_reasons == (() if matched else ("missing_required_citation",))
+    assert result.to_dict()["source_anchor_counts"]["matched_anchor_count"] == int(matched)
+    assert retained.accepted
+    assert report.to_dict()["source_anchor_coverage"]["packet_count"] == 2
+
+
+def test_external_compact_numeric_locators_keep_distinct_same_span_anchors():
+    from dataclasses import replace
+
+    packet = _packets()[0]
+    first = replace(packet.citations[0], citation="Model Procedure Act art. 7.2")
+    second = replace(first, citation="Model Procedure Act art. 7-2")
+    selected = replace(packet, citations=(first, second))
+    prediction = {**_prediction(selected), "citations": [first.to_dict()]}
+    partial, = evaluate_external_legal_expert_benchmark([selected], [prediction]).packet_results
+    assert partial.scores["citations"] == 0.5
+    assert partial.to_dict()["source_anchor_counts"] == {
+        "required_anchor_count": 2, "reference_span_count": 2, "matched_anchor_count": 1,
+    }
+    prediction["citations"].append(second.to_dict())
+    complete, = evaluate_external_legal_expert_benchmark([selected], [prediction]).packet_results
+    assert complete.accepted and external_benchmark_acceptance_consistent(complete.to_dict())
+
+
+@pytest.mark.parametrize("mixed_locators", [False, True], ids=["same-locator", "ambiguous-old-key"])
+def test_external_replay_requires_one_opaque_locator_per_legacy_repeated_label(mixed_locators):
+    from dataclasses import replace
+
+    packet = _packets()[0]
+    first = replace(packet.citations[0], citation="Model Procedure Act art. 7.2")
+    second = replace(first, span={"start": 170, "end": 189})
+    selected = replace(packet, citations=(first, second))
+    prediction = {**_prediction(selected), "citations": [first.to_dict(), second.to_dict()]}
+    report = evaluate_external_legal_expert_benchmark([selected], [prediction])
+    assert report.accepted
+    row = report.to_dict()["external_validity"]["packet_results"][0]
+    old_key = "text:model:procedure:act:art:7:2"
+    detail = row["detail"]["citations"]
+    detail["required"] = detail["matched"] = [old_key, old_key]
+    if mixed_locators:
+        detail["repeated_label_anchors"][1]["citation"] = "Model Procedure Act art. 7-2"
+
+    assert external_benchmark_acceptance_consistent(row) is not mixed_locators

@@ -16221,3 +16221,33 @@ comparison. Each arm kept three enrolled cases and reproduced zero complete
 exact outputs. Source-only rows stopped at the output limit, and rows with
 reviewed TRAIN context stopped at the time limit. The retained cohort is
 fictional. This adds no new model run or checkpoint transition.
+
+### Validate claimed viewer provenance when the schema tag is absent
+
+V4 release validation checks any viewer row that asserts source provenance
+against the full corpus-record contract, including rows without a schema
+tag. The established minimal legacy projections remain readable and
+selected statutory rows require the supported version and their independently
+reviewed source pins. The 28 source-only viewer and projection controls
+passed, including the three reproduced omissions.
+
+### Preserve CUDA memory pressure in failure custody
+
+The reviewed CUDA child reports its existing memory-headroom refusal over
+the original private callback, after any entered budget has closed. The
+parent validates the frame against the original child, request and active
+lease. The ordinary failure receipt records the specific observation
+after the original child has been reaped. CPU and mismatched callbacks
+cannot supply this observation. The report grants no scheduler authority.
+Ten focused controls passed after five failures on the unchanged source.
+The wider local cohort recorded 127 passes and one dependency-prefix
+failure reproduced on the unchanged source.
+
+### Keep opaque citation locators distinct in benchmark scoring
+
+The external benchmark preserves printed dot, hyphen and slash separators
+between digits in opaque citation labels. Two different printed locators
+can require separate anchors even when they use the same source span.
+Saved repeated-label results remain replayable when their original
+anchors identify one consistent locator. The 532 benchmark and downstream
+software cases passed, including six focused locator controls.

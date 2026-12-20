@@ -440,33 +440,36 @@ def _require_hf_reviewed_graph_v4(release, descriptors, reviewed_graph, *, revie
 
 
 def _require_published_hf_corpus_row(body, *, error, expected_source_checksum=None,
-        expected_official_source_url=None):
-    """Check the selected row's published CorpusRecord and citation fields."""
+        expected_official_source_url=None, require_schema_version=True):
+    """Check published source evidence and the citation fields of versioned rows."""
     from dataclasses import replace
     from ...processors.legal_data import uscode_identity as identity_owner
     from ...processors.legal_data.uscode_release_schema import CorpusRecord, SCHEMA_VERSION, VerificationResult
 
     error += ": invalid published row"
-    _need(body.get("schema_version") == SCHEMA_VERSION, error + " schema version")
+    canonical_schema = require_schema_version or "schema_version" in body
+    _need(not canonical_schema or body.get("schema_version") == SCHEMA_VERSION, error + " schema version")
     try:
         record = CorpusRecord.from_mapping(body)
-        identity = identity_owner.parse_legal_id(record.legal_id)
-        title = identity_owner.normalize_title(record.title)
-        section = identity_owner.normalize_section_token(record.section)
-        qualifiers = {
-            name: body[field]
-            for name, field in (("subsection", "subsection"), ("appendix", "appendix"),
-                ("note", "note"), ("granule", "granule_id"), ("edition", "edition"),
-                ("schedule", "schedule"), ("kind", "kind"))
-            if body.get(field) is not None
-        }
-        declared_identity = replace(identity, **qualifiers)
+        identity_matches = True
+        if canonical_schema:
+            identity = identity_owner.parse_legal_id(record.legal_id)
+            title = identity_owner.normalize_title(record.title)
+            section = identity_owner.normalize_section_token(record.section)
+            qualifiers = {
+                name: body[field]
+                for name, field in (("subsection", "subsection"), ("appendix", "appendix"),
+                    ("note", "note"), ("granule", "granule_id"), ("edition", "edition"),
+                    ("schedule", "schedule"), ("kind", "kind"))
+                if body.get(field) is not None
+            }
+            declared_identity = replace(identity, **qualifiers)
+            identity_matches = (identity.legal_id == body["legal_id"] and identity.jurisdiction == "us"
+                                and title == identity.title and section == identity.section
+                                and declared_identity.legal_id == identity.legal_id)
     except (ValueError, TypeError, AttributeError) as exc:
         raise ReleaseCoordinatorError(error + " shape or identity") from exc
-    _need(identity.legal_id == body["legal_id"] and identity.jurisdiction == "us"
-          and title == identity.title and section == identity.section
-          and declared_identity.legal_id == identity.legal_id,
-          error + " legal identity")
+    _need(identity_matches, error + " legal identity")
     if expected_source_checksum is not None:
         _need(record.source_checksum == expected_source_checksum,
               error + ": published row source checksum differs from the reviewed raw source")
@@ -485,7 +488,7 @@ def _require_hf_reviewed_corpus_v4(package_row, reviewed_sources, *, reviewed_ve
     from . import corpus_contracts as contracts, legal_corpus_definition_use_lake_v2 as wire
     from ...processors.legal_data import uscode_hf_release as hf
     from ...processors.legal_data.uscode_release_schema import (
-        AdmissionStatus, UscodeReleaseSchemaError, validate_entry_cid,
+        AdmissionStatus, REQUIRED_PROVENANCE_FIELDS, UscodeReleaseSchemaError, validate_entry_cid,
     )
 
     # The opening byte closure already validated the complete package and
@@ -501,6 +504,12 @@ def _require_hf_reviewed_corpus_v4(package_row, reviewed_sources, *, reviewed_ve
     remaining = set(reviewed_sources)
     selected_rows = {}
     entry_counts = Counter()
+    # Minimal legacy projections can carry the source reference, release
+    # point and admitted disposition without asserting provenance.
+    publication_fields = (REQUIRED_PROVENANCE_FIELDS - {"source_cid", "release_point"}) | {
+        "schema_version", "admission_reason",
+    }
+    statutory_v4 = reviewed_version == 4 and provenance_kind == "statutory"
     for path in manifest["wire_metadata"]["data_files"][0]["path"]:
         artifact = artifacts[path]
         if artifact["family"] != "corpus":
@@ -526,7 +535,7 @@ def _require_hf_reviewed_corpus_v4(package_row, reviewed_sources, *, reviewed_ve
                     payload_id = body.get("legal_id")
                     selected = (row["legal_id"] in selected_ids
                                 or (type(payload_id) is str and payload_id in selected_ids))
-                    published = reviewed_version == 4 and "schema_version" in body
+                    published = reviewed_version == 4 and not publication_fields.isdisjoint(body)
                     if not (selected or published):
                         continue
                     try:
@@ -544,14 +553,14 @@ def _require_hf_reviewed_corpus_v4(package_row, reviewed_sources, *, reviewed_ve
                         _need(key in remaining and body.get("text") == reviewed_sources[key], error)
                     _need(body.get("release_point") == manifest["release_point"],
                           error + ": release point differs from the selected manifest")
-                    # Check the published schema across the V4 viewer. The
-                    # independent reviewed checksum and URL apply to its selection.
-                    if published or (reviewed_version == 4 and provenance_kind == "statutory"):
+                    # Validate provenance even for full legacy rows without a
+                    # schema tag. Statutory matches require the versioned form.
+                    if published or statutory_v4:
                         expected_checksum = (reviewed_source_checksums[key]
                                              if selected and reviewed_source_checksums is not None else None)
                         expected_url = reviewed_source_urls[key] if selected and reviewed_source_urls is not None else None
                         _require_published_hf_corpus_row(body, error=error, expected_source_checksum=expected_checksum,
-                            expected_official_source_url=expected_url)
+                            expected_official_source_url=expected_url, require_schema_version=selected and statutory_v4)
                     if not selected:
                         continue
                     remaining.remove(key)
