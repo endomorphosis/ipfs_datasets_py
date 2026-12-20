@@ -16263,3 +16263,33 @@ can require separate anchors even when they use the same source span.
 Saved repeated-label results remain replayable when their original
 anchors identify one consistent locator. The 532 benchmark and downstream
 software cases passed, including six focused locator controls.
+
+### Bind nested definition context to the typed governing parent
+
+Official bound preparation checks a newly resolved definition requirement
+against the replayed typed parent of a nested definition, as it already did
+for norms. An unrelated catalog occurrence can no longer satisfy that
+requirement. All 14 focused fictional source checks passed. The retained
+four-unit preparation remains separate from legal review and Lean execution.
+
+### Check reviewed acknowledgements at the write boundary
+
+A payload-free GUARD frame performs one fresh owner and source observation
+immediately before its encoded acknowledgement is sent. Policy callbacks
+retain checks around dispatch. Scheduled parent sweeps cover the source
+check for their own tick, and the other polling ticks still check the
+source independently. Six focused controls reproduced the prior behavior.
+The combined suite passed 134 checks and reproduced one dependency-prefix
+failure on the unchanged code. An eight-pair CPU socket benchmark measured
+about 50 percent less guard-only CPU time and about 13 percent less CPU time
+under a mixed callback workload. A separate CUDA comparison on the older
+frozen checkpoint refused exact resume after relocating the worktree and
+produced no evaluated outputs.
+
+### Validate recorded abstention reasons against terminal tokens
+
+Saved current decoder comparisons reject a length-limit trace containing an
+EOS, and require a recorded decode rejection to stop at the first EOS.
+Established historical receipts and rows without a recorded trace remain
+readable. All 216 owning and downstream checks passed, including seven
+focused controls of which four reproduced the defect.

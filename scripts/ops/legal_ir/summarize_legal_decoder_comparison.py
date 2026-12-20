@@ -342,18 +342,28 @@ def _validate_saved_token_traces(rows, codec, *, require_decoded_tokens):
                 and tokens[0] == legal_formula_codec.TARGET_BOS
                 and all(type(token) is int and token >= 0 for token in tokens),
                 "saved generation token trace is malformed or exceeds the codec limit")
-        if not decoded and (not require_decoded_tokens or tokens[-1] != legal_formula_codec.TARGET_EOS):
-            continue
-        require(codec is not None, "saved generation token trace lacks its checkpoint codec")
-        try:
-            replayed = legal_formula_codec.decode_target(codec, tokens)
-        except legal_formula_codec.CodecError as error:
-            if decoded:
-                raise ValueError("saved generation token trace does not decode with its checkpoint codec") from error
-            continue
-        require(decoded, "saved abstention carries a complete codec-valid token trace")
-        require(replayed == row.get("canonical_ir"),
-                "saved generation token trace differs from the recorded canonical IR")
+        eos = legal_formula_codec.TARGET_EOS
+        ends_at_eos = tokens[-1] == eos
+        if decoded or (require_decoded_tokens and ends_at_eos):
+            require(codec is not None, "saved generation token trace lacks its checkpoint codec")
+            try:
+                replayed = legal_formula_codec.decode_target(codec, tokens)
+            except legal_formula_codec.CodecError as error:
+                if decoded:
+                    raise ValueError("saved generation token trace does not decode with its checkpoint codec") from error
+            else:
+                require(decoded, "saved abstention carries a complete codec-valid token trace")
+                require(replayed == row.get("canonical_ir"),
+                        "saved generation token trace differs from the recorded canonical IR")
+        if not decoded and require_decoded_tokens:
+            # The maintained decoders stop on the first EOS. A length limit
+            # occurs before EOS, and a rejected decode occurs only after it.
+            reason = row.get("reason")
+            if reason == "generation_length_limit":
+                require(eos not in tokens, "saved abstention reason differs from terminal tokens")
+            elif reason == "generated_ir_rejected":
+                require(ends_at_eos and eos not in tokens[:-1],
+                        "saved abstention reason differs from terminal tokens")
 
 
 def _generation_rows(report, name, checkpoint_sha256, control, *, source_rows, latent_enabled,

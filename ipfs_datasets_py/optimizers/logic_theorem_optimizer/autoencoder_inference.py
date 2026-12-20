@@ -3419,13 +3419,13 @@ def run_reviewed_source_inference_cycle(config, cli, *, owner, source_guard, ass
                 now = time.monotonic()
                 if now >= deadline_monotonic:
                     raise TimeoutError("reviewed evaluation exceeded the original parent deadline")
-                source_guard()
-                # A hung child cannot postpone observing cancellation by
-                # withholding RPC requests. This is the same original owner,
-                # not a new lease or global census at each callback/step.
+                # The periodic parent guard also checks the source.
+                # Between sweeps, keep the source check on each tick.
                 if now >= next_parent_guard:
                     server._guard_parent()
                     next_parent_guard = now + .25
+                else:
+                    source_guard()
                 if not server.finished:
                     server.poll()
                 if server.finished:

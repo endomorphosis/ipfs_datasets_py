@@ -1268,3 +1268,54 @@ def test_unversioned_saved_comparison_preserves_descriptive_results(saved_compar
     assert legacy["challenge_count"] == 2
     assert legacy["dataset_transfer"]["source_ce-13"]["abstention_reasons"] == {"generation_length_limit": 1}
     assert legacy["frozen_checkpoints_verified_before_reference_access"] is True
+
+
+@pytest.mark.parametrize(("reason", "trace", "accepted"), [
+    pytest.param("generation_length_limit", "rejected_eos", False, id="length-limit-after-eos"),
+    pytest.param("generation_length_limit", "interior_eos", False, id="length-limit-with-interior-eos"),
+    pytest.param("generated_ir_rejected", "unterminated", False, id="rejection-before-eos"),
+    pytest.param("generated_ir_rejected", "interior_and_terminal_eos", False, id="rejection-with-interior-eos"),
+    pytest.param("generation_length_limit", "unterminated", True, id="observed-length-limit"),
+    pytest.param("generated_ir_rejected", "rejected_eos", True, id="observed-eos-rejection"),
+    pytest.param("generated_ir_rejected", "unrecorded", True, id="hybrid-rejection-trace-unavailable"),
+])
+def test_frozen_comparison_replays_abstention_reason_against_terminal_tokens(
+        saved_comparison, reason, trace, accepted):
+    name, panel = ("source_ce-13" if trace == "unrecorded" else "existing_latent"), "heldout"
+    path = saved_comparison / name / f"{panel}.json"
+    report = _read(path)
+    generation = report["generation"]
+    predictions = generation["rows"]
+    row = predictions[0]
+    if trace != "unrecorded":
+        bos, eos = legal_formula_codec.TARGET_BOS, legal_formula_codec.TARGET_EOS
+        complete = row["generated_token_ids"]
+        assert complete[-1] == eos and eos not in complete[:-1]
+        row["generated_token_ids"] = {
+            "rejected_eos": [bos, eos],
+            "interior_eos": [bos, eos, complete[1]],
+            "interior_and_terminal_eos": [bos, eos, complete[1], eos],
+            "unterminated": complete[:-1],
+        }[trace]
+    else:
+        assert "generated_token_ids" not in row
+    row.update(status="abstained", canonical_ir=None, reason=reason)
+    generation["reports"][0].update(rows=deepcopy(predictions), status="abstained", decoded_count=0)
+    corpus = _read(saved_comparison.parent / "prepared/corpus.json")["splits"][panel]
+    report["metrics"] = producer.score(predictions, corpus, corpus)
+    _write(path, report)
+    summary_path = saved_comparison / "summary.json"
+    summary = _read(summary_path)
+    entry = next(entry for entry in summary["runs"] if entry["name"] == name)
+    entry["scores"][panel] = {key: value for key, value in report["metrics"].items() if key != "rows"}
+    _write(summary_path, summary)
+
+    # Historical rows with an unavailable terminal contract remain readable.
+    comparison._validate_saved_token_traces([row], codec=None, require_decoded_tokens=False)
+    if not accepted:
+        with pytest.raises(ValueError, match="saved abstention reason differs from terminal tokens"):
+            comparison.summarize(saved_comparison)
+    else:
+        result = comparison.summarize(saved_comparison)
+        selected = result["other_panel_recorded_metrics"][name][panel]
+        assert (selected["count"], selected["decoded"], selected["abstained"]) == (2, 0, 2)

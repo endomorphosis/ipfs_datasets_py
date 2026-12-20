@@ -730,7 +730,9 @@ class _ReviewedParentCallbackServer:
                          operation + " callback accepts only its expected digest")
                 self._protocol._reviewed_callback_digest(payload["expected_sha256"])
             self._record["received_requests"] += 1
-            self._original_current()
+            # GUARD has no policy callback to protect before preparing the reply.
+            if operation != "GUARD":
+                self._original_current()
             admission_sha256 = None
             if operation == "ASSET":
                 self._asset_policy(json.loads(self._protocol._reviewed_callback_encode(payload,
@@ -744,14 +746,13 @@ class _ReviewedParentCallbackServer:
                 _require(admission_sha256 == payload["expected_sha256"],
                          "parent current admission digest differs from child expectation" if operation == "ADMISSION"
                          else "parent current TRAIN admission digest differs from child expectation")
-            self._original_current()
             reply = {"schema": self._protocol._REVIEWED_CALLBACK_REPLY,
                 "request_sha256": self._request, "sequence": frame["sequence"], "operation": operation,
                 "owner_identity": self._owner_identity, "child_identity": self._child_identity,
                 "admission_sha256": admission_sha256}
-            self._pending = {"raw": self._protocol._reviewed_callback_encode(reply,
-                self._protocol._REVIEWED_CALLBACK_MAX_REPLY), "offset": 0,
-                "sequence": frame["sequence"], "operation": operation}
+            encoded = self._protocol._reviewed_callback_encode(reply, self._protocol._REVIEWED_CALLBACK_MAX_REPLY)
+            self._original_current()
+            self._pending = {"raw": encoded, "offset": 0, "sequence": frame["sequence"], "operation": operation}
             return self._flush(checked=True)
         except BaseException as error:
             self._record["last_error"] = {"type": type(error).__name__, "message": str(error)[:512]}

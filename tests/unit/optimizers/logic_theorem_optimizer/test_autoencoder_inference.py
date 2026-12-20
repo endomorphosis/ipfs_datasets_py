@@ -1296,6 +1296,37 @@ def test_reviewed_inference_refuses_parent_receipt_when_final_validation_uses_de
     }
 
 
+def test_reviewed_inference_scheduled_parent_check_also_covers_its_source_tick(reviewed_physical_owner, monkeypatch):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_campaign_process as processes
+
+    facts = reviewed_physical_owner
+    cli = _reviewed_physical_cli(monkeypatch)
+    packet = _reviewed_physical_packet(facts)
+    cycle = inference.run_reviewed_source_inference_cycle.__code__
+    original_guard = processes._ReviewedParentCallbackServer._guard_parent
+    due_source_checks, periodic_guards = [], []
+
+    def observe_source():
+        packet.source_guard()
+        caller = sys._getframe(2)
+        if (caller.f_code is cycle and caller.f_locals.get("released") and not caller.f_locals["waited"]
+                and caller.f_locals["now"] >= caller.f_locals["next_parent_guard"]):
+            due_source_checks.append(caller.f_locals["now"])
+
+    def observe_parent(server):
+        caller = sys._getframe(1)
+        if caller.f_code is cycle and caller.f_locals.get("released") and not caller.f_locals["waited"]:
+            periodic_guards.append(caller.f_locals["now"])
+        return original_guard(server)
+
+    monkeypatch.setattr(processes._ReviewedParentCallbackServer, "_guard_parent", observe_parent)
+    assert _reviewed_physical_run(cli, facts, packet, source_guard=observe_source) == 0
+    report = json.loads((facts.attempt / "outputs" / "parent-cycle.json").read_bytes())
+    assert report["completed"] and report["original_child_waited"]
+    assert periodic_guards
+    assert due_source_checks == []
+
+
 @pytest.mark.parametrize("observed", [True, False])
 def test_reviewed_inference_retains_typed_cuda_pressure_after_reaping(reviewed_physical_owner, monkeypatch, observed):
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_campaign_process as processes
