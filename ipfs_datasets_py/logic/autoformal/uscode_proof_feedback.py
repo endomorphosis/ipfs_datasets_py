@@ -2035,13 +2035,29 @@ def _load_update_models(path, report, summary, parent, inputs):
 _CLAUSE_MATCHED = "legal-uslm-qualifier-updates/v1"
 
 
-def _clause_controls(stage, comparisons, links, matrix, *, compact=False, project_guard=False):
+def _check_clause_training_source(row, fields, *, compact, numbering):
+    # Legacy pairs may omit the source link. Never ignore a supplied split.
+    if numbering is not None or "link" in row:
+        require(type(row.get("link")) is dict and row["link"].get("split") == "train",
+                "training clause source split mismatch")
+    if numbering is not None:
+        from . import legal_relational_contrast as contrast
+
+        pairs._clause_numbering("encode", numbering)
+        require(compact is True and row.get("wording") == pairs.clause_prose(row["term"])
+                and (row.get("kind"), row.get("order"), row.get("mode")) == (fields[0], fields[1], fields[-1])
+                and row.get("readings") == list(contrast._CUE_READINGS[fields[-1]]),
+                "inconsistent numbered training clause")
+
+
+def _clause_controls(stage, comparisons, links, matrix, *, compact=False, project_guard=False, numbering=None):
     """Bind training-only choices to actual finite observations and the checked lexical inventory."""
     require(type(project_guard) is bool, "invalid guard projection switch")
     choices, certificates, seen = [], {}, {}
     for row in stage:
         key = row["id"]
         fields = pairs.parse_clause_term(row["term"])
+        _check_clause_training_source(row, fields, compact=compact, numbering=numbering)
         typ = (fields[0], fields[-1])
         link = links[key]
         require(row["split"] == "train" and row["source"] == key and key not in certificates and
@@ -2079,12 +2095,19 @@ def _clause_controls(stage, comparisons, links, matrix, *, compact=False, projec
             certificates[key]["projection"] = item["term"]
         for direction in ("encode", "decode"):
             forward = direction == "encode"
-            sample = pairs._clause_pair(item, direction, compact=compact)
-            _, table = pairs._clause_stream(item["wording"] if forward else item["term"], direction, compact=compact)
+            source_value = item["wording"] if forward else item["term"]
+            if numbering is None:
+                sample = pairs._clause_pair(item, direction, compact=compact)
+                _, table = pairs._clause_stream(source_value, direction, compact=compact)
+            else:
+                sample = pairs.numbered_clause_pair(item, direction, numbering=numbering, projected=project_guard)
+                _, table = pairs.numbered_clause_stream(source_value, direction, numbering=numbering)
             rejected = []
             for contrast in contrasts:
                 if forward:
                     value = contrast["projection" if project_guard else "term"]
+                elif project_guard and numbering is not None:
+                    value = pairs.guard_clause_wordings(contrast["projection"])[0]
                 else:
                     value = pairs.clause_prose(contrast["term"])
                 tokens, _ = pairs._clause_stream(value, "decode" if forward else "encode", compact=compact,
@@ -2166,7 +2189,7 @@ def reopen_clause_updates(path, digest, *, verified, joint_sha256, manifest_sha2
 _CLAUSE_POLICY = "legal-uslm-scope-proof-policy/v1"
 
 
-def _strategy_program(rows, forecasts, links, *, compact):
+def _strategy_program(rows, forecasts, links, *, compact, numbering=None):
     """One goal per exact training prediction. Keep every failed or duplicate attempt."""
     require(1 <= len(rows) <= 64 and len({r["id"] for r in rows}) == len(rows),
             "invalid proof-policy batch")
@@ -2175,13 +2198,15 @@ def _strategy_program(rows, forecasts, links, *, compact):
     paths = {name+"."+k: name+".lean" for k in ("associates", "inTable")}
     for row, obs in zip(rows, forecasts, strict=True):
         key = row["id"]
+        fields = pairs.parse_clause_term(row["term"])
+        _check_clause_training_source(row, fields, compact=compact, numbering=numbering)
         require(row["split"] == "train" and row["source"] == key
-                and row["kind"] == pairs.parse_clause_term(row["term"])[0]
+                and row["kind"] == fields[0]
                 and pairs.source._clause_key(key)
                 and all(obs[k]["status"] == "generated" or not obs[k]["generated"] for k in ("encode", "decode")),
                 "training predictions only")
         source = sha(row["wording"].encode())
-        pair = pairs._replay_clause_forecast(row, obs, compact=compact)
+        pair = pairs._replay_clause_forecast(row, obs, compact=compact, numbering=numbering)
         item = {"id": key, "source": source, "observation": sha(wire(obs)),
                 "both_exact": all(pair), "duplicate": source in seen, "bindings": {}}
         attempts.append(item)

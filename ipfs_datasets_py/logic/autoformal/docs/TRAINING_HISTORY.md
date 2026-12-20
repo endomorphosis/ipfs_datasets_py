@@ -1,5 +1,53 @@
 # Training and experiment history
 
+## Balanced feedback on numbered clauses
+
+We continued the two 16,328-parameter [clause models](#numbered-phrases-and-the-limits-of-copying)
+on the same second half of the training set. All 2,896 clauses supplied
+both aligned reconstruction targets. For the additional comparison
+we took the 76 negative subjects, 76 other comma-separated suffixes
+and 76 remaining examples selected by a fixed hash. For each direction
+we compared the correct completion with two role or force changes
+distinguished by the reopened Lean tables. Each comparison started
+at the first differing symbol and included termination.
+
+Each fit used 273 fresh Adam steps at 0.0015 with a matched schedule.
+Reward weights were zero and one. The midpoint interpolated all
+matching parameters without an additional step. We sealed independent
+input-only generations before scoring the exposed 461-row development
+set. Byte loss averages the two normalized edit distances and charges
+one for missing output.
+
+| Numbering and update | TRAIN wins of 912 | Forward | Reverse | Both | Mean byte loss |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| First mention, aligned | 893 | 293 | 301 | 262 | 0.1719 |
+| First mention, reward | 908 | 288 | 310 | 262 | 0.1668 |
+| First mention, midpoint | 906 | 290 | 307 | 262 | 0.1679 |
+| Sorted, aligned | 902 | 323 | 277 | 259 | 0.1313 |
+| Sorted, reward | 909 | 310 | 275 | 254 | 0.1491 |
+| Sorted, midpoint | 906 | 320 | 269 | 250 | 0.1423 |
+
+First mention traded five exact pairs in each direction between
+the aligned and reward fits. Sorted gained four and lost nine.
+On 280 rows with both streams unseen under both numberings,
+first mention fell from 97 to 95 jointly exact and sorted from
+92 to 88. Reward left joint exact counts on 21 negative subjects
+at zero and eleven respectively, and on 42 comma-separated suffixes
+at zero and two. All six models together covered 356 distinct exact
+forward terms. Lean 4.34.1 checked 1,426 statements with empty axiom
+reports. Compiled readback reproduced 90,941 bytes. No model alone
+achieved that combined coverage.
+
+For a separate proof-length update we selected 64 TRAIN sources by
+a second hash. At least one model recovered both directions for 26
+distinct sources. The two strategies supplied 30 and 190 UTF-8 bytes
+for each identical goal. The native check recorded 132 empty axiom
+reports. Reopening the cache in another process moved the probability
+of the shorter strategy from 0.5 to 0.804898 over 26 unique updates.
+Only the strategy distribution changed at this step. Translation errors
+earned no length credit. These results describe conditional role
+preservation and spelling, with no reviewed legal labels.
+
 ## Numbered phrases and the limits of copying
 
 We kept width 32 and the two directions of the paired copy model.

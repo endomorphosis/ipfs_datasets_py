@@ -228,6 +228,36 @@ modal reachability, giving 19 of 35 registered families a role in this
 comparison. It grants no permission, settles no statute and adds no
 general solver to the registry.
 
+### Replay numbered proof feedback
+
+Keep the split from the independently opened source roster. The
+training label on a pair cannot override its carried split. Numbered
+training requires a TRAIN source link, the exact rendering and all
+original hypothesis fields. A legacy caller may omit its source link.
+A supplied link must agree in either path.
+
+Use the same compact numbering for supervised pairs, rejected
+completions and raw prediction replay. Build the dictionary from
+the input to each direction. In particular a projected reverse
+comparison uses the canonical wording of the rival projection.
+The unchanged source term still identifies the proof observation.
+
+```python
+choices, certificates = _clause_controls(
+    rows, comparisons, links, matrix, compact=True, numbering="ordinal"
+)
+code, declarations, attempts = _strategy_program(
+    batch, predictions, links, compact=True, numbering="ordinal"
+)
+```
+
+Use these internal helpers after the normal partition and cache
+checks. The first prepares comparisons. The second prepares Lean
+source for up to 64 predictions. A policy update still requires a
+checked build and replay, with a single source and goal shared by
+both proofs. Keep a separate count of translations which fail in
+either direction.
+
 ### Track phrase order during free decoding
 
 Use `uscode_roundtrip.numbered_clause_pair` to prepare a local copy

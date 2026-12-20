@@ -1,5 +1,21 @@
 # Current handoff
 
+## Separate ranking gains from recovery of whole clauses
+
+[Balanced proof feedback](TRAINING_HISTORY.md#balanced-feedback-on-numbered-clauses)
+improved candidate ranking on TRAIN. Exact two-way development counts
+were flat or lower. Keep both controls, both reward checkpoints and
+both parameter midpoints as experimental results. Follow the
+[numbered replay procedure](guides/uscode_source_coordinates.md#replay-numbered-proof-feedback)
+to retain the original split and attach the exact comparison.
+Replaying the proof-length policy is independent of decoder fitting.
+
+Before increasing width, isolate force and qualifier placement under
+source-preserving edits and test how much a deterministic constrained
+choice can recover. Keep the 461 exposed rows outside training.
+Preserve failed and incomplete outputs. A conditional proof under
+assumed roles cannot choose a statutory interpretation.
+
 ## Check the missing negatives before increasing width
 
 The [numbered phrase comparison](TRAINING_HISTORY.md#numbered-phrases-and-the-limits-of-copying)
