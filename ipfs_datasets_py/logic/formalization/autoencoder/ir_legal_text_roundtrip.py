@@ -225,12 +225,17 @@ def _training_vocabulary(training_rows):
 
 
 def _require_disjoint_baseline_splits(training_rows, test_rows):
+    from ....optimizers.logic_theorem_optimizer.legal_ir_eval_splits import _content_hash
+
     _require(all(row["split"] == "test" for row in test_rows),
              "baseline requires a separate test split")
     for field in ("id", "group_id", "source_sha256"):
         train = {row[field] for row in training_rows}
         test = {row[field] for row in test_rows}
         _require(train.isdisjoint(test), f"baseline train and test {field} overlap")
+    train_content = {_content_hash(row["source_text"]) for row in training_rows}
+    test_content = {_content_hash(row["source_text"]) for row in test_rows}
+    _require(train_content.isdisjoint(test_content), "baseline train and test normalized source content overlap")
 
 
 def _compile_deterministic_baseline(source_texts, vocabulary, compiler):
@@ -280,7 +285,7 @@ def _score_deterministic_baseline(training_pin, training_rows, vocabulary, refer
         "training_rows": len(training_rows),
         "vocabulary_sha256": _digest(atoms),
         "vocabulary_slot_counts": {name: len(values) for name, values in atoms.items()},
-        "split_disjointness_fields": ["id", "group_id", "source_sha256"],
+        "split_disjointness_fields": ["id", "group_id", "source_sha256", "content_hash"],
         "denominator": "all_captured_input_rows",
         "counts": counts,
         "rates": {"exact_ir": counts["exact_ir"] / len(rows), "compiled": counts["compiled"] / len(rows)},
@@ -501,8 +506,9 @@ def score_legal_original_text_roundtrip(corpus_pin, captured_inputs, candidate_r
     inverse. The optional collision diagnostic observes exact UTF-8 equality
     across successfully rendered predicted IR payloads. The optional TRAIN
     pin selects a separate source-only compiler baseline on the same test
-    roster. It derives one vocabulary from the pinned training targets before
-    opening the test corpus. An explicitly selected source_baseline_profile
+    roster. It rejects overlapping IDs, groups, source bytes and normalized
+    source content before deriving one vocabulary from the pinned training
+    targets. An explicitly selected source_baseline_profile
     requires that TRAIN pin and is recorded with its exact compiler identity.
     """
     _require(type(render_canonical) is bool and (renderer is None or render_canonical and callable(renderer)),
@@ -548,12 +554,12 @@ def score_legal_original_text_roundtrip(corpus_pin, captured_inputs, candidate_r
         training_rows = training["rows"]
         _require(all(row["split"] == "train" for row in training_rows),
                  "baseline requires a separate training split")
-        vocabulary = _training_vocabulary(training_rows)
 
     pin, inputs, report = _copy(corpus_pin), _copy(captured_inputs), _copy(candidate_report)
     corpus, by_id = _corpus(pin, max_reference_bytes)
     if training_pin is not None:
         _require_disjoint_baseline_splits(training_rows, corpus["rows"])
+        vocabulary = _training_vocabulary(training_rows)
     _require(type(inputs) is list and 1 <= len(inputs) <= 64, "one to 64 captured inputs required")
     seen, gold = set(), []
     for row in inputs:

@@ -16428,3 +16428,21 @@ Positive feedback now rejects a selected proof whose bound source closure mixes 
 ### Bind retained Lean premises to exact qualified names
 
 The definition-use preservation reader now matches the kernel Name components of each premise against the qualified declaration in the original source. A single component containing a literal dot cannot stand in for a namespace and declaration with the same displayed text. The existing physical FOL and TDFOL name checks use the same constructor. The 59 physical sibling cases passed locally. The retained-packet tests cover both ordinary telescopes and rejection of the flattened name, using saved structured captures and fictional inputs.
+
+### Keep normalized source content out of both Legal384 splits
+
+The pinned source-only compiler baseline now checks normalized source
+content across TRAIN and TEST before deriving the training vocabulary.
+A fictional regression reproduced the old acceptance when the same
+sentence had a different ID, group, capitalization, whitespace and byte
+digest. The check uses the existing split content hash and preserves the
+original source bytes for scoring.
+
+All 318 owning software tests passed. Offline replay of the same 180
+training rows and 60 previously evaluated authored test rows retained
+30/60 exact outcomes with the default grammar, 60/60 with the opt-in
+modal paraphrases, and 3/60 for the saved predictions. This replay used
+the archived predictions and did not fit a model or validate statutory
+meaning.
+
+[Scorer guide](../../../../docs/autoencoders/legal_original_text_roundtrip.md)

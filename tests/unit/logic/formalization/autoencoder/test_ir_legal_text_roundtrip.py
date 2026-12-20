@@ -2530,6 +2530,9 @@ def _roundtrip_training_vocabulary_pin(tmp_path, bundle, *, contamination=None):
         training_row["group_id"] = heldout["group_id"]
     elif contamination == "text":
         training_row["source_text"] = heldout["source_text"]
+    elif contamination == "normalized-text":
+        training_row["source_text"] = "  " + "\t".join(heldout["source_text"].upper().split()) + "\n"
+        assert training_row["source_text"] != heldout["source_text"]
     training_row["source_sha256"] = hashlib.sha256(training_row["source_text"].encode("utf-8")).hexdigest()
     rows = [training_row]
     if contamination == "split":
@@ -2560,6 +2563,7 @@ def test_deterministic_source_baseline_uses_pinned_train_vocabulary_and_fixed_gr
     assert result["counts"] == legacy["counts"]
     assert result["rows"] == legacy["rows"]
     baseline = result["deterministic_source_baseline"]
+    assert baseline["split_disjointness_fields"] == ["id", "group_id", "source_sha256", "content_hash"]
     expected = dict(attempted=2, compiled=1, exact_ir=1, abstained=1, failed=0, outside_single_rule_profile=0)
     assert {name: baseline["counts"][name] for name in expected} == expected
     assert [(row["id"], row["outcome"], row["exact_ir"]) for row in baseline["rows"]] == [
@@ -2575,6 +2579,14 @@ def test_deterministic_source_baseline_refuses_contaminated_training_or_wrong_pi
         bundle, tmp_path, actual_roundtrip_owner, contamination):
     pin = _roundtrip_training_vocabulary_pin(tmp_path, bundle, contamination=contamination)
     with pytest.raises(actual_roundtrip_owner.LegalTextRoundTripError):
+        _score_actual_roundtrip(actual_roundtrip_owner, bundle, training_vocabulary_corpus_pin=pin)
+
+
+def test_deterministic_source_baseline_rejects_normalized_heldout_duplicates(
+        bundle, tmp_path, actual_roundtrip_owner):
+    pin = _roundtrip_training_vocabulary_pin(tmp_path, bundle, contamination="normalized-text")
+    with pytest.raises(actual_roundtrip_owner.LegalTextRoundTripError,
+                       match="baseline train and test normalized source content overlap"):
         _score_actual_roundtrip(actual_roundtrip_owner, bundle, training_vocabulary_corpus_pin=pin)
 
 

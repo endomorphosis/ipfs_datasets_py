@@ -129,12 +129,13 @@ replay. Neither model inference nor training was rerun.
 Pass `training_vocabulary_corpus_pin` to compare the saved prediction
 arm with the existing `explicit-qualifier-single-rule/v1` compiler.
 The training pin uses the original corpus descriptor shape with path,
-byte count, and SHA-256. The scorer builds one vocabulary using only
-that train file, then verifies that its row IDs, group IDs, and source
-hashes are disjoint from the test file. The canonical compiler receives
-only the selected source text and that vocabulary. All references stay on
-the scorer side. The opt-in comparison returns a separate baseline
-report and keeps the saved prediction arm unchanged.
+byte count, and SHA-256. Before building the vocabulary, the scorer
+requires disjoint row IDs, group IDs, source byte hashes, and normalized
+source content hashes. The shared split normalizer folds case and
+whitespace so those changes alone cannot put the same source in both
+splits. The compiler receives only the selected source text and the
+training vocabulary. References stay on the scoring side. The opt-in
+comparison keeps the saved prediction arm unchanged.
 
 ```python
 comparison = score_legal_original_text_roundtrip(
