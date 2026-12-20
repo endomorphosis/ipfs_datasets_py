@@ -1632,9 +1632,12 @@ jobs:
           native-preservation-cases/**/pointwise-witness-refusal/**
           native-preservation-cases/**/installed-relational-*/**
           native-preservation-cases/**/installed-counted-three/**
+          native-preservation-cases/**/installed-counted-pair-negative/**
           native-preservation-cases/**/installed-quantity-*/**
           native-preservation-cases/**/installed-threshold-*/**
           native-preservation-cases/**/installed-mixed-*/**
+          native-preservation-cases/**/role-order-negative-observation.json
+          native-preservation-cases/**/adapter-role-negative-observation.json
           native-preservation-cases/**/actual-whole-norm-definition-application/**
     - name: Retain complete checked fictional physical replay packets
       if: ${{ matrix.group == 'physical-replay' && steps.physical-replay.outcome == 'success' }}

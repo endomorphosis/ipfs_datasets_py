@@ -16787,3 +16787,26 @@ The other four declarations in the mutated project kept their empty
 axiom reports. The native lease closed. The local suite passed 104 mixed
 Python checks and a separate signed fictional graph-join check. The
 authored hypotheses remain pending statutory review.
+
+### Retain complete native preservation successes and refusals
+
+The existing 24-case Native preservation selection ran locally with
+pinned AArch64 Lean and Lake 4.34.1. The counted preservation build
+returned zero with five empty axiom reports, but the diagnostic reader
+classified a plain unused-variable editor suggestion as malformed JSON.
+The reader now recognizes that suggestion only in the complete located
+warning with its matching variable name. Compiler errors, malformed
+diagnostics and dependency-report checks retain their refusal behavior.
+
+The corrected run passed all 24 cases and the exact workflow JUnit check.
+It checked the counted collision countermodel. The artifact list now
+retains its mutation logs and both mixed-role refusal receipts.
+
+### Reopen saved guard scores through the published ranker
+
+The public ranker reproduced all 644 raw row-and-arm results for 161
+development validation inputs using the originating EOS scores. On the
+reward arm, mean token scoring raised exact syntax matches from 142 to
+155 of 161. All 13 changes were among the 28 negated obligations.
+Positive obligations and permissions kept the same outputs. This replay
+reused saved scores and establishes development syntax agreement.
