@@ -2460,8 +2460,10 @@ def evaluate_reviewed_source_contrasts(artifact, pairs, *, expected_artifact_sha
     The artifact pin uses stable_digest(artifact.to_dict()). The pair pin uses
     the complete-norm JSON wire. Each left/right member binds a case ID to the
     SHA256 of its exact saved UTF-8 source text. The full observed population
-    remains visible alongside the selected pair denominator. This replays
-    historical observation evidence without dispatching any producer.
+    remains visible alongside the selected pair denominator. Report payload
+    facets over that full population and compare the selected pairs' saved
+    source-token commitments. This replays historical observations without
+    tokenizing the inputs again or dispatching any producer.
     """
     from hashlib import sha256
 
@@ -2529,6 +2531,20 @@ def evaluate_reviewed_source_contrasts(artifact, pairs, *, expected_artifact_sha
         examples, pair_snapshot, expected_examples_sha256=sha256(_complete_norm_payload_wire(examples)).hexdigest(),
         expected_pairs_sha256=expected_pairs_sha256,
     )
+    generation = replay["before_source_generation"]
+    token_digests = {row["id"]: row["source_token_ids_sha256"]
+                     for row in generation["input_receipt"]["row_commitments"]}
+    token_pairs = []
+    distinct_count = distinct_typed_match_count = 0
+    for pair in contrast["pairs"]:
+        left = token_digests[pair["left"]["case_id"]]
+        right = token_digests[pair["right"]["case_id"]]
+        distinct = left != right
+        distinct_count += distinct
+        distinct_typed_match_count += distinct and pair["both_follow_typed_contrast"]
+        token_pairs.append({"pair_id": pair["pair_id"], "left_source_token_ids_sha256": left,
+                            "right_source_token_ids_sha256": right, "recorded_source_token_ids_distinct": distinct})
+    facets = replay["before_complete_norm_scores"]
     return {
         "schema": "reviewed-source-contrast-evaluation/v1",
         "scope": "saved_source_only_observation_and_declared_typed_contrasts",
@@ -2536,11 +2552,22 @@ def evaluate_reviewed_source_contrasts(artifact, pairs, *, expected_artifact_sha
         "reference_population_sha256": replay["reference_population_sha256"],
         "split_manifest_sha256": replay["split_manifest_sha256"],
         "dependency_group_sha256": replay["dependency_group_sha256"],
-        "source_generation_input_commitment_sha256": replay["before_source_generation"]["input_commitment_sha256"],
+        "source_generation_input_commitment_sha256": generation["input_commitment_sha256"],
         "observation_denominator": replay["denominator"],
         "observation_outcome_counts": replay["before_outcome_counts"],
+        "observation_payload_facets": {key: facets[key] for key in
+                                       ("scope", "metric_numerators", "metric_denominators", "rates")},
         "unpaired_case_ids": unpaired,
         "contrast": contrast,
+        "recorded_token_input_pairs": {
+            "scope": "saved_source_token_ids_commitments_only",
+            "pair_denominator": len(token_pairs),
+            "distinct_count": distinct_count,
+            "identical_count": len(token_pairs) - distinct_count,
+            "both_follow_typed_contrast_with_distinct_inputs_count": distinct_typed_match_count,
+            "pairs": token_pairs,
+            "source_token_ids_replayed": False,
+        },
         "current_admission_replayed": False,
         "loaded_checkpoint_identity_verified": False,
         "generator_invoked_by_scorer": False,

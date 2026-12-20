@@ -42507,6 +42507,17 @@
       "required_for_catalog_check": false,
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY",
       "scope": "Exact compact objective V5 checkpoint identity, controlled Torch fitting, raw output and source-bound v12 replay. Fictional scope."
+    },
+    {
+      "evidence_ordinal": 770,
+      "id": "legalir-source-contrast-evidence-20261219",
+      "path": "/home/barberb/codex-recovery/2026-12-16/reviewed-compact-decoder-v5-worker-PGWMJMjn/phase8-source-contrast-publication/legalir-source-contrast-evidence-20261219.json",
+      "observed_bytes": 3558,
+      "observed_sha256": "0061298ae733a40f64e30764143e2f9755a76edc345837cec1f324c948e3ae74",
+      "root": "artifact_workspace",
+      "required_for_catalog_check": false,
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY",
+      "scope": "Recorded held-out token exposure and full-cohort payload facet denominators. Fictional saved evidence."
     }
   ]
 }

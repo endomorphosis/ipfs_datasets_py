@@ -15611,3 +15611,19 @@ drift refusals. The fixed-child fixture exercised the existing original
 parent's saved-output checks with authored abstention. These are software
 and fictional numerical results. Model-quality and independently reviewed
 statutory comparisons remain pending.
+
+### 2026-12-20 — Recorded source contrast exposure and original-cohort facets
+
+Saved source-contrast replay now reports which measured pairs retained
+identical versus different recorded input-token digests. It also preserves
+the recomputed semantic payload facet numerators and denominators for the
+original cohort, including unpaired, incomplete and invalid rows. The
+existing typed candidate pair counts remain separate. Distinct recorded
+digests alone do not establish causal source dependence.
+
+The same 25 cases improved from 20 passing to 25 passing. With the compact
+decoder source epoch composed, all 25 still passed. Fourteen additional
+retention cases gave 12 passes and the same two failures before and after.
+Both failing fixtures supply conflicting decoded text for identical saved
+token IDs and are refused by the existing consistency check. These reports
+describe checked fictional observations, without a new model run.

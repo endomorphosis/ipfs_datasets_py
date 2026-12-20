@@ -9438,3 +9438,66 @@ def test_reviewed_comparisons_distinguish_terminal_eos_from_complete_payloads(
 def test_reviewed_callback_only_retention_has_no_terminal_eos_observation(reviewed_retention_artifacts):
     report = _compare_reviewed_retention(*reviewed_retention_artifacts[:2])
     assert "generation_terminal_eos_observations" not in report
+
+
+@pytest.mark.parametrize("same_recorded_input", [False, True], ids=["distinct-digests", "identical-digests"])
+def test_reviewed_source_contrast_reports_recorded_token_input_exposure(
+        reviewed_source_contrast_controls, same_recorded_input):
+    artifact = reviewed_source_contrast_controls["complete"]
+    offered = artifact.to_dict()
+    commitments = offered["metadata"]["source_generation_observation"]["last_call"]["input_receipt"]["row_commitments"]
+    left, right, _ = commitments
+    assert left["source_wire_sha256"] != right["source_wire_sha256"]
+    assert left["source_token_ids_sha256"] != right["source_token_ids_sha256"]
+    if same_recorded_input:
+        # This is an altered saved observation, not a claim that lossless
+        # tokenization of these two distinct source wires collided.
+        right["source_token_ids_sha256"] = left["source_token_ids_sha256"]
+        artifact = _reseal_reviewed_retention(artifact, offered)
+    _, pairs, pins = _reviewed_source_contrast_arguments(artifact)
+    # The pair is independently ordered, so joins must use the case IDs.
+    from hashlib import sha256
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_semantic_metrics import _complete_norm_payload_wire
+
+    pair = pairs[0]
+    pair["left"], pair["right"] = pair["right"], pair["left"]
+    pins["expected_pairs_sha256"] = sha256(_complete_norm_payload_wire(pairs)).hexdigest()
+    report = _producer_owner.evaluate_reviewed_source_contrasts(artifact, pairs, **pins)
+
+    assert report["contrast"]["counts"]["both_follow_typed_contrast"] == 1
+    assert report["causal_source_dependence_established"] is False
+    observed = report["recorded_token_input_pairs"]
+    assert observed["scope"] == "saved_source_token_ids_commitments_only"
+    assert observed["source_token_ids_replayed"] is False
+    assert observed["pair_denominator"] == 1
+    assert observed["distinct_count"] == int(not same_recorded_input)
+    assert observed["identical_count"] == int(same_recorded_input)
+    assert observed["both_follow_typed_contrast_with_distinct_inputs_count"] == int(not same_recorded_input)
+    assert observed["pairs"] == [{
+        "pair_id": pair["pair_id"],
+        "left_source_token_ids_sha256": right["source_token_ids_sha256"],
+        "right_source_token_ids_sha256": left["source_token_ids_sha256"],
+        "recorded_source_token_ids_distinct": not same_recorded_input,
+    }]
+
+
+@pytest.mark.parametrize("right_outcome", ["complete", "incomplete", "invalid"])
+def test_reviewed_source_contrast_reports_payload_facets_over_the_original_cohort(
+        reviewed_source_contrast_controls, right_outcome):
+    artifact = reviewed_source_contrast_controls[right_outcome]
+    rows, pairs, pins = _reviewed_source_contrast_arguments(artifact)
+    report = _producer_owner.evaluate_reviewed_source_contrasts(artifact, pairs, **pins)
+
+    assert report["contrast"]["pair_denominator"] == 1
+    assert report["observation_denominator"] == 3
+    assert report["unpaired_case_ids"] == [rows[2]["id"]]
+    facets = report["observation_payload_facets"]
+    exact = 3 if right_outcome == "complete" else 2
+    metrics = ("profile_exact", "typed_expression_exact", "ordered_argument_roles_exact", "assumptions_exact",
+        "definition_use_local_facets_exact", "local_structural_payload_exact", "interpretation_identity_exact",
+        "definition_use_custody_exact", "cross_reference_custody_exact", "source_binding_exact",
+        "governing_context_exact", "full_nine_payload_exact")
+    assert facets["scope"] == "exact_structural_and_local_facet_payload_comparison_only"
+    assert facets["metric_numerators"] == dict.fromkeys(metrics, exact)
+    assert facets["metric_denominators"] == dict.fromkeys(metrics, 3)
+    assert facets["rates"] == dict.fromkeys(metrics, exact / 3)
