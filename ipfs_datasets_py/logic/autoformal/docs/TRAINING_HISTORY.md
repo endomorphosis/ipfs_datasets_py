@@ -1,5 +1,49 @@
 # Training and experiment history
 
+## Renumbering copied words
+
+The CPU finite decoder assigns words and phrases copy IDs from a
+1,024-entry table. A consistent permutation of that table preserves
+the input text. Adding 347 modulo 1,024 changed 381 predictions on
+the 2,195 previously inspected passages. With separate collision-free
+renumberings, moving only predicates changed 369 outputs, moving
+subjects changed 13 and moving other phrases changed 15.
+
+Starting from the same width-64 matched weights, two full overlays
+used `autoencoder_paired_copy_adapter.fit` with seed 1729, one epoch,
+fresh Adam, learning rate 0.0003 and 128 batches of 64. All 4,096 TRAIN
+windows had both directions. The second arm assigned one nonzero
+offset per pair from its forward input, remapped both directions,
+checked the inverse and excluded all development input collisions.
+The 4,096 reverified proof comparisons measured retention. This fit
+used the aligned reconstruction loss without a new proof reward.
+The donor and both overlays were also evaluated after temporarily
+replacing only the 1,024 copy input embeddings with their mean.
+Each intervention restored the exact weight digest afterward.
+
+| Model | Original IDs | IDs shifted by 347 | Outputs changed | New fictional clauses |
+| --- | ---: | ---: | ---: | ---: |
+| Matched parent | 1,717 | 1,356 | 381 | 35 |
+| Ordinary continuation | 1,714 | 1,343 | 392 | 37 |
+| Renumbered continuation | 1,719 | 1,659 | 77 | 36 |
+| Parent with mean embedding | 1,683 | 1,683 | 0 | 30 |
+| Ordinary with mean embedding | 1,664 | 1,664 | 0 | 27 |
+| Renumbered with mean embedding | 1,702 | 1,702 | 0 | 32 |
+
+Counts score the complete lexical term. The first two columns keep
+all 2,195 attempts, including 440 unsupported inputs. The final column
+uses original IDs for 144 new fictional cases in six groups. They
+combine twelve verb spellings with one or two clauses. Their source
+texts differ from every normalized training and development passage.
+The predictions were sealed before scoring against the authored key.
+
+The renumbered continuation recovered 132 fictional wordings through
+the inverse but only 36 exact terms. It preserved all three spellings
+of a matched shall, must and may contrast in five of 48 groups.
+The explicit grammar recovered 144 terms. These fixtures test the
+grammar's labels and do not measure independent legal correspondence.
+Neither intervention was promoted.
+
 ## Finite verbs with printed US Code references
 
 The frozen `finite/v1/checkpoints/updates/matched.json` checkpoint

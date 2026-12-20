@@ -1728,3 +1728,119 @@ def test_residual_bracketed_usc_inventory_uses_only_pinned_previous_refusals(tmp
     report["counts"]["blocks"] += 1
     with pytest.raises(ValueError,match="incomplete scope source ledger"):
         list(ci.finite_sources(tmp_path,coverage=tmp_path,counts=Counter(),bracketed_usc=True))
+
+
+def _printed_finite_fixture():
+    words = ("The clerk shall copy café files [see 42 U.S.C. 1531–1535(a)(2) et seq.] "
+             "and may send forms [42 U.S.C. 1531–1535(a)(2)].")
+    lead, label = "§ “", "42 U.S.C. 1531–1535(a)(2)"
+    body = lead+words+"”"
+    target = "/us/usc/t42/s1531–1535/a/2"
+    xml = [["ref", target, label, i, i+len(label)] for i in (body.index(label),body.rindex(label))]
+    row = dict(block=16,node=7,owner=4,text=body,sha256=u.sha(body.encode()),status_in_path=None,
+               char=30,utf8=33,links=xml)
+    ctx = u.Context("usc42.xml",row,({"node":7},))
+    site = dict(id="usc42.xml:16:3",member=ctx.member,block=16,offset=3,stop=3+len(words),
+                owner=4,node=7,position=[33,33+len(lead.encode())],kind="s",flags=0,
+                text=words,text_sha256=u.sha(words.encode()),block_sha256=row["sha256"],
+                analysis=u.finite_sites(words,bracketed_usc=True),split=None,status="hypothesis")
+    return site, ctx, {target:[["usc42.xml",19,"paragraph",None]]}
+
+
+def _printed_link_record(site,ctx,addresses):
+    from collections import Counter
+    return ci._printed_finite_links(site,ctx,addresses,"8"*64,Counter())
+
+
+def test_printed_link_repeated_usc_label_keeps_all_occurrences_and_unresolved_series():
+    site,ctx,addresses = _printed_finite_fixture()
+    record = _printed_link_record(site,ctx,addresses)
+    x,y = record["printed"]
+    assert [x["xml"],y["xml"]]==[[0],[1]]
+    assert x["status"]==y["status"]=="concordant"
+    assert x["pointer"]["see"] is x["pointer"]["et_seq"] is True
+    assert y["pointer"]["see"] is y["pointer"]["et_seq"] is False
+    assert x["pointer"]["binding_resolved"] is y["pointer"]["binding_resolved"] is False
+    assert x["identifier"]==y["identifier"]==next(iter(addresses))
+    for ref in (x,y):
+        span, label = ref["bracket"],ref["label"]
+        assert label["text"]=="42 U.S.C. 1531–1535(a)(2)"
+        assert ctx.row["text"].encode()[span["utf8_start"]:span["utf8_end"]].decode()==span["text"]
+        assert ctx.row["utf8"]+span["utf8_start"]==site["position"][1]+ref["pointer"]["utf8_span"][0]
+    assert record["xml"][0]["destinations"]==next(iter(addresses.values()))
+    assert len(record["links"])==2 and not record["meaning_selected"] and not record["training_qualified"]
+    assert [r["references"]["following"] for r in record["links"]]==[[0],[1]]
+    assert all(not r["argument_assigned"] and not r["meaning_selected"] for r in record["links"])
+
+
+@pytest.mark.parametrize("change,expected",[("absent","absent"),("repeat","ambiguous"),
+                                            ("range","partial"),("address","different_target"),
+                                            ("nodes","concordant")])
+def test_printed_link_preserves_conflicts_without_applying_a_destination(change,expected):
+    site,ctx,addresses = _printed_finite_fixture()
+    before = _printed_link_record(site,ctx,addresses)
+    xml = ctx.row["links"]
+    if change=="range":
+        xml[0][2] = xml[0][2][:-1]
+        xml[0][-1] -= 1
+    elif change=="address":
+        xml[0][1] = "/us/usc/t42/s1531"
+    elif change=="repeat":
+        xml.insert(0,list(xml[0]))
+    elif change=="nodes":
+        next(iter(addresses.values())).append(["usc42.xml",21,"paragraph",None])
+    else:
+        del xml[0]
+    after = _printed_link_record(site,ctx,addresses)
+    x,y = after["printed"]
+    assert x["status"]==expected and y["status"]=="concordant"
+    assert not x["pointer"]["binding_resolved"] and not after["applies_within"]
+    if change=="nodes":
+        assert after["xml"][0]["status"]=="multiple_targets"
+    assert before["links"][0]["assignment"]["context"]!=after["links"][0]["assignment"]["context"]
+
+
+@pytest.mark.parametrize("change",["xml","digest","position","member","offset","flag","identifier","status"])
+def test_printed_link_rejects_unbound_evidence(change):
+    site,ctx,addresses = _printed_finite_fixture()
+    if change=="xml":
+        ctx.row["links"][0][2] += "!"
+    elif change=="digest":
+        ctx.row["text"] = ctx.row["text"][:-1]+"!"
+    elif change=="position":
+        site["position"][1] -= 1
+    elif change=="member":
+        site["member"]="usc01.xml"
+    elif change=="offset":
+        site["analysis"]["references"][0]["utf8_span"][0] += 1
+    elif change=="flag":
+        site["analysis"]["references"][0]["binding_resolved"]=0
+    elif change=="identifier":
+        site["id"]="usc42.xml:16:0"
+    else:
+        ctx.row["status_in_path"]="repealed"
+    with pytest.raises(ValueError):
+        _printed_link_record(site,ctx,addresses)
+
+
+def test_printed_link_keeps_destination_rows_private_to_each_occurrence():
+    site,ctx,addresses = _printed_finite_fixture()
+    record = _printed_link_record(site,ctx,addresses)
+    left,right = record["xml"]
+    left["destinations"][0][1] = 111
+    left["destinations"].append(["usc42.xml",20,"paragraph",None])
+    original = [["usc42.xml",19,"paragraph",None]]
+    assert right["destinations"] == original
+    assert next(iter(addresses.values())) == original
+    assert all(x["destinations"] == original for x in _printed_link_record(site,ctx,addresses)["xml"])
+
+
+@pytest.mark.parametrize("field",["position","owner","node","block","offset","stop"])
+def test_printed_link_refuses_numeric_coordinate_alias(field):
+    site,ctx,addresses = _printed_finite_fixture()
+    if field == "position":
+        site[field][0] = float(site[field][0])
+    else:
+        site[field] = float(site[field])
+    with pytest.raises(ValueError):
+        _printed_link_record(site,ctx,addresses)

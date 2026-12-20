@@ -1,5 +1,25 @@
 # Current handoff
 
+## Printed citations and finite verb readings
+
+The [occurrence check](guides/uscode_source_coordinates.md#check-printed-references-against-the-xml-and-lean)
+joins the finite residual to 3,716 predicate frames and 2,173 printed
+references across 1,755 passages. Replaying the inventory on the merged
+checkout preserved both files and the 18 planned Lean sources byte for
+byte by digest. The five-row installed-Lean probe checked literal
+recovery and rejected four substitutions. That probe used a small
+standalone projection. Count the full imported proof run only after
+the new receipt and independent replay succeed.
+
+The [copy ID experiment](TRAINING_HISTORY.md#renumbering-copied-words)
+improved robustness on the previously seen residual. On new fictional
+examples, the model often reconstructed the entire sentence while
+dropping negation in its role tags. Keep both updates experimental.
+The next comparison should vary negation and status constructions
+within each TRAIN group and preserve the source-based check. No
+review, training permission or governing address follows from these
+occurrences.
+
 ## Check predicate labels even when every word comes back
 
 The [printed-reference pass](guides/uscode_source_coordinates.md#read-finite-predicates-around-printed-us-code-references)

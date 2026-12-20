@@ -3833,3 +3833,99 @@ def test_bracketed_usc_rejects_mixed_prompts_before_model_execution():
     assert p.predict_paired(loaded, "finite", text, "encode", bracketed_usc=True)["status"] == "unsupported_input"
     with pytest.raises(ValueError, match="finite"):
         p.predict_paired(dict(loaded, profile="ground"), "ground", text, "encode", bracketed_usc=True)
+
+
+def _finite_printed_row(words=None):
+    words = words or ("The clerk shall retain a café file [see 7 U.S.C. 1395–1(b)(2) et seq.] "
+                      "and a list [7 U.S.C. 1395–1(b)(2)].")
+    key = "usc07.xml:14:3"
+    pin = p.sha(words.encode())
+    analysis = p.source.finite_sites(words,bracketed_usc=True)
+    site = dict(id=key,member="usc07.xml",block=14,offset=3,stop=3+len(words),owner=7,
+                text=words,kind="s",flags=0,text_sha256=pin,analysis=analysis)
+    return dict(id=key,site=site,wording=words,source_sha256=pin,term=p.finite_rule(words,bracketed_usc=True))
+
+
+def test_finite_printed_usc_module_replays_cue_fields_in_lean_and_quoted_prose():
+    row = _finite_printed_row()
+    with pytest.raises(ValueError,match="unbound"):
+        p._finite_unit([row],1)
+    result = p._finite_unit([row],1,bracketed_usc=True)
+    assert result["module"]=="USCodeFinitePrinted0001"
+    assert result["source"].startswith("import USCode\nimport USCodeFinite\nimport USCodePrinted\n")
+    assert result["message"]=="checked finite predicates and printed references\n"
+    loc, = result["locations"]
+    assert loc["references"]==2 and loc["open_series"]==1
+    assert p._emitted_term("finite",result["source"].splitlines()[loc["line"]-1])==row["term"]
+    names = [k.rsplit(".",1)[1] for k in result["paths"]]
+    assert names==["options","translated","printed","reuse"]
+    assert result["source"].count("#print axioms ")==4
+    assert "marks.map USCodePrinted.Mention.atSource" in result["source"]
+    assert '["b", "2"], true, true⟩' in result["source"]
+    assert '["b", "2"], false, false⟩' in result["source"]
+    assert '"(", "b", ")", "(", "2", ")", " et seq.", "]"' in result["source"]
+    assert "m.matchesText" in result["reader"] and ".utf8ByteSize" in result["reader"]
+    assert result["expected"].endswith(b"\t"+row["wording"].encode()+b"\n")
+    cells = result["expected"].decode().rstrip("\n").split("\t")
+    for ref in row["site"]["analysis"]["references"]:
+        raw = row["wording"][slice(*ref["span"])]
+        at = cells.index(raw)
+        expected = [*map(str,ref["span"]),*map(str,ref["utf8_span"]),
+                    "7","1395–1","b.2",str(ref["see"]).lower(),str(ref["et_seq"]).lower()]
+        assert cells[at-9:at]==expected
+    assert loc["readback_sha256"]==p.sha(result["expected"])
+    library = p._printed_usc_library()
+    assert library["module"]=="USCodePrinted"
+    assert set(library["paths"])=={"USCodePrinted.matched"}
+    assert "m.first < m.stop" in library["source"] and "m.stop ≤ w.length" in library["source"]
+    assert "m.sliceOf w = m.tokens.flatMap decode" in library["source"]
+
+
+@pytest.mark.parametrize("field,value",[
+    ("span",[0,1]),("utf8_span",[28,63]),("see",1),("et_seq",False),
+    ("title","42"),("section","1395-1"),("subdivisions",["2","b"]),
+    ("binding_resolved",0),("binding_resolved",True),
+])
+def test_finite_printed_usc_refuses_detached_fields_and_truthy_substitutions(field,value):
+    row = _finite_printed_row()
+    ref = row["site"]["analysis"]["references"][0]
+    if field=="utf8_span":
+        value = list(ref["span"])
+    ref[field] = value
+    with pytest.raises(ValueError,match="unbound"):
+        p._finite_unit([row],2,bracketed_usc=True)
+
+
+@pytest.mark.parametrize("problem",["force","text","source","duplicate","reordered","negative_start"])
+def test_finite_printed_usc_retains_the_exact_finite_declaration(problem):
+    row = _finite_printed_row()
+    rows = [row]
+    if problem=="force":
+        row["term"]=row["term"].replace(".duty ", ".leave ")
+        assert p.finite_prose(row["term"])==row["wording"]
+    if problem=="text":
+        row["term"]=row["term"].replace(" et seq.","")
+    if problem=="source":
+        row["source_sha256"]="0"*64
+    if problem=="duplicate":
+        rows.append(deepcopy(row))
+    if problem=="reordered":
+        row["site"]["analysis"]["references"].reverse()
+    if problem=="negative_start":
+        row["id"]=row["site"]["id"]="usc07.xml:14:-3"
+        row["site"].update(offset=-3, stop=len(row["wording"])-3)
+    with pytest.raises(ValueError,match="unbound"):
+        p._finite_unit(rows,3,bracketed_usc=True)
+
+
+def test_finite_printed_usc_escapes_reserved_lean_in_a_quoted_argument():
+    row = _finite_printed_row('The agency shall keep “axiom” on the form [5 U.S.C. 552(a)(1)].')
+    unit = p._finite_unit([row],3,bracketed_usc=True,strategies=True)
+    assert len(unit["paths"])==3+len(p._FINITE_BODIES)
+    assert "axiom”" not in unit["source"]
+    assert "axiom”" in unit["expected"].decode()
+    assert p._emitted_term("finite",unit["source"].splitlines()[unit["locations"][0]["line"]-1])==row["term"]
+    with pytest.raises(ValueError,match="invalid site module"):
+        p._finite_unit([row],3,bracketed_usc=1)
+    with pytest.raises(ValueError,match="invalid site module"):
+        p._site_unit([row],3,finite=False,strategies=False,recipe="reuse",bracketed_usc=True)
