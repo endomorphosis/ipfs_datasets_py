@@ -17876,3 +17876,33 @@ still normalizes. Changed values can no longer earn a perfect match.
 Local integration passed 2082 compiler, parser and reconstruction tests
 and 86 scoped scorer and external benchmark tests on authored fixtures.
 Independent review and actual statutory admission remain pending.
+
+### Preserve fixture and evaluation cache custody
+
+Offline proof-cache rebuild accepts the existing V1 fixture manifest and
+legacy fixtures that omit a version. A different declared schema or an
+explicit null stops the rebuild before records or selectors are changed.
+The refreshed baseline reproduced three failures in the five-case schema
+selection. The complete local owning suite passed all 950 cases.
+
+The cross-edition TRAIN and held-out check keeps supported lettered U.S.
+Code range bounds in its comparison. Signed section identifiers and
+subsection case remain intact. Ten overlapping fictional controls reached
+the callback on the refreshed baseline. All 75 focused retrieval cases
+passed after the correction, including the peer's exposure checks.
+
+An evaluation graph becomes reusable in memory after the configured
+persistent cache accepts it. Capacity refusal remains a refusal on retry.
+After a transient write failure, the next caller recomputes the graph.
+The refreshed baseline reproduced both failures and all 49 focused cache
+and evaluator cases passed after the correction.
+
+### Refresh the reviewed SmolLM2 TRAIN and held-out inputs
+
+The closed Source capture at 5675ae83 verified all 283 roles. The
+tokenizer-only replay reproduced three complete TRAIN records and 18
+held-out records byte-for-byte. The seeded first batch uses 2,909 causal
+positions. The local fit-input checks passed all nine cases. The isolated
+vendor preview verified 61 native mappings and agreed with the sealed
+tokenizer contract. The SDK reported missing operator binding
+configuration. The CUDA import and fit selections remain inert.

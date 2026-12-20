@@ -785,9 +785,9 @@ class LegalIRArtifactGraphStore:
                         consumers=consumers or (role,),
                     )
                     elapsed = max(0.0, time.monotonic() - started)
-                    self._memory_put(bundle)
                     if self.evaluation_cache is not None:
                         self.evaluation_cache.put(bundle.to_evaluation_artifact())
+                    self._memory_put(bundle)
                     with self._lock:
                         self._stats["computations"] += 1
                         self._stats["node_materializations"] += bundle.node_count

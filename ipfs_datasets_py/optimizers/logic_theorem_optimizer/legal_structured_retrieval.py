@@ -333,6 +333,11 @@ def _require_disjoint_reviewed_dependency_sources(group, subject, dependencies, 
              "heldout and TRAIN share a reviewed declared legal source identity")
     # A parent provision can disclose a descendant's text even when the
     # source releases and archived views differ.
+    def section_order(number, suffix):
+        # The base sorts before its suffixes; single letters sort before
+        # double letters. Keep signed IDs and subsection case intact.
+        return int(number), len(suffix), suffix.lower()
+
     def usc_provisions_without_edition(identities):
         exact = set()
         subdivisions = {}
@@ -351,15 +356,18 @@ def _require_disjoint_reviewed_dependency_sources(group, subject, dependencies, 
             namespace = (identity.jurisdiction, identity.title, identity.appendix,
                          identity.note, identity.granule, identity.schedule)
             range_match = re.fullmatch(
-                r"([0-9]+)(?:\([A-Za-z0-9]+\))*-([0-9]+)(?:\([A-Za-z0-9]+\))*",
+                r"([0-9]+)([A-Za-z]*)(?:\([A-Za-z0-9]+\))*-"
+                r"([0-9]+)([A-Za-z]*)(?:\([A-Za-z0-9]+\))*",
                 identity.section,
             )
             if range_match is not None:
-                start, end = map(int, range_match.groups())
+                lower_number, lower_suffix, upper_number, upper_suffix = range_match.groups()
+                start = section_order(lower_number, lower_suffix)
+                end = section_order(upper_number, upper_suffix)
                 if start <= end:
                     # A shared boundary section does not establish that the
                     # reviewed ranges disclose independent text.
-                    interval = ((start, False), (end, False))
+                    interval = (start, end)
                     section_ranges.setdefault(namespace, set()).add(interval)
                     numbered_sections.setdefault(namespace, set()).add(interval)
             section = split_section_path(identity.section)
@@ -368,10 +376,7 @@ def _require_disjoint_reviewed_dependency_sources(group, subject, dependencies, 
             base, path = section
             section_number = re.fullmatch(r"([0-9]+)([A-Za-z]*)", base)
             if section_number is not None:
-                number, suffix = section_number.groups()
-                # Lettered sections follow the bare number. A numeric range
-                # ending at that number excludes the later lettered sections.
-                position = (int(number), bool(suffix))
+                position = section_order(*section_number.groups())
                 numbered_sections.setdefault(namespace, set()).add((position, position))
             if subsection:
                 path += f"({subsection})"

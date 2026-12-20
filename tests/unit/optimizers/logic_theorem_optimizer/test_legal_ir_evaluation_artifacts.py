@@ -24,6 +24,7 @@ from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_evaluation_art
     legal_ir_evaluation_artifact_from_compilation,
 )
 from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_evaluation_cache import (
+    InvalidEvaluationArtifactError,
     LegalIREvaluationCache,
     LegalIREvaluationCacheKey,
     stable_digest,
@@ -208,6 +209,56 @@ def test_graph_store_rounds_total_computation_time_after_aggregation(
     assert summary["memory_hits"] == 1
     assert summary["computed_wall_time_seconds"] == expected_seconds
     assert summary["saved_wall_time_seconds"] == pytest.approx(duration_us / 1_000_000)
+
+
+def test_graph_store_does_not_reuse_a_graph_refused_by_cache_capacity(tmp_path) -> None:
+    cache = LegalIREvaluationCache(tmp_path / "cache", max_entry_bytes=1024)
+    store = LegalIRArtifactGraphStore(cache)
+    counters: dict[str, int] = {}
+    key, plan = _key(), _counted_plan(counters)
+
+    for role in ("validation", "promotion"):
+        with pytest.raises(InvalidEvaluationArtifactError, match="maximum cache entry size"):
+            store.get_or_materialize(key, plan, role=role)
+
+    assert counters["compile"] == 2
+    assert store.summary()["memory_entry_count"] == store.summary()["hits"] == 0
+    assert not cache.entry_path(key).exists()
+
+
+def test_graph_store_retries_after_failed_atomic_cache_write(tmp_path, monkeypatch) -> None:
+    import errno
+    import os
+
+    cache = LegalIREvaluationCache(tmp_path / "cache")
+    store = LegalIRArtifactGraphStore(cache)
+    counters: dict[str, int] = {}
+    key, plan = _key(), _counted_plan(counters)
+    entry = cache.entry_path(key)
+    replace = os.replace
+
+    def refuse_cache_publication(source, destination):
+        if destination == entry:
+            raise OSError(errno.ENOSPC, "injected cache write failure")
+        return replace(source, destination)
+
+    with monkeypatch.context() as failure:
+        failure.setattr(os, "replace", refuse_cache_publication)
+        with pytest.raises(OSError, match="injected cache write failure"):
+            store.get_or_materialize(key, plan, role="validation")
+    assert not entry.exists()
+    assert not list(entry.parent.glob("*.tmp"))
+
+    recovered = store.get_or_materialize(key, plan, role="promotion")
+    assert counters["compile"] == 2
+    assert entry.is_file()
+    assert store.summary()["computations"] == 1
+    assert store.summary()["memory_hits"] == 0
+    fresh_cache = LegalIREvaluationCache(cache.cache_dir)
+    fresh_store = LegalIRArtifactGraphStore(fresh_cache)
+    assert fresh_store.get_or_materialize(key, plan).graph_digest == recovered.graph_digest
+    assert fresh_store.summary()["cache_hits"] == 1
+    assert counters["compile"] == 2
 
 
 def test_concurrent_misses_are_single_flighted(tmp_path) -> None:
@@ -4027,6 +4078,15 @@ def test_reviewed_rich_heldout_checks_logical_subsections_before_producer(same_i
     pytest.param("9998-10000", "10000-10002", True, id="range-overlap"),
     pytest.param("9998-10000", "10001", False, id="range-adjacent-section"),
     pytest.param("9998-10000", "10001-10003", False, id="disjoint-ranges"),
+    pytest.param("9998a–10000b", "9999", True, id="lettered-bound-cross-number"),
+    pytest.param("9998a-10000b", "9998", False, id="lettered-bound-before-lower"),
+    pytest.param("9998a-10000b", "10000c", False, id="lettered-bound-after-upper"),
+    pytest.param("9999b-9999d", "9999c(2)", True, id="lettered-bound-interior-child"),
+    pytest.param("9999c(2)", "9999b-9999d", True, id="lettered-bound-heldout-range"),
+    pytest.param("9999z-9999ab", "9999aa", True, id="lettered-bound-double-letter"),
+    pytest.param("9999b-9999d", "9999d-9999f", True, id="lettered-bound-shared-endpoint"),
+    pytest.param("9999b-9999d", "9999e-9999f", False, id="lettered-bound-disjoint"),
+    pytest.param("9998a-2", "9998a", False, id="lettered-bound-legacy-hyphen-token"),
     pytest.param("9998-2", "9998", False, id="numeric-hyphenated-section"),
 ])
 def test_reviewed_rich_heldout_groups_usc_occurrences_across_editions(

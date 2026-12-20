@@ -4725,6 +4725,51 @@ def test_bound_cache_rejects_nonarray_evidence_before_receipt_replay(part):
         )
 
 
+@pytest.mark.parametrize(("schema_fields", "accepted"), [
+    pytest.param({}, True, id="versionless-legacy"),
+    pytest.param({"schema_version": "legal-proof-cache-fixtures/v1"}, True, id="current-fixture"),
+    pytest.param({"schema_version": "legal-proof-cache-fixtures/v2"}, False, id="future-fixture"),
+    pytest.param({"schema_version": LEGAL_PROOF_INDEX_SCHEMA_VERSION}, False, id="cache-index"),
+    pytest.param({"schema_version": None}, False, id="explicit-null"),
+])
+def test_offline_rebuild_checks_declared_fixture_manifest_schema(tmp_path, schema_fields, accepted):
+    prior, artifact, receipt, _, context = _bound_record()
+    root = tmp_path / "cache"
+    cache = LegalProofCache(root=root)
+    cache.put(prior)
+    replacement = LegalProofRecord.build(artifact, profile=prior.profile, jurisdiction=prior.jurisdiction)
+    assert replacement.content_cid != prior.content_cid
+
+    directory = tmp_path / "fixtures"
+    directory.mkdir()
+    (directory / "replacement.json").write_text(json.dumps(replacement.to_dict()), encoding="utf-8")
+    manifest = {
+        "interface": LEGAL_PROOF_CACHE_INTERFACE,
+        "samples": {"fictional": {
+            "record_path": "replacement.json", "content_cid": replacement.content_cid,
+            "profile": replacement.profile, "source_digest": replacement.source_digest,
+        }},
+        **schema_fields,
+    }
+    (directory / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    index = root / "index.json"
+    before = index.read_bytes()
+
+    if accepted:
+        rebuilt = rebuild_offline_from_fixture_dir(directory, root=root)
+        assert rebuilt.get_by_profile(prior.profile) == replacement
+        assert rebuilt.get_by_source_digest(prior.source_digest) == replacement
+    else:
+        with pytest.raises(LegalProofIntegrityError, match="unsupported proof cache fixture manifest schema"):
+            rebuild_offline_from_fixture_dir(directory, root=root)
+        assert index.read_bytes() == before
+        assert not cache.contains(replacement.content_cid)
+        assert LegalProofCache(root=root).get_by_profile(prior.profile) == prior
+        assert cache.get_by_source_digest(prior.source_digest) == prior
+
+    assert cache.get(prior.content_cid).theorem_receipt_results(expected_context=context) == (receipt,)
+
+
 @pytest.mark.parametrize("pin", [
     "content_cid", "content_digest", "source_id", "source_digest",
     "artifact_cid", "artifact_digest", "profile", "jurisdiction",

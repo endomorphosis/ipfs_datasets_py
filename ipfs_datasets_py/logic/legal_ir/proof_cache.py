@@ -2245,6 +2245,9 @@ def rebuild_offline_from_fixture_dir(
         raise LegalProofCacheError(
             "fixture manifest interface is not LegalProofCache@1"
         )
+    fixture_schema = "legal-proof-cache-fixtures/v1"
+    if manifest.get("schema_version", fixture_schema) != fixture_schema:
+        raise LegalProofIntegrityError("unsupported proof cache fixture manifest schema")
     samples = manifest.get("samples", {})
     if not isinstance(samples, Mapping):
         raise LegalProofCacheError("fixture manifest samples must be a mapping")
