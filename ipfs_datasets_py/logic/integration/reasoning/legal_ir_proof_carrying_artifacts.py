@@ -868,7 +868,7 @@ def _validate_build_manifest(
     diagnostics: list[LegalIRProofArtifactDiagnostic] = []
     manifest = value.build_manifest
     if manifest is None:
-        if policy.require_build_manifest:
+        if policy.require_build_manifest or policy.expected_build_manifest_sha256:
             diagnostics.append(
                 _diagnostic(
                     "build_manifest_missing",

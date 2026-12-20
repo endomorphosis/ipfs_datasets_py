@@ -2682,6 +2682,70 @@ def test_complete_fronted_effective_dates_cannot_become_unconditional_permission
         assert source[issue.start:issue.end] == restricted
 
 
+@pytest.mark.parametrize("prefix, gap", [
+    ("Beginning January 1, 2030", " "),
+    ("Beginning on Jan. 1, 2030", "\r\n "),
+    ("Beginning on the date of January 1, 2030", " "),
+    ("Commencing on 2030-01-01", " "),
+    ("Starting January 1, 2030", " "),
+    ("Effective January 1, 2030", " "),
+    ("Effective starting on January 1, 2030", " "),
+    ("As of January 1, 2030", " "),
+    ("From and after January 1, 2030", " "),
+    ("Until January 1, 2030", " "),
+    ("On January 1, 2030", " "),
+])
+def test_fronted_commencement_dates_cannot_supply_unconditional_permissions(prefix, gap):
+    restricted = f"{prefix},{gap}the agency may file notice"
+    source = f"Résumé. {restricted}. The clerk must retain record."
+    vocabulary = _vocabulary(
+        actors=("agency", "clerk"), actions=("file", "retain"), objects=("notice", "record"),
+    )
+    compiler = TypedDeonticCanonicalCompiler()
+    strict = compiler.compile(_request(source, vocabulary=vocabulary))
+    assert strict.status is OperationStatus.ABSTAINED, strict.canonical_ir
+    assert strict.canonical_ir is None
+    partial = compiler.compile(_request(source, vocabulary=vocabulary, allow_explicit_partial=True))
+    assert partial.status is OperationStatus.SUCCESS
+    assert partial.canonical_ir.rules == (CanonicalRule("O", "clerk", "retain", "record"),)
+    for result in (strict, partial):
+        issue, = [row for row in result.unsupported_semantics
+                  if row.code == "source.unrepresented_fronted_temporal_modal_scope"]
+        assert source[issue.start:issue.end] == restricted
+
+
+def test_fronted_commencement_scope_ends_at_independent_semicolon():
+    restricted = "Beginning January 1, 2030, the agency may file notice"
+    source = f"{restricted}; the clerk must retain record."
+    vocabulary = _vocabulary(
+        actors=("agency", "clerk"), actions=("file", "retain"), objects=("notice", "record"),
+    )
+    result = TypedDeonticCanonicalCompiler().compile(_request(
+        source, vocabulary=vocabulary, allow_explicit_partial=True,
+    ))
+    issue, = [row for row in result.unsupported_semantics
+              if row.code == "source.unrepresented_fronted_temporal_modal_scope"]
+    assert source[issue.start:issue.end] == restricted
+    # The independent clerk clause may be retained only with its own
+    # verified operator. Its absence cannot admit the dated permission.
+    if result.canonical_ir is not None:
+        assert result.canonical_ir.rules == (CanonicalRule("O", "clerk", "retain", "record"),)
+
+
+def test_fronted_on_date_with_exact_retained_qualifier_stays_in_temporal_facet():
+    prefix = "On January 1, 2030"
+    qualifier = "On January 1 2030"
+    vocabulary = _vocabulary(
+        actors=("agency",), actions=("file",), objects=("notice",), qualifiers=(qualifier,),
+    )
+    result = TypedDeonticCanonicalCompiler().compile(_request(
+        f"{prefix}, the agency may file notice.", vocabulary=vocabulary,
+    ))
+    assert result.status is OperationStatus.SUCCESS
+    assert result.canonical_ir.rules == (CanonicalRule("P", "agency", "file", "notice", temporal=(qualifier,)),)
+    assert result.unsupported_semantics == ()
+
+
 @pytest.mark.parametrize("prefix", [
     "Before Jan. 1, 2030",
     "After Feb. 10, 2030",
@@ -2718,8 +2782,9 @@ def test_fronted_date_with_exact_retained_qualifier_preserves_scope(prefix, qual
     assert result.unsupported_semantics == ()
 
 
-def test_quoted_effective_date_prose_stays_literal():
-    title = '"Effective from January 1, 2030, the agency may file notice"'
+@pytest.mark.parametrize("prefix", ["Effective from", "Beginning on"])
+def test_quoted_effective_date_prose_stays_literal(prefix):
+    title = f'"{prefix} January 1, 2030, the agency may file notice"'
     source = f"The clerk must retain {title}."
     vocabulary = _vocabulary(actors=("clerk",), actions=("retain",), objects=(title,))
     result = TypedDeonticCanonicalCompiler().compile(_request(source, vocabulary=vocabulary))

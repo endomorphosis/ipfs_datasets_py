@@ -1045,10 +1045,12 @@ _FRONTED_TEMPORAL_ANCHOR = re.compile(
 )
 
 
+_DATE_COMMENCEMENT = r"(?:beginning|commencing|starting)(?:\s+(?:on|from))?"
 _FRONTED_CIVIL_DATE = re.compile(
     r"(?:\A|(?<=[.!?;\r\n]))[^\S\r\n]*"
-    r"(?P<cue>(?P<effective>effective\s+(?:as\s+of|from|through|on))|"
-    r"(?:on\s+or\s+)?(?:before|after))\s+"
+    rf"(?P<cue>(?P<effective>effective(?:\s+(?:as\s+of|from|through|on|{_DATE_COMMENCEMENT}))?)|"
+    rf"{_DATE_COMMENCEMENT}|(?:on\s+or\s+)?(?:before|after)|as\s+of|from(?:\s+and\s+after)?|on|through|until)\s+"
+    r"(?:the\s+date\s+of\s+)?"
     r"(?P<date>[0-9]{4}-[0-9]{2}-[0-9]{2}|"
     r"(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|"
     r"Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?\s+"

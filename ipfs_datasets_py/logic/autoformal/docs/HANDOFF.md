@@ -18662,3 +18662,36 @@ packages and the corresponding mutation logs. The local procedure
 calls out the same folders. Replaying the archive patterns against
 six saved builds and four mutation cases retained all 142 files.
 The existing native test roster and JUnit requirements stay in use.
+
+### Check every destination before importing proof feedback
+
+The replay importer validates all offered records and checks each existing
+record address before writing. Two local cases previously wrote a prefix
+of the replay before finding a directory or mismatched bytes at a later
+address. Exact existing records remain reusable. Each insertion still
+uses the existing atomic write and durability checks.
+
+### Require literal translation flags and selected proof manifests
+
+Validated and exported proof evidence uses a Boolean translation success
+flag. A missing flag retains its unsuccessful meaning. Selecting an
+exact build-manifest digest requires that manifest even when other
+requests may omit it. Twelve proof artifact regressions reproduced the
+earlier acceptances.
+
+### Preserve fronted commencement and date boundaries
+
+Flat compilation keeps an exact supported date qualifier or withholds
+the affected dated rule with its full unresolved source span. This
+covers fronted language such as “Beginning January 1, 2030” and
+“Commencing on 2030-01-01”. It retains separately parsed rules and
+preserves quoted dates.
+
+### Reconcile recorded prompt sizes in same-input comparisons
+
+When both arms of a same-input decoder comparison report prefill
+progress, the ordered prompt-position counts must agree. Explicit
+context and conditioning comparisons can have different prompt sizes.
+Older receipts retain unknown phase evidence. The independently pinned
+managed envelope pair still replays on the same three held-out frames
+of 457, 468 and 461 positions.

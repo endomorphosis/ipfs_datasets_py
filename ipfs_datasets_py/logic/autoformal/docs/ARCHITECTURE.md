@@ -1174,6 +1174,11 @@ Use `evaluate_proof_auxiliary_heads` for held-out proof feedback.
 partition. The compatibility argument `require_train_partition` must be
 exactly true. Disabling the filter raises before any update.
 
+A proof-feedback JSONL import checks the complete replay and all
+occupied record addresses before the first insertion. Conflicting
+destination bytes stop the batch at that check. Each record still
+uses the existing atomic publication and directory sync when written.
+
 ## Feedback comparisons on a fixed population
 
 [The ablation runner](../../../optimizers/logic_theorem_optimizer/proof_feedback_ablation.py)

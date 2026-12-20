@@ -1692,6 +1692,16 @@ class ProofFeedbackStore:
             raise ProofFeedbackError("record_id has an invalid namespace")
         return self.records_path / f"{record_id}.json"
 
+    @staticmethod
+    def _has_exact_record(path: Path, encoded: bytes) -> bool:
+        try:
+            existing = path.read_bytes()
+        except FileNotFoundError:
+            return False
+        if existing != encoded:
+            raise ProofFeedbackIntegrityError(f"content-address collision at {path}")
+        return True
+
     def put(self, record: LegalIRProofFeedbackRecord) -> bool:
         """Persist a record atomically; return ``False`` for an exact duplicate."""
 
@@ -1700,11 +1710,8 @@ class ProofFeedbackStore:
         checked = LegalIRProofFeedbackRecord.from_dict(record.to_dict())
         path = self._path(checked.record_id)
         self.records_path.mkdir(parents=True, exist_ok=True)
-        encoded = (canonical_proof_feedback_json(checked.to_dict()) + "\n").encode("utf-8")
-        if path.exists():
-            existing = path.read_bytes()
-            if existing != encoded:
-                raise ProofFeedbackIntegrityError(f"content-address collision at {path}")
+        encoded = (checked.to_json() + "\n").encode("utf-8")
+        if self._has_exact_record(path, encoded):
             # An earlier writer may have published the name before its sync failed.
             _sync_feedback_directories(self.records_path)
             return False
@@ -1784,9 +1791,14 @@ class ProofFeedbackStore:
         return replay
 
     def import_jsonl(self, path: str | os.PathLike[str]) -> ProofFeedbackReplay:
+        """Validate the complete replay and check existing addresses before publishing."""
         records = load_proof_feedback_jsonl(path)
+        replay = ProofFeedbackReplay.create(records)
+        for record in records:
+            encoded = (record.to_json() + "\n").encode("utf-8")
+            self._has_exact_record(self._path(record.record_id), encoded)
         self.put_many(records)
-        return ProofFeedbackReplay.create(records)
+        return replay
 
 
 LegalIRProofFeedbackStore = ProofFeedbackStore

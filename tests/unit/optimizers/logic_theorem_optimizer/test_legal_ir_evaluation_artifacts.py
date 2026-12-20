@@ -4777,6 +4777,50 @@ def test_reviewed_saved_llama_token_comparison_reports_row_phases(reviewed_sourc
     assert report["semantic_scoring_performed"] is False
 
 
+@pytest.mark.parametrize("comparison", ["retention", "envelope", "typed_record_envelope"])
+@pytest.mark.parametrize("after_prompt_tokens", [None, 4179, 4180], ids=["unreported", "matching", "different"])
+def test_reviewed_same_input_comparison_reconciles_prompt_progress(
+        reviewed_source_contrast_controls, comparison, after_prompt_tokens):
+    artifact = reviewed_source_contrast_controls["incomplete"]
+    prefix = "builtin-llama-"
+    profiles = {
+        "retention": ("bounded-prefill-kv/v1", "bounded-prefill-kv/v1"),
+        "envelope": ("bounded-prefill-kv/v1", "json-envelope-kv/v1"),
+        "typed_record_envelope": ("json-envelope-kv/v1", "typed-record-envelope-kv/v1"),
+    }
+    left_profile, right_profile = profiles[comparison]
+    left, left_call = _profile_saved_llama_row_phases(artifact, prefix + left_profile)
+    right, right_call = _profile_saved_llama_row_phases(artifact, prefix + right_profile)
+    left_progress = _add_saved_llama_row_phases(left_call)
+    right_progress = None
+    if after_prompt_tokens is not None:
+        right_progress = _add_saved_llama_row_phases(right_call)
+        right_progress["rows"][1].update(prompt_tokens=after_prompt_tokens, prefill_tokens=after_prompt_tokens)
+    assert left_call["input_receipt"] == right_call["input_receipt"]
+    before = _recommit_profiled_retention(artifact, left)
+    after = _recommit_profiled_retention(artifact, right)
+    left_sha, right_sha = (_producer_digest(arm.to_dict()) for arm in (before, after))
+    comparisons = {
+        "retention": (_producer_owner.compare_reviewed_source_span_retention,
+                      "expected_before_sha256", "expected_after_sha256", "before", "after"),
+        "envelope": (_producer_owner.compare_reviewed_llama_envelope_profiles,
+                     "expected_unconstrained_sha256", "expected_envelope_sha256", "baseline", "json_envelope"),
+        "typed_record_envelope": (_producer_owner.compare_reviewed_llama_typed_record_envelope_profiles,
+                                  "expected_envelope_sha256", "expected_typed_records_sha256",
+                                  "baseline", "typed_record_envelope"),
+    }
+    compare, left_pin, right_pin, left_label, right_label = comparisons[comparison]
+    pins = {left_pin: left_sha, right_pin: right_sha}
+    if after_prompt_tokens == 4180:
+        with pytest.raises(_producer_owner.InvalidEvaluationArtifactError, match="prompt token counts differ"):
+            compare(before, after, **pins)
+    else:
+        report = compare(before, after, **pins)
+        assert report["denominator"] == 3
+        observations = report["row_phase_observations"]
+        assert observations[left_label] == left_progress and observations[right_label] == right_progress
+
+
 @pytest.mark.parametrize("damage", [
     "null", "schema", "missing", "reordered", "extra_field", "bool_prompt", "unbounded_prompt", "overshoot",
     "integer_decode", "partial_regular", "partial_with_output", "multiple_without_decode",
@@ -7822,9 +7866,14 @@ def _compare_llama_rich_layouts(standard, layouts, **operands):
     )
 
 
-def test_reviewed_saved_llama_rich_layouts_report_row_phases(reviewed_llama_rich_layout_panels):
+@pytest.mark.parametrize("report_standard", [False, True], ids=["unreported", "different_layout_lengths"])
+def test_reviewed_saved_llama_rich_layouts_report_row_phases(reviewed_llama_rich_layout_panels, report_standard):
     panels = reviewed_llama_rich_layout_panels
-    before, _ = _profile_saved_llama_row_phases(panels.standard)
+    before, before_call = _profile_saved_llama_row_phases(panels.standard)
+    standard_progress = _add_saved_llama_row_phases(before_call) if report_standard else None
+    if standard_progress is not None:
+        for row in standard_progress["rows"]:
+            row.update(prompt_tokens=3000, prefill_tokens=3000)
     standard = _recommit_profiled_retention(panels.standard, before)
     after, call = _profile_saved_llama_row_phases(
         panels.layouts, conditioning_profile="llama-chatml-field-layouts/v1")
@@ -7833,7 +7882,7 @@ def test_reviewed_saved_llama_rich_layouts_report_row_phases(reviewed_llama_rich
     report = _compare_llama_rich_layouts(standard, layouts, **panels.operands)
     assert report["row_phase_observations"] == {
         "scope": "saved_bounded_prefill_row_progress", "denominator": 3,
-        "before": None, "after": progress,
+        "before": standard_progress, "after": progress,
     }
     assert {row["outcome"] for row in report["generation_disposition_observations"]["after"]["rows"]} == {"abstained"}
     assert report["loaded_checkpoint_identity_verified"] is report["proof_authority"] is False

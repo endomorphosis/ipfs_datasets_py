@@ -190,6 +190,9 @@ class HammerTranslationRecord:
     metadata: Mapping[str, Any] = field(default_factory=dict)
     schema_version: str = LEGAL_IR_HAMMER_TRANSLATION_SCHEMA_VERSION
 
+    def __post_init__(self) -> None:
+        _strict_proof_bool(self.success, "translation_record.success")
+
     @property
     def record_id(self) -> str:
         """Compatibility alias for callers that call every persisted object a record."""
@@ -217,7 +220,7 @@ class HammerTranslationRecord:
             "obligation_id": self.obligation_id,
             "schema_version": self.schema_version,
             "selected_premises": list(self.selected_premises),
-            "success": bool(self.success),
+            "success": _strict_proof_bool(self.success, "translation_record.success"),
             "surface": self.surface.value,
             "target_format": self.target_format,
             "translation_id": self.translation_id,
@@ -244,7 +247,7 @@ class HammerTranslationRecord:
             input_formula_id=str(data.get("input_formula_id") or ""),
             surface=surface,
             target_format=str(data.get("target_format") or surface_text),
-            success=bool(data.get("success")),
+            success=data.get("success", False),
             artifact_sha256=str(data.get("artifact_sha256") or ""),
             artifact_size_bytes=int(data.get("artifact_size_bytes") or 0),
             selected_premises=tuple(str(item) for item in data.get("selected_premises", []) or []),

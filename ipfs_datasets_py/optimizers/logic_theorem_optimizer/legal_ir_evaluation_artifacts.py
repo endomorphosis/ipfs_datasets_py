@@ -4048,10 +4048,6 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
             require(all(prior_generation["fixed_commitment"].get(key) == next_generation["fixed_commitment"].get(key)
                         for key in _CONTEXT_PROJECTION_FIELDS),
                     "CUDA retention requires an identical source-exemplar projection")
-            if prior_row_phase is not None and next_row_phase is not None:
-                require(all(left["prompt_tokens"] == right["prompt_tokens"] for left, right in
-                            zip(prior_row_phase["rows"], next_row_phase["rows"], strict=True)),
-                        "CUDA retention prompt token counts differ")
     if cache_source_epoch_profile is not None:
         require(prior_generation is not None and next_generation is not None,
                 "cache retention profile requires actual normal digest source observations")
@@ -4176,6 +4172,13 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
                 and (prior_generation["input_receipt"] is None or next_generation["input_receipt"] is None
                      or stable_digest(prior_generation["input_receipt"]) == stable_digest(next_generation["input_receipt"])),
                 "normal retention observations differ in frozen producer inputs or tokenized source")
+        # Matching source and conditioning frame the same prompt. A different
+        # conditioning profile may change its length, even on the same wire.
+        if not source_conditioning_family and prior_row_phase is not None and next_row_phase is not None:
+            scope = "CUDA retention" if cuda_pair else "matched retention"
+            require(all(left["prompt_tokens"] == right["prompt_tokens"] for left, right in
+                        zip(prior_row_phase["rows"], next_row_phase["rows"], strict=True)),
+                    f"{scope} prompt token counts differ")
     # The producer output and decoder identity are the only variable inputs.
     # Compare all other configuration fields, including admission observations,
     # rather than silently accepting future unbound fields.

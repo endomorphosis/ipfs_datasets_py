@@ -1115,6 +1115,44 @@ def test_proof_feedback_jsonl_refuses_repeated_fields_without_partial_import(tmp
     assert store.replay().records == (retained,)
 
 
+@pytest.mark.parametrize("occupied", ["matching", "different_bytes", "directory"])
+def test_proof_feedback_import_checks_all_occupied_addresses_before_writing(tmp_path, occupied):
+    retained = _trusted_record(obligation_id="already-retained")
+    first, second = sorted(
+        [_trusted_record(obligation_id="new-clean-record"), _trusted_record(obligation_id="later-record")],
+        key=lambda record: record.record_id,
+    )
+    store = ProofFeedbackStore(tmp_path / "proof-feedback")
+    assert store.put(retained)
+    second_path = store.records_path / f"{second.record_id}.json"
+    if occupied == "matching":
+        assert store.put(second)
+    elif occupied == "different_bytes":
+        second_path.write_text(retained.to_json() + "\n", encoding="utf-8")
+    else:
+        second_path.mkdir()
+
+    def contents():
+        return {path.name: path.read_bytes() if path.is_file() else None
+                for path in store.records_path.iterdir()}
+
+    before = contents()
+    source = tmp_path / "feedback.jsonl"
+    expected = write_proof_feedback_jsonl(source, [second, first])
+    assert load_proof_feedback_jsonl(source) == (first, second)
+    if occupied == "matching":
+        assert store.import_jsonl(source) == expected
+        assert contents() == {**before, f"{first.record_id}.json": (first.to_json() + "\n").encode("utf-8")}
+        after = contents()
+        assert store.import_jsonl(source) == expected
+        assert contents() == after
+        return
+    failure = OSError if occupied == "directory" else ProofFeedbackIntegrityError
+    with pytest.raises(failure):
+        store.import_jsonl(source)
+    assert contents() == before
+
+
 def _route_deterministic_graph(*, required_trust=ProofTrustLevel.DETERMINISTIC):
     from ipfs_datasets_py.logic.integration.reasoning.legal_ir_obligations import LegalIRProofObligation
     from ipfs_datasets_py.logic.integration.reasoning.legal_ir_proof_router import (

@@ -14,6 +14,7 @@ from ipfs_datasets_py.logic.integration.reasoning import (
     LEGAL_IR_PROOF_CARRYING_ARTIFACT_SCHEMA_VERSION,
     LEGAL_IR_PROOF_VERIFICATION_POLICY_SCHEMA_VERSION,
     HammerGuidanceArtifact,
+    HammerTranslationRecord,
     LegalIRBuildDigest,
     LegalIRPassKind,
     LegalIRPassSpec,
@@ -480,6 +481,70 @@ def test_consumer_rejects_stale_payload_and_manifest_expectations() -> None:
         "package_sha256_mismatch",
         "stale_build_manifest",
     } <= {diagnostic.code for diagnostic in result.diagnostics}
+
+
+@pytest.mark.parametrize("consumer", ["argument", "policy", "proof-export"])
+@pytest.mark.parametrize(
+    ("include_manifest", "select_manifest"),
+    [(False, False), (False, True), (True, True)],
+    ids=["optional", "omitted-selected", "exact-selected"],
+)
+def test_consumer_requires_selected_manifest_even_when_default_is_optional(
+    consumer, include_manifest, select_manifest,
+) -> None:
+    original = _artifact()
+    expected = original.build_manifest.manifest_sha256() if select_manifest else ""
+    verification_policy = replace(
+        original.verification_policy,
+        require_build_manifest=False,
+        expected_build_manifest_sha256=expected if consumer != "argument" else "",
+    )
+    artifact = replace(
+        original,
+        build_manifest=original.build_manifest if include_manifest else None,
+        build_manifest_sha256="",
+        package_sha256="",
+        verification_policy=verification_policy,
+    )
+    if consumer == "proof-export":
+        result = export_legal_ir_interchange(
+            artifact.canonical_json(), "proof"
+        ).payload["evidence"]["validation"]
+    else:
+        result = validate_legal_ir_proof_carrying_artifact(
+            artifact.to_dict(),
+            expected_build_manifest_sha256=expected if consumer == "argument" else "",
+        ).to_dict()
+
+    assert result["valid"] is (include_manifest or not select_manifest)
+    if select_manifest and not include_manifest:
+        assert {item["code"] for item in result["diagnostics"] if item["severity"] == "error"} == {
+            "build_manifest_missing",
+        }
+
+
+@pytest.mark.parametrize("consumer", ["typed", "validate", "proof-export"])
+@pytest.mark.parametrize("success", ["false", 1, None], ids=["false-text", "one", "null"])
+def test_proof_translation_status_requires_literal_boolean(consumer, success) -> None:
+    original = _artifact()
+    payload = original.to_dict()
+    payload["translation_records"][0]["success"] = success
+
+    with pytest.raises(ValueError, match=r"translation_record.success must be a boolean"):
+        if consumer == "typed":
+            replace(original.translation_records[0], success=success)
+        elif consumer == "proof-export":
+            export_legal_ir_interchange(json.dumps(payload), "proof")
+        else:
+            validate_legal_ir_proof_carrying_artifact(payload)
+
+
+def test_legacy_omitted_translation_status_preserves_unavailable_evidence() -> None:
+    translation = _translation()
+    del translation["success"]
+    record = HammerTranslationRecord.from_dict(translation)
+    assert record.success is False
+    assert record.to_dict()["success"] is False
 
 
 def test_consumer_rejects_missing_receipts_translations_and_stale_bindings() -> None:
