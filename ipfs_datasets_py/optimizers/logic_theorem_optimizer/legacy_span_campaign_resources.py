@@ -142,7 +142,13 @@ class CudaDeviceBudget:
         self.lock_path = self.directory / f".legacy-cuda-{device}.lock"
         self._fd = None
         self._pid = None
+        self._open_token = None
         self.last_observation = None
+
+    @property
+    def open_token(self) -> object | None:
+        """Opaque identity of this process's current successful entry."""
+        return self._open_token if self._pid == os.getpid() else None
 
     def __enter__(self):
         if self._fd is not None:
@@ -160,8 +166,10 @@ class CudaDeviceBudget:
                 raise LegacySpanResourceError("campaign CUDA owner already active") from exc
             self._fd, self._pid = descriptor, os.getpid()
             self.check(admission=True)
+            self._open_token = object()
         except BaseException:
             self._fd = self._pid = None
+            self._open_token = None
             os.close(descriptor)
             raise
         return self
@@ -197,6 +205,7 @@ class CudaDeviceBudget:
         return dict(self.last_observation)
 
     def close(self):
+        self._open_token = None
         if self._fd is not None:
             descriptor, self._fd = self._fd, None
             # A forked child must not unlock the parent's shared open description.

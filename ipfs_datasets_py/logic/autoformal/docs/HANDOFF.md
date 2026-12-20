@@ -15923,3 +15923,18 @@ and about 36.5 GB less available storage than required under the prior import
 estimate. This turn produced tokenizer and source-preparation evidence.
 The original CUDA reservation, pristine checkpoint, fit and paired
 inference still require actual run receipts.
+
+### Run the managed compact T5 decoder on CUDA
+
+An explicit compact CUDA evaluation binds the fitted checkpoint pair to the
+physical GPU and the existing owner. The worker uses eager CUDA kernels and
+suppresses native JIT substitutions that can start a compiler inside its
+one-process group. The same evaluator retains SmolLM2 V15 validation custody
+and its separate BF16, phase, and residency checks. A fresh SmolLM2 numerical
+request binds the current worker and its original validation owner.
+
+Local qualification passed 220 focused controls. Seven
+separate synthetic parent controls covered READY, RUN and CUDA custody.
+The previous worker's CUDA receipt records one optimizer step and three held-out
+forward paths on the compact T5 fixture. The current worker's fresh fit stopped
+at the existing CUDA memory or telemetry guard and released its lease.

@@ -558,7 +558,7 @@ def test_reviewed_parent_callback_source_denial_preserves_original_error_and_sen
 
 
 @pytest.fixture
-def reviewed_callback_channel(monkeypatch):
+def reviewed_callback_channel(monkeypatch, request):
     """Synthetic live-owner observations plus real private FDs; no native grant."""
     import socket
     clock = [100.0]
@@ -583,6 +583,23 @@ def reviewed_callback_channel(monkeypatch):
     owner._lease = SimpleNamespace(cancelled=False, lease_id="b" * 32, lane=lane.value,
         owner_pid=parent["pid"], parent_lease_id=None, requires_gpu=False,
         _released=False, cpu_slots=1, memory_mb=64, child_process_slots=2)
+    cuda_args = {}
+    cuda_selection = getattr(request, "param", None)
+    if cuda_selection is not None:
+        from dataclasses import asdict
+        from ipfs_datasets_py.optimizers.logic_theorem_optimizer.autoencoder_daemon_resources import (
+            ReviewedCudaJobBinding,
+        )
+
+        binding = ReviewedCudaJobBinding(request_sha256="a" * 64, gpu_memory_mb=256, unified_memory_mb=512,
+                                         cuda_device_uuid="GPU-11111111-2222-3333-4444-555555555555")
+        owner._reviewed_cuda_job = binding
+        owner._lease.requires_gpu, owner._lease.gpu_memory_mb, owner._lease.unified_memory_mb = True, 256, 512
+        owner._record.update(reviewed_cuda_job=asdict(binding), native_lease_id=owner._lease.lease_id)
+        if cuda_selection in ("explicit", "conflicting"):
+            cuda_args["reviewed_cuda_job"] = binding
+        if cuda_selection == "conflicting":
+            cuda_args["cuda_observer"] = object()
     owner._verify_owner_roots = lambda: None
     events = []
     owner.heartbeat = lambda: events.append("heartbeat") or True
@@ -593,11 +610,21 @@ def reviewed_callback_channel(monkeypatch):
     left, peer = socket.socketpair()
     descriptor = left.detach()
     server = None
-    try:
-        server = module._ReviewedParentCallbackServer(descriptor, owner=owner,
+
+    def construct():
+        return module._ReviewedParentCallbackServer(descriptor, owner=owner,
             child_identity=child, owner_identity=parent, request_sha256="a" * 64,
             deadline=110.0, source_guard=lambda: source[0](),
-            asset_policy_guard=lambda policy: asset[0](policy), current_admission_provider=lambda: admission[0])
+            asset_policy_guard=lambda policy: asset[0](policy), current_admission_provider=lambda: admission[0], **cuda_args)
+    try:
+        if cuda_selection in ("implicit", "conflicting"):
+            match = "mutually exclusive" if cuda_selection == "conflicting" else "CUDA"
+            with pytest.raises(RuntimeError, match=match):
+                construct()
+            assert not events
+            yield None
+            return
+        server = construct()
         yield SimpleNamespace(server=server, peer=peer, owner=owner, parent=parent, child=child,
             processes=processes, group=group, source=source, asset=asset,
             admission=admission, clock=clock, events=events)
@@ -1460,3 +1487,341 @@ def test_post_barrier_f18_dispatch_uses_only_the_fixed_owner(fixed_f18, monkeypa
         child._run_original(artifact["path"], artifact["sha256"], artifact["bytes"],
             spec.canonical_sha256, defer_gc=False, reduce_targets=False)
         assert events == ["dependencies", "tree", "fixed_f18_dispatch_only_no_compute"]
+
+
+@pytest.mark.parametrize("reviewed_callback_channel", ["implicit"], indirect=True)
+def test_reviewed_cuda_callback_refuses_a_gpu_lease_without_explicit_opt_in(reviewed_callback_channel):
+    assert reviewed_callback_channel is None
+
+
+@pytest.mark.parametrize("reviewed_callback_channel", ["conflicting"], indirect=True)
+def test_reviewed_cuda_callback_refuses_mixed_validation_and_daemon_custody(reviewed_callback_channel):
+    assert reviewed_callback_channel is None
+
+
+@pytest.mark.parametrize("reviewed_callback_channel", ["explicit"], indirect=True)
+@pytest.mark.parametrize("drift", [
+    "gpu-memory", "unified-memory", "request", "ordinal", "device-uuid", "lease-id", "record",
+])
+def test_reviewed_cuda_callback_pins_scope_at_every_ack(reviewed_callback_channel, drift):
+    channel = reviewed_callback_channel
+    _reviewed_callback_roundtrip(channel)
+    if drift == "gpu-memory":
+        channel.owner._lease.gpu_memory_mb += 1
+    elif drift == "unified-memory":
+        channel.owner._lease.unified_memory_mb = 0
+    elif drift == "request":
+        channel.owner._record["reviewed_cuda_job"]["request_sha256"] = "b" * 64
+    elif drift == "ordinal":
+        channel.owner._record["reviewed_cuda_job"]["cuda_device_ordinal"] = False
+    elif drift == "device-uuid":
+        channel.owner._record["reviewed_cuda_job"]["cuda_device_uuid"] = "GPU-66666666-2222-3333-4444-555555555555"
+    elif drift == "lease-id":
+        channel.owner._record["native_lease_id"] = "c" * 32
+    else:
+        del channel.owner._record["reviewed_cuda_job"]
+    os.write(channel.peer.fileno(), module.canonical(_reviewed_callback_frame(channel)) + b"\n")
+    with pytest.raises(RuntimeError, match="CUDA"):
+        channel.server.poll()
+    assert channel.server.observation()["acknowledged_requests"] == 1
+
+
+@pytest.fixture
+def reviewed_child_bootstrap(tmp_path, monkeypatch):
+    """Fictional owner/FD/runtime hooks around the actual reviewed child entry."""
+    import builtins
+    import site
+
+    child = _bootstrap()
+    events = []
+    digest = "a" * 64
+    network_sha = "b" * 64
+    parent_identity = {"pid": 51, "birth": "101"}
+    child_identity = {"pid": 52, "group_pid": 52, "birth": "102"}
+    prefix = tmp_path / "interpreter"
+    dependencies = Path(site.getsitepackages(prefixes=[str(prefix)])[0])
+    actual_packages = tmp_path / "linked-dependency-root"
+    (actual_packages / "torch").mkdir(parents=True)
+    torch_origin = actual_packages / "torch" / "__init__.py"
+    torch_origin.touch()
+    dependencies.mkdir(parents=True)
+    (dependencies / "torch").symlink_to(actual_packages / "torch", target_is_directory=True)
+    initial_paths = ["/fixture-stdlib"]
+    child_sys = SimpleNamespace(flags=SimpleNamespace(isolated=True, no_site=True),
+        dont_write_bytecode=True, modules={}, path=initial_paths[:])
+    device_uuid = "GPU-12345678-abcd-efab-abcd-123456789abc"
+    job = {"request_sha256": digest, "gpu_memory_mb": 256, "unified_memory_mb": 3328,
+           "cuda_device_ordinal": 0, "cuda_device_uuid": device_uuid}
+    reference = {"path": str(tmp_path / "request.json"), "sha256": digest, "bytes": 2}
+    deadline = child.time.monotonic() + 60
+    args = [reference["path"], digest, "2", "11", "12", "13", "51", "101", str(deadline),
+            network_sha, str(prefix), json.dumps([str(dependencies)])]
+    state = SimpleNamespace(fail_at=None, ready=None, entered_budget=None, torch_origin=torch_origin,
+        device_properties_uuid=device_uuid.removeprefix("GPU-").upper())
+
+    def record(event):
+        events.append(event)
+        if event == state.fail_at:
+            raise RuntimeError(event)
+
+    class Callback:
+        def __init__(self, fd, **kwargs):
+            assert fd == 13 and kwargs == dict(owner_identity=parent_identity,
+                child_identity={"pid": 52, "birth": "102"}, request_sha256=digest, deadline=deadline)
+            record("callback")
+
+        def execution_guard(self):
+            record("guard-after-init" if "cuda-init" in events else "guard-before-import")
+
+        def finish(self):
+            record("finish")
+
+        def close(self):
+            record("callback-close")
+
+    class Budget:
+        def __init__(self, directory, **kwargs):
+            assert directory == Path.cwd()
+            assert kwargs == dict(device=0, budget_bytes=256 * 1024**2, safety_bytes=2 * 1024**3)
+            record("budget-init")
+
+        def __enter__(self):
+            record("budget-enter")
+            state.entered_budget = self
+            return self
+
+        def __exit__(self, *errors):
+            assert state.entered_budget is self
+            record("budget-exit")
+            state.entered_budget = None
+
+    def evaluate(value, *, parent_client, **kwargs):
+        assert value == reference and isinstance(parent_client, Callback)
+        assert kwargs == ({"cuda_budget": state.entered_budget, "cuda_device_uuid": device_uuid}
+                          if "cuda-init" in events else {})
+        record("evaluate")
+
+    def irreversible_filter(expected, *, fixed_seccomp, cuda_local_bootstrap=False):
+        assert expected == network_sha and fixed_seccomp is True
+        record("local-filter" if cuda_local_bootstrap else "full-filter")
+        return child.REVIEWED_CUDA_BOOTSTRAP_NETWORK_GUARD if cuda_local_bootstrap else GUARD
+
+    real_import = builtins.__import__
+
+    def device_properties(ordinal):
+        assert ordinal == 0 and events[-1] == "full-filter"
+        record("device-uuid")
+        return SimpleNamespace(uuid=state.device_properties_uuid)
+
+    def controlled_import(name, *args, **kwargs):
+        if name == "torch":
+            assert str(child.ROOT) not in child_sys.path
+            assert child_sys.path == [*initial_paths, str(dependencies), str(actual_packages)]
+            assert events[-1] == "guard-before-import"
+            record("torch-import")
+            return SimpleNamespace(cuda=SimpleNamespace(is_available=lambda: True,
+                device_count=lambda: 1, init=lambda: record("cuda-init"),
+                get_device_properties=device_properties))
+        if name.endswith(".autoencoder_inference"):
+            assert "full-filter" in events
+            record("project-import")
+            return SimpleNamespace(_execute_reviewed_evaluation_request=evaluate)
+        if name.endswith(".legacy_span_campaign_resources"):
+            assert "full-filter" in events and "guard-after-init" in events
+            record("budget-import")
+            return SimpleNamespace(CudaDeviceBudget=Budget)
+        return real_import(name, *args, **kwargs)
+
+    def ready(fd, value):
+        assert fd == 11
+        record("ready")
+        state.ready = value
+
+    def await_run(fd, **kwargs):
+        assert fd == 12 and kwargs == dict(owner_identity=parent_identity, deadline=deadline)
+        record("signed-run")
+
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", device_uuid)
+    monkeypatch.setattr(child, "sys", child_sys)
+    monkeypatch.setattr(child, "os", SimpleNamespace(getppid=lambda: 51, getuid=os.getuid,
+        environ=os.environ, close=lambda fd: record(f"close-{fd}")))
+    monkeypatch.setattr(child, "_reviewed_dependency_prefix", lambda value, *, restore: value)
+    monkeypatch.setattr(child, "_reviewed_dependency_paths", lambda value, paths: tuple(paths))
+    monkeypatch.setattr(child, "_configure_dependency_paths", lambda **kwargs: record("configure"))
+    monkeypatch.setattr(child, "_identity", lambda: child_identity)
+    monkeypatch.setattr(child, "_reviewed_callback_process", lambda pid: parent_identity)
+    monkeypatch.setattr(child, "_network_denial", irreversible_filter)
+    monkeypatch.setattr(child, "_send_ready", ready)
+    monkeypatch.setattr(child, "_reviewed_callback_await_run", await_run)
+    monkeypatch.setattr(child, "_ReviewedParentCallbackClient", Callback)
+    monkeypatch.setattr(child, "threading", SimpleNamespace(
+        Thread=lambda **kwargs: SimpleNamespace(start=lambda: record("watcher-start"))))
+    monkeypatch.setattr(child, "importlib", SimpleNamespace(util=SimpleNamespace(
+        find_spec=lambda name: SimpleNamespace(origin=str(state.torch_origin)) if name == "torch" else None)))
+    monkeypatch.setattr(builtins, "__import__", controlled_import)
+    return SimpleNamespace(child=child, args=args, job=job, state=state, events=events, tmp_path=tmp_path,
+        ready={"schema": child._REVIEWED_CALLBACK_READY, "identity": child_identity,
+            "owner_pid": 51, "owner_birth": "101", "request_sha256": digest,
+            "canonical_root": str(child.ROOT), "python_dependency_prefix": str(prefix),
+            "python_dependency_paths": [str(dependencies)]},
+        cuda_argv=lambda: [*args, json.dumps(job)])
+
+
+def test_reviewed_cpu_bootstrap_ready_and_execution_wire_unchanged(reviewed_child_bootstrap):
+    fixture = reviewed_child_bootstrap
+    assert fixture.child._reviewed_evaluation_main(fixture.args) == 0
+    assert fixture.state.ready == {**fixture.ready, "network_guard": GUARD}
+    assert fixture.events == [
+        "full-filter", "ready", "close-11", "signed-run", "watcher-start", "callback",
+        "guard-before-import", "configure", "project-import", "evaluate", "finish", "callback-close",
+    ]
+
+
+def test_reviewed_cuda_bootstrap_filters_guard_and_budget_order(reviewed_child_bootstrap):
+    fixture = reviewed_child_bootstrap
+    assert fixture.child._reviewed_evaluation_main(fixture.cuda_argv()) == 0
+    assert fixture.state.ready == {
+        **fixture.ready, "network_guard": "seccomp-ipv4-ipv6-denied-cuda-local-bootstrap/v1",
+    }
+    assert fixture.events == [
+        "local-filter", "ready", "close-11", "signed-run", "watcher-start", "callback",
+        "guard-before-import", "torch-import", "cuda-init", "full-filter", "device-uuid",
+        "guard-after-init", "configure", "project-import", "budget-import", "budget-init",
+        "budget-enter", "evaluate", "finish", "budget-exit", "callback-close",
+    ]
+    assert fixture.state.entered_budget is None
+
+
+def test_reviewed_cuda_bootstrap_refuses_a_different_physical_device(reviewed_child_bootstrap):
+    fixture = reviewed_child_bootstrap
+    fixture.state.device_properties_uuid = "00000000-0000-0000-0000-000000000001"
+    with pytest.raises(RuntimeError, match="physical device UUID differs"):
+        fixture.child._reviewed_evaluation_main(fixture.cuda_argv())
+    assert fixture.events[-3:] == ["full-filter", "device-uuid", "callback-close"]
+    assert "project-import" not in fixture.events and fixture.state.entered_budget is None
+
+
+def test_reviewed_cuda_bootstrap_refuses_torch_from_outside_interpreter(reviewed_child_bootstrap):
+    fixture = reviewed_child_bootstrap
+    fixture.state.torch_origin = fixture.tmp_path / "other_torch.py"
+    fixture.state.torch_origin.touch()
+    with pytest.raises(RuntimeError, match="Torch origin differs"):
+        fixture.child._reviewed_evaluation_main(fixture.cuda_argv())
+    assert fixture.events[-2:] == ["guard-before-import", "callback-close"]
+    assert "torch-import" not in fixture.events and "project-import" not in fixture.events
+
+
+@pytest.mark.parametrize(("failure", "blocked"), [
+    ("signed-run", "callback"),
+    ("guard-before-import", "torch-import"),
+    ("cuda-init", "project-import"),
+    ("full-filter", "project-import"),
+    ("guard-after-init", "project-import"),
+    ("evaluate", "finish"),
+    ("finish", None),
+])
+def test_reviewed_cuda_bootstrap_refuses_failed_guards_and_releases_entered_budget(
+        reviewed_child_bootstrap, failure, blocked):
+    fixture = reviewed_child_bootstrap
+    fixture.state.fail_at = failure
+    with pytest.raises(RuntimeError, match=failure):
+        fixture.child._reviewed_evaluation_main(fixture.cuda_argv())
+    if blocked is not None:
+        assert blocked not in fixture.events
+    if failure != "signed-run":
+        assert fixture.events[-1] == "callback-close"
+    if failure in {"evaluate", "finish"}:
+        assert fixture.events[-2] == "budget-exit"
+    assert fixture.state.entered_budget is None
+
+
+@pytest.mark.parametrize(("field", "value"), [
+    ("request_sha256", "c" * 64), ("gpu_memory_mb", True), ("gpu_memory_mb", 0),
+    ("unified_memory_mb", -1), ("unified_memory_mb", False), ("cuda_device_ordinal", False),
+    ("cuda_device_ordinal", 1), ("extra", 1), ("visible", "0,1"), ("duplicate", None),
+    ("cuda_device_uuid", "GPU-12345678-ABCD-EFAB-ABCD-123456789ABC"),
+    ("cuda_device_uuid", None), ("visible", "0"),
+    ("visible", "GPU-00000000-0000-0000-0000-000000000001"), ("missing_uuid", None),
+])
+def test_reviewed_cuda_bootstrap_rejects_changed_scope_before_ready(
+        reviewed_child_bootstrap, monkeypatch, field, value):
+    fixture = reviewed_child_bootstrap
+    args = fixture.cuda_argv()
+    if field == "visible":
+        monkeypatch.setenv("CUDA_VISIBLE_DEVICES", value)
+    elif field == "duplicate":
+        args[-1] = args[-1][:-1] + ', "gpu_memory_mb": 100}'
+    elif field == "missing_uuid":
+        args[-1] = json.dumps({key: value for key, value in fixture.job.items()
+                               if key != "cuda_device_uuid"})
+    else:
+        args[-1] = json.dumps({**fixture.job, field: value})
+    with pytest.raises(RuntimeError, match="CUDA request/device binding|duplicate reviewed callback"):
+        fixture.child._reviewed_evaluation_main(args)
+    assert fixture.events == [] and fixture.state.ready is None
+
+
+@pytest.mark.parametrize("denied", [frozenset({"ipv4", "ipv6"}), frozenset({"ipv4"})])
+def test_reviewed_cuda_early_network_guard_uses_fixed_local_family_filter(monkeypatch, denied):
+    import errno
+    import socket
+
+    child = _bootstrap()
+    spec = importlib.util.spec_from_file_location("_test_cuda_local_bootstrap", child.NETWORK_SCRIPT)
+    network = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(network)
+    events = []
+
+    class Function:
+        def __init__(self, fn):
+            self.fn = fn
+
+        def __call__(self, *args):
+            return self.fn(*args)
+
+    def rule(ctx, action, call, size, comparison):
+        assert ctx == 1 and action == 0x00050000 | errno.EPERM and size == 1
+        value = comparison._obj
+        assert (value.argument, value.operation, value.value, value.other) == (0, 1, socket.AF_UNIX, 0)
+        events.append(("rule", call))
+        return 0
+
+    def library(name, *, use_errno):
+        assert name == "libseccomp.so.2" and use_errno is True
+        return SimpleNamespace(
+            seccomp_init=Function(lambda policy: 1 if policy == 0x7FFF0000 else None),
+            seccomp_syscall_resolve_name=Function({b"socket": 1, b"socketpair": 2}.__getitem__),
+            seccomp_rule_add_array=Function(rule),
+            seccomp_load=Function(lambda ctx: events.append(("load", ctx)) or 0),
+            seccomp_release=Function(lambda ctx: events.append(("release", ctx))),
+        )
+
+    class Connection:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *unused):
+            self.close()
+
+        def close(self):
+            events.append("close")
+
+    def probe(family, kind):
+        assert kind == socket.SOCK_STREAM
+        label = {socket.AF_INET: "ipv4", socket.AF_INET6: "ipv6", socket.AF_UNIX: "unix"}[family]
+        events.append(label)
+        if label in denied:
+            raise PermissionError(errno.EPERM, "fictional filter refusal")
+        return Connection()
+
+    monkeypatch.setattr(network.ctypes, "CDLL", library)
+    monkeypatch.setattr(network, "socket", SimpleNamespace(socket=probe, AF_INET=socket.AF_INET,
+        AF_INET6=socket.AF_INET6, AF_UNIX=socket.AF_UNIX, SOCK_STREAM=socket.SOCK_STREAM))
+    if len(denied) == 2:
+        assert network._deny_external_sockets_for_cuda_bootstrap() is None
+        assert events[-4:] == ["ipv4", "ipv6", "unix", "close"]
+    else:
+        with pytest.raises(RuntimeError, match="external socket denial was ineffective"):
+            network._deny_external_sockets_for_cuda_bootstrap()
+        assert events[-3:] == ["ipv4", "ipv6", "close"]
+    assert events[:4] == [("rule", 1), ("rule", 2), ("load", 1), ("release", 1)]

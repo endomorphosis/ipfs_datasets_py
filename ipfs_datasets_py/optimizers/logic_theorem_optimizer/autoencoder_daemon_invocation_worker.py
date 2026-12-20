@@ -65,6 +65,45 @@ def _deny_network(*, fixed_seccomp=False):
         raise RuntimeError("network denial was ineffective")
 
 
+def _deny_external_sockets_for_cuda_bootstrap():
+    """Keep only local driver IPC until the reviewed child applies full denial."""
+    class Comparison(ctypes.Structure):
+        _fields_ = [("argument", ctypes.c_uint), ("operation", ctypes.c_int),
+                    ("value", ctypes.c_uint64), ("other", ctypes.c_uint64)]
+
+    lib = ctypes.CDLL("libseccomp.so.2", use_errno=True)
+    lib.seccomp_init.argtypes, lib.seccomp_init.restype = [ctypes.c_uint32], ctypes.c_void_p
+    lib.seccomp_syscall_resolve_name.argtypes, lib.seccomp_syscall_resolve_name.restype = [ctypes.c_char_p], ctypes.c_int
+    lib.seccomp_rule_add_array.argtypes = [
+        ctypes.c_void_p, ctypes.c_uint32, ctypes.c_int, ctypes.c_uint, ctypes.POINTER(Comparison)]
+    lib.seccomp_rule_add_array.restype = ctypes.c_int
+    lib.seccomp_load.argtypes, lib.seccomp_load.restype = [ctypes.c_void_p], ctypes.c_int
+    lib.seccomp_release.argtypes, lib.seccomp_release.restype = [ctypes.c_void_p], None
+    context = lib.seccomp_init(0x7FFF0000)
+    if not context:
+        raise RuntimeError("local CUDA seccomp context creation failed")
+    try:
+        rule = Comparison(0, 1, socket.AF_UNIX, 0)  # SCMP_CMP_NE on the socket family
+        for call in (b"socket", b"socketpair"):
+            number = lib.seccomp_syscall_resolve_name(call)
+            if number < 0 or lib.seccomp_rule_add_array(
+                    context, 0x00050000 | errno.EPERM, number, 1, ctypes.byref(rule)) != 0:
+                raise RuntimeError("cannot establish local CUDA socket boundary")
+        if lib.seccomp_load(context) != 0:
+            raise RuntimeError("local CUDA seccomp load failed")
+    finally:
+        lib.seccomp_release(context)
+    for family in (socket.AF_INET, socket.AF_INET6):
+        try:
+            connection = socket.socket(family, socket.SOCK_STREAM)
+        except PermissionError:
+            continue
+        connection.close()
+        raise RuntimeError("CUDA bootstrap external socket denial was ineffective")
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM):
+        pass
+
+
 def _require(condition, message):
     if not condition:
         raise _contracts().DaemonInvocationError(message)

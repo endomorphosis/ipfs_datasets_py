@@ -21,7 +21,9 @@ from .autoencoder_daemon_invocation_contracts import (
     canonical, describe, execution_environment, parse_json, read_json, reference,
     safe_path, verify,
 )
-from .autoencoder_daemon_resources import DaemonResourceReservation, _group_usage, _process
+from .autoencoder_daemon_resources import (
+    DaemonResourceReservation, ReviewedCudaJobBinding, _group_usage, _process,
+)
 from .autoencoder_training_worker import CAMPAIGN_SCHEMA_VERSION, TrainingJobSpec
 
 WORKER_SCRIPT = Path(__file__).with_name("autoencoder_campaign_process_worker.py")
@@ -446,7 +448,7 @@ class _ReviewedParentCallbackServer:
     def __init__(self, fd, *, owner, child_identity, owner_identity, request_sha256,
                  deadline, source_guard, asset_policy_guard, current_admission_provider,
                  current_training_admission_provider=None, context_policy_guard=None,
-                 cuda_observer=None):
+                 cuda_observer=None, reviewed_cuda_job=None):
         import stat
         from . import autoencoder_campaign_process_worker as protocol
         _require(type(fd) is int and fd >= 3, "private reviewed parent callback descriptor required")
@@ -476,8 +478,11 @@ class _ReviewedParentCallbackServer:
                  "original absolute parent callback deadline required")
         self._fd, self._fd_identity = fd, (info.st_dev, info.st_ino, info.st_mode)
         self._owner, self._original_lease = owner, owner._lease
+        _require(cuda_observer is None or reviewed_cuda_job is None,
+                 "reviewed CUDA callback owner selections are mutually exclusive")
         self._cuda_observer = cuda_observer
         self._cuda_profile = None
+        self._reviewed_cuda_job = reviewed_cuda_job
         if cuda_observer is not None:
             from .validation_run_resources import ValidationResourceReservation, ordinary_cuda_profile
 
@@ -487,6 +492,11 @@ class _ReviewedParentCallbackServer:
             self._cuda_profile = ordinary_cuda_profile(owner.request)
             _require(self._cuda_profile is not None and owner._cuda_profile == self._cuda_profile,
                      "reviewed CUDA callback profile differs from original admission")
+        elif reviewed_cuda_job is not None:
+            from .validation_run_resources import ValidationResourceReservation
+
+            _require(not isinstance(owner, ValidationResourceReservation),
+                     "reviewed compact CUDA callbacks require their original daemon reservation")
         self._reservation_id = owner.reservation_id
         self._storage_bytes = owner.storage_bytes
         lane, workload = owner._scheduler_identity()
@@ -524,21 +534,32 @@ class _ReviewedParentCallbackServer:
 
     def _native_binding(self):
         owner, lease = self._owner, self._owner._lease
-        cuda = self._cuda_profile is not None
+        cuda = self._cuda_profile is not None or self._reviewed_cuda_job is not None
         _require(lease is self._original_lease and type(getattr(lease, "lease_id", None)) is str
                  and 0 < len(lease.lease_id) <= 128 and lease.lane == self._lane
                  and type(lease.owner_pid) is int and lease.owner_pid == self._owner_identity["pid"]
-                 and lease.parent_lease_id is None and lease.requires_gpu is cuda
+                 and lease.parent_lease_id is None
                  and getattr(lease, "_released", None) is False,
                  "original native root lease identity differs")
+        _require(lease.requires_gpu is cuda,
+                 "original native root lease identity differs: explicit CUDA owner selection required")
         values = [lease.lease_id, lease.lane, lease.owner_pid, lease.parent_lease_id, lease.requires_gpu]
-        if cuda:
-            _require(owner._cuda_profile == self._cuda_profile
-                     and owner._record.get("native_lease_id") == lease.lease_id,
-                     "reviewed CUDA callback owner or lease differs")
-            recorded_lease = lease.to_dict()
-            owner._guard_native_cuda_lease(recorded_lease)
-            values.extend((recorded_lease["gpu_memory_mb"], recorded_lease["unified_memory_mb"]))
+        if self._reviewed_cuda_job is not None:
+            _require(type(self._reviewed_cuda_job) is ReviewedCudaJobBinding
+                     and owner.reviewed_cuda_job == self._reviewed_cuda_job,
+                     "original CUDA callback job binding differs")
+            owner._require_reviewed_cuda_lease(self._request)
+            values.append(self._reviewed_cuda_job)
+        else:
+            _require(owner.reviewed_cuda_job is None,
+                     "original native root lease identity differs: explicit CUDA job binding required")
+            if self._cuda_profile is not None:
+                _require(owner._cuda_profile == self._cuda_profile
+                         and owner._record.get("native_lease_id") == lease.lease_id,
+                         "reviewed CUDA callback owner or lease differs")
+                recorded_lease = lease.to_dict()
+                owner._guard_native_cuda_lease(recorded_lease)
+                values.extend((recorded_lease["gpu_memory_mb"], recorded_lease["unified_memory_mb"]))
         for name in ("cpu_slots", "memory_mb", "child_process_slots"):
             expected = getattr(owner, name)
             _require(type(expected) is int and expected > 0

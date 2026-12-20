@@ -22,6 +22,7 @@ import time
 ROOT = Path(__file__).resolve().parents[3]
 NETWORK_SCRIPT = Path(__file__).with_name("autoencoder_daemon_invocation_worker.py")
 MAX_READY_BYTES = 8192
+REVIEWED_CUDA_BOOTSTRAP_NETWORK_GUARD = "seccomp-ipv4-ipv6-denied-cuda-local-bootstrap/v1"
 
 
 def _require(condition, message):
@@ -29,7 +30,7 @@ def _require(condition, message):
         raise RuntimeError(message)
 
 
-def _network_denial(expected_sha256, *, fixed_seccomp=False):
+def _network_denial(expected_sha256, *, fixed_seccomp=False, cuda_local_bootstrap=False):
     # Direct-file import avoids running ipfs_datasets_py package ancestors.
     def read_source():
         fd = os.open(NETWORK_SCRIPT, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
@@ -44,8 +45,15 @@ def _network_denial(expected_sha256, *, fixed_seccomp=False):
     spec = importlib.util.spec_from_file_location("_campaign_offline_network_bootstrap", NETWORK_SCRIPT)
     _require(spec is not None and spec.loader is not None, "network bootstrap is unavailable")
     module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    if cuda_local_bootstrap:
+        # The early CUDA filter runs only the bytes already authenticated above.
+        exec(compile(raw, str(NETWORK_SCRIPT), "exec"), module.__dict__)
+    else:
+        spec.loader.exec_module(module)
     _require(read_source() == raw, "network bootstrap changed during import")
+    if cuda_local_bootstrap:
+        module._deny_external_sockets_for_cuda_bootstrap()
+        return REVIEWED_CUDA_BOOTSTRAP_NETWORK_GUARD
     return module._deny_network(fixed_seccomp=True) if fixed_seccomp else module._deny_network()
 
 
@@ -511,10 +519,62 @@ class _ReviewedParentCallbackClient:
             "original_deadline_monotonic": self._deadline}, sort_keys=True, allow_nan=False))
 
 
+def _reviewed_cuda_binding(raw, request_sha256):
+    import re
+
+    _require(type(raw) is str and len(raw) < 512, "bounded reviewed CUDA job binding required")
+    job = _reviewed_callback_decode(raw.encode("utf-8") + b"\n", 512)
+    _require(type(job) is dict and set(job) == {
+        "request_sha256", "gpu_memory_mb", "unified_memory_mb", "cuda_device_ordinal", "cuda_device_uuid"
+    } and job["request_sha256"] == request_sha256
+        and type(job["gpu_memory_mb"]) is int and job["gpu_memory_mb"] > 0
+        and type(job["unified_memory_mb"]) is int and job["unified_memory_mb"] >= 0
+        and type(job["cuda_device_ordinal"]) is int and job["cuda_device_ordinal"] == 0
+        and type(job["cuda_device_uuid"]) is str
+        and re.fullmatch(r"GPU-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}", job["cuda_device_uuid"])
+        and os.environ.get("CUDA_VISIBLE_DEVICES") == job["cuda_device_uuid"],
+        "reviewed CUDA request/device binding differs")
+    return job
+
+
+def _initialize_reviewed_cuda(parent_prefix, parent_paths, network_sha, device_uuid):
+    import site
+
+    primary = set(site.getsitepackages(prefixes=[parent_prefix]))
+    packages = [Path(path) / "torch" for path in parent_paths
+                if path in primary and (Path(path) / "torch").is_dir()]
+    _require(len(packages) == 1 and "torch" not in sys.modules,
+             "reviewed CUDA Torch must originate in the original interpreter environment")
+    # The installed CUDA environment may link its Torch wheel to a shared
+    # package directory, which also holds its matching native dependencies.
+    runtime = packages[0].resolve(strict=True).parent
+    for component in (runtime, *runtime.parents):
+        info = component.lstat()
+        _require(stat.S_ISDIR(info.st_mode) and info.st_uid in {0, os.getuid()},
+                 "reviewed CUDA dependency directory has an unsafe component")
+    original = sys.path[:]
+    sys.path[:] = [path for path in original if path and path != str(ROOT)]
+    sys.path.extend(dict.fromkeys((*parent_paths, str(runtime))))
+    try:
+        spec = importlib.util.find_spec("torch")
+        _require(spec is not None and spec.origin is not None
+                 and Path(spec.origin).resolve(strict=True) == runtime / "torch" / "__init__.py",
+                 "reviewed CUDA Torch origin differs")
+        import torch
+        _require(torch.cuda.is_available() and torch.cuda.device_count() == 1,
+                 "reviewed CUDA driver requires one visible device")
+        torch.cuda.init()
+        _network_denial(network_sha, fixed_seccomp=True)
+        _require(str(torch.cuda.get_device_properties(0).uuid).lower() == device_uuid.removeprefix("GPU-"),
+                 "reviewed CUDA physical device UUID differs")
+    finally:
+        sys.path[:] = original
+
+
 def _reviewed_evaluation_main(argv):
     """Fixed offline evaluation bootstrap; the original v8 main is unchanged."""
-    _require(len(argv) == 12, "reviewed evaluation bootstrap requires twelve fixed arguments")
-    path, digest, byte_count, ready_fd, release_fd, callback_fd, owner_pid, owner_birth, deadline, network_sha, parent_prefix, parent_paths_raw = argv
+    _require(len(argv) in (12, 13), "reviewed evaluation bootstrap requires twelve fixed arguments and optional CUDA binding")
+    path, digest, byte_count, ready_fd, release_fd, callback_fd, owner_pid, owner_birth, deadline, network_sha, parent_prefix, parent_paths_raw = argv[:12]
     byte_count, ready_fd, release_fd, callback_fd, owner_pid = map(int,
         (byte_count, ready_fd, release_fd, callback_fd, owner_pid))
     deadline = float(deadline)
@@ -528,13 +588,17 @@ def _reviewed_evaluation_main(argv):
     parent_paths = _reviewed_dependency_paths(parent_prefix, json.loads(parent_paths_raw))
     owner_identity = _reviewed_callback_identity({"pid": owner_pid, "birth": owner_birth})
     _reviewed_callback_digest(digest)
+    cuda_job = _reviewed_cuda_binding(argv[12], digest) if len(argv) == 13 else None
     _require(type(path) is str and Path(path).is_absolute() and math.isfinite(deadline)
              and 0 < deadline - time.monotonic() <= 86400,
              "original reviewed evaluation path/deadline required")
     _require(not any(name == "ipfs_datasets_py" or name.startswith("ipfs_datasets_py.")
                      for name in sys.modules), "reviewed evaluation package imported before offline bootstrap")
-    sys.path.insert(0, str(ROOT))
-    network_guard = _network_denial(network_sha, fixed_seccomp=True)
+    if cuda_job is None:
+        sys.path.insert(0, str(ROOT))
+        network_guard = _network_denial(network_sha, fixed_seccomp=True)
+    else:
+        network_guard = _network_denial(network_sha, fixed_seccomp=True, cuda_local_bootstrap=True)
     identity = _identity()
     parent = _reviewed_callback_process(owner_pid)
     _require(identity["pid"] == identity["group_pid"] and os.getppid() == owner_pid
@@ -554,10 +618,22 @@ def _reviewed_evaluation_main(argv):
         request_sha256=digest, deadline=deadline)
     try:
         client.execution_guard()
+        if cuda_job is not None:
+            _initialize_reviewed_cuda(parent_prefix, parent_paths, network_sha, cuda_job["cuda_device_uuid"])
+            client.execution_guard()
         _configure_dependency_paths(parent_prefix=parent_prefix, parent_paths=list(parent_paths))
         from ipfs_datasets_py.optimizers.logic_theorem_optimizer.autoencoder_inference import _execute_reviewed_evaluation_request
-        _execute_reviewed_evaluation_request({"path": path, "sha256": digest, "bytes": byte_count}, parent_client=client)
-        client.finish()
+        reference = {"path": path, "sha256": digest, "bytes": byte_count}
+        if cuda_job is None:
+            _execute_reviewed_evaluation_request(reference, parent_client=client)
+            client.finish()
+        else:
+            from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legacy_span_campaign_resources import CudaDeviceBudget
+            with CudaDeviceBudget(Path.cwd(), device=0, budget_bytes=cuda_job["gpu_memory_mb"] * 1024**2,
+                                  safety_bytes=2 * 1024**3) as budget:
+                _execute_reviewed_evaluation_request(reference, parent_client=client, cuda_budget=budget,
+                    cuda_device_uuid=cuda_job["cuda_device_uuid"])
+                client.finish()
         return 0
     finally:
         client.close()
