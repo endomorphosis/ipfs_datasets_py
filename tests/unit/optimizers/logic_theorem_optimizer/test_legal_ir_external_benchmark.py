@@ -2739,3 +2739,81 @@ def test_persisted_external_citation_aliases_join_split_and_scored_report(tmp_pa
     assert second == {"required_anchor_count": 1, "reference_span_count": 1, "matched_anchor_count": 0}
     coverage = report.to_dict()["source_anchor_coverage"]
     assert coverage["required_anchor_coverage"] == coverage["full_packet_coverage"] == 0.5
+
+
+@pytest.mark.parametrize(("claim_case", "matches"), [
+    ("legacy-coordinates", True),
+    ("direct-coordinates", True),
+    ("both-equivalent", True),
+    ("wrong-start", False),
+    ("boolean-offset", False),
+    ("conflicting-coordinate-alias", False),
+    ("conflicting-span-alias", False),
+    ("different-span-id", False),
+    ("different-document", False),
+    ("different-edition", False),
+])
+def test_external_citation_scoring_reconciles_physical_coordinate_aliases(claim_case, matches):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_external_benchmark import (
+        external_benchmark_measurement_mismatches,
+    )
+
+    packet, control = _packets()
+    metadata = {"span_id": "fixture-span", "edition": "fixture-edition"}
+    direct = {**metadata, "start": 0, "end": 17}
+    legacy = {**metadata, "char_start": 0, "char_end": 17}
+    span = legacy if claim_case == "direct-coordinates" else direct
+    citation = replace(packet.citations[0], span=span)
+    authored = replace(packet, citations=(citation,)).to_dict()
+    selected = ExternalLegalExpertBenchmarkPacket.from_mapping(authored)
+    assert selected.digest == authored["packet_digest"]
+    assert selected.citations[0].span == span
+
+    offered_span = direct if claim_case == "direct-coordinates" else legacy
+    offered_span = {**offered_span, **{
+        "wrong-start": {"char_start": 1},
+        "boolean-offset": {"char_start": False},
+        "conflicting-coordinate-alias": {"start": 1},
+        "different-span-id": {"span_id": "different-fixture-span"},
+        "different-edition": {"edition": "different-fixture-edition"},
+    }.get(claim_case, {})}
+    claim = {**citation.to_dict(), "span": offered_span}
+    if claim_case == "both-equivalent":
+        claim["source_span"] = direct
+    elif claim_case == "conflicting-span-alias":
+        claim["source_span"] = {**direct, "end": 18}
+    elif claim_case == "different-document":
+        claim["source_id"] = "fictional-other-document"
+    prediction = {**_prediction(selected), "packet_digest": selected.digest, "citations": [claim]}
+
+    report = evaluate_external_legal_expert_benchmark([selected, control], [prediction, _prediction(control)])
+    result, unrelated = report.packet_results
+    assert result.accepted is matches
+    assert result.scores["citations"] == float(matches)
+    assert result.block_reasons == (() if matches else (
+        "missing_required_citation", "citation_provenance_mismatch",
+    ))
+    assert unrelated.accepted
+    assert selected.to_dict() == authored
+    wire = report.to_dict()
+    coverage = wire["source_anchor_coverage"]
+    assert coverage["required_anchor_count"] == coverage["reference_span_count"] == 2
+    assert coverage["matched_anchor_count"] == int(matches)
+    assert coverage["required_anchor_coverage"] == coverage["full_packet_coverage"] == int(matches) / 2
+    rows = wire["external_validity"]["packet_results"]
+    assert external_benchmark_measurement_mismatches(rows, wire) == ()
+    assert external_benchmark_acceptance_consistent(rows[0]) is matches
+
+
+def test_external_citation_scoring_preserves_exact_spelling_for_legacy_repeated_anchors():
+    packet = _packets()[0]
+    first = replace(packet.citations[0], span={"start": 0, "end": 17})
+    second = replace(first, span={"char_start": 0, "char_end": 17})
+    selected = replace(packet, citations=(first, second))
+    prediction = {**_prediction(selected), "citations": [first.to_dict(), second.to_dict()]}
+
+    result = evaluate_external_legal_expert_benchmark([selected], [prediction]).to_dict()
+    assert result["accepted"]
+    assert result["source_anchor_coverage"]["matched_anchor_count"] == 2
+    row, = result["external_validity"]["packet_results"]
+    assert external_benchmark_acceptance_consistent(row)

@@ -1150,11 +1150,21 @@ def _citation_score(
         if conflicting_labels:
             conflicts.add(label)
             continue
-        candidates = [
-            key for key in anchors
-            if all(value is not None and value == required[key][1][name]
-                   for name, value in claimed_fields)
-        ]
+        claims = [(name, value, _citation_value_key(value)) for name, value in claimed_fields]
+        candidates = []
+        equivalent_ranges = []
+        for key in anchors:
+            citation, fields = required[key]
+            differences = [(name, value) for name, value, serialized in claims
+                           if serialized is None or serialized != fields[name]]
+            if not differences:
+                candidates.append(key)
+            elif all(name == "span" and _reference_spans_agree(citation.span, value)
+                     for name, value in differences):
+                equivalent_ranges.append(key)
+        # Keep the exact identity of each existing required anchor. An
+        # alternate coordinate spelling may resolve a claim with no exact match.
+        candidates = candidates or equivalent_ranges
         if len(candidates) == 1:
             key, = candidates
             matched.add(key)
@@ -1211,7 +1221,7 @@ def _prediction_citation_claims(prediction: Mapping[str, Any]):
             aliases = _citation_labels(fields.get("text"))
             conflicting_labels = bool(labels and aliases and labels != aliases)
             provenance = tuple(
-                (name, _citation_value_key(fields[alias]))
+                (name, fields[alias])
                 for name, aliases in _CITATION_PROVENANCE_FIELDS.items()
                 for alias in aliases if alias in fields
             )

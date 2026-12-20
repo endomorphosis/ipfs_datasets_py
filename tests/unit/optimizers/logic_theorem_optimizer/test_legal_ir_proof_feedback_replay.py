@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import stat
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -447,6 +448,103 @@ def test_replay_can_resume_after_an_interrupted_attempt(tmp_path, legacy, status
     else:
         assert calls == [execution_key, execution_key]
         assert not interruption_was_cached
+
+
+@pytest.fixture
+def replay_cache_entry(tmp_path):
+    _, inventory = _inventory(tmp_path)
+    (candidate,) = inventory.obligations
+    replay = HistoricalHammerProofFeedbackReplay(
+        _fresh, state_dir=tmp_path / "state", policy=_policy()
+    )
+    key = replay._execution_key(candidate)
+    return replay.cache, key, _fresh(candidate, replay._context(candidate, key))
+
+
+@pytest.mark.skipif(os.name == "nt", reason="requires POSIX directory fsync")
+@pytest.mark.parametrize("publication", ["new", "duplicate", "race-loser"])
+def test_replay_cache_syncs_published_name_before_acknowledging(
+    tmp_path, monkeypatch, replay_cache_entry, publication
+):
+    cache, key, result = replay_cache_entry
+    destination = cache.path_for(key)
+    directories = (cache.entries, cache.root, cache.root.parent, tmp_path)
+    if publication == "duplicate":
+        assert cache.put(key, result)
+    elif publication == "race-loser":
+        link = os.link
+
+        def competing_link(source, target):
+            link(source, target)
+            link(source, target)
+
+        monkeypatch.setattr(os, "link", competing_link)
+
+    fsync = os.fsync
+    calls = []
+
+    def observe(fd):
+        info = os.fstat(fd)
+        if stat.S_ISDIR(info.st_mode):
+            directory = next(
+                (path for path in directories if os.path.samestat(path.stat(), info)), None
+            )
+            if directory is not None:
+                calls.append((directory, destination.is_file()))
+        else:
+            calls.append((None, destination.is_file()))
+        fsync(fd)
+
+    monkeypatch.setattr(os, "fsync", observe)
+    assert cache.put(key, result) is (publication == "new")
+    file_sync = [] if publication == "duplicate" else [(None, False)]
+    assert calls == file_sync + [(path, True) for path in directories]
+    assert cache.get(key) == result
+    assert list(cache.entries.iterdir()) == [destination]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="requires POSIX directory fsync")
+@pytest.mark.parametrize("failed_directory", ["results", "cache"])
+def test_replay_cache_exact_retry_persists_name_after_directory_sync_failure(
+    monkeypatch, replay_cache_entry, failed_directory
+):
+    cache, key, result = replay_cache_entry
+    destination = cache.path_for(key)
+    cache.entries.mkdir(parents=True)
+    failed = cache.entries if failed_directory == "results" else cache.root
+    fsync = os.fsync
+
+    def fail(fd):
+        if os.path.samestat(failed.stat(), os.fstat(fd)):
+            assert destination.is_file()
+            raise OSError("injected replay cache directory sync failure")
+        fsync(fd)
+
+    with monkeypatch.context() as patch, pytest.raises(OSError, match="directory sync failure"):
+        patch.setattr(os, "fsync", fail)
+        cache.put(key, result)
+
+    retained = destination.read_bytes()
+    retained_inode = destination.stat().st_ino
+    assert cache.get(key) == result
+    assert list(cache.entries.iterdir()) == [destination]
+    synced = []
+
+    def observe(fd):
+        info = os.fstat(fd)
+        matching = next(
+            (path for path in (cache.entries, cache.root) if os.path.samestat(path.stat(), info)),
+            None,
+        )
+        if matching is not None:
+            synced.append(matching)
+        fsync(fd)
+
+    monkeypatch.setattr(os, "fsync", observe)
+    assert type(cache)(cache.root).put(key, result) is False
+    assert synced == [cache.entries, cache.root]
+    assert destination.read_bytes() == retained and destination.stat().st_ino == retained_inode
+    assert list(cache.entries.iterdir()) == [destination]
 
 
 def test_replay_keeps_completed_kernel_rejection(tmp_path):

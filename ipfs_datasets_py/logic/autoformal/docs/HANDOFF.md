@@ -1,5 +1,22 @@
 # Current handoff
 
+## Check deadlines, citation anchors, and replay cache writes
+
+Temporal agreement measures the explicit time windows and action and
+qualifier text on each reported rule. A calendar date or duration in a
+graph label can change the graph score while leaving the rule score
+unchanged.
+
+Citation scoring accepts the two supported spellings of the same
+physical span when they resolve to one required anchor. The scorer
+keeps the selected packet bytes and exact anchor matching, and rejects
+contradictory offsets or provenance.
+
+The historical proof feedback cache syncs its directory entries before
+acknowledging a new write. An exact retry syncs the existing entry as
+well, so it can recover after an earlier sync failure. The regression
+tests exercise the existing cache bytes and concurrent publication.
+
 ## Inspect the 410 proposed constitutional rules
 
 Start with [the replay steps](guides/uscode_source_coordinates.md#replay-constitutional-rule-proposals) and IPFSLogic 0.8. Keep the three original HTML digests, 139 paragraph digests and raw interval bytes with each proposed rule. The 251 intervals cover 42,669 paragraph bytes. Use the full address, paragraph digest, half-open byte range and rule number as the key. Distinct rules can share a span. The nine narrower reader matches check a second representation. All 410 proposals require substantive review.

@@ -1432,6 +1432,7 @@ _REPORTED_DURATION_CUE = re.compile(r"\bwithin\s+" + _REPORTED_DURATION_VALUE, r
 
 
 def _temporal_window_signature(value: Any) -> frozenset[str]:
+    """Compare time limits reported by rules separately from graph labels."""
     windows: set[str] = set()
     date_cue = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
 
@@ -1480,8 +1481,6 @@ def _temporal_window_signature(value: Any) -> frozenset[str]:
             for match in _REPORTED_DURATION_CUE.finditer(item):
                 windows.add(_duration_like(match.group(0)) or _normalize_text(match.group(0)))
 
-    visit(value)
-
     # Parsed cues alone lose their rule, field roles and additional bounds.
     # Preserve the complete surface when a direct rule reports a window or
     # a recognized cue in its action or qualifier text.
@@ -1494,12 +1493,17 @@ def _temporal_window_signature(value: Any) -> frozenset[str]:
             if not isinstance(rule, Mapping):
                 continue
             window = rule.get("temporal_window")
-            has_window = isinstance(window, Mapping) and bool(window)
-            if not has_window and not any(
-                type(clause) is str and (date_cue.search(clause) or _REPORTED_DURATION_CUE.search(clause))
-                for clause in (rule.get(field) for field in temporal_text_fields)
+            reported: dict[str, Any] = {
+                field: rule[field] for field in temporal_text_fields if type(rule.get(field)) is str
+            }
+            if isinstance(window, Mapping) and window:
+                reported["temporal_window"] = window
+            elif not any(
+                date_cue.search(clause) or _REPORTED_DURATION_CUE.search(clause)
+                for clause in reported.values()
             ):
                 continue
+            visit(reported)
             signature = _reported_rule_signature(rule)
             counts[signature] = counts.get(signature, 0) + 1
             windows.add(f"rule-bound:{signature}:{counts[signature]}")

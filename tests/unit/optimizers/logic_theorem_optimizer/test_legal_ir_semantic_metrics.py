@@ -4391,3 +4391,26 @@ def test_retrieval_judgments_respect_source_exposure_split(fictional_retrieval_j
         raw = report["semantic_relevance_metrics"]["methods"]["raw"]["1"]
         assert raw["confirmed_no_hit_queries"] == raw["indeterminate_hit_queries"] == 1
         assert raw["hit_rate"] is None and raw["hit_rate_bounds"] == [0, 0.5]
+
+
+@pytest.mark.parametrize("surface", ["node_label", "edge_label", "triple_object", "graph_only"])
+def test_temporal_agreement_ignores_dates_and_durations_in_graph_surfaces(surface):
+    reference, candidate = _reference_ir(), _reference_ir()
+    if surface == "node_label":
+        reference["graph"]["nodes"][0]["label"] = "register dated 2026-04-01"
+        candidate["graph"]["nodes"][0]["label"] = "register dated 2026-05-01"
+    elif surface == "edge_label":
+        reference["graph"]["edges"][0]["label"] = "entered within 21 days"
+        candidate["graph"]["edges"][0]["label"] = "entered within 42 days"
+    elif surface == "triple_object":
+        reference["graph"]["triples"] = [["notice", "entry date", "2026-04-01"]]
+        candidate["graph"]["triples"] = [["notice", "entry date", "2026-05-01"]]
+    else:
+        for record, date_text in ((reference, "2026-04-01"), (candidate, "2026-05-01")):
+            del record["rules"]
+            record["graph"]["nodes"][0]["label"] = f"register dated {date_text}"
+
+    result = evaluate_legal_ir_semantic_equivalence(reference, candidate, family="deontic")
+    assert result.complete
+    assert result.scores[GRAPH_ISOMORPHISM] < 1.0
+    assert result.scores[TEMPORAL_WINDOW_AGREEMENT] == 1.0

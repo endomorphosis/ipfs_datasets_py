@@ -61,6 +61,7 @@ from ipfs_datasets_py.logic.integration.reasoning.legal_ir_proof_feedback import
     ProofFeedbackReplay,
     ProofFeedbackStore,
     ProofFeedbackVersions,
+    _sync_feedback_directories,
 )
 from ipfs_datasets_py.logic.integration.reasoning.legal_ir_proof_router import (
     LegalIRProofRouteResult,
@@ -1623,6 +1624,7 @@ class HistoricalHammerReplayCache:
             **addressed,
             "content_sha256": replay_content_digest(addressed),
         }
+        created = False
         if not path.exists():
             encoded = (canonical_replay_json(envelope) + "\n").encode("utf-8")
             descriptor, temporary_name = tempfile.mkstemp(
@@ -1641,16 +1643,19 @@ class HistoricalHammerReplayCache:
                 except FileExistsError:
                     pass
                 else:
-                    return True
+                    created = True
             finally:
                 try:
                     os.unlink(temporary_name)
                 except FileNotFoundError:
                     pass
-        existing = self.get(execution_key)
-        if existing is None or existing.to_cache_dict() != addressed["result"]:
-            raise HistoricalHammerCacheIntegrityError(f"replay cache collision at {execution_key}")
-        return False
+        if not created:
+            existing = self.get(execution_key)
+            if existing is None or existing.to_cache_dict() != addressed["result"]:
+                raise HistoricalHammerCacheIntegrityError(f"replay cache collision at {execution_key}")
+        # An earlier writer may have linked these exact bytes before its directory sync failed.
+        _sync_feedback_directories(self.entries)
+        return created
 
 
 @dataclass(frozen=True, slots=True)
