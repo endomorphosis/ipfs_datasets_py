@@ -532,7 +532,9 @@ def subject_exception_spans(source: object) -> dict[int, tuple[int, int, int]]:
         if not cue:
             continue
         prefix = syntax[clause.start():cue.start()].rstrip()
-        if not prefix.strip(" \n\r\t,"):
+        # An opening parenthesis can precede a fronted exception without
+        # introducing an actor whose class is being restricted.
+        if not prefix.strip(" \n\r\t,("):
             continue
         # A preceding condition can itself include an operator. Inspect the
         # current subject, leaving an earlier independent predicate alone.

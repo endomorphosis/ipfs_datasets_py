@@ -7377,7 +7377,8 @@ def reviewed_aggregate_rich_retention_artifacts():
                         for component in options["reviewed_training_context"]["components"]])
 
 
-def _observed_shared_rich_retention_pair(directory, tokenizer, *, pair_source_only=False, **context_options):
+def _observed_shared_rich_retention_pair(directory, tokenizer, *, pair_source_only=False,
+                                         include_compact=False, **context_options):
     from pathlib import Path
 
     from tests.unit.optimizers.logic_theorem_optimizer import test_autoencoder_training_worker as models
@@ -7441,10 +7442,15 @@ def _observed_shared_rich_retention_pair(directory, tokenizer, *, pair_source_on
                 operation="heldout_evaluation", allow_fictional_fixture=True, allow_heldout_evaluation=True,
                 heldout_evaluation_purpose=consumer.REVIEWED_HELDOUT_PURPOSE,
             ))
+        compact = None
+        if include_compact:
+            from ipfs_datasets_py.logic.autoformal.training_cycle_inputs import REVIEWED_SOURCE_EXEMPLAR_PROJECTION
+
+            compact = observed(dict(options, context_projection=REVIEWED_SOURCE_EXEMPLAR_PROJECTION))
         selected_context, = {policy["context_record_population_sha256"] for policy in fixture.policies}
         return SimpleNamespace(
             pair=(observed(source_options), before), source_only_split_manifest=source_manifest,
-            split_manifest=manifest.to_dict(), context_records_sha256=selected_context,
+            split_manifest=manifest.to_dict(), context_records_sha256=selected_context, compact=compact,
         )
     backend.pair = (b"Second fictional model state", b"Second fictional optimizer state")
     for role, raw in zip(("model_checkpoint", "optimizer_checkpoint"), backend.pair, strict=True):
@@ -8278,7 +8284,7 @@ def reviewed_cuda_context_replay_panels(tmp_path_factory, current_rich_retention
     # row progress below exercise saved DATA only.
     return _observed_shared_rich_retention_pair(
         tmp_path_factory.mktemp("cuda-context-retention"), current_rich_retention_tokenizer,
-        pair_source_only=True,
+        pair_source_only=True, include_compact=True,
     )
 
 
@@ -8292,7 +8298,7 @@ def _saved_cuda_context_wires(panels, phase):
     return source_wire, rich_wire
 
 
-def _compare_saved_cuda_context(panels, source_wire, rich_wire):
+def _compare_saved_cuda_context(panels, source_wire, rich_wire, **options):
     source, rich = (
         _recommit_profiled_retention(artifact, wire, prefix=_CUDA_SAVED_PRODUCER_PREFIX)
         for artifact, wire in zip(panels.pair, (source_wire, rich_wire), strict=True)
@@ -8301,6 +8307,7 @@ def _compare_saved_cuda_context(panels, source_wire, rich_wire):
         source, rich, source_only_split_manifest=panels.source_only_split_manifest,
         reviewed_context_split_manifest=panels.split_manifest,
         expected_reviewed_context_records_sha256=panels.context_records_sha256,
+        **options,
     )
 
 
@@ -8348,6 +8355,40 @@ def test_reviewed_cuda_context_comparison_refuses_unmatched_saved_arms(
                         lambda *_: pytest.fail("incompatible CUDA context arms reached scoring"))
     with pytest.raises(_producer_owner.InvalidEvaluationArtifactError, match=diagnostic):
         _compare_saved_cuda_context(panels, source_wire, rich_wire)
+
+
+@pytest.mark.parametrize(("damage", "diagnostic"), (
+    (None, None),
+    ("missing-pin", "independently selected artifact digest"),
+    ("checkpoint", "same checkpoint selection for compact context"),
+    ("compact-position-budget", "complete ChatML and output position budget"),
+))
+def test_reviewed_cuda_context_comparison_replays_compact_third_treatment(
+        reviewed_cuda_context_replay_panels, damage, diagnostic):
+    panels = reviewed_cuda_context_replay_panels
+    source_wire, rich_wire = _saved_cuda_context_wires(panels, "pristine")
+    compact_wire, commitment, checkpoint, call = _cuda_saved_retention_wire(panels.compact, "pristine")
+    commitment["cuda_rich_context"] = True
+    if damage == "checkpoint":
+        checkpoint["checkpoint_manifest_sha256"] = "b4" * 32
+    if damage == "compact-position-budget":
+        call["row_phase_observation"]["rows"][0].update(prompt_tokens=8192, prefill_tokens=8192)
+    compact = _recommit_profiled_retention(panels.compact, compact_wire, prefix=_CUDA_SAVED_PRODUCER_PREFIX)
+    digest = None if damage == "missing-pin" else _producer_digest(compact.to_dict())
+
+    def replay():
+        return _compare_saved_cuda_context(panels, source_wire, rich_wire, compact_context=compact,
+                                           expected_compact_context_sha256=digest)
+
+    if diagnostic is not None:
+        with pytest.raises(_producer_owner.InvalidEvaluationArtifactError, match=diagnostic):
+            replay()
+        return
+    result = replay()
+    assert result["schema"] == "reviewed-llama-context-comparison/v2"
+    assert result["denominator"] == result["compact_context"]["complete_norm_scores"]["denominator"] == 3
+    assert result["compact_context"]["source_generation"]["checkpoint_selection"] == checkpoint
+    assert result["compact_context"]["source_generation"]["input_receipt"]["context_mode"] == "compact_profile"
 
 
 def test_reviewed_llama_context_triplet_replays_the_same_three_rows(

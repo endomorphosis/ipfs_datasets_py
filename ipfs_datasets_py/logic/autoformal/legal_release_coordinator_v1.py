@@ -3200,6 +3200,27 @@ def _physical_v4_current_review_selection(current_review, *, source_bound=False)
     return selection
 
 
+_RETAINED_HISTORICAL_REVIEW_FIELD = "retained_checked_corpus_historical_review"
+
+
+def _physical_v4_review_selections(current_review, *, source_bound, checked_archive):
+    """Detach the optional archive selection from the current review commitment."""
+    from . import corpus_contracts as contracts
+
+    historical = None
+    if type(current_review) is dict and _RETAINED_HISTORICAL_REVIEW_FIELD in current_review:
+        _need(source_bound and checked_archive,
+              "historical review selection requires a retained checked corpus archive and current source-bound review")
+        current_review = contracts.clone_json(current_review)
+        historical = current_review.pop(_RETAINED_HISTORICAL_REVIEW_FIELD)
+        contracts.require_keys(historical, {"selection", "expected_selection_sha256"}, "historical review selection")
+        expected = contracts.require_sha256(historical["expected_selection_sha256"], "historical review selection SHA256")
+        historical["selection"] = _physical_v4_current_review_selection(historical["selection"], source_bound=True)
+        _need(hashlib.sha256(_canonical(historical["selection"])).hexdigest() == expected,
+              "historical review differs from the independently selected commitment")
+    return _physical_v4_current_review_selection(current_review, source_bound=source_bound), historical
+
+
 def _assess_release_current_review(args, kwargs, admission, selection):
     from . import legal_graph_dependencies as dependencies
     from . import legal_graph_review as review, legal_reviewed_norm_admission_v3 as admissions
@@ -3784,17 +3805,24 @@ def _same_checked_corpus_review(original, replayed):
 
 
 def _replay_retained_checked_corpus_review(context, selection, current_review, archived_review, *,
-        source_options, opening_reuse):
+        source_options, opening_reuse, historical_selection=None):
     """Reassess the exact archived trust selection after current review."""
     from .legal_graph_review import _time
 
     archived_time = archived_review.get("at_time_utc")
     archived_selection_pin = archived_review.get("caller_observation_sha256")
+    _need(_time(archived_time) <= _time(current_review["at_time_utc"]),
+          "current review predates the retained checked corpus observation")
+    if historical_selection is not None:
+        _need(historical_selection["at_time_utc"] == archived_time
+              and hashlib.sha256(_canonical(historical_selection)).hexdigest() == archived_selection_pin,
+              "historical review differs from the archived caller selection")
     if (archived_time == current_review["at_time_utc"]
             and archived_selection_pin == current_review["caller_observation_sha256"]):
         return None
-    _need(_time(archived_time) <= _time(current_review["at_time_utc"]),
-          "current review predates the retained checked corpus observation")
+    if historical_selection is not None:
+        return _observe_physical_v4_current_review(context, historical_selection,
+            source_options=source_options, opening_reuse=opening_reuse)
     # Current trust has already vetted reuse. An overlay supplied for that
     # check may have been absent when the archived observation was issued.
     # Reopen only a selection proved by the archived caller commitment.
@@ -3908,8 +3936,12 @@ def validate_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
     record bindings. Current review applies the selected trust vetoes first.
     Historical replay uses the caller selection committed at the archived
     evaluation time. An archive whose historical trust selection cannot be
-    reconstructed is refused. The saved toolchain must match the independently
-    replayed physical request, and formal assumptions must match the replayed admission.
+    reconstructed is refused. To supply that selection explicitly, add
+    `retained_checked_corpus_historical_review` to `current_review` with
+    `selection` and its canonical `expected_selection_sha256`. This member
+    is separate from the current review commitment. The saved toolchain must
+    match the independently replayed physical request, and formal assumptions
+    must match the replayed admission.
     The archived realization must include the exact replayed upstream
     preservation manifest and its original project files. Replay derives the
     selected occurrences and typed definition applications from the signed
@@ -4057,7 +4089,8 @@ def _replay_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
     observer = None
     observations = []
     if current_review is not None:
-        selection = _physical_v4_current_review_selection(current_review, source_bound=source_options is not None)
+        selection, historical = _physical_v4_review_selections(current_review,
+            source_bound=source_options is not None, checked_archive=archived is not None)
         native_selection = None if checked_native is None else _physical_v4_checked_native_selection(checked_native)
 
         def observer(context):
@@ -4072,7 +4105,8 @@ def _replay_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
             if archived is not None:
                 historical_replay = _replay_retained_checked_corpus_review(
                     context, selection, review, archived[1], source_options=source_options,
-                    opening_reuse=opening_reuse)
+                    opening_reuse=opening_reuse,
+                    historical_selection=None if historical is None else historical["selection"])
             if grouped_scope == "retained":
                 retained_application_scope.update(_replay_retained_multi_use_application_scope(
                     context, archived, review))
@@ -4163,8 +4197,10 @@ def _replay_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
               and law_viewer_readback == {"receipt_raw": viewer_raw, "expected_receipt_sha256": viewer_sha256},
               "law viewer readback selection changed during physical replay")
     if observer is not None:
-        current = _physical_v4_current_review_selection(current_review, source_bound=source_options is not None)
-        _need(hashlib.sha256(_canonical(current)).hexdigest() == review["caller_observation_sha256"],
+        current, current_historical = _physical_v4_review_selections(current_review,
+            source_bound=source_options is not None, checked_archive=archived is not None)
+        _need(hashlib.sha256(_canonical(current)).hexdigest() == review["caller_observation_sha256"]
+              and _canonical(current_historical) == _canonical(historical),
               "current review selection changed during physical replay")
     return report
 
@@ -4271,7 +4307,8 @@ def _prepare_reviewed_corpus_consumer_handoff(request_raw, *, expected_request_s
     clock_label = "training" if operation == "training" else "heldout"
     _need(expected_reviewed_corpus_graph is not None, "independently selected reviewed corpus graph required")
     archive = _physical_v4_retained_input_snapshot(replay_retained_artifacts, retained_paired_cache_files)
-    selection = _physical_v4_current_review_selection(current_review, source_bound=True)
+    selection, historical = _physical_v4_review_selections(current_review, source_bound=True,
+        checked_archive=retained_checked_corpus_archive is not None)
     admitted, admission_inputs_sha256 = consumer._reviewed_snapshot(admission_inputs)
     _need(type(admitted) is dict and admitted.get("at_time_utc") == selection["at_time_utc"],
           f"physical review and {clock_label} admission evaluation times differ")
@@ -4296,8 +4333,9 @@ def _prepare_reviewed_corpus_consumer_handoff(request_raw, *, expected_request_s
                       else {"retained_checked_corpus_archive": retained_checked_corpus_archive})
     if include_physical_custody_cross_references:
         replay_options["include_physical_custody_cross_references"] = True
+    replay_review = selection if historical is None else {**selection, _RETAINED_HISTORICAL_REVIEW_FIELD: historical}
     closure = _replay_uscode_release_closure_v4(
-        request_raw, expected_request_sha256=expected_request_sha256, current_review=selection,
+        request_raw, expected_request_sha256=expected_request_sha256, current_review=replay_review,
         bound_component_inputs=bound_component_inputs,
         expected_bound_component_inputs_sha256=expected_bound_component_inputs_sha256,
         expected_reviewed_corpus_graph=expected_reviewed_corpus_graph,
@@ -4320,8 +4358,10 @@ def _prepare_reviewed_corpus_consumer_handoff(request_raw, *, expected_request_s
 
     # The physical replay has closed. Check that the caller still selects
     # the review and consumer inputs used to prepare this handoff.
-    current = _physical_v4_current_review_selection(current_review, source_bound=True)
-    _need(hashlib.sha256(_canonical(current)).hexdigest() == review["caller_observation_sha256"],
+    current, current_historical = _physical_v4_review_selections(current_review, source_bound=True,
+        checked_archive=retained_checked_corpus_archive is not None)
+    _need(hashlib.sha256(_canonical(current)).hexdigest() == review["caller_observation_sha256"]
+          and _canonical(current_historical) == _canonical(historical),
           "current review selection changed during physical replay")
     _need(consumer.reviewed_admission_inputs_sha256(admission_inputs) == admission_inputs_sha256,
           f"{label} consumer admission inputs changed during physical replay")
@@ -5574,7 +5614,8 @@ _JOIN_LOADED_OWNER_GUARD_V1 = _joined_owner_contracts_v1._capture_loaded_owner_g
         "CLOSURE_REQUEST_SCHEMA_V3", "CLOSURE_SCHEMA_V3", "CLOSURE_PROFILE_V3",
         "CLOSURE_REQUEST_SCHEMA_V4", "CLOSURE_SCHEMA_V4", "CLOSURE_PROFILE_V4",
         "_BYTE_REQUEST_SCHEMA_V4", "_BYTE_SCHEMA_V4", "_BYTE_PROFILE_V4",
-        "_SOURCE_BOUND_MULTI_USE_APPLICATION_PROFILE", "REVIEWED_PHYSICAL_CROSSWALK_SCHEMA",
+        "_SOURCE_BOUND_MULTI_USE_APPLICATION_PROFILE", "_RETAINED_HISTORICAL_REVIEW_FIELD",
+        "REVIEWED_PHYSICAL_CROSSWALK_SCHEMA",
         "REVIEWED_DUAL_VIEW_CROSSWALK_SCHEMA",
         "REVIEWED_DUAL_VIEW_CROSSWALK_PROFILE", "REVIEWED_PHYSICAL_CROSSWALK_PROFILE", "CLOSURE_PROFILE_V3_DIRECT", "_BYTE_PROFILE_V3_DIRECT", "_BYTE_REQUEST_SCHEMA_V3", "_BYTE_SCHEMA_V3", "_BYTE_PROFILE_V3", "NATIVE_PACKET_INDEX_SCHEMA_V3", "NATIVE_PACKET_INDEX_PROFILE_V3", "NATIVE_PACKET_CODEC_V3", 'CLOSURE_PARENT_PROFILE_V3', '_BYTE_PARENT_PROFILE_V3'),
     alias_names=("hashlib", "json", "Path", "_sys", "_types", "__builtins__", "__loader__", "__spec__",

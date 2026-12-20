@@ -9898,7 +9898,9 @@ def _aggregate_v4_existing_public_fast_tokenizer(*, require_frozen_pipeline=True
     return tokenizer
 
 
-def test_reviewed_smollm2_cuda_rich_context_factory_owns_exact_prepared_batch(tmp_path, monkeypatch):
+@pytest.mark.parametrize("compact", (False, True), ids=("complete", "compact"))
+def test_reviewed_smollm2_cuda_rich_context_factory_owns_exact_prepared_batch(tmp_path, monkeypatch, compact):
+    from dataclasses import replace
     from types import SimpleNamespace
     from ipfs_datasets_py.logic.autoformal import training_cycle_inputs as inputs
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_consumer_binding as consumer
@@ -9980,18 +9982,23 @@ def test_reviewed_smollm2_cuda_rich_context_factory_owns_exact_prepared_batch(tm
     arguments = tuple({"id": row["id"], "source_text": row["source_text"], "context": {
         "permitted": [], "retrieved": fixture.options["retrieved_examples"][row["id"]]}}
         for row in options["rows"])
+    population = [{key: row[key] for key in ("id", "context")} for row in arguments]
+    supplied = inputs._project_reviewed_source_exemplars(population) if compact else population
+    expected_mode = "compact_profile" if compact else "rich_full_ast"
+    projected_sha256 = hashlib.sha256(inputs._reviewed_wire(supplied)).hexdigest()
 
     def generate(records, *, execution_guard, max_output_tokens, **generation):
         proof = generation["_cuda_rich_context_input"]
         assert proof.checkpoint_scope is scope
         assert proof.execution_guard is execution_guard
         assert proof.records_sha256 == hashlib.sha256(inputs._reviewed_wire(records)).hexdigest()
+        assert proof.context_mode == expected_mode
         phases = generation["_row_phase_observations"]
-        for record, argument in zip(records, arguments, strict=True):
+        for record, argument, context_row in zip(records, arguments, supplied, strict=True):
             assert set(record) == {"id", "unit_id", "source_wire", "source_token_ids"}
             source = json.loads(record["source_wire"])
             assert source["profile"] == worker.REVIEWED_GENERATION_SHARED_CONTEXT_SOURCE_PROFILE_V4
-            assert inputs.unpack_reviewed_context_json_v4(source["context"]) == argument["context"]
+            assert inputs.unpack_reviewed_context_json_v4(source["context"]) == context_row["context"]
             assert source["source_text"] == argument["source_text"]
             assert tokenizer.decode(record["source_token_ids"][1:-1]) == record["source_wire"]
         def stop_before_torch():
@@ -10008,6 +10015,11 @@ def test_reviewed_smollm2_cuda_rich_context_factory_owns_exact_prepared_batch(tm
             with pytest.raises(ValueError, match="exact reviewed batch and live guard"):
                 worker.TorchReviewedDecoderBackend.generate_batch(backend, records,
                     execution_guard=lambda: None, max_output_tokens=max_output_tokens, **generation)
+            crossed = replace(proof, context_mode="rich_full_ast" if compact else "compact_profile")
+            with pytest.raises(ValueError, match="context mode differs from its approved TRAIN treatment"):
+                worker.TorchReviewedDecoderBackend.generate_batch(backend, records,
+                    execution_guard=execution_guard, max_output_tokens=max_output_tokens,
+                    **{**generation, "_cuda_rich_context_input": crossed})
         for record in records:
             phases.append({"id": record["id"], "prompt_tokens": len(record["source_token_ids"]),
                            "prefill_tokens": 0, "decode_started": False, "deadline_phase": None})
@@ -10017,11 +10029,14 @@ def test_reviewed_smollm2_cuda_rich_context_factory_owns_exact_prepared_batch(tm
     backend.generate_batch = generate
     with pytest.raises(ValueError, match="exact V5 job"):
         worker.make_reviewed_decoder_source_producer_v3(runtime, **options)
-    producer = worker.make_reviewed_decoder_source_producer_v3(runtime, cuda_rich_context=True, **options)
+    producer = worker.make_reviewed_decoder_source_producer_v3(runtime, cuda_rich_context=True,
+        context_projection=inputs.REVIEWED_SOURCE_EXEMPLAR_PROJECTION if compact else None, **options)
     assert all(result["outcome"] == "abstained" for result in producer(arguments))
     commitment = producer.observation()["input_commitment"]
     assert commitment["cuda_rich_context"] is True
     assert commitment["context_transport"] == "shared_json_v4"
+    assert commitment.get("projected_context_records_sha256") == (projected_sha256 if compact else None)
+    assert commitment["context_records_sha256"] == hashlib.sha256(inputs._reviewed_wire(population)).hexdigest()
     assert all(policy["cuda_rich_context"] is True for policy in policies)
     assert events and len(fixture.backend.calls) == 1
     changed = [dict(argument) for argument in arguments]

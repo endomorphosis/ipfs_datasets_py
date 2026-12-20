@@ -49,7 +49,10 @@ from ipfs_datasets_py.logic.legal_ir.canonical_contracts import (
     UnsupportedDisposition,
     UnsupportedSemantic,
 )
-from ipfs_datasets_py.logic.legal_ir.canonical_source_guards import _unrepresented_actor_coordination
+from ipfs_datasets_py.logic.legal_ir.canonical_source_guards import (
+    _opaque_quoted_view,
+    _unrepresented_actor_coordination,
+)
 from ipfs_datasets_py.utils.cid_utils import cid_for_dag_json
 
 # Residual LIG-003 CID hygiene: deliberate pin of the current measured
@@ -79,8 +82,8 @@ MEASURED_TYPED_DEONTIC_ADAPTER_RAW_CID: Final = (
 """CIDv1/raw of the current measured typed-deontic adapter module bytes."""
 
 
-ATOM_PROJECTION_REVISION: Final = "ordered-roles-source-bound-qualifiers-citations-counts-direction-purpose-proviso-deadline-attachment-inverted-modals-declarations-source-heads-temporal-coordination/v40"
-"""Surface unresolved deadline alternatives and their named or comparative selectors."""
+ATOM_PROJECTION_REVISION: Final = "ordered-roles-source-bound-qualifiers-citations-counts-direction-purpose-proviso-deadline-attachment-inverted-modals-declarations-source-heads-temporal-coordination-compound-conditions/v41"
+"""Require a complete controlled parse for Boolean condition clauses."""
 
 
 def _compiler_configuration_payload() -> dict[str, object]:
@@ -469,10 +472,16 @@ def _unrepresented_semantic_facets(
     return unsupported
 
 
+def _has_condition_connective(text: str) -> bool:
+    return bool(re.search(r"\b(?:and|or)\b", _opaque_quoted_view(_readable_atom_key(text))))
+
+
 def _project_qualifiers(
     value: object,
     candidates: Sequence[str],
-) -> tuple[tuple[str, ...], int]:
+    *,
+    conditions: bool = False,
+) -> tuple[tuple[str, ...], int, bool]:
     """Project complete condition and exception text without lexical substitution."""
 
     def key(text: str) -> str:
@@ -484,6 +493,7 @@ def _project_qualifiers(
 
     atoms: set[str] = set()
     unmapped = 0
+    compound = False
     for item in _many_values(value):
         if isinstance(item, Mapping):
             # Normalization must not authorize losing words present in the
@@ -496,6 +506,9 @@ def _project_qualifiers(
             unmapped += 1
             continue
         text = _clean_text(item_text)
+        if conditions and _has_condition_connective(text):
+            compound = True
+            continue
         matches = by_surface.get(key(text))
         if (
             not matches
@@ -512,7 +525,7 @@ def _project_qualifiers(
             atoms.add(min(matches, key=lambda atom: (atom != text, atom)))
         else:
             unmapped += 1
-    return tuple(sorted(atoms)), unmapped
+    return tuple(sorted(atoms)), unmapped, compound
 
 
 def _overlapping_qualifiers(data: Mapping[str, object]) -> bool:
@@ -532,6 +545,8 @@ def _check_explicit_qualifier_boundaries(
     data: Mapping[str, object],
     vocabulary: CanonicalAtomVocabulary,
     projected: CanonicalRule,
+    *,
+    compound_condition: bool = False,
 ) -> CanonicalRule | None:
     """Verify clause boundaries against the existing complete controlled grammar."""
 
@@ -549,6 +564,10 @@ def _check_explicit_qualifier_boundaries(
     spellings: dict[str, dict[str, str]] = {}
     for slot in ("actors", "actions", "objects", "qualifiers"):
         atoms = getattr(vocabulary, slot)
+        if slot == "qualifiers" and compound_condition:
+            # Keep the grammar's own connective semantics even if the caller
+            # also declares the complete compound as an opaque qualifier.
+            atoms = tuple(atom for atom in atoms if not _has_condition_connective(atom))
         by_identifier = {atom.replace(" ", "_"): atom for atom in atoms}
         if len(by_identifier) != len(atoms):
             return None
@@ -1299,10 +1318,10 @@ def _project_legal_norms(
             if _clean_text(" ".join(_flatten_strings(item)))
         ]
         temporal_atoms = [atom for _, atom in temporal_matches]
-        conditions, unmapped_conditions = _project_qualifiers(
-            data.get("conditions"), vocabulary.qualifiers,
+        conditions, unmapped_conditions, compound_condition = _project_qualifiers(
+            data.get("conditions"), vocabulary.qualifiers, conditions=True,
         )
-        exceptions, unmapped_exceptions = _project_qualifiers(
+        exceptions, unmapped_exceptions, _ = _project_qualifiers(
             data.get("exceptions"), vocabulary.qualifiers,
         )
         unmapped_temporal = temporal_atoms.count("")
@@ -1321,12 +1340,23 @@ def _project_legal_norms(
             )),
         )
         overlap = _overlapping_qualifiers(data)
-        if (unmapped_conditions or unmapped_exceptions or overlap) and not unmapped_temporal:
-            explicit = _check_explicit_qualifier_boundaries(data, vocabulary, rule)
-            if explicit is not None:
-                rule = explicit
-                overlap = False
-                unmapped_conditions = unmapped_exceptions = 0
+        explicit = None
+        if (compound_condition or unmapped_conditions or unmapped_exceptions or overlap) and not unmapped_temporal:
+            explicit = _check_explicit_qualifier_boundaries(
+                data, vocabulary, rule, compound_condition=compound_condition,
+            )
+        if explicit is not None:
+            rule = explicit
+            overlap = False
+            unmapped_conditions = unmapped_exceptions = 0
+        elif compound_condition:
+            unsupported.append(_UnsupportedProjection(
+                code="typed_deontic.unrepresented_condition_connective",
+                message="The complete Boolean condition has no supported conjunction of declared atoms.",
+                norm=norm,
+                norm_index=norm_index,
+            ))
+            continue
         if overlap and not (unmapped_conditions or unmapped_exceptions):
             # Retain the historical projection only as an explicitly
             # disclosed partial result, never as two independent clauses.

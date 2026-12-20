@@ -42605,6 +42605,17 @@
       "root": "artifact_workspace",
       "scope": "LIR-23 local round-trip score provenance. One fixture byte snapshot supplies case scoring and both recorded path and full-file CID.",
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "evidence_ordinal": 778,
+      "id": "legalir-reviewed-scope-and-compact-cuda-20261220",
+      "observed_bytes": 9736,
+      "observed_sha256": "e078eeaa3c010c9a37489587e53a02c29ab0002e5ecd84b959527682026f1108",
+      "path": "/home/barberb/codex-recovery/2026-12-16/phase235-historical-compound-compact-ppkshtu0/qualification.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "LIR-07, LIR-20 and LIR-21. Historical review transport, typed condition and citation scope, and matched V16 compact CUDA treatment. Local software fixtures.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
     }
   ]
 }

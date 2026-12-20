@@ -17112,3 +17112,26 @@ different fixture from the one scored. Both regressions reproduced on the
 previous revision. All 23 offline benchmark cases passed. The tests use
 fictional inputs and injected callbacks for the two mutation controls.
 [Qualification](/home/barberb/codex-recovery/2026-12-16/phase8-fixture-byte-binding-fY3Xv2Tv/qualification.json)
+
+### Preserve the archived review and the selected CUDA treatment
+
+A retained checked-corpus archive can carry its exact earlier source-bound
+review selection through the current V4 review input. Replay validates current
+trust before using the historical commitment. Existing training and held-out
+handoffs forward the same archived inputs. Signed fictional replay passed in
+both review orders, including a current source revocation refusal.
+
+The compiler preserves supported conjunctions as separate condition atoms and
+abstains on unsupported disjunctions. A leading parenthesized citation
+exception keeps the regulated actor and its citation offsets. Unresolved
+exceptions remain outside proof readiness. The integrated compiler and parser
+passed 1,840 local checks.
+
+Managed V16 SmolLM2 comparisons can add a compact source-exemplar arm on the
+same checkpoint and TRAIN selection. In three fictional cases, the real
+tokenizer produced 1,221–1,235 compact prompt tokens and 3,782–4,140 full prompt
+tokens. The software qualification used inert model and CUDA custody
+fixtures. The managed training profile requires CUDA device identity, native
+BF16 and an admitted GPU budget. All 28 local policy tests passed, including
+CPU training refusal and lost admission. See the source-span consumer guide
+for both input contracts and the catalog for receipt-backed evidence.

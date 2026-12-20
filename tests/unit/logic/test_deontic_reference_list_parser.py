@@ -65,7 +65,10 @@ def test_outer_parentheses_do_not_truncate_citation_subsections(intro, slot):
     assert [item["raw_text"] for item in getattr(norm, slot)] == [expected]
     assert norm.actor == "Secretary"
     assert norm.action == "publish notice"
+    assert [item["value"] for item in norm.cross_references] == ["552(a)", "553(b)", "554(c)"]
     assert_exact(norm.source_text, getattr(norm, slot) + norm.cross_references)
+    if slot == "exceptions":
+        assert build_deontic_formula_record_from_ir(norm)["proof_ready"] is False
 
 
 @pytest.mark.parametrize("tail", ["10 days after notice", "10 dollars", "10 applicants", "2026 applications"])
