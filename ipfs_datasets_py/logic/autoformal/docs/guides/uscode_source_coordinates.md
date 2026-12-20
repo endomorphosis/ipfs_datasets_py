@@ -781,6 +781,42 @@ The examples `knowledge_without_intention` and
 rules with explicit hypotheses. They do not establish any person's
 knowledge, obligation or compliance.
 
+## Instantiate a quantified rule without capturing another variable
+
+The [substitution theorems](../../lean/IPFSLogic/Instantiation.lean)
+apply to sorted temporal deontic first-order logic (TDFOL) and the
+deontic cognitive event calculus (DCEC). Use `TDFOL.plug a` to replace
+the innermost free variable with a rigid term `a` of the same sort.
+`DCEC.specialize p a` performs that substitution in a formula.
+On entering a quantifier, `TDFOL.enter` keeps the newly bound variable
+and shifts every free reference in the supplied term one place outward.
+
+For example, suppose every observer knows that a named principal owes
+a report. Replacing the name with the observer would make each
+observer responsible for reporting. In `DCEC.detects_capture`, the
+original statement holds and this altered statement is false. Naming
+the deputy in place of the principal also makes the statement false.
+
+`DCEC.embed_replace` proves that the TDFOL embedding commutes with
+substitution. The two `substitution` theorems relate evaluation of
+the resulting formula to evaluation in the original variable context,
+at every world and time. They assume rigid term interpretations that
+respect equality of each argument and predicate interpretations that
+respect the same equality. DCEC also requires general and personal
+positions to respect pointwise equivalence. `extensionForProof` is
+an auxiliary expansion of an arbitrary TDFOL model for this proof.
+Its unused event and cognitive interpretations have no legal force.
+
+For a quantified [modal proposal](../../lean/IPFSLogic/USCode/ModalMeaning.lean),
+`USCode.Modal.forName p key` produces a closed sentence for the
+referent of `key`. The original context and class membership stay
+in the antecedent. `consequence` proves entailment for the distributed
+reading only. `forName_exact` exposes the exact two premises and
+the effect of the selected reading. A name alone establishes neither
+applicability nor membership. `forName_in_dcec` proves the same
+entailment after embedding. This bridge uses the common ideal
+relation of the original formula.
+
 ## Bind ground projections to the original sentence
 
 The ground projection reader recomputes the UTF-8 digest of every source,

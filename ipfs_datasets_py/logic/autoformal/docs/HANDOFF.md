@@ -1,5 +1,19 @@
 # Current handoff
 
+## Substitute a named party in Lean while preserving scope
+
+[Typed substitution](guides/uscode_source_coordinates.md#instantiate-a-quantified-rule-without-capturing-another-variable)
+now traverses the TDFOL and DCEC languages, including nested positions,
+quantifiers and event terms. In a two-agent example, accidental capture
+makes a true statement false. The modal compiler can specialize a
+quantified proposal while retaining applicability, class membership
+and the selected reading. A concrete first-order model proof discharges
+the argument conditions. Two Lean 4.34.1 builds checked 944 named
+declarations each with empty reported axiom dependencies. No identity,
+scope, mental state or reviewed meaning was supplied. A next step is to
+represent an explicit mental condition on a quantified agent and check
+the inverse independently of the source.
+
 ## Bind agents and times inside quantified DCEC formulas
 
 The [typed DCEC language](guides/uscode_source_coordinates.md#write-a-quantified-cognitive-rule-in-lean)
