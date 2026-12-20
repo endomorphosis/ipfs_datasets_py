@@ -1974,6 +1974,11 @@ def _compare_reviewed_retention(before, after, **pins):
 
 @pytest.fixture(scope="module")
 def reviewed_source_contrast_controls():
+    return _saved_reviewed_source_contrast_controls()
+
+
+def _saved_reviewed_source_contrast_controls(*, current=None, edit_outputs=None,
+                                             outcomes=("complete", "incomplete", "invalid")):
     """Saved fictional wire controls, with admission through the existing signed fixture."""
     from ipfs_datasets_py.logic.autoformal.training_cycle_inputs import prepare_reviewed_decoder_generation_inputs
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_evaluation_cache import _canonical_json
@@ -1981,12 +1986,14 @@ def reviewed_source_contrast_controls():
         _CompleteReviewedByteTokenizer,
     )
 
-    _, _, _, _, rows, _, options = _producer_public_mixed_case()
+    _, _, _, _, rows, _, options = _producer_public_mixed_case(current=current)
     model = {"path": "fictional-model", "sha256": "2" * 64, "bytes": 1}
     optimizer = {"path": "fictional-optimizer", "sha256": "3" * 64, "bytes": 1}
     tokenizer = _CompleteReviewedByteTokenizer()
     bos, eos = tokenizer.bos_token_id, tokenizer.eos_token_id
     exact_outputs = _producer_exact_outputs(rows)
+    if edit_outputs is not None:
+        edit_outputs(rows, exact_outputs)
     max_output_tokens = max(
         len(tokenizer.encode(_canonical_json(output["candidate"]) + "\n")) + 2
         for output in exact_outputs
@@ -2063,7 +2070,7 @@ def reviewed_source_contrast_controls():
         }
         return _recommit_profiled_retention(artifact, offered, prefix="reviewed-decoder-source-producer/v2:")
 
-    return {outcome: make(outcome) for outcome in ("complete", "incomplete", "invalid")}
+    return {outcome: make(outcome) for outcome in outcomes}
 
 
 def _reviewed_source_contrast_arguments(artifact):
@@ -2093,6 +2100,65 @@ def test_reviewed_source_contrast_joins_the_saved_rows_and_retains_unpaired_obse
     assert contrast["rates"]["both_full_nine_payload_exact"] == (right_outcome == "complete")
     assert report["current_admission_replayed"] is report["causal_source_dependence_established"] is False
     assert report["proof_authority"] is report["generator_invoked_by_scorer"] is False
+
+
+@pytest.mark.parametrize("decoded", ["own", "copied", "missing", "competing"])
+def test_reviewed_source_contrast_scores_genuine_same_formula_distinct_governors(decoded):
+    from hashlib import sha256
+
+    from ipfs_datasets_py.logic.autoformal import legal_reviewed_norm_admission_v3 as admission
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_semantic_metrics import _complete_norm_payload_wire
+    from tests.unit.logic.autoformal import test_legal_reviewed_norm_admission_v3 as helper
+
+    case = helper.mixed_base.__wrapped__(admission, None)
+    first, second, alternative = helper._competing_definition_fixture(case)
+    first["parent_unit_ids"] = [alternative["unit_id"]]
+    case["preparation"] = helper.prepare(admission, case)
+    helper.refresh_signed_reviews(case, admission)
+
+    def alter(rows, outputs):
+        right, = (output["candidate"] for row, output in zip(rows, outputs, strict=True)
+                  if row["unit_id"].endswith("/unit-6"))
+        if decoded == "copied":
+            right["definition_uses"][0]["definition_unit_id"] = second["unit_id"]
+        elif decoded == "missing":
+            right["definition_uses"].clear()
+        elif decoded == "competing":
+            right["definition_uses"].append(dict(right["definition_uses"][0], definition_unit_id=second["unit_id"]))
+
+    artifact = _saved_reviewed_source_contrast_controls(current=case, edit_outputs=alter,
+        outcomes=("complete",))["complete"]
+    rows = _producer_payload(artifact)["reference_population"]
+    members = {row["unit_id"].rsplit("/", 1)[-1]: row for row in rows}
+    left, right = members["unit-3"], members["unit-6"]
+    left_ir, right_ir = left["canonical_ir"], right["canonical_ir"]
+    assert left_ir["typed_expression"] == right_ir["typed_expression"]
+    assert left_ir["argument_roles"] == right_ir["argument_roles"]
+    assert [use["definition_unit_id"] for use in left_ir["definition_uses"]] == [second["unit_id"]]
+    assert [use["definition_unit_id"] for use in right_ir["definition_uses"]] == [alternative["unit_id"]]
+    pairs = [{"pair_id": "fictional-governing-definition-change", "contrast_kind": "governing_definition_use",
+              "left": {"case_id": left["id"], "source_sha256": _producer_text_digest(left["source_text"])},
+              "right": {"case_id": right["id"], "source_sha256": _producer_text_digest(right["source_text"])}}]
+    report = _producer_owner.evaluate_reviewed_source_contrasts(artifact, pairs,
+        expected_artifact_sha256=stable_digest(artifact.to_dict()),
+        expected_pairs_sha256=sha256(_complete_norm_payload_wire(pairs)).hexdigest())
+    assert report["schema"] == "reviewed-source-contrast-evaluation/v2"
+    assert report["observation_denominator"] == report["observation_outcome_counts"]["complete"] == 6
+    assert report["unpaired_case_ids"] == [row["id"] for row in rows if row not in (left, right)]
+    token_pairs = report["recorded_token_input_pairs"]
+    assert token_pairs["distinct_count"] == 1
+    assert token_pairs["both_follow_typed_contrast_with_distinct_inputs_count"] == 0
+    assert token_pairs["both_follow_governing_definition_contrast_with_distinct_inputs_count"] == (decoded == "own")
+    pair, = report["contrast"]["pairs"]
+    assert pair["right"]["typed_own_match"] is True
+    assert pair["both_follow_governing_definition_contrast"] == (decoded == "own")
+    assert pair["both_full_nine_payload_exact"] == (decoded == "own")
+    assert pair["repeated_governing_definition_binding"] == (decoded == "copied")
+    assert pair["right"]["definition_use_status"] == {
+        "own": "available", "copied": "available", "missing": "missing", "competing": "invalid",
+    }[decoded]
+    assert report["generator_invoked_by_scorer"] is report["causal_source_dependence_established"] is False
+    assert report["heldout_generalization_established"] is report["proof_authority"] is False
 
 
 def test_reviewed_retention_distinguishes_output_limit_and_invalid_generation(reviewed_source_contrast_controls):
@@ -3036,9 +3102,10 @@ def test_reviewed_retention_generic_callback_cannot_change_literal_profile(revie
 
 
 
-def _producer_public_mixed_case(*, operation="heldout_evaluation"):
+def _producer_public_mixed_case(*, operation="heldout_evaluation", current=None):
     from tests.unit.optimizers.logic_theorem_optimizer import test_legal_span_consumer_binding as consumer_helper
-    helper, admission, current, rows, consumer_options = consumer_helper.reviewed_public_mixed_consumer_case(operation=operation)
+    helper, admission, current, rows, consumer_options = consumer_helper.reviewed_public_mixed_consumer_case(
+        operation=operation, current=current)
     binding = _producer_consumer.prepare_reviewed_source_span_consumer_binding_v3(rows, **consumer_options)
     assert binding.receipt()["status"] == "ready"
     options = _producer_bridge_options((binding, rows, consumer_options, None))

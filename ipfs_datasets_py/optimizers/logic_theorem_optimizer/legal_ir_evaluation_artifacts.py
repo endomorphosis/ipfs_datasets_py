@@ -2510,7 +2510,8 @@ def evaluate_reviewed_source_contrasts(artifact, pairs, *, expected_artifact_sha
     SHA256 of its exact saved UTF-8 source text. The full observed population
     remains visible alongside the selected pair denominator. Report payload
     facets over that full population and compare the selected pairs' saved
-    source-token commitments. This replays historical observations without
+    source-token commitments. Independently declared governing-definition
+    pairs have their own counts. This replays historical observations without
     tokenizing the inputs again or dispatching any producer.
     """
     from hashlib import sha256
@@ -2583,17 +2584,18 @@ def evaluate_reviewed_source_contrasts(artifact, pairs, *, expected_artifact_sha
     token_digests = {row["id"]: row["source_token_ids_sha256"]
                      for row in generation["input_receipt"]["row_commitments"]}
     token_pairs = []
-    distinct_count = distinct_typed_match_count = 0
+    distinct_count = distinct_typed_match_count = distinct_definition_match_count = 0
     for pair in contrast["pairs"]:
         left = token_digests[pair["left"]["case_id"]]
         right = token_digests[pair["right"]["case_id"]]
         distinct = left != right
         distinct_count += distinct
         distinct_typed_match_count += distinct and pair["both_follow_typed_contrast"]
+        distinct_definition_match_count += distinct and pair.get("both_follow_governing_definition_contrast", False)
         token_pairs.append({"pair_id": pair["pair_id"], "left_source_token_ids_sha256": left,
                             "right_source_token_ids_sha256": right, "recorded_source_token_ids_distinct": distinct})
     facets = replay["before_complete_norm_scores"]
-    return {
+    result = {
         "schema": "reviewed-source-contrast-evaluation/v1",
         "scope": "saved_source_only_observation_and_declared_typed_contrasts",
         "artifact_sha256": expected_artifact_sha256,
@@ -2623,6 +2625,13 @@ def evaluate_reviewed_source_contrasts(artifact, pairs, *, expected_artifact_sha
         "heldout_generalization_established": False,
         "proof_authority": False,
     }
+    if "governing_definition_use" in contrast:
+        result.update(schema="reviewed-source-contrast-evaluation/v2",
+            scope="saved_source_only_observation_and_declared_typed_and_governing_definition_contrasts")
+        result["recorded_token_input_pairs"][
+            "both_follow_governing_definition_contrast_with_distinct_inputs_count"
+        ] = distinct_definition_match_count
+    return result
 
 
 __all__ += ["evaluate_reviewed_source_contrasts"]

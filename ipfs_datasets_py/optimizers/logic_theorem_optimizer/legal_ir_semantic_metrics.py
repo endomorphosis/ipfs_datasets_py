@@ -4400,6 +4400,48 @@ __all__ += ["CANONICAL_TYPED_STRUCTURE_PROFILE", "COMPLETE_NORM_TYPED_STRUCTURE_
 
 
 COMPLETE_NORM_SOURCE_CONTRAST_METRICS_SCHEMA = "complete-norm-source-contrast-metrics/v1"
+_GOVERNING_DEFINITION_CONTRAST = "governing_definition_use"
+
+
+def _local_governing_definition_bindings(payload):
+    """Project declared governors after checking their entire local predicate inventory."""
+    uses = payload["definition_uses"]
+    if not uses:
+        return ()
+    if len(uses) > 64 or len({use["use_unit_id"] for use in uses}) != 1:
+        return None
+
+    paths = {use["defined_predicate"]: [] for use in uses}
+    roles = {row["symbol"]: row["roles"] for row in payload["argument_roles"]}
+    if paths.keys() - roles.keys():
+        return None
+    pending = [("/root", payload["typed_expression"]["root"])]
+    while pending:
+        path, node = pending.pop()
+        if node["kind"] == "predicate" and node["symbol"] in paths:
+            symbol = node["symbol"]
+            if len(roles[symbol]) != len(node["arguments"]):
+                return None
+            paths[symbol].append(path)
+        children = [(f"{path}/arguments/{index}", child) for index, child in enumerate(node["arguments"])]
+        if node.get("extension") is not None:
+            children.extend((f"{path}/extension/children/{index}", child)
+                            for index, child in enumerate(node["extension"]["children"]))
+        pending.extend(reversed(children))
+
+    bindings, definitions = {}, set()
+    for use in uses:
+        symbol, definition = use["defined_predicate"], use["definition_unit_id"]
+        if (use["applicability"] != "governing"
+                or use["interpretation_id"] != payload["interpretation_id"]
+                or use["use_occurrence_cid"] != payload["source_binding"]["occurrence_cid"]
+                or definition == use["use_unit_id"]
+                or symbol in bindings or definition in definitions
+                or use["target_typed_paths"] != paths[symbol]):
+            return None
+        bindings[symbol] = (tuple(paths[symbol]), definition)
+        definitions.add(definition)
+    return tuple((symbol, *bindings[symbol]) for symbol in sorted(bindings))
 
 
 def score_complete_norm_source_contrasts(examples, pairs, *,
@@ -4415,10 +4457,13 @@ def score_complete_norm_source_contrasts(examples, pairs, *,
 
     A structural contrast requires different alpha-canonical formula roots or
     argument roles under the same legal and expression profiles. Typed matches
-    also require the corresponding signature declarations. Full-nine literal
-    equality is reported separately. Incomplete and invalid outputs keep their
-    original pairs in the denominator. The scorer neither authenticates actual
-    source bytes or a producer nor establishes causal or legal fidelity.
+    also require the corresponding signature declarations. An independently
+    pinned contrast_kind="governing_definition_use" keeps the typed structure,
+    assumptions and governed predicate sites fixed and changes the declared
+    definition unit. Each kind has its own denominator. Full-nine literal
+    equality and incomplete or invalid outcomes remain visible. The definition
+    comparison checks bindings. It does not resolve definition bodies or
+    establish legal applicability, source authenticity or causal fidelity.
     """
     if (type(examples) not in (list, tuple) or type(pairs) not in (list, tuple)
             or not 1 <= len(pairs) <= 2048 or len(examples) != 2 * len(pairs)):
@@ -4450,9 +4495,11 @@ def score_complete_norm_source_contrasts(examples, pairs, *,
 
     covered, pair_ids = set(), set()
     for group in groups:
-        if (type(group) is not dict or set(group) != {"pair_id", "left", "right"}
+        if (type(group) is not dict or set(group) - {"contrast_kind"} != {"pair_id", "left", "right"}
                 or not text(group["pair_id"]) or group["pair_id"] in pair_ids):
             raise ValueError("unique ordered source contrast pair required")
+        if "contrast_kind" in group and group["contrast_kind"] != _GOVERNING_DEFINITION_CONTRAST:
+            raise ValueError("unsupported source contrast kind")
         pair_ids.add(group["pair_id"])
         for member in (group["left"], group["right"]):
             if (type(member) is not dict or set(member) != {"case_id", "source_sha256"}
@@ -4502,7 +4549,18 @@ def score_complete_norm_source_contrasts(examples, pairs, *,
         left, right = selected[left_id], selected[right_id]
         reference_left = projection(left["reference"])
         reference_right = projection(right["reference"])
-        if (reference_left is None or reference_right is None
+        definition_contrast = group.get("contrast_kind") == _GOVERNING_DEFINITION_CONTRAST
+        if definition_contrast:
+            left_binding = _local_governing_definition_bindings(left["reference"]) if reference_left is not None else None
+            right_binding = _local_governing_definition_bindings(right["reference"]) if reference_right is not None else None
+            if (reference_left is None or reference_left != reference_right
+                    or _complete_norm_payload_wire(left["reference"]["assumptions"]) !=
+                        _complete_norm_payload_wire(right["reference"]["assumptions"])
+                    or not left_binding or not right_binding or left_binding == right_binding
+                    or tuple(item[:2] for item in left_binding) != tuple(item[:2] for item in right_binding)):
+                raise ValueError("governing definition contrast requires the same formula, roles, signature, "
+                                 "assumptions and governed sites with distinct local governors")
+        elif (reference_left is None or reference_right is None
                 or reference_left[0] != reference_right[0] or reference_left[1] == reference_right[1]):
             raise ValueError("contrast references need a distinct canonical formula or ordered roles under the same profiles")
 
@@ -4513,18 +4571,53 @@ def score_complete_norm_source_contrasts(examples, pairs, *,
         left_cross = candidate_left == reference_right
         right_cross = candidate_right == reference_left
         both = candidate_left is not None and candidate_right is not None
-        details.append({
+        detail = {
             "pair_id": group["pair_id"],
             "left": {"case_id": left_id, "outcome": left["outcome"], "typed_own_match": left_own,
                      "typed_cross_match": left_cross, "full_nine_payload_exact": literal[left_id]},
             "right": {"case_id": right_id, "outcome": right["outcome"], "typed_own_match": right_own,
                       "typed_cross_match": right_cross, "full_nine_payload_exact": literal[right_id]},
             "both_typed_candidates_available": both,
-            "both_follow_typed_contrast": left_own and right_own,
+            "both_follow_typed_contrast": not definition_contrast and left_own and right_own,
             "both_full_nine_payload_exact": literal[left_id] and literal[right_id],
-            "swapped_typed_targets": left_cross and right_cross,
-            "repeated_typed_output": both and candidate_left[:2] == candidate_right[:2],
-        })
+            "swapped_typed_targets": not definition_contrast and left_cross and right_cross,
+            "repeated_typed_output": not definition_contrast and both and candidate_left[:2] == candidate_right[:2],
+        }
+        if definition_contrast:
+            observed = []
+            for side, row, typed_own, own, other in (
+                ("left", left, left_own, left_binding, right_binding),
+                ("right", right, right_own, right_binding, left_binding),
+            ):
+                candidate = row["candidate"]
+                canonical_candidate = row["case_id"] in canonical
+                binding = _local_governing_definition_bindings(candidate) if canonical_candidate else None
+                if not canonical_candidate:
+                    status = "not_measured"
+                elif binding is None:
+                    status = "invalid"
+                else:
+                    status = "available" if binding else "missing"
+                same_formula_and_assumptions = typed_own and (
+                    _complete_norm_payload_wire(candidate["assumptions"]) ==
+                    _complete_norm_payload_wire(row["reference"]["assumptions"]))
+                detail[side].update(
+                    definition_use_status=status,
+                    definition_use_own_match=same_formula_and_assumptions and binding == own,
+                    definition_use_cross_match=same_formula_and_assumptions and binding == other,
+                )
+                observed.append(binding)
+            left_observed, right_observed = observed
+            detail.update(
+                contrast_kind=_GOVERNING_DEFINITION_CONTRAST,
+                both_definition_bindings_observed=left_observed is not None and right_observed is not None,
+                both_follow_governing_definition_contrast=all(
+                    detail[side]["definition_use_own_match"] for side in ("left", "right")),
+                swapped_governing_definition_targets=all(
+                    detail[side]["definition_use_cross_match"] for side in ("left", "right")),
+                repeated_governing_definition_binding=bool(left_observed) and left_observed == right_observed,
+            )
+        details.append(detail)
     if (_complete_norm_payload_wire(rows) != rows_wire
             or _complete_norm_payload_wire(groups) != pairs_wire
             or _complete_norm_payload_wire(_complete_norm_payload_copy(list(examples))) != rows_wire
@@ -4533,12 +4626,14 @@ def score_complete_norm_source_contrasts(examples, pairs, *,
 
     metrics = ("both_typed_candidates_available", "both_follow_typed_contrast",
                "both_full_nine_payload_exact", "swapped_typed_targets", "repeated_typed_output")
-    counts = {name: sum(pair[name] for pair in details) for name in metrics}
-    return {
+    typed_pairs = [pair for pair in details if "contrast_kind" not in pair]
+    definition_pairs = [pair for pair in details if "contrast_kind" in pair]
+    counts = {name: sum(pair[name] for pair in typed_pairs) for name in metrics}
+    result = {
         "schema": COMPLETE_NORM_SOURCE_CONTRAST_METRICS_SCHEMA,
         "scope": "paired_canonical_typed_structure_and_separate_exact_payload_only",
         "example_count": len(rows), "pair_denominator": len(groups), "counts": counts,
-        "rates": {name: count / len(groups) for name, count in counts.items()},
+        "rates": {name: count / len(typed_pairs) if typed_pairs else None for name, count in counts.items()},
         "input_commitments": {"examples_sha256": expected_examples_sha256, "pairs_sha256": expected_pairs_sha256},
         "pairs": details,
         "source_fingerprints_are_caller_declared": True,
@@ -4547,6 +4642,22 @@ def score_complete_norm_source_contrasts(examples, pairs, *,
         "legal_admission_or_proof_authority": False, "semantic_equivalence_proved": False,
         "source_fidelity_proved": False, "generator_invoked_by_scorer": False,
     }
+    if definition_pairs:
+        definition_metrics = ("both_definition_bindings_observed", "both_follow_governing_definition_contrast",
+                              "both_full_nine_payload_exact", "swapped_governing_definition_targets",
+                              "repeated_governing_definition_binding")
+        definition_counts = {name: sum(pair[name] for pair in definition_pairs) for name in definition_metrics}
+        result.update(
+            schema="complete-norm-source-contrast-metrics/v2",
+            scope="paired_canonical_typed_structure_and_declared_definition_bindings_with_separate_exact_payload",
+            typed_pair_denominator=len(typed_pairs),
+            governing_definition_use={
+                "pair_denominator": len(definition_pairs), "counts": definition_counts,
+                "rates": {name: count / len(definition_pairs) for name, count in definition_counts.items()},
+            },
+            governing_definition_meaning_verified=False,
+        )
+    return result
 
 
 __all__ += ["COMPLETE_NORM_SOURCE_CONTRAST_METRICS_SCHEMA", "score_complete_norm_source_contrasts"]

@@ -1183,6 +1183,168 @@ def test_complete_source_contrast_refuses_changes_against_independently_pinned_i
         owner.score_complete_norm_source_contrasts(examples, pairs, **pins)
 
 
+def _governing_definition_contrast(*, single_site=False):
+    from ipfs_datasets_py.logic.syntax_core.ast import TypedExpression, mk_and, mk_predicate
+    from ipfs_datasets_py.logic.syntax_core.signatures import propositional_signature
+
+    owner, examples, pairs = _source_contrast_fixture()
+    pairs[0]["contrast_kind"] = "governing_definition_use"
+    root = mk_predicate("fixture:left", "P")
+    paths = ["/root"]
+    if not single_site:
+        root = mk_and("fixture:and", root, mk_predicate("fixture:right", "P"))
+        paths = ["/root/arguments/0", "/root/arguments/1"]
+    signature = propositional_signature("fixture:definition-signature", ("P", "Q"))
+    wire = TypedExpression(expression_id="fixture:definition-contrast", root=root, signature=signature).to_dict()
+    for row in examples:
+        side = row["case_id"]
+        target = row["reference"]
+        target["typed_expression"] = deepcopy(wire)
+        target["argument_roles"] = [{"symbol": "P", "roles": []}]
+        target["source_binding"]["occurrence_cid"] = side
+        target["definition_uses"][0].update(definition_unit_id="definition:" + side,
+            defined_predicate="P", use_unit_id=side, use_occurrence_cid=side,
+            target_typed_paths=list(paths))
+        row["candidate"] = deepcopy(target)
+    return owner, examples, pairs
+
+
+@pytest.mark.parametrize("single_site", [False, True])
+def test_definition_contrast_measures_scope_with_same_formula(single_site):
+    owner, rows, pairs = _governing_definition_contrast(single_site=single_site)
+    original = deepcopy(rows)
+    report = _score_source_contrasts(owner, rows, pairs)
+    pair, = report["pairs"]
+    assert report["schema"] == "complete-norm-source-contrast-metrics/v2"
+    assert rows == original
+    assert report["pair_denominator"] == 1 and report["typed_pair_denominator"] == 0
+    assert all(value is None for value in report["rates"].values())
+    assert report["governing_definition_use"]["counts"] == {
+        "both_definition_bindings_observed": 1, "both_follow_governing_definition_contrast": 1,
+        "both_full_nine_payload_exact": 1, "swapped_governing_definition_targets": 0,
+        "repeated_governing_definition_binding": 0,
+    }
+    assert pair["left"]["typed_own_match"] is pair["right"]["typed_own_match"] is True
+    assert pair["both_follow_typed_contrast"] is pair["swapped_typed_targets"] is False
+    assert pair["left"]["definition_use_own_match"] is pair["right"]["definition_use_own_match"] is True
+    assert report["governing_definition_meaning_verified"] is report["legal_admission_or_proof_authority"] is False
+
+
+@pytest.mark.parametrize(("change", "status"), [
+    ("copied", "available"), ("swapped", "available"), ("wrong-id", "available"),
+    ("missing", "missing"), ("partial", "invalid"), ("reversed", "invalid"),
+    ("wrong-symbol", "invalid"), ("competing", "invalid"), ("nonlocal", "invalid"),
+    ("non-governing", "invalid"), ("self-reference", "invalid"),
+    ("wrong-interpretation", "invalid"), ("abstained", "not_measured"),
+])
+def test_definition_contrast_detects_missing_copied_and_conflicting_governors(change, status):
+    owner, rows, pairs = _governing_definition_contrast()
+    left, right = (row["candidate"]["definition_uses"][0] for row in rows)
+    if change in {"copied", "swapped"}:
+        right["definition_unit_id"] = rows[0]["reference"]["definition_uses"][0]["definition_unit_id"]
+        if change == "swapped":
+            left["definition_unit_id"] = rows[1]["reference"]["definition_uses"][0]["definition_unit_id"]
+    elif change == "wrong-id":
+        right["definition_unit_id"] = "definition:unrelated"
+    elif change == "missing":
+        rows[1]["candidate"]["definition_uses"].clear()
+    elif change == "partial":
+        right["target_typed_paths"].pop()
+    elif change == "reversed":
+        right["target_typed_paths"].reverse()
+    elif change == "wrong-symbol":
+        right["defined_predicate"] = "Q"
+    elif change == "competing":
+        rows[1]["candidate"]["definition_uses"].append(dict(right, definition_unit_id="definition:third"))
+    elif change == "nonlocal":
+        right["use_occurrence_cid"] = "other-source"
+    elif change == "non-governing":
+        right["applicability"] = "persuasive"
+    elif change == "self-reference":
+        right["definition_unit_id"] = right["use_unit_id"]
+    elif change == "wrong-interpretation":
+        right["interpretation_id"] = "another-reading"
+    else:
+        rows[1].update(outcome="abstained", candidate=None)
+
+    report = _score_source_contrasts(owner, rows, pairs)
+    pair, = report["pairs"]
+    assert report["governing_definition_use"]["pair_denominator"] == 1
+    assert report["governing_definition_use"]["rates"]["both_follow_governing_definition_contrast"] == 0
+    assert pair["right"]["definition_use_status"] == status
+    assert not pair["right"]["definition_use_own_match"]
+    assert pair["right"]["typed_own_match"] == (change != "abstained")
+    assert pair["swapped_governing_definition_targets"] == (change == "swapped")
+    assert pair["repeated_governing_definition_binding"] == (change == "copied")
+    assert not pair["both_full_nine_payload_exact"]
+
+
+@pytest.mark.parametrize("change", [
+    "same-governor", "absent-reference", "wrong-formula", "roles", "assumptions",
+    "missing-role-map", "role-arity",
+])
+def test_definition_contrast_refuses_unisolated_or_undefined_reference_changes(change):
+    owner, rows, pairs = _governing_definition_contrast()
+    left, right = (row["reference"] for row in rows)
+    if change == "same-governor":
+        right["definition_uses"][0].update(definition_unit_id=left["definition_uses"][0]["definition_unit_id"],
+            evidence_refs=[{"artifact_id": "different-evidence", "sha256": "b" * 64}])
+    elif change == "absent-reference":
+        right["definition_uses"].clear()
+    elif change == "wrong-formula":
+        right["typed_expression"] = _canonical_typed_norm_fixture("Q")["typed_expression"]
+    elif change == "roles":
+        right["argument_roles"][0]["roles"] = ["actor"]
+    elif change in {"missing-role-map", "role-arity"}:
+        for row in rows:
+            roles = [] if change == "missing-role-map" else [{"symbol": "P", "roles": ["actor"]}]
+            row["reference"]["argument_roles"] = roles
+            row["candidate"]["argument_roles"] = deepcopy(roles)
+    else:
+        right["assumptions"] = ["unmatched premise"]
+    with pytest.raises(ValueError, match="governing definition contrast"):
+        _score_source_contrasts(owner, rows, pairs)
+
+
+def test_definition_contrast_retains_separate_typed_denominator_and_independent_result():
+    import hashlib
+
+    owner, rows, pairs = _governing_definition_contrast()
+    _, typed_rows, typed_pairs = _source_contrast_fixture()
+    for row in typed_rows:
+        side = row["case_id"]
+        row.update(case_id="typed-" + side, source_sha256=hashlib.sha256(side.encode()).hexdigest())
+        typed_pairs[0][side] = {key: row[key] for key in ("case_id", "source_sha256")}
+    typed_pairs[0]["pair_id"] = "legacy-structure"
+
+    # These contextual labels change exact payload equality without changing a
+    # declared local binding or its formula.
+    candidate = rows[1]["candidate"]
+    candidate["interpretation_id"] = candidate["definition_uses"][0]["interpretation_id"] = "renamed"
+    candidate["definition_uses"][0]["evidence_refs"] = [{"artifact_id": "different", "sha256": "c" * 64}]
+    report = _score_source_contrasts(owner, rows + typed_rows, pairs + typed_pairs)
+    assert report["pair_denominator"] == 2 and report["typed_pair_denominator"] == 1
+    assert report["rates"]["both_follow_typed_contrast"] == 1
+    assert report["rates"]["both_full_nine_payload_exact"] == 1
+    assert report["governing_definition_use"]["pair_denominator"] == 1
+    assert report["governing_definition_use"]["rates"]["both_follow_governing_definition_contrast"] == 1
+    assert report["governing_definition_use"]["rates"]["both_full_nine_payload_exact"] == 0
+    assert "contrast_kind" not in report["pairs"][1]
+
+
+def test_definition_contrast_requires_supported_independently_pinned_pair_kind():
+    owner, rows, pairs = _governing_definition_contrast()
+    pins = _source_contrast_pins(owner, rows, pairs)
+    pairs[0]["contrast_kind"] = "caller-invented"
+    with pytest.raises(ValueError, match="independent source contrast input commitment differs"):
+        owner.score_complete_norm_source_contrasts(rows, pairs, **pins)
+    with pytest.raises(ValueError, match="unsupported source contrast kind"):
+        _score_source_contrasts(owner, rows, pairs)
+    del pairs[0]["contrast_kind"]
+    with pytest.raises(ValueError, match="distinct canonical formula"):
+        _score_source_contrasts(owner, rows, pairs)
+
+
 def test_complete_norm_typed_structure_positive_is_not_proof_or_semantics():
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics as owner
     report = owner.evaluate_complete_norm_typed_structure([_canonical_typed_norm_case()])
