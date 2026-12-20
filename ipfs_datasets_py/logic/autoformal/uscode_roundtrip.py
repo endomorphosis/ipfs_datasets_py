@@ -186,7 +186,7 @@ def request_for_rule(text, rule, *, identity):
     from . import legal_source_family_bridge as bridge
 
     _controlled(rule)
-    match = _CLAUSE.fullmatch(text)
+    match, _ = _ground_surface(text)
     require(match and _MODES[match["modality"]] == rule.modality
             and all(match[k] == getattr(rule, k) for k in ("actor", "action", "object")),
             "predicted force or argument does not bind the full source")

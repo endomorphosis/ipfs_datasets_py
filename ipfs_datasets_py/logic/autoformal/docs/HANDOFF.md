@@ -1,5 +1,20 @@
 # Current handoff
 
+## Verify the sentence before projecting a ground term
+
+The [ground projection checks](guides/uscode_source_coordinates.md#bind-ground-projections-to-the-original-sentence)
+now reject a changed sentence under its old digest, a non-Boolean end
+marker and modal or dependent wording embedded in a quoted argument.
+All ten false accepts were reproduced before the fix. Across both owning
+modules, 721 software cases and seven separately selected installed Lean
+cases passed. All 84 prior weak predictions reproduced the same requests.
+The portable archive has a different digest from the original training
+evidence. Selecting it for replay was refused. The original pin passed.
+
+The decoder's polarity and argument errors on the fictional set remain
+in the scores. The controlled parser and the ground compilation tests
+confer no statutory review.
+
 ## Check signed reports without asserting legal events
 
 The [report history option](guides/uscode_source_coordinates.md#compare-each-report-with-an-event-history)
