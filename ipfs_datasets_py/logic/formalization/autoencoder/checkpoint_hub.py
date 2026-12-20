@@ -2021,6 +2021,213 @@ def _passage_reader(directory, member, fetch, download):
     return root, tables, books, ensure
 
 
+_DEFINITION_USES = "7f4cd3364692d6cca359f52d1c94f29f66c995fad330ef65e3f22b9978c0502c"
+_DEFINITION_USES_SIZE = 64582
+_DEFINITION_USES_REVISION = "67f34a513f03bcbe4d11e95dfa850e38332584ed"
+
+
+def _activation_witness(rows, group, *, mode, facts, active):
+    """Explain a single stored probe. Indices follow the source-bound candidate order."""
+    heads = group["heads"]
+    n = len(heads)
+    _require(1 <= n <= 12 and mode in ("independent", "endpoint", "phrase"), "unknown body assumption")
+    _require(
+        all(type(mask) is str and len(mask) == n and not set(mask) - set("01") for mask in (facts, active)),
+        "give one 0 or 1 per candidate for facts and activity",
+    )
+    ties = {}
+    if mode != "independent":
+        for h, bit in zip(heads, facts, strict=True):
+            key = h["terminal" if mode == "endpoint" else "body"]
+            _require(ties.setdefault(key, bit) == bit, "incompatible facts for the selected ties")
+    key = f"C\t{group['profile']}\t{mode}\t{facts}\t".encode()
+    matched = [(i, raw) for i, raw in enumerate(rows.splitlines(), 1) if raw.startswith(key)]
+    _require(len(matched) == 1, "unknown or duplicate assumption row")
+    line, raw = matched[0]
+    *_, signs, tag, cells = raw.decode("ascii").split("\t")
+    _require(
+        len(signs) == n and len(cells) == 1 << n and cells[0] == "o" and cells[-1] == tag[:1],
+        "invalid response width",
+    )
+    offset = int(active[::-1], 2)
+    must, forbid = [], []
+    for i, (head, body, sign) in enumerate(zip(heads, facts, signs, strict=True)):
+        direction = head["direction"]
+        values = {"equivalence": "-+", "inclusion": "?+", "exclusion": "?-"}
+        _require(direction in values and values[direction][int(body)] == sign, "changed directional response")
+        if active[i] == "1":
+            if sign == "+":
+                must.append(i)
+            if sign == "-":
+                forbid.append(i)
+    conflicts = [[heads[i]["sequence"], heads[j]["sequence"]] for i in must for j in forbid]
+    same = [
+        [heads[i]["sequence"], heads[j]["sequence"]]
+        for i in must
+        for j in forbid
+        if heads[i]["scope"] == heads[j]["scope"]
+    ]
+    code = "s" if same else "b" if conflicts else "p" if must else "n" if forbid else "o"
+    _require(cells[offset] == code, "activation differs from conditional membership")
+    outcomes = {"o": "open", "p": "positive", "n": "negative", "b": "bridge", "s": "same"}
+    return dict(
+        mode=mode,
+        facts=facts,
+        active=active,
+        mask_offset=offset,
+        line=line,
+        cell=code,
+        outcome=outcomes[code],
+        shared_possible=not conflicts,
+        per_scope_possible=not same,
+        opposite_pairs=conflicts,
+        same_scope_pairs=same,
+        required_true=[heads[i]["sequence"] for i in must],
+        required_false=[heads[i]["sequence"] for i in forbid],
+        meaning_selected=False,
+        source_conflict_asserted=False,
+    )
+
+
+def read_definition_uses(
+    directory, identifier, *, span=None, facts=None, active=None, mode=None, fetch=False, download=None
+):
+    """Read every mention in a part, or query one half-open block-relative character span.
+
+    Both bit strings use the displayed candidate order, first candidate first.
+    No facts, scope activations or missing directions are supplied implicitly.
+    A finite outcome concerns only the listed heads. It never settles a gap.
+    """
+    from io import BytesIO
+
+    member = _effect_address(identifier)
+    probing = any(x is not None for x in (mode, facts, active))
+    _require(
+        type(fetch) is bool
+        and (
+            span is None
+            or (
+                type(span) in (list, tuple)
+                and len(span) == 2
+                and all(type(x) is int for x in span)
+                and 0 <= span[0] < span[1]
+            )
+        ),
+        "expected two integer character offsets",
+    )
+    _require(
+        not probing or (span is not None and all(type(x) is str for x in (mode, facts, active))),
+        "choose one span and supply mode, facts and active together",
+    )
+    base = "definitions/v1/uses"
+    root, get = _paired_fetcher(directory, not fetch, download)
+
+    def ensure(k, digest, size):
+        if fetch:
+            get(k, dict(kind="dataset", revision=_DEFINITION_USES_REVISION, sha256=digest, bytes=size))
+
+    def read(k, pin, amount):
+        name = base + "/" + k
+        ensure(name, pin, amount)
+        data = _group_bytes(root / name, pin)
+        _require(len(data) == amount, "different use file length")
+        return data
+
+    manifest = json.loads(read("files.json", _DEFINITION_USES, _DEFINITION_USES_SIZE))
+    _require(
+        manifest["schema"] == "uslm-definition-uses/v1"
+        and manifest["release"] == "119-102"
+        and member in manifest["books"]
+        and manifest["passages_sha256"] == _DEFINITION_CONTEXT_PASSAGES
+        and manifest["meaning_selected"]
+        is manifest["source_conflict_asserted"]
+        is manifest["training_allowed"]
+        is manifest["credited_as_complete_clause"]
+        is False,
+        "different definition use release",
+    )
+
+    def file(k):
+        entry = manifest["files"][k]
+        return read(k, entry["sha256"], entry["bytes"])
+
+    tables, books = _passage_tables(root, member, ensure, through=manifest["passages_sha256"])
+    _require(books == manifest["books_sha256"], "different use book")
+    first, *rest = [_passage_part(root / name, member, pins, identifier) for name, _, pins in tables]
+    (folder, pin, _), selected = _passage_choice(tables, first, rest)
+    _, block, offset = identifier.split(":")
+    lo, hi = int(offset), int(selected["stop"])
+    _require(span is None or lo <= span[0] < span[1] <= hi, "span outside source part")
+    stream = BytesIO(file("mentions/" + member + ".tsv"))
+    cols = manifest["columns"]
+    _require(stream.readline() == ("\t".join(cols) + "\n").encode(), "different use columns")
+    prefix = f"{member}\t{block}\t".encode()
+    uses = []
+    needed = set()
+    for raw in stream:
+        if not raw.startswith(prefix):
+            continue
+        hit = dict(zip(cols, raw.decode().removesuffix("\n").split("\t"), strict=True))
+        if hit["offset"] != offset:
+            continue
+        bounds = [int(hit["lo"]), int(hit["hi"])]
+        if span is not None and bounds != list(span):
+            continue
+        _require(
+            lo <= bounds[0] < bounds[1] <= hi
+            and hit["passage"] == selected["status"]
+            and len(hit["word"]) == bounds[1] - bounds[0]
+            and int(hit["byte_end"]) - int(hit["byte_start"]) == len(hit["word"].encode()),
+            "different use coordinates",
+        )
+        for key in ("located", "direction_open", "location_open"):
+            hit[key] = [] if hit[key] == "-" else list(map(int, hit[key].split(",")))
+        hit["span"] = bounds
+        if hit["result"] == "query":
+            needed.add(int(hit["set"]))
+        uses.append(hit)
+    _require(span is None or len(uses) == 1, "no unique indexed mention with that span")
+    groups = {}
+    if needed:
+        for row in map(json.loads, BytesIO(file("sets/" + member + ".jsonl"))):
+            k = row["index"]
+            if k in needed:
+                _require(
+                    k not in groups
+                    and row["member"] == member
+                    and row["meaning_selected"] is row["whole_scope_checked"] is False,
+                    "invalid candidate set",
+                )
+                groups[k] = row
+        _require(groups.keys() == needed, "missing use alternatives")
+    for hit in uses:
+        if hit["result"] != "query":
+            _require(not probing, "abstention has no activation result")
+            continue
+        g = groups[int(hit["set"])]
+        _require(
+            g["profile"] == int(hit["profile"])
+            and hit["located"] == [h["sequence"] for h in g["heads"]]
+            and all(h["head"] == hit["word"] for h in g["heads"]),
+            "changed definition candidate order",
+        )
+        hit["group"] = g
+        if probing:
+            hit["probe"] = _activation_witness(file("masks.tsv"), g, mode=mode, facts=facts, active=active)
+            hit["probe"]["additional_unresolved_candidates"] = bool(hit["direction_open"] or hit["location_open"])
+    return dict(
+        id=identifier,
+        manifest_sha256=_DEFINITION_USES,
+        passage=selected,
+        folder=folder,
+        index_sha256=pin,
+        mentions=uses,
+        meaning_selected=False,
+        source_conflict_asserted=False,
+        credited_as_complete_clause=False,
+    )
+
+
 def resolve_passage(directory, identifier, *, record=None, fetch=False, download=None):
     """Find one occurrence across the pinned base and its increments.
 
@@ -2313,6 +2520,11 @@ def _passage_cli(argv):
     p.add_argument("--limit", type=int, help="1 to 100 results for --find (default 10)")
     p.add_argument("--offset", type=int, help="skip this many matching parts for --find")
     p.add_argument("--record", type=int, help="one of the returned JSONL line numbers")
+    p.add_argument("--uses", action="store_true", help="list indexed mentions and every candidate or abstention")
+    p.add_argument("--span", type=int, nargs=2, metavar=("START", "STOP"), help="block-relative character range")
+    p.add_argument("--mode", choices=("independent", "endpoint", "phrase"), help="hypothetical fact ties")
+    p.add_argument("--facts", help="one body truth bit per displayed head")
+    p.add_argument("--active", help="one hypothetical activation bit per displayed head")
     p.add_argument("--lean-out", type=Path, help="create one standalone Lean 4 data file")
     p.add_argument("--text-out", type=Path, help="create the corresponding normalized passage")
     args = p.parse_args(argv)
@@ -2320,6 +2532,15 @@ def _passage_cli(argv):
         outputs = [(f, k) for f,k in ((args.lean_out, "document"), (args.text_out, "text")) if f is not None]
         _require(not outputs or args.record is not None, "choose a record before writing")
         _require(not args.fetch or args.release is not None, "--fetch requires --release")
+        if args.uses:
+            _require(args.id is not None and args.release is not None
+                     and args.record is args.book is args.limit is args.offset is None and not outputs,
+                     "--uses needs --release and --id without extraction")
+            result = read_definition_uses(args.release, args.id, span=args.span, mode=args.mode,
+                                          active=args.active, facts=args.facts, fetch=args.fetch)
+            print(json.dumps(result, sort_keys=True, ensure_ascii=False))
+            return
+        _require(args.span is args.mode is args.active is args.facts is None, "definition options require --uses")
         if args.find is not None:
             _require(args.release is not None and args.book is not None and args.record is None and not outputs,
                      "--find needs --release and --book, select an --id before extraction")

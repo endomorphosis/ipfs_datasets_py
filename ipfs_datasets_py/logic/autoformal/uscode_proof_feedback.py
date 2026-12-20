@@ -1463,6 +1463,271 @@ def definition_prediction_unit(rows, index):
     return dict(module=name, paths=targets, source="".join(code)), joins
 
 
+_ACTIVE_DEFINITION = "USCodeActiveDefinitions"
+
+
+def active_definition_unit(table):
+    """Interpret the original, compiled application controls under all live subsets.
+
+    Locations point into applications.tsv. The new reader gets no expected
+    outcome or mask. It evaluates the imported definition formulas directly.
+    """
+    import re
+    from . import uscode_definitions as defs
+
+    name = _ACTIVE_DEFINITION
+    code = r"""import USCode
+import USCodeApplications
+namespace USCodeActiveDefinitions
+open USCodeMeanings USCodeApplications
+set_option autoImplicit false
+
+def value (d : Direction) (active body head : Bool) : Bool :=
+  !active || match d with
+    | .equivalence => head == body
+    | .exclusion => !body || !head
+    | .inclusion => !body || head
+
+theorem value_exact (d : Direction) (a b h : Bool) :
+    value d a b h = true ↔ Conditional (a = true) d (h = true) (b = true) := by
+  unfold Conditional Means
+  cases d <;> cases a <;> cases b <;> cases h <;> decide
+
+theorem off_free (d : Direction) (b h : Bool) : value d false b h = true := rfl
+
+theorem any_single (d : Direction) (a b : Bool) : ∃ h, value d a b h = true := by
+  cases d <;> cases a <;> cases b <;> first | exact ⟨false,rfl⟩ | exact ⟨true,rfl⟩
+
+variable {I S : Type} (d : I → Direction) (a b : I → Bool)
+def permits (i : I) (h : Bool) : Prop := value (d i) (a i) (b i) h = true
+
+theorem shared_cases {i j : I} (opposite : Oppose (permits d a b) i j) :
+    ¬ Shared (permits d a b) := noJointByCases i j opposite
+
+theorem shared_location {i j : I} (opposite : Oppose (permits d a b) i j) :
+    ¬ Shared (permits d a b) := noJointByLocation i j opposite
+
+theorem minimal_pair {i j : I} (opposite : Oppose (permits d a b) i j) :
+    i ≠ j ∧ (∃ h, permits d a b i h) ∧ (∃ h, permits d a b j h) ∧
+      ¬ ∃ h, permits d a b i h ∧ permits d a b j h :=
+  minimalCore (fun k => any_single (d k) (a k) (b k)) i j opposite
+
+theorem same_location (s : I → S) {i j : I} (opposite : Oppose (permits d a b) i j)
+    (same : s i = s j) : ¬ PerScope (permits d a b) s :=
+  fun use => oppositeLocations i j opposite use same
+
+theorem both_live {i j : I} (opposite : Oppose (permits d a b) i j) :
+    a i = true ∧ a j = true := by
+  constructor
+  · cases h : a i
+    · exact (opposite.1 (show value _ (a i) _ false = true from
+        h.symm ▸ off_free (d i) (b i) false)).elim
+    · rfl
+  · cases h : a j
+    · exact (opposite.2 (show value _ (a j) _ true = true from
+        h.symm ▸ off_free (d j) (b j) true)).elim
+    · rfl
+
+theorem shared_exact (dec : Decidable (∀ i, permits d a b i false)) :
+    Shared (permits d a b) ↔ ∀ i j, ¬ Oppose (permits d a b) i j :=
+  ⟨fun common _ _ h => shared_cases d a b h common,
+    fun ok => commonCriterion ok dec (fun i h => inferInstanceAs (Decidable (value (d i) (a i) (b i) h = true)))⟩
+
+theorem local_exact (s : I → S)
+    (dec : ∀ z, Decidable (∀ i, s i = z → permits d a b i false)) :
+    PerScope (permits d a b) s ↔ ∀ i j, s i = s j → ¬ Oppose (permits d a b) i j :=
+  ⟨fun model _ _ eq h => same_location d a b s h eq model,
+    fun ok => scopeCriterion ok dec (fun i h => inferInstanceAs (Decidable (value (d i) (a i) (b i) h = true)))⟩
+"""
+    paths = {name + "." + k: name + ".lean" for k in re.findall(r"^theorem (\w+)", code, re.M)}
+    require(len(paths) == 10, "missing activation theorem")
+    code += "".join("#print axioms " + k + "\n" for k in paths) + "end " + name + "\n"
+    base = defs._application_reader()
+
+    def fragment(start, stop):
+        return base[base.index(start) : base.index(stop)]
+
+    q = (
+        fragment("def binary (", "def tableOf (")
+        + fragment("abbrev Shape :=", "abbrev TermData :=")
+        + fragment("def profileLine (", "def profileKeys (")
+    )
+    driver = r"""import USCodeActiveDefinitions
+open USCodeActiveDefinitions USCodeMeanings USCodeCoordination USCodeAlternatives USCodeLists
+set_option autoImplicit false
+
+structure Live where
+  scope : Nat
+  positive : Bool
+  negative : Bool
+
+def inspect (shape : List (Nat × Nat × Nat × Nat)) (truth : String) : Option (Array Live) := do
+  guard (shape.length == truth.length && 0 < shape.length && shape.length ≤ 12)
+  let mut result := #[]
+  for ((index,scope,_,_),bit) in shape.zip truth.toList do
+    let b ← binary bit
+    let d ← #[Direction.equivalence,.exclusion,.inclusion][index]?
+    let term ← formulas[index]?
+    let y := evaluate (Point b true) term 0
+    let n := evaluate (Point b false) term 0
+    guard ((y || n) && y == value d true b true && n == value d true b false)
+    result := result.push (Live.mk scope (!n) (!y))
+  return result
+
+def cell (xs : Array Live) (mask : Nat) : Char := Id.run do
+  let mut positives := 0
+  let mut negatives := 0
+  for i in [:xs.size] do
+    if mask.testBit i then
+      if let some x := xs[i]? then
+        let bit := 1 <<< x.scope
+        if x.positive then positives := positives ||| bit
+        if x.negative then negatives := negatives ||| bit
+  if positives &&& negatives != 0 then return 's'
+  if positives != 0 && negatives != 0 then return 'b'
+  if positives != 0 then return 'p'
+  if negatives != 0 then return 'n'
+  return 'o'
+
+def main : IO Unit := do
+  IO.FS.withFile "observed.tsv" .write fun output => do
+    let mut shapes : Array Shape := #[]
+    for line in USCodeApplications.data.toSlice.split '\n' do
+      match line.toString.splitOn "\t" with
+      | ["P",pid,desc] =>
+        let some shape := (desc.splitOn ",").mapM profileLine | throw (IO.userError "bad shape")
+        unless pid.toNat? == some shapes.size do throw (IO.userError "bad profile order")
+        shapes := shapes.push shape
+      | ["C",pid,mode,truth] =>
+        let some shape := pid.toNat?.bind (fun n => shapes[n]?) | throw (IO.userError "missing profile")
+        let some old := controlLine shape pid mode truth | throw (IO.userError "failed original application")
+        let some sites := inspect shape truth | throw (IO.userError "different formula")
+        let mut vals := ""
+        for mask in [:(1 <<< sites.size)] do
+          vals := vals.push (cell sites mask)
+        output.putStrLn (old ++ "\t" ++ vals)
+      | ["G",_,_,_,_] => break
+      | _ => throw (IO.userError "bad row")
+""".replace("structure Live where", q + "structure Live where")
+    require(type(table) is bytes and table.endswith(b"\n") and len(table) <= 32 << 20, "invalid activation data")
+    positions = []
+    last = -1
+    # One P row immediately precedes the C rows for each new profile.
+    for i, raw in enumerate(table.splitlines(), 1):
+        tag, pid, mode, body, support, answer, masks = raw.decode("ascii").split("\t")
+        j = int(pid)
+        require(
+            tag == "C"
+            and (j == last + 1 or j == last >= 0)
+            and pid == str(j)
+            and mode in ("independent", "endpoint", "phrase")
+            and 1 <= len(body) <= 12
+            and set(body) <= set("01")
+            and len(support) == len(body)
+            and set(support) <= set("+-?")
+            and answer in ("open", "positive", "negative", "bridge", "same")
+            and len(masks) == 1 << len(body)
+            and set(masks) <= set("opnbs")
+            and masks[0] == "o"
+            and masks[-1] == answer[0],
+            "malformed activation row",
+        )
+        positions.append(i + j + 1)
+        last = j
+    return dict(
+        module=name, source=code, paths=paths, reader=driver, expected=table, message="", locations=positions
+    )
+
+
+def prepare_definition_activations(applications, local_scopes, *, budget, out):
+    """Generate the CUDA predictions separately from the native proof lease."""
+    import time
+    from . import corpus_index as ci, uscode_uslm as u, legal_relational_contrast as contrast
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_cuda as cuda
+    import torch
+
+    out = _effect_destination(out, applications, local_scopes)
+    _, _, summary, controls = ci._active_inputs(applications, local_scopes)
+    start = time.monotonic()
+    data = contrast.application_activation_table(summary["profiles"], controls, budget=budget)
+    elapsed = time.monotonic() - start
+    info = cuda.device_check(torch, torch.device("cuda:0"))
+    budget.check()
+    u._snapshot_write(out / "masks.tsv", data)
+    terms = data.splitlines()
+    receipt = dict(
+        schema="uslm-activation-cuda/v1",
+        application=ci._EFFECT_APPLICATIONS,
+        device=info,
+        table=sha(data),
+        rows=len(terms),
+        cells=sum(len(v.rsplit(b"\t", 1)[-1]) for v in terms),
+        seconds=elapsed,
+        training=False,
+        meaning_selected=False,
+    )
+    u._snapshot_write(out / "receipt.json", wire(receipt))
+    return receipt
+
+
+def _active_prediction(directory, pin):
+    from . import corpus_index as ci, uscode_definitions as d
+    from ...optimizers.logic_theorem_optimizer import uscode_archive_resume as custody
+
+    r = d._pinned_json(custody._canonical(directory / "receipt.json"), pin)
+    tab = custody._canonical(directory / "masks.tsv")
+    require(
+        r["schema"] == "uslm-activation-cuda/v1"
+        and r["application"] == ci._EFFECT_APPLICATIONS
+        and r["device"]["device"] == "cuda:0"
+        and r["meaning_selected"] is r["training"] is False
+        and 0 < tab.stat().st_size <= 32 << 20,
+        "different activation receipt",
+    )
+    data = tab.read_bytes()
+    require(
+        sha(data) == r["table"]
+        and r["rows"] == data.count(b"\n")
+        and r["cells"] == sum(len(line.rsplit(b"\t", 1)[-1]) for line in data.splitlines()),
+        "changed activation data",
+    )
+    return r, active_definition_unit(data)
+
+
+def prove_definition_activations(prediction, *, prediction_sha256, applications, local, out):
+    """Build once and compare every returned mask against the committed CUDA predictions."""
+    from . import corpus_index as ci, uscode_definitions as d, uscode_uslm as u
+    from ...optimizers.logic_theorem_optimizer import uscode_archive_resume as custody
+
+    observed, unit = _active_prediction(prediction, prediction_sha256)
+    app = d._pinned_json(custody._canonical(applications / "receipt.json"), ci._EFFECT_APPLICATIONS)
+    checked = _effect_local(local)
+    inputs = checked["inputs"]
+    pin = sha(inputs["compiled/USCodeApplications.olean"])
+    require(
+        checked["binaries"] == app["binaries"]
+        and pin == app["compiled"]["USCodeApplications.olean"]
+        and app["counts"]["tests"] == observed["rows"],
+        "changed application parent",
+    )
+    out = _effect_destination(out, prediction, applications, local["proof"], local["rebuilt"])
+    build, _ = _check_group_unit(checked, inputs, unit, out / unit["module"])
+    _reopen_effect_unit(out, build, unit, checked["binaries"])
+    require(all(file_sha(Path(k)) == v for k, v in checked["binaries"].items()), "changed activation binaries")
+    receipt = dict(
+        schema="uslm-activation-lean/v1",
+        application=ci._EFFECT_APPLICATIONS,
+        proof=local["proof_sha256"],
+        rebuilt=local["rebuilt_sha256"],
+        parent=pin,
+        prediction=prediction_sha256,
+        build=build,
+        meaning_selected=False,
+    )
+    u._snapshot_write(out / "receipt.json", wire(receipt))
+    return receipt
+
+
 def located_definition_prelude():
     """Extend the common definition semantics with exact orthography and explicit applicability."""
     name = "USCodeLocatedDecoder"

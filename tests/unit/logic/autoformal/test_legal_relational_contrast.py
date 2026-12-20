@@ -1315,6 +1315,50 @@ def _application_controls():
     return c._scope_assignments(c.definition_contexts(records))
 
 
+def test_activation_table_checks_all_modes_before_acceptance(monkeypatch):
+    from types import SimpleNamespace
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_paired_search as search
+    from ipfs_datasets_py.logic.autoformal import (
+        corpus_index as ci,
+        uscode_proof_feedback as fb,
+        uscode_definitions as d,
+    )
+    from io import BytesIO
+
+    torch = pytest.importorskip("torch")
+    controls = _application_controls()
+    shape = ((0, 0, 0, 0), (0, 1, 1, 1))
+    driver, old = bytearray(), bytearray()
+    profiles = d._use_groups(controls, {shape: 0}, driver, old)
+    with pytest.raises(ValueError):
+        c.application_activation_table(profiles, controls, budget=None)
+
+    def run(data, expected=old):
+        return ci._active_profiles(
+            dict(profiles=profiles, counts=dict(tests=12)),
+            controls,
+            fb.active_definition_unit(data),
+            BytesIO(driver),
+            BytesIO(expected),
+        )
+
+    reference = b"".join(
+        line
+        + b"\t"
+        + {b"00": b"onnn", b"01": b"onpb", b"10": b"opnb", b"11": b"oppp"}[line.split(b"\t")[3]]
+        + b"\n"
+        for line in bytes(old).splitlines()
+    )
+    assert all(v["b"] == 2 and sum(v.values()) == 16 for v in run(reference).values())
+    with pytest.raises(ValueError):
+        run(reference, old.replace(b"bridge", b"same"))
+    with pytest.raises(ValueError):
+        run(reference.replace(b"01\t-+", b"01\t+-"))
+    monkeypatch.setattr(search, "cuda_device", lambda _: (torch.device("cpu"), {}))
+    with pytest.raises(ValueError, match="CUDA"):
+        c.application_activation_table(profiles, controls, budget=SimpleNamespace())
+
+
 def test_competing_occurrences_check_all_clauses_and_both_scope_assumptions():
     controls=_application_controls()
     p=((2,0,0,0),(2,0,1,1),(1,1,2,2))

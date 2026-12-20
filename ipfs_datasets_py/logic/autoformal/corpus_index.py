@@ -4054,6 +4054,599 @@ _DEFINITION_CONTEXT_FILES = "96613d73cc2f44da6805ba938c24768d6ba36ee34c011e94836
 _DEFINITION_CONTEXT_MODEL = "84eed39b0792332cab43dbd042c3582b525b1a369e365ea6cc99610c642507fa"
 
 
+def _active_inputs(applications, local_scopes):
+    from . import legal_relational_contrast as contrast, uscode_definitions as d
+    from .uscode_uslm import require, sha, wire
+    from ...optimizers.logic_theorem_optimizer import uscode_archive_resume as custody
+
+    for folder in applications, local_scopes:
+        for name in ("receipt.json", "summary.json"):
+            custody._canonical(folder / name)
+    app = d._pinned_json(applications / "receipt.json", _EFFECT_APPLICATIONS)
+    local = dict(
+        app, applications=applications, applications_sha256=_EFFECT_APPLICATIONS, local_scopes=local_scopes
+    )
+    src = d._modal_sources(local)
+    summary = src.json("applications", "summary.json")
+    controls = src.json("local_scopes", "summary.json")["controls"]
+    code, paths = contrast._application_proofs()
+    dispatch = app["dispatch"]
+    require(
+        app["schema"] == d._TERM_USE_SCHEMA
+        and app["passed"] is app["import_passed"] is True
+        and all(
+            app[k] is False for k in ("credited_as_complete_clause", "applicability_verified", "meaning_selected")
+        )
+        and dispatch["passed"] is dispatch["match"] is True
+        and dispatch["rows"] == app["counts"]["rows"]
+        and app["source_sha256"] == sha(code.encode())
+        and app["theorems_sha256"] == sha(wire(paths))
+        and dispatch["source_sha256"] == sha(d._application_reader().encode())
+        and summary["counts"] == app["counts"]
+        and len(summary["profiles"]) == app["counts"]["patterns"]
+        and summary["body_modes"] == list(contrast._APPLICATION_MODES),
+        "changed activation parent",
+    )
+    return local, src, summary, controls
+
+
+def _active_graphs(root, terms):
+    """Rejoin the located graph projection to the original term ledger by identity and bytes."""
+    import json
+    from . import uscode_uslm as u
+    from ..formalization.autoencoder import checkpoint_hub as hub
+
+    base = root / "definitions/v1/context"
+    manifest = json.loads(hub._group_bytes(base / "files.json", _DEFINITION_CONTEXT_FILES))
+    pointers = {}
+    for name in u.member_names():
+        k = "lookup/" + name + ".jsonl"
+        if k not in manifest["files"]:
+            u.require(not manifest["lookup"].get(name), "missing definition lookup")
+            continue
+        raw = hub._group_bytes(base / k, manifest["files"][k]["sha256"])
+        items = raw.splitlines()
+        u.require(len(items) == manifest["lookup"][name], "incomplete definition lookup")
+        for row in map(json.loads, items):
+            i = row["sequence"]
+            u.require(
+                i not in pointers and 0 <= i < len(terms) and terms[i]["member"] == name, "wrong lookup slot"
+            )
+            pointers[i] = row
+    count = 0
+    for row, batch in _located_declarations(root):
+        i = row["ledger"]["sequence"]
+        record = pointers[i]
+        u.require(
+            row["address"] == record["address"]
+            and u.wire(terms[i]) == u.wire(row["ledger"])
+            and record["sequence"] == i
+            and row["meaning_selected"] is row["applicability_verified"] is False,
+            "different definition term",
+        )
+        for (_, reading, loc, _, line), point in zip(batch, record["readings"], strict=True):
+            cid = reading["graph"]["snapshot"]["record_cid"] if reading["status"] == "candidate" else None
+            u.require(
+                point == [reading["name"], reading["status"], loc["line"], loc["namespace"], cid]
+                and record["module"] == loc["module"]
+                and line == record["graph_row"]
+                and loc["graph_cid"] == cid
+                and loc["meaning_selected"] is False,
+                "different graph coordinates",
+            )
+        u.require(record["readings"][0][1] == "candidate", "no opaque definition candidate")
+        count += 1
+    u.require(len(pointers) == count == manifest["counts"]["occurrences"], "different lookup coverage")
+    return pointers
+
+
+def _active_profiles(summary, controls, unit, source, observed):
+    """Check the earlier all-active response as well as both ends of every new mask."""
+    from collections import Counter
+    from . import uscode_uslm as u, uscode_definitions as d, legal_relational_contrast as contrast
+
+    rows = iter(unit["expected"].splitlines())
+    positions = iter(unit["locations"])
+    profiles = summary["profiles"]
+    total = 0
+    modes = {mode: Counter() for mode in contrast._APPLICATION_MODES}
+    for j, item in enumerate(profiles):
+        shape = item["pattern"]
+        desc = ",".join(":".join(map(str, v)) for v in shape)
+        total += 1
+        u.require(item["index"] == j and source.readline() == d._tsv("P", j, desc), "different profile row")
+        models = contrast._application_models(shape, controls)
+        for mode, m in models.items():
+            for bits, pos, neg, tag in m.pop("probes"):
+                total += 1
+                row = next(rows, b"")
+                old, _, cells = row.rpartition(b"\t")
+                truth = "".join(str(int(x)) for x in bits)
+                signs = "".join("+" if i in pos else "-" if i in neg else "?" for i in range(len(shape)))
+                u.require(
+                    next(positions, None) == total
+                    and source.readline() == d._tsv("C", j, mode, truth)
+                    and observed.readline() == old + b"\n" == d._tsv("C", j, mode, truth, signs, tag)
+                    and len(cells) == 1 << len(bits)
+                    and cells[:1] == b"o"
+                    and cells[-1:] == tag[0].encode(),
+                    "different profile probe",
+                )
+                modes[mode].update(cells.decode())
+        u.require(models == item["comparisons"], "different all-active comparisons")
+    u.require(
+        next(rows, None) is next(positions, None) is None and total - len(profiles) == summary["counts"]["tests"],
+        "different activation census",
+    )
+    return modes
+
+
+def _active_set(group, terms, ids, pointers, pattern, frames):
+    """Retain every direct candidate and any conditional transport to a different endpoint."""
+    from . import uscode_uslm as u, legal_relational_contrast as contrast
+
+    k, pid = group["index"], group["profile"]
+    keys = [h["sequence"] for h in group["heads"]]
+    rows = [terms[i] for i in keys]
+    u.require(
+        keys == sorted(set(keys))
+        and keys[0] >= 0
+        and group["member"] == rows[0]["member"]
+        and group["whole_scope_checked"] is group["meaning_selected"] is False
+        and [list(v) for v in contrast._application_pattern(rows)] == pattern,
+        "different application pattern",
+    )
+    heads = []
+    descriptions = []
+    for i, (t, h) in enumerate(zip(rows, group["heads"], strict=True)):
+        seq = t["sequence"]
+        end = ids[t["terminal"]]
+        ep = terms[end]
+        chain = [ids[x] for x in t["chain"]]
+        u.require(
+            (chain[-1] if chain else seq) == end
+            and ep["terminal"] == ep["id"]
+            and ep["body_key"] == t["body_key"]
+            and ep["interpretation"] == t["interpretation"]
+            and h["slot"] == t["slot_values"]
+            and h["roots"]
+            and h["conditional"] == "USCodeApplications.sharedReference",
+            "invalid terminal or clause binding",
+        )
+        fields = dict(
+            address="c" + str(t["scope_key"]),
+            clause="occ" + str(seq),
+            head="h" + str(t["label_key"]),
+            pattern="p" + str(pid),
+            role="r" + str(i),
+        )
+        fact, _ = contrast._slot_frame(f"use{k}r{i}", fields)
+        u.require(
+            u.sha(fact.encode()) == h["frame_sha256"] and next(frames, None) == (fact + "\n").encode(),
+            "different application frame",
+        )
+        descriptions.append(f"{t['scope_key']}:{end}:{t['body_key']}:{t['template_index']}")
+        heads.append(
+            dict(
+                **h,
+                term=t["id"],
+                head=t["head"]["text"],
+                scope=t["scope_key"],
+                body=t["body_key"],
+                direction=t["interpretation"],
+                chain=chain,
+                terminal=end,
+                terminal_term=ep["id"],
+                direct_graph=pointers.get(seq),
+                terminal_graph=pointers.get(end) if chain else None,
+                terminal_covered=end in pointers,
+                transport_required=bool(chain),
+            )
+        )
+    return dict(group, heads=heads), keys, rows[0]["label_key"], ",".join(descriptions)
+
+
+def _active_mentions(local, src):
+    """Read the authenticated mention ledger once, including nonqueries."""
+    from . import uscode_definitions as d, uscode_uslm as u
+
+    for raw in d._part_compressed(local, src, "mentions.tsv.gz", ledger="applications"):
+        cols = raw.decode().removesuffix("\n").split("\t")
+        u.require(len(cols) == 12 and cols[4] != "-", "unbound application site")
+        yield (cols[0], int(cols[1]), int(cols[4])), cols
+
+
+def _active_word(part, body, cells, heads):
+    """Return the original normalized character/byte positions of the use, never of its donor."""
+    from .uscode_uslm import require
+
+    b, node, owner, absolute, byte, off, flags = part[:7]
+    lo, hi = int(cells[2]), int(cells[3])
+    text = "".join(part[8:11])
+    require(
+        (b, off) == (int(cells[1]), int(cells[4]))
+        and off <= lo < hi <= off + len(text)
+        and text == body[off : off + len(text)],
+        "use outside part",
+    )
+    word = body[lo:hi]
+    require(all(h["head"] == word for h in heads), "inexact use spelling")
+    start = byte + len(text[: lo - off].encode())
+    return node, owner, flags, absolute + lo - off, start, start + len(word.encode()), word
+
+
+def _active_passages(root, member):
+    from . import uscode_uslm as u
+    from ..formalization.autoencoder import checkpoint_hub as hub
+
+    tables, book = hub._passage_tables(root, member, lambda *_: None, through=hub._DEFINITION_CONTEXT_PASSAGES)
+    u.require(book == u._PUBLIC_BOOKS_SHA256, "different application book")
+    first, *later = [hub._passage_lines(root / name, member, pins) for name, _, pins in tables]
+    adds = []
+    for rows in later:
+        choices = {}
+        for raw in rows:
+            row = hub._part_fields(raw)
+            u.require(row["id"] not in choices, "repeated application passage")
+            choices[row["id"]] = row
+        adds.append(choices)
+    for name, b, body, parts in u.published_body_blocks(root, member=member):
+        for part in parts:
+            if part[7] in ("b", "g"):
+                continue
+            key = f"{name}:{b}:{part[5]}"
+            original = hub._part_fields(first.readline())
+            extra = [a.pop(key, None) for a in adds]
+            (_, _, _), selected = hub._passage_choice(tables, original, extra)
+            text = "".join(part[8:11])
+            u.require(
+                selected["id"] == key
+                and selected["text_sha256"] == u.sha(text.encode())
+                and int(selected["stop"]) == part[5] + len(text)
+                and selected["kind"] == part[7]
+                and int(selected["flags"]) == part[6]
+                and body[part[5] : int(selected["stop"])] == text,
+                "changed use source",
+            )
+            yield b, body, part, selected["status"]
+    u.require(not first.read(1) and not any(adds), "unclaimed application passage")
+
+
+def _active_books(root, local, src, summary, terms, graphs, source, observed, save):
+    """Join in original driver order. Reject a missing, duplicate or reordered observation."""
+    from collections import Counter, defaultdict
+    import json
+    from . import uscode_uslm as u, uscode_definitions as d
+
+    def table(k):
+        return d._part_compressed(local, src, k, ledger="applications")
+
+    sets = table("sets.jsonl.gz")
+    frames = table("frames.flr.gz")
+    roster = table("parts.tsv.gz")
+    mentions = _active_mentions(local, src)
+    here = next(mentions, None)
+    ids = {row["id"]: row["sequence"] for row in terms}
+    data = defaultdict(bytearray)
+    for i, t in enumerate(terms):
+        data[t["member"]].extend(
+            u.wire(
+                dict(
+                    sequence=i,
+                    id=t["id"],
+                    head=t["head"],
+                    scope=t["scope_key"],
+                    block=t["block"],
+                    part=t["part"],
+                    direction=t["interpretation"],
+                    terminal=t["terminal"],
+                    chain=t["chain"],
+                    gap=t["gap"],
+                    gaps=t["gaps"],
+                    graph=graphs.get(i),
+                )
+            )
+        )
+    columns = summary["mention_columns"] + [
+        "node",
+        "owner",
+        "flags",
+        "char",
+        "byte_start",
+        "byte_end",
+        "word",
+        "passage",
+        "line",
+    ]
+    totals = Counter()
+    profiles = summary["profiles"]
+    usages = defaultdict(Counter)
+    new = 0
+    line = summary["counts"]["tests"]
+    books = {}
+    for member in u.member_names():
+        groups = {}
+        group_data = bytearray()
+        counts = Counter()
+        use_data = bytearray(d._tsv(*columns))
+        for b, body, part, stage in _active_passages(root, member):
+            address = (member, b, part[5])
+            p = next(roster, b"").decode().removesuffix("\n").split("\t")
+            u.require(len(p) == 6 and p[:3] == list(map(str, address)), "wrong application part")
+            counts["parts"] += 1
+            counts["passage:" + stage] += 1
+            n = 0
+            complete = True
+            sees_direct = sees_terminal = competes = False
+            previous = (-1, -1)
+            while here is not None and here[0] == address:
+                cells = here[1]
+                here = next(mentions, None)
+                _, _, left, right, _, mask, why, k, pid, located, unresolved, unlocated = cells
+                bounds = int(left), int(right)
+                u.require(mask == p[3] and previous < bounds, "changed mask or occurrence order")
+                previous = bounds
+                counts["mentions"] += 1
+
+                def keys(s):
+                    return [] if s == "-" else list(map(int, s.split(",")))
+
+                indexes = keys(located)
+                missing = keys(unresolved)
+                outside = keys(unlocated)
+                all_ids = indexes + missing + outside
+                word = _active_word(part, body, cells, [])
+                u.require(
+                    len(set(all_ids)) == len(all_ids)
+                    and all(
+                        0 <= i < len(terms)
+                        and terms[i]["member"] == member
+                        and terms[i]["head"]["text"] == word[-1]
+                        for i in all_ids
+                    )
+                    and all(terms[i]["terminal"] is None for i in missing)
+                    and all(terms[i]["terminal"] is not None for i in indexes + outside),
+                    "unrelated definition mention",
+                )
+                if why != "query":
+                    u.require(k == pid == "-" and "gap:" + why in summary["counts"], "invalid abstention")
+                    counts["open"] += 1
+                    counts["gap:" + why] += 1
+                    use_data.extend(d._tsv(*cells, *word, stage, "-"))
+                    continue
+                k, pid = int(k), int(pid)
+                u.require(0 <= pid < len(profiles) and indexes, "bad application group")
+                if k == new:
+                    g = json.loads(next(sets, b""))
+                    u.require(
+                        g["index"] == new and g["member"] == member and g["profile"] == pid,
+                        "unexpected candidate set",
+                    )
+                    group, seq, label, descriptor = _active_set(
+                        g, terms, ids, graphs, profiles[pid]["pattern"], frames
+                    )
+                    line += 1
+                    u.require(
+                        seq == indexes
+                        and source.readline() == d._tsv("G", member, k, pid, located)
+                        and observed.readline() == d._tsv("G", member, k, pid, label, descriptor),
+                        "changed group readback",
+                    )
+                    group_data.extend(u.wire(dict(group, line=line)))
+                    groups[k] = group
+                    counts["sets"] += 1
+                    usages[pid]["sets"] += 1
+                    new += 1
+                u.require(k in groups and pid == groups[k]["profile"], "missing candidate set")
+                heads = groups[k]["heads"]
+                u.require(indexes == [h["sequence"] for h in heads], "different head order")
+                line += 1
+                u.require(
+                    source.readline() == d._tsv("U", *address, left, right, k)
+                    and observed.readline() == d._tsv("U", *address, left, right, k, *word),
+                    "different use readback",
+                )
+                use_data.extend(d._tsv(*cells, *word, stage, line))
+                n += 1
+                partial = bool(missing or outside)
+                direct = sum(h["direct_graph"] is not None for h in heads)
+                terminal = sum(h["terminal_covered"] for h in heads)
+                transport = any(h["transport_required"] for h in heads)
+                full = not partial and terminal == len(heads)
+                competes |= len(heads) > 1
+                complete &= full
+                sees_direct |= bool(direct)
+                sees_terminal |= bool(terminal)
+                usages[pid].update(dict(uses=1, partial=partial))
+                counts.update(
+                    dict(
+                        queries=1,
+                        query_links=len(heads),
+                        competing=len(heads) > 1,
+                        multi_scope=len({h["scope"] for h in heads}) > 1,
+                        transport=transport,
+                        partial=partial,
+                        some_direct=bool(direct),
+                        all_direct=direct == len(heads),
+                        some_terminal=bool(terminal),
+                        all_terminal=terminal == len(heads),
+                        all_terminal_without_recorded_gaps=full,
+                    )
+                )
+            u.require(n == int(p[4]), "changed query count")
+            if n:
+                counts.update(
+                    dict(
+                        query_parts=1,
+                        part_any_direct=sees_direct,
+                        part_any_terminal=sees_terminal,
+                        part_all_query_terminals_without_recorded_gaps=complete,
+                        part_competing=competes,
+                    )
+                )
+                if stage != "available":
+                    counts.update(
+                        dict(
+                            residual_parts=1,
+                            residual_queries=n,
+                            residual_any_direct=sees_direct,
+                            residual_any_terminal=sees_terminal,
+                            residual_all_query_terminals_without_recorded_gaps=complete,
+                            residual_competing=competes,
+                        )
+                    )
+        ref = summary["members"].get(member, {})
+        u.require(
+            all(
+                counts[k] == ref.get(k, 0)
+                for k in (
+                    "parts",
+                    "mentions",
+                    "queries",
+                    "competing",
+                    "multi_scope",
+                    "transport",
+                    "partial",
+                    "query_parts",
+                    "query_links",
+                    "open",
+                )
+            ),
+            "different term coverage",
+        )
+        totals.update(counts)
+        save("mentions/" + member + ".tsv", use_data)
+        save("sets/" + member + ".jsonl", group_data)
+        save("terms/" + member + ".jsonl", data.pop(member, b""))
+        books[member] = counts
+    u.require(
+        here is None
+        and not data
+        and next(roster, None) is next(sets, None) is next(frames, None) is None
+        and not observed.read(1)
+        and not source.read(1)
+        and line == summary["counts"]["rows"]
+        and new == summary["counts"]["sets"],
+        "unclaimed activation data",
+    )
+    for p in profiles:
+        c = usages[p["index"]]
+        u.require(
+            c["uses"] == p["uses"]
+            and c["sets"] == p["candidate_sets"]
+            and c["partial"] == p["with_remaining_gaps"],
+            "changed use accounting",
+        )
+    return totals, books, columns
+
+
+def export_definition_uses(
+    directory, *, applications, meanings, local_scopes, prediction, prediction_sha256, proof, proof_sha256, out
+):
+    """Export a source-addressed conditional use index. No input is a license to pick a meaning."""
+    from pathlib import Path
+    from . import uscode_uslm as u, uscode_definitions as d, uscode_proof_feedback as fb
+    from ..formalization.autoencoder import checkpoint_hub as hub
+    from ...optimizers.logic_theorem_optimizer import uscode_archive_resume as custody
+
+    root = Path(directory).absolute()
+    out = fb._effect_destination(out, root, applications, meanings, local_scopes, prediction, proof)
+    local, src, summary, controls = _active_inputs(applications, local_scopes)
+    app = src.header("applications")
+    for key in ("receipt.json", "terms.jsonl"):
+        custody._canonical(meanings / key)
+    for key in ("frames.flr.gz", "parts.tsv.gz", "mentions.tsv.gz", "sets.jsonl.gz"):
+        custody._canonical(applications / key)
+    run = d._pinned_json(custody._canonical(proof / "receipt.json"), proof_sha256)
+    pred, unit = fb._active_prediction(prediction, prediction_sha256)
+    module = unit["module"]
+    report = run["build"]
+    u.require(
+        run["schema"] == "uslm-activation-lean/v1"
+        and run["application"] == _EFFECT_APPLICATIONS
+        and run["parent"] == app["compiled"]["USCodeApplications.olean"]
+        and run["proof"] == d._USLM_PROOF_SOURCE
+        and run["prediction"] == prediction_sha256
+        and run["meaning_selected"] is False,
+        "different activation lineage",
+    )
+    for f in ("process.json", "theorems.json", module + ".lean", module + ".olean"):
+        custody._canonical(proof / module / f)
+    fb._reopen_effect_unit(proof, report, unit, app["binaries"])
+    project = root / "lean/library"
+    public = d._pinned_json(custody._canonical(root / "corpus/books.json"), u._PUBLIC_BOOKS_SHA256)
+    ref = app["dispatch"]
+    source = custody._canonical(project / "applications.tsv")
+    observed = custody._canonical(applications / "observed.tsv")
+    u.require(
+        app["source_archive"] == public["archive_sha256"]
+        and app["inventory_sha256"] == public["inventory_sha256"]
+        and app["crosswalk_sha256"] == public["crosswalk_sha256"]
+        and app["source_sha256"] == u.file_sha(custody._canonical(project / "USCodeApplications.lean"))
+        and app["files"]["applications.tsv"] == u.file_sha(source)
+        and ref["expected_sha256"] == ref["observed_sha256"] == u.file_sha(observed),
+        "changed application source",
+    )
+    catalog = {}
+
+    def save(key, raw):
+        u._snapshot_write(out / key, raw)
+        catalog[key] = dict(bytes=len(raw), sha256=u.sha(raw))
+
+    terms = list(d._meaning_records(meanings, app["meanings_sha256"], local=local))
+    graphs = _active_graphs(root, terms)
+    with source.open("rb") as f, observed.open("rb") as g:
+        modes = _active_profiles(summary, controls, unit, f, g)
+        totals, books, columns = _active_books(root, local, src, summary, terms, graphs, f, g, save)
+    u.require(
+        pred["cells"] == sum(sum(c.values()) for c in modes.values()) and pred["rows"] == app["counts"]["tests"],
+        "different activation counts",
+    )
+    save("profiles.json", u.wire(summary["profiles"]))
+    save("masks.tsv", unit["expected"])
+    save(module + ".lean", unit["source"].encode())
+    save("Replay.lean", unit["reader"].encode())
+    save("theorems.json", u.wire(unit["paths"]))
+    log = d._pinned_json(
+        proof / module / "process.json",
+        d._pinned_json(proof / module / "build.json", report["build_sha256"])["process_sha256"],
+    )
+    save("axioms.txt", log["stdout"].encode())
+    save("cuda.json", u.wire(pred))
+    result = dict(
+        schema="uslm-definition-uses/v1",
+        release="119-102",
+        files=catalog,
+        books=books,
+        totals=totals,
+        definitions=len(terms),
+        located=len(graphs),
+        columns=columns,
+        previous_masks=summary["mask_sources"],
+        toolchain=public["toolchain"],
+        books_sha256=u._PUBLIC_BOOKS_SHA256,
+        applications_sha256=_EFFECT_APPLICATIONS,
+        application_source=app["source_sha256"],
+        application_table=app["files"]["applications.tsv"],
+        application_readback=ref["observed_sha256"],
+        meanings_sha256=app["meanings_sha256"],
+        context_sha256=_DEFINITION_CONTEXT_FILES,
+        passages_sha256=hub._DEFINITION_CONTEXT_PASSAGES,
+        proof_sha256=proof_sha256,
+        proof=report,
+        prediction_sha256=prediction_sha256,
+        by_mode=modes,
+        rows=pred["rows"],
+        cells=pred["cells"],
+        meaning_selected=False,
+        source_conflict_asserted=False,
+        training_allowed=False,
+        credited_as_complete_clause=False,
+    )
+    u._snapshot_write(out / "files.json", u.wire(result))
+    return result
+
+
 def _located_declarations(root):
     """Stream the sealed source/reading rows with the corresponding compiled Lean declarations."""
     import json

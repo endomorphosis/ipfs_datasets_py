@@ -5,6 +5,72 @@ import pytest
 from ipfs_datasets_py.logic.autoformal import corpus_index as ci, uscode_uslm as u
 
 
+def test_active_word_checks_block_and_uses_character_and_utf8_part_offsets():
+    part = (8, 7, 6, 56, 220, 4, 64, "s", "“café” includes …")
+    body = "£§. " + part[8]
+    cells = ["usc01.xml", "8", "5", "9", "4"]
+    assert ci._active_word(part, body, cells, [dict(head="café")]) == (7, 6, 64, 57, 223, 228, "café")
+    for row in (cells[:1] + ["9"] + cells[2:], cells[:2] + ["3", "7", "4"], cells[:3] + ["90", "4"]):
+        with pytest.raises(ValueError):
+            ci._active_word(part, body, row, [])
+    with pytest.raises(ValueError):
+        ci._active_word(part, body, cells, [dict(head="café"), dict(head="cafe")])
+
+
+def test_active_set_preserves_unlocated_endpoint_and_refuses_redirected_edges():
+    from ipfs_datasets_py.logic.autoformal import legal_relational_contrast as c
+
+    item = dict(
+        sequence=0,
+        id="source",
+        member="usc01.xml",
+        label_key=5,
+        scope_key=4,
+        head=dict(text="case"),
+        body_key=7,
+        terminal="endpoint",
+        chain=["endpoint"],
+        template_index=2,
+        interpretation="inclusion",
+        slot_values=dict(a=1),
+    )
+    end = dict(item, sequence=1, id="endpoint", chain=[], scope_key=9, member="usc02.xml")
+    head = dict(
+        sequence=0, roots=["r"], slot=item["slot_values"], conditional="USCodeApplications.sharedReference"
+    )
+    g = dict(
+        index=7, profile=8, heads=[head], member="usc01.xml", whole_scope_checked=False, meaning_selected=False
+    )
+    fact, _ = c._slot_frame("use7r0", dict(address="c4", clause="occ0", head="h5", pattern="p8", role="r0"))
+    head["frame_sha256"] = u.sha(fact.encode())
+
+    def check(terminal, line=fact, pointers=None):
+        return ci._active_set(
+            g,
+            [item, terminal],
+            {"source": 0, "endpoint": 1},
+            pointers or {},
+            [[2, 0, 0, 0]],
+            iter([(line + "\n").encode()]),
+        )
+
+    choice, seq, label, desc = check(end, pointers={1: dict(graph_row=8)})
+    link = choice["heads"][0]
+    assert seq == [0] and label == 5 and desc == "4:1:7:2"
+    assert link["direct_graph"] is None and link["transport_required"]
+    assert link["terminal_graph"] == dict(graph_row=8) and link["terminal_covered"]
+    assert not check(end)[0]["heads"][0]["terminal_covered"]
+    for candidate in (
+        dict(end, body_key=6),
+        dict(end, terminal="source"),
+        dict(end, interpretation="equivalence"),
+    ):
+        with pytest.raises(ValueError, match="terminal"):
+            check(candidate)
+    with pytest.raises(ValueError, match="frame"):
+        check(end, line="different")
+
+
 def test_finite_scope_frames_preserve_distinct_verbs_utf8_and_overlapping_candidates():
     from collections import Counter
     from types import SimpleNamespace

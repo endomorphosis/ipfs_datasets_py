@@ -7130,6 +7130,64 @@ def _application_models(pattern,controls):
     return result
 
 
+def application_activation_table(profiles, controls, *, budget):
+    """Compare every activation subset on CUDA. Retain the all-active Lean result per row.
+
+    The compact table keeps one ASCII outcome per subset, including all-off. A null
+    budget is refused. Use the small tensor primitive directly for CPU unit tests.
+    """
+    import torch
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_search as search
+    from .uscode_definitions import _tsv
+
+    require(
+        budget is not None and type(profiles) is list and 0 < len(profiles) <= 256,
+        "bounded profiles and CUDA required",
+    )
+    device, _ = search.cuda_device(budget)
+    require(device.type == "cuda", "expected CUDA activation worker")
+    data = bytearray()
+    seen = set()
+    total = 0
+    with torch.inference_mode():
+        for j, row in enumerate(profiles):
+            pattern = row["pattern"]
+            require(1 <= len(pattern) <= 12, "invalid pattern width")
+            pin = sha(wire(pattern))
+            require(
+                type(row["index"]) is int and row["index"] == j and pin not in seen,
+                "duplicate or reordered pattern",
+            )
+            seen.add(pin)
+            # Bound the expansion before constructing any witness objects.
+            require((1 << (2 * len(pattern))) + total <= 1 << 24, "activation budget exceeded")
+            alternatives = _application_models(pattern, controls)
+            require(set(row["comparisons"]) == set(alternatives), "missing assumption")
+            for mode, ref in alternatives.items():
+                probes = ref.pop("probes")
+                require(wire(ref) == wire(row["comparisons"][mode]), "different use comparisons")
+                total += len(probes) * (1 << len(pattern))
+                require(total <= 1 << 24, "activation budget exceeded")
+                budget.check()
+                tensor = search.binary_activation_masks(pattern, [p[0] for p in probes], device)
+                outcomes = tensor.to("cpu").numpy().tobytes()
+                width = 1 << len(pattern)
+                require(
+                    tensor.device == device and len(outcomes) == len(probes) * width,
+                    "incomplete activation table",
+                )
+                for i, (facts, plus, minus, tag) in enumerate(probes):
+                    truth = "".join(str(int(b)) for b in facts)
+                    signs = "".join("+" if a in plus else "-" if a in minus else "?" for a in range(len(pattern)))
+                    masks = outcomes[i * width : (i + 1) * width]
+                    require(
+                        masks[:1] == b"o" and masks[-1:] == tag[0].encode(), "off or all-active outcome mismatch"
+                    )
+                    data.extend(_tsv("C", j, mode, truth, signs, tag, masks.decode("ascii")))
+                budget.check()
+    return bytes(data)
+
+
 def _application_proofs():
     """Uniform proof for finite or infinite families of local binary queries."""
     import re

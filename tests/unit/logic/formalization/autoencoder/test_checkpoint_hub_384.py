@@ -442,6 +442,162 @@ def test_search_does_not_mix_receipts_or_fetch_bad_inputs(tmp_path, monkeypatch)
     assert not (tmp_path / "new").exists()
 
 
+def _active_fixture(tmp_path, monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import uscode_uslm as u
+
+    repo, _ = _passage_release(tmp_path, monkeypatch)
+    monkeypatch.setattr(hub, "_DEFINITION_CONTEXT_PASSAGES", hub._PASSAGE_INDEX)
+    prefix = repo / "definitions/v1/uses"
+    files = {}
+
+    def write(name, data):
+        path = prefix / name
+        path.parent.mkdir(exist_ok=True, parents=True)
+        path.write_bytes(data)
+        files[name] = dict(sha256=u.sha(data), bytes=len(data))
+
+    cols = "member block lo hi offset mask result set profile located direction_open location_open node owner flags char byte_start byte_end word passage line".split()
+    write(
+        "mentions/usc01.xml.tsv",
+        (
+            "\t".join(cols)
+            + "\n"
+            + "usc01.xml\t8\t0\t5\t0\t2\tquery\t0\t1\t7,8\t9\t-\t2\t1\t0\t5\t6\t11\tThere\topen\t55\n"
+            + "usc01.xml\t8\t6\t9\t0\t2\tno_location\t-\t-\t-\t-\t6\t2\t1\t0\t11\t12\t15\tmay\topen\t-\n"
+        ).encode(),
+    )
+    heads = [
+        dict(head="There", scope=i, direction="equivalence", sequence=i + 7, terminal=i, body=1) for i in range(2)
+    ]
+    write(
+        "sets/usc01.xml.jsonl",
+        u.wire(
+            dict(
+                member="usc01.xml",
+                index=0,
+                heads=heads,
+                profile=1,
+                meaning_selected=False,
+                whole_scope_checked=False,
+            )
+        ),
+    )
+    write("masks.tsv", b"C\t1\tindependent\t01\t-+\tbridge\tonpb\n")
+    obj = dict(
+        schema="uslm-definition-uses/v1",
+        release="119-102",
+        books={"usc01.xml": {}},
+        passages_sha256=hub._PASSAGE_INDEX,
+        books_sha256="8" * 64,
+        meaning_selected=False,
+        source_conflict_asserted=False,
+        credited_as_complete_clause=False,
+        training_allowed=False,
+        files=files,
+        columns=cols,
+    )
+    data = u.wire(obj)
+    monkeypatch.setattr(hub, "_DEFINITION_USES_SIZE", len(data))
+    (prefix / "files.json").write_bytes(data)
+    monkeypatch.setattr(hub, "_DEFINITION_USES", u.sha(data))
+    return repo
+
+
+def test_definition_use_probe_is_conditional_retains_alternatives_and_skips_unrelated_files(
+    tmp_path, monkeypatch, capsys
+):
+    repo = _active_fixture(tmp_path, monkeypatch)
+    dest = tmp_path / "verified"
+    seen = []
+
+    def get(**kw):
+        assert (
+            kw["token"] is False
+            and kw["revision"] == hub._DEFINITION_USES_REVISION
+            and kw["repo_type"] == "dataset"
+        )
+        part = kw["filename"].removeprefix(hub._PAIRED_RELEASE + "/")
+        seen.append(part)
+        return repo / part
+
+    address = "usc01.xml:8:0"
+    r = hub.read_definition_uses(dest, address, fetch=True, download=get)
+    assert len(r["mentions"]) == 2 and not any("masks" in n or "terms/" in n for n in seen)
+    assert r["mentions"][1]["result"] == "no_location"
+    assert r["mentions"][1]["location_open"] == [6] and not r["credited_as_complete_clause"]
+    q = dict(mode="independent", facts="01", span=[0, 5])
+    for active, code in (("00", "o"), ("10", "n"), ("01", "p"), ("11", "b")):
+        result = hub.read_definition_uses(dest, address, fetch=True, download=get, active=active, **q)
+        probe = result["mentions"][0]["probe"]
+        assert (
+            probe["cell"] == code
+            and probe["additional_unresolved_candidates"]
+            and not probe["source_conflict_asserted"]
+        )
+    assert probe["per_scope_possible"] and not probe["shared_possible"] and probe["opposite_pairs"] == [[8, 7]]
+    assert seen[-1] == "definitions/v1/uses/masks.tsv"
+    hub._passage_cli(
+        [
+            "--release",
+            str(dest),
+            "--id",
+            address,
+            "--uses",
+            "--span",
+            "0",
+            "5",
+            "--mode",
+            "independent",
+            "--facts",
+            "01",
+            "--active",
+            "11",
+        ]
+    )
+    assert json.loads(capsys.readouterr().out)["mentions"][0]["probe"] == probe
+    with pytest.raises(SystemExit):
+        hub._passage_cli(["--release", str(dest), "--id", address, "--span", "0", "5"])
+    for args in (
+        dict(q, span=[6, 9]),
+        dict(q, mode="phrase"),
+        dict(q, span=[0, 4]),
+        dict(q, span=[True, 5]),
+        dict(q, mode="guess"),
+        dict(q, facts="0"),
+        dict(q, facts="10"),
+        dict(q, span=None),
+        dict(q, mode=None),
+    ):
+        with pytest.raises(ValueError):
+            hub.read_definition_uses(dest, address, active="11", **args)
+    path = dest / seen[-1]
+    path.write_bytes(path.read_bytes().replace(b"onpb", b"onps"))
+    with pytest.raises(ValueError, match="SHA256"):
+        hub.read_definition_uses(dest, address, active="11", **q)
+
+
+def test_witness_requires_scope_and_direction_and_only_sees_active_opposites():
+    heads = [
+        dict(head="X", scope=3, direction=op, sequence=i + 1, terminal=i, body=1)
+        for i, op in enumerate(("inclusion", "exclusion"))
+    ]
+
+    def probe(*, active="11", cells="opns", facts="11", signs="+-"):
+        return hub._activation_witness(
+            f"C\t2\tphrase\t11\t{signs}\tsame\t{cells}\n".encode(),
+            dict(heads=heads, profile=2),
+            mode="phrase",
+            facts=facts,
+            active=active,
+        )
+
+    assert probe()["same_scope_pairs"] == [[1, 2]] and not probe()["per_scope_possible"]
+    assert not probe(active="01")["opposite_pairs"]
+    for args in (dict(active="01", cells="opps"), dict(facts="10"), dict(signs="-+"), dict(active="x1")):
+        with pytest.raises(ValueError):
+            probe(**args)
+
+
 def test_resolve_passage_offline_and_fetch_exactly_one_title(tmp_path, monkeypatch, capsys):
     repo, key = _passage_release(tmp_path, monkeypatch)
     seen = []

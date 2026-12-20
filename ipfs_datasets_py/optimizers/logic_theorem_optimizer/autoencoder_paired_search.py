@@ -230,6 +230,58 @@ def cuda_scale_output(parent, *, scale, budget):
     )
 
 
+def binary_activation_masks(pattern, facts, device):
+    """All clause activation subsets, low bit first, in fact-major order.
+
+    Each input row is (operation, scope, target, phrase). The last two IDs
+    describe ties chosen by the caller before enumerating fact assignments.
+    Operations 0, 1, 2 encode equivalence, exclusion and inclusion. Results
+    are byte codes for both answers, true, false, inter- or intra-scope conflict.
+    """
+    import torch
+
+    require = shared._require
+    n = len(pattern)
+    require(
+        1 <= n <= 12
+        and all(
+            type(p) in (tuple, list)
+            and len(p) == 4
+            and all(type(x) is int and 0 <= x < n for x in p[1:])
+            and type(p[0]) is int
+            and 0 <= p[0] <= 2
+            for p in pattern
+        ),
+        "invalid activation profile",
+    )
+    require(
+        0 < len(facts) <= 4096
+        and all(
+            type(row) in (list, tuple) and len(row) == n and all(type(b) is bool for b in row) for row in facts
+        ),
+        "invalid activation inputs",
+    )
+    require(device.type in ("cpu", "cuda") and (1 << n) * len(facts) <= 1 << 20, "activation table too large")
+    # Check both possible answers. Equivalence constrains false bodies too.
+    # Inclusions and exclusions constrain the head only when the body holds.
+    ops = torch.tensor([p[0] for p in pattern], device=device, dtype=torch.int32)
+    worlds = torch.tensor(facts, device=device, dtype=torch.bool)
+    false_ok = torch.where(ops == 0, ~worlds, (ops == 1) | ~worlds)
+    true_ok = torch.where(ops == 0, worlds, (ops == 2) | ~worlds)
+    bits = 1 << torch.arange(n, device=device, dtype=torch.int32)
+    live = torch.arange(1 << n, device=device, dtype=torch.int32)
+    pos = ((~false_ok) * bits).sum(1, dtype=torch.int32)[:, None] & live
+    neg = ((~true_ok) * bits).sum(1, dtype=torch.int32)[:, None] & live
+    same = torch.zeros_like(pos, dtype=torch.bool)
+    for group in sorted({p[1] for p in pattern}):
+        selected = sum(1 << j for j, p in enumerate(pattern) if p[1] == group)
+        same |= ((pos & selected) != 0) & ((neg & selected) != 0)
+    # Open, positive, negative, opposing scopes, conflict in one scope.
+    codes = (pos != 0).to(torch.long) + 2 * (neg != 0).to(torch.long) + same.to(torch.long)
+    alphabet = torch.tensor(list(b"opnbs"), dtype=torch.uint8, device=device)
+    return alphabet[codes]
+
+
 def _copy_batch_to(torch, batch, device):
     # pack_padded_sequence takes lengths on the host. Keep the seeded
     # shuffling and per-example copy alphabets there as well.

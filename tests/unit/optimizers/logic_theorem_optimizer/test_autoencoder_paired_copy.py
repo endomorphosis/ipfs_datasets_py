@@ -60,6 +60,53 @@ def test_parallel_free_inference_preserves_local_unknowns_and_bounds(checkpoint)
     assert not infer_paired_copy_batch(loaded, lines, "encode", max_new_tokens=1)[0]["ended"]
 
 
+def test_binary_masks_cover_all_worlds_and_all_live_subsets():
+    from itertools import product
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_paired_search as search
+
+    torch = pytest.importorskip("torch")
+    bits = list(product((False, True), repeat=4))
+    for order in ((0, 1, 2, 0), (2, 2, 1, 1), (1, 1, 1, 1)):
+        shape = [(op, i % 2, i, i) for i, op in enumerate(order)]
+        result = search.binary_activation_masks(shape, bits, torch.device("cpu"))
+        assert result.shape == (16, 16) and result.dtype == torch.uint8
+        for row, facts in zip(result, bits, strict=True):
+
+            def accepts(i, h):
+                if order[i] == 0:
+                    return h == facts[i]
+                return not facts[i] or h == (order[i] == 2)
+
+            for mask, cell in enumerate(row.tolist()):
+
+                def valid(x, i):
+                    return not (mask >> i & 1) or accepts(i, x)
+
+                ok = [all(valid(x, i) for i in range(4)) for x in (False, True)]
+                local = all(any(all(valid(x, i) for i in (j, j + 2)) for x in (False, True)) for j in (0, 1))
+                assert chr(cell) == (
+                    "o" if all(ok) else "p" if ok[1] else "n" if ok[0] else "b" if local else "s"
+                )
+
+
+def test_binary_masks_bound_devices_width_and_nonboolean_inputs():
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_paired_search as search
+
+    torch = pytest.importorskip("torch")
+    shape = [(1, 0, 0, 0)]
+    for p, x in (
+        (shape, [[1]]),
+        (shape, []),
+        ([(True, 0, 0, 0)], [[True]]),
+        (shape * 13, [[True] * 13]),
+        (shape * 12, [[False] * 12] * 257),
+    ):
+        with pytest.raises(ValueError):
+            search.binary_activation_masks(p, x, torch.device("cpu"))
+    with pytest.raises(ValueError):
+        search.binary_activation_masks(shape, [[False]], torch.device("meta"))
+
+
 def test_accelerated_decode_fails_closed_without_a_cuda_grant(checkpoint):
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_paired_search as search
     state = copy.load_paired_copy(checkpoint)

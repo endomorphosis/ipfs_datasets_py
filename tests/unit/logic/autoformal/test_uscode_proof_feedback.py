@@ -8,6 +8,69 @@ from ipfs_datasets_py.logic.autoformal import uscode_proof_feedback as pr
 
 
 
+def test_live_definitions_have_two_proofs_and_read_original_compiled_profiles():
+    table = b"C\t0\tphrase\t1\t+\tpositive\top\nC\t1\tindependent\t01\t-+\tbridge\tonpb\n"
+    unit = pr.active_definition_unit(table)
+    assert unit["expected"] == table and unit["locations"] == [2, 4]
+    assert len(unit["paths"]) == unit["source"].count("#print axioms") == 10
+    for name in ("shared_cases", "shared_location", "local_exact", "minimal_pair", "both_live"):
+        assert "USCodeActiveDefinitions." + name in unit["paths"]
+    for text in (
+        "USCodeApplications.data",
+        "formulas[index]?",
+        "evaluate (Point b true)",
+        "evaluate (Point b false)",
+        "mask.testBit i",
+    ):
+        assert text in unit["reader"]
+    assert "masks.tsv" not in unit["reader"]
+    for bad in (
+        table[:-1],
+        table.replace(b"onpb", b"opp"),
+        table.replace(b"onpb", b"onps"),
+        table.replace(b"\t1\tindependent", b"\t2\tindependent"),
+        b"",
+        table.replace(b"onpb", b"onxb"),
+    ):
+        with pytest.raises(ValueError):
+            pr.active_definition_unit(bad)
+
+
+def test_active_prediction_rejects_mutation_and_wrong_application(tmp_path):
+    from ipfs_datasets_py.logic.autoformal import corpus_index as ci
+
+    table = b"C\t0\tphrase\t1\t+\tpositive\top\n"
+    f = tmp_path / "masks.tsv"
+    f.write_bytes(table)
+    rec = dict(
+        schema="uslm-activation-cuda/v1",
+        application=ci._EFFECT_APPLICATIONS,
+        device=dict(device="cuda:0"),
+        table=pr.sha(table),
+        training=False,
+        meaning_selected=False,
+        rows=1,
+        cells=2,
+    )
+    receipt = tmp_path / "receipt.json"
+    receipt.write_bytes(pr.wire(rec))
+    pin = pr.file_sha(receipt)
+    assert pr._active_prediction(tmp_path, pin)[1]["expected"] == table
+    f.write_bytes(table.replace(b"positive", b"negative"))
+    with pytest.raises(ValueError, match="changed activation data"):
+        pr._active_prediction(tmp_path, pin)
+    f.write_bytes(table)
+    for key, value in (
+        ("meaning_selected", True),
+        ("device", dict(device="cpu")),
+        ("cells", 4),
+        ("application", "e" * 64),
+    ):
+        receipt.write_bytes(pr.wire(dict(rec, **{key: value})))
+        with pytest.raises(ValueError):
+            pr._active_prediction(tmp_path, pr.file_sha(receipt))
+
+
 def _citation_example(text="Under section 4 a claim is required.",number=11,*,finite=False):
     p = pr.pairs
     member,pin = "usc01.xml",pr.sha(text.encode())
