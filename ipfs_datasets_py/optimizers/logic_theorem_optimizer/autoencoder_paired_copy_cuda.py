@@ -11,6 +11,7 @@ import os
 import time
 import tempfile
 from pathlib import Path
+from typing import NamedTuple
 
 from . import autoencoder_paired_copy_feedback as fb
 from . import legacy_span_campaign_resources as gpu
@@ -21,17 +22,128 @@ require = fb.require
 CUDA_UPDATE = "paired-copy-checked-choice-cuda/v2"
 PAIRWISE = "pairwise_suffix/v1"
 SEQUENCE = "conditional_sequence/v1"
+SUPPORTED = "supported_sequences/v1"
+COMPACT = "compact_sequences/v1"
 
 
-def _sequence_policy(torch, model, selected, vocabulary):
-    """Expected reward over three complete candidate sequences per source.
+class _Utility(NamedTuple):
+    value: float
+    proof_bytes: int
+    clause_bytes: int
 
-    Condition on the three checked alternatives. The first is worth the
-    supplied reward and the others zero. Include EOS and give padding no
-    probability or gradient contribution. There is no length normalization.
-    This estimates neither open-ended generation quality nor legal fidelity.
+
+def _byte_count(text):
+    require(
+        type(text) is str and 0 < len(text) <= 65536 and text.strip() and "\0" not in text,
+        "expected bounded nonempty generated text",
+    )
+    size = len(text.encode("utf-8"))
+    require(size <= 65536, "oversized generated text")
+    return size
+
+
+def _utilities(item, policy):
+    """Compare complete renderings within one externally checked obligation.
+
+    The caller verifies the receipts, body strings and coverage of *all* required
+    fields. A proof of a subgoal alone is unsupported. This function cannot
+    establish proof validity or infer semantic equivalence from the strings.
     """
-    batch = fb.pointer._batch(torch, [row for options, _ in selected for row in options], vocabulary)
+    sizes = []
+    for option in item["alternatives"]:
+        require(
+            type(option) is dict
+            and set(option) == {"target", "evidence_sha256", "support"}
+            and type(option["target"]) is str
+            and fb.aligned._digest(option["evidence_sha256"]),
+            "expected an observed trajectory",
+        )
+        support = option["support"]
+        if support is None:
+            sizes.append(None)
+            continue
+        require(
+            type(support) is dict
+            and set(support) == {"scope_sha256", "proof", "clause"}
+            and fb.aligned._digest(support["scope_sha256"])
+            and support["scope_sha256"] == item["scope_sha256"],
+            "different proof scope",
+        )
+        sizes.append((_byte_count(support["proof"]), _byte_count(support["clause"])))
+    supported = [pair for pair in sizes if pair is not None]
+    require(supported, "no supported comparison")
+    best_proof = min(p for p, _ in supported)
+    best_clause = min(c for _, c in supported)
+    result = []
+    for pair in sizes:
+        if pair is None:
+            result.append(_Utility(0.0, 0, 0))
+        else:
+            proof, clause = pair
+            # Two dimensionless cost ratios. No preference for a shorter source,
+            # a shorter action code or an omitted field. Ties have equal utility.
+            value = (
+                1.0 if policy == SUPPORTED else 2.0 / (proof / best_proof + clause / best_clause)
+            )
+            result.append(_Utility(value, proof, clause))
+    return result
+
+
+def _graded_choices(training_pairs, choices, vocabulary, policy):
+    """Encode one finite, rectangular set of supported and rejected actions."""
+    require(
+        type(policy) is str and policy in (SUPPORTED, COMPACT), "expected variant reward policy"
+    )
+    train = fb.pointer.legacy._pairs(training_pairs)
+    alphabet = set(vocabulary)
+    require(
+        type(choices) is list
+        and 0 < len(choices) <= len(train)
+        and all(set(x + y) <= alphabet for _, x, y in train),
+        "bounded in-vocabulary training choices required",
+    )
+    table = {rec["id"]: (rec, x) for rec, x, _ in train}
+    selected = []
+    for item in choices:
+        require(
+            type(item) is dict
+            and set(item) == {"id", "scope_sha256", "alternatives"}
+            and type(item["id"]) is str
+            and item["id"] in table
+            and fb.aligned._digest(item["scope_sha256"])
+            and type(item["alternatives"]) is list
+            and 2 <= len(item["alternatives"]) <= 12
+            and (not selected or len(item["alternatives"]) == len(selected[0][0])),
+            "expected distinct training IDs and fixed variant counts",
+        )
+        record, source = table.pop(item["id"])
+        utilities = _utilities(item, policy)
+        paths = []
+        seen = set()
+        matched = False
+        for option, u in zip(item["alternatives"], utilities, strict=True):
+            target = option["target"]
+            tokens = fb.pointer.tokenize(target)
+            require(
+                tuple(tokens) not in seen
+                and set(tokens) <= alphabet
+                and len(tokens) < fb.pointer.MAX_TOKENS,
+                "repeated, unknown or oversized variant",
+            )
+            seen.add(tuple(tokens))
+            paths.append((record, source, tokens))
+            if target == record["target"] and u.value > 0:
+                matched = True
+        require(matched, "training target needs support for the full obligation")
+        selected.append((paths, utilities))
+    return train, selected
+
+
+def _sequence_scores(torch, model, selected, vocabulary, width):
+    """Log mass for each complete path through EOS. Padding is outside the path."""
+    batch = fb.pointer._batch(
+        torch, [row for options, _ in selected for row in options], vocabulary
+    )
     source, lengths, copied, output, mask, size, _ = batch
     encoded, hidden = model.encode(source, lengths)
     probabilities = model.decode(output[:, :-1], hidden, encoded, mask, copied, size)[0]
@@ -44,20 +156,78 @@ def _sequence_policy(torch, model, selected, vocabulary):
         bool(torch.isfinite(weights).all() and (weights > 0).all() and (weights <= 1.000001).all()),
         "invalid complete trajectory probabilities",
     )
-    scores = weights.log().sum(-1).reshape(len(selected), 3)
+    return weights.log().sum(-1).reshape(len(selected), width)
+
+
+def _sequence_policy(torch, model, selected, vocabulary):
+    """Expected reward over three complete candidate sequences per source.
+
+    Condition on the three checked alternatives. The first is worth the
+    supplied reward and the others zero. Include EOS and give padding no
+    probability or gradient contribution. There is no length normalization.
+    This estimates neither open-ended generation quality nor legal fidelity.
+    """
+    scores = _sequence_scores(torch, model, selected, vocabulary, 3)
     pi = torch.softmax(scores, dim=1)
     reward = pi.new_tensor([value for _, value in selected])
     return (pi[:, 0] * reward).mean(), pi, scores[:, :1] - scores[:, 1:]
 
 
+def _graded_policy(torch, model, selected, vocabulary):
+    scores = _sequence_scores(torch, model, selected, vocabulary, len(selected[0][0]))
+    pi = torch.softmax(scores, dim=1)
+    values = pi.new_tensor([[u.value for u in utilities] for _, utilities in selected])
+    return (pi * values).sum(dim=1).mean(), pi, scores
+
+
+def _variant_metrics(torch, model, selected, vocabulary):
+    """Average over decisions. Report bytes conditional on supported mass."""
+    model.eval()
+    rewards, masses, proof, clause = [], [], [], []
+    wins = 0
+    with torch.inference_mode():
+        for start in range(0, len(selected), 32):
+            group = selected[start : start + 32]
+            _, pi, scores = _graded_policy(torch, model, group, vocabulary)
+            for (_, utilities), p, s in zip(group, pi.tolist(), scores.tolist(), strict=True):
+                best = max(s)
+                if s.count(best) == 1 and utilities[s.index(best)].value > 0:
+                    wins += 1
+                for weight, u in zip(p, utilities, strict=True):
+                    if u.value:
+                        rewards.append(weight * u.value)
+                        masses.append(weight)
+                        proof.append(weight * u.proof_bytes)
+                        clause.append(weight * u.clause_bytes)
+    n = len(selected)
+    mass = math.fsum(masses)
+    return {
+        "decisions": n,
+        "supported_wins": wins,
+        "mean_reward": min(1.0, math.fsum(rewards) / n),
+        "supported_mass": min(1.0, mass / n),
+        "supported_proof_bytes": math.fsum(proof) / mass if mass else None,
+        "supported_clause_bytes": math.fsum(clause) / mass if mass else None,
+    }
+
+
 def _policy_spec(policy):
-    require(type(policy) is str and policy in (PAIRWISE, SEQUENCE), "unknown CUDA reward policy")
+    require(
+        type(policy) is str and policy in (PAIRWISE, SEQUENCE, SUPPORTED, COMPACT),
+        "unknown CUDA reward policy",
+    )
     if policy == PAIRWISE:
         return fb._policy, "same_pairs_aligned_expected_pairwise_reward"
+    if policy == SUPPORTED:
+        return _graded_policy, "aligned_supported_sequences/v1"
+    if policy == COMPACT:
+        return _graded_policy, "aligned_compact_sequences/v1"
     return _sequence_policy, "aligned_conditional_sequence_reward/v1"
 
 
 def _measure(torch, model, selected, vocab, policy):
+    if policy in (SUPPORTED, COMPACT):
+        return _variant_metrics(torch, model, selected, vocab)
     # Keep the historical pairwise diagnostic on both arms as a common scale.
     metrics = fb._measure(torch, model, selected, vocab)
     if policy == SEQUENCE:
@@ -564,6 +734,17 @@ def cuda_updates(
     set of three complete trajectories. Both policies preserve the aligned
     reconstruction loss. For SEQUENCE the history reports the new objective
     and the initial and final diagnostics add a separate sequence summary.
+
+    SUPPORTED and COMPACT accept choices with id, scope_sha256, alternatives.
+    Each of 2 to 12 alternatives has target, evidence_sha256 and support.
+    Give unsupported or incomplete candidates support=None (reward zero).
+    The caller must verify each evidence record against the same source and
+    required claims. For a supported alternative pass support with the same
+    scope_sha256 plus the exact generated proof and clause strings. SUPPORTED
+    gives unit utility. COMPACT divides 2 by the sum of the two UTF-8 length
+    ratios to their respective shortest supported variants on that decision.
+    Neither length changes the source, targets or reconstruction objective.
+    Both include EOS and compare only this closed set of trajectories.
     """
     import torch
 
@@ -619,7 +800,10 @@ def cuda_updates(
     parent, initial_id = _training_origin(torch, training_pairs, parent_descriptor, initialization)
     cfg = parent["config"]
     vocab = cfg["vocabulary"]
-    train, selected = fb._encode(training_pairs, choices, vocab)
+    if reward_policy in (SUPPORTED, COMPACT):
+        train, selected = _graded_choices(training_pairs, choices, vocab, reward_policy)
+    else:
+        train, selected = fb._encode(training_pairs, choices, vocab)
     plan = plan_gradient_accumulation(len(train), microbatch_size=64)
     require(0 < len(plan.ranges) <= len(selected) <= 64 * len(plan.ranges), "unbalanced comparisons")
     dest = Path(out).absolute()
@@ -647,7 +831,7 @@ def cuda_updates(
         trainer=producer(),
         accelerator=info,
     )
-    if reward_policy == SEQUENCE:
+    if reward_policy != PAIRWISE:
         config["reward_policy"] = reward_policy
     with (dest / "settings.json").open("xb") as stream:
         stream.write(fb.raw(config))
@@ -744,7 +928,13 @@ def cuda_updates(
                 )
                 steps += 1
                 total_loss += n * float(base.detach())
-                total_reward += len(block) * float(reward.detach())
+                value = float(reward.detach())
+                if reward_policy in (SUPPORTED, COMPACT):
+                    # A sum of FP32 softmax components can exceed 1 by rounding.
+                    # Correct only the recorded scalar, never the gradient.
+                    require(0 <= value <= 1.000001, "invalid expected support")
+                    value = min(value, 1.0)
+                total_reward += len(block) * value
                 tokens += n
                 updates += 1
             history.append(
