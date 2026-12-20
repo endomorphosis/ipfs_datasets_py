@@ -39,6 +39,10 @@ class CampaignProcessError(RuntimeError):
     """The worker did not complete under its recorded execution boundary."""
 
 
+class ReviewedParentCallbackDeadlineError(CampaignProcessError):
+    """The original reviewed callback reached its absolute deadline."""
+
+
 def _require(condition, message):
     if not condition:
         raise CampaignProcessError(message)
@@ -527,7 +531,8 @@ class _ReviewedParentCallbackServer:
     def _channel_current(self):
         _require(not self._closed and self._creator == (os.getpid(), threading.get_ident()),
                  "reviewed callback server moved from its original owner thread or closed")
-        _require(time.monotonic() < self._deadline, "original parent callback deadline expired")
+        if time.monotonic() >= self._deadline:
+            raise ReviewedParentCallbackDeadlineError("original parent callback deadline expired")
         info = os.fstat(self._fd)
         _require((info.st_dev, info.st_ino, info.st_mode) == self._fd_identity,
                  "reviewed parent callback descriptor changed")
@@ -583,8 +588,10 @@ class _ReviewedParentCallbackServer:
 
     def _guard_parent(self):
         """Original live checks, also usable after FINISH and genuine child reap."""
-        _require(self._creator == (os.getpid(), threading.get_ident())
-                 and time.monotonic() < self._deadline, "original parent callback owner/deadline changed")
+        _require(self._creator == (os.getpid(), threading.get_ident()),
+                 "original parent callback owner/deadline changed")
+        if time.monotonic() >= self._deadline:
+            raise ReviewedParentCallbackDeadlineError("original parent callback owner/deadline changed")
         self._source_guard()
         owner = self._owner
         _require(owner._owner_pid == self._owner_identity["pid"] and owner._entered is True

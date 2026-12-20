@@ -16066,3 +16066,22 @@ child evaluation clocks were 169.076 and 36.009 seconds for three incomplete
 outputs, and 61.481 and 6.642 seconds for three errors. The first retained
 six emitted tokens beyond BOS. The second had no per-row token traces.
 Legal acceptance and monetary cost were unmeasured in both runs.
+
+### Recognize an expired decoder callback in terminal evidence
+
+The reviewed inference parent now classifies its own callback deadline as a
+timeout in the stopped-child receipt. This covers expiry while the callback
+channel is open and expiry during the guard after the child has been reaped.
+Owner, lease, request, source and descriptor checks still run under the same
+rules. The caller can reserve a cleanup interval inside its original total
+budget using the existing two-clock resource scope.
+
+Both callback cases previously left generic error receipts. Sixteen selected
+inference tests passed with the fix. The campaign-process suite passed 144
+cases and reproduced one unrelated dependency-prefix failure on the original
+source. The 1,536-token CUDA fixture reached its 600-second parent deadline
+and was reaped. All three reference targets fit the cap and round-tripped
+through the same tokenizer. The earlier three-token CUDA success and fitted
+checkpoint retain their original scope. The large-cap run produced no scored
+rows. Two independent unsigned Title 10 template regenerations matched their
+retained bytes. Actual signed legal review remains pending.
