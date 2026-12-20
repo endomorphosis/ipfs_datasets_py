@@ -3888,6 +3888,32 @@ def test_lean_logic_library_refuses_drift(edit, tmp_path, monkeypatch):
         local.lean_logic_sources()
 
 
+def _library_audit_request(executable, files):
+    # Read back every input after Lake. A full library can exceed the
+    # generic runner's default of 64 files. Keep the family owner's
+    # ceiling and request exactly the pinned number of paths.
+    if len(files) > gate.MAX_ROWS + 2:
+        raise ValueError("Lean library exceeds the family output path limit")
+    return process.ToolRunRequest(
+        argv=(str(executable), "build", "ProofAudit"), input_files=files, output_paths=tuple(files),
+        owned_process_observation=True, environment={"ELAN_TOOLCHAIN": TOOLCHAIN, "LEAN_NUM_THREADS": "1"},
+        limits=process.ToolRunLimits(timeout_seconds=60, cpu_seconds=60, resident_memory_bytes=2 << 30,
+            max_output_bytes=262144, max_input_bytes=gate.MAX_PROJECT_BYTES, max_workspace_bytes=128 << 20,
+            max_output_files=len(files)))
+
+
+def test_lean_logic_library_reads_back_every_pinned_input():
+    files = gate.lean_logic_sources()
+    files["ProofAudit.lean"] = files.pop("Tests/Axioms.lean")
+    files["lakefile.toml"] += '\n[[lean_lib]]\nname = "ProofAudit"\n'
+    request = _library_audit_request("lake", files)
+    assert tuple(files) == request.output_paths
+    assert len(files) == request.limits.max_output_files <= gate.MAX_ROWS + 2
+    process.BoundedToolRunner._validate_request(request)
+    with pytest.raises(ValueError, match="family output path limit"):
+        _library_audit_request("lake", {str(k): "" for k in range(gate.MAX_ROWS + 3)})
+
+
 def test_lean_logic_library_covers_theorem_queries_and_packaging():
     import re
     import tomllib
@@ -3913,7 +3939,7 @@ def test_lean_logic_library_covers_theorem_queries_and_packaging():
         assert not scope
     queries = [line.removeprefix("#print axioms ") for line in sources["Tests/Axioms.lean"].splitlines()
                if line.startswith("#print axioms ")]
-    assert len(queries) == len(set(queries)) >= 1114 and expected <= set(queries)
+    assert len(queries) == len(set(queries)) >= 1193 and expected <= set(queries)
     patterns = tomllib.loads((root / "pyproject.toml").read_text())["tool"]["setuptools"]["package-data"]
     dist = (root / "MANIFEST.in").read_text().splitlines()
     setup = (root / "setup.py").read_text().splitlines()
@@ -3971,6 +3997,14 @@ def test_lean_logic_library_covers_theorem_queries_and_packaging():
     ("DCECFormula", "| _, .cognitive _ _ _ => none", "| _, .cognitive _ _ p => project p"),
     ("DCECFormula", "attitude m.minds op (value m.base v a)", "attitude m.minds .belief (value m.base v a)"),
     ("DCECFormula", "m.clock (value m.base v instant)", "0"),
+    ("USCode/Designation", "r.op == .shall", "r.op == .may"),
+    ("USCode/Designation", "flags % 32 == 0", "flags % 32 == 5"),
+    ("USCode/Designation", ".field x \"designation\" y", ".scalar x \"designation\" y"),
+    ("USCode/Designation", ".required => .unary .obligatory property", ".required => .unary .permissible property"),
+    ("USCode/Designation", "let x : Object [.object] := .var .here", "let x : Object [.object] := refer key p"),
+    ("USCode/Designation", "(fun y => y.key = outer)", "(fun y => y.key = y.key)"),
+    ("USCode/Designation", ".all .object (.binary .implies member", ".some .object (.binary .implies member"),
+    ("USCode/Designation", "def articles : List Article := [.bare,.the,.a,.an]", "def articles : List Article := [.bare,.a,.an]"),
     ("USCode/MentalMeaning", "| .knows => .cognitive .knowledge x", "| .knows => .cognitive .belief x"),
     ("USCode/MentalMeaning", "| .reason => predOf (.grounds s) x", "| .reason => .cognitive .belief x (predOf (.content s) x)"),
     ("USCode/MentalMeaning", "| .desires => .cognitive .desire x", "| .desires => .cognitive .intention x"),
@@ -4019,11 +4053,7 @@ def test_lean_logic_library_native_checks(module, old, new):
     files["lakefile.toml"] += '\n[[lean_lib]]\nname = "ProofAudit"\n'
     executable, binaries, _ = gate.shared._installed_toolchain(
         Path(os.environ["LEGAL_SOURCE_FAMILY_NATIVE_LAKE"]), TOOLCHAIN, admitted_probe_memory_bytes=768 << 20)
-    result = ResourceAdmittedToolRunner().run(process.ToolRunRequest(
-        argv=(str(executable), "build", "ProofAudit"), input_files=files, output_paths=tuple(files),
-        owned_process_observation=True, environment={"ELAN_TOOLCHAIN": TOOLCHAIN, "LEAN_NUM_THREADS": "1"},
-        limits=process.ToolRunLimits(timeout_seconds=60, cpu_seconds=60, resident_memory_bytes=2 << 30,
-            max_output_bytes=262144, max_input_bytes=gate.MAX_PROJECT_BYTES, max_workspace_bytes=128 << 20)))
+    result = ResourceAdmittedToolRunner().run(_library_audit_request(executable, files))
     assert result.native_lifecycle is not None, result.error
     assert result.native_lifecycle.leader_reaped and result.native_lifecycle.cleanup_confirmed
     assert result.workspace_cleaned and not result.output_truncated and not result.timed_out
@@ -4039,7 +4069,7 @@ def test_lean_logic_library_native_checks(module, old, new):
     goals = [line.split()[-1] for line in files[source].splitlines() if line.startswith("#print axioms ")]
     observed, problems, clean = corpus._empty_axiom_observations(
         result.stdout, result.stderr, goals, source_overrides=dict.fromkeys(goals, source))
-    assert clean and not problems and len(observed) == len(goals) >= 1114, (problems, result.stdout, result.stderr)
+    assert clean and not problems and len(observed) == len(goals) >= 1193, (problems, result.stdout, result.stderr)
 
 
 def test_lean_logic_library_has_named_examples_for_the_current_catalog():

@@ -941,6 +941,47 @@ In Lean, import `IPFSLogic.USCode.MentalMeaning`, open
   substitution and a deleted premise. These examples make no claim
   about what a State wants or what interpretation governs.
 
+## Distinguish naming from knowledge
+
+[Designation](../../lean/IPFSLogic/USCode/Designation.lean) handles a
+positive “shall be known as” naming sentence. For instance, block 28175
+of usc10.xml in the 119-102 material names the Manufacturing Engineering
+Education Program. There is no knower in this analysis. Each reading
+has an independent applicability premise.
+
+* `rule` applies a designation to a supplied entity or to each member
+  of a supplied class. The full subject string and its scope key identify
+  that interpretation. Membership is evaluated at the current point.
+* `effect` describes a name at the current point or requires that name
+  in every ideal alternative. `scope_matters` exhibits changes of truth
+  under both choices. Neither the actor nor the interpretation is inferred.
+* `preserve` proves that the typed TDFOL expression has the same truth
+  conditions as a frame with a set of designations. `shared_name` shows
+  why two entities can share a name and one entity can have several.
+* `readText` receives the expression, article choice and quotation bit.
+  It extracts the role, label, scope and reading from the expression.
+  `roundTrip` establishes the inverse for accepted normalized sentences.
+  Extra conditions and compounds outside the grammar cause abstention.
+
+After `lake build IPFSLogic`, run `lake env lean --run Tools/EmitDesignations.lean input.tsv`
+in the Lean directory. Use NUL between fields and omit a trailing NUL.
+The first field is the command. For `parse`, supply one sentence per field.
+Each line returned is a tab-separated N1 term or a dash for abstention.
+For `invert`, supply only the N1 terms. Both modes end with a count.
+For `emit`, supply groups of six fields in order, consisting of a decimal
+rank, scope key, block kind, decimal source mask, N1 term and exact
+sentence. Redirect the output into a Lean module. The caller must
+independently check the original coordinates, kind and mask against the
+source. The tool checks term equality, unique ranks and scope keys, and
+each of the four inverse paths. It preserves open dependency and profile
+flags (32 and 64). It refuses other flags and non-sentence blocks.
+
+The 119-102 run used 3,528 normalized blocks containing “known”. Of 28
+surface matches across 13 XML members, usc20.xml block 7487 had mask
+101 and was withheld from generation. All 27 compiled examples retain
+profile flags, 18 also retain dependency flags. Nothing here resolves a
+reference, selects law, certifies legal equivalence or authorizes training.
+
 ## Bind ground projections to the original sentence
 
 The ground projection reader recomputes the UTF-8 digest of every source,
