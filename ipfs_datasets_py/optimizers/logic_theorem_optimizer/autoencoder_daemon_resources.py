@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 import copy
+from dataclasses import asdict, dataclass
 import fcntl
 import hashlib
 import json
@@ -553,6 +554,29 @@ def _bounded_cleanup_failure_observation(stage, error, lock_path, *, origin_owne
     return result
 
 
+@dataclass(frozen=True, slots=True, kw_only=True)
+class ReviewedCudaJobBinding:
+    """Owner-selected single-device scope for one exact reviewed request."""
+
+    request_sha256: str
+    gpu_memory_mb: int
+    unified_memory_mb: int
+    cuda_device_uuid: str
+    cuda_device_ordinal: int = 0
+
+    def __post_init__(self):
+        if (type(self.request_sha256) is not str
+                or re.fullmatch(r"[0-9a-f]{64}", self.request_sha256) is None):
+            raise DaemonResourceError("exact reviewed CUDA job SHA256 required")
+        _integer(self.gpu_memory_mb, "reviewed CUDA gpu_memory_mb")
+        _integer(self.unified_memory_mb, "reviewed CUDA unified_memory_mb", minimum=0)
+        if (type(self.cuda_device_uuid) is not str
+                or re.fullmatch(r"GPU-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}", self.cuda_device_uuid) is None):
+            raise DaemonResourceError("reviewed CUDA job requires the selected physical GPU UUID")
+        if type(self.cuda_device_ordinal) is not int or self.cuda_device_ordinal != 0:
+            raise DaemonResourceError("reviewed CUDA job requires dedicated device ordinal zero")
+
+
 class DaemonResourceReservation:
     """One explicit owner reservation; enter once, release only after durability.
 
@@ -565,7 +589,10 @@ class DaemonResourceReservation:
     def __init__(self, ledger_path, *, roots, storage_bytes, memory_mb, cpu_slots=1, child_process_slots=1,
                  timeout_seconds=0, ledger_lock_timeout_seconds=None,
                  scheduler_state_path=None, expected_scheduler_policy_sha256=None,
-                 require_existing_ledger=False, storage_limit_bytes=None):
+                 require_existing_ledger=False, storage_limit_bytes=None, reviewed_cuda_job=None):
+        if reviewed_cuda_job is not None and type(reviewed_cuda_job) is not ReviewedCudaJobBinding:
+            raise DaemonResourceError("explicit immutable reviewed CUDA job binding required")
+        self._reviewed_cuda_job = reviewed_cuda_job
         self.storage_limit_bytes = _integer(
             MAX_STORAGE_BYTES if storage_limit_bytes is None else storage_limit_bytes,
             "storage_limit_bytes", maximum=(1 << 63) - 1)
@@ -972,12 +999,18 @@ class DaemonResourceReservation:
                               "created_at": time.time(), "attempt_directory": self._attempt, "child": None,
                               "prior_children": [], "external_charges": {},
                               "last_usage": observation, "artifacts_durable_asserted": False}
+                    if self.reviewed_cuda_job is not None:
+                        record["reviewed_cuda_job"] = asdict(self.reviewed_cuda_job)
                     ledger["reservations"][self.reservation_id] = record
                     self._write(ledger)
                     self._record = copy.deepcopy(record)
                     self._entered = True
                 self._lease = self._acquire_native_lease(scheduler, scheduler_lane)
-                self._update(status="active")
+                if self.reviewed_cuda_job is None:
+                    self._update(status="active")
+                else:
+                    self._require_reviewed_cuda_lease(self.reviewed_cuda_job.request_sha256)
+                    self._update(status="active", native_lease_id=self._lease.lease_id)
         except BaseException:
             # Preserve unknown first-write failures and original native cleanup.
             if self._entered:
@@ -1003,10 +1036,60 @@ class DaemonResourceReservation:
 
     def _acquire_native_lease(self, scheduler, lane):
         """Private acquisition hook; the daemon still owns one native root."""
+        job = self.reviewed_cuda_job
+        gpu = {"requires_gpu": False} if job is None else {
+            "requires_gpu": True, "gpu_memory_mb": job.gpu_memory_mb, "unified_memory_mb": job.unified_memory_mb}
         return (scheduler if scheduler is not None else get_global_resource_scheduler()).acquire(
             lane, cpu_slots=self.cpu_slots, memory_mb=self.memory_mb,
-            child_process_slots=self.child_process_slots, requires_gpu=False,
-            timeout=self.timeout_seconds, request_id=self._scheduler_request_id())
+            child_process_slots=self.child_process_slots,
+            timeout=self.timeout_seconds, request_id=self._scheduler_request_id(), **gpu)
+
+    @property
+    def reviewed_cuda_job(self):
+        return getattr(self, "_reviewed_cuda_job", None)
+
+    def _require_reviewed_cuda_lease(self, request_sha256, *, record=None):
+        job = self.reviewed_cuda_job
+        if (type(job) is not ReviewedCudaJobBinding or type(request_sha256) is not str
+                or request_sha256 != job.request_sha256):
+            raise DaemonResourceError("reviewed CUDA job does not match the original request")
+        if record is None:
+            record = self._record
+        scope = record.get("reviewed_cuda_job")
+        expected = asdict(job)
+        if (type(scope) is not dict or set(scope) != set(expected)
+                or any(type(scope[key]) is not type(value) or scope[key] != value
+                       for key, value in expected.items())):
+            raise DaemonResourceError("recorded reviewed CUDA job binding differs")
+        lease = self._lease
+        lease_id = getattr(lease, "lease_id", None)
+        lane, _ = self._scheduler_identity()
+        if (type(lease_id) is not str or not 0 < len(lease_id) <= 128
+                or getattr(lease, "requires_gpu", None) is not True
+                or type(getattr(lease, "gpu_memory_mb", None)) is not int or lease.gpu_memory_mb != job.gpu_memory_mb
+                or type(getattr(lease, "unified_memory_mb", None)) is not int
+                or lease.unified_memory_mb != job.unified_memory_mb
+                or lease.parent_lease_id is not None or lease.owner_pid != self._owner_pid
+                or lease.lane != lane.value or lease._released is not False
+                or (record["status"] == "active" and record.get("native_lease_id") != lease_id)):
+            raise DaemonResourceError("original reviewed CUDA native lease differs")
+
+    def reviewed_cuda_launch_environment(self, *, request_sha256):
+        """Return only the visibility override for an explicitly selected job."""
+        if self.reviewed_cuda_job is None:
+            raise DaemonResourceError("explicit reviewed CUDA job is required for device visibility")
+        if (not self._entered or self._owner_pid != os.getpid()
+                or self._record["status"] != "active"):
+            raise DaemonResourceError("original active reviewed CUDA reservation required")
+        self._require_reviewed_cuda_lease(request_sha256)
+        with self._locked():
+            record = self._read()["reservations"].get(self.reservation_id)
+            if record is None or record["status"] != "active" or record["owner_pid"] != self._owner_pid:
+                raise DaemonResourceError("recorded active reviewed CUDA reservation differs")
+            self._require_reviewed_cuda_lease(request_sha256, record=record)
+        if self.cancelled:
+            raise DaemonResourceError("original reviewed CUDA reservation is cancelled")
+        return {"CUDA_VISIBLE_DEVICES": self.reviewed_cuda_job.cuda_device_uuid}
 
     def heartbeat(self):
         """Renew owned native custody without exposing its authority token."""

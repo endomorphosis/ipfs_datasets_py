@@ -266,3 +266,48 @@ def test_cuda_budget_lock_identity_change_is_fatal_even_when_headroom_is_low(
             budget.check()
         assert not isinstance(caught.value, work.CudaHeadroomPressure)
         assert budget.last_observation["headroom_ok"] is True
+
+
+def test_cuda_budget_open_token_changes_on_each_successful_entry(tmp_path, monkeypatch):
+    torch, _ = _torch()
+    observed = work.cuda_memory_snapshot(torch_module=torch)
+    monkeypatch.setattr(work, "cuda_memory_snapshot", lambda device=0: dict(observed))
+    budget = work.CudaDeviceBudget(tmp_path)
+
+    assert budget.open_token is None
+    with budget:
+        first = budget.open_token
+        assert first is not None
+        with pytest.raises(AttributeError):
+            budget.open_token = object()
+        with pytest.raises(work.LegacySpanResourceError, match="already open"):
+            budget.__enter__()
+        assert budget.open_token is first
+        budget.check()
+        assert budget.open_token is first
+    assert budget.open_token is None
+
+    with budget:
+        second = budget.open_token
+        assert second is not None and second is not first
+    assert budget.open_token is None
+    budget.close()
+    assert budget.open_token is None
+
+
+def test_cuda_budget_failed_entry_has_no_open_token(tmp_path, monkeypatch):
+    torch, _ = _torch()
+    observed = work.cuda_memory_snapshot(torch_module=torch)
+    monkeypatch.setattr(work, "cuda_memory_snapshot", lambda device=0: dict(observed))
+    budget = work.CudaDeviceBudget(tmp_path)
+    observed["free_bytes"] = 0
+
+    with pytest.raises(work.CudaHeadroomPressure):
+        with budget:
+            pytest.fail("failed admission entered the budget")
+    assert budget.open_token is None
+
+    observed["free_bytes"] = 8 * work.GIB
+    with budget:
+        assert budget.open_token is not None
+    assert budget.open_token is None

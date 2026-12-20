@@ -2209,3 +2209,86 @@ def test_storage_limit_lowering_external_overage_is_retained_in_commitment(tmp_p
         with pytest.raises(resources.DaemonResourceError, match="capacity"):
             resources.DaemonResourceReservation.lower_storage_limit(ledger_path, **kwargs)
         assert ledger_path.read_bytes() == raw
+
+
+@pytest.mark.parametrize("unified_memory_mb", [0, 512], ids=["discrete", "unified"])
+def test_reviewed_cuda_job_reserves_exact_budget_and_scopes_launch(setup, monkeypatch, unified_memory_mb):
+    from types import SimpleNamespace
+
+    factory, _, ledger, scheduler = setup
+    request_sha256 = "a" * 64
+    device_uuid = "GPU-11111111-2222-3333-4444-555555555555"
+    binding = resources.ReviewedCudaJobBinding(request_sha256=request_sha256,
+        gpu_memory_mb=256, unified_memory_mb=unified_memory_mb, cuda_device_uuid=device_uuid)
+    acquired = []
+    lease = SimpleNamespace(lease_id="synthetic-cuda-lease", owner_pid=os.getpid(), parent_lease_id=None,
+        requires_gpu=True, gpu_memory_mb=256, unified_memory_mb=unified_memory_mb,
+        cancelled=False, _released=False)
+    lease.release = lambda: setattr(lease, "_released", True)
+    lease.to_dict = lambda: {"lease_id": lease.lease_id, "released": lease._released}
+
+    def acquire(lane, **kwargs):
+        lease.lane = lane.value
+        acquired.append(kwargs)
+        return lease
+
+    monkeypatch.setattr(scheduler, "acquire", acquire)
+    reservation = factory(reviewed_cuda_job=binding)
+    with pytest.raises(resources.DaemonResourceError, match="active"):
+        reservation.reviewed_cuda_launch_environment(request_sha256=request_sha256)
+    with reservation:
+        assert len(acquired) == 1
+        assert acquired[0]["requires_gpu"] is True
+        assert acquired[0]["gpu_memory_mb"] == 256
+        assert acquired[0]["unified_memory_mb"] == unified_memory_mb
+        record = json.loads(ledger.read_bytes())["reservations"][reservation.reservation_id]
+        assert record["reviewed_cuda_job"] == {"request_sha256": request_sha256, "gpu_memory_mb": 256,
+            "unified_memory_mb": unified_memory_mb, "cuda_device_ordinal": 0, "cuda_device_uuid": device_uuid}
+        assert record["native_lease_id"] == lease.lease_id
+        assert reservation.reviewed_cuda_launch_environment(request_sha256=request_sha256) == {
+            "CUDA_VISIBLE_DEVICES": device_uuid}
+        with pytest.raises(resources.DaemonResourceError, match="job"):
+            reservation.reviewed_cuda_launch_environment(request_sha256="b" * 64)
+        persisted = ledger.read_bytes()
+        altered = json.loads(persisted)
+        altered["reservations"][reservation.reservation_id]["reviewed_cuda_job"]["cuda_device_ordinal"] = False
+        ledger.write_text(json.dumps(altered))
+        with pytest.raises(resources.DaemonResourceError, match="recorded reviewed CUDA job"):
+            reservation.reviewed_cuda_launch_environment(request_sha256=request_sha256)
+        ledger.write_bytes(persisted)
+        lease.gpu_memory_mb += 1
+        with pytest.raises(resources.DaemonResourceError, match="lease"):
+            reservation.reviewed_cuda_launch_environment(request_sha256=request_sha256)
+        lease.gpu_memory_mb -= 1
+        lease.cancelled = True
+        with pytest.raises(resources.DaemonResourceError, match="cancelled"):
+            reservation.reviewed_cuda_launch_environment(request_sha256=request_sha256)
+        lease.cancelled = False
+        reservation.release(artifacts_durable=True)
+    assert lease._released is True
+
+
+@pytest.mark.parametrize(("field", "value"), [
+    ("request_sha256", "A" * 64), ("gpu_memory_mb", True), ("gpu_memory_mb", 0),
+    ("unified_memory_mb", False), ("unified_memory_mb", -1),
+    ("cuda_device_ordinal", False), ("cuda_device_ordinal", 1),
+    ("cuda_device_uuid", "0"), ("cuda_device_uuid", "GPU-AAAAAAAA-2222-3333-4444-555555555555"),
+])
+def test_reviewed_cuda_job_binding_rejects_open_or_invalid_values(field, value):
+    values = {"request_sha256": "a" * 64, "gpu_memory_mb": 256, "unified_memory_mb": 512,
+              "cuda_device_ordinal": 0, "cuda_device_uuid": "GPU-11111111-2222-3333-4444-555555555555"}
+    values[field] = value
+    with pytest.raises(resources.DaemonResourceError):
+        resources.ReviewedCudaJobBinding(**values)
+
+
+def test_reviewed_cuda_launch_refuses_cpu_owner_without_changing_cpu_lease(setup):
+    factory, _, ledger, scheduler = setup
+    with factory() as reservation:
+        saved = json.loads(ledger.read_bytes())["reservations"][reservation.reservation_id]
+        assert "reviewed_cuda_job" not in saved and "native_lease_id" not in saved
+        assert reservation._lease.requires_gpu is False
+        assert reservation._lease.gpu_memory_mb == reservation._lease.unified_memory_mb == 0
+        with pytest.raises(resources.DaemonResourceError, match="CUDA job"):
+            reservation.reviewed_cuda_launch_environment(request_sha256="a" * 64)
+        reservation.release(artifacts_durable=True)

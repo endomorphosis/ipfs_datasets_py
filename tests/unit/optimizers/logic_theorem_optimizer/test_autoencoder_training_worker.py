@@ -3309,7 +3309,7 @@ def _reviewed_local_loader_fixed_typed_schema_bpe(vocabulary):
 
 def _reviewed_local_loader_hf_fixture(tmp_path, architecture="encoder_decoder", *, admission_provider=None,
         max_sequence_tokens=2048, fixed_json_schema_subwords=False, fixed_typed_schema_subwords=False,
-        local_model_profile=None, pristine_pair=False, target_codec=None):
+        local_model_profile=None, pristine_pair=False, target_codec=None, fixture_device="cpu", fixture_cuda_uuid=None):
     """Independent actual built-in HF checkpoint, never loaded or trained by the loader.
 
     A genuine fixture AdamW update creates nontrivial moments. Afterwards the
@@ -3374,7 +3374,7 @@ def _reviewed_local_loader_hf_fixture(tmp_path, architecture="encoder_decoder", 
             tie_word_embeddings=False, bos_token_id=257, eos_token_id=0, pad_token_id=259)
         model_class = GPT2LMHeadModel
     configuration._attn_implementation = "eager"
-    model = model_class(configuration).to(device="cpu", dtype=torch.bfloat16 if local_model_profile else torch.float32)
+    model = model_class(configuration).to(device=fixture_device, dtype=torch.bfloat16 if local_model_profile else torch.float32)
     if local_model_profile is not None:
         from transformers.models.llama.modeling_llama import LlamaRotaryEmbedding
         if qwen2:
@@ -3389,8 +3389,9 @@ def _reviewed_local_loader_hf_fixture(tmp_path, architecture="encoder_decoder", 
         weight_decay=.01, amsgrad=False, maximize=False, foreach=False, capturable=False,
         differentiable=False, fused=False)
     if not pristine_pair:
-        input_ids = torch.tensor([[257, 65, 66, 0]], dtype=torch.long)
-        labels = torch.tensor([[67, 0]], dtype=torch.long) if architecture == "encoder_decoder" else input_ids.clone()
+        input_ids = torch.tensor([[257, 65, 66, 0]], dtype=torch.long, device=fixture_device)
+        labels = (torch.tensor([[67, 0]], dtype=torch.long, device=fixture_device)
+                  if architecture == "encoder_decoder" else input_ids.clone())
         loss = model(input_ids=input_ids, attention_mask=torch.ones_like(input_ids), labels=labels).loss
         assert bool(torch.isfinite(loss))
         loss.backward()
@@ -3403,7 +3404,8 @@ def _reviewed_local_loader_hf_fixture(tmp_path, architecture="encoder_decoder", 
     backend = worker.TorchReviewedDecoderBackend(model, optimizer, tokenizer, architecture=architecture,
         max_sequence_tokens=max_sequence_tokens, pretrained=False, gradient_clip=1.0,
         **({"model_profile": local_model_profile} if qwen2 else {}),
-        **({"target_codec": target_codec} if target_codec is not None else {}))
+        **({"target_codec": target_codec} if target_codec is not None else {}),
+        **({"_cuda_device_uuid": fixture_cuda_uuid} if fixture_cuda_uuid is not None else {}))
     if not pristine_pair:
         backend._optimizer_steps = 1  # The independent fixture performed the update above.
     torch.manual_seed(271828)
@@ -5644,14 +5646,14 @@ def test_reviewed_local_loader_v5_refuses_crossed_job_or_changed_source_before_m
 
 
 def _reviewed_local_v5_signed_fixture(tmp_path, monkeypatch, *, model_limit, job_limit,
-        compact_tokenizer=False, prepare_historical_step=False, target_codec=None, max_seconds=60):
+        compact_tokenizer=False, prepare_historical_step=False, target_codec=None, max_seconds=60, fixture_device="cpu", fixture_cuda_uuid=None):
     from types import SimpleNamespace
     from tests.unit.logic import test_autoformal_campaign_training_inputs as fixtures
 
     data = fixtures._reviewed_mixed_source_bound_cycle_fixture(tmp_path)
     local = _reviewed_local_loader_hf_fixture(tmp_path, max_sequence_tokens=model_limit,
         fixed_json_schema_subwords=compact_tokenizer, fixed_typed_schema_subwords=compact_tokenizer,
-        pristine_pair=True, target_codec=target_codec)
+        pristine_pair=True, target_codec=target_codec, fixture_device=fixture_device, fixture_cuda_uuid=fixture_cuda_uuid)
     assert local.backend._optimizer_steps == 0 and not local.backend.optimizer.state
     original_model = asdict(local.options["model_checkpoint"])
     seed = 1729
@@ -6193,6 +6195,29 @@ def test_reviewed_local_v5_compact_objective_loads_and_fits_a_separate_checkpoin
     for artifact in fixture.original_artifacts:
         raw = Path(artifact["path"]).read_bytes()
         assert len(raw) == artifact["bytes"] and hashlib.sha256(raw).hexdigest() == artifact["sha256"]
+
+
+def test_reviewed_local_v5_cuda_requires_an_explicit_owned_budget(tmp_path, monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import training_cycle_inputs as inputs
+
+    fixture = _reviewed_local_v5_signed_fixture(tmp_path, monkeypatch, model_limit=4096,
+        job_limit=4096, compact_tokenizer=True,
+        target_codec=inputs.REVIEWED_DECODER_SOURCE_CONTEXT_SHARED_TARGET_CODEC)
+    options = dict(fixture.load_options)
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("unowned CUDA selection reached asset, execution or admission policy")
+
+    options.update(execution_guard=forbidden, asset_policy_guard=forbidden,
+                   current_admission_provider=forbidden)
+    cuda_profile = "builtin-t5-gpt2-float32-cuda/v1"
+    with pytest.raises(worker.TrainingJobValidationError, match="owned CUDA budget"):
+        worker.load_local_reviewed_source_bound_decoder_runtime_v5(**options, runtime_profile=cuda_profile)
+    with pytest.raises(worker.TrainingJobValidationError, match="owned CUDA budget"):
+        worker.load_local_reviewed_source_bound_decoder_runtime_v5(**options, runtime_profile=cuda_profile,
+                                                                  cuda_device_budget=object())
+    with pytest.raises(worker.TrainingJobValidationError, match="budget requires the explicit CUDA profile"):
+        worker.load_local_reviewed_source_bound_decoder_runtime_v5(**options, cuda_device_budget=object())
 
 
 def test_reviewed_local_loader_v5_matches_verified_checkpoint_roles_at_every_guard(tmp_path, monkeypatch):
