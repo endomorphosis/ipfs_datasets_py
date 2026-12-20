@@ -42529,6 +42529,17 @@
       "required_for_catalog_check": false,
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY",
       "scope": "Exact archived upstream preservation project compared with independently replayed project. Signed fictional source."
+    },
+    {
+      "evidence_ordinal": 772,
+      "id": "legalir-managed-typed-record-matched-comparison-20261219",
+      "path": "/home/barberb/codex-recovery/2026-12-16/typed-record-matched-publication-20261220/legalir-managed-typed-record-matched-comparison-20261219.json",
+      "observed_bytes": 2811,
+      "observed_sha256": "0ec7f0947198336562c3361a77551c96a17368ada5c66aa1a69c946d25d46623",
+      "root": "artifact_workspace",
+      "required_for_catalog_check": false,
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY",
+      "scope": "Matched managed zero-step SmolLM2 source-only envelope and typed-record observations. Fictional held-out population."
     }
   ]
 }

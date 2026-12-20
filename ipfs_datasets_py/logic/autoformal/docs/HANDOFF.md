@@ -15644,3 +15644,23 @@ decoder epoch, including the four existing proof-profile checks and the
 retained receipt/realization check. Earlier fixture rejections and baseline
 outcomes remain archived. The worksheet still awaits independent statutory
 responses and governing-edition selection.
+
+### 2026-12-20 — Managed typed-record and original envelope comparison
+
+The previously pending typed-record arm acquired the existing managed
+resource lease and completed. Independent replay verified the same frozen
+zero-step SmolLM2 checkpoint, tokenizer, three fictional held-out source
+frames, full input token vectors, rights and resource guards, and the
+existing 20-second per-row and 3,500-token output limits. The selected
+generation profile was the only experimental change. Both arms closed
+their Source and resource scopes.
+
+The original envelope emitted 323 body tokens and the typed-record
+envelope emitted 349. All three outputs in each arm were incomplete at
+the time limit. Both arms reached EOS on zero cases and matched the
+complete typed payload on zero cases. Measured evaluation CPU was 63.99
+seconds for the original envelope and 63.95 seconds for typed records.
+These are actual constrained inference observations for this one frozen
+fictional cohort. They do not establish a complete-output or semantic
+accuracy improvement. The independently verified seven-file zero-step
+checkpoint revision on Publicus remains the checkpoint used in both arms.
