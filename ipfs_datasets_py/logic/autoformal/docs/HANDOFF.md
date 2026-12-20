@@ -1,5 +1,15 @@
 # Current handoff
 
+## Replay checked construction plans
+
+[Compare readings before rewarding shorter proofs](guides/uscode_source_coordinates.md#compare-readings-before-rewarding-shorter-proofs)
+defines the two accepted forms and two negative controls. A fresh process
+reopened all 96 fictional training rows and their compiled evidence.
+Keep the original sentence and split pins outside the model. An exact
+inverse is required even when both readings have the same truth value
+under the proposed interpretation. Check held-out generation separately.
+
+
 ## Exercise the held-out context guard with distinct vocabularies
 
 The held-out context controls now change the symbol declaration and the formula
