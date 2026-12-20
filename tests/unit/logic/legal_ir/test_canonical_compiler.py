@@ -3030,6 +3030,35 @@ def test_punctuated_exception_cannot_disappear_during_reconstruction(suffix):
     ]
 
 
+@pytest.mark.parametrize("marker", ["unless:", "unless,", "unless—"])
+def test_punctuated_exception_inside_condition_withholds_only_affected_rule(marker):
+    condition = "the permit is valid " + marker + (" " if marker != "unless—" else "") + "the clerk objects"
+    source = f"Agency must file notice if {condition}."
+    vocabulary = _vocabulary(
+        actors=("agency", "clerk"), actions=("file", "retain"), objects=("notice", "record"),
+        qualifiers=(condition.replace(" ", "_"),),
+    )
+    compiler = TypedDeonticCanonicalCompiler()
+    for allow_partial in (False, True):
+        result = compiler.compile(_request(
+            source, vocabulary=vocabulary, allow_explicit_partial=allow_partial,
+        ))
+        assert result.status is OperationStatus.ABSTAINED
+        assert result.canonical_ir is None
+        assert [issue.code for issue in result.unsupported_semantics] == [
+            "typed_deontic.unrepresented_punctuated_exception",
+        ]
+    result = compiler.compile(_request(
+        f"{source[:-1]}; the clerk may retain record.", vocabulary=vocabulary,
+        allow_explicit_partial=True,
+    ))
+    assert result.status is OperationStatus.SUCCESS
+    assert result.canonical_ir.rules == (CanonicalRule("P", "clerk", "retain", "record"),)
+    assert [issue.code for issue in result.unsupported_semantics] == [
+        "typed_deontic.unrepresented_punctuated_exception",
+    ]
+
+
 @pytest.mark.parametrize(("object_atom", "marker"), [
     ("notice_unless,_in_an_emergency,_the_clerk_objects", "unless"),
     ("notice_unless—emergency", "unless"),

@@ -186,6 +186,18 @@ def _check_split_example_source(example, source_text, metadata, *, reviewed=Fals
     _require(example.content_hash == content_hash, mismatch + " from split manifest example")
 
 
+def _matches_reviewed_split_occurrence(example, occurrence, admitted_versions):
+    """Check coordinates when a split key names an admitted source version."""
+    version, separator, suffix = example.source_span_key.partition(":")
+    if version not in admitted_versions:
+        return True  # An opaque grouping key does not claim source coordinates.
+    if version != occurrence[0]:
+        return False
+    if separator and (not suffix or ":" in suffix):
+        return splits._source_interval(example.source_span_key) == occurrence
+    return True
+
+
 @dataclass(frozen=True, slots=True, init=False)
 class SourceSpanConsumerBinding:
     """Privately retained immutable input snapshots and preflight receipt."""
@@ -659,6 +671,13 @@ def _prepare_reviewed_source_span_consumer_binding(rows, *, expected_rows_sha256
     if target_codec != REVIEWED_TARGET_CODEC:
         global_blockers.append({"reason": "complete_typed_target_codec_required", "offered_codec": target_codec})
     units = {unit["unit_id"]: unit for unit in report["units"]}
+    occurrences = {}
+    if _admission_version == "v3":
+        for unit in admission_copy["preparation"]["declaration"]["units"]:
+            occurrence = unit["occurrence"]
+            occurrences[unit["unit_id"]] = (unit["source_version"]["record_cid"],
+                                           occurrence["start_char"], occurrence["end_char"])
+    admitted_versions = {occurrence[0] for occurrence in occurrences.values()}
     records, identifiers, unit_ids = [], set(), set()
     for index, (row, exposure_row) in enumerate(zip(rows_copy, exposure)):
         _closed(row, _REVIEWED_ROW_FIELDS, "reviewed complete typed row")
@@ -690,6 +709,9 @@ def _prepare_reviewed_source_span_consumer_binding(rows, *, expected_rows_sha256
         example = examples.get(row["id"])
         if example is not None:
             _check_split_example_source(example, row["source_text"], manifest.metadata, reviewed=True)
+            _require(not occurrences or _matches_reviewed_split_occurrence(
+                example, occurrences[row["unit_id"]], admitted_versions),
+                "split source coordinates differ from reviewed occurrence")
         blockers = []
         required_exposure = REVIEWED_HELDOUT_EXPOSURE if heldout else _REQUIRED_EXPOSURE[operation]
         if exposure_row["target_exposure"] != required_exposure:
@@ -716,6 +738,10 @@ def _prepare_reviewed_source_span_consumer_binding(rows, *, expected_rows_sha256
                 continue
             for example in linked:
                 _check_split_example_source(example, source_text, manifest.metadata, reviewed=True)
+            if occurrences and not any(_matches_reviewed_split_occurrence(
+                    example, occurrences[unit_id], admitted_versions) for example in linked):
+                global_blockers.append({"reason": "reviewed_component_source_coordinates_differ_from_split_manifest",
+                                        "unit_id": unit_id})
             split_items.append({"sample_ids": [example.sample_id for example in linked]})
     try:
         splits.authorize_legal_ir_split_use(manifest, operation=operation, items=split_items)

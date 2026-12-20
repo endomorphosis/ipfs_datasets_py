@@ -82,7 +82,7 @@ MEASURED_TYPED_DEONTIC_ADAPTER_RAW_CID: Final = (
 """CIDv1/raw of the current measured typed-deontic adapter module bytes."""
 
 
-ATOM_PROJECTION_REVISION: Final = "ordered-roles-source-bound-qualifiers-citations-counts-direction-purpose-proviso-deadline-attachment-inverted-modals-declarations-source-heads-temporal-coordination-compound-qualifiers-modal-predicate-scope-passive-role/v48"
+ATOM_PROJECTION_REVISION: Final = "ordered-roles-source-bound-qualifiers-citations-counts-direction-purpose-proviso-deadline-attachment-inverted-modals-declarations-source-heads-temporal-coordination-compound-qualifiers-modal-predicate-scope-passive-role/v49"
 """Require a complete controlled parse for Boolean condition clauses."""
 
 
@@ -626,18 +626,32 @@ def _has_unrepresented_permission_complement(source: object, field_spans: object
     return match is not None and not _quoted_mask(source)[match.start("marker")]
 
 
-def _has_unrepresented_punctuated_exception(source: object, field_spans: object) -> bool:
-    """Detect a broken exception head immediately after the recorded action."""
+def _has_unrepresented_punctuated_exception(data: Mapping[str, object]) -> bool:
+    """Detect an unresolved exception head owned by this rule."""
     from .canonical_source_guards import _local_span, punctuated_exception_head_spans
 
-    if not isinstance(source, str) or not isinstance(field_spans, Mapping):
+    source, field_spans = data.get("source_text"), data.get("field_spans")
+    if not isinstance(source, str):
         return False
-    action = _local_span(field_spans.get("action"), len(source))
-    if action is None:
+    heads = punctuated_exception_head_spans(source)
+    if not heads:
         return False
-    end = action[1]
-    return any(end <= start and source[end:start].strip() in {"", ","}
-               for start, _ in punctuated_exception_head_spans(source))
+    fields = field_spans if isinstance(field_spans, Mapping) else {}
+    action = _local_span(fields.get("action"), len(source))
+    if action is not None and any(action[1] <= start and source[action[1]:start].strip() in {"", ","}
+                                  for start, _ in heads):
+        return True
+
+    # Use this norm's local fields rather than any marker in a multi-rule sentence.
+    owned = [fields.get("subject"), fields.get("action")]
+    for facet in ("conditions", "exceptions", "temporal_constraints"):
+        owned.extend(item.get("clause_span") or item.get("span")
+                     for item in _many_values(data.get(facet)) if isinstance(item, Mapping))
+    for span in owned:
+        bounds = _local_span(span, len(source))
+        if bounds is not None and any(bounds[0] <= start < bounds[1] for start, _ in heads):
+            return True
+    return False
 
 
 def _norm_data(norm: object) -> Mapping[str, object]:
@@ -1145,10 +1159,10 @@ def _project_legal_norms(
                     norm=norm,
                     norm_index=norm_index,
                 ))
-            if _has_unrepresented_punctuated_exception(source_text, field_spans):
+            if _has_unrepresented_punctuated_exception(data):
                 unsupported.append(_UnsupportedProjection(
                     code="typed_deontic.unrepresented_punctuated_exception",
-                    message="The action ends before an exception whose scope is not represented.",
+                    message="The rule contains an exception marker whose scope is not represented.",
                     norm=norm,
                     norm_index=norm_index,
                 ))

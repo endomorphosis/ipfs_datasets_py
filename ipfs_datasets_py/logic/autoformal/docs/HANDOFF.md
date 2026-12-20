@@ -17664,3 +17664,32 @@ replay reject an omitted accounting report or a replacement with legacy
 accounting that credits empty scenario sets. Historical selectors retain
 their original validation. These qualifications use local software
 fixtures and do not establish native proof validity or statutory meaning.
+
+### Bind reviewed selection, exception scope and benchmark observations
+
+The V3 reviewed-source consumer checks explicit coordinates in split
+keys that name an admitted source version. A changed version or interval
+blocks the selected row before dispatch. Omitted governing dependencies
+still need compatible enrollment. Opaque grouping keys retain their
+existing interpretation. No new statutory review or training admission
+is supplied by this check.
+
+Flat projection v49 withholds a rule with an unrepresented punctuated
+exception in its own actor, predicate or qualifier. Explicit partial
+output keeps independent rules. The source-withheld inverse applies
+the same quote-aware check across its typed fields. Quoted markers
+remain literal.
+
+The V12 comparison validates both saved process identities and rejects
+a repeated original child even when the parent receipts differ. The
+v2 comparison includes emitted tokens and generation dispositions from
+each checked trace. The standalone audit can replay original complete
+targets with pinned Source owners predating the compact codec. The
+retained physical V12 example replayed with three incomplete outputs
+and six emitted tokens. The result supplies neither a correctly
+accepted denominator nor monetary cost.
+
+The first native JUnit gate now checks declared suite totals against its
+recorded cases and preserves its nine selected test identities. Offline
+replay checked the retained Lean diagnostic against the current proof
+cache. Workflow checks used local software controls.

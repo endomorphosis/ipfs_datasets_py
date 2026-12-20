@@ -1770,6 +1770,103 @@ def current_mixed_source_handoff(tmp_path_factory):
 
 
 @pytest.mark.parametrize("operation", ("training", "heldout_evaluation"))
+@pytest.mark.parametrize("coordinates", ("exact", "shifted", "other_version", "reversed", "empty", "nonnumeric",
+                                          "document", "named", "grouping"))
+def test_current_signed_v3_split_coordinates_bind_the_admitted_occurrence(
+        current_mixed_source_handoff, operation, coordinates):
+    from dataclasses import replace
+
+    current, handoff = current_mixed_source_handoff
+    if coordinates == "other_version":
+        # This signed fixture has separate source documents. The source-bound
+        # fixture instead places all its units in the same source version.
+        current, handoff = None, None
+    _, _, current, rows, options = reviewed_public_mixed_consumer_case(operation=operation, current=current)
+    declared = {unit["unit_id"]: unit for unit in current["declaration"]["units"]}
+    row = rows[-1]
+    unit = declared[row["unit_id"]]
+    version = unit["source_version"]["record_cid"]
+    occurrence = unit["occurrence"]
+    start, end = occurrence["start_char"], occurrence["end_char"]
+    other_version = next((unit["source_version"]["record_cid"] for unit in declared.values()
+                          if unit["source_version"]["record_cid"] != version), None)
+    assert other_version is not None or coordinates != "other_version"
+    key = {
+        "exact": f"{version}:{start}:{end}",
+        "shifted": f"{version}:{start + 1}:{end + 1}",
+        "other_version": f"{other_version}:{start}:{end}",
+        "reversed": f"{version}:{end}:{start}",
+        "empty": f"{version}:{start}:{start}",
+        "nonnumeric": f"{version}:not-a-coordinate:{end}",
+        "document": version,
+        "named": f"{version}:fixture-named-span",
+        "grouping": "fixture:external-grouping-key",
+    }[coordinates]
+    original = splits.LegalIRSplitManifest.from_mapping(options["split_manifest"])
+    offered = replace(original, examples=tuple(
+        replace(example, source_span_key=key) if example.sample_id == row["id"] else example
+        for example in original.examples))
+    assert offered.guard_result().passed
+    manifest = offered.to_dict()
+    options.update(split_manifest=manifest, expected_split_manifest_sha256=digest(manifest))
+
+    def prepare():
+        return owner.prepare_reviewed_source_span_consumer_binding_v3(rows, **options, bound_component_inputs=handoff)
+
+    if coordinates in {"shifted", "other_version", "reversed", "empty", "nonnumeric"}:
+        with pytest.raises(owner.SourceSpanConsumerBindingError, match="split source coordinates differ"):
+            prepare()
+    else:
+        receipt = prepare().receipt()
+        assert receipt["status"] == "ready" and receipt["semantic_admission_replayed"] is True
+        assert receipt["rows"][-1]["occurrence_cid"] == unit["occurrence"]["record_cid"]
+        assert receipt["training_mask"] == receipt["evaluation_gold_mask"] == 0
+
+
+@pytest.mark.parametrize("offset", (0, 1))
+def test_current_signed_v3_training_requires_the_enrolled_dependency_occurrence(current_mixed_source_handoff, offset):
+    from dataclasses import replace
+
+    current, handoff = current_mixed_source_handoff
+    _, _, _, rows, options = reviewed_public_mixed_consumer_case(current=current)
+    definition = next(unit for unit in current["declaration"]["units"] if unit["kind"] == "definition")
+    omitted = next(row for row in rows if row["unit_id"] == definition["unit_id"])
+    occurrence = definition["occurrence"]
+    start, end = occurrence["start_char"] + offset, occurrence["end_char"] + offset
+    key = f"{definition['source_version']['record_cid']}:{start}:{end}"
+    original = splits.LegalIRSplitManifest.from_mapping(options["split_manifest"])
+    enrolled = replace(original, examples=tuple(
+        replace(example, source_span_key=key) if example.sample_id == omitted["id"] else example
+        for example in original.examples))
+    assert enrolled.guard_result().passed
+    manifest = enrolled.to_dict()
+    selected = [row for row in rows if row["id"] != omitted["id"]]
+    exposure = [item for item in options["exposure_records"] if item["id"] != omitted["id"]]
+    options.update(expected_rows_sha256=digest(selected), exposure_records=exposure,
+                   expected_exposure_sha256=digest(exposure), split_manifest=manifest,
+                   expected_split_manifest_sha256=digest(manifest))
+    binding = owner.prepare_reviewed_source_span_consumer_binding_v3(selected, **options, bound_component_inputs=handoff)
+    seen = []
+
+    def consume():
+        return owner.consume_reviewed_source_span_binding_v3(binding, selected, **reviewed_validation_inputs(options),
+            bound_component_inputs=handoff, consumer=seen.append)
+
+    if offset:
+        assert binding.receipt()["status"] == "blocked"
+        assert binding.receipt()["blockers"] == [
+            {"reason": "reviewed_component_source_coordinates_differ_from_split_manifest", "unit_id": definition["unit_id"]}
+        ]
+        with pytest.raises(owner.SourceSpanConsumerBindingError, match="batch is blocked"):
+            consume()
+        assert not seen
+    else:
+        assert binding.receipt()["status"] == "ready"
+        consume()
+        assert seen == [selected]
+
+
+@pytest.mark.parametrize("operation", ("training", "heldout_evaluation"))
 def test_current_signed_v3_source_and_meaning_reach_existing_consumer(current_mixed_source_handoff, operation):
     current, handoff = current_mixed_source_handoff
     _, _, _, rows, options = reviewed_public_mixed_consumer_case(operation=operation, current=current)

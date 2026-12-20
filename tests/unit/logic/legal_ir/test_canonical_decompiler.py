@@ -2301,6 +2301,45 @@ def test_save_for_exception_detection_keeps_source_withheld_verbs_and_titles(cal
     assert result.text_cid is not None and receipt is not None
 
 
+@pytest.mark.parametrize("calendar_profile", [False, True], ids=("frozen", "named-calendar"))
+@pytest.mark.parametrize(("facet", "atom", "marker"), [
+    ("actor", "agency_except:_the_chair", "except"),
+    ("conditions", "the_permit_is_valid_unless:_the_clerk_objects", "unless"),
+    ("exceptions", "the_record_is_sealed_except—minors", "except"),
+    ("temporal", "during_the_alert_unless:_the_clerk_objects", "unless"),
+    ("temporal", "except,_during_an_emergency", "except"),
+])
+def test_punctuated_exception_cannot_hide_in_a_nonpredicate_atom(calendar_profile, facet, atom, marker):
+    from dataclasses import replace
+
+    rule = CanonicalRule("O", "agency", "file", "notice")
+    rule = replace(rule, **{facet: atom if facet == "actor" else (atom,)})
+    request = _calendar_request(CanonicalRoundTripIR((rule,))) if calendar_profile else _request(rule)
+    result, receipt = SourceWithheldCanonicalDecompiler(profile=request.profile).decompile_with_receipt(request)
+    assert result.status is OperationStatus.ABSTAINED
+    assert result.error.code is CanonicalErrorCode.UNSUPPORTED_SEMANTICS
+    assert result.error.details == {"facet": facet, "delimiter": marker}
+    assert result.text is None and result.text_cid is None and receipt is None
+
+
+@pytest.mark.parametrize("calendar_profile", [False, True], ids=("frozen", "named-calendar"))
+@pytest.mark.parametrize("condition", ['permit_"valid_unless:_sealed"', 'record_"except:_sealed"'])
+def test_quoted_punctuated_exception_round_trips_inside_a_condition(calendar_profile, condition):
+    from ipfs_datasets_py.logic.legal_ir.canonical_compiler import TypedDeonticCanonicalCompiler
+
+    rule = CanonicalRule("O", "agency", "file", "notice", conditions=(condition,))
+    ir = CanonicalRoundTripIR((rule,))
+    request = _calendar_request(ir) if calendar_profile else _request(rule)
+    result, receipt = SourceWithheldCanonicalDecompiler(profile=request.profile).decompile_with_receipt(request)
+    assert result.status is OperationStatus.SUCCESS and receipt is not None
+    vocabulary = CanonicalAtomVocabulary((rule.actor,), (rule.action,), (rule.object,), rule.conditions)
+    restored = TypedDeonticCanonicalCompiler().compile(CompilerRequest(
+        result.text, "quoted-punctuated-exception-roundtrip", atom_vocabulary=vocabulary,
+    ))
+    assert restored.status is OperationStatus.SUCCESS
+    assert restored.canonical_ir == ir
+
+
 @pytest.mark.parametrize(("conditions", "exceptions"), [
     (("permit is valid",), ("the record is sealed",)),
     (("fees have been paid", "permit is valid"), ()),

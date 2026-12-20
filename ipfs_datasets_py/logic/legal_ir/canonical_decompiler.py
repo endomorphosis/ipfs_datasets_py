@@ -227,11 +227,23 @@ def _require_unambiguous_clause_boundaries(sentence: str, parts: list[tuple[str,
     actor = surfaces["actor"]
     action = surfaces["action"]
     predicate = f"{action} {surfaces.get('object', '')}".rstrip()
-    for start, end in punctuated_exception_head_spans(predicate):
-        raise _UnsupportedQualifierSurface(
-            "action" if start < len(action) else "object", predicate[start:end].casefold(),
-            message="An opaque exception marker requires a separate typed exception.",
-        )
+    exception_heads = punctuated_exception_head_spans(sentence)
+    if not exception_heads:
+        # A later typed qualifier must not hide a dangling head in the predicate.
+        predicate_start = len(actor) + len(surfaces["modality"]) + 2
+        exception_heads = tuple((predicate_start + start, predicate_start + end)
+                                for start, end in punctuated_exception_head_spans(predicate))
+    if exception_heads:
+        marker_start, marker_end = exception_heads[0]
+        offset = 0
+        for facet, surface in parts:
+            end = offset + len(surface)
+            if offset <= marker_start < end:
+                raise _UnsupportedQualifierSurface(
+                    facet, sentence[marker_start:marker_end].casefold(),
+                    message="An opaque exception marker requires a separate typed exception.",
+                )
+            offset = end + 1
     # The full parser may keep "without" in a duty's actor or action.
     # Permit that reading only when the whole original predicate survives.
     literal_without = False

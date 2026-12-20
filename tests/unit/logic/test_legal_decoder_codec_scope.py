@@ -508,7 +508,7 @@ def saved_v12_capacity(tmp_path, monkeypatch):
             "proof_authority", "convergence_proved", "corpus_admitted",
         )})
         child_ref = save("cycle.json", child)
-        child_identity = {"pid": 123, "birth": "456"}
+        child_identity = {"pid": 123, "birth": str(456 + len(output_checks))}
         parent = dict(
             child, schema=f"reviewed-source-evaluation-parent/v{4 if physical else 1}",
             child_cycle_artifact=child_ref, parent_receipt=str(output_dir / "parent-cycle.json"),
@@ -711,12 +711,17 @@ def test_v12_paired_parent_retention_authenticates_both_arms_before_existing_com
     else:
         result = audit.compare_reviewed_v12(before.request_ref, before.parent_ref, after.request_ref, after.parent_ref)
     assert observed == [True]
-    assert result["schema"] == "reviewed-v12-parent-retention/v1"
+    assert result["schema"] == "reviewed-v12-parent-retention/v2"
     assert result["physical_corpus_handoff_sha256"] == ("1" * 64 if physical else None)
     assert result["model_execution_performed"] is result["training_executed"] is False
     for role, fixture in (("before", before), ("after", after)):
         assert result[role] == {"request_artifact": fixture.request_ref, "parent_artifact": fixture.parent_ref,
                                 "evaluation_artifact": fixture.child["output_artifacts"]["evaluation"]}
+        observation = result["generation_observations"][role]
+        assert observation["generation_artifact"] == fixture.child["output_artifacts"]["generation"]
+        assert observation["outcome_counts"] == {"incomplete": 2, "abstained": 1}
+        assert observation["emitted_token_count_excluding_bos"] == 2 * (fixture.budget - 1) + 1
+        assert observation["accepted_semantic_count"] is observation["cost_per_correctly_accepted_formalization"] is None
     report = result["retention"]
     assert report["schema"] == "reviewed-source-span-retention/v1" and report["denominator"] == 3
     assert report["counts"] == {"retained": 1, "lost": 1, "gained": 1, "still_incorrect": 0}
@@ -746,6 +751,57 @@ def test_v12_paired_parent_retention_refuses_invalid_pair_before_comparison(
                         lambda *args, **kwargs: pytest.fail("invalid V12 pair reached retention scoring"))
     with pytest.raises(ValueError, match=message):
         audit.compare_reviewed_v12(before.request_ref, before.parent_ref, after.request_ref, after.parent_ref)
+
+
+@pytest.mark.parametrize("birth", ["456", "0456"], ids=["same-birth", "same-birth-with-padding"])
+def test_v12_paired_retention_refuses_reused_original_child(
+        saved_v12_capacity, reviewed_retention_artifacts, birth):
+    before_evaluation, after_evaluation, _ = reviewed_retention_artifacts
+    before = saved_v12_capacity(evaluation=before_evaluation.to_dict())
+    after = saved_v12_capacity(evaluation=after_evaluation.to_dict())
+    identity = {"pid": before.parent["original_child_identity"]["pid"], "birth": birth}
+    repeated_parent = after.save("parent-cycle.json", dict(after.parent, original_child_identity=identity,
+        parent_callbacks=dict(after.parent["parent_callbacks"], child_identity=identity)))
+    assert before.request_ref["sha256"] != after.request_ref["sha256"]
+    assert before.parent["child_cycle_artifact"]["sha256"] != after.parent["child_cycle_artifact"]["sha256"]
+    assert before.parent_ref["sha256"] != repeated_parent["sha256"]
+
+    with pytest.raises(ValueError, match="distinct original child processes"):
+        audit.compare_reviewed_v12(before.request_ref, before.parent_ref, after.request_ref, repeated_parent)
+
+
+@pytest.mark.parametrize("identity", [{}, {"pid": True, "birth": "456"}, {"pid": 123, "birth": "unknown"}])
+def test_v12_capacity_refuses_unusable_original_child_identity(saved_v12_capacity, identity):
+    fixture = saved_v12_capacity()
+    parent = fixture.save("parent-cycle.json", dict(fixture.parent, original_child_identity=identity,
+        parent_callbacks=dict(fixture.parent["parent_callbacks"], child_identity=identity)))
+
+    with pytest.raises(ValueError, match="reviewed callback process identity"):
+        audit.audit_reviewed_v12(fixture.request_ref, parent)
+
+
+def test_v12_capacity_requires_a_typed_callback_process_identity(saved_v12_capacity):
+    fixture = saved_v12_capacity()
+    callbacks = fixture.parent["parent_callbacks"]
+    alias = dict(callbacks["child_identity"], pid=float(callbacks["child_identity"]["pid"]))
+    assert alias == callbacks["child_identity"]
+    parent = fixture.save("parent-cycle.json", dict(fixture.parent, parent_callbacks=dict(callbacks, child_identity=alias)))
+
+    with pytest.raises(ValueError, match="reviewed callback process identity"):
+        audit.audit_reviewed_v12(fixture.request_ref, parent)
+
+
+def test_v12_capacity_reads_original_wire_with_a_precompact_source_owner(saved_v12_capacity, monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import training_cycle_inputs as inputs
+
+    fixture = saved_v12_capacity(physical=True)
+    monkeypatch.delattr(inputs, "REVIEWED_DECODER_SOURCE_CONTEXT_SHARED_TARGET_CODEC")
+
+    report = audit.audit_reviewed_v12(fixture.request_ref, fixture.parent_ref)
+
+    assert report["reference_count"] == 2
+    assert report["reference_fits_output_budget_count"] == 1
+    assert fixture.events == ["checked outputs", "read references"]
 
 
 def test_v12_capacity_reports_original_parent_elapsed(saved_v12_capacity, reviewed_retention_artifacts):

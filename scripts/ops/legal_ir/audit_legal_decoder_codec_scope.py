@@ -438,6 +438,9 @@ def audit_reviewed_cuda_reference_capacity(request_artifact, *, train_arguments_
 def _read_completed_reviewed_v12(request_artifact, parent_artifact):
     from ipfs_datasets_py.logic.autoformal import supervisor_dispatch
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_inference as inference
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.autoencoder_campaign_process_worker import (
+        _reviewed_callback_identity,
+    )
 
     reference, _, request = inference._read_reviewed_evaluation_request(request_artifact)
     require(request["schema"] == inference.REVIEWED_SOURCE_BOUND_EVALUATION_REQUEST_SCHEMA,
@@ -475,10 +478,14 @@ def _read_completed_reviewed_v12(request_artifact, parent_artifact):
             and type(callbacks) is dict and callbacks.get("finished") is True and callbacks.get("closed") is True
             and callbacks.get("request_sha256") == reference.sha256 and callbacks.get("last_error") is None
             and callbacks.get("pending_acknowledgement") is False
-            and type(operations) is dict and type(operations.get("FINISH")) is int and operations["FINISH"] == 1
-            and type(parent.get("original_child_identity")) is dict
-            and callbacks.get("child_identity") == parent["original_child_identity"],
+            and type(operations) is dict and type(operations.get("FINISH")) is int and operations["FINISH"] == 1,
             "completed reviewed V12 parent and original child receipts required")
+    try:
+        identity = _reviewed_callback_identity(parent.get("original_child_identity"))
+        callback_identity = _reviewed_callback_identity(callbacks.get("child_identity"))
+    except RuntimeError as error:
+        raise ValueError(str(error)) from error
+    require(identity == callback_identity, "reviewed V12 callback identity differs from the original child")
     timing = {}
     if "elapsed_seconds" in parent:
         elapsed = parent["elapsed_seconds"]
@@ -492,7 +499,7 @@ def _read_completed_reviewed_v12(request_artifact, parent_artifact):
         parent, child, request, reference.sha256, child_artifact)
     if not physical:
         inference._check_reviewed_evaluation_outputs(child, request)
-    return request, child, timing
+    return request, child, timing, (identity["pid"], int(identity["birth"]))
 
 
 def _reviewed_v12_generation_observation(references, call, generation_artifact):
@@ -526,7 +533,7 @@ def audit_reviewed_v12(request_artifact, parent_artifact):
     from ipfs_datasets_py.logic.autoformal import training_cycle_inputs as inputs
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_inference as inference
 
-    request, child, timing = _read_completed_reviewed_v12(request_artifact, parent_artifact)
+    request, child, timing, _ = _read_completed_reviewed_v12(request_artifact, parent_artifact)
 
     elapsed = timing.get("original_parent_elapsed_seconds")
     if elapsed is not None:
@@ -553,7 +560,9 @@ def audit_reviewed_v12(request_artifact, parent_artifact):
     contract = call["input_receipt"]["tokenizer_contract"]
     expected_tokens = {field: contract[field] for field in ("vocab_size", "bos_token_id", "eos_token_id")}
     target_codec = request["backend_identity"]["target_codec"]
-    compact = target_codec == inputs.REVIEWED_DECODER_SOURCE_CONTEXT_SHARED_TARGET_CODEC
+    # The original complete-target verifier also runs from archived Source
+    # trees that predate the compact transport. Its request was already checked.
+    compact = target_codec == getattr(inputs, "REVIEWED_DECODER_SOURCE_CONTEXT_SHARED_TARGET_CODEC", None)
     references = _read_reviewed_artifact(request["rows_artifact"])
     source_records = None
     if compact:
@@ -605,12 +614,13 @@ def compare_reviewed_v12(before_request_artifact, before_parent_artifact,
         LegalIREvaluationArtifact, stable_digest,
     )
 
-    before_request, before_child, before_timing = _read_completed_reviewed_v12(
+    before_request, before_child, before_timing, before_identity = _read_completed_reviewed_v12(
         before_request_artifact, before_parent_artifact)
-    after_request, after_child, after_timing = _read_completed_reviewed_v12(
+    after_request, after_child, after_timing, after_identity = _read_completed_reviewed_v12(
         after_request_artifact, after_parent_artifact)
     require(before_parent_artifact["sha256"] != after_parent_artifact["sha256"],
             "reviewed V12 comparison requires two distinct original parent receipts")
+    require(before_identity != after_identity, "reviewed V12 comparison requires distinct original child processes")
     handoff_sha256 = before_request.get("physical_corpus_handoff_sha256")
     require(handoff_sha256 == after_request.get("physical_corpus_handoff_sha256"),
             "reviewed V12 comparison requires the same selected physical corpus handoff")
@@ -629,13 +639,20 @@ def compare_reviewed_v12(before_request_artifact, before_parent_artifact,
         child_seconds = retention["runtime_observations"][arm]["callback_and_comparison_seconds"]
         require(elapsed is None or elapsed >= child_seconds,
                 f"{arm} original V12 parent elapsed seconds cannot be shorter than the callback and comparison")
+    generation_observations = {}
+    for arm, child, evidence in (("before", before_child, before), ("after", after_child, after)):
+        artifact = child["output_artifacts"]["generation"]
+        call = _read_reviewed_artifact(artifact)["last_call"]
+        references = evidence["compiler_artifact"]["reviewed_source_span_producer_evaluation"]["reference_population"]
+        generation_observations[arm] = _reviewed_v12_generation_observation(references, call, artifact)
     return {
-        "schema": "reviewed-v12-parent-retention/v1",
+        "schema": "reviewed-v12-parent-retention/v2",
         "physical_corpus_handoff_sha256": handoff_sha256,
         "before": {"request_artifact": before_request_artifact, "parent_artifact": before_parent_artifact,
                    "evaluation_artifact": before_output, **before_timing},
         "after": {"request_artifact": after_request_artifact, "parent_artifact": after_parent_artifact,
                   "evaluation_artifact": after_output, **after_timing},
+        "generation_observations": generation_observations,
         "retention": retention,
         "model_execution_performed": False,
         "training_executed": False,
