@@ -430,3 +430,39 @@ private def rat (t : Run) (k : Nat) (b : Octets) := denominator 1 k source targe
 #guard (rat extra 1 [32]).isNone
 #guard (rat omitted 1 [32]).isNone
 end IPFSLogic.Tests.FourWay
+#print axioms IPFSLogic.Description.distinct_succ
+#print axioms IPFSLogic.Description.distinct_congr
+#print axioms IPFSLogic.Description.Symbol
+#print axioms IPFSLogic.Description.language
+#print axioms IPFSLogic.Description.Scene
+#print axioms IPFSLogic.Description.Var
+#print axioms IPFSLogic.Description.Env
+#print axioms IPFSLogic.Description.interpret
+#print axioms IPFSLogic.Description.member
+#print axioms IPFSLogic.Description.link
+#print axioms IPFSLogic.Description.apart
+#print axioms IPFSLogic.Description.liftVars
+#print axioms IPFSLogic.Description.avoids
+#print axioms IPFSLogic.Description.avoids_lift
+#print axioms IPFSLogic.Description.apart_iff
+#print axioms IPFSLogic.Description.Qualifier
+#print axioms IPFSLogic.Description.count
+#print axioms IPFSLogic.Description.count_iff
+#print axioms IPFSLogic.Description.translate
+#print axioms IPFSLogic.Description.qualify
+#print axioms IPFSLogic.Description.translation_iff
+#print axioms IPFSLogic.Description.inclusion
+#print axioms IPFSLogic.Description.definition
+#print axioms IPFSLogic.Description.inclusion_iff
+#print axioms IPFSLogic.Description.definition_iff
+#print axioms IPFSLogic.Description.standing_inclusion
+#print axioms IPFSLogic.Description.frame_signature
+#print axioms IPFSLogic.Description.two_fillers
+#print axioms IPFSLogic.Description.at_most_one
+#print axioms IPFSLogic.Description.repeated_recipient
+#print axioms IPFSLogic.Description.qualify_before_counting
+#print axioms IPFSLogic.Description.exclusion
+#print axioms IPFSLogic.Description.exclusion_iff
+#print axioms IPFSLogic.Description.at_most_one_eq
+#print axioms IPFSLogic.Description.inclusion_alone
+#print axioms IPFSLogic.Description.open_range

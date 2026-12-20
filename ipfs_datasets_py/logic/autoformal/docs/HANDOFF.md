@@ -1,5 +1,25 @@
 # Current handoff
 
+## Preserve counted class restrictions across logics
+
+[The Lean translation](guides/uscode_source_coordinates.md#translate-description-logic-to-sorted-first-order-formulas)
+takes the existing open-world description logic into the sorted TDFOL
+language. The preservation theorem covers every constructor, arbitrary
+finite bounds, nested restrictions, and models that vary across times
+and histories. The frame-signature theorem links the same translation
+back to F-logic.
+
+Use `repeated_recipient` to check counting across scalar and set links.
+`qualify_before_counting` distinguishes two recipients from two eligible
+recipients. `inclusion_alone` separates an inclusion from a definition
+and from disjointness. `open_range` separates a vacuous range restriction
+from existence. The local library audit checks 394 declarations with no
+reported axiom dependencies.
+
+The translation takes an explicit concept. Selecting a statutory class,
+resolving the governing scope and validating its reading remain separate
+tasks. No new review, training example or model result is claimed.
+
 ## Check proof feedback against both model cycles in Lean
 
 [Replay the four outputs](guides/uscode_source_coordinates.md#replay-the-four-model-outputs-in-lean)

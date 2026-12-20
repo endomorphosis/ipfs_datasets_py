@@ -237,6 +237,46 @@ target and all four outputs. Its numerator is 1024. Supply only the
 UTF-8 bytes of the checked proof body. A larger denominator decreases
 reward. Passing this diagnostic grants no proof or training authority.
 
+## Translate description logic to sorted first-order formulas
+
+[DescriptionTDFOL](../../lean/IPFSLogic/DescriptionTDFOL.lean) translates
+every constructor of [Description.Concept](../../lean/IPFSLogic/Description.lean).
+Supply a description model at each history and time and the accessibility
+relation for normative operators. The object domain stays fixed. Role
+arguments keep their source and target positions.
+
+For example, the following schematic rule requires two distinct eligible
+recipients for each dispatch in a class. It makes no assertion about
+which statute or date would impose that rule.
+
+```lean
+import IPFSLogic
+open IPFSLogic IPFSLogic.Description
+
+def dispatch : Concept String String := .name "dispatch"
+def recipients : Concept String String :=
+  .atLeast 2 "sent to" (.name "eligible")
+def rule : TDFOL.Sentence (language String String) :=
+  inclusion dispatch recipients
+```
+
+Use `translation_iff` to transfer truth of an open concept at any variable.
+Use `inclusion_iff` for one-way membership, `definition_iff` for both
+directions and `exclusion_iff` for disjointness. For an inclusive definition
+put the included class first. For a frame signature, `frame_signature`
+relates the formula to the range of both scalar and set-valued slots.
+A scalar and a set slot can refer to one object. Repeating a name cannot
+supply a second witness.
+
+Counting uses nested existential quantifiers with all pairwise inequalities.
+The upper bound excludes one extra qualifying object. `standing_inclusion`
+explains the time and history of each membership check under an always
+obligatory rule. `at_most_one_eq` requires decidable equality to turn
+double negation into equality. The translation itself requires neither
+decidable equality nor a finite domain. Its output grows with the expanded
+count and nested qualifications. Keep large inputs behind the existing
+project limits.
+
 ## Bind ground projections to the original sentence
 
 The ground projection reader recomputes the UTF-8 digest of every source,
