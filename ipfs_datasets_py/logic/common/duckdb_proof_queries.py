@@ -26,6 +26,7 @@ time.  Importing this module is inert (no DuckDB, network, or filesystem I/O).
 
 from __future__ import annotations
 
+import math
 import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
@@ -220,10 +221,21 @@ _ENTRY_SCAN: Final = f"""(
 )"""
 
 
+# Zero TTL disables expiry in the store. A missing row retains NULL freshness,
+# while a row with a nonfinite creation time cannot be fresh.
+_ENTRY_FRESH_SQL: Final = """(
+    isfinite(entry_view.created_at)
+    AND CASE
+        WHEN entry_view.polarity = 'negative'
+            THEN COALESCE((?::DOUBLE - entry_view.created_at) <= NULLIF(?::DOUBLE, 0.0), TRUE)
+        ELSE COALESCE((?::DOUBLE - entry_view.created_at) <= NULLIF(?::DOUBLE, 0.0), TRUE)
+    END
+)"""
+
+
 # Shared SELECT fragment projecting authority / freshness / applicability /
-# revocation.  Placeholders are filled by template-specific CTEs that define
-# the alias ``entry_view``.
-_AUTHORITY_FRESHNESS_SELECT: Final = """
+# revocation under the alias ``entry_view``.
+_AUTHORITY_FRESHNESS_SELECT: Final = f"""
     entry_view.trust_level AS trust_level,
     entry_view.result_authority AS result_authority,
     entry_view.evidence_authority AS evidence_authority,
@@ -231,37 +243,28 @@ _AUTHORITY_FRESHNESS_SELECT: Final = """
         WHEN entry_view.requires_coverage_replay THEN FALSE
         WHEN entry_view.trust_level IN ('bounded', 'independently_checkable', 'authoritative')
              AND rev.revocation_id IS NULL
-             AND (
-                 CASE
-                     WHEN entry_view.polarity = 'negative'
-                         THEN (?::DOUBLE - entry_view.created_at) <= ?::DOUBLE
-                     ELSE (?::DOUBLE - entry_view.created_at) <= ?::DOUBLE
-                 END
-             )
+             AND {_ENTRY_FRESH_SQL}
         THEN TRUE ELSE FALSE
     END AS promotable,
-    CASE
-        WHEN entry_view.polarity = 'negative'
-            THEN (?::DOUBLE - entry_view.created_at) <= ?::DOUBLE
-        ELSE (?::DOUBLE - entry_view.created_at) <= ?::DOUBLE
-    END AS fresh,
-    (?::DOUBLE - entry_view.created_at) AS age_seconds,
+    {_ENTRY_FRESH_SQL} AS fresh,
+    CASE WHEN isfinite(entry_view.created_at)
+        THEN GREATEST(0.0, ?::DOUBLE - entry_view.created_at)
+    END AS age_seconds,
     CASE
         WHEN entry_view.polarity = 'negative' THEN ?::DOUBLE
         ELSE ?::DOUBLE
     END AS ttl_seconds,
-    entry_view.created_at + CASE
-        WHEN entry_view.polarity = 'negative' THEN ?::DOUBLE
-        ELSE ?::DOUBLE
+    CASE WHEN isfinite(entry_view.created_at)
+        THEN entry_view.created_at + NULLIF(
+            CASE WHEN entry_view.polarity = 'negative' THEN ?::DOUBLE ELSE ?::DOUBLE END,
+            0.0
+        )
     END AS expires_at,
     entry_view.created_at AS created_at,
     CASE
         WHEN entry_view.entry_digest IS NULL THEN FALSE
         WHEN rev.revocation_id IS NOT NULL THEN FALSE
-        WHEN entry_view.polarity = 'negative'
-             AND (?::DOUBLE - entry_view.created_at) > ?::DOUBLE THEN FALSE
-        WHEN entry_view.polarity <> 'negative'
-             AND (?::DOUBLE - entry_view.created_at) > ?::DOUBLE THEN FALSE
+        WHEN NOT {_ENTRY_FRESH_SQL} THEN FALSE
         WHEN entry_view.trust_level IN ('non_trusted', 'none') THEN FALSE
         WHEN entry_view.requires_coverage_replay THEN FALSE
         ELSE TRUE
@@ -269,10 +272,7 @@ _AUTHORITY_FRESHNESS_SELECT: Final = """
     CASE
         WHEN rev.revocation_id IS NOT NULL THEN 'revoked'
         WHEN entry_view.entry_digest IS NULL THEN 'miss'
-        WHEN entry_view.polarity = 'negative'
-             AND (?::DOUBLE - entry_view.created_at) > ?::DOUBLE THEN 'stale'
-        WHEN entry_view.polarity <> 'negative'
-             AND (?::DOUBLE - entry_view.created_at) > ?::DOUBLE THEN 'stale'
+        WHEN NOT {_ENTRY_FRESH_SQL} THEN 'stale'
         WHEN entry_view.trust_level IN ('non_trusted', 'none') THEN 'untrusted'
         WHEN entry_view.requires_coverage_replay THEN 'requires_coverage_replay'
         ELSE 'applicable'
@@ -344,10 +344,7 @@ SELECT
         WHEN pe.entry_digest IS NULL THEN FALSE
         WHEN rev.revocation_id IS NOT NULL THEN FALSE
         WHEN pe.trust_level IN ('non_trusted', 'none') THEN FALSE
-        WHEN pe.polarity = 'negative'
-             AND (?::DOUBLE - pe.created_at) > ?::DOUBLE THEN FALSE
-        WHEN pe.polarity <> 'negative'
-             AND (?::DOUBLE - pe.created_at) > ?::DOUBLE THEN FALSE
+        WHEN NOT {_ENTRY_FRESH_SQL.replace("entry_view.", "pe.")} THEN FALSE
         WHEN pe.requires_coverage_replay THEN FALSE
         ELSE TRUE
     END AS usable,
@@ -816,6 +813,16 @@ def _optional_text(value: object, field_name: str) -> str | None:
     return text or None
 
 
+def _finite_number(value: float, name: str) -> float:
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ProofQueryError(f"{name} must be a finite number") from exc
+    if not math.isfinite(number):
+        raise ProofQueryError(f"{name} must be a finite number")
+    return number
+
+
 def compile_query(
     kind: ProofQueryKind | str,
     *,
@@ -837,14 +844,16 @@ def compile_query(
     resolved = _resolve_kind(kind)
     template = PROOF_QUERY_TEMPLATES[resolved]
     bud = budget or ProofQueryBudget()
-    current = time.time() if now is None else float(now)
-    if positive_ttl_seconds < 0 or negative_ttl_seconds < 0:
+    current = _finite_number(time.time() if now is None else now, "now")
+    positive_ttl = _finite_number(positive_ttl_seconds, "positive_ttl_seconds")
+    negative_ttl = _finite_number(negative_ttl_seconds, "negative_ttl_seconds")
+    if positive_ttl < 0 or negative_ttl < 0:
         raise ProofQueryError("TTL values must be non-negative")
 
     values: dict[str, Any] = {
         "now": current,
-        "positive_ttl_seconds": float(positive_ttl_seconds),
-        "negative_ttl_seconds": float(negative_ttl_seconds),
+        "positive_ttl_seconds": positive_ttl,
+        "negative_ttl_seconds": negative_ttl,
         "max_depth": bud.max_depth,
         "max_rows": bud.max_rows,
         "revoked_only": bool(revoked_only),
@@ -910,8 +919,8 @@ def ttl_for_polarity(
         else CachePolarity(str(polarity))
     )
     if resolved is CachePolarity.NEGATIVE:
-        return float(negative_ttl_seconds)
-    return float(positive_ttl_seconds)
+        return _finite_number(negative_ttl_seconds, "negative_ttl_seconds")
+    return _finite_number(positive_ttl_seconds, "positive_ttl_seconds")
 
 
 def project_authority_freshness(
@@ -937,7 +946,8 @@ def project_authority_freshness(
         if isinstance(trust_level, ProofTrustLevel)
         else ProofTrustLevel(str(trust_level))
     )
-    age = max(0.0, float(now) - float(created_at))
+    created_at = _finite_number(created_at, "created_at")
+    age = max(0.0, _finite_number(now, "now") - created_at)
     ttl = ttl_for_polarity(
         polarity,
         positive_ttl_seconds=positive_ttl_seconds,
@@ -976,10 +986,10 @@ def project_authority_freshness(
         # Never rewrite stored trust upward; promotable is a separate gate.
         "promotable": bool(promotable),
         "fresh": bool(fresh),
-        "age_seconds": float(age),
-        "ttl_seconds": float(ttl),
-        "expires_at": float(created_at) + float(ttl) if ttl > 0 else None,
-        "created_at": float(created_at),
+        "age_seconds": age,
+        "ttl_seconds": ttl,
+        "expires_at": created_at + ttl if ttl > 0 else None,
+        "created_at": created_at,
         "applicable": bool(applicable),
         "applicability_reason": applicability_reason,
         "is_revoked": bool(is_revoked),
@@ -1322,7 +1332,9 @@ def evaluate_query(
     """
 
     resolved = _resolve_kind(kind)
-    current = time.time() if now is None else float(now)
+    current = _finite_number(time.time() if now is None else now, "now")
+    _finite_number(catalog.positive_ttl_seconds, "positive_ttl_seconds")
+    _finite_number(catalog.negative_ttl_seconds, "negative_ttl_seconds")
     bud = budget or ProofQueryBudget()
 
     if resolved is ProofQueryKind.PROOF_HIT_MISS:

@@ -482,6 +482,102 @@ def test_stale_entry_is_not_fresh_or_applicable() -> None:
     assert_rows_expose_authority_freshness(result.rows)
 
 
+@pytest.mark.parametrize("now", [float("nan"), float("inf"), -float("inf")])
+@pytest.mark.parametrize("route", ["catalog", "sql", "projection"])
+def test_queries_refuse_nonfinite_observation_time(now, route) -> None:
+    entry = _trusted_entry(created_at=1_000.0)
+    catalog = _catalog_with(entry)
+    with pytest.raises(ProofQueryError, match="finite"):
+        if route == "catalog":
+            evaluate_query(catalog, "proof_hit_miss", key_digest=entry.key.digest, now=now)
+        elif route == "sql":
+            compile_query("proof_hit_miss", key_digest=entry.key.digest, now=now)
+        else:
+            project_authority_freshness(
+                trust_level=entry.trust_level, result_authority=entry.result_authority.value,
+                evidence_authority=entry.evidence_authority.value, polarity=entry.polarity,
+                created_at=entry.created_at, now=now, positive_ttl_seconds=100.0,
+                negative_ttl_seconds=10.0,
+            )
+
+
+@pytest.mark.parametrize("ttl", [float("nan"), float("inf")])
+@pytest.mark.parametrize("negative", [False, True])
+@pytest.mark.parametrize("route", ["catalog", "sql"])
+def test_queries_refuse_nonfinite_freshness_limits(ttl, negative, route) -> None:
+    entry = _trusted_entry(
+        created_at=1_000.0,
+        status=ResultStatus.UNKNOWN if negative else ResultStatus.PROVED,
+    )
+    catalog = _catalog_with(entry)
+    ttl_field = "negative_ttl_seconds" if negative else "positive_ttl_seconds"
+    setattr(catalog, ttl_field, ttl)
+    with pytest.raises(ProofQueryError, match="finite"):
+        if route == "catalog":
+            evaluate_query(catalog, "proof_hit_miss", key_digest=entry.key.digest, now=10_000.0)
+        else:
+            compile_query(
+                "proof_hit_miss", key_digest=entry.key.digest, now=10_000.0, **{ttl_field: ttl}
+            )
+
+
+@pytest.mark.parametrize("negative", [False, True])
+@pytest.mark.parametrize(("ttl", "now", "fresh"), [
+    (0.0, 2_000.0, True), (100.0, 999.0, True),
+    (100.0, 1_100.0, True), (100.0, 1_100.5, False),
+])
+def test_sql_freshness_matches_catalog_and_store(negative, ttl, now, fresh) -> None:
+    duckdb = pytest.importorskip("duckdb")
+    entry = _trusted_entry(
+        created_at=1_000.0,
+        status=ResultStatus.UNKNOWN if negative else ResultStatus.PROVED,
+    )
+    ttls = {
+        "positive_ttl_seconds": 3_600.0 if negative else ttl,
+        "negative_ttl_seconds": ttl if negative else 0.0,
+    }
+    catalog = ProofQueryCatalog(**ttls)
+    catalog.put_entry(entry)
+    expected, = evaluate_query(catalog, "proof_hit_miss", key_digest=entry.key.digest, now=now).rows
+    assert expected["fresh"] is expected["usable"] is fresh
+    expected_reason = "applicable" if fresh else "stale"
+    assert expected["applicability_reason"] == expected_reason
+    with duckdb.connect(":memory:", config={"threads": 1}) as connection:
+        store = build_duckdb_proof_store(connection=connection, **ttls)
+        store.put(entry, now=entry.created_at)
+        compiled = compile_query("proof_hit_miss", key_digest=entry.key.digest, now=now, **ttls)
+        cursor = connection.execute(compiled.sql, compiled.parameters)
+        actual = dict(zip((column[0] for column in cursor.description), cursor.fetchone(), strict=True))
+        assert store.lookup(entry.key, now=now).usable is fresh
+    fields = (
+        "hit", "usable", "fresh", "applicable", "promotable", "applicability_reason",
+        "age_seconds", "ttl_seconds", "expires_at",
+    )
+    assert {name: actual[name] for name in fields} == {name: expected[name] for name in fields}
+
+
+@pytest.mark.parametrize("created_at", [float("nan"), float("inf"), -float("inf")])
+def test_sql_nonfinite_creation_time_is_never_fresh(created_at) -> None:
+    duckdb = pytest.importorskip("duckdb")
+    entry = _trusted_entry(created_at=1_000.0)
+    with duckdb.connect(":memory:", config={"threads": 1}) as connection:
+        store = build_duckdb_proof_store(connection=connection, positive_ttl_seconds=0.0)
+        store.put(entry, now=entry.created_at)
+        connection.execute(
+            "UPDATE proof_entries SET created_at = ? WHERE entry_digest = ?",
+            [created_at, entry.entry_digest],
+        )
+        compiled = compile_query(
+            "proof_hit_miss", key_digest=entry.key.digest, now=1_500.0, positive_ttl_seconds=0.0
+        )
+        cursor = connection.execute(compiled.sql, compiled.parameters)
+        row = dict(zip((column[0] for column in cursor.description), cursor.fetchone(), strict=True))
+    assert row["hit"] is True
+    assert row["fresh"] is row["usable"] is row["applicable"] is row["promotable"] is False
+    assert row["applicability_reason"] == "stale"
+    assert row["age_seconds"] is row["expires_at"] is None
+
+
 def test_revocation_always_visible_and_blocks_applicability() -> None:
     entry = _trusted_entry(created_at=1_000.0)
     catalog = _catalog_with(entry)

@@ -2209,6 +2209,33 @@ def test_external_benchmark_keeps_scenario_variables_out_of_proof_declarations(v
     assert report.to_dict()["measured_validity"]["consistent_accepted_measured_packet_count"] == (2 if declared else 1)
 
 
+@pytest.mark.parametrize("field", ["metadata", "lineage", "source_span", "trace_id", "id"])
+@pytest.mark.parametrize("declared", [False, True], ids=["custody-only", "genuine-declaration"])
+def test_external_benchmark_keeps_custody_out_of_proof_declarations(field, declared):
+    from dataclasses import replace
+
+    packet, control = _packets()
+    first, second = packet.required_proof_obligation_ids
+    reference = packet.to_dict()["reference_ir"]
+    reference["rules"][0]["proof_obligation_ids"] = [second]
+    reference[field] = {"record": {"obligation_id": first}}
+    if declared:
+        reference[field]["record"]["statement"] = "Unrelated custody note."
+    packet = replace(packet, reference_ir=reference)
+    prediction = _prediction(packet)
+    if not declared:
+        del prediction["proof_obligations"][0]
+
+    report = evaluate_external_legal_expert_benchmark([packet, control], [prediction, _prediction(control)])
+    result, retained = report.packet_results
+    assert retained.accepted
+    assert result.accepted is declared
+    assert result.scores["proof_obligations"] == (1.0 if declared else 0.5)
+    assert result.detail["proof_obligations"]["missing"] == ([] if declared else [first])
+    assert result.block_reasons == (() if declared else ("missing_required_proof_obligation",))
+    assert report.to_dict()["measured_validity"]["consistent_accepted_measured_packet_count"] == (2 if declared else 1)
+
+
 def test_external_round_trip_facet_counts_changed_formal_identifier_in_measured_cohort():
     from copy import deepcopy
 

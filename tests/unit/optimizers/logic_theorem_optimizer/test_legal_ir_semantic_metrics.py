@@ -139,6 +139,42 @@ def test_semantic_metrics_detect_obligation_graph_temporal_and_proof_delta() -> 
     assert result.raw_deltas[PROOF_OBLIGATION_DELTA] == pytest.approx(2.0)
 
 
+@pytest.mark.parametrize("location", ["root", "rule", "proof-row"])
+def test_semantic_proof_obligations_ignore_custody_fields(location):
+    from copy import deepcopy
+
+    reference = _reference_ir()
+    if location == "proof-row":
+        reference["proof_obligations"] = [{"id": "authored-extra"}]
+    candidate = deepcopy(reference)
+    where = candidate
+    if location == "rule":
+        where = candidate["rules"][0]
+    elif location == "proof-row":
+        where = candidate["proof_obligations"][0]
+    where["metadata"] = {"obligation_id": "custody-record-only", "goal_name": "example-goal"}
+    result = evaluate_legal_ir_semantic_equivalence(reference, candidate, family="deontic")
+
+    assert result.complete is (location != "proof-row")
+    assert result.scores[PROOF_OBLIGATION_DELTA_SCORE] == 1.0
+    assert result.raw_deltas[PROOF_OBLIGATION_DELTA] == 0.0
+    assert result.detail["proof_obligation_counts"]["reference"] == result.detail["proof_obligation_counts"]["candidate"]
+
+
+def test_semantic_proof_obligations_keep_explicit_id_alias():
+    from copy import deepcopy
+
+    reference = _reference_ir()
+    reference["proof_obligations"] = [{"id": "authored-extra", "statement": "Report available."}]
+    candidate = deepcopy(reference)
+    candidate["proof_obligations"][0]["id"] = "changed-explicit-id"
+    result = evaluate_legal_ir_semantic_equivalence(reference, candidate, family="deontic")
+
+    assert not result.complete
+    assert result.scores[PROOF_OBLIGATION_DELTA_SCORE] < 1.0
+    assert result.raw_deltas[PROOF_OBLIGATION_DELTA] == 2.0
+
+
 @pytest.mark.parametrize("mutation", ["reorder", "exchange", "multiplicity", "identifier-case"])
 def test_reported_proof_obligation_score_binds_labels_to_rules(mutation):
     from copy import deepcopy

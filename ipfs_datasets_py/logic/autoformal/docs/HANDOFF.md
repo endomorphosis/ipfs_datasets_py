@@ -14317,6 +14317,8 @@ The saved evaluator also supports a governing-definition pair with the same type
 
 The exact verification cache and in-memory DuckDB proof store now refuse an already expired insertion before replacing a live entry. The reply reports expiration and leaves the successful-write count unchanged. The existing durable DuckDB path continues to refuse and roll back the expired write. Local checks cover positive and negative TTL boundaries, retrieval and single-flight behavior, and reopening live SQL records.
 
+Proof catalog queries now reject observation clocks and TTLs that are NaN or infinite. In-memory and DuckDB results agree with the store on zero TTL, the exact expiration boundary, and a clock earlier than record creation. A nonfinite stored creation time cannot produce a fresh or promotable SQL result. Freshness remains one input to proof reuse alongside the existing authority and receipt checks.
+
 The opt-in source-withheld relational prose profile assigns deterministic aliases to bound variables. The inverse keeps quantifier structure and types, and the evaluator reports binder-invariant typed agreement separately from spelling-sensitive and byte measurements. Predicate names, types and argument roles remain visible. Local qualification covers the existing spelling-sensitive profile and controls for altered scope, ordering, alias collisions and hidden binder spelling.
 
 Auxiliary proof feedback now skips records whose only signal is an unverified reconstruction. A separate checked counterexample or contract failure can still supply its own targets. The reconstruction head receives no label from the unverified attempt in either training or evaluation. The original proof-feedback records and their content addresses remain readable.
@@ -15570,6 +15572,8 @@ A generated provision assembly can accompany independent review in V2 and V3. It
 The shared source guard distinguishes closing quotation marks after paired backslashes from escaped interior marks. This preserves quoted text during reconstruction checks and keeps subsequent normative clauses visible to source diagnostics.
 
 External benchmark scoring excludes counterexample observations from proof-declaration collection. Witness variables cannot supply a missing declaration or contradict an actual declaration. Scenario equivalence is measured independently.
+
+The benchmark and the reported proof-delta scorer also exclude custody fields from proof-declaration traversal. An identifier in metadata, lineage, or a source span can no longer complete or contradict a proof inventory. Explicit reports and rule-level proof bindings retain their contribution. This comparison measures reported declarations. Kernel validity still requires independently checked proof evidence.
 
 Local baseline qualification reproduced 26 failures across the three owners. Local software qualification remains separate from independent statutory review, Lean proof validation and measured model quality.
 

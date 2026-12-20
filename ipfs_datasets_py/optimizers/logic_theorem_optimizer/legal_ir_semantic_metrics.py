@@ -420,8 +420,8 @@ def evaluate_legal_ir_semantic_equivalence(
     counterexamples_right = _counterexample_signature(
         candidate, unsupported_right, require_collection=compare_scenarios,
     )
-    proof_left = _proof_obligation_signature(_without_counterexample_observations(reference))
-    proof_right = _proof_obligation_signature(_without_counterexample_observations(candidate))
+    proof_left = _proof_obligation_signature(reference)
+    proof_right = _proof_obligation_signature(candidate)
     proof_delta = float(len(proof_left ^ proof_right))
     bindings_left = _rule_proof_bindings(reference)
     bindings_right = _rule_proof_bindings(candidate)
@@ -1499,31 +1499,36 @@ def _decompiler_round_trip_signature(value: Any) -> frozenset[str]:
     return _legacy_round_trip_observation(value)[0]
 
 
-def _proof_obligation_signature(value: Any) -> frozenset[str]:
-    proof_ids: set[str] = set(_contextual_values(value, ("proof_obligation", "goal_name")))
+def _proof_declaration_items(value: Mapping):
+    """Exclude custody and counterexample fields from the proof-only walk."""
+    for key, child in value.items():
+        name = _normalize_token(key)
+        if name == "counterexamples":
+            continue
+        if name in _IGNORED_NORMALIZATION_KEYS and not (name == "id" and type(child) is str):
+            continue
+        yield key, child
 
-    def visit(item: Any) -> None:
+
+def _proof_obligation_signature(value: Any) -> frozenset[str]:
+    proof_ids: set[str] = set()
+
+    def visit(item: Any, in_proof: bool = False) -> None:
         if isinstance(item, Mapping):
-            for key, child in item.items():
+            for key, child in _proof_declaration_items(item):
                 key_text = _normalize_token(key)
-                if key_text in {
-                    "proof_obligation_ids",
-                    "proof_obligations",
-                    "obligation_id",
-                    "goal_name",
-                }:
-                    proof_ids.update(_flatten_scalars(child))
-                visit(child)
-            return
-        if isinstance(item, Sequence) and not isinstance(
-            item,
-            (str, bytes, bytearray),
-        ):
+                visit(child, in_proof or key_text == "obligation_id"
+                      or "proof_obligation" in key_text or "goal_name" in key_text)
+        elif isinstance(item, Sequence) and not isinstance(item, (str, bytes, bytearray)):
             for child in item:
-                visit(child)
+                visit(child, in_proof)
+        elif in_proof:
+            scalar = _normalize_scalar(item)
+            if scalar:
+                proof_ids.add(scalar)
 
     visit(value)
-    return frozenset(_normalize_scalar(item) for item in proof_ids if item)
+    return frozenset(proof_ids)
 
 
 def _rule_proof_bindings(value: Any) -> dict[str, Counter[frozenset[str]]]:
@@ -1579,14 +1584,6 @@ def _triple_signature(triple: Any) -> str:
         return ""
     terms = tuple(_normalize_scalar(item) for item in triple)
     return "edge:" + _stable_hash(terms) if all(terms) else ""
-
-
-def _flatten_scalars(value: Any) -> set[str]:
-    if isinstance(value, Mapping):
-        return {item for child in value.values() for item in _flatten_scalars(child)}
-    if isinstance(value, Sequence) and not isinstance(value, (str, bytes, bytearray)):
-        return {item for child in value for item in _flatten_scalars(child)}
-    return {_normalize_scalar(value)}
 
 
 def _set_similarity(left: frozenset[str], right: frozenset[str]) -> float:

@@ -40,7 +40,7 @@ from .legal_ir_semantic_metrics import (
     LEGACY_REPORTED_SURFACE_PROFILE,
     PROOF_OBLIGATION_DELTA,
     SEMANTIC_EQUIVALENCE_METRICS,
-    _without_counterexample_observations,
+    _proof_declaration_items,
     evaluate_legal_ir_semantic_equivalence,
 )
 
@@ -1269,10 +1269,9 @@ def _reported_proof_obligations(
 
     def visit(item: Any, *, in_proof_obligations: bool = False) -> None:
         if isinstance(item, Mapping):
-            item = _without_counterexample_observations(item)
             if in_proof_obligations or "obligation_id" in item:
                 declarations.append(item)
-            for key, child in item.items():
+            for key, child in _proof_declaration_items(item):
                 if str(key) in {"proof_obligation_ids", "proof_obligations", "obligation_id"}:
                     ids.update(_strings(child))
                 visit(child, in_proof_obligations=key in proof_fields)
