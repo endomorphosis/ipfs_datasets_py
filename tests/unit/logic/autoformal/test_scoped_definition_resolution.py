@@ -666,10 +666,18 @@ def test_explicit_external_scope_cannot_fall_back_to_a_matching_definition_in_an
         symbols.LegalIRSymbolReference.from_dict(request["reference"]),
         external_symbol_tables=(builder.to_symbol_table(),),
     )
-    assert native_result.resolved
-    assert native_result.symbol_ids == ("term:outside-requested-scope",)
-    with pytest.raises(contracts.CorpusContractError):
-        lookup(owner, registry(owner, local, external), request)
+    assert native_result.status is symbols.LegalIRResolutionStatus.UNRESOLVED
+    assert native_result.symbol_ids == ()
+    value = registry(owner, local, external)
+    result = lookup(owner, value, request)
+    assert result["status"] == "unresolved"
+    assert result["selected_symbol_id"] is None
+    assert result["owner_resolution"] == native_result.to_dict()
+    assert all(result[key] is False for key in owner.FALSE_FLAGS)
+    assert (
+        owner.validate_definition_lookup(result, value, wire(request), sha(wire(request)))
+        == result
+    )
 
 
 def test_unavailable_external_target_retains_unknown_source_identity_without_guessing_scope(owner):

@@ -18083,3 +18083,27 @@ Historical receipts keep their existing producer bindings.
 These separate local software results leave the current reviewed CUDA
 fit and checkpoint evidence pending. Independent statutory review and
 native proof retain their existing evidence requirements.
+
+
+### Preserve definition scope, binder sorts and evaluation populations
+
+Direct definition uses with an explicit target document and scope select
+only that scope. A parent or unrelated child definition cannot satisfy the
+request. Same-scope ambiguities and unpinned document searches retain their
+existing handling.
+
+The shared TDFOL and DCEC importer keeps the declared sort on each bound
+variable occurrence. The corrected Agent, Time and Event examples elaborate
+as typed expressions. Their multisorted Lean lowering remains unsupported
+by the current source route.
+
+Reviewed V4 retrieval counts each protected split sample once, even when
+transport query IDs differ. Saved benchmark measurement replay withholds
+semantic and source-anchor credit when the recorded generation status is
+unsupported, incomplete or conflicting. The complete selected cohort remains
+the denominator. Legacy rows without a disposition keep their existing
+interpretation.
+
+The composed source-based software selection passed 1155 distinct
+cases, including 75 reviewed retrieval cases and the three new saved
+benchmark controls. These runs used authored and fictional reviewed fixtures.

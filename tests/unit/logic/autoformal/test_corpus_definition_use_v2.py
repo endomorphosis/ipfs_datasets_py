@@ -236,7 +236,12 @@ def authored_definition(role, family="fol", *, same_document=False):
 
 
 def lookup_inputs(
-    data, *, status="resolved", metadata_change=None, definition_change=None
+    data,
+    *,
+    status="resolved",
+    metadata_change=None,
+    definition_change=None,
+    competing_child_scope=False,
 ):
     donor, consumer = data["donor"]["candidate"], data["consumer"]["candidate"]
     donor_id, consumer_id = (
@@ -266,12 +271,20 @@ def lookup_inputs(
             if definition_change:
                 definition.update(definition_change)
             builder.add_definition(**definition)
-            if status == "ambiguous":
+            if status == "ambiguous" or competing_child_scope:
+                competing_scope = scope
+                if competing_child_scope:
+                    competing_scope = builder.add_scope(
+                        "section:" + document + ":alternate",
+                        symbols.LegalIRScopeKind.SECTION,
+                        parent_scope_id=scope.scope_id,
+                        document_id=document,
+                    )
                 builder.add_definition(
                     donor["term_record"]["source_literal"],
                     symbols.LegalIRSymbolKind.DEFINED_TERM,
                     symbol_id="fixture:competing-definition",
-                    scope_id=scope.scope_id,
+                    scope_id=competing_scope.scope_id,
                     document_id=document,
                 )
         table_raw = (
@@ -510,6 +523,25 @@ def test_explicit_whole_predicate_alias_preserves_originals_and_closed_graph(
         )
         assert evaluate(record["joint_native"]["native_ast"], values) == expected
     raw, kwargs = arguments(data)
+    assert owner.validate_definition_use_candidate_v2(record, raw, **kwargs) == record
+
+
+def test_pinned_donor_scope_survives_same_name_section_definition(owner, case):
+    case["lookup_inputs"] = lookup_inputs(case, competing_child_scope=True)
+    record = prepare(owner, case)
+    nodes = {node["record_cid"]: node for node in record["graph"]["nodes"]}
+    uses = [
+        edge for edge in record["graph"]["edges"] if edge["relation"] == "USES_DEFINITION"
+    ]
+    assert len(uses) == 1
+    edge = uses[0]
+    consumer = case["consumer"]["candidate"]["definition_record"]
+    donor = case["donor"]["candidate"]["definition_record"]
+    assert nodes[edge["src_cid"]]["content_cid"] == consumer["record_cid"]
+    assert nodes[edge["dst_cid"]]["content_cid"] == donor["record_cid"]
+    assert case["lookup_inputs"]["expected_lookup_cid"] in edge["evidence_cids"]
+    assert all(record[key] is False for key in owner.FALSE_FLAGS)
+    raw, kwargs = arguments(case)
     assert owner.validate_definition_use_candidate_v2(record, raw, **kwargs) == record
 
 

@@ -420,7 +420,8 @@ REVIEWED_V4_CUDA_FIT_PROFILE = "reviewed-v4-resident-cuda-fp32/v1"
 _PREDECESSOR_CPU_OWNER_SHA256 = "20a80030036c49e2e645fea0d21fb6589bcda57c9f38d5de723bf8c79e9efc36"
 _PREDECESSOR_CPU_OBJECTIVE_SHA256 = "5cee398fc3ab29f046f7d828ee62746e25ebd38fa66fa7fc88ccff5929b42500"
 _CUDA_CAPABLE_OBJECTIVE_SHA256 = "578b20f24a29a6656bff44485be50f93162e0068ec90d832d8d89c86720255ce"
-_PREDECESSOR_REVIEWED_READER_AST_SHA256 = "6970fd7dcd93320d2313297c3c01b105a77bc203ccafbaf663a7c85bd7e2c62f"
+_PRE_QUERY_CENSUS_OWNER_SHA256 = "fe698d2c0974f78a23bd5cfc0664ea8e7a1bf1c19ffdfd6516b930205e67e94f"
+_COMPATIBLE_REVIEWED_READER_AST_SHA256 = "093cec5039e273a22beebb1a83f2ed939a9b268e522901b9bb7168980c04853f"
 
 
 def _reviewed_contract(version="v2"):
@@ -469,12 +470,12 @@ def _reviewed_implementation(_admission_version="v2"):
     return result
 
 
-def _predecessor_cpu_owner(current):
-    return {**current, "files": {**current["files"], "legal_joint_retrieval.py": _PREDECESSOR_CPU_OWNER_SHA256}}
+def _legacy_owner_with_retrieval_pin(current, source_sha256):
+    return {**current, "files": {**current["files"], "legal_joint_retrieval.py": source_sha256}}
 
 
 def _reviewed_cpu_reader_ast_sha256():
-    """Identify the CPU numerical, input and ranking bodies shared with the archived reader."""
+    """Identify the guarded reader's CPU numerical, input and ranking bodies."""
     tree = ast.parse(Path(__file__).read_bytes())
     names = {"_raw", "checkpoint_digest", "_config", "_model", "_state", "_reviewed_contract",
              "_reviewed_checkpoint_version", "_reviewed_config", "_validate_reviewed_mask_grid",
@@ -494,18 +495,27 @@ def _reviewed_implementation_compatible(checkpoint, current):
     if offered == current:
         return True
     config = checkpoint.get("config")
-    if (type(config) is not dict or "fit_execution_profile" in config
-            or set(current) != {"legacy_numerical_owner", "reviewed_owners"}):
+    if type(config) is not dict or set(current) != {"legacy_numerical_owner", "reviewed_owners"}:
+        return False
+    legacy_owner = current["legacy_numerical_owner"]
+    before_query_census = {**current, "legacy_numerical_owner":
+        _legacy_owner_with_retrieval_pin(legacy_owner, _PRE_QUERY_CENSUS_OWNER_SHA256)}
+    # Preserve the exact predecessor's saved CPU and CUDA weights. The
+    # successor tightens the query census while preserving numerical replay.
+    if offered == before_query_census:
+        return _reviewed_cpu_reader_ast_sha256() == _COMPATIBLE_REVIEWED_READER_AST_SHA256
+    if "fit_execution_profile" in config:
         return False
     owners = current["reviewed_owners"]
     objective = [path for path, digest in owners.items() if Path(path).name == "alignment_masked_contrastive.py"
                  and digest == _CUDA_CAPABLE_OBJECTIVE_SHA256]
     if len(objective) != 1:
         return False
-    predecessor = {"legacy_numerical_owner": _predecessor_cpu_owner(current["legacy_numerical_owner"]),
+    predecessor = {"legacy_numerical_owner":
+                       _legacy_owner_with_retrieval_pin(legacy_owner, _PREDECESSOR_CPU_OWNER_SHA256),
                    "reviewed_owners": {**owners, objective[0]: _PREDECESSOR_CPU_OBJECTIVE_SHA256}}
     return (offered == predecessor
-            and _reviewed_cpu_reader_ast_sha256() == _PREDECESSOR_REVIEWED_READER_AST_SHA256)
+            and _reviewed_cpu_reader_ast_sha256() == _COMPATIBLE_REVIEWED_READER_AST_SHA256)
 
 
 def _reviewed_config(torch, *, _admission_version="v2", **values):
@@ -1046,7 +1056,9 @@ def _legacy_implementation_compatible(checkpoint, source_profile):
     if checkpoint.get("implementation") == current:
         return source_profile is None
     if source_profile is None:
-        return (checkpoint.get("implementation") == _predecessor_cpu_owner(current)
+        accepted = (_legacy_owner_with_retrieval_pin(current, _PREDECESSOR_CPU_OWNER_SHA256),
+                    _legacy_owner_with_retrieval_pin(current, _PRE_QUERY_CENSUS_OWNER_SHA256))
+        return (checkpoint.get("implementation") in accepted
                 and _legacy_numerical_ast_identity(Path(__file__).read_bytes()) == SELECTED_LEGACY_NUMERICAL_AST_SHA256)
     expected = _selected_legacy_source_profile(checkpoint)
     return type(source_profile) is dict and _raw(source_profile) == _raw(expected)
@@ -1147,6 +1159,10 @@ class ReviewedLegalJointRetriever:
                  and lane["profile"]["inference_input_recipe"] == "exact_source_only/v1",
                  "query lane must use the exact source-only native384 representation profile")
         version = _reviewed_checkpoint_version(self._checkpoint)
+        if version == "v4":
+            sample_ids = {query["split_sample_id"] for query in frozen["query_rows"]}
+            _require(len(sample_ids) == len(frozen["query_rows"]),
+                     "unique protected split sample IDs required for reviewed V4 retrieval")
         _, owner, _, _ = _reviewed_owners(version)
         compile_masks = getattr(owner, "compile_reviewed_train_relation_masks_" + version)
         replay = dict(expected_preparation_sha256=expected_preparation_sha256,

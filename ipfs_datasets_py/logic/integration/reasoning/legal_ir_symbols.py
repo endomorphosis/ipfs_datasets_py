@@ -1208,8 +1208,15 @@ def _resolve_reference(
 ) -> LegalIRSymbolResolution:
     external_tables = tuple(_symbol_table(item) for item in external_symbol_tables)
     normalized = reference.normalized_name or normalize_legal_symbol_name(reference.name)
-    scope_path = _scope_path(
-        table, reference.scope_id, explicit_scope_id=reference.explicit_scope_id
+    target_scope_id = (
+        reference.explicit_scope_id if reference.explicit_target_document_id else ""
+    )
+    scope_path = (
+        (target_scope_id,)
+        if target_scope_id
+        else _scope_path(
+            table, reference.scope_id, explicit_scope_id=reference.explicit_scope_id
+        )
     )
     candidates: list[tuple[LegalIRSymbolDefinition, tuple[str, ...]]] = []
     diagnostics: list[LegalIRSymbolDiagnostic] = []
@@ -1245,6 +1252,7 @@ def _resolve_reference(
                 normalized,
                 reference.symbol_kind,
                 document_id=reference.explicit_target_document_id,
+                scope_id=target_scope_id,
             )
         )
         for external in external_tables:
@@ -1256,6 +1264,7 @@ def _resolve_reference(
                     normalized,
                     reference.symbol_kind,
                     document_id=reference.explicit_target_document_id,
+                    scope_id=target_scope_id,
                 )
             )
             alias_candidates, alias_diagnostics = _alias_candidates(
@@ -1369,6 +1378,7 @@ def _matches_definition(
     kind: LegalIRSymbolKind,
     *,
     document_id: str = "",
+    scope_id: str = "",
 ) -> bool:
     if kind is not LegalIRSymbolKind.UNKNOWN and definition.symbol_kind not in {
         kind,
@@ -1376,6 +1386,8 @@ def _matches_definition(
     }:
         return False
     if document_id and definition.document_id != document_id:
+        return False
+    if scope_id and definition.scope_id != scope_id:
         return False
     return normalized_name in {
         definition.normalized_name or normalize_legal_symbol_name(definition.name),

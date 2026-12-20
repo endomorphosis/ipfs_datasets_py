@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -2449,6 +2450,45 @@ def test_external_facet_summary_preserves_legacy_replay_and_marks_empty_rates_un
         "measured_exact_match_rate": None,
         "cohort_exact_match_rate": None,
     } for facet in empty["facets"].values())
+
+
+@pytest.mark.parametrize(("disposition", "outcome"), [
+    pytest.param({"outcome": "unsupported"}, "unsupported", id="unsupported"),
+    pytest.param({"reason": "generation_time_limit_without_eos"}, "incomplete", id="time-limit"),
+    pytest.param({"status": "decoded", "outcome": "abstained"},
+                 "unrecognized_or_conflicting", id="conflicting"),
+])
+def test_saved_external_disposition_withholds_stale_measurements(disposition, outcome):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_external_benchmark import (
+        external_benchmark_measurement_mismatches,
+    )
+
+    bound, control = packets = _packets()
+    prediction = {**_prediction(bound), "citations": [citation.to_dict() for citation in bound.citations]}
+    scored = evaluate_external_legal_expert_benchmark(packets, [prediction, _prediction(control)])
+    complete = scored.to_dict()
+    assert complete["source_anchor_coverage"]["matched_anchor_count"] > 0
+    assert complete["measured_validity"]["consistent_accepted_measured_packet_count"] == 2
+
+    first, second = scored.packet_results
+    # A saved terminal observation can coexist with stale aggregate inputs.
+    # Replaying those inputs must honor the recorded generation outcome.
+    stopped = replace(first, accepted=False, detail={**first.detail, "prediction_disposition": disposition})
+    report = replace(scored, packet_results=(stopped, second)).to_dict()
+    rows = report["external_validity"]["packet_results"]
+    assert report["generation_dispositions"]["counts"][outcome] == 1
+    assert report["measured_validity"]["semantic_pair_outcome_counts"]["prediction_not_complete"] == 1
+    assert report["measured_validity"]["measured_pair_count"] == 1
+    facet = report["semantic_facet_coverage"]["facets"]["obligation_equivalence"]
+    assert (facet["measured_packet_count"], facet["exact_match_packet_count"], facet["cohort_exact_match_rate"]) == (1, 1, 0.5)
+    assert report["source_anchor_coverage"]["required_anchor_count"] == complete["source_anchor_coverage"]["required_anchor_count"]
+    assert report["source_anchor_coverage"]["matched_anchor_count"] == 0
+    assert external_benchmark_measurement_mismatches(rows, report) == ()
+    stale = {**report, **{key: complete[key] for key in (
+        "measured_validity", "semantic_facet_coverage", "source_anchor_coverage")}}
+    assert set(external_benchmark_measurement_mismatches(rows, stale)) == {
+        "measured_validity", "semantic_facet_coverage", "source_anchor_coverage",
+    }
 
 
 @pytest.mark.parametrize(("offered", "matched"), [

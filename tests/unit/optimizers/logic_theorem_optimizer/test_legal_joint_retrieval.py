@@ -3549,3 +3549,75 @@ def test_reviewed_v4_judgment_template_roundtrips_with_pinned_random_replay(revi
     assert "random_order_checkpoint" not in ledger["input_commitments"]
     assert qualified["semantic_relevance_metrics"]["methods"]["random"]["1"]["confirmed_hit_queries"] == 1
     assert qualified["legal_applicability_metrics"]["methods"]["random"]["1"]["confirmed_no_hit_queries"] == 1
+
+
+@pytest.mark.parametrize("mode", ["raw", "lexical"])
+@pytest.mark.parametrize("alias", [False, True], ids=["original", "alias"])
+def test_reviewed_v4_live_retrieval_counts_each_protected_sample_once(monkeypatch, mode, alias):
+    from ipfs_datasets_py.logic.formalization.autoencoder import alignment_lane_bundle as lanes
+
+    retrieve, _, _, _, _ = _reviewed_v4_fixed_comparison()
+    if not alias:
+        report = retrieve((mode,), 2)[mode]
+        assert report["query_split_guard_verified"] is True
+        assert report["retrieved_count"] == 1
+        assert report["model_forward_executed"] is False
+        return
+
+    actual_retrieve = retrieval.ReviewedLegalJointRetriever.retrieve
+
+    def offer_alias(self, query_rows, *args, **kwargs):
+        query, = query_rows
+        second_query = dict(query, id="query:alternate-transport")
+        lane = copy.deepcopy(kwargs["query_source_lane"])
+        receipt = lane["producer_receipt"]
+        second_binding = dict(receipt["rows"][0], id=second_query["id"])
+        receipt["rows"].append(second_binding)
+        receipt["content_sha256"] = lanes._digest(
+            {key: value for key, value in receipt.items() if key != "content_sha256"})
+        lane["rows"].append(dict(
+            lane["rows"][0], **second_binding, producer_row_sha256=lanes._digest(second_binding)))
+        lane["content_sha256"] = lanes._digest(
+            {key: value for key, value in lane.items() if key != "content_sha256"})
+        expected = copy.deepcopy(kwargs["expected_query_lane_bindings"])
+        expected["producer_receipt_sha256"] = lanes._digest(receipt)
+        expected["inputs"].append({key: second_binding[key] for key in ("id", "input_sha256")})
+        exclusions = dict(kwargs["forbidden_reference_formal_sha256s"], **{second_query["id"]: []})
+        kwargs.update(
+            query_source_lane=lane, expected_query_lane_bindings=expected,
+            forbidden_reference_formal_sha256s=exclusions,
+            expected_forbidden_reference_sha256=retrieval.checkpoint_digest(exclusions),
+        )
+        return actual_retrieve(self, [query, second_query], *args, **kwargs)
+
+    monkeypatch.setattr(retrieval.ReviewedLegalJointRetriever, "retrieve", offer_alias)
+    with pytest.raises(ValueError, match="unique protected split sample IDs"):
+        retrieve((mode,), 2)
+
+
+def test_reviewed_v4_query_census_preserves_prior_source_pins_without_checkpoint_restore():
+    current = retrieval._reviewed_implementation("v4")
+    legacy = current["legacy_numerical_owner"]
+    owner_at_previous_public_revision = "fe698d2c0974f78a23bd5cfc0664ea8e7a1bf1c19ffdfd6516b930205e67e94f"
+    prior_legacy = {**legacy, "files": {**legacy["files"],
+                    "legal_joint_retrieval.py": owner_at_previous_public_revision}}
+    prior = {**current, "legacy_numerical_owner": prior_legacy}
+    profile = {"fit_execution_profile": retrieval.REVIEWED_V4_CUDA_FIT_PROFILE}
+    assert retrieval._reviewed_implementation_compatible({"implementation": prior, "config": profile}, current)
+    assert retrieval._reviewed_implementation_compatible({"implementation": prior, "config": {}}, current)
+    assert retrieval._legacy_implementation_compatible({"implementation": prior_legacy}, None)
+
+    objective_path = next(path for path in current["reviewed_owners"]
+                          if path.endswith("/alignment_masked_contrastive.py"))
+    old_cpu = copy.deepcopy(prior)
+    old_cpu["legacy_numerical_owner"]["files"]["legal_joint_retrieval.py"] = (
+        "20a80030036c49e2e645fea0d21fb6589bcda57c9f38d5de723bf8c79e9efc36")
+    old_cpu["reviewed_owners"][objective_path] = (
+        "5cee398fc3ab29f046f7d828ee62746e25ebd38fa66fa7fc88ccff5929b42500")
+    assert retrieval._reviewed_implementation_compatible({"implementation": old_cpu, "config": {}}, current)
+    assert not retrieval._reviewed_implementation_compatible({"implementation": old_cpu, "config": profile}, current)
+
+    altered = copy.deepcopy(prior)
+    altered["reviewed_owners"][objective_path] = "0" * 64
+    assert not retrieval._reviewed_implementation_compatible({"implementation": altered, "config": profile}, current)
+    assert not retrieval._reviewed_implementation_compatible({"implementation": altered, "config": {}}, current)

@@ -355,6 +355,64 @@ def test_explicit_cross_document_reference_resolves_only_to_target_document() ->
     ).valid
 
 
+@pytest.mark.parametrize(
+    ("selected_scope", "expected_status", "expected_symbols"),
+    [
+        ("document:doc-b", LegalIRResolutionStatus.RESOLVED, ("term:document",)),
+        ("section:doc-b:alternate", LegalIRResolutionStatus.RESOLVED, ("term:section",)),
+        ("section:doc-b:empty", LegalIRResolutionStatus.UNRESOLVED, ()),
+        (
+            "section:doc-b:ambiguous",
+            LegalIRResolutionStatus.AMBIGUOUS,
+            ("term:first", "term:second"),
+        ),
+        (
+            "",
+            LegalIRResolutionStatus.AMBIGUOUS,
+            ("term:document", "term:first", "term:second", "term:section"),
+        ),
+    ],
+    ids=["document", "section", "empty", "same-scope-ambiguity", "unpinned"],
+)
+@pytest.mark.parametrize("merged", [False, True], ids=["external", "merged"])
+def test_direct_document_reference_respects_explicit_definition_scope(
+    selected_scope, expected_status, expected_symbols, merged
+):
+    local = LegalIRSymbolTableBuilder(symbol_table_id="direct-definition-source")
+    donor = local if merged else LegalIRSymbolTableBuilder(
+        symbol_table_id="direct-definition-donor"
+    )
+    source = local.add_document_scope("doc-a")
+    document = donor.add_document_scope("doc-b")
+    sections = {
+        name: donor.add_scope(
+            f"section:doc-b:{name}", LegalIRScopeKind.SECTION,
+            parent_scope_id=document.scope_id, document_id="doc-b",
+        )
+        for name in ("alternate", "empty", "ambiguous")
+    }
+    kind = LegalIRSymbolKind.DEFINED_TERM
+    for symbol_id, scope in (
+        ("term:document", document),
+        ("term:section", sections["alternate"]),
+        ("term:first", sections["ambiguous"]),
+        ("term:second", sections["ambiguous"]),
+    ):
+        donor.add_definition(
+            "registered member", kind, symbol_id=symbol_id,
+            scope_id=scope.scope_id, document_id="doc-b",
+        )
+    reference = local.add_reference(
+        "registered member", kind, scope_id=source.scope_id, document_id="doc-a",
+        explicit_target_document_id="doc-b", explicit_scope_id=selected_scope,
+    )
+    result = local.resolve_reference(
+        reference, external_symbol_tables=() if merged else (donor.to_symbol_table(),),
+    )
+    assert result.status is expected_status
+    assert result.symbol_ids == expected_symbols
+
+
 def test_build_symbol_table_extracts_common_legal_ir_shapes() -> None:
     sample = {
         "modal_ir": {

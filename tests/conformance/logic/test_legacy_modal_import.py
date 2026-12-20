@@ -102,6 +102,47 @@ def test_import_tdfol_forall_with_sort() -> None:
     assert result.root.kind is NodeKind.FORALL
 
 
+@pytest.mark.parametrize("family", ["tdfol", "dcec"])
+@pytest.mark.parametrize(("source", "role_sorts", "modality"), [
+    ("forall officer:Agent, due:Time. Approved(officer, due) -> O(File(officer, due))",
+     ("Agent", "Time"), "O"),
+    ("forall officer:Agent. (exists decision:Event. Approved(officer, decision) -> P(File(officer, decision)))",
+     ("Agent", "Event"), "P"),
+])
+def test_declared_binder_sorts_reach_typed_modal_predicate_arguments(family, source, role_sorts, modality):
+    from ipfs_datasets_py.logic.syntax_core.ast import TypedExpression
+    from ipfs_datasets_py.logic.syntax_core.signatures import many_sorted_fol_signature
+
+    imported = import_legacy(source, family=family)
+    assert imported.ok, imported.diagnostics
+    sorts = tuple(atomic_sort(name) for name in role_sorts)
+    signature = many_sorted_fol_signature(
+        "sig:typed-filing", sorts=sorts, predicates=(("Approved", sorts), ("File", sorts)),
+    )
+    typed = TypedExpression("expr:typed-filing", imported.root, signature)
+    assert typed.root.kind is NodeKind.FORALL
+    scope = typed.root.arguments[0]
+    if scope.kind is NodeKind.EXISTS:
+        assert (typed.root.binders[0].sort, scope.binders[0].sort) == sorts
+        scope = scope.arguments[0]
+    else:
+        assert tuple(binder.sort for binder in typed.root.binders) == sorts
+    assert scope.kind is NodeKind.IMPLIES
+    guard, directive = scope.arguments
+    assert directive.extension.payload["letter"] == modality
+    assert tuple(argument.sort for argument in guard.arguments) == sorts
+    assert tuple(argument.sort for argument in directive.extension.children[0].arguments) == sorts
+
+
+def test_legacy_binder_sort_does_not_escape_its_own_scope():
+    imported = import_legacy_tdfol(
+        "Approved(Director) and (forall officer:Agent. O(File(officer))) and P(Notify(officer))"
+    )
+    assert imported.ok, imported.diagnostics
+    outside = imported.root.arguments[-1].extension.children[0].arguments[0]
+    assert outside.kind is NodeKind.CONSTANT and outside.sort == atomic_sort("Object")
+
+
 def test_tdfol_unknown_sort_does_not_disappear() -> None:
     result = import_legacy_tdfol("forall x:Widget. P(x)")
     assert not result.ok

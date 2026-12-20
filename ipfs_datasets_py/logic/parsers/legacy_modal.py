@@ -795,7 +795,7 @@ class _LegacySurfaceParser:
         self.family_id = family_id
         self.profile_id = profile_id
         self._counter = 0
-        self._scope: list[str] = []
+        self._scope: dict[str, Binder] = {}
         self.ambiguities: list[AmbiguityRecord] = []
         self.source_map: list[SourceMapEntry] = []
 
@@ -1124,8 +1124,7 @@ class _LegacySurfaceParser:
         )
 
     def _parse_quant(self, quant: str) -> LogicNode:
-        binders: list[Binder] = []
-        names: list[str] = []
+        binders: dict[str, Binder] = {}
         while True:
             tok = self._cur()
             if tok.kind != "ident":
@@ -1138,7 +1137,7 @@ class _LegacySurfaceParser:
                     )
                 )
             name = self._advance().value
-            if name in self._scope or name in names:
+            if name in self._scope or name in binders:
                 raise _LegacyParseFail(
                     _ldiag(
                         code=CODE_CAPTURE,
@@ -1184,10 +1183,7 @@ class _LegacySurfaceParser:
                             },
                         )
                     )
-            binders.append(
-                Binder(name=name, sort=atomic_sort(sort_name.capitalize()))
-            )
-            names.append(name)
+            binders[name] = Binder(name=name, sort=atomic_sort(sort_name.capitalize()))
             if not self._match(","):
                 break
         if not self._match("."):
@@ -1200,16 +1196,16 @@ class _LegacySurfaceParser:
                     end=tok.end,
                 )
             )
-        for n in names:
-            self._scope.append(n)
+        self._scope.update(binders)
         try:
             body = self._parse_iff()
         finally:
-            for _ in names:
-                self._scope.pop()
+            for name in binders:
+                del self._scope[name]
+        ordered_binders = tuple(binders.values())
         if quant == "forall":
-            return mk_forall(self._nid("forall"), binders, body)
-        return mk_exists(self._nid("exists"), binders, body)
+            return mk_forall(self._nid("forall"), ordered_binders, body)
+        return mk_exists(self._nid("exists"), ordered_binders, body)
 
     def _parse_atomic(self) -> LogicNode:
         tok = self._cur()
@@ -1294,11 +1290,12 @@ class _LegacySurfaceParser:
             )
         if tok.kind == "ident":
             name = self._advance().value
-            if name in self._scope:
+            binder = self._scope.get(name)
+            if binder is not None:
                 return mk_variable(
                     self._nid("var"),
                     name,
-                    atomic_sort("Object"),
+                    binder.sort,
                 )
             if self._match("("):
                 args: list[LogicNode] = []

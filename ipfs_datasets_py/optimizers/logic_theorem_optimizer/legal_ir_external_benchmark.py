@@ -924,6 +924,12 @@ def _generation_outcome(disposition: Any) -> str:
     return next(iter(outcomes)) if len(outcomes) == 1 else _UNKNOWN_GENERATION_OUTCOME
 
 
+def _prediction_did_not_complete(row: Mapping[str, Any]) -> bool:
+    detail = _mapping(row.get("detail"))
+    return ("prediction_not_complete" in row.get("block_reasons", ())
+            or ("prediction_disposition" in detail and _generation_outcome(detail["prediction_disposition"]) != "complete"))
+
+
 def _evaluate_packet(
     packet: ExternalLegalExpertBenchmarkPacket,
     prediction: Mapping[str, Any] | None,
@@ -1565,7 +1571,10 @@ def _source_anchor_coverage(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]
             0 <= matched <= reference <= required
         ):
             raise LegalIRExternalBenchmarkError("invalid source anchor counts")
-        packets.append({"packet_id": row["packet_id"], **counts})
+        if row.get("prediction_digest", "") is None or _prediction_did_not_complete(row):
+            matched = 0
+        packets.append({"packet_id": row["packet_id"], "required_anchor_count": required,
+                        "reference_span_count": reference, "matched_anchor_count": matched})
     total = len(rows)
     required = sum(packet["required_anchor_count"] for packet in packets)
     matched = sum(packet["matched_anchor_count"] for packet in packets)
@@ -1592,13 +1601,13 @@ def _generation_dispositions(
     """Count recorded generation outcomes over every selected packet."""
     counts = dict.fromkeys((*_GENERATION_OUTCOMES, "missing", "unreported", _UNKNOWN_GENERATION_OUTCOME), 0)
     for row in rows:
-        disposition = _mapping(row.get("detail")).get("prediction_disposition")
+        detail = _mapping(row.get("detail"))
         if row["packet_id"] in missing_predictions:
             counts["missing"] += 1
-        elif disposition is None:
+        elif "prediction_disposition" not in detail:
             counts["unreported"] += 1
         else:
-            counts[_generation_outcome(disposition)] += 1
+            counts[_generation_outcome(detail["prediction_disposition"])] += 1
     total = len(rows)
     return {
         "schema_version": "legal-ir-external-benchmark-generation-dispositions/v1",
@@ -1624,7 +1633,7 @@ def _measured_validity(
         unavailable = semantic.get("reason")
         if row["packet_id"] in missing_predictions:
             outcomes["prediction_missing"] += 1
-        elif "prediction_not_complete" in row["block_reasons"]:
+        elif _prediction_did_not_complete(row):
             outcomes["prediction_not_complete"] += 1
         elif unavailable in ("reference_ir_absent", "candidate_ir_absent_or_invalid"):
             outcomes[unavailable] += 1
@@ -1669,7 +1678,7 @@ def _semantic_facet_coverage(
     measured = dict.fromkeys(SEMANTIC_EQUIVALENCE_METRICS, 0)
     exact = dict.fromkeys(SEMANTIC_EQUIVALENCE_METRICS, 0)
     for row in rows:
-        if row.get("prediction_digest") is None or "prediction_not_complete" in row["block_reasons"]:
+        if row.get("prediction_digest") is None or _prediction_did_not_complete(row):
             continue
         semantic = _mapping(_mapping(row.get("detail")).get("semantic_equivalence"))
         missing = semantic.get("missing_metrics")
