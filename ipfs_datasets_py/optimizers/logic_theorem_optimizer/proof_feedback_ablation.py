@@ -55,11 +55,12 @@ from .trusted_feedback_trainer import (
 )
 
 
-PROOF_FEEDBACK_ABLATION_REPORT_SCHEMA_VERSION: Final = "legal-ir-proof-feedback-causal-ablation-v3"
+PROOF_FEEDBACK_ABLATION_REPORT_SCHEMA_VERSION: Final = "legal-ir-proof-feedback-causal-ablation-v4"
+_PAIRED_ABLATION_REPORT_SCHEMA_VERSION: Final = "legal-ir-proof-feedback-causal-ablation-v3"
 _LEGACY_ABLATION_REPORT_SCHEMA_VERSION: Final = "legal-ir-proof-feedback-causal-ablation-v2"
-_TYPED_ABLATION_REPORT_SCHEMA_VERSION: Final = "legal-ir-typed-feedback-research-v2"
+_TYPED_ABLATION_REPORT_SCHEMA_VERSION: Final = "legal-ir-typed-feedback-research-v3"
 _TYPED_ABLATION_REPORT_SCHEMAS: Final = frozenset({
-    _TYPED_FEEDBACK_RESEARCH_SCHEMA, _TYPED_ABLATION_REPORT_SCHEMA_VERSION,
+    _TYPED_FEEDBACK_RESEARCH_SCHEMA, "legal-ir-typed-feedback-research-v2", _TYPED_ABLATION_REPORT_SCHEMA_VERSION,
 })
 NO_FEEDBACK_ARM: Final = "none"
 HAMMER_ONLY_ARM: Final = "hammer"
@@ -623,6 +624,7 @@ def _summarize_trial(
         candidate_arm=candidate_arm,
         controls=controls,
         compare_family_sample_counts=report_schema_version != _LEGACY_ABLATION_REPORT_SCHEMA_VERSION,
+        require_retained_family_observations=report_schema_version == PROOF_FEEDBACK_ABLATION_REPORT_SCHEMA_VERSION,
     )
     if not primary_comparable:
         reasons += ("compiler_ir_primary_support_mismatch",)
@@ -728,7 +730,8 @@ def _replay_for_update(
     """
     report_schema_version = payload.get("report_schema_version")
     if report_schema_version not in (
-        PROOF_FEEDBACK_ABLATION_REPORT_SCHEMA_VERSION, _LEGACY_ABLATION_REPORT_SCHEMA_VERSION,
+        PROOF_FEEDBACK_ABLATION_REPORT_SCHEMA_VERSION, _PAIRED_ABLATION_REPORT_SCHEMA_VERSION,
+        _LEGACY_ABLATION_REPORT_SCHEMA_VERSION,
     ):
         return False
     trial = payload["trial"]
@@ -805,9 +808,10 @@ def _replay_for_update(
         and not _same_compiler_loss_support(results)
     ):
         return False
-    if report_schema_version == _LEGACY_ABLATION_REPORT_SCHEMA_VERSION and (
+    if report_schema_version != PROOF_FEEDBACK_ABLATION_REPORT_SCHEMA_VERSION and (
         _COMPILER_FAMILY_SUPPORT_MISMATCH in _compiler_ir_family_guard_reasons(
-            results, VERIFIED_LEANSTRAL_HAMMER_ARM, trial["metric_tolerance"], compare_sample_counts=True,
+            results, VERIFIED_LEANSTRAL_HAMMER_ARM, trial["metric_tolerance"],
+            compare_sample_counts=True, require_retained_observations=True,
         )
     ):
         return False
@@ -1106,11 +1110,18 @@ def _matching_family_sample_counts(before: Mapping[str, Any], after: Mapping[str
 
 def _compiler_ir_family_guard_reasons(
     results: Sequence[ProofFeedbackAblationArmResult], candidate_arm: str, tolerance: float,
-    *, compare_sample_counts: bool,
+    *, compare_sample_counts: bool, require_retained_observations: bool,
 ) -> tuple[str, ...]:
     """Compare observed compiler loss within each repeat and held-out family."""
     baselines = {row.repeat_index: row.view_family_metrics for row in results if row.arm == NO_FEEDBACK_ARM}
-    metric = "ir_cross_entropy_loss"
+    metric = _FAMILY_COMPILER_LOSS
+
+    def measured(row):
+        return (
+            metric in (row.get("observed_metrics") or ())
+            and type(row.get(metric)) in (int, float) and math.isfinite(row[metric])
+        )
+
     reasons = []
     for candidate in results:
         if candidate.arm != candidate_arm:
@@ -1119,11 +1130,11 @@ def _compiler_ir_family_guard_reasons(
         for family in LEGAL_IR_VIEW_FAMILIES:
             before = baseline.get(family, {})
             after = candidate.view_family_metrics.get(family, {})
-            if not all(
-                metric in (row.get("observed_metrics") or ())
-                and type(row.get(metric)) in (int, float) and math.isfinite(row[metric])
-                for row in (before, after)
-            ):
+            if not measured(before):
+                continue
+            if not measured(after):
+                if require_retained_observations:
+                    reasons.append(_COMPILER_FAMILY_SUPPORT_MISMATCH)
                 continue
             if compare_sample_counts and not _matching_family_sample_counts(before, after):
                 reasons.append(_COMPILER_FAMILY_SUPPORT_MISMATCH)
@@ -1146,6 +1157,7 @@ def _block_reasons(
     candidate_arm: str,
     controls: Sequence[str],
     compare_family_sample_counts: bool,
+    require_retained_family_observations: bool,
 ) -> tuple[str, ...]:
     reasons: list[str] = []
     if not fixed_sample_set:
@@ -1211,7 +1223,9 @@ def _block_reasons(
             reasons.append("heldout_metric_regression")
             break
     reasons.extend(_compiler_ir_family_guard_reasons(
-        results, candidate_arm, float(metric_tolerance), compare_sample_counts=compare_family_sample_counts,
+        results, candidate_arm, float(metric_tolerance),
+        compare_sample_counts=compare_family_sample_counts,
+        require_retained_observations=require_retained_family_observations,
     ))
     return tuple(dict.fromkeys(reasons))
 

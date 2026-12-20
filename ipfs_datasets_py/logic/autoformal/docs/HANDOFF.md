@@ -17584,3 +17584,19 @@ version, cannot produce training masks. Document-only keys and external
 grouping keys retain the existing interpretation. Fictional controls keep
 equivalent labels positive and permit negatives only for explicit
 incompatibility.
+
+### Preserve measured feedback families and complete Lean diagnostics
+
+Proof-feedback evaluation preserves previously measured compiler-family
+coverage within each held-out repeat. A higher overall score still appears
+in the report. It cannot authorize writes when a previously measured family
+no longer supplies a finite observation. New reports use v4. Older reports
+keep their original comparisons and content identity, and write authorization
+rechecks the available family evidence. Families that were unobserved in
+both arms still have no scored comparison.
+
+The Lean dependency parser also checks decoded diagnostic field names.
+A competing report in a top-level or nested metadata name now invalidates
+the selected report, just as it does in a metadata value. Local tests use
+controlled compiler output. The combined replay, trainer and parser suite
+passed 633 software cases. No installed Lean or model ran for this change.

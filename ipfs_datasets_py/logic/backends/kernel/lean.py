@@ -1420,8 +1420,8 @@ _METADATA_REPORT = re.compile(r"\b(?:does not depend on any axioms\b|depends on 
 
 
 def _metadata_has_report(message: dict[str, Any]) -> bool:
-    """Check decoded fields, including nested messages and JSON escapes."""
-    pending = [value for key, value in message.items() if key != "data"]
+    """Check decoded metadata names and values, including nested fields."""
+    pending = [{key: value for key, value in message.items() if key != "data"}]
     while pending:
         value = pending.pop()
         if isinstance(value, str):
@@ -1430,6 +1430,7 @@ def _metadata_has_report(message: dict[str, Any]) -> bool:
         elif isinstance(value, list):
             pending.extend(value)
         elif isinstance(value, dict):
+            pending.extend(value)
             pending.extend(value.values())
     return False
 

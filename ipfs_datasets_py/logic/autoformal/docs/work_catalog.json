@@ -42748,6 +42748,17 @@
       "root": "artifact_workspace",
       "scope": "LIR-20. Source-version and exact interval identity in reviewed V4 relation preparation and existing masked supervision. Local fictional evidence.",
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "evidence_ordinal": 791,
+      "id": "legalir-feedback-observation-and-lean-metadata-20261220",
+      "observed_bytes": 2376,
+      "observed_sha256": "f2c1a4e9319a7ccfb6c258f2e9af86b0ed29f5e92e1c2bf84d4273c621d79733",
+      "path": "/home/barberb/codex-recovery/2026-12-16/phase7-retained-compiler-support-9f6-4c8s0YBm/publication/engineering-qualification.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "LIR-14, LIR-22 and LIR-23. Exact selected Lean diagnostic observations and retained measured compiler families in feedback comparisons. Local software evidence.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
     }
   ]
 }

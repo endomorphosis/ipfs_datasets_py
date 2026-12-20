@@ -5390,7 +5390,7 @@ def test_lean_outcome_replays_compiler_profile_against_request(changed):
 
 
 @pytest.mark.parametrize("location", ["same-message", "stdout", "stderr"])
-@pytest.mark.parametrize("detail", ["caption", "nested"])
+@pytest.mark.parametrize("detail", ["caption", "nested", "field-name", "nested-field-name"])
 @pytest.mark.parametrize("report", ["unrelated", "duplicate", "conflict"])
 def test_lean_dependency_report_cannot_hide_in_other_diagnostic_fields(location, detail, report):
     from ipfs_datasets_py.logic.backends.kernel.lean import parse_lean_axiom_report
@@ -5402,7 +5402,12 @@ def test_lean_dependency_report_cannot_hide_in_other_diagnostic_fields(location,
         "duplicate": selected["data"],
         "conflict": "'different' depends on axioms: [Classical.choice]",
     }[report]
-    extra = {"caption": content} if detail == "caption" else {"related": [{"data": content}]}
+    extra = {
+        "caption": {"caption": content},
+        "nested": {"related": [{"data": content}]},
+        "field-name": {content: None},
+        "nested-field-name": {"related": [{content: None}]},
+    }[detail]
     if location == "same-message":
         record = {**selected, **extra}
         stdout = ""
