@@ -56,3 +56,5 @@ import IPFSLogic.USCode.RuleWitness
 import IPFSLogic.USCode.Pointer
 import IPFSLogic.DCECFormula
 import IPFSLogic.Instantiation
+import IPFSLogic.USCode.Cognition
+import IPFSLogic.USCode.Mental

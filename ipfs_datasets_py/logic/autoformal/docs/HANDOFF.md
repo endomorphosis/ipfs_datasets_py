@@ -1,5 +1,18 @@
 # Current handoff
 
+## Screen mental conditions before choosing a DCEC reading
+
+The [Lean screen and reversible grammar](guides/uscode_source_coordinates.md#locate-mental-conditions-and-recover-their-words)
+found 24,082 keyword spans in 20,645 of 692,662 normalized USLM 119-102
+blocks. Independent ASCII matching agreed on every span. One complete
+relative clause met the narrow C1 grammar. Its condition concerns a
+State desiring assistance. A second Lean process reconstructed the
+exact normalized block from the term alone. The other 20,644 blocks
+remain unparsed by C1. Both Lean builds reported empty axiom
+dependencies on 983 named declarations. Next, distinguish the five
+guards in DCEC and verify the conditional reading with a separate
+semantic check. No legal meaning or mental state was adjudicated.
+
 ## Substitute a named party in Lean while preserving scope
 
 [Typed substitution](guides/uscode_source_coordinates.md#instantiate-a-quantified-rule-without-capturing-another-variable)

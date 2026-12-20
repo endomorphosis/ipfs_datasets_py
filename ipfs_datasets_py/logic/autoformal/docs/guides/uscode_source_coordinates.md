@@ -817,6 +817,50 @@ applicability nor membership. `forName_in_dcec` proves the same
 entailment after embedding. This bridge uses the common ideal
 relation of the original formula.
 
+## Locate mental conditions and recover their words
+
+From the Lean package directory, build the library, then run the
+two tools on UTF-8 data. The first takes blocks separated by NUL. The
+second takes a direction followed by one or more NUL-separated inputs.
+Use a temporary directory so the example leaves project data alone.
+
+```bash
+lake build IPFSLogic
+work=$(mktemp -d)
+printf '%s' 'A clerk who knows that it froze must file.' > "$work/block"
+lake env lean --run Tools/InspectCognition.lean "$work/block"
+printf 'parse\0%s' 'A clerk who knows that it froze must file.' > "$work/query"
+lake env lean --run Tools/InspectMental.lean "$work/query"
+printf 'invert\0C1\tA\tclerk\twho\tK\tit froze\tmust\tfile' > "$work/term"
+lake env lean --run Tools/InspectMental.lean "$work/term"
+```
+
+[Cognition](../../lean/IPFSLogic/USCode/Cognition.lean) emits a block
+index, inclusive start byte, exclusive end byte and lowercase word.
+Indices start at zero. ASCII letters, digits and underscore form a word.
+All other bytes separate words. The terminal record counts every block,
+including empty blocks. The finite dictionary is for screening. A hit on
+“known” can describe an object without asserting that a person knows it.
+
+[Mental](../../lean/IPFSLogic/USCode/Mental.lean) emits one term or a
+dash per input and a final count. A term has eight tab-separated fields.
+The tag C1 precedes the article, role, relative pronoun, guard, complement,
+modal and action. K and B stand for “knows that” and “believes that”.
+The tag grounds keeps “has reason to believe that” distinct. I and D
+mark “intends to” and “desires to”. The two complements remain phrases.
+Coordinated, negated and temporally qualified shapes outside this grammar
+require separate analysis. The round-trip theorems cover accepted
+normalized sentences. The reverse reader checks its own serialization.
+
+In USLM 119-102 all 58 XML members were accounted for, including the
+empty normalized population of usc50A.xml. A second implementation
+agreed on 24,082 hits in 20,645 blocks. Among these, C1 accepted only
+block 14692 of usc20.xml. Bytes 13 through 19 spell “desires”. Its
+positive modal is “shall”. The inverse recovered the exact normalized
+sentence in a separate process without the source. The result fixes
+the words and their arrangement. Applicability, quantification, event
+identity, governing version and legal interpretation remain open.
+
 ## Bind ground projections to the original sentence
 
 The ground projection reader recomputes the UTF-8 digest of every source,
