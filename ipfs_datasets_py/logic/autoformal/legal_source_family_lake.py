@@ -2699,9 +2699,21 @@ def _observation_model():
     return model
 
 
+def _monitor_policy(frame):
+    from dataclasses import replace
+    from . import legal_relational_contrast as contrast
+
+    force = frame["force"]
+    # Only an explicit permission or prohibition supplies the corresponding
+    # premise. In particular a duty does not establish a grant or a denial.
+    base = contrast._power_policy("principal:" + frame["actor"], frame["pred"], "resource:" + frame["obj"],
+                                  positive=force == "deontic:P", negative=force == "deontic:F",
+                                  source=frame["source"])
+    return replace(base, rules=tuple(replace(r, kind="datalog") for r in base.rules), document_id="")
+
+
 def _monitor_views(frame):
     """Bind one addressed scalar frame and a finite positive Datalog permission query."""
-    from dataclasses import replace
     from . import legal_relational_contrast as contrast
     from ..backends.datalog.adapters import ReferenceAuthorizationEvaluator
     from ..formalization.autoencoder import native_authorization_lean as auth
@@ -2716,12 +2728,7 @@ def _monitor_views(frame):
     })
     if meta["operators"] != ["scalar_value"] * len(_MONITOR_FIELDS):
         raise ValueError("incomplete ground frame")
-    # Only an explicit permission or prohibition supplies the corresponding
-    # premise. In particular a duty does not establish a grant or a denial.
-    base = contrast._power_policy("principal:" + frame["actor"], frame["pred"], "resource:" + frame["obj"],
-                                  positive=force == "deontic:P", negative=force == "deontic:F",
-                                  source=frame["source"])
-    document = replace(base, rules=tuple(replace(r, kind="datalog") for r in base.rules), document_id="")
+    document = _monitor_policy(frame)
     decision, _, exhausted = ReferenceAuthorizationEvaluator().evaluate(document)
     expected, flag = _MONITOR_EFFECT[force]
     payload = document.to_dict()
@@ -2895,12 +2902,14 @@ def _monitor_source(request):
         raise ValueError("action monitor requires the exact ordered source spans")
 
 
-def prepare_action_monitor_comparison(requests, *, toolchain, history=False, perspectives=False):
+def prepare_action_monitor_comparison(requests, *, toolchain, history=False, perspectives=False, horn=False):
     """Relate one ground O/P/F reading to slots, a permission query and explicit observations.
 
     Each row has its own observation trace. The caller supplies the norm's
     interpretation and evaluation instant. There is no inference of applicability,
     omitted events, permission from obligation, or a legally sufficient violation.
+    With history and perspectives, horn=True also checks the positive
+    support program against its ground least model and modal reading.
     """
     from . import legal_relational_contrast as contrast
     from ..formalization.autoencoder import native_authorization_lean as auth
@@ -2912,6 +2921,11 @@ def prepare_action_monitor_comparison(requests, *, toolchain, history=False, per
         raise ValueError("Boolean perspectives option required")
     if perspectives and not history:
         raise ValueError("perspectives require report history")
+    if type(horn) is not bool:
+        raise ValueError("Boolean ground support option required")
+    if horn and not perspectives:
+        raise ValueError("ground support requires perspectives")
+    horn_pins = _horn_pins() if horn else None
     perspective_pins = _perspective_pins() if perspectives else None
     history_pins = _history_pins() if history else None
     pins = _monitor_pins()
@@ -2945,13 +2959,14 @@ def prepare_action_monitor_comparison(requests, *, toolchain, history=False, per
             "scope": "One conditional query on an isolated ground reading. Only unopposed explicit reports flag "
                      "a potential breach under the assumed active norm. No actual reports or legal decisions."}
     base = _with_report_history(monitor, history_pins) if history else monitor
-    return _with_perspectives(base, perspective_pins) if perspectives else base
+    full = _with_perspectives(base, perspective_pins) if perspectives else base
+    return _with_support(full, horn_pins) if horn else full
 
 
-def validate_action_monitor_comparison(report, requests, *, toolchain, history=False, perspectives=False):
+def validate_action_monitor_comparison(report, requests, *, toolchain, history=False, perspectives=False, horn=False):
     """Rebuild the complete report from independent source requests before using any row."""
     expected = prepare_action_monitor_comparison(requests, toolchain=toolchain, history=history,
-                                                 perspectives=perspectives)
+                                                 perspectives=perspectives, horn=horn)
     try:
         if type(report) is dict and _json(report) == _json(expected):
             return True
@@ -3499,6 +3514,310 @@ def _with_perspectives(primary, pins):
             "scope": primary["scope"] + " Six questions per occurrence. Knowledge, belief, intention "
                      "and modal alternatives concern action content under declared world relations. "
                      "Neither report accuracy nor actual mental states are inferred."}
+
+
+# The observer's positive facts and unit-body, ground rules admit a
+# backwards modal reading.  Atoms are states and each rule points from
+# its head to its premise.  No policy priority is compiled into a clause.
+_HORN_NS = "LegalSourceFamily.Indexed.Monitor.Support"
+_HORN_CORE = r"""
+structure Edge where
+  head : AuthAtom
+  body : AuthAtom
+
+def Model (facts : List AuthAtom) (edges : List Edge) (X : AuthAtom → Prop) : Prop :=
+  (∀ f, f ∈ facts → X f) ∧ (∀ c, c ∈ edges → X c.body → X c.head)
+
+def expand (facts : List AuthAtom) (edges : List Edge) (X : AuthAtom → Prop) (a : AuthAtom) : Prop :=
+  a ∈ facts ∨ ∃ c, c ∈ edges ∧ a = c.head ∧ X c.body
+
+def Includes (facts : List AuthAtom) (edges : List Edge) (X : AuthAtom → Prop) : Prop :=
+  ∀ a, expand facts edges X a → X a
+
+-- Least pre-fixed point of X ↦ facts ∨ ◇ X on the reverse dependency graph.
+def reachable (facts : List AuthAtom) (edges : List Edge) (a : AuthAtom) : Prop :=
+  ∀ X, Includes facts edges X → X a
+
+theorem models (facts : List AuthAtom) (edges : List Edge) (X : AuthAtom → Prop) :
+    Model facts edges X ↔ Includes facts edges X := by
+  constructor
+  · intro h a step
+    cases step with
+    | inl hf => exact h.1 a hf
+    | inr hc =>
+      obtain ⟨c, member, eq, support⟩ := hc
+      exact eq.symm ▸ h.2 c member support
+  · intro h
+    exact ⟨fun a f => h a (.inl f), fun c hc x => h c.head (.inr ⟨c, hc, rfl, x⟩)⟩
+
+theorem monotone (facts : List AuthAtom) (edges : List Edge) (X Y : AuthAtom → Prop)
+    (le : ∀ a, X a → Y a) (a : AuthAtom) : expand facts edges X a → expand facts edges Y a := by
+  intro h
+  cases h with
+  | inl f => exact .inl f
+  | inr hc =>
+    obtain ⟨c, member, eq, support⟩ := hc
+    exact .inr ⟨c, member, eq, le _ support⟩
+
+theorem closed (facts : List AuthAtom) (edges : List Edge) :
+    Includes facts edges (reachable facts edges) :=
+  fun a h X hx => hx a (monotone facts edges _ X (fun _ r => r X hx) a h)
+
+theorem unfoldReachable (facts : List AuthAtom) (edges : List Edge) (a : AuthAtom) :
+    reachable facts edges a ↔ expand facts edges (reachable facts edges) a :=
+  ⟨fun h => h (expand facts edges (reachable facts edges))
+      (monotone facts edges _ _ (closed facts edges)), closed facts edges a⟩
+
+-- Use direct case splits for the list proofs. Rewriting propositions
+-- inside the usual list simplifications would introduce extra axioms.
+theorem separate {α : Type} {a b : α} {xs : List α} (h : a ∈ b :: xs) :
+    a = b ∨ a ∈ xs := by
+  cases h with
+  | head => exact .inl rfl
+  | tail _ h => exact .inr h
+
+def member (a : AuthAtom) : (xs : List AuthAtom) → Decidable (a ∈ xs)
+  | [] => .isFalse (fun h => by cases h)
+  | b :: bs =>
+    if eq : a = b then .isTrue (eq.symm ▸ (List.Mem.head bs : b ∈ b :: bs))
+    else
+      match member a bs with
+      | .isTrue h => .isTrue (.tail _ h)
+      | .isFalse n => .isFalse (fun h => (separate h).elim eq n)
+
+local instance (a : AuthAtom) (xs : List AuthAtom) : Decidable (a ∈ xs) := member a xs
+
+def emitHeads (edges : List Edge) (known : List AuthAtom) : List AuthAtom :=
+  edges.foldr (fun c rest => if c.body ∈ known then c.head :: rest else rest) []
+
+theorem heads (edges : List Edge) (known : List AuthAtom) (a : AuthAtom) :
+    a ∈ emitHeads edges known ↔ ∃ c, c ∈ edges ∧ a = c.head ∧ c.body ∈ known := by
+  induction edges with
+  | nil =>
+    constructor
+    · intro h; cases h
+    · rintro ⟨c, h, _⟩; cases h
+  | cons b bs ih =>
+    change (a ∈ (if b.body ∈ known then b.head :: emitHeads bs known else emitHeads bs known)) ↔ _
+    constructor
+    · intro h
+      have rest : a ∈ emitHeads bs known → ∃ c, c ∈ b :: bs ∧ a = c.head ∧ c.body ∈ known := by
+        intro ha
+        obtain ⟨c, hc, eq, cond⟩ := ih.mp ha
+        exact ⟨c, .tail _ hc, eq, cond⟩
+      by_cases hb : b.body ∈ known
+      · rw [ite_eq_left hb] at h
+        cases separate h with
+        | inl eq => exact ⟨b, .head _, eq, hb⟩
+        | inr ha => exact rest ha
+      · rw [ite_eq_right hb] at h
+        exact rest h
+    · rintro ⟨c, hc, eq, cond⟩
+      cases separate hc with
+      | inl first =>
+        subst c
+        rw [ite_eq_left cond, eq]
+        exact .head _
+      | inr tail =>
+        have h := ih.mpr ⟨c, tail, eq, cond⟩
+        by_cases hb : b.body ∈ known
+        · rw [ite_eq_left hb]
+          exact .tail _ h
+        · rw [ite_eq_right hb]
+          exact h
+
+def derive (facts : List AuthAtom) (edges : List Edge) (known : List AuthAtom) : List AuthAtom :=
+  facts ++ emitHeads edges known
+
+theorem deriveSpec (facts : List AuthAtom) (edges : List Edge) (known : List AuthAtom) (a : AuthAtom) :
+    a ∈ derive facts edges known ↔ expand facts edges (fun x => x ∈ known) a := by
+  induction facts with
+  | nil =>
+    constructor
+    · exact fun h => .inr ((heads edges known a).mp h)
+    · intro h
+      cases h with
+      | inl f => cases f
+      | inr r => exact (heads edges known a).mpr r
+  | cons b bs ih =>
+    constructor
+    · intro h
+      cases separate (show a ∈ b :: derive bs edges known from h) with
+      | inl eq => subst a; exact .inl (.head _)
+      | inr r =>
+        cases ih.mp r with
+        | inl f => exact .inl (.tail _ f)
+        | inr x => exact .inr x
+    · intro h
+      change a ∈ b :: derive bs edges known
+      cases h with
+      | inl f =>
+        cases separate f with
+        | inl eq => subst a; exact .head _
+        | inr r => exact .tail _ (ih.mpr (.inl r))
+      | inr r => exact .tail _ (ih.mpr (.inr r))
+
+-- Check the materialization itself. One step is sufficient only if stable.
+theorem complete (facts : List AuthAtom) (edges : List Edge)
+    (stable : derive facts edges (derive facts edges facts) = derive facts edges facts)
+    (a : AuthAtom) :
+    (a ∈ derive facts edges facts ↔ reachable facts edges a) ∧
+    (reachable facts edges a ↔ ∀ X, Model facts edges X → X a) := by
+  constructor
+  · constructor
+    · intro ha X h
+      exact h a (monotone facts edges (fun x => x ∈ facts) X
+        ((models facts edges X).mpr h).1 a ((deriveSpec facts edges facts a).mp ha))
+    · intro h
+      apply h (fun x => x ∈ derive facts edges facts)
+      intro x hx
+      exact stable ▸ (deriveSpec facts edges _ x).mpr hx
+  · exact ⟨fun h X m => h X ((models facts edges X).mp m),
+           fun h X m => h X ((models facts edges X).mpr m)⟩
+"""
+
+
+def _horn_pins():
+    from ..families import models
+    from ..parsers import rules
+
+    return _perspective_pins() | {str(Path(m.__file__).resolve()): _sha(Path(m.__file__).read_bytes())
+                                  for m in (models, rules)}
+
+
+def _support_clauses(frame, monitor):
+    """Read only the finite, positive derivation layer of this monitor's own policy."""
+    from ..families.registry import build_default_registry
+    from ..parsers import rules
+
+    descriptor = build_default_registry().translations["datalog_to_horn_chc"]
+    if ((descriptor.source_family_id, descriptor.target_family_id, descriptor.translation_kind.value)
+            != ("datalog", "horn_chc", "lossless") or "reachability" not in descriptor.preserves_property_ids):
+        raise ValueError("registered ground reachability route required")
+    policy = _monitor_policy(frame)
+    if (_json(monitor["datalog"]) != _json(policy.to_dict()) or len(policy.rules) != 2
+            or len(policy.queries) != 1 or policy.constraints or len(policy.facts) > 1):
+        raise ValueError("exact ground policy required")
+    q, = policy.queries
+    address = (q.principal_id, q.action, q.resource)
+    suffix = "(" + ", ".join(_json(value) for value in address) + ")"
+    predicates = {}
+
+    def name(atom, expected, token):
+        if (atom.predicate_id != "pred:" + expected or atom.polarity.value != "positive"
+                or tuple(t.value for t in atom.arguments) != address
+                or tuple(t.sort for t in atom.arguments) != ("principal", "action", "resource")
+                or any(t.kind.value != "constant" for t in atom.arguments)):
+            raise ValueError("positive addressed ground atom required")
+        predicates[token] = atom.predicate_id
+        return token
+
+    support = []
+    for rule, effect in zip(sorted(policy.rules, key=lambda r: r.rule_id), ("allow", "deny"), strict=True):
+        if (rule.kind.value != "datalog" or rule.stratum != 1 or rule.effect.value != effect
+                or len(rule.body) != 1 or rule.constraint_ids):
+            raise ValueError("ground Datalog support requires one positive premise")
+        head = name(rule.head, effect, "result" + effect)
+        body = name(rule.body[0], "premise" + effect, "premise" + effect)
+        support.append((head, (body,)))
+    seeds = {"deontic:O": (), "deontic:P": ("premiseallow",), "deontic:F": ("premisedeny",)}[frame["force"]]
+    facts = [(name(fact.atom, sign, sign), ()) for fact, sign in zip(policy.facts, seeds, strict=True)]
+    items = facts + support
+    program = "\n".join(h + suffix + (" :- " + b[0] + suffix if b else "") + "." for h, b in items) + "\n"
+    parsed = rules.parse_print_parse_rules(program, profile="datalog")
+    if not parsed.ok or parsed.diagnostics or parsed.document.unsupported:
+        raise ValueError("positive ground Datalog parse required")
+    document = parsed.document
+    statements = []
+    for statement in document.statements:
+        if statement.kind.value == "directive":
+            if (statement.directive_name, statement.directive_value) not in (("profile", "datalog"), ("stratum", "0")):
+                raise ValueError("unexpected support directive")
+        else:
+            statements.append(statement)
+    horn = rules.lower_to_chc(document)
+    if (not horn.ok or horn.loss_receipts or horn.unsupported or len(horn.clauses) != len(items)
+            or len(statements) != len(items)):
+        raise ValueError("complete Horn lowering without losses required")
+    for (head, body), original, clause in zip(items, statements, horn.clauses, strict=True):
+        if (original.kind.value != ("rule" if body else "fact") or original.effect.value != "derive"
+                or original.head != clause.head or original.body != clause.body
+                or clause.constraints or clause.is_query or len(clause.body) != len(body)):
+            raise ValueError("ground clause shape changed during lowering")
+        for atom, symbol in zip((clause.head,) + clause.body, (head,) + body, strict=True):
+            if (atom.predicate != symbol or atom.is_negative or atom.issuer
+                    or tuple(t.name for t in atom.arguments) != address
+                    or any(t.kind.value != "string" for t in atom.arguments)):
+                raise ValueError("ground clause evidence differs from the source policy")
+    return {"request": frame["request"], "source_sha256": frame["source"], "query": q.to_dict(),
+            "outcome": monitor["outcome"], "translation": descriptor.translation_id, "program": program,
+            "datalog": document.to_dict(), "horn": horn.to_dict(), "predicates": predicates,
+            "goal": _HORN_NS + ".Case_" + frame["request"] + ".checked"}, horn.clauses
+
+
+def _support_source(view, clauses):
+    """Emit the *lowered* atoms. Their equality with the authorization terms is checked by Lean."""
+    def atom(a):
+        args = ", ".join(emitters.string(t.name) for t in a.arguments)
+        return "⟨" + emitters.string(view["predicates"][a.predicate]) + ", [" + args + "]⟩"
+
+    key = view["request"]
+    facts = ", ".join(atom(c.head) for c in clauses if not c.body)
+    rules = [c for c in clauses if c.body]
+    edges = ", ".join("⟨" + atom(c.head) + ", " + atom(c.body[0]) + "⟩" for c in rules)
+    return f"""namespace Case_{key}
+open LegalSourceFamily.Indexed.Monitor.Case_{key}
+
+def seeds : List AuthAtom := [{facts}]
+def rules : List Edge := [{edges}]
+def closure : List AuthAtom := derive seeds rules seeds
+
+theorem checked :
+    seeds = authorizationFacts.map AuthFact.atom ∧
+    rules.map (fun c => (c.head, [c.body])) =
+      authorizationRules.map (fun r => (r.head, r.positive)) ∧
+    derive seeds rules closure = closure ∧
+    (∀ a, (a ∈ closure ↔ reachable seeds rules a) ∧
+          (reachable seeds rules a ↔ ∀ X, Model seeds rules X → X a)) ∧
+    closure = evaluatedFacts seeds (applicableRules seeds authorizationRoots authorizationRules)
+      authorizationQuery_0 ∧
+    resolveAuthorization .explicit_conflict
+      (decide (({atom(rules[0].head)} : AuthAtom) ∈ closure))
+      (decide (({atom(rules[1].head)} : AuthAtom) ∈ closure)) none =
+      authorizationDecision authorizationQuery_0 :=
+  ⟨rfl, rfl, rfl, complete seeds rules rfl, rfl, rfl⟩
+end Case_{key}"""
+
+
+def _with_support(primary, pins):
+    """A one-hop Horn certificate and its modal least fixed point, isolated per query."""
+    names = ("models", "monotone", "closed", "unfoldReachable", "separate", "heads", "deriveSpec", "complete")
+    queries = [_HORN_NS + "." + name for name in names]
+    parts = [primary["lean_source"], "namespace " + _HORN_NS, "set_option autoImplicit false", _HORN_CORE]
+    rows = []
+    for row in primary["comparisons"]:
+        view, clauses = _support_clauses(row["frame"], row["monitor"])
+        rows.append(view)
+        queries.append(view["goal"])
+        parts.append(_support_source(view, clauses))
+    parts.append("end " + _HORN_NS)
+    parts.extend("#print axioms " + name for name in queries)
+    source = "\n\n".join(parts) + "\n"
+    goals = primary["axiom_queries"] + queries
+    if (len(source.encode()) > MAX_PROJECT_BYTES or shared._REFUSED.search(source)
+            or len(goals) != len(set(goals))
+            or [s[14:] for s in source.splitlines() if s.startswith("#print axioms ")] != goals):
+        raise ValueError("inconsistent or oversized ground support comparison")
+    roles = {"horn_chc": "positive_ground_least_model", "mu_calculus": "reverse_dependency_reachability"}
+    if not roles.keys() <= primary["family_roles"].keys() or _horn_pins() != pins:
+        raise ValueError("ground support producers or families changed")
+    return {**primary, "schema": "legal-source-ground-action-monitor/v4", "ground_closures": rows,
+            "family_roles": primary["family_roles"] | roles, "producer_pins": pins,
+            "axiom_queries": goals, "perspectives_lean_sha256": primary["lean_sha256"],
+            "lean_source": source, "lean_sha256": _sha(source), "priority_in_horn": False,
+            "scope": primary["scope"] + " Ground positive unit-body Horn support only. "
+                     "Modal least fixed point over reverse dependency edges, μX.(seed ∨ ◇X). "
+                     "Decision policy remains separate. No grant, general CHC solver or modal backend."}
 
 
 # A comparison about explicitly disputed *inputs* to an interpreted guard.

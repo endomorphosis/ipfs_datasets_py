@@ -2982,6 +2982,11 @@ def saved_reviewed_training_pair():
     return _saved_reviewed_training()
 
 
+@pytest.fixture(scope="module")
+def saved_reviewed_v4_checkpoint_pair():
+    return _saved_reviewed_training("v4", steps=0)
+
+
 def _score_reviewed_pair(pair, **pins):
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics as metrics
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_joint_retrieval import checkpoint_digest
@@ -2989,6 +2994,75 @@ def _score_reviewed_pair(pair, **pins):
     pins.setdefault("expected_training_report_sha256", checkpoint_digest(pair["report"]))
     pins.setdefault("expected_checkpoint_sha256", checkpoint_digest(pair["checkpoint"]))
     return metrics.evaluate_reviewed_checkpoint_separation(pair["report"], pair["checkpoint"], **pins)
+
+
+@pytest.mark.parametrize("cuda,damage", [(False, None), (False, "unexpected"), (True, None),
+    (True, "missing"), (True, "shape"), (True, "profile"), (True, "device"), (True, "dtype"),
+    (True, "score_device")])
+def test_reviewed_checkpoint_report_binds_fit_execution(saved_reviewed_v4_checkpoint_pair, cuda, damage):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics as metrics
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_joint_retrieval as joint
+
+    pair = deepcopy(saved_reviewed_v4_checkpoint_pair)
+    report, checkpoint = pair["report"], pair["checkpoint"]
+    profile = "reviewed-v4-resident-cuda-fp32/v1"
+    if cuda:
+        checkpoint["config"]["fit_execution_profile"] = profile
+    if (cuda and damage != "missing") or damage == "unexpected":
+        report["fit_execution"] = dict(profile=profile, device="cuda:0", dtype="float32", score_device="cpu",
+                                       device_identity={"test_only": "synthetic"})
+    if damage == "shape":
+        report["fit_execution"] = None
+    elif damage in {"profile", "device", "dtype", "score_device"}:
+        report["fit_execution"][damage] = "different"
+    checkpoint_sha = report["checkpoint_sha256"] = joint.checkpoint_digest(checkpoint)
+
+    if damage is None:
+        assert metrics._reviewed_checkpoint_report(joint, report, checkpoint, checkpoint_sha) == "v4"
+    else:
+        with pytest.raises(ValueError, match="reviewed fit execution"):
+            metrics._reviewed_checkpoint_report(joint, report, checkpoint, checkpoint_sha)
+
+
+@pytest.mark.parametrize("change_current_role", (False, True))
+def test_checkpoint_separation_rechecks_current_roles_after_an_approved_source_port(
+        saved_reviewed_v4_checkpoint_pair, monkeypatch, change_current_role):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_joint_retrieval as joint
+
+    pair = deepcopy(saved_reviewed_v4_checkpoint_pair)
+    checkpoint = pair["checkpoint"]
+    current = deepcopy(checkpoint["implementation"])
+    role = next(iter(current["reviewed_owners"]))
+    checkpoint["implementation"]["reviewed_owners"][role] = "0" * 64
+    pair["report"]["checkpoint_sha256"] = joint.checkpoint_digest(checkpoint)
+    restore, implementation = joint._restore_reviewed, joint._reviewed_implementation
+    changed = False
+
+    def role_pins(version):
+        pins = implementation(version)
+        if changed:
+            pins["reviewed_owners"][role] = "1" * 64
+        return pins
+
+    def restore_approved_port(saved, *, _admission_version=None):
+        # Exercise the metrics consumer after the restore owner approves a source port.
+        assert saved["implementation"] == checkpoint["implementation"]
+        torch, model = restore({**saved, "implementation": current}, _admission_version=_admission_version)
+
+        def change_role(*unused):
+            nonlocal changed
+            changed = change_current_role
+
+        model.register_forward_hook(change_role)
+        return torch, model
+
+    monkeypatch.setattr(joint, "_reviewed_implementation", role_pins)
+    monkeypatch.setattr(joint, "_restore_reviewed", restore_approved_port)
+    if change_current_role:
+        with pytest.raises(ValueError, match="inputs changed during replay"):
+            _score_reviewed_pair(pair)
+    else:
+        assert _score_reviewed_pair(pair)["model_executed"] is True
 
 
 @pytest.mark.parametrize("direction,other_recall", [("source", 0.5), ("formal", 0.6666666865348816)])

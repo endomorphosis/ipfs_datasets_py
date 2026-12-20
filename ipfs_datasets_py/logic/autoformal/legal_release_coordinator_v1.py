@@ -3811,6 +3811,12 @@ def _require_retained_checked_corpus_context(record, receipt, context):
     upstream = context["preparation"].to_dict()
     _need(canonical_dag_json_bytes(receipt["upstream_manifest"]) == canonical_dag_json_bytes(upstream),
           "retained checked corpus application belongs to a different preservation project")
+    # The archive reader already tied these digests to executed-input bytes.
+    # Realization replaces the Lake entry point and keeps the original beside it.
+    executed = receipt["executed_project_sha256"]
+    _need(all(executed.get("definition-realization-original-lakefile.txt" if path == "lakefile.toml" else path)
+              == digest for path, digest in upstream["file_sha256"].items()),
+          "retained checked corpus source files differ from the replayed preservation project")
     identity_profile = context["instance_identity_profile"]
     application_profile = context["definition_application_profile"]
     _need(receipt["instance_identity_profile"] == identity_profile
@@ -3893,9 +3899,10 @@ def validate_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
     inputs. The saved toolchain must match the independently replayed physical
     request, and formal assumptions must match the replayed admission.
     The archived realization must include the exact replayed upstream
-    preservation manifest. Replay derives the selected occurrences and typed
-    definition applications from the signed graph. The grouped multi-use
-    profile also binds the checked application order and realization artifact.
+    preservation manifest and its original project files. Replay derives the
+    selected occurrences and typed definition applications from the signed
+    graph. The grouped multi-use profile also binds the checked application
+    order and realization artifact.
     The result records historical conditional checks without running the
     compiler or issuing proof authority.
 

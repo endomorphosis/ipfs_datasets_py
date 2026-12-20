@@ -1982,15 +1982,35 @@ def mixedRoleInterpretation {Object EventFrame TimeFrame : Type}
     (roles : List MixedRoleRow) : Interpretation (MixedEntity Object EventFrame TimeFrame) Unit :=
   { base with atom := fun name values t => atoms name ((mixedRoles roles name).zip values) t }
 
+def mixedSourceRolePairs {Entity : Type} (labels : List String) (values : List Entity) :
+    Option (List (String × Entity)) :=
+  match labels with
+  | [] =>
+      match values with
+      | [] => some []
+      | _ :: _ => none
+  | label :: rest =>
+      match values with
+      | [] => none
+      | value :: remaining => (mixedSourceRolePairs rest remaining).map ((label, value) :: ·)
+termination_by structural labels
+
+def mixedSourceRoleAtom {Entity : Type}
+    (atoms : String → List (String × Entity) → Nat → Prop)
+    (roles : List MixedRoleRow) (name : String) (arguments : Option (List Entity)) (t : Nat) : Prop :=
+  Option.casesOn (roles.find? (fun row => row.name == name)) False (fun row =>
+    Option.casesOn arguments False (fun values =>
+      Option.casesOn (mixedSourceRolePairs row.roles values) False (fun pairs =>
+        atoms name pairs t)))
+
 def mixedRoleDenote {Object EventFrame TimeFrame : Type}
     (base : Interpretation (MixedEntity Object EventFrame TimeFrame) Unit)
     (atoms : String → List (String × MixedEntity Object EventFrame TimeFrame) → Nat → Prop)
     (roles : List MixedRoleRow) :
     MixedFormula → CountedEnvironment Object EventFrame TimeFrame → Nat → Prop
   | .predicate _ name variables, environment, t =>
-      match mixedArguments environment variables with
-      | none => False
-      | some values => atoms name ((mixedRoles roles name).zip values) t
+      -- Read the source role row independently of the lowering adapter.
+      mixedSourceRoleAtom atoms roles name (mixedArguments environment variables) t
   | .equality _ left right, environment, _ => mixedEqualityDenote environment left right
   | .negation _ body, environment, t => ¬ mixedRoleDenote base atoms roles body environment t
   | .conjunction _ left right, environment, t => mixedRoleDenote base atoms roles left environment t ∧ mixedRoleDenote base atoms roles right environment t
@@ -2535,7 +2555,9 @@ def prepare_mixed_relational_ast_preservation(report, request_raw: bytes, *,
     suffixes = ["mixed_typed_value_exact", "mixed_renderer_value_exact", "mixed_ast_closed",
                 "mixed_denotation_matches_lowering", "mixed_role_denotation_matches_lowering"]
     header = " ".join(witness[key] for key in ("expression_id", "signature_id", "content_digest"))
-    body = (checked["lean_body"]
+    # The generated lowering uses a uniform time binder, including for
+    # time-independent equalities. Keep its original bytes in a local scope.
+    body = ("section\nset_option linter.unusedVariables false\n" + checked["lean_body"] + "\nend"
         + "\n\nnoncomputable def typedMixedAst : MixedFormula := " + witness["source"]
         + "\nnoncomputable def mixedSortOrder : List CountedSort := " + witness["sorts"]
         + "\nnoncomputable def mixedPredicateDeclarations : List MixedPredicate := " + witness["predicates"]

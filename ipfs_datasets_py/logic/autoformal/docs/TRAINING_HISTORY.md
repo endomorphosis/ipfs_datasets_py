@@ -1,5 +1,50 @@
 # Training and experiment history
 
+## Width and negative obligations in suffix clauses
+
+We reused the [same 1,923 training clauses and 161 development clauses](#suffix-clauses-with-and-without-checked-feedback).
+The training set had 785 positive obligations, 339 negative obligations
+and 799 permissions. Balanced feedback gives each group one third of
+the total reward weight. Each row has weight `0.5 × 1923 / (3 × group size)`.
+The 7,692 comparisons use the same independently checked active contexts
+as the uniform run. The wider model increased the recurrent width from
+16 to 32 with embeddings fixed at 16, raising the parameter count from
+55,686 to 96,518. Both widths used the same training population, seed
+schedule and number of updates. Each matched pair started from its own
+common warm checkpoint and made 122 further updates. These comparisons
+used the same exposed development split that informed the design.
+
+| Width and objective | Free term | Free wording | Both free | Ranked term | Ranked wording | Both ranked |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 16 control | 26 | 21 | 13 | 133 | 117 | 93 |
+| 16 uniform | 27 | 21 | 13 | 142 | 114 | 102 |
+| 16 balanced | 27 | 21 | 13 | 152 | 114 | 110 |
+| 32 control | 56 | 55 | 36 | 161 | 109 | 109 |
+| 32 balanced | 64 | 55 | 44 | 161 | 111 | 111 |
+
+Each column counts exact matches out of 161, with separate predictions
+in each direction. The ranked methods select among alternatives
+constructed by the grammar. The direct parser and canonical renderer
+scored 161 terms and 123 original wordings. All ranked reverse outputs
+recovered the normalized roles, even where spelling differed. No model
+here read original wording while predicting from the projected term.
+
+For 93 positive or negative obligations we also switched just the
+negation and asked for both corresponding terms. The narrower control,
+uniform and balanced rankers got 3, 24 and 51 pairs right. The wider
+control and balanced rankers got 91 and 93. In free generation the two
+wider models got 2 and 37 pairs right. They recovered zero and ten
+of the 28 original negative obligations. The edited sentences are
+diagnostic counterexamples only.
+
+With width 32, balancing reduced mean forward normalized byte edit
+loss from 0.3643 to 0.2394. Reverse loss rose from 0.2483 to 0.2613.
+One successful reverse cycle changed a role. With copying disabled
+the three newly measured models gave zero exact free outputs in either
+direction. Preserve the copy controls and test source-role and spelling
+errors separately before increasing capacity again. There was no
+held-out trial, legal review or model promotion.
+
 ## Suffix clauses with and without checked feedback
 
 The local paired copy model used 55,686 parameters and width 16. The

@@ -65,6 +65,13 @@ signature-array and sort order, every typed node, equality, Boolean association,
 quantifier order and shadowing, predicate argument order, and the complete role
 ledger. Complete renderer fields are compared as values, rather than assumed
 equal from a digest. The actual emitted `lean_body` is retained unchanged.
+The source denotation finds the original role row by predicate symbol
+and requires one role for each argument. The interpretation of the lowered
+formula looks up roles separately, so a change confined to that lookup
+must fail the ordered-role theorem. The generated instance scopes the
+unused-variable lint setting to the original lowering, which uses a
+uniform time binder even for equalities. Compiler error and axiom
+dependency checks still apply to the complete project.
 
 The direct interpreter quantifies over arbitrary `Object`, `EventFrame` and
 `TimeFrame` source carriers, including empty carriers. Quantifiers and equality

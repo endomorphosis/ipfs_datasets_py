@@ -2536,50 +2536,62 @@ def _guard_clause_language(value, direction, *, compact=True):
     return stream, table, sorted(options), direct
 
 
-def rank_guard_clause(loaded, value, direction, *, compact=True, concise=False):
+def rank_guard_clause(loaded, value, direction, *, compact=True, concise=False, length_normalized=False):
     """Rank a finite grammar against a parser control, separate from free decoding.
 
     Optional concise rendering charges one bit per excess word relative to
     the shortest faithful spelling. No deletion or abbreviation of payload
-    words is offered. Retain the unadjusted EOS-inclusive scores for audit.
+    words is offered. Optional forward normalization divides the complete
+    sequence score by its token count including EOS. Retain the unadjusted
+    EOS-inclusive scores for audit.
     """
     import math
     from functools import partial
 
     require(type(concise) is bool and (not concise or direction == "decode"),
             "word cost is defined only for rendering")
+    require(type(length_normalized) is bool and (not length_normalized or direction == "encode"),
+            "length normalization is defined only for source encoding")
     candidates = {}
 
     def language(v, d):
         stream, table, options, direct = _guard_clause_language(v, d, compact=compact)
-        if concise:
+        if concise or length_normalized:
             for option in options:
                 tokens = option.split()
-                candidates[sha(option.encode())] = tokens, _clause_output(tokens, d, table)
+                candidates[sha(option.encode())] = option, tokens, _clause_output(tokens, d, table)
         return stream, table, options, direct
 
     model, control = _constrained_local(
         loaded, value, direction, language=language, stream_for=partial(_clause_stream, compact=compact),
         emit=_clause_output, policy="normalized-suffix-guard/v1", observable_only=True)
-    if not concise or "search" not in model:
+    if not (concise or length_normalized) or "search" not in model:
         return model, control
     search = model["search"]
-    minimum = min(len(text.split()) for _, text in candidates.values())
     options = [candidates[key] for key in search["option_sha256"]]
-    costs = [(len(text.split()) - minimum)*math.log(2) for _, text in options]
-    scores = [None if score is None else score - cost
-              for score, cost in zip(search["log_probabilities"], costs, strict=True)]
+    if length_normalized:
+        from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy as paired_copy
+
+        lengths = [len(paired_copy.tokenize(option)) + 1 for option, _, _ in options]
+        scores = [None if score is None else score / length
+                  for score, length in zip(search["log_probabilities"], lengths, strict=True)]
+        length_policy = dict(policy="mean-eos-token-log-probability/v1", tokens_including_eos=lengths)
+    else:
+        minimum = min(len(text.split()) for _, _, text in candidates.values())
+        costs = [(len(text.split()) - minimum)*math.log(2) for _, _, text in options]
+        scores = [None if score is None else score - cost
+                  for score, cost in zip(search["log_probabilities"], costs, strict=True)]
+        length_policy = dict(policy="excess-word-bit/v1", minimum_words=minimum, costs=costs)
     ranked = sorted((i for i, score in enumerate(scores) if score is not None),
                     key=lambda i: scores[i], reverse=True)
     winner = ranked[0] if ranked and (len(ranked) == 1 or scores[ranked[0]] > scores[ranked[1]]) else None
-    model["length"] = dict(policy="excess-word-bit/v1", minimum_words=minimum,
-                           costs=costs, adjusted_log_scores=scores, winner=winner)
+    model["length"] = dict(length_policy, adjusted_log_scores=scores, winner=winner)
     if winner is None:
         model.pop("tokens", None)
         model.pop("value", None)
         model.update(generated=False, ended=False, status="tied_or_unavailable")
     else:
-        tokens, text = options[winner]
+        _, tokens, text = options[winner]
         model.update(generated=True, ended=True, tokens=tokens, status="constrained", value=text)
     return model, control
 

@@ -2045,8 +2045,10 @@ The V4 checked-occurrence archive can reopen retained evidence after
 the live handle has closed. It validates the saved compiler packet and its
 executed companion. The plain, modal and grouped profiles each regenerate
 their selected typed occurrences and definition applications from the current
-signed graph and the exact upstream preservation project. Grouped replay
-also checks application order and the compiled realization artifact.
+signed graph and the exact upstream preservation project. The compiler
+input digests must match that project's originals, including its Lake
+configuration at the realization companion path. Grouped replay also
+checks application order and the compiled realization artifact.
 Physical inputs can be reopened from the original paths or
 from the exact retained Parquet bodies. Replay requires the caller's
 independently selected review and trust inputs to reproduce the archived

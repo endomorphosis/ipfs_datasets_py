@@ -1949,6 +1949,43 @@ def assert_installed_mixed_role_order_mutation_fails(preparation, executable, bi
     }))
 
 
+def assert_installed_mixed_adapter_role_mutation_fails(preparation, executable, binaries, evidence_path):
+    """Mutate only the adapter while preserving the submitted role ledger."""
+    files = dict(preparation.files)
+    manifest = meta(preparation)
+    semantics, instance = (name.replace(".", "/") + ".lean" for name in manifest["expected_modules"][1:3])
+    baseline = files[semantics]
+    original = "  { base with atom := fun name values t => atoms name ((mixedRoles roles name).zip values) t }"
+    changed = """  { base with atom := fun name values t =>
+      let labels := mixedRoles roles name
+      match name == "Detail", labels with
+      | true, first :: second :: rest => atoms name ((second :: first :: rest).zip values) t
+      | _, _ => atoms name (labels.zip values) t }"""
+    assert baseline.count(original) == 1
+    files[semantics] = baseline.replace(original, changed, 1)
+    run, diagnostics = _run_installed_preservation_mutation(files, instance, executable, binaries)
+    instance_lines = files[instance].splitlines()
+    start = next(i for i, line in enumerate(instance_lines, 1)
+                 if line.startswith("theorem mixed_role_denotation_matches_lowering "))
+    role_proof_line = next(i for i in range(start + 1, len(instance_lines) + 1)
+                           if instance_lines[i - 1].lstrip().startswith("exact Iff.intro"))
+    assert diagnostics and all(
+        line.startswith(f"error: {instance}:{role_proof_line}:") and "Type mismatch" in line
+        for line in diagnostics
+    ), diagnostics
+    suffix = ".mixed_role_denotation_matches_lowering"
+    other_theorems = [name for name in manifest["theorems"] if not name.endswith(suffix)]
+    assert len(other_theorems) == 4
+    assert all(f"'{name}' does not depend on any axioms" in run.stdout for name in other_theorems)
+    evidence_path.write_bytes(canonical({
+        "original_preparation_sha256": preparer.preparation_sha256(preparation),
+        "mutated_file": semantics, "mutated_file_sha256": sha(files[semantics].encode()),
+        "theorem": "mixed_role_denotation_matches_lowering", "diagnostics": diagnostics,
+        "binary_sha256": binaries, "returncode": run.returncode,
+        "native_lifecycle": run.native_lifecycle.to_dict(),
+    }))
+
+
 def test_installed_lean_mixed_reviewed_graph_preservation(mixed_native_reviewed_graph, tmp_path):
     """Real five-obligation proof joins the actual complete fictional V3 graph subject."""
     data = mixed_native_reviewed_graph
@@ -2007,6 +2044,10 @@ def test_installed_lean_mixed_retained_unreviewed_hypothesis_preservation(
     receipt = build_mixed_native(captured, preparation, executable, output, timeout_seconds=45)
     assert_installed_mixed_native(receipt, preparation, executable, binaries, output)
     assert row["request"]["source_binding"] is None
+    if alternative == 0:
+        assert_installed_mixed_adapter_role_mutation_fails(
+            preparation, executable, binaries, tmp_path / "adapter-role-negative-observation.json",
+        )
 
 
 @pytest.mark.parametrize("policy_alias", [

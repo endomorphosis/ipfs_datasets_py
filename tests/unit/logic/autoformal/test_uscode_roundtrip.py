@@ -4505,6 +4505,55 @@ def test_guard_excess_word_cost_cannot_drop_a_literal_or_a_guard(monkeypatch, bo
     with pytest.raises(ValueError):
         p.rank_guard_clause(model, value, "decode", concise=1)
 
+@pytest.mark.parametrize("advantage", [0.0, 0.25])
+def test_guard_forward_eos_average_preserves_negation_or_abstains(monkeypatch, advantage):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_paired_copy_grammar_search as search
+
+    prose = "The carrier shall not deliver goods unless the office requests delivery."
+    stream, table, options, guarded = p._guard_clause_language(prose, "encode")
+    active = guarded.replace('"shall not"', '"shall"').replace(".negObligationCue", ".obligation")
+    model = {"config": {"vocabulary": sorted(set(" ".join(options).split()))}}
+
+    def score(loaded, source, direction, alternatives, **kwargs):
+        assert source == stream and direction == "encode" and alternatives == options
+        scores = []
+        for option in alternatives:
+            projected = p._clause_output(option.split(), "encode", table)
+            length = len(pointer.tokenize(option)) + 1
+            if projected == active:
+                scores.append(-float(length))
+            elif projected == guarded:
+                scores.append(-float(length) + advantage)
+            else:
+                scores.append(None)
+        winner = max((i for i, value in enumerate(scores) if value is not None), key=scores.__getitem__)
+        return dict(option_sha256=[p.sha(v.encode()) for v in alternatives], log_probabilities=scores,
+                    winner=winner, reference_index_access=False, eos_included=True)
+
+    monkeypatch.setattr(search, "score_copy_language", score)
+    raw, control = p.rank_guard_clause(model, prose, "encode")
+    averaged, again = p.rank_guard_clause(model, prose, "encode", length_normalized=True)
+    assert control == again and control["value"] == guarded
+    assert raw["value"] == active and "length" not in raw
+    assert averaged["search"] == raw["search"]
+    length = averaged["length"]
+    assert length["policy"] == "mean-eos-token-log-probability/v1"
+    assert length["tokens_including_eos"] == [len(pointer.tokenize(v)) + 1 for v in options]
+    assert length["adjusted_log_scores"] == [
+        None if score is None else score / count
+        for score, count in zip(raw["search"]["log_probabilities"], length["tokens_including_eos"], strict=True)
+    ]
+    if advantage:
+        assert averaged["value"] == guarded and averaged["generated"] and averaged["ended"]
+    else:
+        assert length["winner"] is None and averaged["status"] == "tied_or_unavailable"
+        assert not averaged["generated"] and not averaged["ended"] and "value" not in averaged
+    with pytest.raises(ValueError, match="only for source encoding"):
+        p.rank_guard_clause(model, guarded, "decode", length_normalized=True)
+    with pytest.raises(ValueError, match="only for source encoding"):
+        p.rank_guard_clause(model, prose, "encode", length_normalized=1)
+
+
 @pytest.mark.parametrize("spelling,expected", [
     ("shall", "false false"), ("must", "true false"),
     ("must not", "true false"), ("is allowed to", "true false"),
