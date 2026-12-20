@@ -228,6 +228,46 @@ modal reachability, giving 19 of 35 registered families a role in this
 comparison. It grants no permission, settles no statute and adds no
 general solver to the registry.
 
+### Separate reports about different occurrences
+
+Use the example above twice with distinct occurrence identities. Keep the
+families in the same order within each occurrence. For a longer list the
+comparison takes consecutive pairs, each starting with an empty store.
+
+```python
+second = rt.request_for_rule(text, term, identity="second-use")
+two = requests + [dict(second, family=f) for f in lake.bridge.SUPPORTED_FAMILIES]
+settings = dict(toolchain=toolchain, history=True, perspectives=True, horn=True)
+sequential = lake.prepare_action_monitor_comparison(two, **settings)
+concurrent = lake.prepare_action_monitor_comparison(two, **settings, concurrent=True)
+assert lake.validate_action_monitor_comparison(concurrent, two, **settings, concurrent=True)
+assert concurrent["sequential_lean_sha256"] == sequential["lean_sha256"]
+a, b = concurrent["history"]["instances"]
+assert a != b and concurrent["concurrent_reports"]["pairs"] == [[a, b]]
+```
+
+The v5 profile requires `history=True` and at least two distinct addresses.
+The `ConcurrencyIR` model has two reporters and four Boolean fields.
+Each step sets one field. The `ProgramIR` carrier supplies the typed
+expressions for that update. For example, the arrivals below leave
+conflicting reports at the first address and a single report at the second.
+
+| Next arrival | First address | Second address |
+| --- | --- | --- |
+| Performance at the first | Performance | Pending |
+| Omission at the second | Performance | Omission |
+| Omission at the first | Both | Omission |
+
+Lean compares each local store with an independent replay that filters the
+full sequence for that address. It checks this for arbitrary finite lists
+and each finite prefix of a scheduled execution. Swapping independent
+updates leaves the store unchanged. A conflict survives later updates.
+There is no retraction, authentication or scheduling fairness assumption.
+The model concerns reports. It does not settle what happened or resolve a
+conflict between laws. Only the stated projections participate. To exercise
+the installed case and its seven mutations, use the same native Lake setup
+as above and select `test_native_concurrent_reports_preserve_per_address_information`.
+
 ### Replay numbered proof feedback
 
 Keep the split from the independently opened source roster. The

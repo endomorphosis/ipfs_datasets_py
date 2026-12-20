@@ -1,5 +1,26 @@
 # Current handoff
 
+## Separate concurrent reports on adjacent occurrences
+
+The [addressed report example](guides/uscode_source_coordinates.md#separate-reports-about-different-occurrences)
+extends the existing action monitor. It checks the native typed update
+against independent event histories even when two occurrences use the
+same words. With all earlier options selected, the profile assigns specific
+roles to 21 of 35 registered families. Its program role covers Boolean
+expressions. No whole-program or all-family equivalence follows.
+
+Lean 4.34.1 checked eleven groups of existing conditional projections
+(76 TRAIN, eight validation). All 84 occurrences kept their previous Lean
+source as a group prefix. The 73 adjacent pairs contributed to 911 empty
+axiom reports across the builds, with 465 distinct declaration names.
+The compiler and producer receipts remain separate across revisions. The
+initial comparison stopped on changed producer identities. A small earlier
+proof used propositional extensionality and failed the empty-axiom check.
+The final explicit cases passed. These stay conditional on the selected
+frames. No event, review, statutory applicability or new reward follows.
+Next compare observations across schedules with different interleavings
+and different prefix lengths.
+
 ## Separate ranking gains from recovery of whole clauses
 
 [Balanced proof feedback](TRAINING_HISTORY.md#balanced-feedback-on-numbered-clauses)

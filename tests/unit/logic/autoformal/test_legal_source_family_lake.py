@@ -3499,3 +3499,137 @@ def test_native_permission_closure_covers_the_actual_atoms_and_least_model(edit)
         other = other.replace('"pred:premiseallow"', '"pred:premisedeny"', 1)
         h = first + split + other
     _native_comparison(report, h, edit == "original", 39)
+
+
+def _concurrent_requests():
+    from ipfs_datasets_py.logic.autoformal import uscode_roundtrip as pairs
+
+    # Identical surface text and action. A different source address must
+    # still have its own reports, even if it occurs in the same document.
+    text = "The Agency must retain records."
+    rule = pairs.CanonicalRule("O", "The Agency", "retain", "records")
+    return [dict(pairs.request_for_rule(text, rule, identity=i), family=f)
+            for i in ("first-use", "second-use") for f in bridge.SUPPORTED_FAMILIES]
+
+
+@pytest.mark.parametrize("extended", [False, True])
+def test_concurrent_reports_bind_two_distinct_occurrences_even_when_text_repeats(extended):
+    from ipfs_datasets_py.logic.formalization.autoencoder import native_concurrency_lean
+    from ipfs_datasets_py.logic.software_verification.concurrency import ConcurrencyIR
+    from ipfs_datasets_py.logic.software_verification.program import ProgramIR
+
+    req = _concurrent_requests()
+    options = dict(toolchain=TOOLCHAIN, history=True, perspectives=extended, horn=extended)
+    previous = gate.prepare_action_monitor_comparison(req, **options)
+    assert "concurrent_reports" not in previous
+    report = gate.prepare_action_monitor_comparison(req, concurrent=True, **options)
+    assert report["schema"] == "legal-source-ground-action-monitor/v5"
+    assert report["sequential_lean_sha256"] == previous["lean_sha256"]
+    assert report["lean_source"].startswith(previous["lean_source"])
+    assert report["comparisons"] == previous["comparisons"]
+    assert {f for f,v in report["family_roles"].items() if v != previous["family_roles"][f]} == {
+        "program", "concurrency"}
+    assert not any(report[k] for k in ("source_semantics_verified", "actual_event_occurrence_asserted",
+                                       "authorization_granted", "proof_authority", "backend_executed", "admitted"))
+    view = report["concurrent_reports"]
+    assert view["asserted_schedule"] is False and view["report_authentication"] is False
+    assert view["pairing"] == "adjacent"
+    first, second = [r["frame"] for r in report["comparisons"]]
+    assert first["request"] != second["request"] and first["actor"] == second["actor"]
+    assert view["pairs"] == [[first["request"], second["request"]]]
+    native, semantics = view["native"], view["interpretation"]
+    assert ConcurrencyIR.from_dict(native).to_dict() == native
+    carrier = semantics["expression_program"]
+    assert ProgramIR.from_dict(carrier).to_dict() == carrier
+    assert len(native["components"]) == 2 and len(native["steps"]) == 4
+    assert len({tuple(row["write_variable_ids"]) for row in native["steps"]}) == 4
+    assert all(len(r["write_variable_ids"]) == 1 and not r["read_variable_ids"] for r in native["steps"])
+    assert len(carrier["symbols"]) == 4 and all(x["type_ref"] == "boolean" for x in carrier["symbols"])
+    rendered, detail = native_concurrency_lean.emit_concurrency(native, interpretation=semantics)
+    assert rendered in report["lean_source"] and detail == view["emission"]
+    goals = report["axiom_queries"][len(previous["axiom_queries"]):]
+    assert len(set(goals)) == len(goals)
+    assert {"actors_disjoint", "interchange", "execution", "projection", "isolation", "retainsConflict",
+            "bound_0"} <= {s.split(".")[-1] for s in goals}
+    assert report["axiom_queries"] == [s[14:] for s in report["lean_source"].splitlines()
+                                        if s.startswith("#print axioms ")]
+    assert gate.validate_action_monitor_comparison(json.loads(json.dumps(report)), req, concurrent=True, **options)
+    with pytest.raises(ValueError):
+        gate.validate_action_monitor_comparison(report, req, **options)
+
+
+@pytest.mark.parametrize("value", [None, "yes", 0, 1, [], {}])
+def test_concurrent_reports_require_a_boolean_option(value):
+    with pytest.raises(ValueError):
+        gate.prepare_action_monitor_comparison(_concurrent_requests(), toolchain=TOOLCHAIN,
+                                               history=True, concurrent=value)
+
+
+def test_concurrent_reports_require_history_and_multiple_occurrences():
+    with pytest.raises(ValueError, match="history"):
+        gate.prepare_action_monitor_comparison(_concurrent_requests(), toolchain=TOOLCHAIN, concurrent=True)
+    with pytest.raises(ValueError, match="distinct"):
+        gate.prepare_action_monitor_comparison(_monitor_requests(), toolchain=TOOLCHAIN, history=True, concurrent=True)
+
+
+@pytest.mark.parametrize("edit", ["swapped", "echo", "carrier", "overlap", "provenance", "roles",
+                                   "compiled", "schedule", "auth", "step", "query", "previous"])
+def test_concurrent_reports_replay_every_input_and_program_binding(edit):
+    opts = dict(toolchain=TOOLCHAIN, history=True, concurrent=True)
+    req = _concurrent_requests() + _monitor_requests("F")
+    r = gate.prepare_action_monitor_comparison(req, **opts)
+    keys = [x["frame"]["request"] for x in r["comparisons"]]
+    v = r["concurrent_reports"]
+    assert v["pairs"] == [keys[:2], keys[1:]]
+    engine = v["interpretation"]
+    if edit == "swapped":
+        req[:6] = req[3:6] + req[:3]
+    elif edit == "echo":
+        v["pairs"][0][1] = v["pairs"][0][0]
+    elif edit == "carrier":
+        engine["expression_program"]["symbols"][0]["name"] += "_changed"
+    elif edit == "overlap":
+        engine["steps"][0]["updates"] = engine["steps"][2]["updates"]
+    elif edit == "provenance":
+        r["producer_pins"].clear()
+    elif edit == "roles":
+        r["family_roles"]["program"] = "not_projected"
+    elif edit == "compiled":
+        r["lean_source"] = r["lean_source"].replace("theorem projection ", "theorem changed ")
+        r["lean_sha256"] = gate._sha(r["lean_source"])
+    elif edit == "schedule":
+        v["asserted_schedule"] = True
+    elif edit == "auth":
+        v["report_authentication"] = True
+    elif edit == "step":
+        v["native"]["steps"][1]["effect_statement"] = v["native"]["steps"][0]["effect_statement"]
+    elif edit == "query":
+        r["axiom_queries"].pop()
+    else:
+        r["sequential_lean_sha256"] = "0" * 64
+    with pytest.raises(ValueError):
+        gate.validate_action_monitor_comparison(r, req, **opts)
+
+
+@pytest.mark.skipif(not os.environ.get("LEGAL_SOURCE_FAMILY_NATIVE_LAKE"), reason="explicit native pilot only")
+@pytest.mark.parametrize("edit", ["original", "other_address", "other_owner", "disabled", "drop_conflict",
+                                   "wrong_polarity", "swap_reader", "silence"])
+def test_native_concurrent_reports_preserve_per_address_information(edit):
+    req = _concurrent_requests() + _monitor_requests("F")
+    report = gate.prepare_action_monitor_comparison(req, toolchain=TOOLCHAIN, history=True,
+                                                   perspectives=True, horn=True, concurrent=True)
+    text = report["lean_source"]
+    changes = {
+        "other_address": ("before with v0 := true", "before with v2 := true"),
+        "other_owner": ("Step.s0 => Actor.component Component.c0", "Step.s0 => Actor.component Component.c1"),
+        "disabled": ("Step.s1 => fun before => true", "Step.s1 => fun before => false"),
+        "drop_conflict": ("before with v1 := true", "before with v1 := true, v0 := false"),
+        "wrong_polarity": (".c1, .s3 => some .omitted", ".c1, .s3 => some .did"),
+        "swap_reader": (".c0 => a.request", ".c0 => b.request"),
+        "silence": ("def empty : Store := ⟨false, false,", "def empty : Store := ⟨false, true,"),
+    }
+    if edit != "original":
+        old, new = changes[edit]
+        assert text.count(old) == 1
+        text = text.replace(old, new)
+    _native_comparison(report, text, edit == "original", 55)
