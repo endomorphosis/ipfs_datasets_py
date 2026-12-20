@@ -1,5 +1,15 @@
 # Current handoff
 
+## Reopen source-bound training artifacts before returning the stage
+
+V5 staging now rereads the new rows, metadata, and transport sidecars
+after registry metadata writes on both source-bound routes. If an
+earlier artifact disappears or changes during staging, the caller
+receives a refusal instead of a stage descriptor with missing inputs.
+The existing physical-custody route continues to verify its original
+dependencies. The regression uses fictional reviewed inputs and does
+not start a decoder.
+
 ## Require a primary measurement for every proof-feedback arm
 
 A proof-feedback ablation now reports a primary benefit and control margins

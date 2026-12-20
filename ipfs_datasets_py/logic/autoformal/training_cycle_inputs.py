@@ -1462,7 +1462,7 @@ def _stage_reviewed_cycle_inputs(registry, *, transition_kind, parent_artifact, 
             _reviewed_need(stored == expected, "registry staged descriptor differs")
             reference = dict(stored, path=str(registry.artifact_path(stored)))
             _reviewed_need(_reviewed_read(registry, reference) == raw, "staged exact artifact bytes differ")
-            if custody_snapshot:
+            if _source_bound:
                 staged_artifacts.append(reference)
             return reference
         def transport(skeleton_value, selected_bytes, *, schema, digest_field, digest):
@@ -1508,7 +1508,7 @@ def _stage_reviewed_cycle_inputs(registry, *, transition_kind, parent_artifact, 
                             bound_component_transport_artifact=bound_ref)
         _reviewed_need(current() == (receipt, assessment), "reviewed staging state changed after payload writes")
         result = put(_reviewed_wire(artifact))
-        if not custody_snapshot:
+        if not _source_bound:
             _reviewed_need(current() == (receipt, assessment), "reviewed staging state changed after metadata write")
         return result
 
@@ -1518,9 +1518,9 @@ def _stage_reviewed_cycle_inputs(registry, *, transition_kind, parent_artifact, 
         result = admission_contract["consume"](successor_binding, successor_rows,
             split_manifest=split_manifest, admission_inputs=admission_inputs,
             exposure_records=exposure_records, consumer=stage)
-    if custody_snapshot:
+    if _source_bound:
         # A later registry callback can change a previously written sidecar.
-        # Read back all returned transport paths before the final physical replay.
+        # Read back the complete source-bound stage before final replay.
         for reference in (*historical_artifacts.values(), *staged_artifacts):
             _reviewed_read(registry, reference)
         _reviewed_need(current() == (receipt, assessment),

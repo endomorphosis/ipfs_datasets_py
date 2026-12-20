@@ -3786,6 +3786,48 @@ def test_physical_train_v5_staging_detects_registry_eviction_during_metadata_wri
     assert not registry.evicted.exists()
 
 
+@pytest.mark.parametrize("evicted_field", (None, "rows_artifact", "bound_bytes"))
+def test_reviewed_source_bound_v5_closes_new_stage_artifacts_after_metadata_write(
+        tmp_path, evicted_field):
+    data = _reviewed_mixed_source_bound_cycle_fixture(tmp_path, stage=False)
+
+    class RecordingRegistry(_ReviewedArtifactRegistry):
+        def stage_artifact(self, path, expected_sha256):
+            descriptor = super().stage_artifact(path, expected_sha256)
+            raw = path.read_bytes()
+            prefix = b'"schema":"' + inputs.REVIEWED_SOURCE_BOUND_MIXED_CYCLE_SCHEMA.encode("ascii") + b'"'
+            if prefix not in raw:
+                return descriptor
+            document = json.loads(raw)
+            if document.get("schema") != inputs.REVIEWED_SOURCE_BOUND_MIXED_CYCLE_SCHEMA:
+                return descriptor
+            self.staged_document = document
+            if evicted_field == "rows_artifact":
+                self.evicted = self.artifact_path(document[evicted_field])
+            elif evicted_field == "bound_bytes":
+                transport = _reviewed_doc(self, document["bound_component_transport_artifact"])
+                leaf = next(value for value in transport["byte_leaves"] if value["kind"] == "artifact_bytes")
+                self.evicted = self.artifact_path(leaf["artifact"])
+            if evicted_field is not None:
+                self.evicted.unlink()
+            return descriptor
+
+    registry = RecordingRegistry(tmp_path / "registry")
+    options = dict(data.options, bound_component_inputs=data.bound_component_inputs,
+                   expected_bound_component_inputs_sha256=data.bound_component_inputs_sha256)
+    if evicted_field is not None:
+        with pytest.raises(FileNotFoundError) as missing:
+            inputs.stage_reviewed_mixed_source_bound_cycle_inputs_v5(registry, **options)
+        assert missing.value.filename == str(registry.evicted)
+    else:
+        reference = inputs.stage_reviewed_mixed_source_bound_cycle_inputs_v5(registry, **options)
+        assert _reviewed_doc(registry, reference) == registry.staged_document
+        assert _reviewed_doc(registry, registry.staged_document["rows_artifact"]) == data.rows
+        transport = _reviewed_doc(registry, registry.staged_document["bound_component_transport_artifact"])
+        assert inputs._reviewed_restore_bound_component_inputs(
+            transport, lambda artifact: inputs._reviewed_read(registry, artifact)) == data.bound_component_inputs
+
+
 def test_reviewed_mixed_source_bound_cycle_v5_replays_signed_source_through_decoder(tmp_path, monkeypatch):
     from ipfs_datasets_py.logic.autoformal import corpus_source_bindings, legal_norm_interpretation_review_v1
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_consumer_binding as consumer
