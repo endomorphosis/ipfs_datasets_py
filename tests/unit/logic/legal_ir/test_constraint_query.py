@@ -301,6 +301,33 @@ def test_threshold_hard_filter() -> None:
     assert missing.disposition is LegalSelectionDisposition.INDETERMINATE
 
 
+@pytest.mark.parametrize(("actual", "bound", "expected_reason"), [
+    pytest.param(2**53, 2**53, "thresholds_match", id="at-exact-integer-cap"),
+    pytest.param(2**53 + 1, 2**53, "threshold_unsatisfied", id="one-over-exact-integer-cap"),
+    pytest.param(10**350 + 1, 10**350, "threshold_unsatisfied", id="integer-beyond-float-range"),
+    pytest.param("3.00000000000000000001", 3, "threshold_unsatisfied", id="one-decimal-unit-over-cap"),
+    pytest.param("3.00000000000000000000", 3, "thresholds_match", id="at-exact-decimal-cap"),
+    pytest.param("1_000.0e-3", 1.0, "thresholds_match", id="finite-numeric-spelling"),
+    pytest.param(True, 3, "threshold_type_mismatch", id="boolean-query-fact"),
+    pytest.param(1, True, "threshold_type_mismatch", id="boolean-declared-bound"),
+    pytest.param("-Infinity", 3, "threshold_type_mismatch", id="nonfinite-query-fact"),
+    pytest.param(3, "Infinity", "threshold_type_mismatch", id="nonfinite-declared-bound"),
+    pytest.param("1__0", 10, "threshold_type_mismatch", id="malformed-separator"),
+])
+def test_numeric_threshold_preserves_exact_order_and_refuses_nonnumeric_facts(actual, bound, expected_reason) -> None:
+    record = _record(thresholds={"quantity": {"op": "lte", "value": bound}})
+    query = LegalConstraintQuery.from_json(_query(thresholds={"quantity": actual}).to_json())
+    result = query.select([record])
+    if expected_reason == "thresholds_match":
+        assert result.disposition is LegalSelectionDisposition.APPLICABLE
+        assert [item.constraint_id for item in result.selected] == [record.constraint_id]
+        assert expected_reason in result.assessments[0].reason_codes
+    else:
+        assert result.disposition is LegalSelectionDisposition.NOT_APPLICABLE
+        assert not result.selected
+        assert expected_reason + ":quantity" in result.assessments[0].reason_codes
+
+
 # ---------------------------------------------------------------------------
 # Definitions, cross-references, exceptions
 # ---------------------------------------------------------------------------

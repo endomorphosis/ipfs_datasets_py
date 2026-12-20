@@ -3465,6 +3465,47 @@ def test_modified_proviso_guard_keeps_plain_conditions_and_quoted_titles(source,
     assert result.unsupported_semantics == ()
 
 
+@pytest.mark.parametrize("allow_partial", [False, True])
+def test_otherwise_without_comma_retains_the_board_exception_scope(allow_partial):
+    # Reporting obligation and Board exception from the fictional mixed-act
+    # fixture, expressed with a flat actor before adding a separate continuation.
+    first = "The covered officer must file a report unless the Board expressly excuses that officer."
+    alternative = "Otherwise the clerk must file a report."
+    source = f"{first} {alternative}"
+    exception = "the_board_expressly_excuses_that_officer"
+    vocabulary = _vocabulary(
+        actors=("covered_officer", "otherwise_the_clerk", "clerk"),
+        actions=("file",), objects=("a_report",), qualifiers=(exception,),
+    )
+    compiler = TypedDeonticCanonicalCompiler()
+    result = compiler.compile(_request(source, vocabulary=vocabulary, allow_explicit_partial=allow_partial))
+    [issue] = result.unsupported_semantics
+    assert issue.code == "typed_deontic.unrepresented_condition_direction"
+    assert issue.start >= len(first)
+    assert "Otherwise the clerk" in source[issue.start:issue.end]
+    if allow_partial:
+        assert issue.disposition is UnsupportedDisposition.EXPLICIT_PARTIAL
+        assert result.status is OperationStatus.SUCCESS
+        assert result.canonical_ir == CanonicalRoundTripIR((
+            CanonicalRule("O", "covered_officer", "file", "a_report", exceptions=(exception,)),
+        ))
+    else:
+        assert result.status is OperationStatus.ABSTAINED
+        assert result.canonical_ir is None
+
+
+def test_otherwise_guard_preserves_an_institutional_name():
+    result = TypedDeonticCanonicalCompiler().compile(_request(
+        "Otherwise Records Office must retain record.",
+        vocabulary=_vocabulary(actors=("otherwise_records_office",), actions=("retain",), objects=("record",)),
+    ))
+    assert result.status is OperationStatus.SUCCESS
+    assert result.unsupported_semantics == ()
+    assert result.canonical_ir == CanonicalRoundTripIR((
+        CanonicalRule("O", "otherwise_records_office", "retain", "record"),
+    ))
+
+
 def test_scoped_conditional_alternative_partial_output_keeps_other_rules():
     source = ("If approved, the agency must file notice. Otherwise, the agency must retain record. "
               "The agency may file notice.")
@@ -3482,9 +3523,10 @@ def test_scoped_conditional_alternative_partial_output_keeps_other_rules():
     assert issue.disposition is UnsupportedDisposition.EXPLICIT_PARTIAL
 
 
-def test_scoped_conditional_alternative_keeps_quoted_and_nonfronted_wording():
-    object_atom = 'notice_titled_"otherwise,_retain_record"'
-    source = ('The agency must file notice titled "Otherwise, retain record". '
+@pytest.mark.parametrize("title", ["Otherwise, retain record", "Otherwise the clerk"])
+def test_scoped_conditional_alternative_keeps_quoted_and_nonfronted_wording(title):
+    object_atom = f'notice_titled_"{title.lower().replace(" ", "_")}"'
+    source = (f'The agency must file notice titled "{title}". '
               'The agency must retain record if otherwise authorized.')
     vocabulary = _vocabulary(actors=("agency",), actions=("file", "retain"),
                              objects=(object_atom, "record"), qualifiers=("otherwise_authorized",))

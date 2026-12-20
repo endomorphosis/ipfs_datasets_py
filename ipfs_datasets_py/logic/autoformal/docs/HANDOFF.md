@@ -16590,3 +16590,44 @@ The three-row fixture kept the 1,536-token budget and the 580-second
 productive deadline. These runs qualify engineering behavior on signed
 fictional inputs. The [exact fitted checkpoint](https://huggingface.co/Publicus/legal-ir-autoencoder/tree/f9bf4bf0bf047d5a755428e99b31e9335e84bf77)
 and its optimizer state were read back after upload.
+
+### Keep fictional Lean observations within fixture sources
+
+New bindings, exact-context proof reuse and aggregate coverage now require
+every source cited by a fictional Lean observation to be explicitly
+marked as a trusted fixture. The selected obligation and premise lineage
+must still agree with the claim. Exact legacy records remain readable.
+Current aggregate version v15 requires reprojection from the retained
+records. v14 summaries alone cannot supply current proof authority.
+
+### Preserve exact numeric applicability thresholds
+
+The LegalIR constraint query compares integer and finite decimal operands
+without converting exact counts to binary floating point. A count one above
+a large integer cap and a decimal just above three previously matched
+their caps. Examples with boolean operands and textual infinity also
+matched before the fix. The evaluator now reports those invalid operand
+types separately from numeric values that fail the comparison.
+
+### Keep otherwise clauses out of unconditional duties
+
+When a separate clause starts with Otherwise before a determiner-led
+actor, the source compiler and semantic decompiler report unresolved
+scope. Explicit partial compilation retains the preceding duty and
+its exception. This software evidence does not select an interpretation
+for a statutory source.
+
+### Check single-run V12 parent wall time against child measurements
+
+The saved reference-capacity audit now checks the pinned evaluation
+artifact whenever the original parent reports elapsed time. The callback
+and comparison durations must sum to the recorded child duration, which
+must fit inside the parent wall time. The audit performs these checks
+before counting reference tokens. Older parent receipts without an
+elapsed field retain their existing report shape.
+
+The compact V12 audit replayed a retained three-case CUDA run from its
+original source checkout. It recovered 168.496 seconds of parent wall time
+and 36.261 seconds of callback and comparison time. All three generation
+outcomes were incomplete. No model executed during readback, and there
+is no cost per correctly accepted formalization for this run.

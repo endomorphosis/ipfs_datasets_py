@@ -337,6 +337,23 @@ def audit_reviewed_v12(request_artifact, parent_artifact):
 
     request, child, timing = _read_completed_reviewed_v12(request_artifact, parent_artifact)
 
+    elapsed = timing.get("original_parent_elapsed_seconds")
+    if elapsed is not None:
+        evaluation = _read_reviewed_v12_artifact(child["output_artifacts"]["evaluation"])
+        payload = evaluation["compiler_artifact"]["reviewed_source_span_producer_evaluation"]
+        callback = payload.get("producer_callback_seconds")
+        comparison = payload.get("comparison_seconds")
+        combined = evaluation.get("metric_seconds")
+        try:
+            valid = all(type(seconds) in (int, float) and seconds >= 0 and math.isfinite(seconds)
+                        for seconds in (callback, comparison, combined))
+        except OverflowError:
+            valid = False
+        require(valid and callback + comparison == combined,
+                "V12 child timing differs from the saved callback and comparison")
+        require(elapsed >= combined,
+                "original V12 parent elapsed seconds cannot be shorter than the callback and comparison")
+
     # References can enter this offline calculation only after the original
     # source-only generation and its saved measurements have been checked.
     generation_artifact = child["output_artifacts"]["generation"]

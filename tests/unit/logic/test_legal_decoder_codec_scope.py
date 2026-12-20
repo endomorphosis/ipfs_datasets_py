@@ -482,14 +482,47 @@ def test_v12_paired_parent_retention_refuses_invalid_pair_before_comparison(
         audit.compare_reviewed_v12(before.request_ref, before.parent_ref, after.request_ref, after.parent_ref)
 
 
-def test_v12_capacity_reports_original_parent_elapsed(saved_v12_capacity):
-    fixture = saved_v12_capacity()
+def test_v12_capacity_reports_original_parent_elapsed(saved_v12_capacity, reviewed_retention_artifacts):
+    evaluation, _, _ = reviewed_retention_artifacts
+    fixture = saved_v12_capacity(evaluation=evaluation.to_dict())
     parent = fixture.save("parent-cycle.json", dict(fixture.parent, elapsed_seconds=110.82357720797881))
 
     report = audit.audit_reviewed_v12(fixture.request_ref, parent)
 
     assert report["parent_artifact"] == parent
     assert report["original_parent_elapsed_seconds"] == 110.82357720797881
+
+
+@pytest.mark.parametrize("physical", [False, True], ids=["source-only", "physical-corpus"])
+@pytest.mark.parametrize("case", ["exact", "shorter", "different_total", "boolean_callback"])
+def test_v12_capacity_joins_elapsed_to_verified_child_measurements(
+        saved_v12_capacity, reviewed_retention_artifacts, physical, case):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_evaluation_cache import stable_digest
+
+    evaluation = reviewed_retention_artifacts[0].to_dict()
+    payload = evaluation["compiler_artifact"]["reviewed_source_span_producer_evaluation"]
+    # Use fixed software-fixture durations for precise boundary and type controls.
+    payload.update(producer_callback_seconds=1.0, comparison_seconds=0.25)
+    evaluation["metric_seconds"] = 1.25
+    elapsed = 1.0 if case == "shorter" else 1.25
+    if case == "different_total":
+        evaluation["metric_seconds"] = 1.0
+    elif case == "boolean_callback":
+        payload["producer_callback_seconds"] = True
+    evaluation["metadata"]["content_sha256"] = stable_digest(payload)
+    fixture = saved_v12_capacity(physical=physical, evaluation=evaluation)
+    parent = fixture.save("parent-cycle.json", dict(fixture.parent, elapsed_seconds=elapsed))
+
+    if case == "exact":
+        result = audit.audit_reviewed_v12(fixture.request_ref, parent)
+        assert result["original_parent_elapsed_seconds"] == elapsed
+        assert fixture.events == ["checked outputs", "read references"]
+    else:
+        message = ("original V12 parent elapsed seconds cannot be shorter than the callback and comparison"
+                   if case == "shorter" else "V12 child timing differs from the saved callback and comparison")
+        with pytest.raises(ValueError, match=message):
+            audit.audit_reviewed_v12(fixture.request_ref, parent)
+        assert fixture.events == ["checked outputs"]
 
 
 @pytest.mark.parametrize("measured_after", [True, False], ids=["exact-boundary", "legacy-no-measurement"])
