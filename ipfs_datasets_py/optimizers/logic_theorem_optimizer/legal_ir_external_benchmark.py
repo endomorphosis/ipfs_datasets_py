@@ -627,6 +627,8 @@ class ExternalBenchmarkReport:
             "benchmark_digest": self.benchmark_digest,
             "packet_ids": [row["packet_id"] for row in rows],
             "packet_results_digest": digest,
+            **({"semantic_facet_coverage_schema": _SEMANTIC_FACET_COVERAGE_SCHEMA}
+               if all("prediction_digest" in row for row in rows) else {}),
         }
 
     def to_dict(self) -> dict[str, Any]:
@@ -1720,11 +1722,12 @@ def _same_measurement_summary(observed: Any, expected: Any) -> bool:
     return type(observed) is type(expected) and observed == expected
 
 
-def external_benchmark_measurement_mismatches(
+def replay_external_benchmark_measurements(
     rows: Sequence[Mapping[str, Any]], report: Mapping[str, Any],
-) -> tuple[str, ...]:
-    """Require and replay cohort summaries for prediction-bound result rows."""
+) -> tuple[tuple[str, ...], str | None]:
+    """Return mismatched summaries and the facet schema verified on the same replay."""
     mismatches = []
+    verified_facet_schema = None
     complete_commitments = all("prediction_digest" in row for row in rows)
     # Historical rows do not distinguish an omitted prediction from an
     # explicitly supplied empty prediction. Keep their existing read path.
@@ -1755,7 +1758,9 @@ def external_benchmark_measurement_mismatches(
             )
         except (KeyError, TypeError, ValueError, RecursionError, OverflowError):
             matches = False
-        if not matches:
+        if matches:
+            verified_facet_schema = schema_version
+        else:
             mismatches.append("semantic_facet_coverage")
     if any("source_anchor_counts" in row for row in rows):
         try:
@@ -1765,7 +1770,14 @@ def external_benchmark_measurement_mismatches(
             matches = False
         if not matches:
             mismatches.append("source_anchor_coverage")
-    return tuple(mismatches)
+    return tuple(mismatches), verified_facet_schema
+
+
+def external_benchmark_measurement_mismatches(
+    rows: Sequence[Mapping[str, Any]], report: Mapping[str, Any],
+) -> tuple[str, ...]:
+    """Require and replay cohort summaries for prediction-bound result rows."""
+    return replay_external_benchmark_measurements(rows, report)[0]
 
 
 __all__ = [
@@ -1788,5 +1800,6 @@ __all__ = [
     "external_benchmark_measurement_mismatches",
     "external_benchmark_split_manifest",
     "load_external_expert_benchmark_packets",
+    "replay_external_benchmark_measurements",
     "require_external_benchmark_evaluation_only",
 ]

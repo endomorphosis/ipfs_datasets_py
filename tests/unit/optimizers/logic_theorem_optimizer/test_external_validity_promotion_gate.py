@@ -949,7 +949,10 @@ def test_external_benchmark_selects_original_result_rows_independently():
     producer = _actual_external_benchmark_report(return_producer=True)
     selector = producer.promotion_selection()
     report = producer.to_dict()
-    expected = {**_compiler_population_expected(), "packet_results_digest": _result_pin(report)}
+    expected = {
+        **_compiler_population_expected(), "packet_results_digest": _result_pin(report),
+        "semantic_facet_coverage_schema": report["semantic_facet_coverage"]["schema_version"],
+    }
     assert selector == expected
     assert "packet_results_digest" not in report
     report["external_validity"]["packet_results"].reverse()
@@ -1262,6 +1265,7 @@ def test_selected_benchmark_requires_summaries_for_prediction_bound_rows(current
             row.pop("source_anchor_counts")
         report.pop("source_anchor_coverage")
         report.pop("semantic_facet_coverage")
+        selection.pop("semantic_facet_coverage_schema")
         selection["packet_results_digest"] = _result_pin(report)
     for name in omissions:
         report.pop(name)
@@ -1276,6 +1280,48 @@ def test_selected_benchmark_requires_summaries_for_prediction_bound_rows(current
     assert result.metrics["evidence_domains"]["external_benchmark_scores"]["selected_results_reconciled"] is True
     assert result.accepted is (not expected_failures), result.failures
     assert result.failures == expected_failures
+
+
+@pytest.mark.parametrize("damage", ["omit", "legacy_accounting"])
+@pytest.mark.parametrize("consumer", ["promotion", "compiler_replay"])
+def test_selected_external_benchmark_preserves_scenario_facet_accounting(damage, consumer):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_external_benchmark import (
+        _LEGACY_SEMANTIC_FACET_COVERAGE_SCHEMA,
+        _semantic_facet_coverage,
+    )
+
+    producer = _actual_external_benchmark_report(return_producer=True)
+    selection = producer.promotion_selection()
+    report = producer.to_dict()
+    packet = _complete_evidence()
+    packet["expected_external_benchmark"] = selection
+
+    def evaluate():
+        packet["evidence"]["external_benchmark_scores"] = _bind(report)
+        return (external_validity_promotion_gate(packet) if consumer == "promotion" else
+                _compiler_population_replay({"external_validity_evidence": packet}))
+
+    assert evaluate().accepted
+    scenario_facet = "counterexample_equivalence"
+    facets = report.pop("semantic_facet_coverage")
+    assert facets["facets"][scenario_facet]["measured_packet_count"] == 1
+    if damage == "legacy_accounting":
+        report["semantic_facet_coverage"] = _semantic_facet_coverage(
+            report["external_validity"]["packet_results"],
+            schema_version=_LEGACY_SEMANTIC_FACET_COVERAGE_SCHEMA,
+        )
+        assert report["semantic_facet_coverage"]["facets"][scenario_facet]["measured_packet_count"] == 2
+    assert _result_pin(report) == selection["packet_results_digest"]
+    result = evaluate()
+    assert not result.accepted
+    assert result.failures == ["external_benchmark_scores:selected_semantic_facet_coverage_schema_mismatch"]
+    details = result.metrics["evidence_domains"]["external_benchmark_scores"]
+    assert details["selected_results_reconciled"] is True
+    assert details["selected_semantic_facet_coverage_schema_reconciled"] is False
+    packet["expected_external_benchmark"] = {
+        key: value for key, value in selection.items() if key != "semantic_facet_coverage_schema"
+    }
+    assert evaluate().accepted
 
 
 def _produced_semantic_family_packet(*, lower_tdfol=False):

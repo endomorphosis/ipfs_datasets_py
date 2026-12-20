@@ -570,6 +570,15 @@ def _fictional_cache_toolchain():
             "verification_profile": lean.LEAN_KERNEL_VERIFICATION_PROFILE}))
 
 
+def _bound_diagnostic_json(report: dict[str, Any]) -> str:
+    return json.dumps({
+        "severity": "info",
+        "fileName": report["source_path"],
+        "pos": {"line": report["source_line"], "column": report["source_column"]},
+        "data": report["report_text"],
+    }, ensure_ascii=False, separators=(",", ":"))
+
+
 def _bound_fixture(*, extra_obligation: bool = False,
                    native_resource_profile: dict[str, Any] | None = None,
                    request_native_resource_profile: dict[str, Any] | None = None,
@@ -643,7 +652,8 @@ def _bound_fixture(*, extra_obligation: bool = False,
     kernel = _fictional_kernel_receipt(request, toolchain=kernel_toolchain, native_identity=native_identity)
     output_bytes = 40
     if native_report_output_offset is not None:
-        output_bytes = len(kernel.axiom_report.report_text.encode("utf-8")) + native_report_output_offset
+        diagnostic = _bound_diagnostic_json(kernel.axiom_report.to_dict())
+        output_bytes = len(diagnostic.encode("utf-8")) + native_report_output_offset
     attempt = BackendAttempt(attempt_id="attempt:fictional-cache", request_digest=request.digest, backend_id="lean",
         backend_version="fictional", status=AttemptStatus.SUCCEEDED, bounds=request.bounds,
         usage=ResourceUsage(elapsed_ms=1, steps=1, peak_memory_bytes=1024, output_bytes=output_bytes),
@@ -5205,13 +5215,21 @@ def test_bound_proof_checks_managed_profile_against_request(tmp_path, entry, cha
 def test_bound_native_proof_output_includes_retained_dependency_report(
     tmp_path: Path, entry: str, report_output_offset: int,
 ) -> None:
-    """An authored report body must fit the outer protocol's reported output."""
+    """The reported output must contain the complete source-bound JSON record."""
+    from ipfs_datasets_py.logic.backends.kernel.lean import parse_lean_axiom_report
+
     fixture = _bound_fixture(retained_wire=True, native_report_output_offset=report_output_offset)
     _, _, binding, _ = fixture
     kernel = binding["result"]["payload"]["kernel_receipt"]
-    report_size = len(kernel["axiom_report"]["report_text"].encode("utf-8"))
+    report = kernel["axiom_report"]
+    diagnostic = _bound_diagnostic_json(report)
+    parsed = parse_lean_axiom_report(diagnostic, report["declaration"],
+        expected_source_path=report["source_path"], expected_source_line=report["source_line"])
+    assert parsed is not None and parsed.to_dict() == report
+    diagnostic_size = len(diagnostic.encode("utf-8"))
+    assert diagnostic_size - 1 > len(report["report_text"].encode("utf-8"))
     assert kernel["native_identity"]["observation_kind"] == "bounded_native_version_probe"
-    assert binding["attempt"]["usage"]["output_bytes"] == report_size + report_output_offset
+    assert binding["attempt"]["usage"]["output_bytes"] == diagnostic_size + report_output_offset
     assert binding["attempt"]["usage"] == binding["result"]["usage"]
     _assert_bound_proof_coverage(
         tmp_path, entry, report_output_offset >= 0, *fixture, refusal="compiler profile",

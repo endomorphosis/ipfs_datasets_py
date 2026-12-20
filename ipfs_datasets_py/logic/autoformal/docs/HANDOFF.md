@@ -17629,3 +17629,24 @@ This is projection v47. Eight original false outputs reproduced across
 the two controlled regression stages. The local compiler, source guard,
 decompiler, reconstruction, and typed calendar tests passed. Installed Lean
 was outside this qualification.
+
+### Preserve the compiler and benchmark evidence needed for acceptance
+
+Native-shaped proof-cache receipts now require sufficient reported output
+for the complete source-bound Lean diagnostic, including its file and
+position. The older body-only count let four insufficient-output controls
+pass through issuance, cold reuse, SQL projection and migration. Archived
+records keep their existing replay and custody routes.
+
+Flat projection v48 recognizes fully hyphenated forms of if and only if
+as scoped operators. The compiler withholds an affected rule when it
+cannot carry both directions into IR. The diagnostic retains the original
+span, and explicitly requested partial results can retain an independent
+rule. Ordinary conditions and quoted titles still round-trip.
+
+New external benchmark selections carry the semantic facet accounting
+schema as well as the ordered result digest. Promotion and compiler
+replay reject an omitted accounting report or a replacement with legacy
+accounting that credits empty scenario sets. Historical selectors retain
+their original validation. These qualifications use local software
+fixtures and do not establish native proof validity or statutory meaning.

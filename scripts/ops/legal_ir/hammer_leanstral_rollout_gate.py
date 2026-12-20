@@ -2125,6 +2125,7 @@ def external_validity_promotion_gate(
     If supplied independently, expected_external_benchmark binds the report
     to the selected benchmark digest and ordered packet IDs. The optional
     packet_results_digest also binds the producer's original ordered observations.
+    A selected semantic facet schema fixes the accounting used to replay them.
     """
 
     cfg = config or ExternalValidityPromotionConfig()
@@ -2515,6 +2516,8 @@ def _compiler_system_external_validity_result(
         details["additional_population_failures"] = list(dict.fromkeys(failures))
         if "external_benchmark_scores:selected_results_mismatch" in failures:
             details["selected_results_reconciled"] = False
+        if "external_benchmark_scores:selected_semantic_facet_coverage_schema_mismatch" in failures:
+            details["selected_semantic_facet_coverage_schema_reconciled"] = False
         if any(reason.startswith("external_benchmark_scores:selected_population_") for reason in failures):
             details["selected_population_reconciled"] = False
         if replay_required:
@@ -3588,11 +3591,16 @@ def _external_benchmark_population_failures(
 ) -> tuple[list[str], dict[str, Any]]:
     details: dict[str, Any] = {"selected_population_reconciled": False}
     invalid = ["external_benchmark_scores:selected_population_invalid"]
-    required = {"benchmark_digest", "packet_ids"}
-    if not isinstance(expected, Mapping) or set(expected) not in (required, required | {"packet_results_digest"}):
+    population_keys = {"benchmark_digest", "packet_ids"}
+    result_keys = population_keys | {"packet_results_digest"}
+    facet_key = "semantic_facet_coverage_schema"
+    if not isinstance(expected, Mapping) or set(expected) not in (population_keys, result_keys, result_keys | {facet_key}):
         return invalid, details
     result_pin = expected.get("packet_results_digest")
     if "packet_results_digest" in expected and (type(result_pin) is not str or not _valid_digest_ref(result_pin)):
+        return invalid, details
+    facet_schema = expected.get(facet_key)
+    if facet_key in expected and (type(facet_schema) is not str or not facet_schema):
         return invalid, details
     digest, packet_ids = expected["benchmark_digest"], expected["packet_ids"]
     if (
@@ -3621,6 +3629,12 @@ def _external_benchmark_population_failures(
         details.update(expected_packet_results_digest=expected_results, selected_results_reconciled=agreement)
         if not agreement:
             failures.append("external_benchmark_scores:selected_results_mismatch")
+    if facet_schema is not None:
+        agreement = observed.get("verified_semantic_facet_coverage_schema") == facet_schema
+        details.update(expected_semantic_facet_coverage_schema=facet_schema,
+                       selected_semantic_facet_coverage_schema_reconciled=agreement)
+        if not agreement:
+            failures.append("external_benchmark_scores:selected_semantic_facet_coverage_schema_mismatch")
     return failures, details
 
 
@@ -3647,7 +3661,7 @@ def _external_benchmark_failures(
     if "packet_results" in external or "benchmark_digest" in packet:
         from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_external_benchmark import (
             capture_external_benchmark_results,
-            external_benchmark_measurement_mismatches,
+            replay_external_benchmark_measurements,
         )
         try:
             rows, rows_digest = capture_external_benchmark_results(external.get("packet_results"))
@@ -3683,10 +3697,10 @@ def _external_benchmark_failures(
                 failures.append("external_benchmark_scores:accepted_without_measured_reference")
             if inconsistent:
                 failures.append("external_benchmark_scores:inconsistent_accepted_packet")
-            failures.extend(
-                f"external_benchmark_scores:{name}_mismatch"
-                for name in external_benchmark_measurement_mismatches(rows, packet)
-            )
+            measurement_mismatches, facet_schema = replay_external_benchmark_measurements(rows, packet)
+            if facet_schema is not None:
+                observation["verified_semantic_facet_coverage_schema"] = facet_schema
+            failures.extend(f"external_benchmark_scores:{name}_mismatch" for name in measurement_mismatches)
     hard_guardrail = str(packet.get("hard_guardrail") or "").strip()
     separate = packet.get("separate_from_internal_canary_metrics")
     if score is None:

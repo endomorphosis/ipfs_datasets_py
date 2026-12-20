@@ -58,7 +58,8 @@ _UNREPRESENTED_CONDITION = re.compile(
     r"|\b(?:(?:on\s+(?:the\s+)?|upon\s+)condition\s+that|in\s+the\s+event\s+that)\b"
     r"|\bas\s+a\s+condition\s+of\b"
     r"|\b(?P<punctuated_biconditional>(?P<biconditional_head>if|when(?:ever)?|where)"
-    r"\s*[,–—]\s*and\s+only\s+(?P=biconditional_head)\s*[,–—])"
+    r"(?:\s*[,–—]\s*and\s+only\s+(?P=biconditional_head)\s*[,–—]"
+    r"|-and-only-(?P=biconditional_head)\b))"
     r"|\b(?P<modified_proviso>provided(?:\s+(?:however|further|always)\s+that\b"
     r"|\s*,\s*however\s*,(?:\s+that\b)?))"
     # These clause heads can restrict either a preceding or a following act.

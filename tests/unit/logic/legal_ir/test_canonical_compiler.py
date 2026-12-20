@@ -2192,6 +2192,7 @@ def test_deemed_conduct_does_not_become_a_duty_to_perform_it():
 
 
 @pytest.mark.parametrize(("source", "object_atom", "conditions"), [
+    ("The agency may file notice if approved.", "notice", ("approved",)),
     ("The agency may file notice when emergency.", "notice", ("emergency",)),
     ("The agency may file notice provided that emergency.", "notice", ("emergency",)),
     ('The agency may file a notice titled "even if".', 'a notice titled "even if"', ()),
@@ -2210,6 +2211,7 @@ def test_condition_operator_controls_keep_plain_conditions_and_literal_titles(
 
 @pytest.mark.parametrize("title", [
     "if, and only if, emergency",
+    "if-and-only-if emergency",
     "as a condition of retaining a record",
     "when, and only when, approved",
     "where, and only where, approved",
@@ -2230,12 +2232,15 @@ def test_quoted_condition_markers_roundtrip_as_literal_titles(title):
     assert result.unsupported_semantics == ()
 
 
-@pytest.mark.parametrize("head", ["when", "whenever", "where"])
-@pytest.mark.parametrize("punctuation", [",", "—"], ids=["comma", "em-dash"])
+@pytest.mark.parametrize("head", ["if", "when", "whenever", "where"])
+@pytest.mark.parametrize("clause_pattern", [
+    pytest.param("{head}, and only {head}, approved", id="comma"),
+    pytest.param("{head}—and only {head}— approved", id="em-dash"),
+    pytest.param("{head}-and-only-{head} approved", id="hyphenated"),
+])
 @pytest.mark.parametrize("fronted", [False, True], ids=["trailing", "fronted"])
-def test_punctuated_biconditional_is_not_an_unconditional_permission(head, punctuation, fronted):
-    join = ", " if punctuation == "," else "—"
-    clause = f"{head}{join}and only {head}{punctuation} approved"
+def test_punctuated_biconditional_refuses_loss_of_condition_direction(head, clause_pattern, fronted):
+    clause = clause_pattern.format(head=head)
     if fronted:
         clause = clause.capitalize()
         restricted = f"{clause}, the agency may file notice."
@@ -2244,6 +2249,7 @@ def test_punctuated_biconditional_is_not_an_unconditional_permission(head, punct
     independent = "The clerk must retain record."
     vocabulary = _vocabulary(
         actors=("agency", "clerk"), actions=("file", "retain"), objects=("notice", "record"),
+        qualifiers=("approved",),
     )
     compiler = TypedDeonticCanonicalCompiler()
     strict = compiler.compile(_request(restricted, vocabulary=vocabulary))

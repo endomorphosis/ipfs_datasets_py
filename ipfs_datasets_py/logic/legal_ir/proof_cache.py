@@ -497,10 +497,16 @@ def _binding_matches_compiler_request(binding: Mapping[str, Any]) -> bool:
     kernel = binding["result"]["payload"]["kernel_receipt"]
     fictional = kernel["native_identity"]["observation_kind"] == "trusted_fictional_identity_fixture"
     if not fictional:
-        # The native runner counts the full UTF-8 streams. An attempt cannot
-        # report fewer output bytes than the dependency message it retained.
-        report_bytes = len(kernel["axiom_report"]["report_text"].encode("utf-8"))
-        if binding["attempt"]["usage"]["output_bytes"] < report_bytes:
+        # The live compiler parser requires a JSON diagnostic at the bound
+        # file and position. Count the shortest complete record it accepts.
+        report = kernel["axiom_report"]
+        diagnostic = _canonical_bytes({
+            "severity": "info",
+            "fileName": report["source_path"],
+            "pos": {"line": report["source_line"], "column": report["source_column"]},
+            "data": report["report_text"],
+        })
+        if binding["attempt"]["usage"]["output_bytes"] < len(diagnostic):
             return False
     return _recorded_resources_match(
         kernel["toolchain"], request_memory=binding["request"]["bounds"]["max_memory_bytes"],
