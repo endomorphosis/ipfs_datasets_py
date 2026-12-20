@@ -861,6 +861,47 @@ sentence in a separate process without the source. The result fixes
 the words and their arrangement. Applicability, quantification, event
 identity, governing version and legal interpretation remain open.
 
+## Check the conditional duty and invert the expression
+
+[MentalMeaning](../../lean/IPFSLogic/USCode/MentalMeaning.lean)
+supplies a proposed DCEC interpretation of a C1 sentence. Its scope key
+denotes an independent applicability condition. Each member of the
+class is considered separately. In this reading the condition is
+tested at the current world and time. If it holds, “shall” and “must”
+require the agent's action in every ideal alternative. “May” requires
+one such alternative. Each attitude has its own accessibility relation.
+
+The knowledge and belief clauses have a proposition as their object.
+Having reason to believe uses a separate evidence predicate. Intention
+and desire concern the occurrence of a contemplated event. This
+interpretation keeps each action phrase as one parameter and indexes
+its event by the actor. It assumes no delay, deadline, factivity,
+seriality, occurrence in the actual world or equivalence between
+agents. Alternative temporal and non-normative readings stay open.
+
+In Lean, import `IPFSLogic.USCode.MentalMeaning`, open
+`IPFSLogic.USCode.Mental` and inspect the following declarations.
+
+* `faithful` relates the generic DCEC interpreter to a separately
+  defined condition and consequence in every supplied model.
+  `specialize_name` keeps context, membership and the mental guard.
+* `cycle` recovers the original normalized text and key. The input
+  to the inverse is the expression plus one of 20 wording choices.
+  The choice specifies a determiner, the relative pronoun and whether
+  an obligation used “must”. The expression supplies the role, mental
+  operator, complements and normative force. `lost_spelling` proves
+  why the expression alone cannot recover every spelling.
+* `separate_guards` gives two-world counterexamples to replacing any
+  guard by another. Both worlds are ideal alternatives. Only one has
+  the required action, so permission and obligation differ as well.
+* `Assistance.parse_exact`, `checked`, `reconstruct` and
+  `statement_meaning` concern the normalized block at usc20.xml 14692
+  in the 119-102 input. The final theorem states the quantified
+  condition on a State, its desire for assistance and the council
+  action. `change_of_guard` and `missing_guard` test an intention
+  substitution and a deleted premise. These examples make no claim
+  about what a State wants or what interpretation governs.
+
 ## Bind ground projections to the original sentence
 
 The ground projection reader recomputes the UTF-8 digest of every source,

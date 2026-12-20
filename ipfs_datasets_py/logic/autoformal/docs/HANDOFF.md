@@ -1,5 +1,18 @@
 # Current handoff
 
+## Recover a mental condition from a DCEC expression
+
+[The conditional C1 reading](guides/uscode_source_coordinates.md#check-the-conditional-duty-and-invert-the-expression)
+is written in Lean. All five guard types preserve their independent
+interpretations. A finite model distinguishes every pair. On the
+single normalized Title 20 example, Lean checks the exact parser
+output, the expression, inversion and two changes in meaning.
+Dropping desire can create a duty even when the condition fails.
+Three complete Lean 4.34.1 builds each reported 1,061 declarations
+with no axiom dependencies. No desire, obligation, governing
+interpretation or eligibility was established. Handle naming uses of
+“known as” separately from propositional knowledge.
+
 ## Screen mental conditions before choosing a DCEC reading
 
 The [Lean screen and reversible grammar](guides/uscode_source_coordinates.md#locate-mental-conditions-and-recover-their-words)

@@ -3913,7 +3913,7 @@ def test_lean_logic_library_covers_theorem_queries_and_packaging():
         assert not scope
     queries = [line.removeprefix("#print axioms ") for line in sources["Tests/Axioms.lean"].splitlines()
                if line.startswith("#print axioms ")]
-    assert len(queries) == len(set(queries)) >= 937 and expected <= set(queries)
+    assert len(queries) == len(set(queries)) >= 1015 and expected <= set(queries)
     patterns = tomllib.loads((root / "pyproject.toml").read_text())["tool"]["setuptools"]["package-data"]
     dist = (root / "MANIFEST.in").read_text().splitlines()
     setup = (root / "setup.py").read_text().splitlines()
@@ -3971,6 +3971,14 @@ def test_lean_logic_library_covers_theorem_queries_and_packaging():
     ("DCECFormula", "| _, .cognitive _ _ _ => none", "| _, .cognitive _ _ p => project p"),
     ("DCECFormula", "attitude m.minds op (value m.base v a)", "attitude m.minds .belief (value m.base v a)"),
     ("DCECFormula", "m.clock (value m.base v instant)", "0"),
+    ("USCode/MentalMeaning", "| .knows => .cognitive .knowledge x", "| .knows => .cognitive .belief x"),
+    ("USCode/MentalMeaning", "| .reason => predOf (.grounds s) x", "| .reason => .cognitive .belief x (predOf (.content s) x)"),
+    ("USCode/MentalMeaning", "| .desires => .cognitive .desire x", "| .desires => .cognitive .intention x"),
+    ("USCode/MentalMeaning", "| .may => .permission", "| .may => .obligation"),
+    ("USCode/MentalMeaning", "(occurs p.act x)", "(occurs p.complement x)"),
+    ("USCode/MentalMeaning", ".all .agent (body p subject)", ".some .agent (body p subject)"),
+    ("USCode/MentalMeaning", "| .app .. => false", "| .app .. => true"),
+    ("USCode/MentalMeaning", "| .obligation => some (if hint then .must else .shall)", "| .obligation => some .must"),
     ("USCode/Cognition", " || x == 95", " || x == 96"),
     ("USCode/Cognition", "then gather b n (j+1) (j+1) ((a,j) :: found)", "then gather b n (j+1) (j+1) ((a,j+1) :: found)"),
     ("USCode/Cognition", "if possible b a j then ((a,j) :: found).reverse", "if false then ((a,j) :: found).reverse"),
@@ -4031,7 +4039,7 @@ def test_lean_logic_library_native_checks(module, old, new):
     goals = [line.split()[-1] for line in files[source].splitlines() if line.startswith("#print axioms ")]
     observed, problems, clean = corpus._empty_axiom_observations(
         result.stdout, result.stderr, goals, source_overrides=dict.fromkeys(goals, source))
-    assert clean and not problems and len(observed) == len(goals) >= 937, (problems, result.stdout, result.stderr)
+    assert clean and not problems and len(observed) == len(goals) >= 1015, (problems, result.stdout, result.stderr)
 
 
 def test_lean_logic_library_has_named_examples_for_the_current_catalog():
