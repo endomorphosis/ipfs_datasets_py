@@ -2902,7 +2902,8 @@ def _monitor_source(request):
         raise ValueError("action monitor requires the exact ordered source spans")
 
 
-def prepare_action_monitor_comparison(requests, *, toolchain, history=False, perspectives=False, horn=False):
+def prepare_action_monitor_comparison(requests, *, toolchain, history=False, perspectives=False, horn=False,
+                                      concurrent=False):
     """Relate one ground O/P/F reading to slots, a permission query and explicit observations.
 
     Each row has its own observation trace. The caller supplies the norm's
@@ -2910,6 +2911,8 @@ def prepare_action_monitor_comparison(requests, *, toolchain, history=False, per
     omitted events, permission from obligation, or a legally sufficient violation.
     With history and perspectives, horn=True also checks the positive
     support program against its ground least model and modal reading.
+    With history and concurrent=True, compare adjacent distinct addresses
+    under interleaving of positive and negative single-report arrivals.
     """
     from . import legal_relational_contrast as contrast
     from ..formalization.autoencoder import native_authorization_lean as auth
@@ -2925,6 +2928,9 @@ def prepare_action_monitor_comparison(requests, *, toolchain, history=False, per
         raise ValueError("Boolean ground support option required")
     if horn and not perspectives:
         raise ValueError("ground support requires perspectives")
+    if type(concurrent) is not bool or (concurrent and not history):
+        raise ValueError("Boolean concurrent option and report history required for concurrency")
+    concurrency_pins = _concurrent_pins() if concurrent else None
     horn_pins = _horn_pins() if horn else None
     perspective_pins = _perspective_pins() if perspectives else None
     history_pins = _history_pins() if history else None
@@ -2960,13 +2966,15 @@ def prepare_action_monitor_comparison(requests, *, toolchain, history=False, per
                      "a potential breach under the assumed active norm. No actual reports or legal decisions."}
     base = _with_report_history(monitor, history_pins) if history else monitor
     full = _with_perspectives(base, perspective_pins) if perspectives else base
-    return _with_support(full, horn_pins) if horn else full
+    result = _with_support(full, horn_pins) if horn else full
+    return _with_concurrent_reports(result, concurrency_pins) if concurrent else result
 
 
-def validate_action_monitor_comparison(report, requests, *, toolchain, history=False, perspectives=False, horn=False):
+def validate_action_monitor_comparison(report, requests, *, toolchain, history=False, perspectives=False, horn=False,
+                                       concurrent=False):
     """Rebuild the complete report from independent source requests before using any row."""
     expected = prepare_action_monitor_comparison(requests, toolchain=toolchain, history=history,
-                                                 perspectives=perspectives, horn=horn)
+                                                 perspectives=perspectives, horn=horn, concurrent=concurrent)
     try:
         if type(report) is dict and _json(report) == _json(expected):
             return True
@@ -4092,3 +4100,269 @@ def _with_guard_disputes(base, inputs, pins):
             "scope": "One opaque guard. Compare hypothetical signed reports under three possible orders. "
                      "Only a selected sign independently aligned with the predicate licenses a branch. "
                      "No evidence, order, waiver or legal interpretation asserted."}
+
+
+_CONCURRENT_NS = "LegalSourceFamily.Indexed.Monitor.Reports"
+
+
+def _concurrent_pins():
+    from ..formalization.autoencoder import native_concurrency_lean as emitter
+    from ..ir_core import provenance
+    from ..software_verification import program
+
+    return {str(Path(m.__file__).resolve()): _sha(Path(m.__file__).read_bytes())
+            for m in (emitter, provenance, program, *emitter.PRODUCERS)}
+
+
+def _report_program(frames):
+    """Two disjoint local stores. Each input event asserts just one report bit."""
+    from ..formalization.autoencoder import native_concurrency_lean as emitter
+    from ..formalization.autoencoder import native_concurrency_interpretation as binding
+    from ..formalization.autoencoder import native_interpretation_expressions as typed
+    from ..ir_core.provenance import SourceRef
+    from ..software_verification import concurrency as native, program
+
+    keys = [frame["request"] for frame in frames]
+    if len(keys) < 2 or len(keys) != len(set(keys)):
+        raise ValueError("distinct report addresses required")
+    pairs = [list(pair) for pair in zip(keys, keys[1:])]
+    digest = _sha(_json(pairs))
+    source = SourceRef("reports:addresses", "urn:sha256:" + digest, "reports", "adjacent/v1", digest)
+    origin = (source.ref_id,)
+    symbols, steps, components, meanings, interference = [], [], [], [], []
+    variables = {}
+    for i in range(2):
+        owner = f"reporter:{i}"
+        bits = []
+        for sign in ("did", "omitted"):
+            key = f"report_{i}_{sign}"
+            var = "var:" + key
+            variables[var] = key
+            bits.append(var)
+            symbols.append(program.ProgramSymbol(key, key, "boolean", "global", source_ref_ids=origin))
+            step = "step:" + key
+            steps.append(native.ConcurrentStep(step, "component", key, component_id=owner,
+                         guard_statement="true", effect_statement=key + " := true", write_variable_ids=(var,)))
+            meanings.append({"step_id": step, "guard_expression_id": "yes", "updates": {var: "yes"},
+                             "evidence_id": "report:" + key})
+        components.append(native.ConcurrentComponent(owner, "process", f"Occurrence {i}", tuple(bits),
+                          tuple(s.step_id for s in steps if s.component_id == owner)))
+        interference.append(native.InterferenceAssumption(
+            f"internal:{i}", "internal", "internal", owner, interferer_component_id=f"reporter:{1-i}"))
+    payload = native.ConcurrencyIR(tuple(components), tuple(steps), interference=tuple(interference)).to_dict()
+    truth = program.ProgramExpression("yes", "literal", "boolean", attributes={"value": True}, source_ref_ids=origin)
+    carrier = typed.make_carrier(symbols, [truth], sources=[source])
+    evidence = []
+    for pointer, statement in binding.statement_bindings(payload).items():
+        meaning = "typed_expression" if pointer.startswith("/steps/") else "native_structure"
+        evidence.append({"path": pointer, "statement_sha256": typed.digest(statement), "meaning": meaning,
+                         "evidence_id": "indexed:" + pointer})
+    interpretation = {"schema": binding.SCHEMA, "native_document_sha256": typed.digest(payload),
+                      "expression_program": carrier, "variable_symbols": variables, "surface_aliases": {},
+                      "steps": meanings, "statement_bindings": evidence, "linearizations": [], "contracts": [],
+                      "channel_semantics": [], "evidence_id": "address-pairs:" + digest}
+    code, detail = emitter.emit_concurrency(payload, interpretation=interpretation)
+    fields = detail["store_fields"]
+    # Only this exact symbol and event order supports the projections below.
+    if (detail["payload_sha256"] != typed.digest(payload)
+            or detail["interpretation_sha256"] != typed.digest(interpretation)
+            or detail["expression_program_sha256"] != typed.digest(carrier)
+            or detail["component_symbols"] != {f"reporter:{i}": f"Component.c{i}" for i in range(2)}
+            or detail["step_symbols"] != {"step:" + s.symbol_id: f"Step.s{i}" for i, s in enumerate(symbols)}
+            or [fields[s.symbol_id] for s in symbols] != ["v0", "v1", "v2", "v3"]):
+        raise ValueError("numbering of addressed report bits changed")
+    return {"native": payload, "interpretation": interpretation, "pairs": pairs, "pairing": "adjacent",
+            "asserted_schedule": False, "report_authentication": False, "emission": detail}, code
+
+
+_CONCURRENT_BODY = r'''
+open LegalSourceFamily.Indexed.Monitor.ReportHistory
+
+def empty : Store := ⟨false, false, false, false⟩
+
+def bits : Component → Store → Signs
+  | .c0, s => ⟨s.v0, s.v1⟩
+  | .c1, s => ⟨s.v2, s.v3⟩
+
+-- The specification below does not read stepUpdate or any program field.
+def arrivalFor : Component → Step → Option Observation
+  | .c0, .s0 => some .did
+  | .c0, .s1 => some .omitted
+  | .c1, .s2 => some .did
+  | .c1, .s3 => some .omitted
+  | .c0, .s2 => none
+  | .c0, .s3 => none
+  | .c1, .s0 => none
+  | .c1, .s1 => none
+
+def localReports (c : Component) : List Step → List Observation
+  | [] => []
+  | e :: es => match arrivalFor c e with
+    | none => localReports c es
+    | some o => o :: localReports c es
+
+def effect (s : Situation) : List Observation → Situation
+  | [] => s
+  | o :: os => effect (.after s o) os
+
+def execute (s : Store) : List Step → Store
+  | [] => s
+  | e :: es => execute (stepUpdate e s) es
+
+def events (t : Execution) : Nat → List Step
+  | 0 => []
+  | n+1 => events t n ++ [t.event n]
+
+theorem concat (s : Store) (xs ys : List Step) :
+    execute s (xs ++ ys) = execute (execute s xs) ys := by
+  induction xs generalizing s with
+  | nil => rfl
+  | cons e es ih => exact ih (stepUpdate e s)
+
+theorem execution (t : Execution) (ok : declaredSpecification t) (n : Nat) :
+    execute (t.state 0) (events t n) = t.state n := by
+  induction n with
+  | zero => rfl
+  | succ n ih =>
+    rw [events, concat, ih]
+    exact (ok.1 n).2.symm
+
+theorem interchange (s : Store) (a b : Step) :
+    stepUpdate a (stepUpdate b s) = stepUpdate b (stepUpdate a s) := by
+  cases a <;> cases b <;> rfl
+
+theorem accessible (s : Store) (e : Step) :
+    stepRelation e s (stepUpdate e s) ∧
+    ((stepActor e = .component .c0 ∧ (arrivalFor .c0 e).isSome = true ∧ arrivalFor .c1 e = none) ∨
+     (stepActor e = .component .c1 ∧ (arrivalFor .c1 e).isSome = true ∧ arrivalFor .c0 e = none)) := by
+  cases e
+  · exact ⟨⟨rfl, rfl⟩, Or.inl ⟨rfl, rfl, rfl⟩⟩
+  · exact ⟨⟨rfl, rfl⟩, Or.inl ⟨rfl, rfl, rfl⟩⟩
+  · exact ⟨⟨rfl, rfl⟩, Or.inr ⟨rfl, rfl, rfl⟩⟩
+  · exact ⟨⟨rfl, rfl⟩, Or.inr ⟨rfl, rfl, rfl⟩⟩
+
+def states (start : Store) (stream : Nat → Step) : Nat → Store
+  | 0 => start
+  | n+1 => stepUpdate (stream n) (states start stream n)
+
+-- No trace assumption used by execution is vacuous. No fairness is required.
+theorem realizable (start : Store) (stream : Nat → Step) :
+    declaredSpecification ⟨states start stream, stream⟩ := by
+  refine ⟨?_, ?_, ?_⟩
+  · intro n
+    exact (accessible (states start stream n) (stream n)).1
+  · intro n _
+    change interferenceAccess_0 (stream n) = true
+    cases stream n <;> rfl
+  · intro n _
+    change interferenceAccess_1 (stream n) = true
+    cases stream n <;> rfl
+
+def addReport (b : Signs) (o : Option Observation) : Signs :=
+  match o with
+  | none => b
+  | some x => ⟨b.support || (signed x).support, b.against || (signed x).against⟩
+
+theorem transition (s : Store) (e : Step) (c : Component) :
+    bits c (stepUpdate e s) = addReport (bits c s) (arrivalFor c e) := by
+  cases s with
+  | mk a b d f =>
+    cases c <;> cases e <;> first | rfl | (cases a <;> cases b <;> cases d <;> cases f <;> rfl)
+
+theorem projection (c : Component) (xs : List Step) (s : Store) (h : Situation)
+    (matchBefore : bits c s = information h) :
+    bits c (execute s xs) = information (effect h (localReports c xs)) := by
+  induction xs generalizing s h with
+  | nil => exact matchBefore
+  | cons e es ih =>
+    have step := transition s e c
+    rw [matchBefore] at step
+    rw [execute, localReports]
+    cases seen : arrivalFor c e with
+    | none =>
+      rw [seen] at step
+      exact ih (stepUpdate e s) h step
+    | some o =>
+      rw [seen] at step
+      exact ih (stepUpdate e s) (.after h o) step
+
+theorem readInitial (c : Component) (xs : List Step) :
+    bits c (execute empty xs) = information (effect .initial (localReports c xs)) :=
+  projection c xs empty .initial (by cases c <;> rfl)
+
+theorem isolation (c : Component) (xs ys : List Step) (same : localReports c xs = localReports c ys) :
+    bits c (execute empty xs) = bits c (execute empty ys) := by
+  rw [readInitial, readInitial, same]
+
+theorem observedState (t : Execution) (ok : declaredSpecification t)
+    (start : t.state 0 = empty) (n : Nat) (c : Component) :
+    bits c (t.state n) = information (effect .initial (localReports c (events t n))) := by
+  have h := execution t ok n
+  rw [start] at h
+  exact (congrArg (bits c) h.symm).trans (readInitial c (events t n))
+
+theorem retainsConflict :
+    reading (bits .c0 (execute empty [.s0, .s1, .s0])) = .conflict ∧
+    reading (bits .c1 (execute empty [.s0, .s1, .s0])) = .pending ∧
+    reading (bits .c1 (execute empty [.s3, .s2])) = .conflict ∧
+    reading (bits .c0 (execute empty [.s3, .s2])) = .pending :=
+  ⟨rfl, rfl, rfl, rfl⟩
+
+def address (a b : Frame) : Component → String
+  | .c0 => a.request
+  | .c1 => b.request
+
+def Disjoint (a b : Frame) : Prop :=
+  address a b .c0 = a.request ∧ address a b .c1 = b.request ∧ a.request ≠ b.request ∧
+  ∀ s : Store,
+    atAddress a (bits .c0 s) b.request = ⟨false, false⟩ ∧
+    atAddress b (bits .c1 s) a.request = ⟨false, false⟩
+
+theorem disjoint (a b : Frame) (different : a.request ≠ b.request) : Disjoint a b :=
+  ⟨rfl, rfl, different, fun _ => ⟨if_neg (Ne.symm different), if_neg different⟩⟩
+
+def Compared (r : Frame) (c : Component) : Prop :=
+  Preserves r ∧ ∀ xs : List Step,
+    direct r (reading (bits c (execute empty xs))) ↔
+    direct r (reading (information (effect .initial (localReports c xs))))
+
+theorem compares (r : Frame) (c : Component) (base : Preserves r) : Compared r c := by
+  refine ⟨base, ?_⟩
+  intro xs
+  rw [readInitial]
+'''
+
+
+def _with_concurrent_reports(primary, pins):
+    panel, program = _report_program([row["frame"] for row in primary["comparisons"]])
+    goals = ["actors_disjoint", "concat", "execution", "interchange", "accessible", "transition",
+             "realizable", "projection", "readInitial", "isolation", "observedState", "retainsConflict",
+             "disjoint", "compares"]
+    parts = [primary["lean_source"], "namespace " + _CONCURRENT_NS, "set_option autoImplicit false",
+             program, _CONCURRENT_BODY]
+    for i, (a, b) in enumerate(panel["pairs"]):
+        goals.append(f"bound_{i}")
+        parts.append(f'''theorem bound_{i} :
+    row_{a}.request = "{a}" ∧ row_{b}.request = "{b}" ∧
+    Disjoint row_{a} row_{b} ∧
+    Compared row_{a} .c0 ∧ Compared row_{b} .c1 :=
+  ⟨rfl, rfl, disjoint _ _ (by decide), compares _ _ preserved_{a}, compares _ _ preserved_{b}⟩''')
+    parts.append("end " + _CONCURRENT_NS)
+    queries = [_CONCURRENT_NS + "." + g for g in goals]
+    parts.extend("#print axioms " + g for g in queries)
+    source = "\n\n".join(parts) + "\n"
+    expected = primary["axiom_queries"] + queries
+    if (len(source.encode()) > MAX_PROJECT_BYTES or shared._REFUSED.search(source)
+            or len(set(expected)) != len(expected)
+            or [s[14:] for s in source.splitlines() if s.startswith("#print axioms ")] != expected):
+        raise ValueError("invalid concurrent report declarations")
+    roles = {"concurrency": "two_independent_reporters", "program": "typed_boolean_update_expressions"}
+    if not roles.keys() <= primary["family_roles"].keys() or _concurrent_pins() != pins:
+        raise ValueError("concurrent report producers or families changed")
+    return {**primary, "schema": "legal-source-ground-action-monitor/v5", "concurrent_reports": panel,
+            "family_roles": primary["family_roles"] | roles, "producer_pins": primary["producer_pins"] | pins,
+            "axiom_queries": expected, "sequential_lean_sha256": primary["lean_sha256"],
+            "lean_source": source, "lean_sha256": _sha(source),
+            "scope": primary["scope"] + " Each adjacent pair is a separate finite interleaving model. "
+                     "Typed Boolean updates record individual reports. No retractions, fairness, "
+                     "authentication or legal priority among norms."}
