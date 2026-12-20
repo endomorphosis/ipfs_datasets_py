@@ -16960,3 +16960,10 @@ Local qualification uses fictional signed admissions and an inert model with
 the pinned tokenizer. It exercises the evidence joins and counts abstentions.
 Numerical quality, current statutory meaning, and corpus admission require
 their own evidence.
+
+The legacy temporal scorer distinguishes explicit calendar days from business
+days in rule prose and structured windows and keeps each period attached to
+the rule and clause that reported it. The same 57 focused cases went from
+50 passes and seven failures to 57 passes, and all 535 model-free tests in the
+owning file passed on the current V16 base. The scorer compares reported
+durations. It does not compute deadlines or resolve a legal calendar.

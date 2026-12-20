@@ -1415,10 +1415,14 @@ def _graph_score(left: _ReportedGraph, right: _ReportedGraph) -> float | None:
     return 0.0
 
 
+_REPORTED_DURATION_VALUE = r"(\d+)\s+((?:(?:business|calendar)\s+)?days?|months?|years?)\b"
+_REPORTED_DURATION = re.compile(r"\b" + _REPORTED_DURATION_VALUE)
+_REPORTED_DURATION_CUE = re.compile(r"\bwithin\s+" + _REPORTED_DURATION_VALUE, re.I)
+
+
 def _temporal_window_signature(value: Any) -> frozenset[str]:
     windows: set[str] = set()
     date_cue = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
-    duration_cue = re.compile(r"\bwithin\s+\d+\s+(?:day|days|month|months|year|years)\b", re.I)
 
     def visit(item: Any, key_hint: str = "") -> None:
         if isinstance(item, Mapping):
@@ -1462,7 +1466,7 @@ def _temporal_window_signature(value: Any) -> frozenset[str]:
                     windows.add(parsed)
             for match in date_cue.finditer(item):
                 windows.add(match.group(0))
-            for match in duration_cue.finditer(item):
+            for match in _REPORTED_DURATION_CUE.finditer(item):
                 windows.add(_duration_like(match.group(0)) or _normalize_text(match.group(0)))
 
     visit(value)
@@ -1481,7 +1485,7 @@ def _temporal_window_signature(value: Any) -> frozenset[str]:
             window = rule.get("temporal_window")
             has_window = isinstance(window, Mapping) and bool(window)
             if not has_window and not any(
-                type(clause) is str and (date_cue.search(clause) or duration_cue.search(clause))
+                type(clause) is str and (date_cue.search(clause) or _REPORTED_DURATION_CUE.search(clause))
                 for clause in (rule.get(field) for field in temporal_text_fields)
             ):
                 continue
@@ -1637,7 +1641,7 @@ def _duration_like(value: Any) -> str:
     text = _normalize_text(value)
     if not text:
         return ""
-    match = re.search(r"\b(?:within\s+)?(\d+)\s+(day|days|month|months|year|years)\b", text)
+    match = _REPORTED_DURATION.search(text)
     if not match:
         return ""
     unit = match.group(2)

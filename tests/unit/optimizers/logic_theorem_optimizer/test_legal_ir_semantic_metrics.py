@@ -3933,3 +3933,67 @@ def test_semantic_gate_retains_previously_computed_facet_coverage(change, requir
     if lost:
         assert gate.failed_families == ("deontic",)
         assert observed.passed is False
+
+
+@pytest.mark.parametrize("surface", ["action", "duration", "within", "window"])
+def test_reported_day_period_distinguishes_calendar_and_business_days(surface):
+    def payload(period):
+        value = _reference_ir()
+        rule, = value["rules"]
+        del rule["condition"], rule["temporal_window"]
+        if surface == "action":
+            rule["action"] = f"file within {period}"
+        else:
+            rule["temporal_window"] = {surface: period}
+        return value
+
+    result = evaluate_legal_ir_semantic_equivalence(
+        payload("30 calendar days"), payload("30 business days"), family="deontic",
+    )
+    assert result.complete
+    assert result.scores[TEMPORAL_WINDOW_AGREEMENT] < 1.0
+
+
+@pytest.mark.parametrize("field", ["action", "condition", "exception"])
+def test_reported_day_period_exchange_stays_bound_to_its_rule_and_field(field):
+    reference = _paired_rule_window_fixture()
+    for rule, period in zip(reference["rules"], ("30 CALENDAR days", "30 business days"), strict=True):
+        del rule["temporal_window"]
+        rule[field] = f"file within {period}"
+
+    retained = deepcopy(reference)
+    retained["rules"].reverse()
+    for rule in retained["rules"]:
+        rule["id"] += "-renumbered"
+    kept = evaluate_legal_ir_semantic_equivalence(reference, retained, family="deontic")
+    assert kept.complete
+    assert kept.scores[TEMPORAL_WINDOW_AGREEMENT] == 1.0
+
+    offered = deepcopy(reference)
+    first, second = offered["rules"]
+    first[field], second[field] = second[field], first[field]
+    result = evaluate_legal_ir_semantic_equivalence(reference, offered, family="deontic")
+    assert result.complete
+    assert result.scores[TEMPORAL_WINDOW_AGREEMENT] < 1.0
+
+
+@pytest.mark.parametrize("unit", ["day", "month", "year"])
+def test_reported_unqualified_temporal_periods_remain_measured(unit):
+    reference = _reference_ir()
+    rule, = reference["rules"]
+    del rule["condition"]
+    rule["temporal_window"] = {"duration": f"1 {unit}"}
+    offered = deepcopy(reference)
+    offered["rules"][0]["temporal_window"]["duration"] = f"2 {unit}s"
+
+    result = evaluate_legal_ir_semantic_equivalence(reference, offered, family="deontic")
+    assert result.complete
+    assert result.scores[TEMPORAL_WINDOW_AGREEMENT] < 1.0
+
+
+@pytest.mark.parametrize("period", ["10 business months", "10 fiscal days"])
+def test_unrecognized_temporal_period_modifiers_remain_unmeasured(period):
+    reference = _reference_ir()
+    reference["rules"][0]["temporal_window"] = {"duration": period}
+    result = evaluate_legal_ir_semantic_equivalence(reference, reference, family="deontic")
+    assert TEMPORAL_WINDOW_AGREEMENT in result.missing_metrics
