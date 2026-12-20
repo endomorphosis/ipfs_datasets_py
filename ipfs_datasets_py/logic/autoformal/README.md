@@ -1,5 +1,7 @@
 # Legal autoformalization
 
+[Check ambiguous readings in Lean](docs/guides/uscode_source_coordinates.md#keep-competing-readings-visible). IPFSLogic 0.5 preserves competing readings, checks changes to decoder outputs, and formalizes when collective knowledge and time-dependent duties follow.
+
 [Trace a modal expression through five Lean logics](docs/guides/uscode_source_coordinates.md#check-a-modal-reading-across-five-logics). The example distinguishes ideal and observed events. The source readers preserve competing interpretations for review.
 
 [Check reversible readings and proof feedback in Lean](docs/guides/uscode_source_coordinates.md#check-reversible-readings-and-proof-feedback-in-lean). The source loader includes the typed readings, conditional interpretations and bounded credit rules. The guide separates reconstruction evidence from legal review.

@@ -4752,12 +4752,13 @@ def _with_independent_views(primary, pins):
 # These bytes are an importable, offline Lake project. Keep legacy source-family
 # request bodies distinct from the library until a producer explicitly imports it.
 _LEAN_LOGIC_SOURCES = (
-    ("IPFSLogic.lean", 1949, "80d0e786c0834a307012ca14d3df299f3362e4dae1122f22a9a7da604b08c433"),
+    ("IPFSLogic.lean", 2078, "3ee70cedd2b8d19228f954ad0f1d10aeb865d213f02ceb54a7fcd2da3b27287a"),
     ("IPFSLogic/Actions.lean", 4672, "bbd5536187d09bcdc901de04b1c6db4915b8dc276cc0f5148fdca97519054527"),
     ("IPFSLogic/Agency.lean", 6335, "4fa8189985fea3c7b0ff967ffa60a9bd4479b3a9ce23e7b084006770fe008713"),
     ("IPFSLogic/Argumentation.lean", 3516, "7d8fc5defd7551c9cdaec72bcf4a899fc40bfceed054e169a87785cd85005c1b"),
     ("IPFSLogic/Attitudes.lean", 5259, "09e375464e0656c7a3bac56c3fd9d8d4a73d1e7f853e0b79d16dcf0b86146f60"),
     ("IPFSLogic/Authority.lean", 3301, "fadc7e42e2ffc3b8c9990d442877646428bc1c4afbb889c5a40ce608ea6d5ddb"),
+    ("IPFSLogic/Collective.lean", 7887, "2b0489a88be7289c5f83ac5aa8c96ffc978bafba0092ed6f4a1134470c3b8618"),
     ("IPFSLogic/Core.lean", 5319, "0e0dc01f7b479f2c79cc1131946c7825bcb02b5bb4542ff4e7d7c188d7ed9f1d"),
     ("IPFSLogic/DCEC.lean", 8215, "543c907aef8ffdb1959455aea88759dbbe6c1d32df9cf1f24202131a734e12fb"),
     ("IPFSLogic/DCECFormula.lean", 16370, "d4c151cf09839cdd1295ed89835a280b5280cbb5e6f3555643cfcbde18a99ea3"),
@@ -4781,6 +4782,8 @@ _LEAN_LOGIC_SOURCES = (
     ("IPFSLogic/Resources.lean", 5896, "5182241f84ef1856623fdf5bb5cac7b554b12028959fef4b0c2740452eaf3baa"),
     ("IPFSLogic/Sessions.lean", 3802, "24b6f43c1b24d027ae7bf4648d7e91704c8db327ad266acfc9d859e756d9b7df"),
     ("IPFSLogic/TDFOL.lean", 8471, "9bef907d868799aac6efa002c00877aefd25396e5f66b4762b27c18724ac835f"),
+    ("IPFSLogic/TemporalNorm.lean", 7422, "98dda2994b692c6887a56f673e121d05d8c2e679b35fe282e3d525e0a9064a15"),
+    ("IPFSLogic/USCode/Bilateral.lean", 5354, "e698eed69ae429fb3a757715e84efc4e14078976caada78a4b9304004794015f"),
     ("IPFSLogic/USCode/Choice.lean", 5775, "4864f33fd14f00b37621200684530964d012bb45db294e19578ca099985b41ff"),
     ("IPFSLogic/USCode/Cognition.lean", 3819, "4d59e2d47a069e832083249687834291bd67db96e0f60f2b9eab4a2a30c96be0"),
     ("IPFSLogic/USCode/Correspondence.lean", 8650, "16c68c4a31a8b9341ff03403d510539a8621059ae6bf429a8addb74773981455"),
@@ -4794,6 +4797,7 @@ _LEAN_LOGIC_SOURCES = (
     ("IPFSLogic/USCode/Feedback.lean", 7097, "3e054f5eaceedb1d44b1cd9232a7a9156d5e13c7bedb5f5c4e7b7acde9f28ce0"),
     ("IPFSLogic/USCode/Fiscal.lean", 9243, "37daa9b6db6296a3f45a7cdbc6ad1b047e6e103936ade73544b9d9d5e8739485"),
     ("IPFSLogic/USCode/Ground.lean", 12683, "ccdf0b6ae98223b4b9277ef873907edbaa9d6ff460ffe047e7664bb1ab39fe3b"),
+    ("IPFSLogic/USCode/Intervention.lean", 6665, "e7ac63efe2ff89b858a63ccf1fda9711d25e2592cfae80a209d0475808691b7e"),
     ("IPFSLogic/USCode/Mental.lean", 5186, "db46bfd2d0c86a8dae8ca86af5452d5b7fccc05b517d0891f3aec6d680896c27"),
     ("IPFSLogic/USCode/MentalMeaning.lean", 20125, "93020c5cca1ae9aa46a0cd6731517d737e720d755b82c68cd34e59cab581cb5c"),
     ("IPFSLogic/USCode/Modal.lean", 8593, "194404e613db7d3023387a75353d37393245551b0554c902d699cd5b6a8685d6"),
@@ -4812,8 +4816,8 @@ _LEAN_LOGIC_SOURCES = (
     ("IPFSLogic/USCode/StatusMeaning.lean", 9041, "a4d82e110ec14923bccb40539ce5c5556e913764a6cfc48f809c520a4f89778f"),
     ("IPFSLogic/USCode/Surface.lean", 2052, "3f2dcc9a79b1ff1f095217abd4812d6ced621f6b7099a76bae144a3e00a2b7e3"),
     ("IPFSLogic/USCode/Workflow.lean", 4334, "26a30824bead108d28f63d305242ee60c3cf3a85284f97ad8275c6801bd776f8"),
-    ("Tests/Axioms.lean", 54162, "83504d28bc01e11b80e83bd43aeef842e3a221c81fa2dfa7469d6dcec9453b45"),
-    ("lakefile.toml", 101, "9558d08efe01444b044bb8e6261c904817738e9f5a2e381b889c7e852999bb66"),
+    ("Tests/Axioms.lean", 59075, "51890990e52e9fc32396bea94918875c47e92f7b456a2011b330789d654b2c21"),
+    ("lakefile.toml", 101, "bda78dc71f413a96dcc3b831982640a469ad2cb5e117164d9c6e0d744f67ec9e"),
     ("lean-toolchain", 25, "d5edba4e4b8faad9c1baeadb265716d20d03be4d1a2647dc5e35b0c0325bea7b"),
 )
 

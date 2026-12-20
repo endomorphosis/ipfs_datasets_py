@@ -1,5 +1,7 @@
 # Current handoff
 
+[Keep competing readings visible](guides/uscode_source_coordinates.md#keep-competing-readings-visible) when handing a clause to a reviewer. In IPFSLogic 0.5 the Lean decoder can find two exact text inverses with different grammar tags. Preserve both and the source context. Use `Bilateral.closedCycle` for the narrower case where both untagged directions are unique in this two-grammar library. `Collective` and `TemporalNorm` record the additional facts needed to propagate knowledge or a duty. `USCode.Intervention` checks before and after moves against the same ordered, proof-bound examples. A successful edit on a training occurrence supplies no evidence of an improvement elsewhere.
+
 ## Recover a mental condition from a DCEC expression
 
 [The conditional C1 reading](guides/uscode_source_coordinates.md#check-the-conditional-duty-and-invert-the-expression)

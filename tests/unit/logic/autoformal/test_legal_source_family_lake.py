@@ -3913,7 +3913,7 @@ def test_lean_logic_library_covers_theorem_queries_and_packaging():
         assert not scope
     queries = [line.removeprefix("#print axioms ") for line in sources["Tests/Axioms.lean"].splitlines()
                if line.startswith("#print axioms ")]
-    assert len(queries) == len(set(queries)) >= 1015 and expected <= set(queries)
+    assert len(queries) == len(set(queries)) >= 1114 and expected <= set(queries)
     patterns = tomllib.loads((root / "pyproject.toml").read_text())["tool"]["setuptools"]["package-data"]
     dist = (root / "MANIFEST.in").read_text().splitlines()
     setup = (root / "setup.py").read_text().splitlines()
@@ -4039,7 +4039,7 @@ def test_lean_logic_library_native_checks(module, old, new):
     goals = [line.split()[-1] for line in files[source].splitlines() if line.startswith("#print axioms ")]
     observed, problems, clean = corpus._empty_axiom_observations(
         result.stdout, result.stderr, goals, source_overrides=dict.fromkeys(goals, source))
-    assert clean and not problems and len(observed) == len(goals) >= 1015, (problems, result.stdout, result.stderr)
+    assert clean and not problems and len(observed) == len(goals) >= 1114, (problems, result.stdout, result.stderr)
 
 
 def test_lean_logic_library_has_named_examples_for_the_current_catalog():
@@ -4123,3 +4123,37 @@ def test_lean_logic_library_includes_conditional_modal_bridges():
         if rel == "Tests/Pointer.lean":
             assert sum(s.startswith("#guard ") for s in body.splitlines()) >= 55
             assert "#print axioms IPFSLogic.Tests.PointerCases.paidWhole" in body
+
+
+def test_lean_logic_library_rejects_unearned_readings():
+    import re
+    import tomllib
+
+    files = gate.lean_logic_sources()
+    version = tomllib.loads(files["lakefile.toml"])["version"]
+    assert tuple(map(int, version.split("."))) >= (0, 5, 0)
+    root = Path(gate.__file__).parent / "lean"
+    imports = set(files["IPFSLogic.lean"].splitlines())
+    checks = set(files["Tests/Axioms.lean"].splitlines())
+    markers = {
+        "Collective": ("path_fixed_point", "belief_unfold", "split_s5", "everyone_is_weaker"),
+        "TemporalNorm": ("standing_iff", "combine_iff", "distinct_times", "changing_ideals"),
+        "USCode.Intervention": ("checks_both", "unique_max", "repaired", "no_omission"),
+        "USCode.Bilateral": ("reversible", "collision", "closed_cycle", "no_model_override"),
+    }
+    for module, goals in markers.items():
+        assert f"IPFSLogic/{module.replace('.', '/')}.lean" in files
+        assert f"import IPFSLogic.{module}" in imports
+        for goal in goals:
+            assert f"#print axioms IPFSLogic.{module}.{goal}" in checks
+        fixture = root / "Tests" / (module.split(".")[-1] + ".lean")
+        assert "#print axioms IPFSLogic.Tests." in fixture.read_text(encoding="utf-8")
+    for client, module in (
+        ("CheckEdits", "Intervention"),
+        ("ReviewPairs", "Pointer"),
+        ("ResolveReadings", "Bilateral"),
+    ):
+        body = (root / "Tools" / (client + ".lean")).read_text(encoding="utf-8")
+        assert body.splitlines()[0] == f"import IPFSLogic.USCode.{module}"
+        assert "def main " in body
+        assert not re.search(r"\b(?:sorry|admit)\b", body)

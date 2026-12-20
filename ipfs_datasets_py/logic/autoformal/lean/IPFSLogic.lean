@@ -59,3 +59,7 @@ import IPFSLogic.Instantiation
 import IPFSLogic.USCode.Cognition
 import IPFSLogic.USCode.Mental
 import IPFSLogic.USCode.MentalMeaning
+import IPFSLogic.Collective
+import IPFSLogic.TemporalNorm
+import IPFSLogic.USCode.Intervention
+import IPFSLogic.USCode.Bilateral

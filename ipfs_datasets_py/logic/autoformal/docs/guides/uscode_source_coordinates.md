@@ -1,5 +1,44 @@
 # Exact supplied-text coordinates for U.S. Code spans
 
+## Keep competing readings visible
+
+The synthetic sentence “The board is liable for fees.” has two analyses in IPFSLogic 0.5. One grammar recognizes the liability construction. The other treats the predicate as a description of the board. Both reproduce the words. An exact spelling check alone cannot pick the intended interpretation.
+
+From `ipfs_datasets_py/logic/autoformal/lean`, build the package locally and check the example.
+
+```sh
+lake build IPFSLogic
+lake env lean Tests/Bilateral.lean
+sample=$(mktemp -d)
+printf '%s' 'The board is liable for fees.' > "$sample/clause.bin"
+lake env lean --run Tools/ResolveReadings.lean encode "$sample/clause.bin" "$sample/candidates.bin"
+```
+
+The binary stream consists of UTF-8 fields separated by NUL. Use `encode` on sentences and `decode` on terms. Each input yields four fields.
+
+| Field | Interpretation |
+| --- | --- |
+| First | Status candidate, empty if unavailable |
+| Second | Predication candidate, empty if unavailable |
+| Third | `status`, `class`, `ambiguous` or `open` |
+| Fourth | Whether the reverse call alone recovers the original input and the same unique grammar |
+
+For this example the last two fields are `ambiguous` and `false`. `Bilateral.recovery` proves that a unique reading is reversible when the tag is retained. `closed_cycle` also requires a unique answer in the return direction. `no_model_override` proves that a successful pointer prediction cannot contradict a unique choice. A single grammar can still carry several semantic alternatives. Preserve occurrence IDs, unresolved prefixes, source edition and context separately from the model input.
+
+### Check the extra premises of a rule
+
+* `Collective` takes common knowledge over the reflexive, transitive closure of the members' possibilities. Its `everyone_is_weaker` example separates everyone knowing a fact from common knowledge even with S5 accessibility. A one-step test would miss the distinction. The module also exposes pooled information and common belief.
+* `TemporalNorm.standing_iff` characterizes when an obligation to maintain a proposition entails a standing obligation at every later instant. No new ideal histories may enter. The reverse law, `combine_iff`, requires that none leave. The `distinct_times` example shows why separate eventual witnesses cannot provide a common deadline.
+* `USCode.Intervention.no_omission` requires a nonempty expected roster, exact ordered occurrence equality and the best direct moves on both sides. `unique_max` rules out a repeated proof, a repeated clause, an absent proof and an omitted or displaced reading at the maximum score. These guarantees concern this finite presentation language.
+
+### Reproduce a comparison
+
+Use a fixed `ipfs_uscode` revision and split. This series uses `justicedao/ipfs_uscode` at `91ca1838853ac82d7a12dd4ab47d9686f47667f9`. The earlier 37,323-case cue comparison receipt has SHA-256 `b629f7d990daf3575ea3c63342345b5730e97c3e5614ce122bb21bf6fe37cb34`. Keep the [frozen model edits](https://huggingface.co/Publicus/legal-ir-autoencoder/tree/73e38e69a9374b517b487ade34217ab27494266c/experiments/20261220-ipfs-uscode-context-repair-gb10-v1) distinct from data selected for evaluation.
+
+`Tools/ReviewPairs.lean` takes a declared grammar and builds references for scoring. It records any successful alternative. Never give the grammar label to the network. Run `Tools/RunPointers.lean` separately for each direction before comparing the output to the reference. Track rejected moves and reversible alternatives separately. For a proof-cache exercise, `Tools/CheckEdits.lean` compares both versions of the two moves and their presentation choices. The caller must independently verify the proof bytes, score table and source bindings.
+
+On a previously used internal development set of 152 status and 40 class occurrences, the two grammars gave 177 unique round trips and 15 competing forward readings. All 192 had a reference in the designated grammar. Across three seeds, the context edit that removed the final training error left the bidirectional operation and cut match counts unchanged at 161, 162 and 156 of 192. These measurements concern exact clause reconstruction. They do not measure the correctness of a legal interpretation or translation of the whole section.
+
 ## Check a modal reading across five logics
 
 The Lean library in `lean/` contains the syntax, alternative interpretations and proofs. Start with `IPFSLogic/USCode/RuleWitness.lean`. The example “Each worker must file the record.” uses two histories. The worker files the record in the ideal history. In the observed history the worker never files it. The example proves a duty, a possible transition, and the absence of an actual filing. Its interpretations and facts are part of the example. They provide no evidence about a particular statute.
